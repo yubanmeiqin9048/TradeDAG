@@ -892,3 +892,119 @@ def test_backup_catchup_clears_only_fully_proven_external_stock(
             assert (
                 pending["status"] == "failed" and "外部逐笔证据" in pending["message"]
             )
+
+
+def test_backup_catchup_cannot_hide_earlier_external_oversell_by_reordering(
+    tmp_path: Path,
+) -> None:
+    from datetime import timedelta
+
+    from test_pools import TradingCalendar
+    from test_selling import Account, Quotes
+    from trading.deployment import backup_data, open_runtime, restore_data
+    from trading.orders import RecoveryCatchupRequest
+
+    with selling_runtime(tmp_path) as (runtime, clock, terminal, _):
+        query = terminal.query
+        start = clock().date()
+        external: list[TerminalFill] = []
+        terminal.query = lambda pending: replace(
+            query(pending),
+            fills=tuple(terminal.fills + external),
+            history_complete=True,
+            history_start=start,
+            history_end=clock().date(),
+        )
+        buy(runtime, terminal, "a")
+        sold = TerminalFill(
+            "earlier-sale",
+            "manual-sell",
+            "000001",
+            start,
+            600,
+            Decimal("6000"),
+            Decimal("5"),
+            start,
+            side="sell",
+        )
+        external.append(sold)
+        terminal.external["000001"] -= 600
+        run(runtime, "a", "order_query", "observe-earlier-oversell")
+        assert {row["scope"] for row in runtime.orders.view()["pauses"]} == {
+            "stock:000001"
+        }
+        settings = runtime.settings
+    backup = backup_data(settings)
+    clock.now += timedelta(days=3)
+    external.append(
+        replace(
+            sold,
+            trade_id="later-buy",
+            contract_no="manual-buy",
+            side="buy",
+            trading_date=clock().date(),
+            original_order_date=clock().date(),
+        )
+    )
+    terminal.external["000001"] += 600
+    with open_runtime(
+        settings,
+        market_source=TradingCalendar(),
+        clock=clock,
+        account_source=Account(clock),
+        quote_source=Quotes(clock),
+        terminal=terminal,
+    ) as runtime:
+        run(runtime, "a", "order_query", "observe-restored-total")
+    restore_data(settings, backup)
+    with open_runtime(
+        settings,
+        market_source=TradingCalendar(),
+        clock=clock,
+        account_source=Account(clock),
+        quote_source=Quotes(clock),
+        terminal=terminal,
+    ) as runtime:
+        runtime.tasks.wait()
+        before = runtime.selling.view()
+        order_view = runtime.orders.view()
+        recovery = order_view["recoveries"][0]
+        request = RecoveryCatchupRequest(
+            request_id="reverse-dated-evidence",
+            recovery_id=recovery["recovery_id"],
+            confirmed_differences=[row["identity"] for row in recovery["differences"]],
+            source="请求顺序不能改变真实成交先后或借用系统份额",
+            external_fills=[
+                ExternalFillAttribution(
+                    **{name: getattr(fill, name) for name in fill.__dataclass_fields__},
+                    ownership="account_external",
+                )
+                for fill in reversed(external)
+            ],
+        )
+        result = runtime.orders.catch_up(request)
+        assert result["status"] == "failed", result["message"]
+        assert "外部卖出超过此前已核实外部份额" in result["message"]
+        assert runtime.selling.view() == before
+        after = runtime.orders.view()
+        assert after["external_reconciliation"] == order_view["external_reconciliation"]
+        assert after["pauses"] == order_view["pauses"]
+        assert after["recoveries"][0]["status"] == "pending"
+        assert before["positions"][0]["quantity"] == 900
+        holding = next(
+            row for row in before["account_positions"] if row["stock_code"] == "000001"
+        )
+        assert (holding["expected_quantity"], holding["external_quantity"]) == (
+            1400,
+            500,
+        )
+        for scope in ("account", "stock:000001"):
+            assert (
+                runtime.orders.resume(
+                    ResumeRequest(
+                        request_id=f"oversell-still-blocked-{scope}",
+                        scope=scope,
+                    )
+                )["status"]
+                == "failed"
+            )

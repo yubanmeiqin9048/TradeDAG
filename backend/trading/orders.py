@@ -1069,6 +1069,22 @@ class OrderService:
             "fee_yuan": money(fill.fee_yuan),
         }
 
+    @staticmethod
+    def _external_delta(external_quantity: int, fills: list[dict[str, Any]]) -> int:
+        remaining = external_quantity
+        for day in sorted({item["trading_date"] for item in fills}):
+            daily = [item for item in fills if item["trading_date"] == day]
+            sold = sum(item["quantity"] for item in daily if item["side"] == "sell")
+            if sold > remaining:
+                raise SourceError(
+                    "ownership_conflict",
+                    "外部卖出超过此前已核实外部份额；缺少日内顺序证据，不能借用系统股池持仓。",
+                )
+            remaining += (
+                sum(item["quantity"] for item in daily if item["side"] == "buy") - sold
+            )
+        return remaining - external_quantity
+
     def reconcile_external(
         self, request: ExternalReconciliationRequest
     ) -> dict[str, Any]:
@@ -1214,27 +1230,9 @@ class OrderService:
                         fetched_at=self.clock().isoformat(),
                     )
                     session.add(holding)
-                delta = sum(
-                    item["quantity"] * (1 if item["side"] == "buy" else -1)
-                    for item in new.values()
+                delta = self._external_delta(
+                    holding.external_quantity, list(new.values())
                 )
-                remaining_external = holding.external_quantity
-                for day in sorted({item["trading_date"] for item in new.values()}):
-                    daily = [
-                        item for item in new.values() if item["trading_date"] == day
-                    ]
-                    sold = sum(
-                        item["quantity"] for item in daily if item["side"] == "sell"
-                    )
-                    if sold > remaining_external:
-                        raise SourceError(
-                            "ownership_conflict",
-                            "外部卖出超过此前已核实外部份额；缺少日内顺序证据，不能借用系统股池持仓。",
-                        )
-                    remaining_external += (
-                        sum(item["quantity"] for item in daily if item["side"] == "buy")
-                        - sold
-                    )
                 holding.external_quantity += delta
                 holding.expected_quantity += delta
                 for evidence in new.values():
@@ -1674,12 +1672,13 @@ class OrderService:
                     if saved[name]:
                         session.execute(table.insert(), saved[name])
                 session.expire_all()
-                for item in request.external_fills:
-                    holding = session.get(AccountHolding, item.stock_code)
-                    delta = item.quantity if item.side == "buy" else -item.quantity
+                for stock in sorted(
+                    {item.stock_code for item in request.external_fills}
+                ):
+                    holding = session.get(AccountHolding, stock)
                     if holding is None:
                         holding = AccountHolding(
-                            stock_code=item.stock_code,
+                            stock_code=stock,
                             quantity=0,
                             sellable_quantity=0,
                             expected_quantity=0,
@@ -1687,12 +1686,17 @@ class OrderService:
                             fetched_at=self.clock().isoformat(),
                         )
                         session.add(holding)
+                    delta = self._external_delta(
+                        holding.external_quantity,
+                        [
+                            self._external_evidence(item)
+                            for item in request.external_fills
+                            if item.stock_code == stock
+                        ],
+                    )
                     holding.expected_quantity += delta
                     holding.external_quantity += delta
-                    if holding.external_quantity < 0:
-                        raise SourceError(
-                            "ownership_conflict", "外部卖出超出已核实账户原有份额。"
-                        )
+                for item in request.external_fills:
                     session.add(ExternalAccountFill(**self._external_evidence(item)))
                 if any(
                     item.order_id
