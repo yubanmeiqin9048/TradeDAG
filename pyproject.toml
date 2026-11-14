@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-trading"
+version = "0.1.0"
+description = "单账户本机交易管理核心"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "pydantic>=2.10,<3",
+  "uvicorn>=0.34,<1",
+  "SQLAlchemy>=2.0,<3",
+  "alembic>=1.15,<2",
+  "APScheduler>=3.11,<4",
+  "httpx>=0.28,<1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.3", "ruff>=0.11", "ty>=0.0.1"]
+
+[project.scripts]
+trading = "trading.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["backend"]
+
+[tool.setuptools.package-data]
+trading = ["migrations/*.py", "migrations/versions/*.py", "static/*", "static/assets/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+pythonpath = ["backend"]
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.ty.environment]
+python = ".venv"

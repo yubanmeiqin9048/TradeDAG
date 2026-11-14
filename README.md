@@ -1,0 +1,57 @@
+# 轻量交易系统
+
+单账户、本机管理核心。目前提供运行总览、系统状态、配置检查及可查询任务。来源、市场和 Windows 交易终端尚未验收，交易操作保持阻止。
+
+## 启动
+
+要求 Python >=3.12。仓库包含已构建前端，运行时无需 Node。
+
+```sh
+python -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+export TRADING_DATA_DIR=/本地磁盘/独立数据目录
+.venv/bin/python -m trading init
+.venv/bin/python -m trading serve
+```
+
+Windows 使用 `.venv\Scripts\python.exe`、`.venv\Scripts\pip.exe`，并以 PowerShell `$env:TRADING_DATA_DIR = 'C:\本机交易数据'` 设置环境变量。浏览器打开 <http://127.0.0.1:8765>。核心只监听该地址、只使用一个 worker；禁止通过其他 Uvicorn 命令或多 worker 启动。数据目录必须与程序目录分离且位于本地磁盘，不使用网络映射目录。
+
+`init` 只用于新目录，不覆盖已有数据库；普通启动绝不自动迁移。同一数据目录只能运行一个核心。升级先停止核心并备份，再执行 `python -m trading migrate`；有版本变化时先创建迁移前备份。不支持自动降级。
+
+## 部署配置
+
+优先级为 `TRADING_*` 环境变量 > 本机 TOML 文件 > 默认值。使用 `TRADING_CONFIG` 或 `--config` 指定文件，默认读取当前目录 `.trading.toml`。示例：
+
+```toml
+data_dir = 'C:\本机交易数据'
+port = 8765
+# terminal_path = 'C:\交易终端\xiadan.exe'
+# source_token = '在本机填写凭据'
+```
+
+支持 `host`（只能 `127.0.0.1`）、`port`、`data_dir`、`static_dir`、`terminal_path`、`source_token`。对应变量如 `TRADING_PORT`、`TRADING_SOURCE_TOKEN`。凭据仅显示“是否配置”，不回传页面或错误；不要将本机配置提交到 Git。股池等业务配置只从数据库管理，不接受 TOML 业务字段。自动买入和自动卖出首次和重启后均关闭。
+
+所有操作 API 要求 `Host: 127.0.0.1:<端口>`、本机客户端和精确 `Origin: http://127.0.0.1:<端口>`，浏览器自动提供 Origin。只开放管理 UI 与同源调用。
+
+## 开发与验证
+
+```sh
+.venv/bin/ruff check backend
+.venv/bin/ruff format --check backend
+.venv/bin/ty check backend
+.venv/bin/python -m pytest -q
+npm --prefix frontend ci
+npm --prefix frontend test
+npm --prefix frontend run build
+```
+
+前端构建输出到 `backend/trading/static/` 并随 Python 包发布。修改前端后须重新构建并提交产物。开发可以执行 `npm --prefix frontend run dev` 查看 UI；受同源保护限制，实际操作联调应构建后由后端提供。Node 26 测试关闭实验性 Web Storage 以兼容 jsdom；Windows 运行测试可先设置 `$env:NODE_OPTIONS='--no-experimental-webstorage'` 后执行 `npx vitest run`。
+
+离线测试不能替代来源在线验收、各市场准入或 Windows 实机验收。
+
+## 扩展入口
+
+- `backend/trading/services.py`：`OperationRequest`、`TaskProgress`、`TaskService.submit(request, trigger)`，人工与调度共用。稳定 `request_id` 重复请求返回原进度，不同操作复用标识报冲突。
+- `backend/trading/api.py`：`create_app(settings)`；`GET /api/overview`、`GET /api/status`、`POST /api/operations`、`GET /api/operations/{operation_id}`。
+- `backend/trading/deployment.py`：显式初始化/迁移、进程锁、`open_runtime`。Alembic 修订位于包内 `migrations/versions`。
+- 任务先持久化 queued 再交给串行后台执行器；重启后未结束任务标为 interrupted，等待核对，不自动重发。任务 completed 仅表示该操作完成，不能作为委托受理或成交证据。

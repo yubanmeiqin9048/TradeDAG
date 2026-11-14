@@ -1,0 +1,112 @@
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
+
+from apscheduler.schedulers.background import BackgroundScheduler
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, Response
+
+from trading.config import Settings, StartupError
+from trading.deployment import open_runtime
+from trading.services import OperationRequest, RequestConflict, TaskProgress
+
+
+def create_app(settings: Settings) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+        if not (settings.static_dir / "index.html").is_file():
+            raise StartupError(
+                "管理界面尚未构建，请先执行 frontend 中的 npm run build。"
+            )
+        with open_runtime(settings) as runtime:
+            scheduler = BackgroundScheduler(timezone="Asia/Shanghai")
+            app.state.runtime = runtime
+            app.state.scheduler = scheduler
+            scheduler.start()
+            try:
+                yield
+            finally:
+                scheduler.shutdown(wait=True)
+
+    app = FastAPI(
+        title="本机交易管理", lifespan=lifespan, docs_url=None, redoc_url=None
+    )
+
+    @app.middleware("http")
+    async def local_only(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        expected_host = f"127.0.0.1:{settings.port}"
+        expected_origin = f"http://{expected_host}"
+        if (
+            request.client is None
+            or request.client.host != "127.0.0.1"
+            or request.headers.get("host") != expected_host
+        ):
+            return JSONResponse(
+                {"detail": "仅允许通过本机 127.0.0.1 地址访问。"}, status_code=403
+            )
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            if request.headers.get("origin") != expected_origin or request.headers.get(
+                "sec-fetch-site"
+            ) in {"cross-site", "same-site"}:
+                return JSONResponse(
+                    {"detail": "操作来源校验失败，请从本机管理页面重试。"},
+                    status_code=403,
+                )
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+        )
+        return response
+
+    @app.get("/api/overview")
+    def overview() -> dict[str, object]:
+        return app.state.runtime.overview()
+
+    @app.get("/api/status")
+    def status() -> dict[str, object]:
+        return app.state.runtime.status()
+
+    @app.post("/api/operations", status_code=202, response_model=TaskProgress)
+    def submit(request: OperationRequest) -> TaskProgress:
+        try:
+            return app.state.runtime.tasks.submit(request, trigger="manual")
+        except RequestConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+
+    @app.get("/api/operations/{operation_id}", response_model=TaskProgress)
+    def progress(operation_id: str) -> TaskProgress:
+        task = app.state.runtime.tasks.get(operation_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="任务不存在，请检查操作标识。")
+        return task
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        fields = [".".join(map(str, error["loc"])) for error in exc.errors()]
+        return JSONResponse(
+            {"detail": "请求字段非法，请检查输入。", "fields": fields}, status_code=422
+        )
+
+    @app.get("/{path:path}")
+    def frontend(path: str) -> Response:
+        if path == "api" or path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="接口不存在。")
+        root = settings.static_dir.resolve()
+        requested = (root / path).resolve()
+        if not requested.is_relative_to(root):
+            raise HTTPException(status_code=404, detail="页面不存在。")
+        if requested.is_file():
+            return FileResponse(requested)
+        if path in {"", "status"}:
+            return FileResponse(root / "index.html")
+        raise HTTPException(status_code=404, detail="页面不存在。")
+
+    return app
