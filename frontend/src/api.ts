@@ -63,6 +63,7 @@ export interface PoolConfiguration {
   polling_enabled: boolean; polling_start: string; polling_end: string;
   polling_interval_seconds: number; sort: string; factors?: FactorConfiguration[];
   buying?: BudgetConfiguration | null;
+  selling?: SellConfiguration | null;
 }
 export interface BudgetConfiguration {
   budget_yuan?: string; allocation?: "equal_cash" | "slots"; slots?: number | null;
@@ -112,6 +113,22 @@ export interface ScreeningRound {
 export interface OrderView {
   terminal: { accepted: boolean; message: string };
   pauses: { scope: string; message: string }[];
-  orders: { order_id: string; operation_id: string; pool_id: string; stock_code: string; trading_date: string; configuration_version: number; quantity: number; price_yuan: string; status: string; contract_no: string | null; cancel_status: string; filled_quantity: number; filled_amount_yuan: string; filled_fee_yuan: string; message: string; reservation: { quantity: number; principal_yuan: string; fee_yuan: string } }[];
-  fills: { trading_date: string; contract_no: string; trade_id: string; pool_id: string; stock_code: string; quantity: number; amount_yuan: string; fee_yuan: string }[];
+  orders: { side?: "buy" | "sell"; order_id: string; operation_id: string; pool_id: string; stock_code: string; trading_date: string; configuration_version: number; quantity: number; price_yuan: string; status: string; contract_no: string | null; cancel_status: string; filled_quantity: number; filled_amount_yuan: string; filled_fee_yuan: string; message: string; reservation: { quantity: number; principal_yuan: string; fee_yuan: string } }[];
+  fills: { side?: "buy" | "sell"; trading_date: string; contract_no: string; trade_id: string; pool_id: string; stock_code: string; quantity: number; amount_yuan: string; fee_yuan: string }[];
+}
+
+export interface SellConfiguration {
+  take_profit_pct?: string | null; stop_loss_pct?: string | null;
+  max_holding_days?: number | null;
+  timed?: { trading_days: number; submit_time: string } | null;
+  sell_slippage_pct?: string; auction_discount_pct?: string | null;
+}
+export interface HoldingsView {
+  positions: { pool_id: string; stock_code: string; quantity: number; principal_yuan: string;
+    average_buy_price_yuan: string; sellable_quantity: number; reserved_quantity: number;
+    lots: { filled_on: string; quantity: number; holding_days: number | null }[] }[];
+  account_positions: { stock_code: string; quantity: number; sellable_quantity: number;
+    external_quantity: number; expected_quantity: number; fetched_at: string }[];
+  checks: { operation_id: string; pool_id: string; items: { stock_code: string; triggers: string[];
+    reason: string; order_id: string | null }[] }[];
 }

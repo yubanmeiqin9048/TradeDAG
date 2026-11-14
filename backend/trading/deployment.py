@@ -29,6 +29,7 @@ from trading.orders import OrderService
 from trading.pool_source import PoolSource
 from trading.pools import PoolService
 from trading.quotes import MonotonicClock, QuoteSource, TdxQuoteSource
+from trading.selling import SellingService
 from trading.services import TaskService
 from trading.terminal import Terminal, XiadanTerminal
 
@@ -162,12 +163,14 @@ class Runtime:
         self.orders = OrderService(
             engine, self.buying, self.terminal, clock=clock, screening=self.screening
         )
+        self.selling = SellingService(engine, self.buying, self.orders)
         self.tasks = TaskService(
             engine,
             status_check=self.refresh_sources,
             pools=self.pools,
             buying=self.buying,
             orders=self.orders,
+            selling=self.selling,
             clock=clock,
         )
 

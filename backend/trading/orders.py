@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from datetime import date, timedelta
 from decimal import Decimal
 from threading import RLock
@@ -12,11 +13,14 @@ from trading.buying import BuyingService, money
 from trading.factors import ScreeningService
 from trading.market_data import Clock, SourceError, utc_now
 from trading.models import (
+    AccountHolding,
     BuyPlan,
     BuyReservation,
     PoolBatch,
     PoolPositionLedger,
     PoolRecord,
+    PositionLot,
+    SellReservation,
     SourceState,
     TaskRecord,
     TradeFill,
@@ -52,9 +56,36 @@ class OrderService:
             ):
                 row.status = "unknown"
                 row.message = "核心在可能发送后中断，保留预占并核对，不自动重发。"
-                session.get_one(BuyReservation, row.reservation_id).status = "unknown"
+                self.reservation(session, row).status = "unknown"
                 self._pause(session, f"stock:{row.stock_code}", row.message)
             session.commit()
+
+    @staticmethod
+    def reservation(
+        session: Session, order: TradeOrder
+    ) -> BuyReservation | SellReservation:
+        model = BuyReservation if order.side == "buy" else SellReservation
+        return session.get_one(model, order.reservation_id)
+
+    def refresh(self) -> None:
+        """
+        串行查询并保存可靠账户、委托及成交证据；失败不保存部分结果。
+        """
+        with self._lock, Session(self.engine) as session:
+            try:
+                self._query(session)
+            except Exception:
+                session.rollback()
+                self._pause(
+                    session,
+                    "account",
+                    "账户整体查询失败或证据不完整，保留原持仓及预占并等待核对。",
+                )
+                session.commit()
+                raise SourceError(
+                    "account_query_failed",
+                    "账户整体查询失败或证据不完整，不能提交新委托。",
+                ) from None
 
     @staticmethod
     def pending(order: TradeOrder) -> PendingOrder:
@@ -84,7 +115,7 @@ class OrderService:
                     }
                     | {
                         "reservation": self._reservation_view(
-                            session.get_one(BuyReservation, row.reservation_id)
+                            self.reservation(session, row)
                         )
                     }
                     for row in orders
@@ -107,11 +138,13 @@ class OrderService:
             }
 
     @staticmethod
-    def _reservation_view(row: BuyReservation) -> dict[str, Any]:
+    def _reservation_view(row: BuyReservation | SellReservation) -> dict[str, Any]:
         return {
             "quantity": row.quantity,
-            "principal_yuan": row.principal_yuan,
-            "fee_yuan": row.fee_yuan,
+            "principal_yuan": row.principal_yuan
+            if isinstance(row, BuyReservation)
+            else "0.00",
+            "fee_yuan": row.fee_yuan if isinstance(row, BuyReservation) else "0.00",
             "status": row.status,
         }
 
@@ -150,50 +183,95 @@ class OrderService:
                 )
                 session.add(order)
                 session.commit()
-                if not self.terminal.capabilities().accepted:
-                    order.message = self.terminal.capabilities().message
-                    session.commit()
-                    continue
-                reservation = session.get_one(BuyReservation, order.reservation_id)
-                try:
-                    self._preflight(session, order)
-                except SourceError as exc:
-                    order.status = reservation.status = "blocked"
-                    order.message = str(exc)
-                    reservation.quantity = 0
-                    reservation.principal_yuan = reservation.fee_yuan = "0.00"
-                    if exc.code.startswith("account_"):
-                        self._pause(session, "account", str(exc))
-                    session.commit()
-                    continue
-                order.status = reservation.status = "submitting"
-                order.possible_send_at = self.clock().isoformat()
-                session.commit()
-                try:
-                    self.terminal.submit(self.pending(order))
-                except Exception:
-                    session.rollback()
-                    order = session.get_one(TradeOrder, order.order_id)
-                    reservation = session.get_one(BuyReservation, order.reservation_id)
-                    order.status = reservation.status = "unknown"
-                    order.message = "委托可能已发送；保留预占并等待查询，不会重发。"
-                    self._pause(session, f"stock:{order.stock_code}", order.message)
-                    session.commit()
-                    continue
-                try:
-                    self._query(session)
-                except Exception:
-                    session.rollback()
-                    order = session.get_one(TradeOrder, order.order_id)
-                    reservation = session.get_one(BuyReservation, order.reservation_id)
-                    order.status = reservation.status = "unknown"
-                    order.message = "发送后整体查询失败；保留预占并暂停全账户新委托。"
-                    self._pause(session, "account", order.message)
-                    self._pause(session, f"stock:{order.stock_code}", order.message)
-                    session.commit()
+                self.submit_order(order.order_id, self._preflight)
             task.message = (
                 "买入计划与委托进度已保存；受理和成交须分别以可靠查询证据确认。"
             )
+
+    def submit_order(
+        self, order_id: str, preflight: Callable[[Session, TradeOrder], None]
+    ) -> None:
+        """
+        共用买卖发送边界；发送前持久化，可能发送后保留未知状态及预占。
+        """
+        with self._lock, Session(self.engine) as session:
+            order = session.get_one(TradeOrder, order_id)
+            if order.status != "pending_submit":
+                return
+            if not self.terminal.capabilities().accepted:
+                order.message = self.terminal.capabilities().message
+                session.commit()
+                return
+            reservation = self.reservation(session, order)
+            try:
+                preflight(session, order)
+            except SourceError as exc:
+                order.status = reservation.status = "blocked"
+                order.message = str(exc)
+                reservation.quantity = 0
+                if isinstance(reservation, BuyReservation):
+                    reservation.principal_yuan = reservation.fee_yuan = "0.00"
+                if exc.code.startswith("account_"):
+                    self._pause(session, "account", str(exc))
+                session.commit()
+                return
+            order.status = reservation.status = "submitting"
+            order.possible_send_at = self.clock().isoformat()
+            session.commit()
+            try:
+                self.terminal.submit(self.pending(order))
+            except Exception:
+                session.rollback()
+                order = session.get_one(TradeOrder, order_id)
+                self.reservation(session, order).status = order.status = "unknown"
+                order.message = "委托可能已发送；保留预占并等待查询，不会重发。"
+                self._pause(session, f"stock:{order.stock_code}", order.message)
+                session.commit()
+                return
+            try:
+                self._query(session)
+            except Exception:
+                session.rollback()
+                order = session.get_one(TradeOrder, order_id)
+                self.reservation(session, order).status = order.status = "unknown"
+                order.message = "发送后整体查询失败；保留预占并暂停全账户新委托。"
+                self._pause(session, "account", order.message)
+                self._pause(session, f"stock:{order.stock_code}", order.message)
+                session.commit()
+
+    def _sell_fill(self, session: Session, order: TradeOrder, quantity: int) -> None:
+        reservation = session.get_one(SellReservation, order.reservation_id)
+        allocations = json.loads(reservation.allocations)
+        remaining = quantity
+        released = Decimal(0)
+        for allocation in allocations:
+            take = min(remaining, allocation["quantity"])
+            if not take:
+                continue
+            lot = session.get_one(PositionLot, allocation["lot_id"])
+            if take > lot.quantity:
+                raise SourceError(
+                    "sell_fill_invalid", "卖出成交超过对应股池份额，需核对。"
+                )
+            principal = Decimal(lot.principal_yuan)
+            cost = (
+                principal
+                if take == lot.quantity
+                else (principal * take / lot.quantity).quantize(Decimal("0.01"))
+            )
+            lot.quantity -= take
+            lot.principal_yuan = money(principal - cost)
+            allocation["quantity"] -= take
+            remaining -= take
+            released += cost
+        if remaining:
+            raise SourceError("sell_fill_invalid", "卖出成交超过已预占的成交批次份额。")
+        reservation.allocations = json.dumps(allocations, ensure_ascii=False)
+        position = session.get_one(
+            PoolPositionLedger, (order.pool_id, order.stock_code)
+        )
+        position.quantity -= quantity
+        position.principal_yuan = money(Decimal(position.principal_yuan) - released)
 
     def _preflight(self, session: Session, order: TradeOrder) -> None:
         from trading.buying import ACTIVE_RESERVATIONS
@@ -391,7 +469,10 @@ class OrderService:
                 for row in orders
                 if row.contract_no == fill.contract_no
                 and row.stock_code == fill.stock_code
-                and row.trading_date == fill.trading_date.isoformat()
+                and row.trading_date == fill.original_order_date.isoformat()
+                and row.trading_date
+                <= fill.trading_date.isoformat()
+                <= self.buying.calendar.today().isoformat()
             ]
             if len(matching) != 1:
                 continue
@@ -417,7 +498,14 @@ class OrderService:
                 or not fill.fee_yuan.is_finite()
                 or fill.fee_yuan < 0
                 or order.filled_quantity + fill.quantity > order.quantity
-                or fill.amount_yuan > Decimal(order.price_yuan) * fill.quantity
+                or (
+                    order.side == "buy"
+                    and fill.amount_yuan > Decimal(order.price_yuan) * fill.quantity
+                )
+                or (
+                    order.side == "sell"
+                    and fill.amount_yuan < Decimal(order.price_yuan) * fill.quantity
+                )
             ):
                 raise SourceError("fill_invalid", "成交证据的数量、金额或费用无效。")
             session.add(
@@ -434,21 +522,41 @@ class OrderService:
                     fee_yuan=money(fill.fee_yuan),
                 )
             )
-            position = session.get(
-                PoolPositionLedger, (order.pool_id, order.stock_code)
-            )
-            if position is None:
-                position = PoolPositionLedger(
-                    pool_id=order.pool_id,
-                    stock_code=order.stock_code,
-                    quantity=0,
-                    principal_yuan="0.00",
+            if order.side == "buy":
+                session.add(
+                    PositionLot(
+                        lot_id="|".join(key),
+                        pool_id=order.pool_id,
+                        stock_code=order.stock_code,
+                        filled_on=key[0],
+                        quantity=fill.quantity,
+                        principal_yuan=money(fill.amount_yuan),
+                        duration_due=False,
+                        timed_due=False,
+                    )
                 )
-                session.add(position)
-            position.quantity += fill.quantity
-            position.principal_yuan = money(
-                Decimal(position.principal_yuan) + fill.amount_yuan
-            )
+                position = session.get(
+                    PoolPositionLedger, (order.pool_id, order.stock_code)
+                )
+                if position is None:
+                    position = PoolPositionLedger(
+                        pool_id=order.pool_id,
+                        stock_code=order.stock_code,
+                        quantity=0,
+                        principal_yuan="0.00",
+                    )
+                    session.add(position)
+                position.quantity += fill.quantity
+                position.principal_yuan = money(
+                    Decimal(position.principal_yuan) + fill.amount_yuan
+                )
+            else:
+                self._sell_fill(session, order, fill.quantity)
+            holding = session.get(AccountHolding, order.stock_code)
+            if holding is not None:
+                holding.expected_quantity += (
+                    fill.quantity if order.side == "buy" else -fill.quantity
+                )
             order.filled_quantity += fill.quantity
             order.filled_amount_yuan = money(
                 Decimal(order.filled_amount_yuan) + fill.amount_yuan
@@ -463,9 +571,7 @@ class OrderService:
             if evidence is None:
                 if order.status == "submitting":
                     order.status = "unknown"
-                    session.get_one(
-                        BuyReservation, order.reservation_id
-                    ).status = "unknown"
+                    self.reservation(session, order).status = "unknown"
                     order.message = (
                         "查询未发现可关联受理证据，委托可能已发送；保留预占并核对。"
                     )
@@ -494,15 +600,23 @@ class OrderService:
                 if order.filled_quantity
                 else evidence.status
             )
-            reservation = session.get_one(BuyReservation, order.reservation_id)
+            reservation = self.reservation(session, order)
             reservation.status = order.status
             reservation.quantity = order.quantity - order.filled_quantity
-            reservation.principal_yuan = money(
-                Decimal(order.price_yuan) * reservation.quantity
-            )
+            if isinstance(reservation, BuyReservation):
+                reservation.principal_yuan = money(
+                    Decimal(order.price_yuan) * reservation.quantity
+                )
             if order.status in ENDED_ORDERS:
                 reservation.quantity = 0
-                reservation.principal_yuan = reservation.fee_yuan = "0.00"
+                if isinstance(reservation, BuyReservation):
+                    reservation.principal_yuan = reservation.fee_yuan = "0.00"
+                elif order.status in ("cancelled", "rejected"):
+                    self._pause(
+                        session,
+                        f"sell:{order.pool_id}:{order.stock_code}",
+                        "卖出已拒绝或已撤余量，请明确恢复该股池该股票卖出检查。",
+                    )
                 if order.status == "cancelled":
                     order.cancel_status = "confirmed"
             order.updated_at = self.clock().isoformat()
@@ -523,13 +637,34 @@ class OrderService:
             ledger_totals[position.stock_code] = (
                 ledger_totals.get(position.stock_code, 0) + position.quantity
             )
-        if any(
-            quantity > account_qty.get(stock, 0)
-            for stock, quantity in ledger_totals.items()
-        ):
-            raise SourceError(
-                "account_mismatch", "股池归属数量超过可靠账户持仓，暂停全账户等待核对。"
+        old_codes = {row.stock_code for row in session.scalars(select(AccountHolding))}
+        for stock in sorted(old_codes | set(account_qty) | set(ledger_totals)):
+            quantity = account_qty.get(stock, 0)
+            evidence = next(
+                (row for row in snapshot.positions if row.stock_code == stock), None
             )
+            holding = session.get(AccountHolding, stock)
+            if holding is None:
+                holding = AccountHolding(
+                    stock_code=stock,
+                    quantity=quantity,
+                    sellable_quantity=0,
+                    expected_quantity=quantity,
+                    external_quantity=max(0, quantity - ledger_totals.get(stock, 0)),
+                    fetched_at=snapshot.fetched_at.isoformat(),
+                )
+                session.add(holding)
+            if quantity != holding.expected_quantity or quantity < ledger_totals.get(
+                stock, 0
+            ):
+                self._pause(
+                    session,
+                    f"stock:{stock}",
+                    "账户持仓与系统成交及原有份额不符，请核对外部手工交易。",
+                )
+            holding.quantity = quantity
+            holding.sellable_quantity = evidence.sellable_quantity if evidence else 0
+            holding.fetched_at = snapshot.fetched_at.isoformat()
         session.commit()
 
     def _pause(self, session: Session, scope: str, message: str) -> None:
@@ -547,6 +682,7 @@ class OrderService:
                     if (
                         task.trigger != "manual"
                         or original is None
+                        or original.side != "buy"
                         or original.status not in ("rejected", "cancelled")
                         or original.filled_quantity
                     ):

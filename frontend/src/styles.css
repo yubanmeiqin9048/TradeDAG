@@ -188,3 +188,9 @@ dialog { max-width: 480px; border: 1px solid #dce1e7; border-radius: 8px; paddin
 dialog::backdrop { background: #17212f66; }
 dialog h2 { margin-top: 0; }
 dialog p { line-height: 1.65; }
+.holding-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px 0; }
+.holding-controls select { padding: 8px 12px; border: 1px solid #dce1e7; border-radius: 6px; color: #17212f; background: #fff; }
+.holding-check { padding: 16px 0; border-bottom: 1px solid #dce1e7; }
+.holding-result { display: grid; grid-template-columns: 80px 180px 1fr auto; gap: 12px; align-items: start; padding: 12px 0; }
+.holding-result p { margin: 0; }
+@media (max-width: 700px) { .holding-result { grid-template-columns: 1fr; gap: 6px; } }

@@ -55,6 +55,7 @@ class TerminalFill:
     quantity: int
     amount_yuan: Decimal
     fee_yuan: Decimal
+    original_order_date: date
 
 
 @dataclass(frozen=True)

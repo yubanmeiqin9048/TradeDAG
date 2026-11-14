@@ -11,9 +11,10 @@ from sqlalchemy.orm import Session
 
 from trading.buying import BuyingService
 from trading.market_data import SHANGHAI, Clock, utc_now
-from trading.models import BusinessSettings, TaskRecord
+from trading.models import BusinessSettings, TaskRecord, TradeOrder
 from trading.orders import OrderService
 from trading.pools import PoolService
+from trading.selling import SellingService
 
 Action = Literal[
     "status_check",
@@ -21,6 +22,7 @@ Action = Literal[
     "screen_candidates",
     "buy_check",
     "sell_check",
+    "sell_resume",
     "order_query",
     "order_cancel",
     "order_retry",
@@ -77,12 +79,14 @@ class TaskService:
         pools: PoolService | None = None,
         buying: BuyingService | None = None,
         orders: OrderService | None = None,
+        selling: SellingService | None = None,
         clock: Clock = utc_now,
     ) -> None:
         self.status_check = status_check
         self.pools = pools
         self.buying = buying
         self.orders = orders
+        self.selling = selling
         self.clock = clock
         self.engine = engine
         self.terminal_available = terminal_available
@@ -122,11 +126,21 @@ class TaskService:
                 return TaskProgress.model_validate(existing)
             config = session.get_one(BusinessSettings, 1)
             now = self.clock().isoformat()
+            capture_target = request.target_id
+            if request.action == "sell_resume":
+                original = session.get(TradeOrder, request.target_id)
+                capture_target = original.pool_id if original else None
             version, snapshot = (
-                self.pools.capture(session, request.target_id)
+                self.pools.capture(session, capture_target)
                 if self.pools is not None
                 and request.action
-                in {"pull_candidates", "screen_candidates", "buy_check"}
+                in {
+                    "pull_candidates",
+                    "screen_candidates",
+                    "buy_check",
+                    "sell_check",
+                    "sell_resume",
+                }
                 else (config.version, None)
             )
             task = TaskRecord(
@@ -180,6 +194,11 @@ class TaskService:
                 self.buying.execute(task)
                 if task.status == "completed" and self.orders is not None:
                     self.orders.submit_plan(task)
+            elif (
+                task.action in {"sell_check", "sell_resume"}
+                and self.selling is not None
+            ):
+                self.selling.execute(task)
             elif (
                 task.action in {"order_query", "order_cancel", "order_retry"}
                 and self.orders is not None

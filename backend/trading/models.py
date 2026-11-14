@@ -199,3 +199,50 @@ class TradingPause(Base):
     scope: Mapped[str] = mapped_column(primary_key=True)
     message: Mapped[str]
     updated_at: Mapped[str]
+
+
+class PositionLot(Base):
+    __tablename__ = "position_lots"
+
+    lot_id: Mapped[str] = mapped_column(primary_key=True)
+    pool_id: Mapped[str]
+    stock_code: Mapped[str]
+    filled_on: Mapped[str]
+    quantity: Mapped[int]
+    principal_yuan: Mapped[str]
+    duration_due: Mapped[bool] = mapped_column(default=False)
+    timed_due: Mapped[bool] = mapped_column(default=False)
+
+
+class SellReservation(Base):
+    __tablename__ = "sell_reservations"
+
+    reservation_id: Mapped[str] = mapped_column(primary_key=True)
+    operation_id: Mapped[str]
+    pool_id: Mapped[str]
+    stock_code: Mapped[str]
+    quantity: Mapped[int]
+    status: Mapped[str]
+    allocations: Mapped[str]
+    triggers: Mapped[str]
+    created_at: Mapped[str]
+
+
+class AccountHolding(Base):
+    __tablename__ = "account_holdings"
+
+    stock_code: Mapped[str] = mapped_column(primary_key=True)
+    quantity: Mapped[int]
+    sellable_quantity: Mapped[int]
+    expected_quantity: Mapped[int]
+    external_quantity: Mapped[int]
+    fetched_at: Mapped[str]
+
+
+class SellCheck(Base):
+    __tablename__ = "sell_checks"
+
+    operation_id: Mapped[str] = mapped_column(primary_key=True)
+    pool_id: Mapped[str]
+    items: Mapped[str]
+    created_at: Mapped[str]

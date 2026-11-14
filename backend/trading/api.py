@@ -102,6 +102,10 @@ def create_app(
     def status() -> dict[str, object]:
         return app.state.runtime.status()
 
+    @app.get("/api/holdings")
+    def holdings() -> dict[str, Any]:
+        return app.state.runtime.selling.view()
+
     @app.get("/api/orders")
     def orders() -> dict[str, Any]:
         return app.state.runtime.orders.view()

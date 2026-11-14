@@ -27,6 +27,7 @@ from trading.models import (
     TaskRecord,
 )
 from trading.pool_source import SOURCE_OPTIONS, PoolSource, SourceKey
+from trading.sell_rules import SellConfiguration
 
 
 class PoolConfiguration(BaseModel):
@@ -43,6 +44,7 @@ class PoolConfiguration(BaseModel):
 
     factors: list[FactorConfiguration] = Field(default_factory=list)
     buying: BudgetConfiguration | None = None
+    selling: SellConfiguration | None = None
 
     @field_validator("factors")
     @classmethod

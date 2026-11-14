@@ -170,6 +170,7 @@ def test_partial_fills_are_deduplicated_keep_slot_and_cancel_waits_for_evidence(
                 200,
                 Decimal("1980"),
                 Decimal("2"),
+                original_order_date=NOW.date(),
             )
         ]
         terminal.orders[0] = replace(
@@ -193,7 +194,14 @@ def test_partial_fills_are_deduplicated_keep_slot_and_cancel_waits_for_evidence(
         assert runtime.pools.get("a")["budget"]["reserved_principal_yuan"] == "7000.00"
         terminal.fills.append(
             TerminalFill(
-                "f2", "0000123", "000001", NOW.date(), 100, Decimal("990"), Decimal("1")
+                "f2",
+                "0000123",
+                "000001",
+                NOW.date(),
+                100,
+                Decimal("990"),
+                Decimal("1"),
+                original_order_date=NOW.date(),
             )
         )
         terminal.orders[0] = replace(
@@ -286,6 +294,7 @@ def test_incomplete_fill_evidence_rolls_back_before_unknown_and_global_pause(
                     100,
                     Decimal("1000"),
                     Decimal("1"),
+                    original_order_date=NOW.date(),
                 ),
                 TerminalFill(
                     "bad",
@@ -295,6 +304,7 @@ def test_incomplete_fill_evidence_rolls_back_before_unknown_and_global_pause(
                     900,
                     Decimal("9000"),
                     Decimal("1"),
+                    original_order_date=NOW.date(),
                 ),
             ]
             return result
