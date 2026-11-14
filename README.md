@@ -20,16 +20,16 @@ Windows 使用 `.venv\Scripts\python.exe`、`.venv\Scripts\pip.exe`，并以 Pow
 
 ## 部署配置
 
-优先级为 `TRADING_*` 环境变量 > 本机 TOML 文件 > 默认值。使用 `TRADING_CONFIG` 或 `--config` 指定文件，默认读取当前目录 `.trading.toml`。示例：
+优先级为 `TRADING_*` 环境变量 > 本机 TOML 文件 > 默认值。先使用 `TRADING_DATA_DIR` 选择数据目录；Linux 默认为 `${XDG_DATA_HOME:-~/.local/share}/lightweight-trading`，Windows 适配目标为 `%LOCALAPPDATA%/LightweightTrading`。随后读取该目录中的 `config.toml`；TOML 不允许重定向数据目录。使用 `TRADING_CONFIG` 或 `--config` 可显式选择其他本机配置文件，备份记录并恢复实际配置路径。示例：
 
 ```toml
-data_dir = 'C:\本机交易数据'
+config_version = 1
 port = 8765
 # terminal_path = 'C:\交易终端\xiadan.exe'
 # source_token = '在本机填写凭据'
 ```
 
-支持 `host`（只能 `127.0.0.1`）、`port`、`data_dir`、`static_dir`、`terminal_path`、`source_token`。对应变量如 `TRADING_PORT`、`TRADING_SOURCE_TOKEN`。凭据仅显示“是否配置”，不回传页面或错误；不要将本机配置提交到 Git。股池等业务配置只从数据库管理，不接受 TOML 业务字段。自动买入和自动卖出首次和重启后均关闭。
+支持 `host`（只能 `127.0.0.1`）、`port`、`static_dir`、`terminal_path`、`source_token`。对应变量如 `TRADING_PORT`、`TRADING_SOURCE_TOKEN`。凭据仅显示“是否配置”，不回传页面或错误；不要将本机配置提交到 Git。股池等业务配置只从数据库管理，不接受 TOML 业务字段。自动买入和自动卖出首次和重启后均关闭。
 
 所有操作 API 要求 `Host: 127.0.0.1:<端口>`、本机客户端和精确 `Origin: http://127.0.0.1:<端口>`，浏览器自动提供 Origin。只开放管理 UI 与同源调用。
 
@@ -87,3 +87,24 @@ BaoStock 0.9.4 提供项目共用交易日历与不复权日线。核心在启�
 可信因子放在所选数据目录的 `factors/*.py`，仅在核心启动时读取，不热加载。每个文件公开一个 `FACTOR: trading.factors.FactorDefinition`，提供唯一标识、中文名称、严格的 Pydantic 参数模型、`required_history(parameters) -> int`（截至昨日所需交易日数，零表示不需历史）、`evaluate(inputs, parameters) -> FactorValue`，以及可选 `needs_opening=True`。`FactorInputs` 提供证券代码、本次交易日、只读日线元组和已校验开盘涨幅；参数是只读映射，结果声明有限 Decimal 指标、中文条件、布尔通过和中文原因。不得自行请求数据、修改输入/外部状态或调用交易终端。
 
 加载失败或重复标识阻止引用配置；运行异常或非法返回只使相关股票该项不可计算，继续其他项和股票。管理页面没有代码上传、编辑或执行入口。同进程加载按可信代码处理，不提供安全沙箱或卡死恢复保证；仅安装自己审核过的代码，修改后重启核心。
+
+
+## 中断核对与停机备份恢复
+
+重启关闭自动买卖，串行读取旧动作并查询资金、持仓、委托及成交；明确未发送的旧动作结束并释放预占，可能发送者保留未知与预占，不补发。已受理委托继续跟踪，跨日空查询不视为终态。委托页面可逐单填写合同、原委托日、真实成交编号、实际成交日、累计金额及费用和股池份额；通过核对后仍须另行恢复指定暂停范围，自动买卖继续关闭。
+
+关闭核心停止接收任务和后续发送，最多等待两秒；外部调用尚未返回时，管理生命周期可以退出，但宿主进程仍活着时继续保留数据目录锁和依赖资源，直至后台工作线程真实结束。不强杀终端、不自动撤单。进程结束后，下次启动仍依据持久化的可能发送证据核对。
+
+```sh
+.venv/bin/python -m trading backup
+.venv/bin/python -m trading migrate
+.venv/bin/python -m trading restore --backup /独立数据目录/backups/backup-完整目录名
+```
+
+以上入口均须核心已停止并取得同一目录锁；占用时拒绝。备份包含 SQLite 一致快照、本机配置原文、程序/数据库/配置版本、时间、大小及 SHA-256 清单，环境变量凭据不写入备份。本机配置及备份可能含凭据，使用仅当前用户可读写的文件权限保存。
+
+迁移先完整备份再设置维护记录并显式升级；失败或中断保留现场及备份并禁止普通启动。恢复先校验哈希、数据库完整性和兼容版本，替换前保留当前一致副本；当前数据已损坏时保留原始现场副本。恢复失败留下维护记录，不换空库；不支持反向迁移。
+
+旧备份恢复后全账户暂停。委托页面展示备份后缺失的委托、成交及股池归属差异；必须核对完整历史覆盖和逐笔证据，账户总持仓一致不足以解除暂停。缺少历史覆盖、损坏现场无法可靠重建或发现无法关联归属的交易时继续暂停，先补齐终端及人工证据。生产终端查询与历史覆盖尚待 Windows 实机验收，因此生产恢复不会凭离线测试自动开放交易。
+
+公开恢复入口：`OrderService.reconcile(ManualReconciliationRequest)`、`resume(ResumeRequest)`、`catch_up(RecoveryCatchupRequest)`；API 为 `POST /api/orders/reconcile`、`POST /api/recovery/resume`、`POST /api/recovery/catch-up`。所有核对及恢复请求使用稳定标识并保留成功/失败审计，重复同一请求返回原记录。

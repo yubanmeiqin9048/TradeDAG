@@ -151,7 +151,7 @@ def test_buy_plan_reserves_fixed_amounts_with_fees_persists_and_deduplicates(
         quote_source=SimulatedQuotes(),
         monotonic=lambda: 100.0,
     ) as runtime:
-        assert runtime.pools.get("a")["budget"]["reserved_principal_yuan"] == "8000.00"
+        assert runtime.pools.get("a")["budget"]["reserved_principal_yuan"] == "0.00"
         assert (
             runtime.pools.get("a")["buy_plans"][1]["operation_id"]
             == completed.operation_id

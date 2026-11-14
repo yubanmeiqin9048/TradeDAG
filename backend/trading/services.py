@@ -1,7 +1,6 @@
 import json
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
-from threading import Lock
+from threading import Condition, Thread
 from typing import Literal
 from uuid import uuid4
 
@@ -90,10 +89,10 @@ class TaskService:
         self.clock = clock
         self.engine = engine
         self.terminal_available = terminal_available
-        self._executor = ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="trading-task"
-        )
-        self._lock = Lock()
+        self._lock = Condition()
+        self._stopping = False
+        self._active = False
+        self._initial_check = status_check is not None
         self._queue: list[tuple[int, str]] = []
         with Session(engine) as session:
             session.execute(
@@ -107,8 +106,8 @@ class TaskService:
                 )
             )
             session.commit()
-        if status_check is not None:
-            self._executor.submit(status_check)
+        self._worker = Thread(target=self._run, name="trading-task", daemon=True)
+        self._worker.start()
 
     def submit(self, request: OperationRequest, trigger: Trigger) -> TaskProgress:
         with self._lock, Session(self.engine) as session:
@@ -124,6 +123,8 @@ class TaskService:
                         "该请求标识已用于其他操作，请查询原任务或使用新标识。"
                     )
                 return TaskProgress.model_validate(existing)
+            if self._stopping:
+                raise RequestConflict("核心正在停止，不能接收新任务。")
             config = session.get_one(BusinessSettings, 1)
             now = self.clock().isoformat()
             capture_target = request.target_id
@@ -164,16 +165,44 @@ class TaskService:
             progress = TaskProgress.model_validate(task)
             order = int(json.loads(snapshot)["processing_order"]) if snapshot else 0
             self._queue.append((order, task.operation_id))
-            self._executor.submit(self._next)
+            self._lock.notify_all()
             return progress
 
-    def _next(self) -> None:
-        with self._lock:
-            if not self._queue:
-                return
-            index = min(range(len(self._queue)), key=lambda i: self._queue[i][0])
-            _, operation_id = self._queue.pop(index)
-        self._execute(operation_id)
+    def _run(self) -> None:
+        if self._initial_check:
+            try:
+                assert self.status_check is not None
+                self.status_check()
+            except BaseException:
+                pass
+            finally:
+                with self._lock:
+                    self._initial_check = False
+                    self._lock.notify_all()
+        while True:
+            with self._lock:
+                self._lock.wait_for(lambda: self._stopping or bool(self._queue))
+                if self._stopping:
+                    return
+                index = min(range(len(self._queue)), key=lambda i: self._queue[i][0])
+                _, operation_id = self._queue.pop(index)
+                self._active = True
+            try:
+                self._execute(operation_id)
+            except BaseException:
+                with Session(self.engine) as session:
+                    task = session.get_one(TaskRecord, operation_id)
+                    task.status = "failed"
+                    task.error_code = "operation_failed"
+                    task.message = (
+                        "任务执行异常，已保存中断记录；请查询具体委托，不自动重发。"
+                    )
+                    task.updated_at = self.clock().isoformat()
+                    session.commit()
+            finally:
+                with self._lock:
+                    self._active = False
+                    self._lock.notify_all()
 
     def _execute(self, operation_id: str) -> None:
         with Session(self.engine) as session:
@@ -232,7 +261,28 @@ class TaskService:
             return [TaskProgress.model_validate(row) for row in rows]
 
     def wait(self) -> None:
-        self._executor.submit(lambda: None).result()
+        with self._lock:
+            self._lock.wait_for(
+                lambda: not self._initial_check and not self._active and not self._queue
+            )
 
-    def close(self) -> None:
-        self._executor.shutdown(wait=True)
+    def stop_accepting(self) -> None:
+        with self._lock:
+            self._stopping = True
+            if self.orders is not None:
+                self.orders.stop_submissions()
+            with Session(self.engine) as session:
+                for _, operation_id in self._queue:
+                    task = session.get_one(TaskRecord, operation_id)
+                    task.status = "interrupted"
+                    task.error_code = "shutdown"
+                    task.message = "核心停止前尚未执行，动作结束，不自动补发。"
+                    task.updated_at = self.clock().isoformat()
+                session.commit()
+            self._queue.clear()
+            self._lock.notify_all()
+
+    def close(self, timeout: float = 2.0) -> bool:
+        self.stop_accepting()
+        self._worker.join(timeout=max(0, timeout))
+        return not self._worker.is_alive()

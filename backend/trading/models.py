@@ -246,3 +246,28 @@ class SellCheck(Base):
     pool_id: Mapped[str]
     items: Mapped[str]
     created_at: Mapped[str]
+
+
+class ReconciliationRecord(Base):
+    __tablename__ = "reconciliation_records"
+
+    request_id: Mapped[str] = mapped_column(primary_key=True)
+    order_id: Mapped[str | None]
+    scope: Mapped[str]
+    evidence: Mapped[str]
+    status: Mapped[str]
+    message: Mapped[str]
+    created_at: Mapped[str]
+
+
+class RecoveryRecord(Base):
+    __tablename__ = "recovery_records"
+
+    recovery_id: Mapped[str] = mapped_column(primary_key=True)
+    backup_path: Mapped[str]
+    backup_hash: Mapped[str]
+    backup_created_at: Mapped[str]
+    preserved_backup: Mapped[str]
+    differences: Mapped[str]
+    status: Mapped[str]
+    created_at: Mapped[str]

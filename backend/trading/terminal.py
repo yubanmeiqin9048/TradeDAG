@@ -74,6 +74,9 @@ class TerminalSnapshot:
     account: AccountSnapshot
     positions: tuple[AccountPosition, ...]
     message: str
+    history_start: date | None = None
+    history_end: date | None = None
+    history_complete: bool = False
 
 
 class Terminal(Protocol):

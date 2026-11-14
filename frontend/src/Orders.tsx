@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type OrderView, type TaskProgress } from "./api";
+import { Reconciliation, RecoveryActions } from "./Reconciliation";
 import { Button } from "./components/ui/button";
 
 const states: Record<string, string> = { pending_submit: "待提交", submitting: "提交待确认", accepted: "已受理", partially_filled: "部分成交", filled: "全部成交", cancelled: "已撤余量", rejected: "已拒绝", unknown: "结果未知", blocked: "发送前已阻止" };
@@ -8,6 +9,7 @@ type OrderAction = keyof typeof actionNames;
 type PendingAction = { request_id: string; action: OrderAction; target_id: string };
 
 export default function Orders() {
+  const [reconciling, setReconciling] = useState<OrderView["orders"][number] | null>(null);
   const [view, setView] = useState<OrderView | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -55,9 +57,11 @@ export default function Orders() {
           <td>{order.quantity} 股 × {order.price_yuan} 元<small className="source-label">{order.contract_no ?? "尚无合同号"}</small></td>
           <td>{order.filled_quantity} 股 / {order.filled_amount_yuan} 元<small className="source-label">实际费用 {order.filled_fee_yuan} 元</small></td>
           <td>{order.reservation.quantity} 股 / {order.reservation.principal_yuan} 元<small className="source-label">费用预占 {order.reservation.fee_yuan} 元</small></td>
-          <td><div className="order-actions"><Button variant="outline" disabled={busy} onClick={() => act("order_query", order.order_id)}>查询证据</Button>{order.contract_no && !["filled", "cancelled", "rejected", "blocked"].includes(order.status) && <Button variant="outline" disabled={busy || order.cancel_status === "pending"} onClick={() => act("order_cancel", order.order_id)}>撤销余量</Button>}{order.side !== "sell" && ["rejected", "cancelled"].includes(order.status) && order.filled_quantity === 0 && <Button variant="outline" disabled={busy} onClick={() => act("order_retry", order.order_id)}>重新尝试</Button>}{order.side === "sell" && ["rejected", "cancelled"].includes(order.status) && <Button variant="outline" disabled={busy} onClick={() => act("sell_resume", order.order_id)}>恢复卖出检查</Button>}</div><p>{order.message}</p><small className="operation-id">操作 {order.operation_id}</small></td>
+          <td><div className="order-actions"><Button variant="outline" disabled={busy} onClick={() => setReconciling(order)}>人工核对</Button><Button variant="outline" disabled={busy} onClick={() => act("order_query", order.order_id)}>查询证据</Button>{order.contract_no && !["filled", "cancelled", "rejected", "blocked"].includes(order.status) && <Button variant="outline" disabled={busy || order.cancel_status === "pending"} onClick={() => act("order_cancel", order.order_id)}>撤销余量</Button>}{order.side !== "sell" && ["rejected", "cancelled"].includes(order.status) && order.filled_quantity === 0 && <Button variant="outline" disabled={busy} onClick={() => act("order_retry", order.order_id)}>重新尝试</Button>}{order.side === "sell" && ["rejected", "cancelled"].includes(order.status) && <Button variant="outline" disabled={busy} onClick={() => act("sell_resume", order.order_id)}>恢复卖出检查</Button>}</div><p>{order.message}</p><small className="operation-id">操作 {order.operation_id}</small></td>
         </tr>)}</tbody></table></div>}
       </section>
+      {reconciling && <Reconciliation key={reconciling.order_id} order={reconciling} onRefresh={refresh} />}
+      <RecoveryActions view={view} onRefresh={refresh} />
       <section className="section"><h2>可靠成交明细</h2>{view.fills.length === 0 ? <p>尚无可靠成交证据，提交回显和合同号均不计为成交。</p> : <div className="candidate-table-wrap"><table className="candidate-table"><thead><tr><th>交易日</th><th>证券 / 股池</th><th>合同号 / 成交标识</th><th>股数</th><th>金额 / 实际费用（元）</th></tr></thead><tbody>{view.fills.map(fill => <tr key={`${fill.trading_date}:${fill.contract_no}:${fill.trade_id}`}><td>{fill.trading_date}</td><td>{fill.stock_code} / {fill.pool_id}</td><td>{fill.contract_no} / {fill.trade_id}</td><td>{fill.quantity}</td><td>{fill.amount_yuan} / {fill.fee_yuan}</td></tr>)}</tbody></table></div>}</section>
     </>}
     {progress && <div className="task-detail" aria-live="polite"><h3>操作进度 · {progress.status === "completed" ? "已完成" : progress.status === "blocked" ? "已阻止" : "待查询"}</h3><p>{progress.message}</p><p className="operation-id">操作标识：{progress.operation_id}</p><Button variant="outline" onClick={() => void queryProgress()}>查询任务进度</Button></div>}

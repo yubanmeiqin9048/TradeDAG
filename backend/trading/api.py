@@ -12,7 +12,12 @@ from pydantic import ValidationError
 from trading.buying import AccountSource
 from trading.config import Settings, StartupError
 from trading.deployment import open_runtime
-from trading.market_data import Clock, MarketDataSource, utc_now
+from trading.market_data import Clock, MarketDataSource, SourceError, utc_now
+from trading.orders import (
+    ManualReconciliationRequest,
+    RecoveryCatchupRequest,
+    ResumeRequest,
+)
 from trading.pool_source import PoolSource
 from trading.pools import PoolConfiguration, PoolNotFound
 from trading.quotes import MonotonicClock, QuoteSource
@@ -56,7 +61,8 @@ def create_app(
             try:
                 yield
             finally:
-                scheduler.shutdown(wait=True)
+                runtime.tasks.stop_accepting()
+                scheduler.shutdown(wait=False)
 
     app = FastAPI(
         title="本机交易管理", lifespan=lifespan, docs_url=None, redoc_url=None
@@ -109,6 +115,27 @@ def create_app(
     @app.get("/api/orders")
     def orders() -> dict[str, Any]:
         return app.state.runtime.orders.view()
+
+    @app.post("/api/orders/reconcile")
+    def reconcile_order(request: ManualReconciliationRequest) -> dict[str, Any]:
+        try:
+            return app.state.runtime.orders.reconcile(request)
+        except SourceError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+
+    @app.post("/api/recovery/resume")
+    def resume_scope(request: ResumeRequest) -> dict[str, Any]:
+        try:
+            return app.state.runtime.orders.resume(request)
+        except SourceError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+
+    @app.post("/api/recovery/catch-up")
+    def catch_up_recovery(request: RecoveryCatchupRequest) -> dict[str, Any]:
+        try:
+            return app.state.runtime.orders.catch_up(request)
+        except SourceError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
 
     @app.get("/api/pools")
     def pools() -> dict[str, Any]:

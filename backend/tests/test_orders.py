@@ -27,6 +27,7 @@ from trading.terminal import (
 
 class SimulatedTerminal:
     def __init__(self) -> None:
+        self.history_complete = False
         self.sent: list[PendingOrder] = []
         self.orders: list[TerminalOrder] = []
         self.fills: list[TerminalFill] = []
@@ -76,6 +77,9 @@ class SimulatedTerminal:
                 for code in {fill.stock_code for fill in self.fills}
             ),
             "测试完整查询",
+            history_start=NOW.date(),
+            history_end=NOW.date(),
+            history_complete=getattr(self, "history_complete", False),
         )
 
     def cancel(self, pending: PendingOrder) -> str:
@@ -440,3 +444,187 @@ def test_interruption_after_possible_send_recovers_as_unknown_without_replay(
             order["reservation"]["principal_yuan"] == "9000.00"
             and len(terminal.sent) == 1
         )
+
+
+def test_manual_order_reconciliation_is_audited_idempotent_and_resume_is_separate(
+    tmp_path: Path,
+) -> None:
+    from trading.orders import ManualReconciliationRequest, ResumeRequest
+
+    terminal = SimulatedTerminal()
+    terminal.fail_submit = True
+    with trading_runtime(tmp_path, terminal) as runtime:
+        run(runtime, "a", "buy_check", "buy")
+        original = runtime.orders.view()["orders"][0]
+        evidence = ManualReconciliationRequest(
+            request_id="manual-1",
+            order_id=original["order_id"],
+            contract_no="0000123",
+            trading_date=NOW.date(),
+            final_status="cancelled",
+            filled_quantity=0,
+            filled_amount_yuan="0",
+            filled_fee_yuan="0",
+            pool_id="a",
+            pool_quantity=0,
+            source="券商历史委托人工核实",
+        )
+        result = runtime.orders.reconcile(evidence)
+        assert result["status"] == "passed"
+        assert runtime.orders.reconcile(evidence) == result
+        view = runtime.orders.view()
+        assert view["orders"][0]["status"] == "cancelled"
+        assert view["orders"][0]["reservation"]["quantity"] == 0
+        assert view["pauses"] and len(view["reconciliations"]) == 1
+        assert runtime.overview()["automation"] == {"buy": False, "sell": False}
+        resumed = runtime.orders.resume(
+            ResumeRequest(request_id="resume-1", scope="stock:000001")
+        )
+        assert resumed["status"] == "passed"
+        assert runtime.orders.view()["pauses"] == []
+        assert runtime.overview()["automation"] == {"buy": False, "sell": False}
+        bad = evidence.model_copy(
+            update={"request_id": "conflict", "filled_quantity": 100}
+        )
+        assert runtime.orders.reconcile(bad)["status"] == "failed"
+        assert len(runtime.orders.view()["reconciliations"]) == 3
+
+
+def test_restart_releases_never_sent_actions_but_keeps_accepted_tracking(
+    tmp_path: Path,
+) -> None:
+    class PendingTerminal(SimulatedTerminal):
+        ready = False
+
+        def capabilities(self):
+            return TerminalCapabilities(self.ready, "测试尚未开放")
+
+    terminal = PendingTerminal()
+    with trading_runtime(tmp_path, terminal) as runtime:
+        run(runtime, "a", "buy_check", "not-sent")
+        assert runtime.orders.view()["orders"][0]["status"] == "pending_submit"
+        settings = runtime.settings
+    terminal.ready = True
+    with open_runtime(
+        settings,
+        market_source=TradingCalendar(),
+        clock=lambda: NOW,
+        account_source=SimulatedAccount(),
+        quote_source=SimulatedQuotes(),
+        terminal=terminal,
+    ) as runtime:
+        runtime.tasks.wait()
+        order = runtime.orders.view()["orders"][0]
+        assert order["status"] == "blocked" and order["reservation"]["quantity"] == 0
+        assert terminal.sent == []
+
+
+def test_manual_fill_uses_real_identity_and_conflicts_rollback_all_accounting(
+    tmp_path: Path,
+) -> None:
+
+    from trading.orders import FillEvidence, ManualReconciliationRequest
+
+    terminal = SimulatedTerminal()
+    terminal.fail_submit = True
+    with trading_runtime(tmp_path, terminal) as runtime:
+        run(runtime, "a", "buy_check", "buy")
+        order = runtime.orders.view()["orders"][0]
+        terminal.fills = [
+            TerminalFill(
+                "real-1",
+                "0000123",
+                "000001",
+                NOW.date(),
+                200,
+                Decimal("1980"),
+                Decimal("2"),
+                original_order_date=NOW.date(),
+            )
+        ]
+        evidence = ManualReconciliationRequest(
+            request_id="new-fill",
+            order_id=order["order_id"],
+            contract_no="0000123",
+            trading_date=NOW.date(),
+            final_status="cancelled",
+            filled_quantity=200,
+            filled_amount_yuan="1980",
+            filled_fee_yuan="2",
+            pool_id="a",
+            pool_quantity=200,
+            source="券商真实成交编号核对",
+            fills=[
+                FillEvidence(
+                    trade_id="real-1",
+                    trading_date=NOW.date(),
+                    quantity=200,
+                    amount_yuan="1980",
+                    fee_yuan="2",
+                )
+            ],
+        )
+        assert runtime.orders.reconcile(evidence)["status"] == "passed"
+        assert len(runtime.orders.view()["fills"]) == 1
+        assert runtime.pools.get("a")["budget"]["position_principal_yuan"] == "1980.00"
+        conflict = evidence.model_copy(
+            update={"request_id": "conflicting-fee", "filled_fee_yuan": Decimal("3")}
+        )
+        assert runtime.orders.reconcile(conflict)["status"] == "failed"
+        assert runtime.orders.view()["orders"][0]["filled_fee_yuan"] == "2.00"
+
+
+def test_shutdown_during_first_send_prevents_next_concrete_order(
+    tmp_path: Path,
+) -> None:
+    from threading import Event
+
+    entered, release = Event(), Event()
+
+    class BlockingTerminal(SimulatedTerminal):
+        def submit(self, pending: PendingOrder) -> str:
+            result = super().submit(pending)
+            entered.set()
+            release.wait(3)
+            return result
+
+    terminal = BlockingTerminal()
+    settings = Settings(data_dir=tmp_path / "data", source_token="fixture")
+    initialize_database(settings)
+    with open_runtime(
+        settings,
+        market_source=TradingCalendar(),
+        clock=lambda: NOW,
+        account_source=SimulatedAccount(),
+        quote_source=SimulatedQuotes(),
+        monotonic=lambda: 100.0,
+        terminal=terminal,
+        pool_source=SimulatedPools(
+            settings.source_token,
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(
+                    200,
+                    json=response(
+                        stocks=[
+                            {"stock_code": "000001", "stock_name": "甲"},
+                            {"stock_code": "600001", "stock_name": "乙"},
+                        ]
+                    ),
+                )
+            ),
+        ),
+    ) as runtime:
+        runtime.pools.save("a", configuration(buying=budget()))
+        run(runtime, "a", "pull_candidates", "pull")
+        run(runtime, "a", "screen_candidates", "screen")
+        from trading.services import OperationRequest
+
+        runtime.tasks.submit(
+            OperationRequest(request_id="buy", action="buy_check", target_id="a"),
+            "manual",
+        )
+        assert entered.wait(2)
+        assert runtime.close(timeout=0.01) is False
+        release.set()
+        runtime.tasks.wait()
+        assert len(terminal.sent) == 1

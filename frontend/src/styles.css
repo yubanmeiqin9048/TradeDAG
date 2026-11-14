@@ -194,3 +194,11 @@ dialog p { line-height: 1.65; }
 .holding-result { display: grid; grid-template-columns: 80px 180px 1fr auto; gap: 12px; align-items: start; padding: 12px 0; }
 .holding-result p { margin: 0; }
 @media (max-width: 700px) { .holding-result { grid-template-columns: 1fr; gap: 6px; } }
+.reconciliation-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px; margin-top: 16px; }
+.reconciliation-form label { display: grid; gap: 6px; }
+.reconciliation-form fieldset, .reconciliation-form > p { grid-column: 1 / -1; }
+.reconciliation-form fieldset { border: 1px solid var(--border); padding: 16px; }
+.reconciliation-form input, .reconciliation-form select { width: 100%; min-height: 40px; }
+.recovery-difference { display: flex; flex-wrap: wrap; align-items: start; gap: 8px; padding-block: 12px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.recovery-difference input { width: auto; }
+.recovery-difference small { flex-basis: 100%; overflow-wrap: anywhere; }

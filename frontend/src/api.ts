@@ -111,6 +111,8 @@ export interface ScreeningRound {
 }
 
 export interface OrderView {
+  reconciliations?: { request_id: string; scope: string; status: string; message: string; created_at: string }[];
+  recoveries?: { recovery_id: string; status: string; backup_created_at: string; differences: { table: string; identity: string[]; evidence: Record<string, unknown> }[] }[];
   terminal: { accepted: boolean; message: string };
   pauses: { scope: string; message: string }[];
   orders: { side?: "buy" | "sell"; order_id: string; operation_id: string; pool_id: string; stock_code: string; trading_date: string; configuration_version: number; quantity: number; price_yuan: string; status: string; contract_no: string | null; cancel_status: string; filled_quantity: number; filled_amount_yuan: string; filled_fee_yuan: string; message: string; reservation: { quantity: number; principal_yuan: string; fee_yuan: string } }[];

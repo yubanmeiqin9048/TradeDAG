@@ -1,7 +1,8 @@
 import sys
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Lock, Thread
 
 import httpx
 from alembic import command
@@ -12,6 +13,16 @@ from sqlalchemy import Connection, Engine, create_engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from trading.backups import (
+    check_guard,
+    configuration_path,
+    configuration_version,
+    create_backup,
+    database_revision,
+    guard_path,
+    install_backup,
+    write_guard,
+)
 from trading.baostock import BaoStockSource
 from trading.buying import AccountSource, BuyingService, PendingAccountSource
 from trading.config import Settings, StartupError
@@ -97,6 +108,7 @@ def migration_config(connection: Connection) -> Config:
 
 def initialize_database(settings: Settings) -> None:
     with data_directory_lock(settings) as data_dir:
+        check_guard(data_dir)
         if (data_dir / "trading.sqlite3").exists():
             raise StartupError("数据库已存在，初始化不会覆盖数据，请使用显式迁移。")
         engine = database_engine(data_dir)
@@ -126,6 +138,10 @@ class Runtime:
         monotonic: MonotonicClock | None = None,
         terminal: Terminal | None = None,
     ) -> None:
+        self._cleanup_lock = Lock()
+        self._closed = False
+        self._deferred = False
+        self._release_lock: Callable[[], None] | None = None
         self.settings = settings
         self.engine = engine
         self.clock = clock
@@ -177,15 +193,48 @@ class Runtime:
     def refresh_sources(self) -> None:
         from datetime import timedelta
 
-        today = self.calendar.today()
-        self.calendar.calendar(today - timedelta(days=40), today, refresh=True)
+        from trading.market_data import SourceError
 
-    def close(self) -> None:
-        self.tasks.close()
-        self.market_source.close()
-        self.pool_source.close()
-        self.quotes.close()
-        self.terminal.close()
+        try:
+            today = self.calendar.today()
+            self.calendar.calendar(today - timedelta(days=40), today, refresh=True)
+        finally:
+            view = self.orders.view()
+            if view["orders"] or view["recoveries"]:
+                try:
+                    self.orders.refresh()
+                except SourceError:
+                    pass
+
+    def _cleanup(self) -> None:
+        with self._cleanup_lock:
+            if self._closed:
+                return
+            self._closed = True
+            try:
+                self.market_source.close()
+                self.pool_source.close()
+                self.quotes.close()
+                self.terminal.close()
+            finally:
+                self.engine.dispose()
+                if self._release_lock is not None:
+                    self._release_lock()
+
+    def close(self, timeout: float = 2.0) -> bool:
+        if self.tasks.close(timeout):
+            self._cleanup()
+            return True
+        with self._cleanup_lock:
+            if not self._deferred:
+                self._deferred = True
+
+                def finish() -> None:
+                    self.tasks._worker.join()
+                    self._cleanup()
+
+                Thread(target=finish, name="trading-cleanup", daemon=True).start()
+        return False
 
     def overview(self) -> dict[str, object]:
         with Session(self.engine) as session:
@@ -266,7 +315,13 @@ def open_runtime(
     monotonic: MonotonicClock | None = None,
     terminal: Terminal | None = None,
 ) -> Generator[Runtime]:
-    with data_directory_lock(settings) as data_dir:
+    ownership = data_directory_lock(settings)
+    data_dir = ownership.__enter__()
+    runtime: Runtime | None = None
+    engine: Engine | None = None
+    try:
+        check_guard(data_dir)
+        configuration_version(configuration_path(settings))
         if not (data_dir / "trading.sqlite3").is_file():
             raise StartupError("数据库尚未初始化，请先执行 trading init。")
         engine = database_engine(data_dir)
@@ -294,6 +349,11 @@ def open_runtime(
                 monotonic=monotonic,
                 terminal=terminal,
             )
+
+            def release_ownership() -> None:
+                ownership.__exit__(None, None, None)
+
+            runtime._release_lock = release_ownership
             try:
                 yield runtime
             finally:
@@ -302,36 +362,72 @@ def open_runtime(
             raise StartupError(
                 "数据库无法读取，请检查完整性、版本和目录权限。"
             ) from None
-        finally:
-            engine.dispose()
+    finally:
+        if runtime is None:
+            if engine is not None:
+                engine.dispose()
+            ownership.__exit__(None, None, None)
+
+
+def backup_data(settings: Settings) -> Path:
+    with data_directory_lock(settings) as data_dir:
+        try:
+            return create_backup(settings, data_dir)
+        except Exception:
+            raise StartupError(
+                "停机备份失败，原数据未迁移，请检查完整性及目录权限。"
+            ) from None
+
+
+def restore_data(settings: Settings, backup: Path) -> Path:
+    with data_directory_lock(settings) as data_dir:
+        write_guard(data_dir, "restore", backup)
+        try:
+            config = Config()
+            config.set_main_option(
+                "script_location", str(Path(__file__).parent / "migrations")
+            )
+            expected = ScriptDirectory.from_config(config).get_current_head()
+            assert expected is not None
+            preserved = install_backup(settings, data_dir, backup, expected)
+            guard_path(data_dir).unlink()
+            return preserved
+        except Exception:
+            raise StartupError(
+                "恢复失败，请保留当前数据、恢复前副本及维护记录；禁止普通启动。"
+            ) from None
 
 
 def migrate_database(settings: Settings) -> None:
     with data_directory_lock(settings) as data_dir:
-        database_path = data_dir / "trading.sqlite3"
-        if not database_path.is_file():
-            raise StartupError("数据库尚未初始化，请先执行 trading init。")
+        check_guard(data_dir)
         engine = database_engine(data_dir)
+        backup: Path | None = None
         try:
-            with engine.begin() as connection:
-                config = migration_config(connection)
-                current = MigrationContext.configure(connection).get_current_revision()
-                scripts = ScriptDirectory.from_config(config)
+            current = database_revision(data_dir / "trading.sqlite3")
+            configuration_version(configuration_path(settings))
+            with engine.connect() as connection:
+                scripts = ScriptDirectory.from_config(migration_config(connection))
                 if current == scripts.get_current_head():
                     return
                 revisions = {r.revision for r in scripts.walk_revisions()}
                 if current not in revisions:
                     raise StartupError("数据库版本不受支持，禁止迁移或自动降级。")
-                import sqlite3
-                from datetime import UTC, datetime
-
-                timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
-                backup = data_dir / f"before-migrate-{timestamp}.sqlite3"
-                with sqlite3.connect(database_path) as source:
-                    with sqlite3.connect(backup) as destination:
-                        source.backup(destination)
-                command.upgrade(config, "head")
-        except (SQLAlchemyError, OSError):
-            raise StartupError("数据库迁移失败，请保留原数据及迁移前备份。") from None
+            backup = create_backup(settings, data_dir, prefix="before-migrate")
+            write_guard(data_dir, "migrate", backup)
+            with engine.begin() as connection:
+                command.upgrade(migration_config(connection), "head")
+            if (
+                database_revision(data_dir / "trading.sqlite3")
+                != scripts.get_current_head()
+            ):
+                raise StartupError("迁移后版本校验失败。")
+            guard_path(data_dir).unlink()
+        except StartupError:
+            raise
+        except Exception:
+            raise StartupError(
+                "数据库迁移失败，请保留原数据、迁移前备份及维护记录。"
+            ) from None
         finally:
             engine.dispose()

@@ -208,3 +208,44 @@ async def test_factor_api_reports_parameter_locations_and_exposes_screening_prog
         result = (await client.get("/api/pools/auction")).json()["screening"]
         assert result["trading_date"] == date(2026, 11, 13).isoformat()
         assert result["results"][0]["factors"][0]["value"] == "10.0"
+
+
+@pytest.mark.anyio
+async def test_concrete_reconciliation_and_scoped_resume_api_keep_audit(
+    tmp_path: Path, market_source: OfflineMarketSource
+) -> None:
+    settings = Settings(data_dir=tmp_path / "data")
+    initialize_database(settings)
+    app = create_app(settings, market_source=market_source)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 50000)),
+            base_url="http://127.0.0.1:8765",
+            headers={"Origin": "http://127.0.0.1:8765"},
+        ) as client,
+    ):
+        result = await client.post(
+            "/api/orders/reconcile",
+            json={
+                "request_id": "manual-missing",
+                "order_id": "missing",
+                "contract_no": "123",
+                "trading_date": "2026-11-13",
+                "final_status": "cancelled",
+                "filled_quantity": 0,
+                "filled_amount_yuan": "0",
+                "filled_fee_yuan": "0",
+                "pool_id": "a",
+                "pool_quantity": 0,
+                "source": "人工核实",
+            },
+        )
+        assert result.status_code == 200 and result.json()["status"] == "failed"
+        assert (await client.get("/api/orders")).json()["reconciliations"][0][
+            "request_id"
+        ] == "manual-missing"
+        invalid = await client.post(
+            "/api/recovery/resume", json={"request_id": "invalid", "scope": "all"}
+        )
+        assert invalid.status_code == 422 and "body.scope" in invalid.json()["fields"]

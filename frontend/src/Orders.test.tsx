@@ -28,3 +28,22 @@ test("委托页面区分累计成交和预占，撤单确认后保留稳定请�
   await waitFor(() => expect(requests).toHaveLength(2));
   expect(requests[0]).toBe(requests[1]);
 });
+
+test("从具体未知委托填写人工证据，失败保留输入且恢复为独立动作", async () => {
+  window.localStorage.clear();
+  const view = { terminal: { accepted: true, message: "测试终端" }, pauses: [{ scope: "stock:000001", message: "结果未知" }], reconciliations: [], recoveries: [], fills: [], orders: [{ order_id: "unknown1", pool_id: "a", stock_code: "000001", trading_date: "2026-11-13", configuration_version: 1, status: "unknown", quantity: 900, price_yuan: "10.00", contract_no: null, filled_quantity: 0, filled_amount_yuan: "0.00", filled_fee_yuan: "0.00", cancel_status: "none", message: "可能已发送", reservation: { quantity: 900, principal_yuan: "9000.00", fee_yuan: "5.00" } }] };
+  const requests: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/orders/reconcile") { requests.push(JSON.parse(init!.body as string)); return { ok: true, json: async () => ({ status: "failed", message: "核对未通过，归属证据不足" }) }; }
+    return { ok: true, json: async () => view };
+  }));
+  render(<Orders />);
+  fireEvent.click(await screen.findByRole("button", { name: "人工核对" }));
+  fireEvent.change(screen.getByLabelText("核实合同号"), { target: { value: "000123" } });
+  fireEvent.change(screen.getByLabelText("核对来源与说明"), { target: { value: "券商历史委托核实" } });
+  fireEvent.click(screen.getByRole("button", { name: "提交具体委托核对" }));
+  expect(await screen.findByText("核对未通过，归属证据不足")).toBeVisible();
+  expect(screen.getByLabelText("核实合同号")).toHaveValue("000123");
+  expect(requests[0]).toMatchObject({ order_id: "unknown1", pool_id: "a", contract_no: "000123", final_status: "cancelled" });
+  expect(screen.getByRole("button", { name: "明确恢复此范围" })).toBeVisible();
+});
