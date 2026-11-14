@@ -25,10 +25,12 @@ from trading.market_data import (
     utc_now,
 )
 from trading.models import BusinessSettings
+from trading.orders import OrderService
 from trading.pool_source import PoolSource
 from trading.pools import PoolService
 from trading.quotes import MonotonicClock, QuoteSource, TdxQuoteSource
 from trading.services import TaskService
+from trading.terminal import Terminal, XiadanTerminal
 
 
 @contextmanager
@@ -121,6 +123,7 @@ class Runtime:
         quote_source: QuoteSource | None = None,
         pool_source: PoolSource | None = None,
         monotonic: MonotonicClock | None = None,
+        terminal: Terminal | None = None,
     ) -> None:
         self.settings = settings
         self.engine = engine
@@ -155,11 +158,16 @@ class Runtime:
             screening=self.screening,
             buying=self.buying,
         )
+        self.terminal = terminal or XiadanTerminal(settings.terminal_path)
+        self.orders = OrderService(
+            engine, self.buying, self.terminal, clock=clock, screening=self.screening
+        )
         self.tasks = TaskService(
             engine,
             status_check=self.refresh_sources,
             pools=self.pools,
             buying=self.buying,
+            orders=self.orders,
             clock=clock,
         )
 
@@ -174,12 +182,14 @@ class Runtime:
         self.market_source.close()
         self.pool_source.close()
         self.quotes.close()
+        self.terminal.close()
 
     def overview(self) -> dict[str, object]:
         with Session(self.engine) as session:
             config = session.get_one(BusinessSettings, 1)
             return {
                 "automation": {"buy": config.auto_buy, "sell": config.auto_sell},
+                "trading_pauses": self.orders.view()["pauses"],
                 "configuration_version": config.version,
                 "recent_tasks": [task.model_dump() for task in self.tasks.recent()],
             }
@@ -223,6 +233,7 @@ class Runtime:
                 "message": "通达信 TCP 源日期、时刻、价格边界与数据授权尚未验收。",
             },
             "market_data": market_data_status(self.engine, self.clock),
+            "trading_pauses": {"items": self.orders.view()["pauses"]},
             "terminal": {
                 "state": "unverified" if terminal_present else "unavailable",
                 "message": terminal_reason,
@@ -250,6 +261,7 @@ def open_runtime(
     quote_source: QuoteSource | None = None,
     pool_source: PoolSource | None = None,
     monotonic: MonotonicClock | None = None,
+    terminal: Terminal | None = None,
 ) -> Generator[Runtime]:
     with data_directory_lock(settings) as data_dir:
         if not (data_dir / "trading.sqlite3").is_file():
@@ -277,6 +289,7 @@ def open_runtime(
                 quote_source=quote_source,
                 pool_source=pool_source,
                 monotonic=monotonic,
+                terminal=terminal,
             )
             try:
                 yield runtime

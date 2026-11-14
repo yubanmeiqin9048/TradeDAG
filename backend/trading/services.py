@@ -12,10 +12,18 @@ from sqlalchemy.orm import Session
 from trading.buying import BuyingService
 from trading.market_data import SHANGHAI, Clock, utc_now
 from trading.models import BusinessSettings, TaskRecord
+from trading.orders import OrderService
 from trading.pools import PoolService
 
 Action = Literal[
-    "status_check", "pull_candidates", "screen_candidates", "buy_check", "sell_check"
+    "status_check",
+    "pull_candidates",
+    "screen_candidates",
+    "buy_check",
+    "sell_check",
+    "order_query",
+    "order_cancel",
+    "order_retry",
 ]
 Trigger = Literal["manual", "scheduler"]
 TaskStatus = Literal[
@@ -68,11 +76,13 @@ class TaskService:
         status_check: Callable[[], None] | None = None,
         pools: PoolService | None = None,
         buying: BuyingService | None = None,
+        orders: OrderService | None = None,
         clock: Clock = utc_now,
     ) -> None:
         self.status_check = status_check
         self.pools = pools
         self.buying = buying
+        self.orders = orders
         self.clock = clock
         self.engine = engine
         self.terminal_available = terminal_available
@@ -168,6 +178,13 @@ class TaskService:
                 self.pools.execute_screen(task)
             elif task.action == "buy_check" and self.buying is not None:
                 self.buying.execute(task)
+                if task.status == "completed" and self.orders is not None:
+                    self.orders.submit_plan(task)
+            elif (
+                task.action in {"order_query", "order_cancel", "order_retry"}
+                and self.orders is not None
+            ):
+                self.orders.execute(task)
             elif task.action in {"buy_check", "sell_check"}:
                 task.status = "blocked"
                 task.error_code = (

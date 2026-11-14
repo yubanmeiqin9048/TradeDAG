@@ -20,6 +20,8 @@ from trading.models import (
     ScreeningRound,
     SourceState,
     TaskRecord,
+    TradeOrder,
+    TradingPause,
 )
 from trading.quotes import MonotonicClock, Quote, QuoteSource, stock_board
 
@@ -222,7 +224,7 @@ class BuyingService:
             ],
         }
 
-    def execute(self, task: TaskRecord) -> None:
+    def execute(self, task: TaskRecord, *, retry_stock: str | None = None) -> None:
         from trading.pools import PoolConfiguration
 
         try:
@@ -238,6 +240,9 @@ class BuyingService:
                         "budget_not_configured",
                         "请保存股池预算、分配方式及费用预估依据。",
                     )
+                pause = session.get(TradingPause, "account")
+                if pause is not None:
+                    raise SourceError("account_paused", pause.message)
                 current = self.calendar.current_trading_date()
                 if current.state != "valid" or current.day is None:
                     raise SourceError(current.state, current.message)
@@ -307,6 +312,16 @@ class BuyingService:
                         Decimal(0),
                     ),
                 )
+                ended = {
+                    row.stock_code
+                    for row in session.scalars(
+                        select(TradeOrder).where(
+                            TradeOrder.pool_id == task.target_id,
+                            TradeOrder.batch_id == batch.batch_id,
+                            TradeOrder.status.in_(("rejected", "cancelled")),
+                        )
+                    )
+                }
                 items: list[dict[str, Any]] = []
                 eligible: list[dict[str, Any]] = []
                 for candidate, result in zip(candidates, results, strict=True):
@@ -323,7 +338,11 @@ class BuyingService:
                         "reservation_id": None,
                     }
                     items.append(item)
-                    if result["status"] != "passed":
+                    if retry_stock is not None and code != retry_stock:
+                        item["reason"] = "人工重试仅处理原候选。"
+                    elif code in ended and code != retry_stock:
+                        item["reason"] = "本批委托已明确结束，等待人工重试。"
+                    elif result["status"] != "passed":
                         item["reason"] = "因子筛选未通过。"
                     elif code in occupied:
                         item["reason"] = "本股池已有持仓或未结束买入预占，不自动加仓。"
@@ -473,6 +492,16 @@ class BuyingService:
                 "股池买入配置无效，请修正后重新筛选。",
             )
         except SourceError as exc:
+            if exc.code in {"account_unavailable", "account_stale"}:
+                with Session(self.engine) as session:
+                    session.merge(
+                        TradingPause(
+                            scope="account",
+                            message=str(exc),
+                            updated_at=self.clock().isoformat(),
+                        )
+                    )
+                    session.commit()
             task.status, task.error_code, task.message = "blocked", exc.code, str(exc)
 
     def buy_price(

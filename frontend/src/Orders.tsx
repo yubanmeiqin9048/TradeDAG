@@ -1,0 +1,68 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, type OrderView, type TaskProgress } from "./api";
+import { Button } from "./components/ui/button";
+
+const states: Record<string, string> = { pending_submit: "待提交", submitting: "提交待确认", accepted: "已受理", partially_filled: "部分成交", filled: "全部成交", cancelled: "已撤余量", rejected: "已拒绝", unknown: "结果未知", blocked: "发送前已阻止" };
+const actionNames = { order_query: "查询委托证据", order_cancel: "撤销余量", order_retry: "重新尝试" };
+type OrderAction = keyof typeof actionNames;
+type PendingAction = { request_id: string; action: OrderAction; target_id: string };
+
+export default function Orders() {
+  const [view, setView] = useState<OrderView | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<TaskProgress | null>(null);
+  const [confirmation, setConfirmation] = useState<PendingAction | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [pending, setPending] = useState<PendingAction | null>(() => {
+    try { return JSON.parse(window.localStorage.getItem("pending-order-action") ?? "null"); } catch { return null; }
+  });
+  const refresh = useCallback(async () => {
+    try { setView(await api<OrderView>("/api/orders")); } catch (reason) { setError(reason instanceof Error ? reason.message : "读取委托失败。"); }
+  }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => { if (confirmation && !dialog.current?.open) dialog.current?.showModal(); }, [confirmation]);
+
+  async function submit(request: PendingAction) {
+    setPending(request); window.localStorage.setItem("pending-order-action", JSON.stringify(request)); setBusy(true); setConfirmation(null); dialog.current?.close();
+    try {
+      const task = await api<TaskProgress>("/api/operations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request) });
+      setProgress(task); setPending(null); window.localStorage.removeItem("pending-order-action"); setError(""); await refresh();
+    } catch { setError("操作结果待核实，请查询原操作；保留原请求标识，不新建委托。"); }
+    finally { setBusy(false); }
+  }
+  function act(action: OrderAction, target_id: string) {
+    const request = { request_id: crypto.randomUUID(), action, target_id };
+    if (action === "order_query") void submit(request); else setConfirmation(request);
+  }
+  async function queryProgress() {
+    if (!progress) return;
+    try { setProgress(await api<TaskProgress>(`/api/operations/${progress.operation_id}`)); await refresh(); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "查询任务失败。"); }
+  }
+
+  return <>
+    <header className="page-header"><div><h1>委托与成交</h1><p>逐笔查询受理和成交证据，处理撤单及需要人工重试的动作。</p></div><Button variant="outline" disabled={busy} onClick={() => void refresh()}>刷新记录</Button></header>
+    {error && <p role="alert" className="error-banner">{error}</p>}
+    {pending && <div className="notice"><div><strong>操作结果待核实</strong><p>原请求：{pending.request_id}</p></div><Button disabled={busy} onClick={() => void submit(pending)}>查询原操作</Button></div>}
+    {!view ? <p aria-busy="true">正在读取委托与成交…</p> : <>
+      {!view.terminal.accepted && <section className="notice"><div><h2>交易终端待验收</h2><p>{view.terminal.message}</p></div></section>}
+      {view.pauses.length > 0 && <section className="section"><h2>新委托暂停范围</h2><div className="row-list">{view.pauses.map(pause => <div className="status-row" key={pause.scope}><strong>{pause.scope === "account" ? "全账户" : `股票 ${pause.scope.replace("stock:", "")} · 全部股池`}</strong><p>{pause.message}</p></div>)}</div></section>}
+      <section className="section"><h2>委托记录</h2><p className="section-description">撤单确认前原单仍可能成交。结果未知保留预占；已受理未成交持续跟踪，不自动追价或重挂。</p>
+        {view.orders.length === 0 ? <div className="empty-state"><h3>尚无委托记录</h3><p>在股池页面完成候选筛选后，确认一次买入检查。</p><a href="/pools">前往股池</a></div> : <div className="candidate-table-wrap"><table className="candidate-table"><thead><tr><th>证券 / 股池</th><th>状态 / 撤单</th><th>委托 / 合同号</th><th>累计成交</th><th>余量预占</th><th>操作</th></tr></thead><tbody>{view.orders.map(order => <tr key={order.order_id}>
+          <td><strong>{order.stock_code}</strong><small className="source-label">{order.pool_id} · {order.trading_date} · v{order.configuration_version}</small></td>
+          <td>{states[order.status] ?? order.status}<small className="source-label">{order.cancel_status === "pending" ? "撤单待确认" : order.cancel_status === "confirmed" ? "撤余量已确认" : "无撤单请求"}</small></td>
+          <td>{order.quantity} 股 × {order.price_yuan} 元<small className="source-label">{order.contract_no ?? "尚无合同号"}</small></td>
+          <td>{order.filled_quantity} 股 / {order.filled_amount_yuan} 元<small className="source-label">实际费用 {order.filled_fee_yuan} 元</small></td>
+          <td>{order.reservation.quantity} 股 / {order.reservation.principal_yuan} 元<small className="source-label">费用预占 {order.reservation.fee_yuan} 元</small></td>
+          <td><div className="order-actions"><Button variant="outline" disabled={busy} onClick={() => act("order_query", order.order_id)}>查询证据</Button>{order.contract_no && !["filled", "cancelled", "rejected", "blocked"].includes(order.status) && <Button variant="outline" disabled={busy || order.cancel_status === "pending"} onClick={() => act("order_cancel", order.order_id)}>撤销余量</Button>}{["rejected", "cancelled"].includes(order.status) && order.filled_quantity === 0 && <Button variant="outline" disabled={busy} onClick={() => act("order_retry", order.order_id)}>重新尝试</Button>}</div><p>{order.message}</p><small className="operation-id">操作 {order.operation_id}</small></td>
+        </tr>)}</tbody></table></div>}
+      </section>
+      <section className="section"><h2>可靠成交明细</h2>{view.fills.length === 0 ? <p>尚无可靠成交证据，提交回显和合同号均不计为成交。</p> : <div className="candidate-table-wrap"><table className="candidate-table"><thead><tr><th>交易日</th><th>证券 / 股池</th><th>合同号 / 成交标识</th><th>股数</th><th>金额 / 实际费用（元）</th></tr></thead><tbody>{view.fills.map(fill => <tr key={`${fill.trading_date}:${fill.contract_no}:${fill.trade_id}`}><td>{fill.trading_date}</td><td>{fill.stock_code} / {fill.pool_id}</td><td>{fill.contract_no} / {fill.trade_id}</td><td>{fill.quantity}</td><td>{fill.amount_yuan} / {fill.fee_yuan}</td></tr>)}</tbody></table></div>}</section>
+    </>}
+    {progress && <div className="task-detail" aria-live="polite"><h3>操作进度 · {progress.status === "completed" ? "已完成" : progress.status === "blocked" ? "已阻止" : "待查询"}</h3><p>{progress.message}</p><p className="operation-id">操作标识：{progress.operation_id}</p><Button variant="outline" onClick={() => void queryProgress()}>查询任务进度</Button></div>}
+    <dialog ref={dialog} aria-label={`确认${confirmation ? actionNames[confirmation.action] : "操作"}`} onCancel={() => setConfirmation(null)}>
+      <h2>确认{confirmation ? actionNames[confirmation.action] : "操作"}</h2><p>{confirmation?.action === "order_cancel" ? "仅撤销原委托未成交余量。发送后仍需查询确认，原单可能继续成交。" : "重新检查当日候选、因子、预算、行情与账户约束后产生新动作。"}</p><div className="order-actions"><Button variant="outline" onClick={() => { setConfirmation(null); dialog.current?.close(); }}>返回</Button><Button onClick={() => confirmation && void submit(confirmation)}>{confirmation?.action === "order_cancel" ? "确认撤单" : "确认重新尝试"}</Button></div>
+    </dialog>
+  </>;
+}

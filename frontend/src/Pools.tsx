@@ -108,6 +108,7 @@ export default function Pools() {
     finally { setBusy(false); }
   }
   async function buyCheck() {
+    if (!pendingBuy && !window.confirm("确认执行一次买入检查？通过全部约束后将尝试提交委托；终端未验收时会阻止提交。")) return;
     const requestId = pendingBuy ?? crypto.randomUUID();
     window.localStorage.setItem(`pending-buy-${poolId}`, requestId); setPendingBuy(requestId); setBusy(true); setError("");
     try {

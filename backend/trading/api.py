@@ -17,6 +17,7 @@ from trading.pool_source import PoolSource
 from trading.pools import PoolConfiguration, PoolNotFound
 from trading.quotes import MonotonicClock, QuoteSource
 from trading.services import OperationRequest, RequestConflict, TaskProgress
+from trading.terminal import Terminal
 
 
 def create_app(
@@ -29,6 +30,7 @@ def create_app(
     quote_source: QuoteSource | None = None,
     pool_source: PoolSource | None = None,
     monotonic: MonotonicClock | None = None,
+    terminal: Terminal | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
@@ -45,6 +47,7 @@ def create_app(
             quote_source=quote_source,
             pool_source=pool_source,
             monotonic=monotonic,
+            terminal=terminal,
         ) as runtime:
             scheduler = BackgroundScheduler(timezone="Asia/Shanghai")
             app.state.runtime = runtime
@@ -98,6 +101,10 @@ def create_app(
     @app.get("/api/status")
     def status() -> dict[str, object]:
         return app.state.runtime.status()
+
+    @app.get("/api/orders")
+    def orders() -> dict[str, Any]:
+        return app.state.runtime.orders.view()
 
     @app.get("/api/pools")
     def pools() -> dict[str, Any]:
@@ -157,7 +164,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="页面不存在。")
         if requested.is_file():
             return FileResponse(requested)
-        if path in {"", "status", "pools"}:
+        if path in {"", "status", "pools", "orders"}:
             return FileResponse(root / "index.html")
         raise HTTPException(status_code=404, detail="页面不存在。")
 

@@ -196,7 +196,7 @@ def test_runtime_exposes_source_failure_coverage_and_unverified_acceptance(
     )
     runtime.tasks.wait()
     status = runtime.status()
-    assert status["deployment"]["schema_revision"] == "0005_buy_plans"
+    assert status["deployment"]["schema_revision"] == "0006_orders"
     calendar_status = status["market_data"]["calendar"]
     acceptance = status["market_data"]["acceptance"]
     assert isinstance(calendar_status, dict)

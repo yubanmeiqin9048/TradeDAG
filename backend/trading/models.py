@@ -150,3 +150,52 @@ class PoolPositionLedger(Base):
     stock_code: Mapped[str] = mapped_column(primary_key=True)
     quantity: Mapped[int]
     principal_yuan: Mapped[str]
+
+
+class TradeOrder(Base):
+    __tablename__ = "trade_orders"
+
+    order_id: Mapped[str] = mapped_column(primary_key=True)
+    reservation_id: Mapped[str] = mapped_column(unique=True)
+    operation_id: Mapped[str]
+    pool_id: Mapped[str]
+    stock_code: Mapped[str]
+    batch_id: Mapped[str]
+    trading_date: Mapped[str]
+    configuration_version: Mapped[int]
+    configuration_snapshot: Mapped[str]
+    side: Mapped[str]
+    quantity: Mapped[int]
+    price_yuan: Mapped[str]
+    status: Mapped[str]
+    contract_no: Mapped[str | None]
+    possible_send_at: Mapped[str | None]
+    cancel_status: Mapped[str]
+    filled_quantity: Mapped[int]
+    filled_amount_yuan: Mapped[str]
+    filled_fee_yuan: Mapped[str]
+    message: Mapped[str]
+    updated_at: Mapped[str]
+
+
+class TradeFill(Base):
+    __tablename__ = "trade_fills"
+
+    trading_date: Mapped[str] = mapped_column(primary_key=True)
+    contract_no: Mapped[str] = mapped_column(primary_key=True)
+    trade_id: Mapped[str] = mapped_column(primary_key=True)
+    order_id: Mapped[str]
+    pool_id: Mapped[str]
+    stock_code: Mapped[str]
+    side: Mapped[str]
+    quantity: Mapped[int]
+    amount_yuan: Mapped[str]
+    fee_yuan: Mapped[str]
+
+
+class TradingPause(Base):
+    __tablename__ = "trading_pauses"
+
+    scope: Mapped[str] = mapped_column(primary_key=True)
+    message: Mapped[str]
+    updated_at: Mapped[str]

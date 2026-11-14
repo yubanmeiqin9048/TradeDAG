@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Activity, ArrowUpRight, CircleCheck, CircleHelp, LayoutDashboard, RefreshCw, Settings2, ShieldAlert } from "lucide-react";
 import { api, type Overview, type SystemStatus, type TaskProgress } from "./api";
 import Pools from "./Pools";
+import Orders from "./Orders";
 import { Button } from "./components/ui/button";
 
 const taskStates: Record<TaskProgress["status"], string> = {
@@ -25,6 +26,7 @@ const sourceStates: Record<string, string> = {
 const sourceErrors: Record<string, string> = { ...sourceStates, missing_dates: "响应缺日" };
 
 export default function App() {
+  const isOrders = window.location.pathname === "/orders";
   const isPools = window.location.pathname === "/pools";
   const isStatus = window.location.pathname === "/status";
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -89,14 +91,15 @@ export default function App() {
     <aside className="sidebar">
       <a href="/" className="brand"><Activity size={22} aria-hidden="true" /><span>本机交易管理</span></a>
       <nav aria-label="主导航">
-        <a href="/" aria-current={!isStatus && !isPools ? "page" : undefined}><LayoutDashboard size={18} aria-hidden="true" />运行总览</a>
+        <a href="/" aria-current={!isStatus && !isPools && !isOrders ? "page" : undefined}><LayoutDashboard size={18} aria-hidden="true" />运行总览</a>
         <a href="/pools" aria-current={isPools ? "page" : undefined}><Activity size={18} aria-hidden="true" />股池</a>
+        <a href="/orders" aria-current={isOrders ? "page" : undefined}><Activity size={18} aria-hidden="true" />委托与成交</a>
         <a href="/status" aria-current={isStatus ? "page" : undefined}><Settings2 size={18} aria-hidden="true" />系统状态</a>
       </nav>
       <div className="sidebar-footer"><span className="status-dot" />仅本机访问<small>单账户 · 单核心</small></div>
     </aside>
     <main id="main">
-      {isPools ? <Pools /> : <>
+      {isOrders ? <Orders /> : isPools ? <Pools /> : <>
       <header className="page-header">
         <div><h1>{isStatus ? "系统状态" : "运行总览"}</h1><p>{isStatus ? "检查部署配置与能力准入，定位阻止操作的原因。" : "查看自动运行状态、待处理事项与最近任务。"}</p></div>
         <Button variant="outline" disabled={refreshing} onClick={() => void refresh()}><RefreshCw size={16} aria-hidden="true" />{refreshing ? "刷新中…" : "刷新状态"}</Button>
