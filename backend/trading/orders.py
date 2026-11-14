@@ -48,6 +48,7 @@ from trading.terminal import (
 )
 
 ENDED_ORDERS = ("filled", "cancelled", "rejected", "blocked")
+EXTERNAL_DIFFERENCE_MESSAGE = "账户持仓与系统成交及原有份额不符，请核对外部手工交易。"
 
 
 class FillEvidence(BaseModel):
@@ -614,8 +615,22 @@ class OrderService:
         *,
         include_order: str | None = None,
         commit: bool = True,
+        observed_differences: set[str] | None = None,
     ) -> None:
         boundary = session.get(AccountEvidenceBoundary, 1)
+        observed_differences = (
+            observed_differences if observed_differences is not None else set()
+        )
+        # 兼容旧库仅保存差异暂停的证据，不能因当前总量恢复相等而遗忘。
+        observed_differences.update(
+            row.scope.split(":")[1]
+            for row in session.scalars(
+                select(TradingPause).where(
+                    TradingPause.message == EXTERNAL_DIFFERENCE_MESSAGE,
+                    TradingPause.scope.startswith("stock:"),
+                )
+            )
+        )
         had_baseline = (
             session.scalar(select(AccountHolding.stock_code).limit(1)) is not None
         )
@@ -946,10 +961,11 @@ class OrderService:
             if quantity != holding.expected_quantity or quantity < ledger_totals.get(
                 stock, 0
             ):
+                observed_differences.add(stock)
                 self._pause(
                     session,
                     f"stock:{stock}",
-                    "账户持仓与系统成交及原有份额不符，请核对外部手工交易。",
+                    EXTERNAL_DIFFERENCE_MESSAGE,
                 )
             holding.quantity = quantity
             holding.sellable_quantity = evidence.sellable_quantity if evidence else 0
@@ -978,17 +994,41 @@ class OrderService:
                         reflected[key] = evidence
                 except SourceError:
                     trusted = False
-            session.add(
-                AccountEvidenceBoundary(
-                    id=1,
-                    history_start=(snapshot.history_start or today).isoformat(),
-                    captured_at=snapshot.fetched_at.isoformat(),
-                    trusted=trusted,
-                    reflected_fills=json.dumps(reflected, ensure_ascii=False),
-                )
+            boundary = AccountEvidenceBoundary(
+                id=1,
+                history_start=(snapshot.history_start or today).isoformat(),
+                captured_at=snapshot.fetched_at.isoformat(),
+                trusted=trusted,
+                reflected_fills=json.dumps(reflected, ensure_ascii=False),
+                unresolved_stocks="[]",
             )
+            session.add(boundary)
+        unresolved = set(json.loads(boundary.unresolved_stocks))
+        boundary.unresolved_stocks = json.dumps(
+            sorted(unresolved | observed_differences)
+        )
         if commit:
             session.commit()
+
+    def _retain_external_differences(self, session: Session, stocks: set[str]) -> None:
+        if not stocks:
+            return
+        boundary = session.get(AccountEvidenceBoundary, 1)
+        if boundary is None:
+            # 失败事务只保留阻断证据，不能据本次总量创建可信历史边界。
+            boundary = AccountEvidenceBoundary(
+                id=1,
+                history_start=self.buying.calendar.today().isoformat(),
+                captured_at=self.clock().isoformat(),
+                trusted=False,
+                reflected_fills="{}",
+                unresolved_stocks="[]",
+            )
+            session.add(boundary)
+        unresolved = set(json.loads(boundary.unresolved_stocks))
+        boundary.unresolved_stocks = json.dumps(sorted(unresolved | stocks))
+        for stock in stocks:
+            self._pause(session, f"stock:{stock}", EXTERNAL_DIFFERENCE_MESSAGE)
 
     @staticmethod
     def _fill_key(fill: TerminalFill | ExternalFillAttribution) -> str:
@@ -1038,6 +1078,7 @@ class OrderService:
         payload = request.model_dump_json()
         scope = f"stock:{request.stock_code}"
         with self._lock, Session(self.engine) as session:
+            observed_differences: set[str] = set()
             previous = self._existing_record(session, request.request_id, payload)
             if previous is not None:
                 return previous
@@ -1198,7 +1239,13 @@ class OrderService:
                 holding.expected_quantity += delta
                 for evidence in new.values():
                     session.add(ExternalAccountFill(**evidence))
-                self._query(session, snapshot, include_order="*", commit=False)
+                self._query(
+                    session,
+                    snapshot,
+                    include_order="*",
+                    commit=False,
+                    observed_differences=observed_differences,
+                )
                 if holding.quantity != holding.expected_quantity:
                     raise SourceError(
                         "ownership_conflict",
@@ -1210,6 +1257,7 @@ class OrderService:
                 )
             except Exception as exc:
                 session.rollback()
+                self._retain_external_differences(session, observed_differences)
                 status, message = (
                     "failed",
                     "外部核对未通过，账户基线和股池持仓保持原样，暂停保留。",
@@ -1273,6 +1321,7 @@ class OrderService:
         """
         payload = request.model_dump_json()
         with self._lock, Session(self.engine) as session:
+            observed_differences: set[str] = set()
             previous = self._existing_record(session, request.request_id, payload)
             if previous is not None:
                 return previous
@@ -1368,7 +1417,11 @@ class OrderService:
                     fills=snapshot.fills + fills,
                 )
                 self._query(
-                    session, snapshot, include_order=order.order_id, commit=False
+                    session,
+                    snapshot,
+                    include_order=order.order_id,
+                    commit=False,
+                    observed_differences=observed_differences,
                 )
                 session.flush()
                 if order.filled_fee_yuan != money(request.filled_fee_yuan):
@@ -1394,6 +1447,7 @@ class OrderService:
                 )
             except Exception as exc:
                 session.rollback()
+                self._retain_external_differences(session, observed_differences)
                 status, message = (
                     "failed",
                     "核对未通过：终态、累计成交、费用、归属或账户证据不一致或不完整；原预占及暂停保留。",
@@ -1422,6 +1476,7 @@ class OrderService:
 
         payload = request.model_dump_json()
         with self._lock, Session(self.engine) as session:
+            observed_differences: set[str] = set()
             previous = self._existing_record(session, request.request_id, payload)
             if previous is not None:
                 return previous
@@ -1606,6 +1661,12 @@ class OrderService:
                     raise SourceError(
                         "ownership_conflict", "人工归属包含历史查询未确认的成交。"
                     )
+                current_boundary = session.get(AccountEvidenceBoundary, 1)
+                pending_external = (
+                    set(json.loads(current_boundary.unresolved_stocks))
+                    if current_boundary is not None
+                    else set()
+                )
                 # 采用校验后的可靠副本，沿用原始成交身份和已经核算的 lot。
                 for name in table_names:
                     table = Base.metadata.tables[name]
@@ -1642,7 +1703,13 @@ class OrderService:
                         "order_ownership_pending",
                         "历史查询发现无法关联的委托，须补齐具体委托及归属证据。",
                     )
-                self._query(session, snapshot, include_order="*", commit=False)
+                self._query(
+                    session,
+                    snapshot,
+                    include_order="*",
+                    commit=False,
+                    observed_differences=observed_differences,
+                )
                 if any(
                     row.quantity != row.expected_quantity
                     for row in session.scalars(select(AccountHolding))
@@ -1650,6 +1717,30 @@ class OrderService:
                     raise SourceError(
                         "ownership_conflict",
                         "完整历史补核后账户持仓仍与股池及原有份额不符。",
+                    )
+                boundary = session.get(AccountEvidenceBoundary, 1)
+                proven_external: set[str] = set()
+                if boundary is not None:
+                    pending_external.update(json.loads(boundary.unresolved_stocks))
+                    if (
+                        boundary.trusted
+                        and snapshot.history_start
+                        <= date.fromisoformat(boundary.history_start)
+                    ):
+                        proven_external = {
+                            item.stock_code for item in request.external_fills
+                        }
+                self._retain_external_differences(session, pending_external)
+                boundary = session.get(AccountEvidenceBoundary, 1)
+                if boundary is not None:
+                    boundary.unresolved_stocks = json.dumps(
+                        sorted(pending_external - proven_external)
+                    )
+                for stock in proven_external:
+                    self._pause(
+                        session,
+                        f"stock:{stock}",
+                        "外部交易须核对后明确恢复该股票；自动开关保持原状态。",
                     )
                 recovery = session.get_one(RecoveryRecord, request.recovery_id)
                 recovery.status = "passed"
@@ -1659,6 +1750,7 @@ class OrderService:
                 )
             except Exception as exc:
                 session.rollback()
+                self._retain_external_differences(session, observed_differences)
                 status, message = (
                     "failed",
                     "补核未通过：逐笔差异、历史覆盖或股池归属证据不足；全账户暂停保留。",
@@ -1684,11 +1776,14 @@ class OrderService:
         """
         payload = request.model_dump_json()
         with self._lock, Session(self.engine) as session:
+            observed_differences: set[str] = set()
             previous = self._existing_record(session, request.request_id, payload)
             if previous is not None:
                 return previous
             try:
-                self._query(session, commit=False)
+                self._query(
+                    session, commit=False, observed_differences=observed_differences
+                )
                 stock = (
                     request.scope.split(":")[-1] if request.scope != "account" else None
                 )
@@ -1748,6 +1843,7 @@ class OrderService:
                 )
             except Exception as exc:
                 session.rollback()
+                self._retain_external_differences(session, observed_differences)
                 status, message = (
                     "failed",
                     "恢复未通过：仍有未知委托、账户差异、旧备份补核或其他范围暂停。",

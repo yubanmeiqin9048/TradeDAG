@@ -1,7 +1,9 @@
+import sqlite3
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
 from test_buying import run
 from test_selling import buy, selling_runtime
 from trading.orders import (
@@ -613,3 +615,280 @@ def test_new_stock_after_baseline_requires_external_evidence_instead_of_adoption
             holding["expected_quantity"],
             holding["external_quantity"],
         ) == (100, 100, 100)
+
+
+def test_observed_external_round_trip_requires_reconciliation_before_resume(
+    tmp_path: Path,
+) -> None:
+    with selling_runtime(tmp_path) as (runtime, clock, terminal, _):
+        query = terminal.query
+        external: list[TerminalFill] = []
+        terminal.query = lambda pending: replace(
+            query(pending),
+            fills=tuple(terminal.fills + external),
+            history_complete=True,
+            history_start=clock().date(),
+            history_end=clock().date(),
+        )
+        buy(runtime, terminal, "a")
+        sold = TerminalFill(
+            "external-sell",
+            "manual-sell",
+            "000001",
+            clock().date(),
+            100,
+            Decimal("1000"),
+            Decimal("5"),
+            clock().date(),
+            side="sell",
+        )
+        external.append(sold)
+        terminal.external["000001"] -= 100
+        run(runtime, "a", "order_query", "observe-external-sale")
+        assert {row["scope"] for row in runtime.orders.view()["pauses"]} == {
+            "stock:000001"
+        }
+        bought = replace(
+            sold, trade_id="external-buy", contract_no="manual-buy", side="buy"
+        )
+        external.append(bought)
+        terminal.external["000001"] += 100
+        result = runtime.orders.resume(
+            ResumeRequest(
+                request_id="resume-before-round-trip-check", scope="stock:000001"
+            )
+        )
+        assert result["status"] == "failed", result["message"]
+        assert "外部逐笔证据" in result["message"]
+        request = ExternalReconciliationRequest(
+            request_id="round-trip-check",
+            stock_code="000001",
+            history_start=clock().date(),
+            history_end=clock().date(),
+            source="完整逐笔核对外部卖出与买回",
+            external_fills=[
+                ExternalFillAttribution(
+                    **{name: getattr(fill, name) for name in fill.__dataclass_fields__},
+                    ownership="account_external",
+                )
+                for fill in external
+            ],
+        )
+        assert runtime.orders.reconcile_external(request)["status"] == "passed"
+        assert {row["scope"] for row in runtime.orders.view()["pauses"]} == {
+            "stock:000001"
+        }
+        assert runtime.selling.view()["positions"][0]["quantity"] == 900
+        assert (
+            runtime.orders.resume(
+                ResumeRequest(
+                    request_id="resume-after-round-trip-check", scope="stock:000001"
+                )
+            )["status"]
+            == "passed"
+        )
+
+
+def test_resume_observation_keeps_difference_after_failed_transaction(
+    tmp_path: Path,
+) -> None:
+    with selling_runtime(tmp_path) as (runtime, _, terminal, _):
+        buy(runtime, terminal, "a")
+        terminal.external["000001"] -= 100
+        assert (
+            runtime.orders.resume(
+                ResumeRequest(request_id="observe-on-resume", scope="stock:000001")
+            )["status"]
+            == "failed"
+        )
+        terminal.external["000001"] += 100
+        result = runtime.orders.resume(
+            ResumeRequest(
+                request_id="resume-after-failed-observation", scope="stock:000001"
+            )
+        )
+        assert result["status"] == "failed", result["message"]
+        assert "外部逐笔证据" in result["message"]
+
+
+@pytest.mark.parametrize("boundary_present", [False, True])
+def test_legacy_external_difference_pause_requires_evidence_after_totals_match(
+    tmp_path: Path, boundary_present: bool
+) -> None:
+    from test_pools import TradingCalendar
+    from test_selling import Account, Quotes
+    from trading.deployment import open_runtime
+
+    with selling_runtime(tmp_path) as (runtime, clock, terminal, _):
+        query = terminal.query
+        terminal.query = lambda pending: replace(
+            query(pending),
+            history_complete=True,
+            history_start=clock().date(),
+            history_end=clock().date(),
+        )
+        buy(runtime, terminal, "a")
+        terminal.external["000001"] -= 100
+        run(runtime, "a", "order_query", "legacy-observed-difference")
+        settings = runtime.settings
+    # 模拟修复前已保存差异暂停但未保存待核对标记的库。
+    with sqlite3.connect(settings.data_dir / "trading.sqlite3") as connection:
+        if boundary_present:
+            connection.execute(
+                "UPDATE account_evidence_boundary SET unresolved_stocks = '[]'"
+            )
+        else:
+            connection.execute("DELETE FROM account_evidence_boundary")
+    terminal.external["000001"] += 100
+    with open_runtime(
+        settings,
+        market_source=TradingCalendar(),
+        clock=clock,
+        account_source=Account(clock),
+        quote_source=Quotes(clock),
+        terminal=terminal,
+    ) as runtime:
+        result = runtime.orders.resume(
+            ResumeRequest(request_id="legacy-cannot-resume", scope="stock:000001")
+        )
+        assert result["status"] == "failed", result["message"]
+        assert "外部逐笔证据" in result["message"]
+        if not boundary_present:
+            request = ExternalReconciliationRequest(
+                request_id="legacy-no-boundary",
+                stock_code="000001",
+                history_start=clock().date(),
+                history_end=clock().date(),
+                source="当前总量不能证明原始边界",
+                external_fills=[
+                    ExternalFillAttribution(
+                        stock_code="000001",
+                        original_order_date=clock().date(),
+                        trading_date=clock().date(),
+                        contract_no="legacy-manual",
+                        trade_id="legacy-manual",
+                        side="sell",
+                        quantity=100,
+                        amount_yuan=Decimal("1000"),
+                        fee_yuan=Decimal("5"),
+                        ownership="account_external",
+                    )
+                ],
+            )
+            assert runtime.orders.reconcile_external(request)["status"] == "failed"
+            assert (
+                runtime.orders.view()["external_reconciliation"]["available"] is False
+            )
+            assert (
+                runtime.orders.resume(
+                    ResumeRequest(
+                        request_id="legacy-still-blocked", scope="stock:000001"
+                    )
+                )["status"]
+                == "failed"
+            )
+
+
+def test_backup_catchup_clears_only_fully_proven_external_stock(
+    tmp_path: Path,
+) -> None:
+    from test_pools import TradingCalendar
+    from test_selling import Account, Quotes
+    from trading.deployment import backup_data, open_runtime, restore_data
+    from trading.orders import RecoveryCatchupRequest
+
+    with selling_runtime(tmp_path) as (runtime, clock, terminal, _):
+        query = terminal.query
+        external: list[TerminalFill] = []
+        terminal.query = lambda pending: replace(
+            query(pending),
+            fills=tuple(terminal.fills + external),
+            history_complete=True,
+            history_start=clock().date(),
+            history_end=clock().date(),
+        )
+        buy(runtime, terminal, "a")
+        settings = runtime.settings
+    backup = backup_data(settings)
+    with open_runtime(
+        settings,
+        market_source=TradingCalendar(),
+        clock=clock,
+        account_source=Account(clock),
+        quote_source=Quotes(clock),
+        terminal=terminal,
+    ) as runtime:
+        for code in ("000001", "600001"):
+            terminal.external[code] -= 100
+        run(runtime, "a", "order_query", "observe-before-backup-restore")
+        for code in ("000001", "600001"):
+            terminal.external[code] += 100
+        sold = TerminalFill(
+            "external-sell",
+            "manual-sell",
+            "000001",
+            clock().date(),
+            100,
+            Decimal("1000"),
+            Decimal("5"),
+            clock().date(),
+            side="sell",
+        )
+        external.extend(
+            [
+                sold,
+                replace(
+                    sold, trade_id="external-buy", contract_no="manual-buy", side="buy"
+                ),
+            ]
+        )
+    restore_data(settings, backup)
+    with open_runtime(
+        settings,
+        market_source=TradingCalendar(),
+        clock=clock,
+        account_source=Account(clock),
+        quote_source=Quotes(clock),
+        terminal=terminal,
+    ) as runtime:
+        runtime.tasks.wait()
+        recovery = runtime.orders.view()["recoveries"][0]
+        result = runtime.orders.catch_up(
+            RecoveryCatchupRequest(
+                request_id="catch-up-proven-stock",
+                recovery_id=recovery["recovery_id"],
+                confirmed_differences=[
+                    row["identity"] for row in recovery["differences"]
+                ],
+                source="只核实000001的完整外部往返成交",
+                external_fills=[
+                    ExternalFillAttribution(
+                        **{
+                            name: getattr(fill, name)
+                            for name in fill.__dataclass_fields__
+                        },
+                        ownership="account_external",
+                    )
+                    for fill in external
+                ],
+            )
+        )
+        assert result["status"] == "passed", result["message"]
+        assert {row["scope"] for row in runtime.orders.view()["pauses"]} == {
+            "account",
+            "stock:000001",
+            "stock:600001",
+        }
+        checked = runtime.orders.resume(
+            ResumeRequest(
+                request_id="proven-stock-account-still-paused", scope="stock:000001"
+            )
+        )
+        assert checked["status"] == "failed" and "全账户暂停" in checked["message"]
+        for scope in ("stock:600001", "account"):
+            pending = runtime.orders.resume(
+                ResumeRequest(request_id=f"pending-{scope}", scope=scope)
+            )
+            assert (
+                pending["status"] == "failed" and "外部逐笔证据" in pending["message"]
+            )
