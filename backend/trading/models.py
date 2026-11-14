@@ -24,6 +24,9 @@ class TaskRecord(Base):
     target_id: Mapped[str | None]
     trigger: Mapped[str]
     configuration_version: Mapped[int]
+    configuration_snapshot: Mapped[str | None]
+    requested_date: Mapped[str | None]
+    batch_id: Mapped[str | None]
     status: Mapped[str]
     error_code: Mapped[str | None]
     message: Mapped[str]
@@ -66,3 +69,33 @@ class HistoryCache(Base):
     payload: Mapped[str]
     source: Mapped[str]
     fetched_at: Mapped[str]
+
+
+class PoolRecord(Base):
+    __tablename__ = "pools"
+
+    pool_id: Mapped[str] = mapped_column(primary_key=True)
+    version: Mapped[int]
+    configuration: Mapped[str]
+    saved_at: Mapped[str]
+
+
+class PoolConfigurationVersion(Base):
+    __tablename__ = "pool_configuration_versions"
+
+    pool_id: Mapped[str] = mapped_column(primary_key=True)
+    version: Mapped[int] = mapped_column(primary_key=True)
+    configuration: Mapped[str]
+    saved_at: Mapped[str]
+
+
+class PoolBatch(Base):
+    __tablename__ = "pool_batches"
+
+    pool_id: Mapped[str] = mapped_column(primary_key=True)
+    trading_date: Mapped[str] = mapped_column(primary_key=True)
+    batch_id: Mapped[str] = mapped_column(unique=True)
+    source: Mapped[str]
+    configuration_version: Mapped[int]
+    fetched_at: Mapped[str]
+    candidates: Mapped[str]

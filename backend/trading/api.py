@@ -1,14 +1,17 @@
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Annotated, Any
 
+import httpx
 from apscheduler.schedulers.background import BackgroundScheduler
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Path, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from trading.config import Settings, StartupError
 from trading.deployment import open_runtime
 from trading.market_data import Clock, MarketDataSource, utc_now
+from trading.pools import PoolConfiguration, PoolNotFound
 from trading.services import OperationRequest, RequestConflict, TaskProgress
 
 
@@ -17,6 +20,7 @@ def create_app(
     *,
     market_source: MarketDataSource | None = None,
     clock: Clock = utc_now,
+    pool_transport: httpx.BaseTransport | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
@@ -25,7 +29,10 @@ def create_app(
                 "管理界面尚未构建，请先执行 frontend 中的 npm run build。"
             )
         with open_runtime(
-            settings, market_source=market_source, clock=clock
+            settings,
+            market_source=market_source,
+            clock=clock,
+            pool_transport=pool_transport,
         ) as runtime:
             scheduler = BackgroundScheduler(timezone="Asia/Shanghai")
             app.state.runtime = runtime
@@ -80,6 +87,24 @@ def create_app(
     def status() -> dict[str, object]:
         return app.state.runtime.status()
 
+    @app.get("/api/pools")
+    def pools() -> dict[str, Any]:
+        return app.state.runtime.pools.list()
+
+    @app.get("/api/pools/{pool_id}")
+    def pool(pool_id: str) -> dict[str, Any]:
+        try:
+            return app.state.runtime.pools.get(pool_id)
+        except PoolNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from None
+
+    @app.put("/api/pools/{pool_id}")
+    def save_pool(
+        pool_id: Annotated[str, Path(pattern=r"^[a-zA-Z0-9_-]{1,80}$")],
+        configuration: PoolConfiguration,
+    ) -> dict[str, Any]:
+        return app.state.runtime.pools.save(pool_id, configuration.model_dump())
+
     @app.post("/api/operations", status_code=202, response_model=TaskProgress)
     def submit(request: OperationRequest) -> TaskProgress:
         try:
@@ -113,7 +138,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="页面不存在。")
         if requested.is_file():
             return FileResponse(requested)
-        if path in {"", "status"}:
+        if path in {"", "status", "pools"}:
             return FileResponse(root / "index.html")
         raise HTTPException(status_code=404, detail="页面不存在。")
 

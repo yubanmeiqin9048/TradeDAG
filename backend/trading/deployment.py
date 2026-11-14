@@ -3,6 +3,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
+import httpx
 from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
@@ -22,6 +23,8 @@ from trading.market_data import (
     utc_now,
 )
 from trading.models import BusinessSettings
+from trading.pool_source import PoolSource
+from trading.pools import PoolService
 from trading.services import TaskService
 
 
@@ -110,6 +113,7 @@ class Runtime:
         *,
         market_source: MarketDataSource | None = None,
         clock: Clock = utc_now,
+        pool_transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.settings = settings
         self.engine = engine
@@ -119,7 +123,11 @@ class Runtime:
         self.history = HistoryService(
             engine, self.calendar, self.market_source, clock=clock
         )
-        self.tasks = TaskService(engine, status_check=self.refresh_sources)
+        self.pool_source = PoolSource(settings.source_token, transport=pool_transport)
+        self.pools = PoolService(engine, self.calendar, self.pool_source, clock=clock)
+        self.tasks = TaskService(
+            engine, status_check=self.refresh_sources, pools=self.pools, clock=clock
+        )
 
     def refresh_sources(self) -> None:
         from datetime import timedelta
@@ -130,6 +138,7 @@ class Runtime:
     def close(self) -> None:
         self.tasks.close()
         self.market_source.close()
+        self.pool_source.close()
 
     def overview(self) -> dict[str, object]:
         with Session(self.engine) as session:
@@ -191,6 +200,7 @@ def open_runtime(
     *,
     market_source: MarketDataSource | None = None,
     clock: Clock = utc_now,
+    pool_transport: httpx.BaseTransport | None = None,
 ) -> Generator[Runtime]:
     with data_directory_lock(settings) as data_dir:
         if not (data_dir / "trading.sqlite3").is_file():
@@ -209,7 +219,11 @@ def open_runtime(
                 config_row.auto_sell = False
                 session.commit()
             runtime = Runtime(
-                settings, engine, market_source=market_source, clock=clock
+                settings,
+                engine,
+                market_source=market_source,
+                clock=clock,
+                pool_transport=pool_transport,
             )
             try:
                 yield runtime

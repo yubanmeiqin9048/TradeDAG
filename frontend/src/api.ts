@@ -3,7 +3,10 @@ export interface TaskProgress {
   request_id: string;
   action: string;
   configuration_version: number;
-  status: "queued" | "running" | "completed" | "blocked" | "failed" | "interrupted";
+  configuration_snapshot?: PoolConfiguration | null;
+  batch_id?: string | null;
+  requested_date?: string | null;
+  status: "queued" | "running" | "completed" | "blocked" | "failed" | "interrupted" | "waiting";
   error_code: string | null;
   message: string;
   created_at: string;
@@ -39,7 +42,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new Error(typeof error.detail === "string" ? error.detail : "请求未完成，请刷新后重试。");
+    throw new ApiError(typeof error.detail === "string" ? error.detail : "请求未完成，请刷新后重试。", Array.isArray(error.fields) ? error.fields : []);
   }
   return response.json();
 }
@@ -50,3 +53,33 @@ export interface DataSourceStatus {
   fetched_at: string | null; last_success: string | null;
   error_code: string | null; message: string;
 }
+
+export class ApiError extends Error {
+  fields: string[];
+  constructor(message: string, fields: string[] = []) { super(message); this.fields = fields; }
+}
+export interface PoolConfiguration {
+  name: string; source: string; processing_order: number;
+  polling_enabled: boolean; polling_start: string; polling_end: string;
+  polling_interval_seconds: number; sort: string;
+}
+export interface OpeningField {
+  value: number | null; trading_date: string; source: string; fetched_at: string;
+  validity: string; unit: string; reference: string; message: string;
+}
+export interface Candidate {
+  stock_code: string; stock_name: string; source_order: number; source: string;
+  trading_date: string; fetched_at: string; identity_validity: string;
+  open_price: OpeningField; open_rise: OpeningField;
+  sort_block_reason: string | null; trade_block_reason: string;
+}
+export interface PoolDetail {
+  pool_id: string; configuration: PoolConfiguration; version: number; saved_at: string;
+  effective_from: string; stale: boolean; last_success: string | null;
+  last_attempt: string | null; error_code: string | null; message: string;
+  batch: { batch_id: string; trading_date: string; requested_date: string; source: string;
+    configuration_version: number; fetched_at: string; date_validation: string; candidates: Candidate[] } | null;
+  tasks: TaskProgress[];
+  versions: { version: number; saved_at: string; configuration: PoolConfiguration }[];
+}
+export interface PoolListing { pools: PoolDetail[]; sources: { key: string; name: string }[] }

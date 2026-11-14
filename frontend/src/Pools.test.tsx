@@ -1,0 +1,62 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import Pools from "./Pools";
+
+const configuration = { name: "竞价股池", source: "auction_long", processing_order: 1,
+  polling_enabled: true, polling_start: "09:20", polling_end: "09:30", polling_interval_seconds: 30, sort: "source" };
+const pool = { pool_id: "auction", configuration, version: 2, saved_at: "2026-11-13T02:00:00Z",
+  effective_from: "后续轮次使用此版本；已接收的任务继续使用原版本。", batch: null,
+  stale: false, last_success: null, last_attempt: null, error_code: null, message: "尚未拉取当天候选。", tasks: [], versions: [] };
+
+test("股池显式保存，字段错误保留输入，成功显示版本及后续轮次生效", async () => {
+  const fetcher = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      const input = JSON.parse(init.body as string);
+      if (input.polling_end === "09:10") return { ok: false, json: async () => ({ detail: "请求字段非法，请检查输入。", fields: ["body.polling_end"] }) };
+      return { ok: true, json: async () => ({ ...pool, configuration: input, version: 3 }) };
+    }
+    return { ok: true, json: async () => ({ pools: [pool], sources: [{ key: "auction_long", name: "竞价多头策略" }] }) };
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<Pools />);
+  expect(await screen.findByLabelText("股池名称")).toHaveValue("竞价股池");
+  fireEvent.change(screen.getByLabelText("轮询结束"), { target: { value: "09:10" } });
+  expect(screen.getByText("有未保存修改")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  expect(await screen.findByText("请检查轮询结束。")).toBeVisible();
+  expect(screen.getByLabelText("轮询结束")).toHaveValue("09:10");
+  expect(screen.getByLabelText("轮询结束")).toHaveAttribute("aria-invalid", "true");
+  fireEvent.change(screen.getByLabelText("轮询结束"), { target: { value: "09:40" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  expect(await screen.findByText("配置 v3 已保存")).toBeVisible();
+  expect(screen.getByText("后续轮次使用此版本；已接收的任务继续使用原版本。")).toBeVisible();
+});
+
+test("拉取使用稳定请求并展示候选缺失、过期数据和任务配置快照", async () => {
+  const task = { operation_id: "op-1", request_id: "stable-request", action: "pull_candidates", configuration_version: 2,
+    configuration_snapshot: configuration, requested_date: "2026-11-13", status: "completed", error_code: null,
+    message: "当天日期校验通过", created_at: "2026-11-13T02:00:00Z", updated_at: "2026-11-13T02:00:00Z" };
+  const field = { value: null, trading_date: "2026-11-13", source: "auction_long", fetched_at: "2026-11-13T02:00:00Z", validity: "missing_or_invalid", unit: "pending", reference: "pending", message: "来源字段缺失或无效。" };
+  const updated = { ...pool, stale: true, tasks: [task], batch: { batch_id: "batch-1", trading_date: "2026-11-13", requested_date: "2026-11-13", source: "auction_long", configuration_version: 2, fetched_at: "2026-11-13T02:00:00Z",
+    candidates: [{ stock_code: "002425", stock_name: "凯撒文化", source_order: 1, source: "auction_long", trading_date: "2026-11-13", fetched_at: "2026-11-13T02:00:00Z", identity_validity: "market_mapping_pending", open_price: field, open_rise: field, sort_block_reason: "开盘涨幅缺失或无效，本轮无法排序。", trade_block_reason: "来源语义待验收" }] } };
+  let pulled = false;
+  window.localStorage.setItem("pending-pool-auction", "stable-request");
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/operations") { pulled = true; expect(JSON.parse(init!.body as string).request_id).toBe("stable-request"); return { ok: true, json: async () => task }; }
+    if (url === "/api/operations/op-1") return { ok: true, json: async () => task };
+    return { ok: true, json: async () => ({ pools: [pulled ? updated : pool], sources: [{ key: "auction_long", name: "竞价多头策略" }] }) };
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<Pools />);
+  await screen.findByLabelText("股池名称");
+  fireEvent.click(screen.getByRole("tab", { name: "候选与任务" }));
+  fireEvent.click(screen.getByRole("button", { name: "查询原拉取任务" }));
+  expect(await screen.findByText("凯撒文化")).toBeVisible();
+  expect(screen.getByText("数据过期：保留最近成功结果，仅供查看；不用于当前交易。")).toBeVisible();
+  expect(screen.getAllByText("缺失或无效")).toHaveLength(2);
+  expect(screen.getByText("2026-11-13 / 2026-11-13 · 日期校验通过")).toBeVisible();
+  expect(screen.getByText("已完成 · 配置 v2")).toBeVisible();
+  fireEvent.click(screen.getByText("本轮配置快照"));
+  expect(screen.getByText(/"name": "竞价股池"/)).toBeVisible();
+  expect(window.localStorage.getItem("pending-pool-auction")).toBeNull();
+});

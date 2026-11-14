@@ -1,6 +1,6 @@
 # 轻量交易系统
 
-单账户、本机管理核心。目前提供运行总览、系统状态、配置检查及可查询任务。来源、市场和 Windows 交易终端尚未验收，交易操作保持阻止。
+单账户、本机管理核心。目前提供运行总览、股池配置与当天候选、系统状态、配置检查及可查询任务。来源、市场和 Windows 交易终端尚未验收，交易操作保持阻止。
 
 ## 启动
 
@@ -63,3 +63,15 @@ BaoStock 0.9.4 提供项目共用交易日历与不复权日线。核心在启�
 日期采用 Asia/Shanghai。非交易日不会回退最近交易日下单；历史窗口截至昨日，停牌占位行、缺日和无效数据使相关因子不可计算。价格与 preclose 单位元，成交量股、成交额元；同一历史输入只使用 BaoStock 数据。日历缓存完整且距成功获取不超过 24 小时时，可在普通来源失败后继续使用；日期冲突保留暂停，需核对。BaoStock 声明的日历合同为上交所，项目共用作 A 股日期依据不代表供应商承诺三所独立覆盖。
 
 公共入口为 `Runtime.calendar`、`Runtime.history`，分别提供 `current_trading_date`、`previous_trading_date`、`history_window`、`holding_days` 和 `window`、`for_dates`。离线测试可在 `create_app`、`open_runtime` 或 `Runtime` 显式注入 `market_source` 与 `clock`，适配器可注入 `BaoStockTransport`。真实来源覆盖、独立现金分红/送转/配股样例及北交所历史数据仍待验收，离线服务通过不会开放依赖这些能力的交易。
+
+## 股池与候选
+
+股池页面 `/pools` 可新增股池、独立选择五个已研究来源，显式保存来源、处理顺序、北京时间轮询安排与候选排序。保存整份配置产生版本及时间；任务接收时固定完整配置快照，修改只用于后续轮次。轮询安排现阶段仅保存，自动调度由后续能力实现。来源目录来自研究样本，实际可用性由请求结果确认。
+
+人工拉取通过 `TaskService.submit(OperationRequest(action="pull_candidates", target_id=股池标识, request_id=稳定标识), trigger)`，与调度共用入口；人工可绕过轮询安排，不能绕过日历、北京时间自然日期与显式请求/返回日期校验。HTTPX 固定请求 `https://www.gushi.in/quant_api/v1/pools`，令牌仅从本机 `source_token` 使用，不回传 URL、响应错误原文或凭据。
+
+每股池每天保存一个完整批次；重复请求可查询原任务，重复拉取保持批次标识。404 `no_data` 显示等待发布，不记为空股池；当日成功空响应才记为零候选。同日切换来源或候选身份变化保留原批次并显示原因。异常保留最近成功展示、标记过期。来源顺序与开盘涨幅升降序均稳定，同值保留来源顺序，缺失值显示“—”并解释阻止原因。
+
+候选保留六位证券代码、来源顺序、日期、来源、获取时间及开盘字段有效性。来源单位、昨收参考价语义与市场映射仍待验收；数值排序为预览，不开放交易。页面不编辑凭据。
+
+公共入口为 `Runtime.pools.save/list/get`、`GET /api/pools`、`GET /api/pools/{pool_id}` 与 `PUT /api/pools/{pool_id}`。离线测试可在 `create_app`、`open_runtime` 或 `Runtime` 注入 `pool_transport=httpx.MockTransport(...)` 和 `clock`；任务查询包含 `configuration_snapshot`、`requested_date` 和 `batch_id`。新增数据库修订 `0003_pools`，已有目录须停机后显式迁移。

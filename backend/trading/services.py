@@ -1,22 +1,24 @@
+import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
 from threading import Lock
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
+from trading.market_data import SHANGHAI, Clock, utc_now
 from trading.models import BusinessSettings, TaskRecord
+from trading.pools import PoolService
 
 Action = Literal[
     "status_check", "pull_candidates", "screen_candidates", "buy_check", "sell_check"
 ]
 Trigger = Literal["manual", "scheduler"]
 TaskStatus = Literal[
-    "queued", "running", "completed", "blocked", "failed", "interrupted"
+    "queued", "running", "completed", "blocked", "failed", "interrupted", "waiting"
 ]
 
 
@@ -37,11 +39,19 @@ class TaskProgress(BaseModel):
     target_id: str | None
     trigger: str
     configuration_version: int
+    configuration_snapshot: dict[str, object] | None = None
+    requested_date: str | None = None
+    batch_id: str | None = None
     status: TaskStatus
     error_code: str | None
     message: str
     created_at: str
     updated_at: str
+
+    @field_validator("configuration_snapshot", mode="before")
+    @classmethod
+    def parse_snapshot(cls, value: object) -> object:
+        return json.loads(value) if isinstance(value, str) else value
 
 
 class RequestConflict(Exception):
@@ -55,8 +65,12 @@ class TaskService:
         terminal_available: bool = False,
         *,
         status_check: Callable[[], None] | None = None,
+        pools: PoolService | None = None,
+        clock: Clock = utc_now,
     ) -> None:
         self.status_check = status_check
+        self.pools = pools
+        self.clock = clock
         self.engine = engine
         self.terminal_available = terminal_available
         self._executor = ThreadPoolExecutor(
@@ -71,7 +85,7 @@ class TaskService:
                     status="interrupted",
                     error_code="restart_requires_review",
                     message="任务因核心重启中断，请先核对记录；系统不会自动重发。",
-                    updated_at=datetime.now(UTC).isoformat(),
+                    updated_at=self.clock().isoformat(),
                 )
             )
             session.commit()
@@ -93,14 +107,22 @@ class TaskService:
                     )
                 return TaskProgress.model_validate(existing)
             config = session.get_one(BusinessSettings, 1)
-            now = datetime.now(UTC).isoformat()
+            now = self.clock().isoformat()
+            version, snapshot = (
+                self.pools.capture(session, request.target_id)
+                if self.pools is not None and request.action == "pull_candidates"
+                else (config.version, None)
+            )
             task = TaskRecord(
                 operation_id=str(uuid4()),
                 request_id=request.request_id,
                 action=request.action,
                 target_id=request.target_id,
                 trigger=trigger,
-                configuration_version=config.version,
+                configuration_version=version,
+                configuration_snapshot=snapshot,
+                requested_date=self.clock().astimezone(SHANGHAI).date().isoformat(),
+                batch_id=None,
                 status="queued",
                 error_code=None,
                 message="操作已接收，等待执行；接收不表示已受理或成交。",
@@ -117,13 +139,15 @@ class TaskService:
         with Session(self.engine) as session:
             task = session.get_one(TaskRecord, operation_id)
             task.status = "running"
-            task.updated_at = datetime.now(UTC).isoformat()
+            task.updated_at = self.clock().isoformat()
             session.commit()
             if task.action == "status_check":
                 if self.status_check is not None:
                     self.status_check()
                 task.status = "completed"
                 task.message = "系统状态检查完成；交易能力仍需单独验收。"
+            elif task.action == "pull_candidates" and self.pools is not None:
+                self.pools.execute(task)
             elif task.action in {"buy_check", "sell_check"}:
                 task.status = "blocked"
                 task.error_code = (
@@ -136,7 +160,7 @@ class TaskService:
                 task.status = "blocked"
                 task.error_code = "capability_unavailable"
                 task.message = "来源与筛选能力尚未配置及验收，操作已阻止。"
-            task.updated_at = datetime.now(UTC).isoformat()
+            task.updated_at = self.clock().isoformat()
             session.commit()
 
     def get(self, operation_id: str) -> TaskProgress | None:

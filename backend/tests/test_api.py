@@ -98,3 +98,40 @@ async def test_mutations_require_same_origin_and_local_host_and_client(
         base_url="http://127.0.0.1:8765",
     ) as remote:
         assert (await remote.get("/api/status")).status_code == 403
+
+
+@pytest.mark.anyio
+async def test_pool_configuration_api_preserves_field_locations_and_versions(
+    tmp_path: Path, market_source: OfflineMarketSource
+) -> None:
+    from test_pools import configuration
+
+    settings = Settings(data_dir=tmp_path / "data")
+    initialize_database(settings)
+    app = create_app(settings, market_source=market_source)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 50000)),
+            base_url="http://127.0.0.1:8765",
+            headers={"Origin": "http://127.0.0.1:8765"},
+        ) as client,
+    ):
+        invalid = await client.put(
+            "/api/pools/auction", json=configuration(polling_end="09:10")
+        )
+        assert invalid.status_code == 422
+        assert "body.polling_end" in invalid.json()["fields"]
+        saved = await client.put("/api/pools/auction", json=configuration())
+        assert saved.status_code == 200
+        assert saved.json()["version"] == 2
+        changed = await client.put(
+            "/api/pools/auction", json=configuration(sort="open_rise_desc")
+        )
+        assert changed.json()["version"] == 3
+        assert len(changed.json()["versions"]) == 2
+        assert "后续轮次" in changed.json()["effective_from"]
+        listing = (await client.get("/api/pools")).json()
+        assert listing["pools"][0]["pool_id"] == "auction"
+        assert len(listing["sources"]) == 5
+        assert (await client.get("/pools")).status_code == 200

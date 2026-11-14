@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { Activity, ArrowUpRight, CircleCheck, CircleHelp, LayoutDashboard, RefreshCw, Settings2, ShieldAlert } from "lucide-react";
 import { api, type Overview, type SystemStatus, type TaskProgress } from "./api";
+import Pools from "./Pools";
 import { Button } from "./components/ui/button";
 
 const taskStates: Record<TaskProgress["status"], string> = {
   queued: "等待执行", running: "执行中", completed: "已完成", blocked: "已阻止",
-  failed: "执行失败", interrupted: "已中断，待核对",
+  failed: "执行失败", interrupted: "已中断，待核对", waiting: "等待当天发布",
 };
 const actionNames: Record<string, string> = {
   status_check: "检查系统状态", pull_candidates: "拉取候选", screen_candidates: "筛选候选",
@@ -24,6 +25,7 @@ const sourceStates: Record<string, string> = {
 const sourceErrors: Record<string, string> = { ...sourceStates, missing_dates: "响应缺日" };
 
 export default function App() {
+  const isPools = window.location.pathname === "/pools";
   const isStatus = window.location.pathname === "/status";
   const [overview, setOverview] = useState<Overview | null>(null);
   const [status, setStatus] = useState<SystemStatus | null>(null);
@@ -87,12 +89,14 @@ export default function App() {
     <aside className="sidebar">
       <a href="/" className="brand"><Activity size={22} aria-hidden="true" /><span>本机交易管理</span></a>
       <nav aria-label="主导航">
-        <a href="/" aria-current={!isStatus ? "page" : undefined}><LayoutDashboard size={18} aria-hidden="true" />运行总览</a>
+        <a href="/" aria-current={!isStatus && !isPools ? "page" : undefined}><LayoutDashboard size={18} aria-hidden="true" />运行总览</a>
+        <a href="/pools" aria-current={isPools ? "page" : undefined}><Activity size={18} aria-hidden="true" />股池</a>
         <a href="/status" aria-current={isStatus ? "page" : undefined}><Settings2 size={18} aria-hidden="true" />系统状态</a>
       </nav>
       <div className="sidebar-footer"><span className="status-dot" />仅本机访问<small>单账户 · 单核心</small></div>
     </aside>
     <main id="main">
+      {isPools ? <Pools /> : <>
       <header className="page-header">
         <div><h1>{isStatus ? "系统状态" : "运行总览"}</h1><p>{isStatus ? "检查部署配置与能力准入，定位阻止操作的原因。" : "查看自动运行状态、待处理事项与最近任务。"}</p></div>
         <Button variant="outline" disabled={refreshing} onClick={() => void refresh()}><RefreshCw size={16} aria-hidden="true" />{refreshing ? "刷新中…" : "刷新状态"}</Button>
@@ -125,6 +129,7 @@ export default function App() {
           </section>
         </>}
         <footer className="page-footer">配置 v{overview.configuration_version}<span>本机管理可用 · 交易能力尚未验收</span></footer>
+      </>}
       </>}
     </main>
   </div>;
