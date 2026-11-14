@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from trading.baostock import BaoStockSource
+from trading.buying import AccountSource, BuyingService, PendingAccountSource
 from trading.config import Settings, StartupError
 from trading.factors import FactorRegistry, ScreeningService
 from trading.market_data import (
@@ -26,6 +27,7 @@ from trading.market_data import (
 from trading.models import BusinessSettings
 from trading.pool_source import PoolSource
 from trading.pools import PoolService
+from trading.quotes import MonotonicClock, QuoteSource, TdxQuoteSource
 from trading.services import TaskService
 
 
@@ -115,6 +117,10 @@ class Runtime:
         market_source: MarketDataSource | None = None,
         clock: Clock = utc_now,
         pool_transport: httpx.BaseTransport | None = None,
+        account_source: AccountSource | None = None,
+        quote_source: QuoteSource | None = None,
+        pool_source: PoolSource | None = None,
+        monotonic: MonotonicClock | None = None,
     ) -> None:
         self.settings = settings
         self.engine = engine
@@ -126,7 +132,20 @@ class Runtime:
         )
         self.factors = FactorRegistry(settings.data_dir / "factors")
         self.screening = ScreeningService(self.calendar, self.history, self.factors)
-        self.pool_source = PoolSource(settings.source_token, transport=pool_transport)
+        self.pool_source = pool_source or PoolSource(
+            settings.source_token, transport=pool_transport
+        )
+        self.quotes = quote_source or TdxQuoteSource(
+            settings.quote_host, settings.quote_port, clock=clock
+        )
+        self.buying = BuyingService(
+            engine,
+            self.calendar,
+            account_source or PendingAccountSource(),
+            self.quotes,
+            clock=clock,
+            **({"monotonic": monotonic} if monotonic is not None else {}),
+        )
         self.pools = PoolService(
             engine,
             self.calendar,
@@ -134,9 +153,14 @@ class Runtime:
             clock=clock,
             registry=self.factors,
             screening=self.screening,
+            buying=self.buying,
         )
         self.tasks = TaskService(
-            engine, status_check=self.refresh_sources, pools=self.pools, clock=clock
+            engine,
+            status_check=self.refresh_sources,
+            pools=self.pools,
+            buying=self.buying,
+            clock=clock,
         )
 
     def refresh_sources(self) -> None:
@@ -149,6 +173,7 @@ class Runtime:
         self.tasks.close()
         self.market_source.close()
         self.pool_source.close()
+        self.quotes.close()
 
     def overview(self) -> dict[str, object]:
         with Session(self.engine) as session:
@@ -192,6 +217,11 @@ class Runtime:
                 "directory": str(self.settings.data_dir / "factors"),
                 "message": "可信本地代码仅在启动加载；不热加载。",
             },
+            "quotes": {
+                "state": "pending",
+                "available": False,
+                "message": "通达信 TCP 源日期、时刻、价格边界与数据授权尚未验收。",
+            },
             "market_data": market_data_status(self.engine, self.clock),
             "terminal": {
                 "state": "unverified" if terminal_present else "unavailable",
@@ -216,6 +246,10 @@ def open_runtime(
     market_source: MarketDataSource | None = None,
     clock: Clock = utc_now,
     pool_transport: httpx.BaseTransport | None = None,
+    account_source: AccountSource | None = None,
+    quote_source: QuoteSource | None = None,
+    pool_source: PoolSource | None = None,
+    monotonic: MonotonicClock | None = None,
 ) -> Generator[Runtime]:
     with data_directory_lock(settings) as data_dir:
         if not (data_dir / "trading.sqlite3").is_file():
@@ -239,6 +273,10 @@ def open_runtime(
                 market_source=market_source,
                 clock=clock,
                 pool_transport=pool_transport,
+                account_source=account_source,
+                quote_source=quote_source,
+                pool_source=pool_source,
+                monotonic=monotonic,
             )
             try:
                 yield runtime

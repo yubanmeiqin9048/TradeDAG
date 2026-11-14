@@ -9,10 +9,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import ValidationError
 
+from trading.buying import AccountSource
 from trading.config import Settings, StartupError
 from trading.deployment import open_runtime
 from trading.market_data import Clock, MarketDataSource, utc_now
+from trading.pool_source import PoolSource
 from trading.pools import PoolConfiguration, PoolNotFound
+from trading.quotes import MonotonicClock, QuoteSource
 from trading.services import OperationRequest, RequestConflict, TaskProgress
 
 
@@ -22,6 +25,10 @@ def create_app(
     market_source: MarketDataSource | None = None,
     clock: Clock = utc_now,
     pool_transport: httpx.BaseTransport | None = None,
+    account_source: AccountSource | None = None,
+    quote_source: QuoteSource | None = None,
+    pool_source: PoolSource | None = None,
+    monotonic: MonotonicClock | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
@@ -34,6 +41,10 @@ def create_app(
             market_source=market_source,
             clock=clock,
             pool_transport=pool_transport,
+            account_source=account_source,
+            quote_source=quote_source,
+            pool_source=pool_source,
+            monotonic=monotonic,
         ) as runtime:
             scheduler = BackgroundScheduler(timezone="Asia/Shanghai")
             app.state.runtime = runtime

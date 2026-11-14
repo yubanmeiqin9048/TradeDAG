@@ -88,3 +88,31 @@ test("因子参数无默认值，保存万元参数并展开筛选解释", async
   expect(screen.getByText("20 ≤ 指标 ≤ 30 万元")).toBeVisible();
   expect(screen.getByText(/BaoStock/)).toBeVisible();
 });
+
+test("预算费用显式保存，买入检查保留稳定请求并显示预占与跳过原因", async () => {
+  const planned = { ...pool, budget: { configured_yuan: "10000.00", position_principal_yuan: "0.00", reserved_principal_yuan: "4000.00", reserved_fee_yuan: "5.04", remaining_yuan: "6000.00", occupied_slots: 1 }, account: { available_cash_yuan: "5000.00", unreserved_cash_yuan: "994.96", message: "测试快照" }, buy_plan: { operation_id: "buy-1", batch_id: "batch-1", screening_operation_id: "screen-1", trading_date: "2026-11-13", configuration_version: 3, message: "计划预占不表示提交、受理或成交。", items: [{ stock_code: "000001", status: "reserved", allocation_yuan: "5000.00", quantity: 400, price_yuan: "10.00", principal_yuan: "4000.00", fee_yuan: "5.04", reason: "计划已预占；尚未提交到终端。" }, { stock_code: "600001", status: "skipped", allocation_yuan: "5000.00", quantity: 400, price_yuan: "10.00", principal_yuan: "4000.00", fee_yuan: "5.04", reason: "账户可用现金不足，不缩量。" }] } };
+  const task = { operation_id: "buy-1", request_id: "stable-buy", action: "buy_check", configuration_version: 3, status: "completed", error_code: null, message: "计划已保存", created_at: "2026-11-13T02:00:00Z", updated_at: "2026-11-13T02:00:00Z" };
+  let bought = false;
+  window.localStorage.setItem("pending-buy-auction", "stable-buy");
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      const input = JSON.parse(init.body as string);
+      expect(input.buying).toMatchObject({ budget_yuan: "10000", commission_rate: "0.0003", minimum_commission_yuan: "5", transfer_rate: "0.00001", fee_basis: "按测试账户费率预估" });
+      return { ok: true, json: async () => ({ ...pool, configuration: input, version: 3 }) };
+    }
+    if (url === "/api/operations") { expect(JSON.parse(init!.body as string)).toMatchObject({ request_id: "stable-buy", action: "buy_check", target_id: "auction" }); bought = true; return { ok: true, json: async () => task }; }
+    if (url === "/api/operations/buy-1") return { ok: true, json: async () => task };
+    return { ok: true, json: async () => ({ pools: [bought ? planned : pool], sources: [] }) };
+  }));
+  render(<Pools />);
+  await screen.findByLabelText("股池名称");
+  for (const [label, value] of [["本金预算（元）", "10000"], ["佣金费率", "0.0003"], ["最低佣金（元）", "5"], ["过户费率", "0.00001"], ["费用预估依据", "按测试账户费率预估"]]) fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  await screen.findByText("配置 v3 已保存");
+  fireEvent.click(screen.getByRole("tab", { name: "预算与计划" }));
+  fireEvent.click(screen.getByRole("button", { name: "查询原买入检查" }));
+  expect(await screen.findByText("计划已预占；尚未提交到终端。")).toBeVisible();
+  expect(screen.getByText("账户可用现金不足，不缩量。")).toBeVisible();
+  expect(screen.getByText("6000.00 元")).toBeVisible();
+  expect(window.localStorage.getItem("pending-buy-auction")).toBeNull();
+});

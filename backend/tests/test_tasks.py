@@ -20,8 +20,8 @@ def test_manual_and_scheduled_requests_share_persisted_idempotent_progress(
         progress = runtime.tasks.get(accepted.operation_id)
         assert progress is not None
         assert progress.status == "blocked"
-        assert progress.error_code == "terminal_unavailable"
-        assert "终端" in progress.message
+        assert progress.error_code == "pool_not_configured"
+        assert "股池配置" in progress.message
         operation_id = progress.operation_id
     with open_runtime(settings) as restarted:
         progress = restarted.tasks.get(operation_id)

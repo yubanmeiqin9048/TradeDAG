@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
+from trading.buying import BuyingService
 from trading.market_data import SHANGHAI, Clock, utc_now
 from trading.models import BusinessSettings, TaskRecord
 from trading.pools import PoolService
@@ -66,10 +67,12 @@ class TaskService:
         *,
         status_check: Callable[[], None] | None = None,
         pools: PoolService | None = None,
+        buying: BuyingService | None = None,
         clock: Clock = utc_now,
     ) -> None:
         self.status_check = status_check
         self.pools = pools
+        self.buying = buying
         self.clock = clock
         self.engine = engine
         self.terminal_available = terminal_available
@@ -77,6 +80,7 @@ class TaskService:
             max_workers=1, thread_name_prefix="trading-task"
         )
         self._lock = Lock()
+        self._queue: list[tuple[int, str]] = []
         with Session(engine) as session:
             session.execute(
                 update(TaskRecord)
@@ -111,7 +115,8 @@ class TaskService:
             version, snapshot = (
                 self.pools.capture(session, request.target_id)
                 if self.pools is not None
-                and request.action in {"pull_candidates", "screen_candidates"}
+                and request.action
+                in {"pull_candidates", "screen_candidates", "buy_check"}
                 else (config.version, None)
             )
             task = TaskRecord(
@@ -133,8 +138,18 @@ class TaskService:
             session.add(task)
             session.commit()
             progress = TaskProgress.model_validate(task)
-            self._executor.submit(self._execute, task.operation_id)
+            order = int(json.loads(snapshot)["processing_order"]) if snapshot else 0
+            self._queue.append((order, task.operation_id))
+            self._executor.submit(self._next)
             return progress
+
+    def _next(self) -> None:
+        with self._lock:
+            if not self._queue:
+                return
+            index = min(range(len(self._queue)), key=lambda i: self._queue[i][0])
+            _, operation_id = self._queue.pop(index)
+        self._execute(operation_id)
 
     def _execute(self, operation_id: str) -> None:
         with Session(self.engine) as session:
@@ -151,6 +166,8 @@ class TaskService:
                 self.pools.execute(task)
             elif task.action == "screen_candidates" and self.pools is not None:
                 self.pools.execute_screen(task)
+            elif task.action == "buy_check" and self.buying is not None:
+                self.buying.execute(task)
             elif task.action in {"buy_check", "sell_check"}:
                 task.status = "blocked"
                 task.error_code = (

@@ -112,3 +112,41 @@ class ScreeningRound(Base):
     configuration_snapshot: Mapped[str]
     results: Mapped[str]
     created_at: Mapped[str]
+
+
+class BuyPlan(Base):
+    __tablename__ = "buy_plans"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    operation_id: Mapped[str] = mapped_column(unique=True)
+    pool_id: Mapped[str]
+    batch_id: Mapped[str]
+    screening_operation_id: Mapped[str]
+    trading_date: Mapped[str]
+    configuration_version: Mapped[int]
+    configuration_snapshot: Mapped[str]
+    items: Mapped[str]
+    created_at: Mapped[str]
+
+
+class BuyReservation(Base):
+    __tablename__ = "buy_reservations"
+
+    reservation_id: Mapped[str] = mapped_column(primary_key=True)
+    operation_id: Mapped[str]
+    pool_id: Mapped[str]
+    stock_code: Mapped[str]
+    quantity: Mapped[int]
+    principal_yuan: Mapped[str]
+    fee_yuan: Mapped[str]
+    status: Mapped[str]
+    created_at: Mapped[str]
+
+
+class PoolPositionLedger(Base):
+    __tablename__ = "pool_position_ledger"
+
+    pool_id: Mapped[str] = mapped_column(primary_key=True)
+    stock_code: Mapped[str] = mapped_column(primary_key=True)
+    quantity: Mapped[int]
+    principal_yuan: Mapped[str]

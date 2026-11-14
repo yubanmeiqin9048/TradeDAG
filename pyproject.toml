@@ -28,7 +28,7 @@ trading = "trading.cli:main"
 where = ["backend"]
 
 [tool.setuptools.package-data]
-trading = ["migrations/*.py", "migrations/versions/*.py", "static/*", "static/assets/*"]
+trading = ["migrations/*.py", "migrations/versions/*.py", "static/*", "static/assets/*", "third_party/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["backend/tests"]

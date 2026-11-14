@@ -14,6 +14,7 @@ from pydantic import (
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from trading.buying import BudgetConfiguration, BuyingService
 from trading.factors import FactorConfiguration, FactorRegistry, ScreeningService
 from trading.market_data import CalendarService, Clock, SourceError, utc_now
 from trading.models import (
@@ -41,6 +42,7 @@ class PoolConfiguration(BaseModel):
     sort: Literal["source", "open_rise_asc", "open_rise_desc"]
 
     factors: list[FactorConfiguration] = Field(default_factory=list)
+    buying: BudgetConfiguration | None = None
 
     @field_validator("factors")
     @classmethod
@@ -80,6 +82,7 @@ class PoolService:
         clock: Clock = utc_now,
         registry: FactorRegistry | None = None,
         screening: ScreeningService | None = None,
+        buying: BuyingService | None = None,
     ) -> None:
         self.engine = engine
         self.calendar = calendar
@@ -87,6 +90,7 @@ class PoolService:
         self.clock = clock
         self.registry = registry or FactorRegistry()
         self.screening = screening
+        self.buying = buying
 
     def save(self, pool_id: str, values: dict[str, Any]) -> dict[str, Any]:
         config = PoolConfiguration.model_validate(
@@ -174,6 +178,7 @@ class PoolService:
             from trading.services import TaskProgress
 
             return {
+                **(self.buying.view(pool_id, config) if self.buying else {}),
                 "pool_id": pool_id,
                 "configuration_errors": configuration_errors,
                 "screening": {

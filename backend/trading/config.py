@@ -20,6 +20,8 @@ class Settings(BaseModel):
     static_dir: Path = Path(__file__).resolve().parent / "static"
     terminal_path: Path | None = None
     source_token: SecretStr = SecretStr("")
+    quote_host: str | None = Field(default=None, min_length=1, max_length=253)
+    quote_port: int = Field(default=7709, ge=1, le=65535)
 
 
 def load_settings(
