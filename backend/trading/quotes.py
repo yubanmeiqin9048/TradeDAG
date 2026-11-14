@@ -8,7 +8,7 @@ import time
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from threading import Lock
 from typing import Literal, Protocol
@@ -56,6 +56,42 @@ class Quote:
     message: str = "行情证据尚未验收。"
     raw_unknown: tuple[int, ...] = field(default_factory=tuple)
     price_unit: str = "元"
+
+
+def validate_quote_evidence(
+    quote: Quote,
+    stock_code: str,
+    trading_date: date,
+    now: datetime,
+    monotonic_now: float,
+    check_market: Callable[[Board], None] | None,
+) -> datetime:
+    """
+    共用证券身份、市场及三路五秒有效性校验，返回已确认的源时刻。
+    """
+    if quote.stock_code != stock_code or quote.board != stock_board(stock_code):
+        raise SourceError("quote_identity_invalid", "报价证券身份与目标证券不一致。")
+    if check_market is not None:
+        check_market(quote.board)
+    if not quote.market_accepted:
+        raise SourceError("market_pending", "证券所属市场尚未验收。")
+    if (
+        quote.validity != "valid"
+        or quote.source_trading_date != trading_date
+        or quote.source_time is None
+        or quote.source_time.tzinfo is None
+        or quote.fetched_at.tzinfo is None
+    ):
+        raise SourceError(
+            "quote_pending", quote.message or "行情源日期、时刻或有效性证据缺失。"
+        )
+    if (
+        not 0 <= monotonic_now - quote.fetched_monotonic <= 5
+        or not timedelta(0) <= now - quote.fetched_at <= timedelta(seconds=5)
+        or not timedelta(0) <= now - quote.source_time <= timedelta(seconds=5)
+    ):
+        raise SourceError("quote_stale", "行情采集时间或源时刻过期、在未来或无效。")
+    return quote.source_time
 
 
 class QuoteSource(Protocol):

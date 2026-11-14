@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import Orders from "./Orders";
 
@@ -126,4 +126,35 @@ test("已接收撤单刷新页面后查询原任务进度，不再发送撤单",
   await screen.findByText("撤单待确认"); first.unmount(); render(<Orders />);
   expect(await screen.findByText("原任务已完成")).toBeVisible();
   expect(queried).toBe(true); expect(sends).toBe(1);
+});
+
+test("日常外部成交核对无需旧备份，超时重载后原范围和逐笔证据保持不变", async () => {
+  window.localStorage.clear();
+  const posts: Record<string, unknown>[] = [];
+  let failed = false;
+  vi.stubGlobal("fetch", vi.fn(async (_path: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      posts.push(JSON.parse(String(init.body)));
+      if (!failed) { failed = true; throw new Error("timeout"); }
+      return { ok: true, json: async () => ({ status: "passed", message: "外部成交核对通过，暂停保留" }) };
+    }
+    return { ok: true, json: async () => ({ orders: [], fills: [], pauses: [{ scope: "stock:000001", message: "外部手工交易差异" }], recoveries: [], reconciliations: [], terminal: { accepted: true, message: "模拟终端" }, external_reconciliation: { available: true, history_start: "2026-11-13", message: "完整历史" } }) };
+  }));
+  const first = render(<Orders />);
+  const form = await screen.findByRole("form", { name: "日常外部成交核对" });
+  fireEvent.change(within(form).getByLabelText("核对证券代码"), { target: { value: "000001" } });
+  fireEvent.change(within(form).getByLabelText("完整历史截止日"), { target: { value: "2026-11-16" } });
+  fireEvent.click(within(form).getByRole("button", { name: "添加账户外部成交" }));
+  for (const [label, value] of [["原委托日 1", "2026-11-13"], ["实际成交日 1", "2026-11-16"], ["合同号 1", "manual-contract"], ["成交编号 1", "trade-manual"], ["股数 1", "100"], ["金额（元）1", "1000"], ["费用（元）1", "5"], ["外部交易核对来源与说明", "终端逐笔确认"]]) fireEvent.change(within(form).getByLabelText(label), { target: { value } });
+  fireEvent.click(within(form).getByLabelText("我已核对完整历史范围、买卖方向及全部外部成交归属"));
+  fireEvent.click(within(form).getByRole("button", { name: "提交外部逐笔核对" }));
+  expect(await screen.findByText(/请求结果待核实/)).toBeVisible();
+  first.unmount(); render(<Orders />);
+  const frozen = await screen.findByRole("form", { name: "日常外部成交核对" });
+  expect(within(frozen).getByLabelText("合同号 1")).toBeDisabled();
+  expect(within(frozen).getByLabelText("合同号 1")).toHaveValue("manual-contract");
+  fireEvent.click(within(frozen).getByRole("button", { name: "查询原外部核对请求" }));
+  expect(await screen.findByText("外部成交核对通过，暂停保留")).toBeVisible();
+  expect(posts[1]).toEqual(posts[0]);
+  expect(posts[0]).toMatchObject({ stock_code: "000001", history_start: "2026-11-13", history_end: "2026-11-16", external_fills: [{ stock_code: "000001", side: "buy", quantity: 100, ownership: "account_external" }] });
 });

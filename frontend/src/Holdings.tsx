@@ -46,7 +46,7 @@ export default function Holdings() {
     {(error || holdings.error || listing.error || lifecycle.error) && <p className="error-banner" role="alert">{error || holdings.error || listing.error || lifecycle.error}</p>}
     <Freshness lastSuccess={holdings.lastSuccess} error={holdings.error || listing.error || lifecycle.error} />
     {pending && <section className="notice"><div><strong>操作结果待核实</strong><p>原请求：{pending.request_id}</p></div><Button disabled={busy} onClick={() => void submit(pending)}>查询原操作</Button></section>}
-    {!view || !pools || !orders ? <p aria-busy="true">正在读取持仓归属…</p> : <>
+    {!view || !pools || !orders ? <div className="loading" aria-label="正在读取持仓归属" aria-busy="true"><span /><span /><span /></div> : <>
       {orders.pauses.length > 0 && <section className="notice"><div><h2>持仓需要核对或恢复</h2>{orders.pauses.map(pause => <p key={pause.scope}>{scopeName(pause.scope)}：{pause.message}</p>)}<a href="/orders">查看委托并处理暂停</a></div></section>}
       <section className="section"><div className="section-heading"><div><h2>股池归属</h2><p>只管理本系统买入成交份额。成交日为第 0 日，T+1 后仍受账户可卖数量与预占约束。</p></div></div>
         <div className="holding-controls"><label htmlFor="holding-pool">检查股池</label><select id="holding-pool" value={poolId} onChange={event => setPoolId(event.target.value)}>{pools.pools.map(pool => <option key={pool.pool_id} value={pool.pool_id}>{pool.configuration.name}</option>)}</select><Button disabled={busy || !poolId || Boolean(pending)} onClick={() => setConfirmation({ request_id: crypto.randomUUID(), action: "sell_check", target_id: poolId })}>检查卖出条件</Button><Button variant="outline" disabled={busy || !!pending} onClick={() => void submit({ request_id: crypto.randomUUID(), action: "order_query", target_id: poolId })}>查询账户与成交证据</Button></div>

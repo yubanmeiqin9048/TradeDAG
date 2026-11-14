@@ -244,6 +244,31 @@ class AccountHolding(Base):
     fetched_at: Mapped[str]
 
 
+class AccountEvidenceBoundary(Base):
+    __tablename__ = "account_evidence_boundary"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    history_start: Mapped[str]
+    captured_at: Mapped[str]
+    trusted: Mapped[bool]
+    reflected_fills: Mapped[str]
+    unresolved_stocks: Mapped[str] = mapped_column(default="[]")
+
+
+class ExternalAccountFill(Base):
+    __tablename__ = "external_account_fills"
+
+    trading_date: Mapped[str] = mapped_column(primary_key=True)
+    contract_no: Mapped[str] = mapped_column(primary_key=True)
+    trade_id: Mapped[str] = mapped_column(primary_key=True)
+    stock_code: Mapped[str]
+    original_order_date: Mapped[str]
+    side: Mapped[str]
+    quantity: Mapped[int]
+    amount_yuan: Mapped[str]
+    fee_yuan: Mapped[str]
+
+
 class SellCheck(Base):
     __tablename__ = "sell_checks"
 

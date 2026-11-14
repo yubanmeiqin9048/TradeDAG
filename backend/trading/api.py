@@ -15,6 +15,7 @@ from trading.config import Settings, StartupError
 from trading.deployment import open_runtime
 from trading.market_data import Clock, MarketDataSource, SourceError, utc_now
 from trading.orders import (
+    ExternalReconciliationRequest,
     ManualReconciliationRequest,
     RecoveryCatchupRequest,
     ResumeRequest,
@@ -168,6 +169,13 @@ def create_app(
     def resume_scope(request: ResumeRequest) -> dict[str, Any]:
         try:
             return app.state.runtime.orders.resume(request)
+        except SourceError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+
+    @app.post("/api/orders/reconcile-external")
+    def reconcile_external(request: ExternalReconciliationRequest) -> dict[str, Any]:
+        try:
+            return app.state.runtime.orders.reconcile_external(request)
         except SourceError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
 

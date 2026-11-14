@@ -174,6 +174,7 @@ def recovery_differences(restored: Path, preserved: Path) -> list[dict[str, obje
             ("trade_orders", ("order_id",)),
             ("trade_fills", ("trading_date", "contract_no", "trade_id")),
             ("pool_position_ledger", ("pool_id", "stock_code")),
+            ("external_account_fills", ("trading_date", "contract_no", "trade_id")),
         ):
             before = {
                 tuple(row[key] for key in keys): dict(row)

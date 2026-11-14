@@ -178,7 +178,7 @@ def test_consistent_backup_restore_preserves_current_and_blocks_failed_restore(
     config.write_text('port = 8123\nsource_token = "local-secret"\n', encoding="utf-8")
     backup = backup_data(settings)
     manifest = json.loads((backup / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["database_revision"] == "0009_automation"
+    assert manifest["database_revision"] == "0010_external_reconciliation"
     assert manifest["config_version"] == 1
     assert "local-secret" not in (backup / "manifest.json").read_text(encoding="utf-8")
     assert (backup / "config.toml").stat().st_mode & 0o077 == 0

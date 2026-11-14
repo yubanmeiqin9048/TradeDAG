@@ -5,7 +5,7 @@ import App from "./App";
 test("运行总览显示终端受阻和真实空态，并保留系统状态入口", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => ({
     ok: true,
-    json: async () => url === "/api/holdings" ? { positions: [], account_positions: [], checks: [] } : url === "/api/overview" ? {
+    json: async () => url === "/api/automation" ? { buy: false, sell: false, sell_interval_seconds: 5, order_tracking: true } : url === "/api/holdings" ? { positions: [], account_positions: [], checks: [] } : url === "/api/overview" ? {
       automation: { buy: false, sell: false }, configuration_version: 1, recent_tasks: [],
     } : {
       configuration: { valid: true, message: "校验通过" },
@@ -25,7 +25,7 @@ test("运行总览显示终端受阻和真实空态，并保留系统状态入�
   expect(await screen.findByText("交易终端不可用；仍可管理系统和查看任务。")).toBeVisible();
   expect(screen.getByText("尚无任务记录")).toBeVisible();
   expect(screen.getByRole("link", { name: "系统状态" })).toHaveAttribute("href", "/status");
-  expect(screen.getAllByText("已关闭")).toHaveLength(2);
+  expect(await screen.findAllByText("已关闭")).toHaveLength(2);
 });
 
 test("系统状态页显示能力准入、配置校验及凭据配置状态", async () => {

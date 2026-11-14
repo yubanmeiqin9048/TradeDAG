@@ -3,7 +3,7 @@ import { api, type OrderView, type TaskProgress } from "./api";
 import { changed, Freshness, scopeName, time, useResource } from "./ui-state";
 import { taskStates, useTaskProgress } from "./task-progress";
 import { savedRequest } from "./durable-request";
-import { Reconciliation, RecoveryActions } from "./Reconciliation";
+import { ExternalReconciliation, Reconciliation, RecoveryActions } from "./Reconciliation";
 import { Button } from "./components/ui/button";
 
 const states: Record<string, string> = { pending_submit: "待提交", submitting: "提交待确认", accepted: "已受理", partially_filled: "部分成交", filled: "全部成交", cancelled: "已撤余量", rejected: "已拒绝", unknown: "结果未知", blocked: "发送前已阻止" };
@@ -61,7 +61,7 @@ export default function Orders() {
     {(error || resource.error) && <p role="alert" className="error-banner">{error || resource.error}</p>}
     <Freshness lastSuccess={resource.lastSuccess} error={resource.error} />
     {pending && <div className="notice"><div><strong>操作结果待核实</strong><p>原请求：{pending.request_id}</p></div><Button disabled={busy} onClick={() => void submit(pending)}>查询原操作</Button></div>}
-    {!view ? <p aria-busy="true">正在读取委托与成交…</p> : <>
+    {!view ? <div className="loading" aria-label="正在读取委托与成交" aria-busy="true"><span /><span /><span /></div> : <>
       {!view.terminal.accepted && <section className="notice"><div><h2>交易终端待验收</h2><p>{view.terminal.message}</p></div></section>}
       {view.pauses.length > 0 && <section className="section"><h2>新委托暂停范围</h2><div className="row-list">{view.pauses.map(pause => <div className="status-row" key={pause.scope}><strong>{scopeName(pause.scope)}</strong><p>{pause.message}</p></div>)}</div></section>}
       <section className="section"><h2>委托记录</h2><p className="section-description">撤单确认前原单仍可能成交。结果未知保留预占；已受理未成交持续跟踪，不自动追价或重挂。</p>
@@ -77,6 +77,7 @@ export default function Orders() {
         {view.orders.length > 0 && <div className="pagination"><span>{filtered.length} 条 · 第 {currentPage} / {pageCount} 页</span><Button variant="outline" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>上一页</Button><Button variant="outline" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>下一页</Button></div>}
       </section>
       {(() => { const order = reconciling ?? view.orders.find(item => item.order_id === savedRequest("pending-reconciliation")?.payload.order_id); return order ? <Reconciliation key={order.order_id} order={order} onRefresh={refresh} /> : null; })()}
+      <ExternalReconciliation view={view} onRefresh={refresh} />
       <RecoveryActions view={view} onRefresh={refresh} />
       <section className="section"><h2>可靠成交明细</h2>{view.fills.length === 0 ? <p>尚无可靠成交证据，提交回显和合同号均不计为成交。</p> : <div className="candidate-table-wrap"><table className="candidate-table fills-table"><thead><tr><th>交易日</th><th>证券 / 股池</th><th>合同号 / 成交标识</th><th>股数</th><th>金额 / 实际费用（元）</th></tr></thead><tbody>{view.fills.map(fill => <tr key={`${fill.trading_date}:${fill.contract_no}:${fill.trade_id}`}><td>{fill.trading_date}</td><td>{fill.stock_code} / {fill.pool_id}</td><td>{fill.contract_no} / {fill.trade_id}</td><td>{fill.quantity}</td><td>{fill.amount_yuan} / {fill.fee_yuan}</td></tr>)}</tbody></table></div>}</section>
     </>}

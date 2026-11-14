@@ -51,3 +51,24 @@ test("自动设置超时后reload保留原作用范围并查询原请求", async
   expect(await screen.findByText("原自动设置已核实")).toBeVisible();
   expect(posts[1]).toEqual(posts[0]);
 });
+
+test("自动状态读取失败显示未知并重试自身资源，缓存失败标记过期", async () => {
+  let offline = true;
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    if (offline) return { ok: false, status: 503, json: async () => ({ detail: "自动运行读取失败，请重试" }) };
+    return { ok: true, json: async () => ({ buy: true, sell: false, sell_interval_seconds: 8, order_tracking: false }) };
+  }));
+  render(<Automation />);
+  expect(screen.getByLabelText("正在读取自动运行")).toHaveAttribute("aria-busy", "true");
+  expect(await screen.findByRole("alert")).toHaveTextContent("自动运行读取失败，请重试");
+  expect(screen.getAllByText("状态未知")).toHaveLength(2);
+  expect(screen.queryByText("已关闭")).not.toBeInTheDocument();
+  offline = false;
+  fireEvent.click(screen.getByRole("button", { name: "重试自动运行" }));
+  expect(await screen.findByText("已开启")).toBeVisible();
+  offline = true;
+  window.dispatchEvent(new Event("trading-updated"));
+  expect(await screen.findByText(/数据过期 · 最后成功查询/)).toBeVisible();
+  expect(screen.getByText("已开启")).toBeVisible();
+  expect(screen.getByRole("button", { name: "关闭自动买入" })).toBeDisabled();
+});

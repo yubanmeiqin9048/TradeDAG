@@ -87,3 +87,44 @@ export function RecoveryActions({ view, onRefresh }: { view: OrderView; onRefres
     {(view.reconciliations ?? []).length > 0 && <section className="section"><h2>核对与恢复记录</h2><div className="row-list">{view.reconciliations!.map(record => <div className="status-row" key={record.request_id}><div><strong>{record.status === "passed" ? "通过" : "未通过"} · {record.scope}</strong><p>{record.message}</p><small>{time(record.created_at)} · 请求 {record.request_id}</small>{record.evidence && <details><summary>核对证据与归属</summary><pre>{record.evidence}</pre></details>}</div></div>)}</div></section>}
   </>;
 }
+
+export function ExternalReconciliation({ view, onRefresh }: { view: OrderView; onRefresh: () => Promise<void> }) {
+  const request = useDurableRequest("pending-external-reconciliation");
+  const saved = request.pending?.payload;
+  const [stock, setStock] = useState(String(saved?.stock_code ?? ""));
+  const [start, setStart] = useState(String(saved?.history_start ?? view.external_reconciliation?.history_start ?? ""));
+  const [end, setEnd] = useState(String(saved?.history_end ?? ""));
+  const [source, setSource] = useState(String(saved?.source ?? ""));
+  const [confirmed, setConfirmed] = useState(false);
+  const [fills, setFills] = useState<ExternalFill[]>(() => (saved?.external_fills as ExternalFill[] ?? []).map(fill => ({ ...fill, quantity: String(fill.quantity) })));
+  const blocked = request.busy || !!request.pending;
+  function update(index: number, field: keyof ExternalFill, value: string) { setFills(current => current.map((fill, position) => position === index ? { ...fill, [field]: value } : fill)); }
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!confirmed) return;
+    await request.send("/api/orders/reconcile-external", { stock_code: stock, history_start: start, history_end: end, source, external_fills: fills.map(fill => ({ ...fill, stock_code: stock, quantity: Number(fill.quantity) })) });
+    await onRefresh();
+  }
+  if (!request.pending && view.recoveries?.some(recovery => recovery.status !== "passed")) return <section className="section"><h2>日常外部成交核对</h2><p>当前有旧备份待补核，请先通过下方旧备份交易补核核实完整历史和归属。</p></section>;
+  return <section className="section"><h2>日常外部成交核对</h2><p>手工交易引起账户差异时，在此逐笔核对。归属固定为账户外部，仅展示；不接管股池持仓。通过后保留暂停，须另行明确恢复，自动开关保持原状态。</p>
+    <p className={view.external_reconciliation?.available ? "section-description" : "warning"}>{view.external_reconciliation?.message ?? "尚无可信初始账户历史边界，请先查询账户证据。"}</p>
+    <form aria-label="日常外部成交核对" onSubmit={event => void submit(event)} className="reconciliation-form">
+      <fieldset className="evidence-fields" disabled={blocked || !view.external_reconciliation?.available}><legend>完整历史范围与外部归属</legend><div className="reconciliation-form">
+        <label>核对证券代码<input required pattern="[0-9]{6}" maxLength={6} value={stock} onChange={event => setStock(event.target.value)} /></label>
+        <label>完整历史起始日<input required type="date" value={start} onChange={event => setStart(event.target.value)} /></label>
+        <label>完整历史截止日<input required type="date" value={end} onChange={event => setEnd(event.target.value)} /></label>
+        <p>起始日须等于已保存的初始证据边界，截止日须为本次北京时间日期。终端须独立证明完整覆盖和真实买卖方向；总量一致不能替代逐笔证据。</p>
+        {fills.map((fill, index) => <div className="reconciliation-form" key={index}>
+          {([['original_order_date', '原委托日'], ['trading_date', '实际成交日'], ['contract_no', '合同号'], ['trade_id', '成交编号'], ['quantity', '股数'], ['amount_yuan', '金额（元）'], ['fee_yuan', '费用（元）']] as const).map(([key, label]) => <label key={key}>{label}{label.endsWith('）') ? '' : ' '}{index + 1}<input required type={key.includes('date') ? 'date' : ['quantity', 'amount_yuan', 'fee_yuan'].includes(key) ? 'number' : 'text'} min={key === 'fee_yuan' ? '0' : key === 'quantity' ? '1' : '0.01'} step={key === 'quantity' ? '1' : '0.01'} value={fill[key]} onChange={event => update(index, key, event.target.value)} /></label>)}
+          <label>买卖方向 {index + 1}<select value={fill.side} onChange={event => update(index, "side", event.target.value)}><option value="buy">买入</option><option value="sell">卖出</option></select></label><p>证券 {stock || "待填写"} · 归属：账户外部，仅展示</p>
+          <Button type="button" variant="outline" onClick={() => setFills(current => current.filter((_, position) => position !== index))}>移除外部成交 {index + 1}</Button>
+        </div>)}
+        <Button type="button" variant="outline" onClick={() => setFills(current => [...current, { stock_code: stock, original_order_date: "", trading_date: "", contract_no: "", trade_id: "", side: "buy", quantity: "", amount_yuan: "", fee_yuan: "0", ownership: "account_external" }])}>添加账户外部成交</Button>
+        <label>外部交易核对来源与说明<input required maxLength={500} value={source} onChange={event => setSource(event.target.value)} /></label>
+        <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />我已核对完整历史范围、买卖方向及全部外部成交归属</label>
+      </div></fieldset>
+      {request.pending ? <><p>请求 {request.pending.payload.request_id}；原范围和逐笔证据已冻结。</p><Button type="button" disabled={request.busy} onClick={() => void request.send(request.pending!.path, request.pending!.payload).then(onRefresh)}>查询原外部核对请求</Button></> : <Button type="submit" disabled={blocked || !confirmed || !fills.length || !view.external_reconciliation?.available}>提交外部逐笔核对</Button>}
+      {request.message && <p role="status" className="notice">{request.message}</p>}
+    </form>
+  </section>;
+}

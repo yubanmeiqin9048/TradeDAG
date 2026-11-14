@@ -343,3 +343,53 @@ async def test_automation_preview_evidence_and_time_recovery_are_public_local_ap
             },
         )
         assert invalid.json()["status"] == "failed"
+
+
+@pytest.mark.anyio
+async def test_external_reconciliation_api_repeats_audit_and_rejects_conflict(
+    tmp_path: Path, market_source: OfflineMarketSource
+) -> None:
+    settings = Settings(data_dir=tmp_path / "data")
+    initialize_database(settings)
+    app = create_app(settings, market_source=market_source)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 50000)),
+            base_url="http://127.0.0.1:8765",
+            headers={"Origin": "http://127.0.0.1:8765"},
+        ) as client,
+    ):
+        payload = {
+            "request_id": "external-api",
+            "stock_code": "000001",
+            "history_start": "2026-11-13",
+            "history_end": "2026-11-13",
+            "source": "日常终端核对",
+            "external_fills": [
+                {
+                    "stock_code": "000001",
+                    "original_order_date": "2026-11-13",
+                    "trading_date": "2026-11-13",
+                    "contract_no": "manual",
+                    "trade_id": "manual-fill",
+                    "side": "buy",
+                    "quantity": 100,
+                    "amount_yuan": "1000",
+                    "fee_yuan": "5",
+                    "ownership": "account_external",
+                }
+            ],
+        }
+        first = await client.post("/api/orders/reconcile-external", json=payload)
+        assert first.status_code == 200 and first.json()["status"] == "failed"
+        assert "初始账户" in first.json()["message"]
+        repeat = await client.post("/api/orders/reconcile-external", json=payload)
+        assert repeat.json() == first.json()
+        conflict = await client.post(
+            "/api/orders/reconcile-external", json=payload | {"source": "改变原证据"}
+        )
+        assert conflict.status_code == 409
+        view = (await client.get("/api/orders")).json()
+        assert view["reconciliations"][0]["request_id"] == "external-api"
+        assert view["pauses"][0]["scope"] == "stock:000001"

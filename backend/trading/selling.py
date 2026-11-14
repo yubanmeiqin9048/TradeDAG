@@ -26,7 +26,7 @@ from trading.models import (
 )
 from trading.orders import OrderService
 from trading.phases import trading_phase
-from trading.quotes import Quote, stock_board
+from trading.quotes import Quote, stock_board, validate_quote_evidence
 from trading.sell_rules import SellConfiguration
 
 
@@ -500,34 +500,24 @@ class SellingService:
         current = self.buying.calendar.current_trading_date()
         if current.state != "valid" or current.day is None:
             raise SourceError("date_invalid", current.message or "无法确认本次交易日。")
-        if quote.stock_code != code or quote.board != stock_board(code):
-            raise SourceError("quote_identity_invalid", "报价证券身份与持仓不一致。")
-        if self.buying.acceptance is not None:
-            self.buying.acceptance.check_market(quote.board)
-        if not quote.market_accepted:
-            raise SourceError("market_pending", "证券所属市场尚未验收。")
-        if (
-            quote.validity != "valid"
-            or quote.source_trading_date != current.day
-            or quote.source_time is None
-            or quote.source_time.tzinfo is None
-            or quote.fetched_at.tzinfo is None
-        ):
-            raise SourceError("quote_pending", "行情源日期、时刻或有效性证据缺失。")
         now = self.buying.clock()
-        if (
-            not 0 <= self.buying.monotonic() - quote.fetched_monotonic <= 5
-            or not timedelta(0) <= now - quote.fetched_at <= timedelta(seconds=5)
-            or not timedelta(0) <= now - quote.source_time <= timedelta(seconds=5)
-        ):
-            raise SourceError("quote_stale", "行情采集时间或源时刻过期、在未来或无效。")
+        source_time = validate_quote_evidence(
+            quote,
+            code,
+            current.day,
+            now,
+            self.buying.monotonic(),
+            self.buying.acceptance.check_market
+            if self.buying.acceptance is not None
+            else None,
+        )
 
         phase = trading_phase(now)
         stage = phase.pricing
         if (
             quote.tradable is not True
             or stage is None
-            or trading_phase(quote.source_time).name != phase.name
+            or trading_phase(source_time).name != phase.name
             or quote.phase != stage
         ):
             raise SourceError(

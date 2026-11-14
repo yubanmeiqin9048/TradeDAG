@@ -56,6 +56,7 @@ class TerminalFill:
     amount_yuan: Decimal
     fee_yuan: Decimal
     original_order_date: date
+    side: Literal["buy", "sell"] | None = None
 
 
 @dataclass(frozen=True)

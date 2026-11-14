@@ -25,7 +25,7 @@ from trading.models import (
     TradingPause,
 )
 from trading.phases import trading_phase
-from trading.quotes import MonotonicClock, Quote, QuoteSource, stock_board
+from trading.quotes import MonotonicClock, Quote, QuoteSource, validate_quote_evidence
 from trading.safety import TimeSafety
 
 CENT = Decimal("0.01")
@@ -537,31 +537,17 @@ class BuyingService:
     ) -> Decimal:
         if self.safety is not None:
             self.safety.check()
-        if quote.stock_code != stock_code or quote.board != stock_board(stock_code):
-            raise SourceError("quote_identity_invalid", "报价证券身份与候选不一致。")
-        if self.acceptance is not None:
-            self.acceptance.check_market(quote.board)
-        if not quote.market_accepted:
-            raise SourceError("market_pending", "证券所属市场尚未验收。")
-        if (
-            quote.validity != "valid"
-            or quote.source_trading_date != self.calendar.today()
-            or quote.source_time is None
-            or quote.source_time.tzinfo is None
-            or quote.fetched_at.tzinfo is None
-        ):
-            raise SourceError(
-                "quote_pending", quote.message or "行情源交易日期或有效性证据缺失。"
-            )
         now = self.clock()
-        if (
-            not 0 <= self.monotonic() - quote.fetched_monotonic <= 5
-            or not timedelta(0) <= now - quote.fetched_at <= timedelta(seconds=5)
-            or not timedelta(0) <= now - quote.source_time <= timedelta(seconds=5)
-        ):
-            raise SourceError("quote_stale", "行情采集时间或源时刻过期、在未来或无效。")
+        source_time = validate_quote_evidence(
+            quote,
+            stock_code,
+            self.calendar.today(),
+            now,
+            self.monotonic(),
+            self.acceptance.check_market if self.acceptance is not None else None,
+        )
         stage = trading_phase(now)
-        source_stage = trading_phase(quote.source_time)
+        source_stage = trading_phase(source_time)
         if stage.pricing == "auction":
             raise SourceError(
                 "auction_buy_unconfigured", "集合竞价买入尚无已决定价规则，不能发送。"

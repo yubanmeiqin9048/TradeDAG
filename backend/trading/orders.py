@@ -19,10 +19,12 @@ from trading.buying import BuyingService, money
 from trading.factors import ScreeningService
 from trading.market_data import Clock, SourceError, utc_now
 from trading.models import (
+    AccountEvidenceBoundary,
     AccountHolding,
     Base,
     BuyPlan,
     BuyReservation,
+    ExternalAccountFill,
     PoolBatch,
     PoolPositionLedger,
     PoolRecord,
@@ -101,6 +103,16 @@ class RecoveryCatchupRequest(BaseModel):
     recovery_id: str
     confirmed_differences: list[list[str]]
     external_fills: list[ExternalFillAttribution] = Field(default_factory=list)
+    source: str = Field(min_length=1, max_length=500)
+
+
+class ExternalReconciliationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    request_id: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_.:-]+$")
+    stock_code: str = Field(pattern=r"^[0-9]{6}$")
+    history_start: date
+    history_end: date
+    external_fills: list[ExternalFillAttribution] = Field(min_length=1)
     source: str = Field(min_length=1, max_length=500)
 
 
@@ -274,7 +286,23 @@ class OrderService:
                     "accepted": self.terminal.capabilities().accepted,
                     "message": self.terminal.capabilities().message,
                 },
+                "external_reconciliation": self._boundary_view(session),
             }
+
+    @staticmethod
+    def _boundary_view(session: Session) -> dict[str, Any]:
+        boundary = session.get(AccountEvidenceBoundary, 1)
+        trusted = boundary is not None and boundary.trusted
+        return {
+            "available": trusted,
+            "history_start": boundary.history_start if boundary else None,
+            "message": "须提供覆盖初始证据边界至今日的完整终端历史及逐笔买卖方向。"
+            if trusted
+            else (
+                "初始账户缺少可信历史边界及同日已反映成交集合，不能事后覆盖基线；"
+                "请保留暂停并补齐可靠历史证据。"
+            ),
+        }
 
     @staticmethod
     def _reservation_view(row: BuyReservation | SellReservation) -> dict[str, Any]:
@@ -587,6 +615,11 @@ class OrderService:
         include_order: str | None = None,
         commit: bool = True,
     ) -> None:
+        boundary = session.get(AccountEvidenceBoundary, 1)
+        had_baseline = (
+            session.scalar(select(AccountHolding.stock_code).limit(1)) is not None
+        )
+        had_fills = session.scalar(select(TradeFill.trade_id).limit(1)) is not None
         orders = list(
             session.scalars(
                 select(TradeOrder).where(
@@ -901,8 +934,12 @@ class OrderService:
                     stock_code=stock,
                     quantity=quantity,
                     sellable_quantity=0,
-                    expected_quantity=quantity,
-                    external_quantity=max(0, quantity - ledger_totals.get(stock, 0)),
+                    expected_quantity=ledger_totals.get(stock, 0)
+                    if boundary is not None
+                    else quantity,
+                    external_quantity=0
+                    if boundary is not None
+                    else max(0, quantity - ledger_totals.get(stock, 0)),
                     fetched_at=snapshot.fetched_at.isoformat(),
                 )
                 session.add(holding)
@@ -917,8 +954,291 @@ class OrderService:
             holding.quantity = quantity
             holding.sellable_quantity = evidence.sellable_quantity if evidence else 0
             holding.fetched_at = snapshot.fetched_at.isoformat()
+        if boundary is None:
+            today = self.buying.calendar.today()
+            trusted = (
+                not had_baseline
+                and not had_fills
+                and snapshot.history_complete
+                and snapshot.history_start is not None
+                and snapshot.history_start <= today
+                and snapshot.history_end is not None
+                and snapshot.history_end >= today
+            )
+            reflected: dict[str, dict[str, Any]] = {}
+            if trusted:
+                try:
+                    for fill in snapshot.fills:
+                        evidence = self._external_evidence(fill)
+                        key = self._fill_key(fill)
+                        if key in reflected:
+                            raise SourceError(
+                                "fill_duplicate", "完整历史包含重复成交身份。"
+                            )
+                        reflected[key] = evidence
+                except SourceError:
+                    trusted = False
+            session.add(
+                AccountEvidenceBoundary(
+                    id=1,
+                    history_start=(snapshot.history_start or today).isoformat(),
+                    captured_at=snapshot.fetched_at.isoformat(),
+                    trusted=trusted,
+                    reflected_fills=json.dumps(reflected, ensure_ascii=False),
+                )
+            )
         if commit:
             session.commit()
+
+    @staticmethod
+    def _fill_key(fill: TerminalFill | ExternalFillAttribution) -> str:
+        return json.dumps(
+            [fill.trading_date.isoformat(), fill.contract_no, fill.trade_id]
+        )
+
+    @staticmethod
+    def _external_evidence(
+        fill: TerminalFill | ExternalFillAttribution,
+    ) -> dict[str, Any]:
+        if (
+            fill.side not in ("buy", "sell")
+            or not fill.trade_id
+            or not fill.contract_no
+            or fill.quantity <= 0
+            or not fill.amount_yuan.is_finite()
+            or fill.amount_yuan <= 0
+            or not fill.fee_yuan.is_finite()
+            or fill.fee_yuan < 0
+            or fill.amount_yuan % Decimal("0.01")
+            or fill.fee_yuan % Decimal("0.01")
+            or fill.original_order_date > fill.trading_date
+        ):
+            raise SourceError(
+                "external_evidence_invalid",
+                "终端外部成交缺少可信买卖方向、日期、数量、金额或费用。",
+            )
+        return {
+            "stock_code": fill.stock_code,
+            "original_order_date": fill.original_order_date.isoformat(),
+            "trading_date": fill.trading_date.isoformat(),
+            "contract_no": fill.contract_no,
+            "trade_id": fill.trade_id,
+            "side": fill.side,
+            "quantity": fill.quantity,
+            "amount_yuan": money(fill.amount_yuan),
+            "fee_yuan": money(fill.fee_yuan),
+        }
+
+    def reconcile_external(
+        self, request: ExternalReconciliationRequest
+    ) -> dict[str, Any]:
+        """
+        以完整历史逐笔核实日常外部交易，不接管股池份额或解除暂停。
+        """
+        payload = request.model_dump_json()
+        scope = f"stock:{request.stock_code}"
+        with self._lock, Session(self.engine) as session:
+            previous = self._existing_record(session, request.request_id, payload)
+            if previous is not None:
+                return previous
+            try:
+                boundary = session.get(AccountEvidenceBoundary, 1)
+                if boundary is None or not boundary.trusted:
+                    raise SourceError(
+                        "baseline_unproven", self._boundary_view(session)["message"]
+                    )
+                if (
+                    session.scalar(
+                        select(RecoveryRecord).where(RecoveryRecord.status != "passed")
+                    )
+                    is not None
+                ):
+                    raise SourceError(
+                        "recovery_pending", "旧备份须先沿恢复入口完成逐笔补核。"
+                    )
+                start = date.fromisoformat(boundary.history_start)
+                today = self.buying.calendar.today()
+                if request.history_start != start or request.history_end != today:
+                    raise SourceError(
+                        "history_range_invalid",
+                        "须明确确认初始历史边界至今日的完整范围。",
+                    )
+                orders = list(session.scalars(select(TradeOrder)))
+                snapshot = self.terminal.query(
+                    tuple(self.pending(row) for row in orders)
+                )
+                if (
+                    not snapshot.history_complete
+                    or snapshot.history_start is None
+                    or snapshot.history_end is None
+                    or snapshot.history_start > start
+                    or snapshot.history_end < today
+                ):
+                    raise SourceError(
+                        "history_incomplete", "终端未提供覆盖初始边界至今日的完整历史。"
+                    )
+                terminal: dict[str, dict[str, Any]] = {}
+                for fill in snapshot.fills:
+                    key = self._fill_key(fill)
+                    if key in terminal:
+                        raise SourceError(
+                            "fill_duplicate", "终端历史包含重复成交身份。"
+                        )
+                    if not start <= fill.trading_date <= today:
+                        if fill.trading_date > today:
+                            raise SourceError(
+                                "fill_date_invalid", "终端历史包含未来成交。"
+                            )
+                        continue
+                    # 系统成交可继续沿原委托证明方向；外部成交必须由终端直接证明。
+                    known = [
+                        row
+                        for row in orders
+                        if row.contract_no == fill.contract_no
+                        and row.trading_date == fill.original_order_date.isoformat()
+                    ]
+                    if known:
+                        if (
+                            len(known) != 1
+                            or known[0].stock_code != fill.stock_code
+                            or fill.side not in (None, known[0].side)
+                        ):
+                            raise SourceError(
+                                "ownership_conflict", "成交身份或方向与系统委托冲突。"
+                            )
+                        fill = replace(
+                            fill, side=cast(Literal["buy", "sell"], known[0].side)
+                        )
+                    terminal[key] = self._external_evidence(fill)
+                reflected = json.loads(boundary.reflected_fills)
+                for key, evidence in reflected.items():
+                    if terminal.get(key) != evidence:
+                        raise SourceError(
+                            "baseline_conflict",
+                            "初始快照已反映的成交集合与完整历史冲突。",
+                        )
+                included = {
+                    json.dumps([row.trading_date, row.contract_no, row.trade_id]): {
+                        column.name: getattr(row, column.name)
+                        for column in ExternalAccountFill.__table__.columns
+                    }
+                    for row in session.scalars(select(ExternalAccountFill))
+                }
+                for key, evidence in included.items():
+                    if terminal.get(key) != evidence:
+                        raise SourceError(
+                            "external_fill_conflict",
+                            "已纳入的外部成交与当前完整历史冲突。",
+                        )
+                submitted = {
+                    self._fill_key(fill): self._external_evidence(fill)
+                    for fill in request.external_fills
+                }
+                if len(submitted) != len(request.external_fills):
+                    raise SourceError("fill_duplicate", "人工证据包含重复成交身份。")
+                new: dict[str, dict[str, Any]] = {}
+                for key, evidence in terminal.items():
+                    if evidence["stock_code"] != request.stock_code or key in reflected:
+                        continue
+                    if any(
+                        row.contract_no == evidence["contract_no"]
+                        and row.trading_date == evidence["original_order_date"]
+                        for row in orders
+                    ):
+                        continue
+                    if key not in included:
+                        new[key] = evidence
+                if not set(new) <= set(submitted):
+                    raise SourceError(
+                        "ownership_pending", "该股票仍有未逐笔确认归属的外部成交。"
+                    )
+                for key, evidence in submitted.items():
+                    if (
+                        evidence["stock_code"] != request.stock_code
+                        or terminal.get(key) != evidence
+                        or key not in new.keys() | included.keys()
+                    ):
+                        raise SourceError(
+                            "ownership_conflict",
+                            "人工外部归属与终端逐笔证据、方向或初始集合不符。",
+                        )
+                holding = session.get(AccountHolding, request.stock_code)
+                if holding is None:
+                    holding = AccountHolding(
+                        stock_code=request.stock_code,
+                        quantity=0,
+                        sellable_quantity=0,
+                        expected_quantity=0,
+                        external_quantity=0,
+                        fetched_at=self.clock().isoformat(),
+                    )
+                    session.add(holding)
+                delta = sum(
+                    item["quantity"] * (1 if item["side"] == "buy" else -1)
+                    for item in new.values()
+                )
+                remaining_external = holding.external_quantity
+                for day in sorted({item["trading_date"] for item in new.values()}):
+                    daily = [
+                        item for item in new.values() if item["trading_date"] == day
+                    ]
+                    sold = sum(
+                        item["quantity"] for item in daily if item["side"] == "sell"
+                    )
+                    if sold > remaining_external:
+                        raise SourceError(
+                            "ownership_conflict",
+                            "外部卖出超过此前已核实外部份额；缺少日内顺序证据，不能借用系统股池持仓。",
+                        )
+                    remaining_external += (
+                        sum(item["quantity"] for item in daily if item["side"] == "buy")
+                        - sold
+                    )
+                holding.external_quantity += delta
+                holding.expected_quantity += delta
+                for evidence in new.values():
+                    session.add(ExternalAccountFill(**evidence))
+                self._query(session, snapshot, include_order="*", commit=False)
+                if holding.quantity != holding.expected_quantity:
+                    raise SourceError(
+                        "ownership_conflict",
+                        "完整逐笔核对后账户份额仍与原有及系统份额不符。",
+                    )
+                status, message = (
+                    "passed",
+                    "外部逐笔成交及归属核对通过；保留暂停，请单独明确恢复范围，自动开关保持原状态。",
+                )
+            except Exception as exc:
+                session.rollback()
+                status, message = (
+                    "failed",
+                    "外部核对未通过，账户基线和股池持仓保持原样，暂停保留。",
+                )
+                if isinstance(exc, SourceError):
+                    message = f"{message} 原因：{exc}"
+            self._pause(
+                session, scope, "外部交易须核对后明确恢复该股票；自动开关保持原状态。"
+            )
+            boundary = session.get(AccountEvidenceBoundary, 1)
+            if boundary is not None:
+                unresolved = set(json.loads(boundary.unresolved_stocks))
+                if status == "failed":
+                    unresolved.add(request.stock_code)
+                else:
+                    unresolved.discard(request.stock_code)
+                boundary.unresolved_stocks = json.dumps(sorted(unresolved))
+            record = ReconciliationRecord(
+                request_id=request.request_id,
+                order_id=None,
+                scope=scope,
+                evidence=payload,
+                status=status,
+                message=message,
+                created_at=self.clock().isoformat(),
+            )
+            session.add(record)
+            session.commit()
+            return self._record_view(record)
 
     def _pause(self, session: Session, scope: str, message: str) -> None:
         session.merge(
@@ -1133,6 +1453,8 @@ class OrderService:
                         "position_lots",
                         "pool_position_ledger",
                         "account_holdings",
+                        "account_evidence_boundary",
+                        "external_account_fills",
                     )
                     saved = {
                         name: [
@@ -1201,6 +1523,8 @@ class OrderService:
                     ): item
                     for item in snapshot.fills
                 }
+                if len(terminal_fills) != len(snapshot.fills):
+                    raise SourceError("fill_duplicate", "完整历史包含重复成交身份。")
                 saved_keys = set()
                 for row in saved["trade_fills"]:
                     key = (row["trading_date"], row["contract_no"], row["trade_id"])
@@ -1231,6 +1555,16 @@ class OrderService:
                     ): item
                     for item in request.external_fills
                 }
+                if len(external) != len(request.external_fills):
+                    raise SourceError("fill_duplicate", "人工归属包含重复成交身份。")
+                accounted: dict[str, dict[str, Any]] = {}
+                for boundary in saved["account_evidence_boundary"]:
+                    accounted.update(json.loads(boundary["reflected_fills"]))
+                for row in saved["external_account_fills"]:
+                    key = json.dumps(
+                        [row["trading_date"], row["contract_no"], row["trade_id"]]
+                    )
+                    accounted[key] = row
                 for key, fill in terminal_fills.items():
                     known = any(
                         row["contract_no"] == fill.contract_no
@@ -1240,9 +1574,18 @@ class OrderService:
                     )
                     if known:
                         continue
+                    old = accounted.get(self._fill_key(fill))
+                    if old is not None:
+                        if self._external_evidence(fill) != old:
+                            raise SourceError(
+                                "history_conflict", "已反映的外部成交与完整历史冲突。"
+                            )
+                        continue
                     ownership = external.pop(key, None)
                     if (
                         ownership is None
+                        or fill.side is None
+                        or ownership.side != fill.side
                         or ownership.original_order_date != fill.original_order_date
                         or ownership.stock_code != fill.stock_code
                         or ownership.quantity != fill.quantity
@@ -1253,6 +1596,12 @@ class OrderService:
                             "ownership_pending",
                             "新发现的账户成交缺少逐笔归属；股池成交须先恢复其具体委托证据。",
                         )
+                if not all(
+                    tuple(json.loads(key)) in terminal_fills for key in accounted
+                ):
+                    raise SourceError(
+                        "history_incomplete", "历史缺少已核实外部成交身份。"
+                    )
                 if external:
                     raise SourceError(
                         "ownership_conflict", "人工归属包含历史查询未确认的成交。"
@@ -1283,6 +1632,7 @@ class OrderService:
                         raise SourceError(
                             "ownership_conflict", "外部卖出超出已核实账户原有份额。"
                         )
+                    session.add(ExternalAccountFill(**self._external_evidence(item)))
                 if any(
                     item.order_id
                     not in {row["order_id"] for row in saved["trade_orders"]}
@@ -1375,6 +1725,15 @@ class OrderService:
                         raise SourceError(
                             "ownership_conflict", "账户份额与预期基线不符。"
                         )
+                boundary = session.get(AccountEvidenceBoundary, 1)
+                unresolved_stocks = (
+                    json.loads(boundary.unresolved_stocks) if boundary else []
+                )
+                if any(stock is None or code == stock for code in unresolved_stocks):
+                    raise SourceError(
+                        "external_evidence_pending",
+                        "外部逐笔证据尚未核实，不能仅据总量恢复。",
+                    )
                 if (
                     request.scope != "account"
                     and session.get(TradingPause, "account") is not None

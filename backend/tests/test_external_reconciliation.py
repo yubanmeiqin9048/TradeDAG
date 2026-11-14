@@ -1,0 +1,615 @@
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+
+from test_buying import run
+from test_selling import buy, selling_runtime
+from trading.orders import (
+    ExternalFillAttribution,
+    ExternalReconciliationRequest,
+    ResumeRequest,
+)
+from trading.terminal import TerminalFill
+
+
+def test_daily_external_fill_reconciliation_preserves_pool_lots_and_requires_resume(
+    tmp_path: Path,
+) -> None:
+    with selling_runtime(tmp_path) as (runtime, clock, terminal, _):
+        query = terminal.query
+        external: list[TerminalFill] = []
+
+        def snapshot(pending):
+            return replace(
+                query(pending),
+                fills=tuple(terminal.fills + external),
+                history_complete=True,
+                history_start=clock().date(),
+                history_end=clock().date(),
+            )
+
+        terminal.query = snapshot
+        buy(runtime, terminal, "a")
+        terminal.external["000001"] += 100
+        external.append(
+            TerminalFill(
+                "manual-1",
+                "manual-contract",
+                "000001",
+                clock().date(),
+                100,
+                Decimal("1000"),
+                Decimal("5"),
+                clock().date(),
+                side="buy",
+            )
+        )
+        run(runtime, "a", "order_query", "manual-difference")
+        request = ExternalReconciliationRequest(
+            request_id="manual-reconcile",
+            stock_code="000001",
+            history_start=clock().date(),
+            history_end=clock().date(),
+            external_fills=[
+                ExternalFillAttribution(
+                    **{
+                        name: getattr(external[0], name)
+                        for name in external[0].__dataclass_fields__
+                    },
+                    ownership="account_external",
+                )
+            ],
+            source="终端完整历史逐笔核对",
+        )
+        result = runtime.orders.reconcile_external(request)
+        assert result["status"] == "passed", result["message"]
+        holding = next(
+            row
+            for row in runtime.selling.view()["account_positions"]
+            if row["stock_code"] == "000001"
+        )
+        assert (
+            holding["quantity"],
+            holding["expected_quantity"],
+            holding["external_quantity"],
+        ) == (1500, 1500, 600)
+        assert runtime.selling.view()["positions"][0]["quantity"] == 900
+        assert runtime.pools.get("a")["budget"]["position_principal_yuan"] == "8910.00"
+        assert runtime.orders.reconcile_external(request) == result
+        again = request.model_copy(update={"request_id": "manual-again"})
+        assert runtime.orders.reconcile_external(again)["status"] == "passed"
+        assert runtime.orders.view()["pauses"][0]["scope"] == "stock:000001"
+        assert runtime.overview()["automation"] == {"buy": False, "sell": False}
+        assert (
+            runtime.orders.resume(
+                ResumeRequest(request_id="resume-manual", scope="stock:000001")
+            )["status"]
+            == "passed"
+        )
+        assert runtime.orders.view()["pauses"] == []
+
+
+def test_external_sell_cannot_borrow_system_shares_before_later_external_buy(
+    tmp_path: Path,
+) -> None:
+    with selling_runtime(tmp_path) as (runtime, clock, terminal, _):
+        query = terminal.query
+        external: list[TerminalFill] = []
+        terminal.query = lambda pending: replace(
+            query(pending),
+            fills=tuple(terminal.fills + external),
+            history_complete=True,
+            history_start=clock().date(),
+            history_end=clock().date(),
+        )
+        buy(runtime, terminal, "a")
+        external.extend(
+            [
+                TerminalFill(
+                    "manual-sale",
+                    "sell-manual",
+                    "000001",
+                    clock().date(),
+                    600,
+                    Decimal("6000"),
+                    Decimal("5"),
+                    clock().date(),
+                    side="sell",
+                ),
+                TerminalFill(
+                    "manual-buy",
+                    "buy-manual",
+                    "000001",
+                    clock().date(),
+                    700,
+                    Decimal("7000"),
+                    Decimal("5"),
+                    clock().date(),
+                    side="buy",
+                ),
+            ]
+        )
+        terminal.external["000001"] += 100
+        run(runtime, "a", "order_query", "external-difference")
+        request = ExternalReconciliationRequest(
+            request_id="ambiguous-order",
+            stock_code="000001",
+            history_start=clock().date(),
+            history_end=clock().date(),
+            source="缺少日内顺序不能扣减系统份额",
+            external_fills=[
+                ExternalFillAttribution(
+                    **{name: getattr(fill, name) for name in fill.__dataclass_fields__},
+                    ownership="account_external",
+                )
+                for fill in external
+            ],
+        )
+        result = runtime.orders.reconcile_external(request)
+        assert result["status"] == "failed"
+        holding = next(
+            row
+            for row in runtime.selling.view()["account_positions"]
+            if row["stock_code"] == "000001"
+        )
+        assert (holding["expected_quantity"], holding["external_quantity"]) == (
+            1400,
+            500,
+        )
+        assert runtime.selling.view()["positions"][0]["quantity"] == 900
+
+
+def test_initial_same_day_external_fill_is_not_counted_again(tmp_path: Path) -> None:
+    with selling_runtime(tmp_path) as (runtime, clock, terminal, _):
+        query = terminal.query
+        old = TerminalFill(
+            "before",
+            "manual-before",
+            "000001",
+            clock().date(),
+            200,
+            Decimal("2000"),
+            Decimal("5"),
+            clock().date(),
+            side="buy",
+        )
+        external = [old]
+        terminal.query = lambda pending: replace(
+            query(pending),
+            fills=tuple(terminal.fills + external),
+            history_complete=True,
+            history_start=clock().date(),
+            history_end=clock().date(),
+        )
+        buy(runtime, terminal, "a")
+        fresh = replace(
+            old,
+            trade_id="after",
+            contract_no="manual-after",
+            quantity=100,
+            amount_yuan=Decimal("1000"),
+        )
+        external.append(fresh)
+        terminal.external["000001"] += 100
+        run(runtime, "a", "order_query", "external-later")
+        request = ExternalReconciliationRequest(
+            request_id="same-day",
+            stock_code="000001",
+            history_start=clock().date(),
+            history_end=clock().date(),
+            source="只补核基线后逐笔成交",
+            external_fills=[
+                ExternalFillAttribution(
+                    **{
+                        name: getattr(fresh, name)
+                        for name in fresh.__dataclass_fields__
+                    },
+                    ownership="account_external",
+                )
+            ],
+        )
+        result = runtime.orders.reconcile_external(request)
+        assert result["status"] == "passed", result["message"]
+        holding = next(
+            row
+            for row in runtime.selling.view()["account_positions"]
+            if row["stock_code"] == "000001"
+        )
+        assert holding["expected_quantity"] == 1500
+        external[0] = replace(old, fee_yuan=Decimal("6"))
+        conflict = runtime.orders.reconcile_external(
+            request.model_copy(update={"request_id": "same-day-conflict"})
+        )
+        assert conflict["status"] == "failed"
+        assert "初始快照" in conflict["message"]
+
+
+def test_external_reconciliation_itself_keeps_stock_paused_without_prior_query(
+    tmp_path: Path,
+) -> None:
+    with selling_runtime(tmp_path) as (runtime, clock, terminal, _):
+        query = terminal.query
+        external: list[TerminalFill] = []
+        terminal.query = lambda pending: replace(
+            query(pending),
+            fills=tuple(terminal.fills + external),
+            history_complete=True,
+            history_start=clock().date(),
+            history_end=clock().date(),
+        )
+        buy(runtime, terminal, "a")
+        fill = TerminalFill(
+            "manual",
+            "manual-contract",
+            "000001",
+            clock().date(),
+            100,
+            Decimal("1000"),
+            Decimal("5"),
+            clock().date(),
+            side="buy",
+        )
+        external.append(fill)
+        terminal.external["000001"] += 100
+        request = ExternalReconciliationRequest(
+            request_id="manual-direct",
+            stock_code="000001",
+            history_start=clock().date(),
+            history_end=clock().date(),
+            source="直接核对仍须保留暂停",
+            external_fills=[
+                ExternalFillAttribution(
+                    **{name: getattr(fill, name) for name in fill.__dataclass_fields__},
+                    ownership="account_external",
+                )
+            ],
+        )
+        assert runtime.orders.reconcile_external(request)["status"] == "passed"
+        assert {row["scope"] for row in runtime.orders.view()["pauses"]} == {
+            "stock:000001"
+        }
+
+
+def test_external_reconciliation_rejects_unproven_evidence_atomically(
+    tmp_path: Path,
+) -> None:
+    with selling_runtime(tmp_path) as (runtime, clock, terminal, _):
+        query = terminal.query
+        external: list[TerminalFill] = []
+        complete = True
+        terminal.query = lambda pending: replace(
+            query(pending),
+            fills=tuple(terminal.fills + external),
+            history_complete=complete,
+            history_start=clock().date(),
+            history_end=clock().date(),
+        )
+        buy(runtime, terminal, "a")
+        fill = TerminalFill(
+            "manual",
+            "manual-contract",
+            "000001",
+            clock().date(),
+            100,
+            Decimal("1000"),
+            Decimal("5"),
+            clock().date(),
+            side="buy",
+        )
+        external.append(fill)
+        terminal.external["000001"] += 100
+        request = ExternalReconciliationRequest(
+            request_id="base",
+            stock_code="000001",
+            history_start=clock().date(),
+            history_end=clock().date(),
+            source="逐笔核对",
+            external_fills=[
+                ExternalFillAttribution(
+                    **{name: getattr(fill, name) for name in fill.__dataclass_fields__},
+                    ownership="account_external",
+                )
+            ],
+        )
+        complete = False
+        failed = runtime.orders.reconcile_external(
+            request.model_copy(update={"request_id": "incomplete"})
+        )
+        assert failed["status"] == "failed" and "完整历史" in failed["message"]
+        complete = True
+        for field, value in [
+            ("side", "sell"),
+            ("quantity", 101),
+            ("amount_yuan", Decimal("1001")),
+            ("fee_yuan", Decimal("6")),
+            ("stock_code", "600001"),
+            ("contract_no", "different"),
+            ("trade_id", "different"),
+        ]:
+            claim = request.external_fills[0].model_copy(update={field: value})
+            result = runtime.orders.reconcile_external(
+                request.model_copy(
+                    update={"request_id": f"bad-{field}", "external_fills": [claim]}
+                )
+            )
+            assert result["status"] == "failed", field
+        external[0] = replace(fill, side=None)
+        assert (
+            runtime.orders.reconcile_external(
+                request.model_copy(update={"request_id": "side-missing"})
+            )["status"]
+            == "failed"
+        )
+        external[0] = fill
+        external.append(fill)
+        assert (
+            runtime.orders.reconcile_external(
+                request.model_copy(update={"request_id": "duplicate"})
+            )["status"]
+            == "failed"
+        )
+        external.pop()
+        terminal.external["000001"] += 1
+        assert (
+            runtime.orders.reconcile_external(
+                request.model_copy(update={"request_id": "residual"})
+            )["status"]
+            == "failed"
+        )
+        holding = next(
+            row
+            for row in runtime.selling.view()["account_positions"]
+            if row["stock_code"] == "000001"
+        )
+        assert (
+            holding["quantity"],
+            holding["expected_quantity"],
+            holding["external_quantity"],
+        ) == (1400, 1400, 500)
+        terminal.external["000001"] -= 1
+        assert runtime.orders.reconcile_external(request)["status"] == "passed"
+        assert (
+            runtime.orders.reconcile_external(
+                request.model_copy(update={"request_id": "dedup"})
+            )["status"]
+            == "passed"
+        )
+        holding = next(
+            row
+            for row in runtime.selling.view()["account_positions"]
+            if row["stock_code"] == "000001"
+        )
+        assert holding["external_quantity"] == 600
+
+
+def test_missing_initial_history_is_not_replaced_by_later_success(
+    tmp_path: Path,
+) -> None:
+    with selling_runtime(tmp_path) as (runtime, clock, terminal, _):
+        buy(runtime, terminal, "a")
+        query = terminal.query
+        fill = TerminalFill(
+            "manual",
+            "manual-contract",
+            "000001",
+            clock().date(),
+            100,
+            Decimal("1000"),
+            Decimal("5"),
+            clock().date(),
+            side="buy",
+        )
+        terminal.query = lambda pending: replace(
+            query(pending),
+            fills=tuple(terminal.fills + [fill]),
+            history_complete=True,
+            history_start=clock().date(),
+            history_end=clock().date(),
+        )
+        terminal.external["000001"] += 100
+        run(runtime, "a", "order_query", "later-complete")
+        request = ExternalReconciliationRequest(
+            request_id="no-initial-boundary",
+            stock_code="000001",
+            history_start=clock().date(),
+            history_end=clock().date(),
+            source="不能事后覆盖初始歧义",
+            external_fills=[
+                ExternalFillAttribution(
+                    **{name: getattr(fill, name) for name in fill.__dataclass_fields__},
+                    ownership="account_external",
+                )
+            ],
+        )
+        result = runtime.orders.reconcile_external(request)
+        assert result["status"] == "failed" and "初始账户" in result["message"]
+        assert runtime.orders.view()["external_reconciliation"]["available"] is False
+
+
+def test_old_backup_catchup_preserves_already_reconciled_external_identity(
+    tmp_path: Path,
+) -> None:
+    from test_pools import TradingCalendar
+    from test_selling import Account, Quotes
+    from trading.deployment import backup_data, open_runtime, restore_data
+    from trading.orders import RecoveryCatchupRequest
+
+    with selling_runtime(tmp_path) as (runtime, clock, terminal, _):
+        query = terminal.query
+        fill = TerminalFill(
+            "before",
+            "manual-before",
+            "000001",
+            clock().date(),
+            100,
+            Decimal("1000"),
+            Decimal("5"),
+            clock().date(),
+            side="buy",
+        )
+        external = [fill]
+        terminal.query = lambda pending: replace(
+            query(pending),
+            fills=tuple(terminal.fills + external),
+            history_complete=True,
+            history_start=clock().date(),
+            history_end=clock().date(),
+        )
+        buy(runtime, terminal, "a")
+        settings = runtime.settings
+    backup = backup_data(settings)
+    with open_runtime(
+        settings,
+        market_source=TradingCalendar(),
+        clock=clock,
+        account_source=Account(clock),
+        quote_source=Quotes(clock),
+        terminal=terminal,
+    ) as runtime:
+        new = replace(fill, trade_id="after", contract_no="manual-after")
+        external.append(new)
+        terminal.external["000001"] += 100
+        request = ExternalReconciliationRequest(
+            request_id="before-restore",
+            stock_code="000001",
+            history_start=clock().date(),
+            history_end=clock().date(),
+            source="恢复前外部核对",
+            external_fills=[
+                ExternalFillAttribution(
+                    **{name: getattr(new, name) for name in new.__dataclass_fields__},
+                    ownership="account_external",
+                )
+            ],
+        )
+        assert runtime.orders.reconcile_external(request)["status"] == "passed"
+    restore_data(settings, backup)
+    with open_runtime(
+        settings,
+        market_source=TradingCalendar(),
+        clock=clock,
+        account_source=Account(clock),
+        quote_source=Quotes(clock),
+        terminal=terminal,
+    ) as runtime:
+        runtime.tasks.wait()
+        recovery = runtime.orders.view()["recoveries"][0]
+        request = RecoveryCatchupRequest(
+            request_id="restore-external",
+            recovery_id=recovery["recovery_id"],
+            confirmed_differences=[row["identity"] for row in recovery["differences"]],
+            source="沿用可靠副本已核实身份",
+        )
+        result = runtime.orders.catch_up(request)
+        assert result["status"] == "passed", result["message"]
+        holding = next(
+            row
+            for row in runtime.selling.view()["account_positions"]
+            if row["stock_code"] == "000001"
+        )
+        assert (holding["expected_quantity"], holding["external_quantity"]) == (
+            1500,
+            600,
+        )
+        assert runtime.selling.view()["positions"][0]["quantity"] == 900
+
+
+def test_failed_external_evidence_cannot_be_resumed_just_because_total_matches(
+    tmp_path: Path,
+) -> None:
+    with selling_runtime(tmp_path) as (runtime, clock, terminal, _):
+        query = terminal.query
+        terminal.query = lambda pending: replace(
+            query(pending),
+            history_complete=True,
+            history_start=clock().date(),
+            history_end=clock().date(),
+        )
+        buy(runtime, terminal, "a")
+        request = ExternalReconciliationRequest(
+            request_id="unproven-manual",
+            stock_code="000001",
+            history_start=clock().date(),
+            history_end=clock().date(),
+            source="缺少终端成交",
+            external_fills=[
+                ExternalFillAttribution(
+                    stock_code="000001",
+                    original_order_date=clock().date(),
+                    trading_date=clock().date(),
+                    contract_no="manual",
+                    trade_id="unproven",
+                    side="buy",
+                    quantity=100,
+                    amount_yuan=Decimal("1000"),
+                    fee_yuan=Decimal("5"),
+                    ownership="account_external",
+                )
+            ],
+        )
+        assert runtime.orders.reconcile_external(request)["status"] == "failed"
+        result = runtime.orders.resume(
+            ResumeRequest(request_id="cannot-resume-unproven", scope="stock:000001")
+        )
+        assert result["status"] == "failed"
+        assert runtime.orders.view()["pauses"]
+
+
+def test_new_stock_after_baseline_requires_external_evidence_instead_of_adoption(
+    tmp_path: Path,
+) -> None:
+    with selling_runtime(tmp_path) as (runtime, clock, terminal, _):
+        query = terminal.query
+        external: list[TerminalFill] = []
+        terminal.query = lambda pending: replace(
+            query(pending),
+            fills=tuple(terminal.fills + external),
+            history_complete=True,
+            history_start=clock().date(),
+            history_end=clock().date(),
+        )
+        buy(runtime, terminal, "a")
+        terminal.external["600002"] = 100
+        fill = TerminalFill(
+            "new-stock",
+            "manual-new",
+            "600002",
+            clock().date(),
+            100,
+            Decimal("1000"),
+            Decimal("5"),
+            clock().date(),
+            side="buy",
+        )
+        external.append(fill)
+        run(runtime, "a", "order_query", "new-external-stock")
+        holding = next(
+            row
+            for row in runtime.selling.view()["account_positions"]
+            if row["stock_code"] == "600002"
+        )
+        assert (holding["expected_quantity"], holding["external_quantity"]) == (0, 0)
+        request = ExternalReconciliationRequest(
+            request_id="new-stock-reconcile",
+            stock_code="600002",
+            history_start=clock().date(),
+            history_end=clock().date(),
+            source="新证券仍须逐笔核对",
+            external_fills=[
+                ExternalFillAttribution(
+                    **{name: getattr(fill, name) for name in fill.__dataclass_fields__},
+                    ownership="account_external",
+                )
+            ],
+        )
+        assert runtime.orders.reconcile_external(request)["status"] == "passed"
+        holding = next(
+            row
+            for row in runtime.selling.view()["account_positions"]
+            if row["stock_code"] == "600002"
+        )
+        assert (
+            holding["quantity"],
+            holding["expected_quantity"],
+            holding["external_quantity"],
+        ) == (100, 100, 100)

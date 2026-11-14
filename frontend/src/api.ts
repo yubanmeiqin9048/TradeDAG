@@ -114,6 +114,7 @@ export interface ScreeningRound {
 }
 
 export interface OrderView {
+  external_reconciliation?: { available: boolean; history_start: string | null; message: string };
   reconciliations?: { evidence?: string; request_id: string; scope: string; status: string; message: string; created_at: string }[];
   recoveries?: { recovery_id: string; status: string; backup_created_at: string; differences: { table: string; identity: string[]; evidence: Record<string, unknown> }[] }[];
   terminal: { accepted: boolean; message: string };
