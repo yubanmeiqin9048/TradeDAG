@@ -1,0 +1,33 @@
+## 编码约定
+
+- Python 版本以 `pyproject.toml` 的 `requires-python` 为准，新增语法和依赖须兼容声明的版本。
+- 使用四空格缩进。局部修改沿用文件已有的引号、换行和排版风格。
+- 文件、函数、变量使用 `snake_case`，类使用 `PascalCase`，常量使用 `UPPER_SNAKE_CASE`；名称体现业务含义。
+- 新增或修改的公共函数、跨模块接口补充参数和返回值类型；容器使用 `list[T]`、`dict[K, V]` 等内置泛型。
+- 导入按标准库、第三方库、项目模块分组；不使用通配符导入。
+- 路径操作使用 `pathlib.Path`，文本读写显式使用 UTF-8，字符串插值优先使用 f-string。
+- 项目自行发起的 HTTP(S) 请求统一使用 `httpx`，集中在行情或来源适配模块；`urllib.parse` 可继续用于纯 URL 解析和编码。
+- 新增或修改的注释、docstring、CLI 帮助和面向用户的错误说明使用中文；标识符、产品名、协议名和工具指令保留原文。
+- docstring 使用三双引号，起止引号各占一行；需要参数、返回值或异常说明时，统一使用 `:param name:`、`:return:`、`:raises ExceptionType:`。
+
+## 验证
+
+- 修改 Python 代码后，在项目虚拟环境中运行 `ruff check backend`、`ruff format --check backend` 和 `ty check backend`；优先修正类型和接口，必要的检查豁免须说明具体原因。
+- 行为变更运行相关 `pytest` 测试；缺陷修复优先补充能复现问题的用例。影响共享模型、成交规则、存储或任务生命周期时，运行完整测试 `pytest -q`。
+- 网络请求测试替换传输层，验证响应校验、超时、压缩及错误脱敏；普通测试不依赖真实外部服务或凭据。
+- 仅文档修改检查内容、链接和命令的一致性，无须运行产品测试。
+- 交付时说明实际执行的检查及结果；未运行、失败或受环境限制的项目如实列明，不能将未执行的检查描述为通过。
+
+## Agent skills
+
+### Issue tracker
+
+Issues are tracked in GitHub Issues. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Triage uses the default label vocabulary. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+This repo uses a single-context domain documentation layout. See `docs/agents/domain.md`.
