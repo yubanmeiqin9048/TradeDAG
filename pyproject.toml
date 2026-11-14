@@ -16,6 +16,7 @@ dependencies = [
   "APScheduler>=3.11,<4",
   "httpx>=0.28,<1",
   "baostock==0.9.4",
+  "tzdata>=2025.1; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

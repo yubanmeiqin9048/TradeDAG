@@ -219,3 +219,15 @@ dialog p { line-height: 1.65; }
 main:focus { outline: none; }
 .orders-table td:first-child, .orders-table th:first-child { min-width: 125px; }
 .fills-table td:first-child, .fills-table th:first-child { min-width: 115px; white-space: nowrap; }
+
+.automation-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
+.automation-settings input[type="number"] { width: 90px; margin-left: 8px; }
+.automation-settings label, .automation-scope { line-height: 1.7; }
+.automation-scope { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.automation-list > div { gap: 16px; }
+.automation-settings input[type="number"] { min-height: 38px; padding: 7px 10px; border: 1px solid #aeb8c4; border-radius: 5px; background: white; color: var(--foreground); font: inherit; }
+.automation-scope h4 { font-weight: 650; }
+.automation-scope pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.time-recovery-fields { display: grid; gap: 12px; margin: 16px 0; }
+.time-recovery-fields label { display: grid; gap: 6px; }
+.time-recovery-fields input, .time-recovery-fields select, .time-recovery-fields textarea { min-height: 38px; padding: 7px 10px; border: 1px solid #aeb8c4; border-radius: 5px; background: white; color: var(--foreground); font: inherit; }

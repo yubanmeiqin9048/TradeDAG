@@ -137,3 +137,20 @@ export interface HoldingsView {
   checks: { operation_id: string; pool_id: string; items: { stock_code: string; triggers: string[];
     reason: string; order_id: string | null }[] }[];
 }
+
+export interface AutomationView {
+  buy: boolean; sell: boolean; sell_interval_seconds: number; order_tracking: boolean;
+}
+export interface AutomationPreview {
+  side: "buy" | "sell"; enabled: boolean; preview_token: string; blockers: string[];
+  pauses: { scope: string; message: string }[];
+  pools: { pool_id: string; version: number; configuration: PoolConfiguration; positions: { stock_code: string; quantity: number }[] }[];
+}
+export interface AcceptanceView {
+  sources: AcceptanceGroup[]; markets: AcceptanceGroup[]; terminals: AcceptanceGroup[];
+  evidence: { evidence_id: string; scope: string; key: string; item: string; result: string; verification: string; verified_at: string; version: string; reference: string; notes: string }[];
+}
+export interface AcceptanceGroup {
+  key: string; name: string; available: boolean;
+  items: { item: string; label: string; state: string; required_verification: string; evidence: { reference: string; notes: string; version: string; verified_at: string } | null }[];
+}

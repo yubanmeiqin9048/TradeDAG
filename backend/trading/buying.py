@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from trading.market_data import SHANGHAI, CalendarService, Clock, SourceError, utc_now
+from trading.acceptance import AcceptanceService
+from trading.market_data import CalendarService, Clock, SourceError, utc_now
 from trading.models import (
     BuyPlan,
     BuyReservation,
@@ -23,7 +24,9 @@ from trading.models import (
     TradeOrder,
     TradingPause,
 )
+from trading.phases import trading_phase
 from trading.quotes import MonotonicClock, Quote, QuoteSource, stock_board
+from trading.safety import TimeSafety
 
 CENT = Decimal("0.01")
 ACTIVE_RESERVATIONS = (
@@ -90,6 +93,8 @@ class BuyingService:
         *,
         clock: Clock = utc_now,
         monotonic: MonotonicClock = time.monotonic,
+        safety: TimeSafety | None = None,
+        acceptance: AcceptanceService | None = None,
     ) -> None:
         self.engine, self.calendar, self.account, self.quotes = (
             engine,
@@ -98,6 +103,8 @@ class BuyingService:
             quotes,
         )
         self.clock, self.monotonic = clock, monotonic
+        self.safety = safety
+        self.acceptance = acceptance
         self._lock = RLock()
 
     def _account(self) -> AccountSnapshot:
@@ -127,6 +134,15 @@ class BuyingService:
                 session.scalars(
                     select(BuyReservation).where(
                         BuyReservation.status.in_(ACTIVE_RESERVATIONS)
+                    )
+                )
+            )
+            active_sells = list(
+                session.scalars(
+                    select(TradeOrder).where(
+                        TradeOrder.pool_id == pool_id,
+                        TradeOrder.side == "sell",
+                        TradeOrder.status.in_(ACTIVE_RESERVATIONS),
                     )
                 )
             )
@@ -205,6 +221,7 @@ class BuyingService:
                 "occupied_slots": len(
                     {row.stock_code for row in own}
                     | {row.stock_code for row in positions}
+                    | {row.stock_code for row in active_sells}
                 ),
             },
             "account": account,
@@ -298,9 +315,20 @@ class BuyingService:
                     )
                 )
                 own = [row for row in reservations if row.pool_id == task.target_id]
-                occupied = {row.stock_code for row in own} | {
-                    row.stock_code for row in positions
-                }
+                active_sells = list(
+                    session.scalars(
+                        select(TradeOrder).where(
+                            TradeOrder.pool_id == task.target_id,
+                            TradeOrder.side == "sell",
+                            TradeOrder.status.in_(ACTIVE_RESERVATIONS),
+                        )
+                    )
+                )
+                occupied = (
+                    {row.stock_code for row in own}
+                    | {row.stock_code for row in active_sells}
+                    | {row.stock_code for row in positions}
+                )
                 unknown = {
                     row.stock_code for row in reservations if row.status == "unknown"
                 }
@@ -507,8 +535,12 @@ class BuyingService:
     def buy_price(
         self, quote: Quote, stock_code: str, slippage_pct: Decimal
     ) -> Decimal:
+        if self.safety is not None:
+            self.safety.check()
         if quote.stock_code != stock_code or quote.board != stock_board(stock_code):
             raise SourceError("quote_identity_invalid", "报价证券身份与候选不一致。")
+        if self.acceptance is not None:
+            self.acceptance.check_market(quote.board)
         if not quote.market_accepted:
             raise SourceError("market_pending", "证券所属市场尚未验收。")
         if (
@@ -528,21 +560,21 @@ class BuyingService:
             or not timedelta(0) <= now - quote.source_time <= timedelta(seconds=5)
         ):
             raise SourceError("quote_stale", "行情采集时间或源时刻过期、在未来或无效。")
-        local_time = now.astimezone(SHANGHAI).strftime("%H:%M:%S")
-        source_time = quote.source_time.astimezone(SHANGHAI).strftime("%H:%M:%S")
-
-        def allowed(value: str) -> bool:
-            return "09:30:00" <= value < "11:30:00" or "13:00:00" <= value < "14:57:00"
-
+        stage = trading_phase(now)
+        source_stage = trading_phase(quote.source_time)
+        if stage.pricing == "auction":
+            raise SourceError(
+                "auction_buy_unconfigured", "集合竞价买入尚无已决定价规则，不能发送。"
+            )
         if (
             quote.tradable is not True
+            or stage.pricing != "continuous"
+            or source_stage.name != stage.name
             or quote.phase != "continuous"
-            or not allowed(local_time)
-            or not allowed(source_time)
         ):
             raise SourceError(
                 "quote_phase_invalid",
-                "当前不在允许买入的连续竞价阶段，或证券不可交易。",
+                "当前阶段没有可用的连续竞价定价依据，或证券不可交易。",
             )
         prices = (quote.ask1, quote.lower_limit, quote.upper_limit)
         if (

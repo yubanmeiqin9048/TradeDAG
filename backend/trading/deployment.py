@@ -1,8 +1,10 @@
 import sys
+import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock, Thread
+from typing import Any
 
 import httpx
 from alembic import command
@@ -13,6 +15,8 @@ from sqlalchemy import Connection, Engine, create_engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from trading.acceptance import AcceptanceService
+from trading.automation import AutomationService
 from trading.backups import (
     check_guard,
     configuration_path,
@@ -40,6 +44,8 @@ from trading.orders import OrderService
 from trading.pool_source import PoolSource
 from trading.pools import PoolService
 from trading.quotes import MonotonicClock, QuoteSource, TdxQuoteSource
+from trading.safety import TimeSafety
+from trading.scheduler import TradingScheduler
 from trading.selling import SellingService
 from trading.services import TaskService
 from trading.terminal import Terminal, XiadanTerminal
@@ -147,6 +153,9 @@ class Runtime:
         self.clock = clock
         self.market_source = market_source or BaoStockSource(engine, clock=clock)
         self.calendar = CalendarService(engine, self.market_source, clock=clock)
+        self.safety = TimeSafety(
+            engine, self.calendar, clock, monotonic or time.monotonic
+        )
         self.history = HistoryService(
             engine, self.calendar, self.market_source, clock=clock
         )
@@ -156,7 +165,18 @@ class Runtime:
             settings.source_token, transport=pool_transport
         )
         self.quotes = quote_source or TdxQuoteSource(
-            settings.quote_host, settings.quote_port, clock=clock
+            settings.quote_host,
+            settings.quote_port,
+            clock=clock,
+            monotonic=monotonic or time.monotonic,
+        )
+        self.acceptance = AcceptanceService(
+            engine,
+            clock,
+            simulated_quotes=quote_source is not None
+            and not isinstance(quote_source, TdxQuoteSource),
+            simulated_terminal=terminal is not None
+            and not isinstance(terminal, XiadanTerminal),
         )
         self.buying = BuyingService(
             engine,
@@ -164,6 +184,8 @@ class Runtime:
             account_source or PendingAccountSource(),
             self.quotes,
             clock=clock,
+            safety=self.safety,
+            acceptance=self.acceptance,
             **({"monotonic": monotonic} if monotonic is not None else {}),
         )
         self.pools = PoolService(
@@ -179,6 +201,14 @@ class Runtime:
         self.orders = OrderService(
             engine, self.buying, self.terminal, clock=clock, screening=self.screening
         )
+        self.automation = AutomationService(
+            engine,
+            clock,
+            lambda: self.acceptance.terminal_ready(
+                self.terminal.capabilities().accepted
+            ),
+        )
+        self.orders.automation = self.automation
         self.selling = SellingService(engine, self.buying, self.orders)
         self.tasks = TaskService(
             engine,
@@ -187,8 +217,13 @@ class Runtime:
             buying=self.buying,
             orders=self.orders,
             selling=self.selling,
+            automation=self.automation,
             clock=clock,
         )
+
+        self.scheduler = TradingScheduler(self.tasks, self.automation, clock)
+        self.automation.on_change = self.scheduler.rebuild
+        self.pools.on_change = self.scheduler.rebuild
 
     def refresh_sources(self) -> None:
         from datetime import timedelta
@@ -222,6 +257,7 @@ class Runtime:
                     self._release_lock()
 
     def close(self, timeout: float = 2.0) -> bool:
+        self.scheduler.close()
         if self.tasks.close(timeout):
             self._cleanup()
             return True
@@ -246,7 +282,7 @@ class Runtime:
                 "recent_tasks": [task.model_dump() for task in self.tasks.recent()],
             }
 
-    def status(self) -> dict[str, dict[str, object]]:
+    def status(self) -> dict[str, Any]:
         with self.engine.connect() as connection:
             revision = MigrationContext.configure(connection).get_current_revision()
         terminal_present = (
@@ -280,8 +316,10 @@ class Runtime:
                 "message": "可信本地代码仅在启动加载；不热加载。",
             },
             "quotes": {
-                "state": "pending",
-                "available": False,
+                "state": "accepted"
+                if self.acceptance.available("source", "quotes")
+                else "pending",
+                "available": self.acceptance.available("source", "quotes"),
                 "message": "通达信 TCP 源日期、时刻、价格边界与数据授权尚未验收。",
             },
             "market_data": market_data_status(self.engine, self.clock),
@@ -290,14 +328,25 @@ class Runtime:
                 "state": "unverified" if terminal_present else "unavailable",
                 "message": terminal_reason,
             },
+            "acceptance": self.acceptance.view(),
             "capabilities": {
                 "management": {"available": True, "message": "本机管理可用"},
-                "trading": {"available": False, "message": terminal_reason},
+                "trading": {
+                    "available": self.acceptance.terminal_ready(
+                        self.terminal.capabilities().accepted
+                    ),
+                    "message": terminal_reason,
+                },
                 "sources": {
                     "available": False,
                     "message": "选股来源尚未配置及在线验收",
                 },
-                "markets": {"available": False, "message": "市场能力尚未验收"},
+                "markets": {
+                    "available": any(
+                        row["available"] for row in self.acceptance.view()["markets"]
+                    ),
+                    "message": "各板块依据独立真实验收证据开放",
+                },
             },
         }
 
@@ -334,6 +383,8 @@ def open_runtime(
                     raise StartupError("数据库版本不兼容，请停机备份并显式执行迁移。")
             with Session(engine) as session:
                 config_row = session.get_one(BusinessSettings, 1)
+                config_row.buy_generation += 1
+                config_row.sell_generation += 1
                 config_row.auto_buy = False
                 config_row.auto_sell = False
                 session.commit()

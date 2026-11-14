@@ -25,6 +25,7 @@ from trading.models import (
     TradingPause,
 )
 from trading.orders import OrderService
+from trading.phases import trading_phase
 from trading.quotes import Quote, stock_board
 from trading.sell_rules import SellConfiguration
 
@@ -494,11 +495,15 @@ class SellingService:
             )
 
     def sell_price(self, quote: Quote, code: str, rules: SellConfiguration) -> Decimal:
+        if self.buying.safety is not None:
+            self.buying.safety.check()
         current = self.buying.calendar.current_trading_date()
         if current.state != "valid" or current.day is None:
             raise SourceError("date_invalid", current.message or "无法确认本次交易日。")
         if quote.stock_code != code or quote.board != stock_board(code):
             raise SourceError("quote_identity_invalid", "报价证券身份与持仓不一致。")
+        if self.buying.acceptance is not None:
+            self.buying.acceptance.check_market(quote.board)
         if not quote.market_accepted:
             raise SourceError("market_pending", "证券所属市场尚未验收。")
         if (
@@ -517,24 +522,17 @@ class SellingService:
         ):
             raise SourceError("quote_stale", "行情采集时间或源时刻过期、在未来或无效。")
 
-        def phase(value: datetime) -> str:
-            time = value.astimezone(SHANGHAI).strftime("%H:%M:%S")
-            if "09:15:00" <= time < "09:25:00" or "14:57:00" <= time < "15:00:00":
-                return "auction"
-            if "09:25:00" <= time < "14:57:00":
-                return "continuous"
-            return "closed"
-
-        stage = phase(now)
+        phase = trading_phase(now)
+        stage = phase.pricing
         if (
             quote.tradable is not True
-            or stage == "closed"
-            or phase(quote.source_time) != stage
+            or stage is None
+            or trading_phase(quote.source_time).name != phase.name
             or quote.phase != stage
         ):
             raise SourceError(
                 "quote_phase_invalid",
-                "当前交易阶段与有效行情不一致，或证券停牌不可卖。",
+                "当前阶段没有已验收的定价依据，或有效行情阶段不一致、证券不可卖。",
             )
         prices = (
             quote.last,

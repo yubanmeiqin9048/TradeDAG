@@ -2,9 +2,13 @@
 每股池独立的可选卖出条件。
 """
 
+from datetime import datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from trading.market_data import SHANGHAI
+from trading.phases import trading_phase
 
 
 class TimedSell(BaseModel):
@@ -15,7 +19,10 @@ class TimedSell(BaseModel):
 
     @model_validator(mode="after")
     def valid_time(self) -> "TimedSell":
-        if not "09:15" <= self.submit_time < "15:00":
+        moment = datetime.fromisoformat(f"2000-01-01T{self.submit_time}").replace(
+            tzinfo=SHANGHAI
+        )
+        if not trading_phase(moment).can_send:
             raise ValueError("定时卖出时刻必须在允许提交的 09:15 至 15:00 之前。")
         return self
 

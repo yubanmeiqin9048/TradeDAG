@@ -1,6 +1,7 @@
 import json
 import sqlite3
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
@@ -13,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from trading.automation import AutomationService
 from trading.buying import BuyingService, money
 from trading.factors import ScreeningService
 from trading.market_data import Clock, SourceError, utc_now
@@ -34,6 +36,7 @@ from trading.models import (
     TradeOrder,
     TradingPause,
 )
+from trading.phases import trading_phase
 from trading.terminal import (
     PendingOrder,
     Terminal,
@@ -117,6 +120,7 @@ class OrderService:
             terminal,
             clock,
         )
+        self.automation: AutomationService | None = None
         self.screening = screening
         self._lock = RLock()
         self._stopping = Event()
@@ -173,7 +177,11 @@ class OrderService:
             session.commit()
 
     def stop_submissions(self) -> None:
-        self._stopping.set()
+        authorization = (
+            self.automation.lock if self.automation is not None else nullcontext()
+        )
+        with authorization:
+            self._stopping.set()
 
     @staticmethod
     def reservation(
@@ -329,7 +337,13 @@ class OrderService:
             order = session.get_one(TradeOrder, order_id)
             if order.status != "pending_submit":
                 return
-            if not self.terminal.capabilities().accepted:
+            if not (
+                self.buying.acceptance.terminal_ready(
+                    self.terminal.capabilities().accepted
+                )
+                if self.buying.acceptance is not None
+                else self.terminal.capabilities().accepted
+            ):
                 order.message = self.terminal.capabilities().message
                 session.commit()
                 return
@@ -346,17 +360,34 @@ class OrderService:
                     self._pause(session, "account", str(exc))
                 session.commit()
                 return
-            if self._stopping.is_set():
-                order.status = reservation.status = "blocked"
-                order.message = "核心正在停止，明确未发送的动作结束。"
-                reservation.quantity = 0
-                if isinstance(reservation, BuyReservation):
-                    reservation.principal_yuan = reservation.fee_yuan = "0.00"
+            authorization = (
+                self.automation.lock if self.automation is not None else nullcontext()
+            )
+            with authorization:
+                try:
+                    if self._stopping.is_set():
+                        raise SourceError(
+                            "shutdown", "核心正在停止，明确未发送的动作结束。"
+                        )
+                    if self.buying.safety is not None:
+                        self.buying.safety.check(cached=True)
+                    if self.automation is not None:
+                        self.automation.authorize(
+                            session,
+                            session.get_one(TaskRecord, order.operation_id),
+                            order.side,
+                        )
+                except SourceError as exc:
+                    order.status = reservation.status = "blocked"
+                    order.message = str(exc)
+                    reservation.quantity = 0
+                    if isinstance(reservation, BuyReservation):
+                        reservation.principal_yuan = reservation.fee_yuan = "0.00"
+                    session.commit()
+                    return
+                order.status = reservation.status = "submitting"
+                order.possible_send_at = self.clock().isoformat()
                 session.commit()
-                return
-            order.status = reservation.status = "submitting"
-            order.possible_send_at = self.clock().isoformat()
-            session.commit()
             try:
                 self.terminal.submit(self.pending(order))
             except Exception:
@@ -487,6 +518,17 @@ class OrderService:
                 )
             )
         )
+        active_sells = list(
+            session.scalars(
+                select(TradeOrder).where(
+                    TradeOrder.pool_id == order.pool_id,
+                    TradeOrder.side == "sell",
+                    TradeOrder.status.in_(ACTIVE_RESERVATIONS),
+                )
+            )
+        )
+        if any(row.stock_code == order.stock_code for row in active_sells):
+            raise SourceError("duplicate_stock", "该股卖出委托尚未结束，继续保留槽位。")
         if any(row.stock_code == order.stock_code for row in positions) or any(
             row.pool_id == order.pool_id
             and row.stock_code == order.stock_code
@@ -501,7 +543,7 @@ class OrderService:
         ):
             raise SourceError("budget_exceeded", "发送前股池本金预算不足。")
         if budget.allocation == "slots" and len(
-            {row.stock_code for row in [*positions, *own]}
+            {row.stock_code for row in [*positions, *own, *active_sells]}
         ) > (budget.slots or 0):
             raise SourceError("slots_exceeded", "发送前股池槽位不足。")
         snapshot = self.buying._account()
@@ -530,7 +572,11 @@ class OrderService:
             raise SourceError(
                 "price_changed", "发送前最后行情价格变化，不能沿用旧价格。"
             )
-        if not self.terminal.capabilities().accepted:
+        if not (
+            self.buying.acceptance.terminal_ready(self.terminal.capabilities().accepted)
+            if self.buying.acceptance is not None
+            else self.terminal.capabilities().accepted
+        ):
             raise SourceError("terminal_pending", self.terminal.capabilities().message)
 
     def _query(
@@ -1402,17 +1448,43 @@ class OrderService:
                         raise SourceError(
                             "cancel_unavailable", "仅可按合同号撤销本系统未结束委托。"
                         )
-                    if not self.terminal.capabilities().accepted:
+                    if not (
+                        self.buying.acceptance.terminal_ready(
+                            self.terminal.capabilities().accepted
+                        )
+                        if self.buying.acceptance is not None
+                        else self.terminal.capabilities().accepted
+                    ):
                         raise SourceError(
                             "terminal_pending", self.terminal.capabilities().message
                         )
-                    if self._stopping.is_set():
+                    if self.buying.safety is not None:
+                        self.buying.safety.check(cancel=True)
+                    current = self.buying.calendar.current_trading_date()
+                    if current.state != "valid":
+                        raise SourceError("date_invalid", current.message)
+                    if not trading_phase(self.clock()).can_cancel:
                         raise SourceError(
-                            "shutdown", "核心正在停止，不能开始新的撤单发送。"
+                            "phase_cancel_blocked",
+                            "当前北京时间阶段不允许撤单，请在终端核对并等待允许阶段。",
                         )
-                    if order.cancel_status != "pending":
-                        order.cancel_status = "pending"
-                        session.commit()
+                    authorization = (
+                        self.automation.lock
+                        if self.automation is not None
+                        else nullcontext()
+                    )
+                    with authorization:
+                        if self._stopping.is_set():
+                            raise SourceError(
+                                "shutdown", "核心正在停止，不能开始新的撤单发送。"
+                            )
+                        if self.buying.safety is not None:
+                            self.buying.safety.check(cancel=True, cached=True)
+                        should_send = order.cancel_status != "pending"
+                        if should_send:
+                            order.cancel_status = "pending"
+                            session.commit()
+                    if should_send:
                         self.terminal.cancel(self.pending(order))
                     task.status, task.message = (
                         "completed",

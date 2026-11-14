@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from trading.models import CalendarCache, HistoryCache, SourceState
+from trading.models import CalendarCache, HistoryCache, SourceState, TradingPause
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 SOURCE = "BaoStock"
@@ -68,7 +68,12 @@ class CalendarService:
         return self.clock().astimezone(SHANGHAI).date()
 
     def calendar(
-        self, start: date, end: date, *, refresh: bool = False
+        self,
+        start: date,
+        end: date,
+        *,
+        refresh: bool = False,
+        accept_changes: bool = False,
     ) -> CalendarResult:
         if end < start:
             raise ValueError("日历结束日期不能早于开始日期。")
@@ -116,11 +121,18 @@ class CalendarService:
                     old = {
                         date.fromisoformat(row.day): row.is_trading_day for row in rows
                     }
-                    if any(
+                    if not accept_changes and any(
                         item.day in old and old[item.day] != item.is_trading_day
                         for item in received
                     ):
                         state.conflict = True
+                        session.merge(
+                            TradingPause(
+                                scope="calendar",
+                                message="交易日期与缓存冲突，请核对来源覆盖后明确恢复。",
+                                updated_at=now.isoformat(),
+                            )
+                        )
                         raise SourceError(
                             "date_conflict", "交易日期与缓存冲突，请核对后明确恢复。"
                         )
@@ -133,6 +145,8 @@ class CalendarService:
                                 fetched_at=now.isoformat(),
                             )
                         )
+                    if accept_changes:
+                        state.conflict = False
                     state.last_success = now.isoformat()
                     state.error_code = None
                     state.message = "日历所需日期完整。"
@@ -166,6 +180,18 @@ class CalendarService:
                 state.message,
                 cached=True,
             )
+
+    def reconcile(self) -> CalendarResult:
+        """
+        明确核对时重新获取全部已有日历覆盖，允许采纳经核对的日期调整。
+        """
+        with Session(self.engine) as session:
+            days = [
+                date.fromisoformat(row.day)
+                for row in session.scalars(select(CalendarCache))
+            ]
+        days.append(self.today())
+        return self.calendar(min(days), max(days), refresh=True, accept_changes=True)
 
     def current_trading_date(self, day: date | None = None) -> TradingDate:
         day = day or self.today()

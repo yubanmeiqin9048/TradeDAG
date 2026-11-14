@@ -210,7 +210,7 @@ def test_queued_pools_compete_in_configuration_order_without_resizing(
         try:
             runtime.tasks.submit(
                 OperationRequest(request_id="buy-b", action="buy_check", target_id="b"),
-                "scheduler",
+                "manual",
             )
             runtime.tasks.submit(
                 OperationRequest(request_id="buy-a", action="buy_check", target_id="a"),

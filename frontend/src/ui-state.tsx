@@ -7,7 +7,7 @@ export function ResourceProvider({ children }: { children: ReactNode }) {
   return <ResourceCache.Provider value={cache}>{children}</ResourceCache.Provider>;
 }
 export const time = (value: string | null | undefined) => value ? new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "—";
-export const scopeName = (scope: string) => scope === "account" ? "全账户" : scope.startsWith("sell:") ? `股池 ${scope.split(":")[1]} · 股票 ${scope.split(":")[2]} 卖出` : scope.startsWith("stock:") ? `股票 ${scope.slice(6)} · 全部股池` : `股池 ${scope}`;
+export const scopeName = (scope: string) => scope === "clock" ? "系统时钟，需明确恢复" : scope === "calendar" ? "交易日历，需明确恢复" : scope === "account" ? "全账户" : scope.startsWith("sell:") ? `股池 ${scope.split(":")[1]} · 股票 ${scope.split(":")[2]} 卖出` : scope.startsWith("stock:") ? `股票 ${scope.slice(6)} · 全部股池` : `股池 ${scope}`;
 export function changed() { window.dispatchEvent(new Event("trading-updated")); }
 export function useResource<T>(path: string) {
   const cache = useContext(ResourceCache);

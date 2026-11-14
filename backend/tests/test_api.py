@@ -259,3 +259,87 @@ async def test_concrete_reconciliation_and_scoped_resume_api_keep_audit(
             "/api/recovery/resume", json={"request_id": "invalid", "scope": "all"}
         )
         assert invalid.status_code == 422 and "body.scope" in invalid.json()["fields"]
+
+
+@pytest.mark.anyio
+async def test_automation_preview_evidence_and_time_recovery_are_public_local_api(
+    tmp_path: Path,
+) -> None:
+    from datetime import UTC, datetime
+
+    from test_pools import TradingCalendar, configuration
+
+    settings = Settings(data_dir=tmp_path / "automation-api")
+    initialize_database(settings)
+    app = create_app(
+        settings,
+        market_source=TradingCalendar(),
+        clock=lambda: datetime(2026, 11, 13, 2, tzinfo=UTC),
+    )
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 50000)),
+            base_url="http://127.0.0.1:8765",
+        ) as client,
+    ):
+        headers = {"origin": "http://127.0.0.1:8765"}
+        await client.put("/api/pools/a", json=configuration(), headers=headers)
+        preview = (await client.get("/api/automation/preview/buy")).json()
+        assert preview["pools"][0]["pool_id"] == "a"
+        assert preview["blockers"]
+        result = await client.post(
+            "/api/automation",
+            headers=headers,
+            json={
+                "request_id": "pending-enable",
+                "side": "buy",
+                "enabled": True,
+                "preview_token": preview["preview_token"],
+                "confirmed_pool_ids": ["a"],
+            },
+        )
+        assert result.status_code == 409
+        off = await client.post(
+            "/api/automation",
+            headers=headers,
+            json={"request_id": "off", "side": "buy", "enabled": False},
+        )
+        assert off.json()["status"] == "passed"
+        saved = await client.put(
+            "/api/automation/settings",
+            headers=headers,
+            json={"sell_interval_seconds": 8, "order_tracking": False},
+        )
+        assert saved.json()["sell_interval_seconds"] == 8
+        evidence = await client.post(
+            "/api/acceptance/evidence",
+            headers=headers,
+            json={
+                "evidence_id": "offline",
+                "scope": "market",
+                "key": "main",
+                "item": "identity",
+                "result": "passed",
+                "verification": "offline",
+                "version": "fixture",
+                "reference": "离线样例",
+                "notes": "不能作为在线市场验收",
+            },
+        )
+        assert evidence.json()["status"] == "passed"
+        listing = (await client.get("/api/acceptance")).json()
+        assert listing["evidence"][0]["verification"] == "offline"
+        assert not listing["markets"][0]["available"]
+        invalid = await client.post(
+            "/api/recovery/time",
+            headers=headers,
+            json={
+                "request_id": "wrong-phase",
+                "scope": "clock",
+                "confirmed_date": "2026-11-13",
+                "confirmed_phase": "lunch",
+                "source": "核对阶段",
+            },
+        )
+        assert invalid.json()["status"] == "failed"

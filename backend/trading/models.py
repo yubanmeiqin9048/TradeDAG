@@ -13,6 +13,10 @@ class BusinessSettings(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
     auto_buy: Mapped[bool] = mapped_column(Boolean, default=False)
     auto_sell: Mapped[bool] = mapped_column(Boolean, default=False)
+    buy_generation: Mapped[int] = mapped_column(Integer, default=0)
+    sell_generation: Mapped[int] = mapped_column(Integer, default=0)
+    sell_interval_seconds: Mapped[int] = mapped_column(Integer, default=5)
+    order_tracking: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class TaskRecord(Base):
@@ -23,6 +27,7 @@ class TaskRecord(Base):
     action: Mapped[str]
     target_id: Mapped[str | None]
     trigger: Mapped[str]
+    automation_generation: Mapped[int | None]
     configuration_version: Mapped[int]
     configuration_snapshot: Mapped[str | None]
     requested_date: Mapped[str | None]
@@ -271,3 +276,18 @@ class RecoveryRecord(Base):
     differences: Mapped[str]
     status: Mapped[str]
     created_at: Mapped[str]
+
+
+class AcceptanceEvidence(Base):
+    __tablename__ = "acceptance_evidence"
+
+    evidence_id: Mapped[str] = mapped_column(primary_key=True)
+    scope: Mapped[str]
+    key: Mapped[str]
+    item: Mapped[str]
+    result: Mapped[str]
+    verification: Mapped[str]
+    verified_at: Mapped[str]
+    version: Mapped[str]
+    reference: Mapped[str]
+    notes: Mapped[str]

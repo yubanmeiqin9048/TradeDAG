@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
+from trading.automation import AutomationService
 from trading.buying import BuyingService
 from trading.market_data import SHANGHAI, Clock, utc_now
 from trading.models import BusinessSettings, TaskRecord, TradeOrder
@@ -17,6 +18,7 @@ from trading.selling import SellingService
 
 Action = Literal[
     "status_check",
+    "pool_poll",
     "pull_candidates",
     "screen_candidates",
     "buy_check",
@@ -48,6 +50,7 @@ class TaskProgress(BaseModel):
     action: str
     target_id: str | None
     trigger: str
+    automation_generation: int | None = None
     configuration_version: int
     configuration_snapshot: dict[str, object] | None = None
     requested_date: str | None = None
@@ -79,6 +82,7 @@ class TaskService:
         buying: BuyingService | None = None,
         orders: OrderService | None = None,
         selling: SellingService | None = None,
+        automation: AutomationService | None = None,
         clock: Clock = utc_now,
     ) -> None:
         self.status_check = status_check
@@ -86,6 +90,7 @@ class TaskService:
         self.buying = buying
         self.orders = orders
         self.selling = selling
+        self.automation = automation
         self.clock = clock
         self.engine = engine
         self.terminal_available = terminal_available
@@ -110,6 +115,8 @@ class TaskService:
         self._worker.start()
 
     def submit(self, request: OperationRequest, trigger: Trigger) -> TaskProgress:
+        if request.action == "pool_poll" and trigger != "scheduler":
+            raise RequestConflict("该动作仅供调度器生成，请使用人工拉取或买入检查。")
         with self._lock, Session(self.engine) as session:
             existing = session.scalar(
                 select(TaskRecord).where(TaskRecord.request_id == request.request_id)
@@ -137,6 +144,7 @@ class TaskService:
                 and request.action
                 in {
                     "pull_candidates",
+                    "pool_poll",
                     "screen_candidates",
                     "buy_check",
                     "sell_check",
@@ -150,6 +158,13 @@ class TaskService:
                 action=request.action,
                 target_id=request.target_id,
                 trigger=trigger,
+                automation_generation=(
+                    config.sell_generation
+                    if request.action == "sell_check"
+                    else config.buy_generation
+                )
+                if trigger == "scheduler"
+                else None,
                 configuration_version=version,
                 configuration_snapshot=snapshot,
                 requested_date=self.clock().astimezone(SHANGHAI).date().isoformat(),
@@ -167,6 +182,15 @@ class TaskService:
             self._queue.append((order, task.operation_id))
             self._lock.notify_all()
             return progress
+
+    def submit_batch(
+        self, requests: list[OperationRequest], trigger: Trigger
+    ) -> list[TaskProgress]:
+        """
+        同一轮任务整体入队后才唤醒执行器，保证同刻股池顺序。
+        """
+        with self._lock:
+            return [self.submit(request, trigger) for request in requests]
 
     def _run(self) -> None:
         if self._initial_check:
@@ -210,11 +234,75 @@ class TaskService:
             task.status = "running"
             task.updated_at = self.clock().isoformat()
             session.commit()
+            if (
+                task.trigger == "scheduler"
+                and task.action in {"buy_check", "sell_check"}
+                and self.automation is not None
+            ):
+                try:
+                    self.automation.authorize(
+                        session, task, "sell" if task.action == "sell_check" else "buy"
+                    )
+                except Exception as exc:
+                    from trading.market_data import SourceError
+
+                    if not isinstance(exc, SourceError):
+                        raise
+                    task.status, task.error_code, task.message = (
+                        "blocked",
+                        exc.code,
+                        str(exc),
+                    )
+                    session.commit()
+                    return
             if task.action == "status_check":
                 if self.status_check is not None:
                     self.status_check()
                 task.status = "completed"
                 task.message = "系统状态检查完成；交易能力仍需单独验收。"
+            elif task.action == "pool_poll" and self.pools is not None:
+                from trading.models import PoolRecord
+
+                current = session.get(PoolRecord, task.target_id)
+                config = json.loads(task.configuration_snapshot or "{}")
+                now = self.clock().astimezone(SHANGHAI)
+                if (
+                    current is None
+                    or current.version != task.configuration_version
+                    or task.requested_date != now.date().isoformat()
+                    or not config.get("polling_enabled")
+                    or not config["polling_start"]
+                    <= now.strftime("%H:%M")
+                    < config["polling_end"]
+                ):
+                    task.status, task.error_code, task.message = (
+                        "blocked",
+                        "poll_expired",
+                        "轮询配置、日期或时段已失效，不补跑旧轮次。",
+                    )
+                else:
+                    self.pools.execute(task)
+                    session.commit()
+                    if task.status == "completed":
+                        self.pools.execute_screen(task)
+                        session.commit()
+                    if (
+                        task.status == "completed"
+                        and self.buying is not None
+                        and self.automation is not None
+                    ):
+                        from trading.market_data import SourceError
+
+                        try:
+                            self.automation.authorize(session, task, "buy")
+                        except SourceError:
+                            task.message = (
+                                "候选已拉取并筛选；自动买入关闭或授权失效，本轮不买入。"
+                            )
+                        else:
+                            self.buying.execute(task)
+                            if task.status == "completed" and self.orders is not None:
+                                self.orders.submit_plan(task)
             elif task.action == "pull_candidates" and self.pools is not None:
                 self.pools.execute(task)
             elif task.action == "screen_candidates" and self.pools is not None:

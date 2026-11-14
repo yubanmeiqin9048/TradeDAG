@@ -60,6 +60,7 @@ class Quotes(SimulatedQuotes):
             source_trading_date=self.clock().date(),
             source_time=self.clock() - timedelta(seconds=self.age),
             fetched_at=self.clock(),
+            fetched_monotonic=100.0 + (self.clock() - NOW).total_seconds(),
             last=self.last,
             bid1=self.bid,
             phase=self.phase,
@@ -184,7 +185,7 @@ def selling_runtime(
         ),
         account_source=Account(clock),
         quote_source=quotes,
-        monotonic=lambda: 100.0,
+        monotonic=lambda: 100.0 + (clock() - NOW).total_seconds(),
         terminal=terminal,
     ) as runtime:
         yield runtime, clock, terminal, quotes
@@ -492,7 +493,7 @@ def test_due_latch_survives_restart_and_pool_polling_pause_does_not_disable_sell
         clock=clock,
         account_source=Account(clock),
         quote_source=quotes,
-        monotonic=lambda: 100.0,
+        monotonic=lambda: 100.0 + (clock() - NOW).total_seconds(),
         terminal=terminal,
     ) as runtime:
         run(runtime, "a", "sell_check", "due-after-restart")

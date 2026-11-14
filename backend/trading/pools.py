@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from datetime import date
 from typing import Any, Literal
 from uuid import uuid4
@@ -93,6 +94,7 @@ class PoolService:
         self.registry = registry or FactorRegistry()
         self.screening = screening
         self.buying = buying
+        self.on_change: Callable[[], None] | None = None
 
     def save(self, pool_id: str, values: dict[str, Any]) -> dict[str, Any]:
         config = PoolConfiguration.model_validate(
@@ -121,6 +123,8 @@ class PoolService:
                 )
             )
             session.commit()
+        if self.on_change is not None:
+            self.on_change()
         return self.get(pool_id)
 
     def list(self) -> dict[str, Any]:
