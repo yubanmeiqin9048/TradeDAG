@@ -21,6 +21,12 @@ export interface SystemStatus {
     schema_revision: string; source_credentials_configured: boolean;
   };
   terminal: { state: string; message: string };
+  market_data?: {
+    calendar: DataSourceStatus; history: DataSourceStatus;
+    acceptance: { state: string; available: boolean; message: string };
+    calendar_contract: string;
+    units: { price: string; volume: string; amount: string };
+  };
   capabilities: Record<string, { available: boolean; message: string }>;
 }
 
@@ -36,4 +42,11 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(typeof error.detail === "string" ? error.detail : "请求未完成，请刷新后重试。");
   }
   return response.json();
+}
+
+export interface DataSourceStatus {
+  state: string; source: string; cached_rows: number;
+  coverage_start: string | null; coverage_end: string | null;
+  fetched_at: string | null; last_success: string | null;
+  error_code: string | null; message: string;
 }

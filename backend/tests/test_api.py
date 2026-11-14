@@ -2,6 +2,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from conftest import OfflineMarketSource
 from trading.api import create_app
 from trading.config import Settings
 from trading.deployment import initialize_database
@@ -10,6 +11,7 @@ from trading.deployment import initialize_database
 @pytest.mark.anyio
 async def test_management_without_terminal_does_not_expose_credentials(
     tmp_path: Path,
+    market_source: OfflineMarketSource,
 ) -> None:
     static = tmp_path / "static"
     static.mkdir()
@@ -20,7 +22,7 @@ async def test_management_without_terminal_does_not_expose_credentials(
         source_token="do-not-leak",
     )
     initialize_database(settings)
-    app = create_app(settings)
+    app = create_app(settings, market_source=market_source)
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(
@@ -49,13 +51,14 @@ def anyio_backend() -> str:
 @pytest.mark.anyio
 async def test_mutations_require_same_origin_and_local_host_and_client(
     tmp_path: Path,
+    market_source: OfflineMarketSource,
 ) -> None:
     static = tmp_path / "static"
     static.mkdir()
     (static / "index.html").write_text("管理界面", encoding="utf-8")
     settings = Settings(data_dir=tmp_path / "data", static_dir=static)
     initialize_database(settings)
-    app = create_app(settings)
+    app = create_app(settings, market_source=market_source)
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(

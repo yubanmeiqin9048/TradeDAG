@@ -15,6 +15,14 @@ const capabilityNames: Record<string, string> = {
   management: "本机管理", trading: "交易终端", sources: "选股来源", markets: "市场准入",
 };
 
+const sourceStates: Record<string, string> = {
+  valid: "数据有效", cached: "使用有效缓存", missing_dates: "缺日，无法确认",
+  stale: "缓存已过期", source_failure: "来源请求失败", timeout: "来源请求超时",
+  invalid_response: "来源响应无效", invalid_data: "日线数据无效",
+  quota_exhausted: "今日额度耗尽", suspended: "窗口包含停牌", conflict: "日期冲突，待核对",
+};
+const sourceErrors: Record<string, string> = { ...sourceStates, missing_dates: "响应缺日" };
+
 export default function App() {
   const isStatus = window.location.pathname === "/status";
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -94,6 +102,20 @@ export default function App() {
         <section className="notice" aria-label="终端能力提醒"><ShieldAlert size={22} aria-hidden="true" /><div><h2>{status.terminal.state === "unavailable" ? "交易终端不可用" : "交易终端待验收"}</h2><p>{status.terminal.message}</p><p className="notice-hint">来源、市场及 Windows 终端验收完成前，依赖它们的买卖操作均被阻止。</p></div>{!isStatus && <a href="/status">查看系统状态<ArrowUpRight size={15} aria-hidden="true" /></a>}</section>
         {isStatus ? <>
           <section className="section"><h2>能力准入</h2><div className="row-list">{Object.entries(status.capabilities).map(([key, capability]) => <div className="status-row" key={key}><span className="row-title">{capabilityNames[key] ?? key}</span><span className={`state ${capability.available ? "positive" : "warning"}`}>{capability.available ? <CircleCheck size={15} aria-hidden="true" /> : <CircleHelp size={15} aria-hidden="true" />}{capability.available ? "可用" : "未开放"}</span><p>{capability.message}</p></div>)}</div></section>
+          {status.market_data && <section className="section"><h2>日历与历史数据</h2>
+            <p className="section-description">{status.market_data.calendar_contract}</p>
+            <div className="row-list">{(["calendar", "history"] as const).map(key => {
+              const source = status.market_data![key];
+              return <div className="status-row" key={key}><span className="row-title">{key === "calendar" ? "交易日历" : "历史日线"}<small className="source-label">{source.source}</small></span>
+                <span className={`state ${source.state === "valid" ? "positive" : "warning"}`}>{sourceStates[source.state] ?? source.state}</span>
+                <div className="source-detail"><p>{source.message}</p>
+                  <p>{source.coverage_start && source.coverage_end ? `${source.coverage_start} 至 ${source.coverage_end} · ${source.cached_rows} 条缓存` : "尚无缓存覆盖"}</p>
+                  <p>最近成功：{source.last_success ? new Date(source.last_success).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "尚未成功获取"}</p>
+                  {source.error_code && <p className="warning">{sourceErrors[source.error_code] ?? "来源异常"}</p>}
+                </div></div>;
+            })}<div className="status-row"><span className="row-title">来源验收</span><span className="state warning">未验收</span><p>{status.market_data.acceptance.message}</p></div></div>
+            <p className="section-description">价格：元 · 成交量：股 · 成交额：元；不复权日线及 preclose。</p>
+          </section>}
           <section className="section"><h2>配置与部署</h2><p className="section-description">环境变量优先于本机配置，业务配置由数据库管理。部署配置修改后需重启核心。</p><dl className="deployment-list"><div><dt>配置校验</dt><dd className="positive">{status.configuration.message}</dd></div><div><dt>监听地址</dt><dd>{status.deployment.host}:{status.deployment.port}</dd></div><div><dt>数据目录</dt><dd className="path-value">{status.deployment.data_dir}</dd></div><div><dt>业务配置版本</dt><dd>v{overview.configuration_version}</dd></div><div><dt>数据库版本</dt><dd>{status.deployment.schema_revision}</dd></div><div><dt>核心 worker</dt><dd>{status.deployment.workers}</dd></div><div><dt>来源凭据</dt><dd>{status.deployment.source_credentials_configured ? "已配置" : "未配置"} · 凭据值不在页面显示</dd></div></dl></section>
         </> : <>
           <section className="section"><h2>自动运行</h2><div className="automation-list">{[["自动买入", overview.automation.buy], ["自动卖出", overview.automation.sell]].map(([name, enabled]) => <div key={String(name)}><span>{name}</span><strong className={enabled ? "positive" : "neutral"}>{enabled ? "已开启" : "已关闭"}</strong></div>)}</div><p className="section-description">首次启动及每次重启后均关闭。人工操作同样遵守交易约束。</p></section>

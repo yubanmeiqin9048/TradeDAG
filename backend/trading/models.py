@@ -29,3 +29,40 @@ class TaskRecord(Base):
     message: Mapped[str]
     created_at: Mapped[str]
     updated_at: Mapped[str]
+
+
+class CalendarCache(Base):
+    __tablename__ = "calendar_cache"
+
+    day: Mapped[str] = mapped_column(primary_key=True)
+    is_trading_day: Mapped[bool]
+    source: Mapped[str]
+    fetched_at: Mapped[str]
+
+
+class SourceState(Base):
+    __tablename__ = "source_states"
+
+    name: Mapped[str] = mapped_column(primary_key=True)
+    last_attempt: Mapped[str | None]
+    last_success: Mapped[str | None]
+    error_code: Mapped[str | None]
+    message: Mapped[str]
+    conflict: Mapped[bool] = mapped_column(default=False)
+
+
+class SourceQuota(Base):
+    __tablename__ = "source_quota"
+
+    day: Mapped[str] = mapped_column(primary_key=True)
+    requests: Mapped[int]
+
+
+class HistoryCache(Base):
+    __tablename__ = "history_cache"
+
+    code: Mapped[str] = mapped_column(primary_key=True)
+    day: Mapped[str] = mapped_column(primary_key=True)
+    payload: Mapped[str]
+    source: Mapped[str]
+    fetched_at: Mapped[str]

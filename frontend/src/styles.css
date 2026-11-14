@@ -122,3 +122,7 @@ h3 { font-size: 14px; font-weight: 650; }
   .error-banner button { margin-left: 34px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+.source-label { display: block; font-size: 12px; font-weight: 400; color: #566375; }
+.source-detail { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.source-detail p + p { margin-top: 4px; }

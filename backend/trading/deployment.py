@@ -11,7 +11,16 @@ from sqlalchemy import Connection, Engine, create_engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from trading.baostock import BaoStockSource
 from trading.config import Settings, StartupError
+from trading.market_data import (
+    CalendarService,
+    Clock,
+    HistoryService,
+    MarketDataSource,
+    market_data_status,
+    utc_now,
+)
 from trading.models import BusinessSettings
 from trading.services import TaskService
 
@@ -94,10 +103,33 @@ def initialize_database(settings: Settings) -> None:
 
 
 class Runtime:
-    def __init__(self, settings: Settings, engine: Engine) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        engine: Engine,
+        *,
+        market_source: MarketDataSource | None = None,
+        clock: Clock = utc_now,
+    ) -> None:
         self.settings = settings
         self.engine = engine
-        self.tasks = TaskService(engine)
+        self.clock = clock
+        self.market_source = market_source or BaoStockSource(engine, clock=clock)
+        self.calendar = CalendarService(engine, self.market_source, clock=clock)
+        self.history = HistoryService(
+            engine, self.calendar, self.market_source, clock=clock
+        )
+        self.tasks = TaskService(engine, status_check=self.refresh_sources)
+
+    def refresh_sources(self) -> None:
+        from datetime import timedelta
+
+        today = self.calendar.today()
+        self.calendar.calendar(today - timedelta(days=40), today, refresh=True)
+
+    def close(self) -> None:
+        self.tasks.close()
+        self.market_source.close()
 
     def overview(self) -> dict[str, object]:
         with Session(self.engine) as session:
@@ -109,6 +141,8 @@ class Runtime:
             }
 
     def status(self) -> dict[str, dict[str, object]]:
+        with self.engine.connect() as connection:
+            revision = MigrationContext.configure(connection).get_current_revision()
         terminal_present = (
             sys.platform == "win32"
             and self.settings.terminal_path is not None
@@ -131,9 +165,10 @@ class Runtime:
                 "source_credentials_configured": bool(
                     self.settings.source_token.get_secret_value()
                 ),
-                "schema_revision": "0001_core",
+                "schema_revision": revision,
                 "workers": 1,
             },
+            "market_data": market_data_status(self.engine, self.clock),
             "terminal": {
                 "state": "unverified" if terminal_present else "unavailable",
                 "message": terminal_reason,
@@ -151,7 +186,12 @@ class Runtime:
 
 
 @contextmanager
-def open_runtime(settings: Settings) -> Generator[Runtime]:
+def open_runtime(
+    settings: Settings,
+    *,
+    market_source: MarketDataSource | None = None,
+    clock: Clock = utc_now,
+) -> Generator[Runtime]:
     with data_directory_lock(settings) as data_dir:
         if not (data_dir / "trading.sqlite3").is_file():
             raise StartupError("数据库尚未初始化，请先执行 trading init。")
@@ -168,11 +208,13 @@ def open_runtime(settings: Settings) -> Generator[Runtime]:
                 config_row.auto_buy = False
                 config_row.auto_sell = False
                 session.commit()
-            runtime = Runtime(settings, engine)
+            runtime = Runtime(
+                settings, engine, market_source=market_source, clock=clock
+            )
             try:
                 yield runtime
             finally:
-                runtime.tasks.close()
+                runtime.close()
         except SQLAlchemyError:
             raise StartupError(
                 "数据库无法读取，请检查完整性、版本和目录权限。"

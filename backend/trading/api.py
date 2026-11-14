@@ -8,17 +8,25 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 
 from trading.config import Settings, StartupError
 from trading.deployment import open_runtime
+from trading.market_data import Clock, MarketDataSource, utc_now
 from trading.services import OperationRequest, RequestConflict, TaskProgress
 
 
-def create_app(settings: Settings) -> FastAPI:
+def create_app(
+    settings: Settings,
+    *,
+    market_source: MarketDataSource | None = None,
+    clock: Clock = utc_now,
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         if not (settings.static_dir / "index.html").is_file():
             raise StartupError(
                 "管理界面尚未构建，请先执行 frontend 中的 npm run build。"
             )
-        with open_runtime(settings) as runtime:
+        with open_runtime(
+            settings, market_source=market_source, clock=clock
+        ) as runtime:
             scheduler = BackgroundScheduler(timezone="Asia/Shanghai")
             app.state.runtime = runtime
             app.state.scheduler = scheduler

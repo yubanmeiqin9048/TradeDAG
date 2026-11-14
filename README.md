@@ -55,3 +55,11 @@ npm --prefix frontend run build
 - `backend/trading/api.py`：`create_app(settings)`；`GET /api/overview`、`GET /api/status`、`POST /api/operations`、`GET /api/operations/{operation_id}`。
 - `backend/trading/deployment.py`：显式初始化/迁移、进程锁、`open_runtime`。Alembic 修订位于包内 `migrations/versions`。
 - 任务先持久化 queued 再交给串行后台执行器；重启后未结束任务标为 interrupted，等待核对，不自动重发。任务 completed 仅表示该操作完成，不能作为委托受理或成交证据。
+
+## 日历与历史数据
+
+BaoStock 0.9.4 提供项目共用交易日历与不复权日线。核心在启动后通过串行后台执行器刷新日历；每日首次使用重新刷新所需日期。请求具有 15 秒总截止时间，登录、首次请求、翻页及失败尝试均计入持久化的每日 50000 次额度。系统状态页面展示实际缓存覆盖、最近成功时间、缺日、过期、来源失败和独立的来源验收状态。
+
+日期采用 Asia/Shanghai。非交易日不会回退最近交易日下单；历史窗口截至昨日，停牌占位行、缺日和无效数据使相关因子不可计算。价格与 preclose 单位元，成交量股、成交额元；同一历史输入只使用 BaoStock 数据。日历缓存完整且距成功获取不超过 24 小时时，可在普通来源失败后继续使用；日期冲突保留暂停，需核对。BaoStock 声明的日历合同为上交所，项目共用作 A 股日期依据不代表供应商承诺三所独立覆盖。
+
+公共入口为 `Runtime.calendar`、`Runtime.history`，分别提供 `current_trading_date`、`previous_trading_date`、`history_window`、`holding_days` 和 `window`、`for_dates`。离线测试可在 `create_app`、`open_runtime` 或 `Runtime` 显式注入 `market_source` 与 `clock`，适配器可注入 `BaoStockTransport`。真实来源覆盖、独立现金分红/送转/配股样例及北交所历史数据仍待验收，离线服务通过不会开放依赖这些能力的交易。

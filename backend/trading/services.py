@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from threading import Lock
@@ -48,7 +49,14 @@ class RequestConflict(Exception):
 
 
 class TaskService:
-    def __init__(self, engine: Engine, terminal_available: bool = False) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        terminal_available: bool = False,
+        *,
+        status_check: Callable[[], None] | None = None,
+    ) -> None:
+        self.status_check = status_check
         self.engine = engine
         self.terminal_available = terminal_available
         self._executor = ThreadPoolExecutor(
@@ -67,6 +75,8 @@ class TaskService:
                 )
             )
             session.commit()
+        if status_check is not None:
+            self._executor.submit(status_check)
 
     def submit(self, request: OperationRequest, trigger: Trigger) -> TaskProgress:
         with self._lock, Session(self.engine) as session:
@@ -110,6 +120,8 @@ class TaskService:
             task.updated_at = datetime.now(UTC).isoformat()
             session.commit()
             if task.action == "status_check":
+                if self.status_check is not None:
+                    self.status_check()
                 task.status = "completed"
                 task.message = "系统状态检查完成；交易能力仍需单独验收。"
             elif task.action in {"buy_check", "sell_check"}:
