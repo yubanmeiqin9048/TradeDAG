@@ -296,6 +296,13 @@ def parse_daily_bar(row: dict[str, str], code: str, fetched_at: datetime) -> Dai
             raise ValueError
         if values["volume"] != values["volume"].to_integral_value():
             raise ValueError
+        if "pctChg" in row and row["tradestatus"] == "1":
+            published = Decimal(row["pctChg"])
+            calculated = (values["close"] / values["preclose"] - 1) * 100
+            if not published.is_finite() or abs(calculated - published) > Decimal(
+                "0.0001"
+            ):
+                raise ValueError
         return DailyBar(
             code,
             date.fromisoformat(row["date"]),

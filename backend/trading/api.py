@@ -7,6 +7,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI, HTTPException, Path, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import ValidationError
 
 from trading.config import Settings, StartupError
 from trading.deployment import open_runtime
@@ -103,7 +104,14 @@ def create_app(
         pool_id: Annotated[str, Path(pattern=r"^[a-zA-Z0-9_-]{1,80}$")],
         configuration: PoolConfiguration,
     ) -> dict[str, Any]:
-        return app.state.runtime.pools.save(pool_id, configuration.model_dump())
+        try:
+            return app.state.runtime.pools.save(
+                pool_id, configuration.model_dump(exclude_defaults=True)
+            )
+        except ValidationError as exc:
+            raise RequestValidationError(
+                [{**error, "loc": ("body", *error["loc"])} for error in exc.errors()]
+            ) from None
 
     @app.post("/api/operations", status_code=202, response_model=TaskProgress)
     def submit(request: OperationRequest) -> TaskProgress:

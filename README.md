@@ -75,3 +75,15 @@ BaoStock 0.9.4 提供项目共用交易日历与不复权日线。核心在启�
 候选保留六位证券代码、来源顺序、日期、来源、获取时间及开盘字段有效性。来源单位、昨收参考价语义与市场映射仍待验收；数值排序为预览，不开放交易。页面不编辑凭据。
 
 公共入口为 `Runtime.pools.save/list/get`、`GET /api/pools`、`GET /api/pools/{pool_id}` 与 `PUT /api/pools/{pool_id}`。离线测试可在 `create_app`、`open_runtime` 或 `Runtime` 注入 `pool_transport=httpx.MockTransport(...)` 和 `clock`；任务查询包含 `configuration_snapshot`、`requested_date` 和 `batch_id`。新增数据库修订 `0003_pools`，已有目录须停机后显式迁移。
+
+## 因子筛选与可信本地扩展
+
+股池配置中的 `factors` 按列表顺序声明 `factor_id`、`enabled`、`parameters`，没有参数默认值。七项内置标识为 `volume_ratio`、`cumulative_change`、`yesterday_change`、`opening_change`、`ma_deviation`、`average_amount`、`range_amplitude`；目录及参数 schema 由 `GET /api/pools` 的 `factors` 提供。成交额上下限配置单位万元，指标存储单位元。全部启用项按 AND 组合且不短路：有淘汰项则总体淘汰；否则存在不可计算项则总体不可计算；其余通过。无启用项不额外过滤，交易准入仍独立校验。
+
+筛选通过 `TaskService.submit(OperationRequest(action="screen_candidates", target_id=股池标识, request_id=稳定标识), trigger)` 执行，人工与调度共用。它使用当天有效候选批次及请求时固定的股池配置，`Runtime.pools.get` 和 API 返回 `screening`，包含操作、批次、日期、配置版本/快照和逐股票逐因子解释。`Runtime.screening.screen(candidates, factors, trading_date)` 是只筛选的业务入口，不负责排序、预算、卖出或交易。新增数据库修订 `0004_factors`，已有目录须停机备份后显式迁移。
+
+历史累计变化使用逐日 `close/preclose` 连乘。调整序列用 `a_d=preclose_d/close_(d-1)`，同日价格乘以后续日至昨日的系数积，再求均线或高低极值；该变化不是实际持有收益。来源正常返回的 `pctChg` 在公布精度内与 `close/preclose` 核对。开盘字段仍语义待验收时不可计算；固定开盘指标不使用实时盘口的五秒期限。离线算例仅证明算法，来源、市场与终端的真实准入保持关闭。
+
+可信因子放在所选数据目录的 `factors/*.py`，仅在核心启动时读取，不热加载。每个文件公开一个 `FACTOR: trading.factors.FactorDefinition`，提供唯一标识、中文名称、严格的 Pydantic 参数模型、`required_history(parameters) -> int`（截至昨日所需交易日数，零表示不需历史）、`evaluate(inputs, parameters) -> FactorValue`，以及可选 `needs_opening=True`。`FactorInputs` 提供证券代码、本次交易日、只读日线元组和已校验开盘涨幅；参数是只读映射，结果声明有限 Decimal 指标、中文条件、布尔通过和中文原因。不得自行请求数据、修改输入/外部状态或调用交易终端。
+
+加载失败或重复标识阻止引用配置；运行异常或非法返回只使相关股票该项不可计算，继续其他项和股票。管理页面没有代码上传、编辑或执行入口。同进程加载按可信代码处理，不提供安全沙箱或卡死恢复保证；仅安装自己审核过的代码，修改后重启核心。

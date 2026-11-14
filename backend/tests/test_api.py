@@ -135,3 +135,76 @@ async def test_pool_configuration_api_preserves_field_locations_and_versions(
         assert listing["pools"][0]["pool_id"] == "auction"
         assert len(listing["sources"]) == 5
         assert (await client.get("/pools")).status_code == 200
+
+
+@pytest.mark.anyio
+async def test_factor_api_reports_parameter_locations_and_exposes_screening_progress(
+    tmp_path: Path,
+) -> None:
+    from datetime import date
+
+    from test_factors import NOW, FactorMarket
+    from test_pools import configuration, response
+
+    settings = Settings(data_dir=tmp_path / "data", source_token="fixture-credential")
+    initialize_database(settings)
+    app = create_app(
+        settings,
+        market_source=FactorMarket(),
+        clock=lambda: NOW,
+        pool_transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200,
+                json=response(
+                    stocks=[{"stock_code": "600001", "stock_name": "离线样例"}]
+                ),
+            )
+        ),
+    )
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 50000)),
+            base_url="http://127.0.0.1:8765",
+            headers={"Origin": "http://127.0.0.1:8765"},
+        ) as client,
+    ):
+        invalid = await client.put(
+            "/api/pools/auction",
+            json=configuration(
+                factors=[
+                    {
+                        "factor_id": "volume_ratio",
+                        "enabled": True,
+                        "parameters": {"period": 2},
+                    }
+                ]
+            ),
+        )
+        assert invalid.status_code == 422
+        assert "body.factors.0.parameters.threshold" in invalid.json()["fields"]
+        assert len((await client.get("/api/pools")).json()["factors"]) == 7
+        await client.put(
+            "/api/pools/auction",
+            json=configuration(
+                factors=[
+                    {
+                        "factor_id": "yesterday_change",
+                        "enabled": True,
+                        "parameters": {"threshold": 10},
+                    }
+                ]
+            ),
+        )
+        for action in ("pull_candidates", "screen_candidates"):
+            accepted = await client.post(
+                "/api/operations",
+                json={"request_id": action, "action": action, "target_id": "auction"},
+            )
+            app.state.runtime.tasks.wait()
+            assert (
+                await client.get(f"/api/operations/{accepted.json()['operation_id']}")
+            ).json()["status"] == "completed"
+        result = (await client.get("/api/pools/auction")).json()["screening"]
+        assert result["trading_date"] == date(2026, 11, 13).isoformat()
+        assert result["results"][0]["factors"][0]["value"] == "10.0"

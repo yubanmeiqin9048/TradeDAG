@@ -60,3 +60,31 @@ test("拉取使用稳定请求并展示候选缺失、过期数据和任务配�
   expect(screen.getByText(/"name": "竞价股池"/)).toBeVisible();
   expect(window.localStorage.getItem("pending-pool-auction")).toBeNull();
 });
+
+test("因子参数无默认值，保存万元参数并展开筛选解释", async () => {
+  const definition = { factor_id: "average_amount", name: "日均成交额", parameters: { properties: { period: { type: "integer" }, lower: { type: "number" }, upper: { type: "number" } }, required: ["period", "lower", "upper"] }, custom: false };
+  const screened = { ...pool, screening: { operation_id: "screen-1", batch_id: "batch-1", trading_date: "2026-11-13", configuration_version: 2, created_at: "2026-11-13T02:00:00Z", results: [{ stock_code: "600001", status: "passed", factors: [{ factor_id: "average_amount", name: "日均成交额", parameters: { period: 2, lower: 20, upper: 30 }, value: "250000", condition: "20 ≤ 指标 ≤ 30 万元", status: "passed", reason: "满足条件。", input_dates: ["2026-11-11", "2026-11-12"], sources: ["BaoStock"], fetched_at: ["2026-11-13T02:00:00Z"] }] }] } };
+  const fetcher = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      const input = JSON.parse(init.body as string);
+      expect(input.factors).toEqual([{ factor_id: "average_amount", enabled: true, parameters: { period: 2, lower: 20, upper: 30 } }]);
+      return { ok: true, json: async () => ({ ...screened, configuration: input, version: 3 }) };
+    }
+    return { ok: true, json: async () => ({ pools: [screened], sources: [], factors: [definition] }) };
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<Pools />);
+  await screen.findByLabelText("股池名称");
+  fireEvent.click(screen.getByLabelText("启用日均成交额"));
+  expect(screen.getByLabelText("日均成交额 · 交易日数 N")).toHaveValue(null);
+  fireEvent.change(screen.getByLabelText("日均成交额 · 交易日数 N"), { target: { value: "2" } });
+  fireEvent.change(screen.getByLabelText("日均成交额 · 下限（万元）"), { target: { value: "20" } });
+  fireEvent.change(screen.getByLabelText("日均成交额 · 上限（万元）"), { target: { value: "30" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  await screen.findByText("配置 v3 已保存");
+  fireEvent.click(screen.getByRole("tab", { name: "候选与任务" }));
+  fireEvent.click(screen.getByText("600001 · 通过"));
+  expect(screen.getByText("25 万元")).toBeVisible();
+  expect(screen.getByText("20 ≤ 指标 ≤ 30 万元")).toBeVisible();
+  expect(screen.getByText(/BaoStock/)).toBeVisible();
+});

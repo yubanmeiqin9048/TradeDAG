@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from trading.baostock import BaoStockSource
 from trading.config import Settings, StartupError
+from trading.factors import FactorRegistry, ScreeningService
 from trading.market_data import (
     CalendarService,
     Clock,
@@ -123,8 +124,17 @@ class Runtime:
         self.history = HistoryService(
             engine, self.calendar, self.market_source, clock=clock
         )
+        self.factors = FactorRegistry(settings.data_dir / "factors")
+        self.screening = ScreeningService(self.calendar, self.history, self.factors)
         self.pool_source = PoolSource(settings.source_token, transport=pool_transport)
-        self.pools = PoolService(engine, self.calendar, self.pool_source, clock=clock)
+        self.pools = PoolService(
+            engine,
+            self.calendar,
+            self.pool_source,
+            clock=clock,
+            registry=self.factors,
+            screening=self.screening,
+        )
         self.tasks = TaskService(
             engine, status_check=self.refresh_sources, pools=self.pools, clock=clock
         )
@@ -176,6 +186,11 @@ class Runtime:
                 ),
                 "schema_revision": revision,
                 "workers": 1,
+            },
+            "factors": {
+                "failures": self.factors.failures,
+                "directory": str(self.settings.data_dir / "factors"),
+                "message": "可信本地代码仅在启动加载；不热加载。",
             },
             "market_data": market_data_status(self.engine, self.clock),
             "terminal": {

@@ -173,3 +173,13 @@ summary { cursor: pointer; }
   .pool-list button small { grid-column: 2 / -1; }
   .batch-meta > div { grid-template-columns: 105px minmax(0, 1fr); }
 }
+
+.factor-row { margin: 18px 0; padding: 12px 0 18px; border: 0; border-bottom: 1px solid var(--border); min-width: 0; }
+.factor-row legend { font-weight: 600; }
+.factor-row .form-grid { margin-top: 12px; }
+.pool-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.factor-explanation { border-bottom: 1px solid var(--border); padding: 14px 0; }
+.factor-explanation summary { cursor: pointer; font-weight: 600; }
+.factor-result { margin-top: 18px; }
+.factor-result h4 { margin: 0 0 10px; }
+.factor-result dd { overflow-wrap: anywhere; }

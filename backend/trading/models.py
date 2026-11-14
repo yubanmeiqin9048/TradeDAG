@@ -99,3 +99,16 @@ class PoolBatch(Base):
     configuration_version: Mapped[int]
     fetched_at: Mapped[str]
     candidates: Mapped[str]
+
+
+class ScreeningRound(Base):
+    __tablename__ = "screening_rounds"
+
+    operation_id: Mapped[str] = mapped_column(primary_key=True)
+    pool_id: Mapped[str]
+    batch_id: Mapped[str]
+    trading_date: Mapped[str]
+    configuration_version: Mapped[int]
+    configuration_snapshot: Mapped[str]
+    results: Mapped[str]
+    created_at: Mapped[str]

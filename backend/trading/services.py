@@ -110,7 +110,8 @@ class TaskService:
             now = self.clock().isoformat()
             version, snapshot = (
                 self.pools.capture(session, request.target_id)
-                if self.pools is not None and request.action == "pull_candidates"
+                if self.pools is not None
+                and request.action in {"pull_candidates", "screen_candidates"}
                 else (config.version, None)
             )
             task = TaskRecord(
@@ -148,6 +149,8 @@ class TaskService:
                 task.message = "系统状态检查完成；交易能力仍需单独验收。"
             elif task.action == "pull_candidates" and self.pools is not None:
                 self.pools.execute(task)
+            elif task.action == "screen_candidates" and self.pools is not None:
+                self.pools.execute_screen(task)
             elif task.action in {"buy_check", "sell_check"}:
                 task.status = "blocked"
                 task.error_code = (

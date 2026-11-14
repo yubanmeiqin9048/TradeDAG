@@ -3,16 +3,25 @@ from datetime import date
 from typing import Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from trading.factors import FactorConfiguration, FactorRegistry, ScreeningService
 from trading.market_data import CalendarService, Clock, SourceError, utc_now
 from trading.models import (
     BusinessSettings,
     PoolBatch,
     PoolConfigurationVersion,
     PoolRecord,
+    ScreeningRound,
     SourceState,
     TaskRecord,
 )
@@ -30,6 +39,17 @@ class PoolConfiguration(BaseModel):
     polling_end: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
     polling_interval_seconds: int = Field(ge=1, le=86400)
     sort: Literal["source", "open_rise_asc", "open_rise_desc"]
+
+    factors: list[FactorConfiguration] = Field(default_factory=list)
+
+    @field_validator("factors")
+    @classmethod
+    def valid_factors(
+        cls, value: list[FactorConfiguration], info: ValidationInfo
+    ) -> list[FactorConfiguration]:
+        if info.context is not None:
+            info.context["registry"].validate(value)
+        return value
 
     @field_validator("polling_end")
     @classmethod
@@ -58,15 +78,21 @@ class PoolService:
         source: PoolSource,
         *,
         clock: Clock = utc_now,
+        registry: FactorRegistry | None = None,
+        screening: ScreeningService | None = None,
     ) -> None:
         self.engine = engine
         self.calendar = calendar
         self.source = source
         self.clock = clock
+        self.registry = registry or FactorRegistry()
+        self.screening = screening
 
     def save(self, pool_id: str, values: dict[str, Any]) -> dict[str, Any]:
-        config = PoolConfiguration.model_validate(values)
-        payload = config.model_dump_json()
+        config = PoolConfiguration.model_validate(
+            values, context={"registry": self.registry}
+        )
+        payload = config.model_dump_json(exclude_defaults=True)
         now = self.clock().isoformat()
         with Session(self.engine) as session:
             settings = session.get_one(BusinessSettings, 1)
@@ -102,6 +128,8 @@ class PoolService:
             return {
                 "pools": [self.get(row.pool_id) for row in ids],
                 "sources": SOURCE_OPTIONS,
+                "factors": self.registry.catalog(),
+                "factor_failures": self.registry.failures,
             }
 
     def get(self, pool_id: str) -> dict[str, Any]:
@@ -110,10 +138,28 @@ class PoolService:
             if pool is None:
                 raise PoolNotFound("股池不存在，请先保存配置。")
             config = json.loads(pool.configuration)
+            configuration_errors = []
+            try:
+                PoolConfiguration.model_validate(
+                    config, context={"registry": self.registry}
+                )
+            except ValidationError as exc:
+                configuration_errors = [
+                    ".".join(map(str, error["loc"])) for error in exc.errors()
+                ]
             batch = session.scalar(
                 select(PoolBatch)
                 .where(PoolBatch.pool_id == pool_id)
                 .order_by(PoolBatch.trading_date.desc())
+                .limit(1)
+            )
+            screening = session.scalar(
+                select(ScreeningRound)
+                .where(ScreeningRound.pool_id == pool_id)
+                .order_by(
+                    ScreeningRound.created_at.desc(),
+                    ScreeningRound.configuration_version.desc(),
+                )
                 .limit(1)
             )
             state = session.get(SourceState, f"pool:{pool_id}")
@@ -129,6 +175,20 @@ class PoolService:
 
             return {
                 "pool_id": pool_id,
+                "configuration_errors": configuration_errors,
+                "screening": {
+                    "operation_id": screening.operation_id,
+                    "batch_id": screening.batch_id,
+                    "trading_date": screening.trading_date,
+                    "configuration_version": screening.configuration_version,
+                    "configuration_snapshot": json.loads(
+                        screening.configuration_snapshot
+                    ),
+                    "results": json.loads(screening.results),
+                    "created_at": screening.created_at,
+                }
+                if screening
+                else None,
                 "configuration": config,
                 "version": pool.version,
                 "saved_at": pool.saved_at,
@@ -284,3 +344,65 @@ class PoolService:
                 state.error_code = exc.code
                 state.message = str(exc)
             session.commit()
+
+    def execute_screen(self, task: TaskRecord) -> None:
+        try:
+            if (
+                task.configuration_snapshot is None
+                or task.target_id is None
+                or self.screening is None
+            ):
+                raise SourceError("pool_not_configured", "请先保存股池配置。")
+            config = PoolConfiguration.model_validate_json(
+                task.configuration_snapshot, context={"registry": self.registry}
+            )
+            current = self.calendar.current_trading_date()
+            if current.state != "valid" or current.day is None:
+                raise SourceError(current.state, current.message)
+            if task.requested_date != current.day.isoformat():
+                raise SourceError("date_mismatch", "筛选请求已跨日，请新建当天请求。")
+            with Session(self.engine) as session:
+                batch = session.get(PoolBatch, (task.target_id, task.requested_date))
+                state = session.get(SourceState, f"pool:{task.target_id}")
+                if (
+                    batch is None
+                    or batch.source != config.source
+                    or (state and state.error_code)
+                ):
+                    raise SourceError(
+                        "batch_unavailable", "当天有效候选批次不可用，请先重新拉取。"
+                    )
+                results = self.screening.screen(
+                    json.loads(batch.candidates), config.factors, current.day
+                )
+                if self.calendar.today() != current.day:
+                    raise SourceError(
+                        "date_mismatch", "筛选完成时已跨日，结果不可用于本轮。"
+                    )
+                session.add(
+                    ScreeningRound(
+                        operation_id=task.operation_id,
+                        pool_id=task.target_id,
+                        batch_id=batch.batch_id,
+                        trading_date=task.requested_date,
+                        configuration_version=task.configuration_version,
+                        configuration_snapshot=task.configuration_snapshot,
+                        results=json.dumps(results, ensure_ascii=False),
+                        created_at=self.clock().isoformat(),
+                    )
+                )
+                session.commit()
+                task.batch_id = batch.batch_id
+            task.status = "completed"
+            task.message = "筛选完成并保存逐项解释；来源、市场和终端准入仍独立校验。"
+        except ValidationError:
+            task.status = "blocked"
+            task.error_code = "factor_configuration_invalid"
+            task.message = (
+                "本轮引用的因子配置无效或加载失败，阻止本股池买入；"
+                "其他股池和卖出检查不受此错误影响。"
+            )
+        except SourceError as exc:
+            task.status = "blocked"
+            task.error_code = exc.code
+            task.message = str(exc)

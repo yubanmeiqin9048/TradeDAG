@@ -23,7 +23,7 @@ from trading.market_data import (
 from trading.models import SourceQuota
 
 HISTORY_FIELDS = (
-    "date,code,open,high,low,close,preclose,volume,amount,adjustflag,tradestatus"
+    "date,code,open,high,low,close,preclose,volume,amount,adjustflag,tradestatus,pctChg"
 )
 _SDK_LOCK = RLock()
 

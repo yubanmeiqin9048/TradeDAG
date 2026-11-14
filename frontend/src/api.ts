@@ -61,7 +61,7 @@ export class ApiError extends Error {
 export interface PoolConfiguration {
   name: string; source: string; processing_order: number;
   polling_enabled: boolean; polling_start: string; polling_end: string;
-  polling_interval_seconds: number; sort: string;
+  polling_interval_seconds: number; sort: string; factors?: FactorConfiguration[];
 }
 export interface OpeningField {
   value: number | null; trading_date: string; source: string; fetched_at: string;
@@ -74,6 +74,7 @@ export interface Candidate {
   sort_block_reason: string | null; trade_block_reason: string;
 }
 export interface PoolDetail {
+  configuration_errors?: string[]; screening?: ScreeningRound | null;
   pool_id: string; configuration: PoolConfiguration; version: number; saved_at: string;
   effective_from: string; stale: boolean; last_success: string | null;
   last_attempt: string | null; error_code: string | null; message: string;
@@ -82,4 +83,18 @@ export interface PoolDetail {
   tasks: TaskProgress[];
   versions: { version: number; saved_at: string; configuration: PoolConfiguration }[];
 }
-export interface PoolListing { pools: PoolDetail[]; sources: { key: string; name: string }[] }
+export interface PoolListing { factors?: FactorDefinition[]; factor_failures?: { file: string; message: string }[]; pools: PoolDetail[]; sources: { key: string; name: string }[] }
+
+export interface FactorConfiguration { factor_id: string; enabled: boolean; parameters: Record<string, unknown> }
+export interface FactorDefinition {
+  factor_id: string; name: string; custom: boolean;
+  parameters: { properties?: Record<string, { type?: string; title?: string; enum?: unknown[] }>; required?: string[] };
+}
+export interface FactorExplanation {
+  factor_id: string; name: string; parameters: Record<string, unknown>; value: string | null;
+  condition: string; status: string; reason: string; input_dates: string[]; sources: string[]; fetched_at: string[];
+}
+export interface ScreeningRound {
+  operation_id: string; batch_id: string; trading_date: string; configuration_version: number;
+  created_at: string; results: { stock_code: string; status: string; factors: FactorExplanation[] }[];
+}
