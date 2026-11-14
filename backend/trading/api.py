@@ -195,7 +195,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="页面不存在。")
         if requested.is_file():
             return FileResponse(requested)
-        if path in {"", "status", "pools", "orders"}:
+        if path in {"", "status", "pools", "holdings", "orders"}:
             return FileResponse(root / "index.html")
         raise HTTPException(status_code=404, detail="页面不存在。")
 

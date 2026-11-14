@@ -202,3 +202,20 @@ dialog p { line-height: 1.65; }
 .recovery-difference { display: flex; flex-wrap: wrap; align-items: start; gap: 8px; padding-block: 12px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .recovery-difference input { width: auto; }
 .recovery-difference small { flex-basis: 100%; overflow-wrap: anywhere; }
+
+.global-pause { margin-bottom: 22px; }
+.freshness { font-size: 12px; margin-bottom: 18px; font-variant-numeric: tabular-nums; }
+.confirmation-scope { margin-block: 16px; padding-block: 12px; border-block: 1px solid var(--border); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pagination { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 14px; color: #566375; font-size: 13px; }
+.holding-controls label { display: grid; gap: 4px; color: #566375; font-size: 13px; }
+.holding-controls input, .external-evidence input, .reconciliation-form input, .reconciliation-form select, .external-evidence + label input { min-height: 38px; padding: 7px 10px; border: 1px solid #aeb8c4; border-radius: 5px; font: inherit; color: var(--foreground); background: white; caret-color: var(--primary); }
+.external-evidence { padding: 18px; margin-block: 20px; border: 1px solid var(--border); }
+.external-evidence legend { font-weight: 600; }
+.external-evidence p { max-width: 75ch; margin-bottom: 12px; }
+.external-evidence + label { display: grid; gap: 6px; margin-block: 18px; }
+.field-link { background: transparent; border: 0; padding: 2px; text-decoration: underline; text-align: left; color: inherit; }
+.evidence-fields { min-width: 0; }
+:disabled { cursor: not-allowed; }
+main:focus { outline: none; }
+.orders-table td:first-child, .orders-table th:first-child { min-width: 125px; }
+.fills-table td:first-child, .fills-table th:first-child { min-width: 115px; white-space: nowrap; }

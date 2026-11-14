@@ -40,6 +40,16 @@ async def test_management_without_terminal_does_not_expose_credentials(
         assert status.json()["deployment"]["source_credentials_configured"] is True
         assert "do-not-leak" not in status.text + overview.text
         assert "本机交易管理" in (await client.get("/status")).text
+        for page in (
+            "/",
+            "/pools",
+            "/holdings?pool=alpha",
+            "/orders?stock=000001",
+            "/status",
+        ):
+            response = await client.get(page)
+            assert response.status_code == 200
+            assert "本机交易管理" in response.text
         assert (await client.get("/api/missing")).status_code == 404
 
 

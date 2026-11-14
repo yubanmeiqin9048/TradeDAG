@@ -5,7 +5,7 @@ import App from "./App";
 test("运行总览显示终端受阻和真实空态，并保留系统状态入口", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => ({
     ok: true,
-    json: async () => url === "/api/overview" ? {
+    json: async () => url === "/api/holdings" ? { positions: [], account_positions: [], checks: [] } : url === "/api/overview" ? {
       automation: { buy: false, sell: false }, configuration_version: 1, recent_tasks: [],
     } : {
       configuration: { valid: true, message: "校验通过" },
@@ -43,7 +43,7 @@ test("系统状态区分日历缺日、来源失败和在线未验收并显示�
   window.history.pushState({}, "", "/status");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => ({
     ok: true,
-    json: async () => url === "/api/overview" ? {
+    json: async () => url === "/api/holdings" ? { positions: [], account_positions: [], checks: [] } : url === "/api/overview" ? {
       automation: { buy: false, sell: false }, configuration_version: 1, recent_tasks: [],
     } : {
       configuration: { valid: true, message: "校验通过" },
@@ -71,4 +71,44 @@ test("系统状态区分日历缺日、来源失败和在线未验收并显示�
   expect(screen.getByText("真实来源与北交所历史数据尚未验收。")).toBeVisible();
   expect(screen.getByText("价格：元 · 成交量：股 · 成交额：元；不复权日线及 preclose。" )).toBeVisible();
   window.history.pushState({}, "", "/");
+});
+
+test("五入口页内导航保留全账户暂停和最后成功状态，局部事项定位关联记录", async () => {
+  window.history.replaceState({}, "", "/");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => ({ ok: true, json: async () => {
+    if (url === "/api/overview") return { automation: { buy: false, sell: false }, configuration_version: 4, recent_tasks: [], trading_pauses: [{ scope: "account", message: "查询证据不完整" }, { scope: "stock:000001", message: "结果未知" }] };
+    if (url === "/api/pools") return { pools: [], sources: [] };
+    if (url === "/api/orders") return { orders: [], fills: [], pauses: [], terminal: { accepted: false, message: "待验收" } };
+    if (url === "/api/orders") return { orders: [], fills: [], pauses: [], terminal: { accepted: false, message: "待验收" } };
+    if (url === "/api/holdings") return { positions: [], account_positions: [], checks: [] };
+    return { configuration: { valid: true, message: "校验通过" }, deployment: { host: "127.0.0.1", port: 8765, workers: 1 }, terminal: { state: "unavailable", message: "终端不可用" }, capabilities: {} };
+  } })));
+  render(<App />);
+  expect(await screen.findByRole("region", { name: "全账户暂停" })).toHaveTextContent("查询证据不完整");
+  const { fireEvent } = await import("@testing-library/react");
+  for (const name of ["股池", "持仓", "委托与成交", "系统状态", "运行总览"]) {
+    fireEvent.click(screen.getByRole("link", { name }));
+    expect(await screen.findByRole("heading", { name })).toBeVisible();
+    expect(screen.getByRole("region", { name: "全账户暂停" })).toBeVisible();
+  }
+  expect(screen.getByRole("link", { name: /股票 000001/ })).toHaveAttribute("href", "/orders?stock=000001");
+});
+
+test("配置未保存时页内导航和返回均可取消，键盘入口保持可聚焦", async () => {
+  window.history.replaceState({}, "", "/pools"); window.localStorage.clear();
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => ({ ok: true, json: async () => {
+    if (url === "/api/overview") return { automation: { buy: false, sell: false }, configuration_version: 1, recent_tasks: [] };
+    if (url === "/api/pools") return { pools: [], sources: [] };
+    if (url === "/api/orders") return { orders: [], fills: [], pauses: [], terminal: { accepted: false, message: "待验收" } };
+    return { configuration: { valid: true, message: "校验通过" }, terminal: { state: "unavailable", message: "终端不可用" }, capabilities: {}, deployment: {} };
+  } })));
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const { fireEvent } = await import("@testing-library/react");
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("股池名称"), { target: { value: "尚未保存" } });
+  const status = screen.getByRole("link", { name: "系统状态" }); status.focus(); expect(status).toHaveFocus(); fireEvent.click(status);
+  expect(screen.getByLabelText("股池名称")).toHaveValue("尚未保存"); expect(window.location.pathname).toBe("/pools");
+  confirm.mockReturnValue(true); fireEvent.click(status);
+  expect(await screen.findByRole("heading", { name: "系统状态" })).toBeVisible(); confirm.mockRestore();
+  window.history.replaceState({}, "", "/");
 });

@@ -6,6 +6,7 @@ export interface TaskProgress {
   configuration_snapshot?: PoolConfiguration | null;
   batch_id?: string | null;
   requested_date?: string | null;
+  target_id?: string | null;
   status: "queued" | "running" | "completed" | "blocked" | "failed" | "interrupted" | "waiting";
   error_code: string | null;
   message: string;
@@ -13,6 +14,7 @@ export interface TaskProgress {
   updated_at: string;
 }
 export interface Overview {
+  trading_pauses?: { scope: string; message: string }[];
   automation: { buy: boolean; sell: boolean };
   configuration_version: number;
   recent_tasks: TaskProgress[];
@@ -36,13 +38,13 @@ export interface SystemStatus {
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, init);
+    response = await fetch(path, { ...init, signal: init?.signal ?? AbortSignal.timeout(15000) });
   } catch {
     throw new Error("无法连接本机核心，请确认程序仍在运行后重试。");
   }
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new ApiError(typeof error.detail === "string" ? error.detail : "请求未完成，请刷新后重试。", Array.isArray(error.fields) ? error.fields : []);
+    throw new ApiError(typeof error.detail === "string" ? error.detail : "请求未完成，请刷新后重试。", Array.isArray(error.fields) ? error.fields : [], response.status);
   }
   return response.json();
 }
@@ -56,7 +58,8 @@ export interface DataSourceStatus {
 
 export class ApiError extends Error {
   fields: string[];
-  constructor(message: string, fields: string[] = []) { super(message); this.fields = fields; }
+  status: number;
+  constructor(message: string, fields: string[] = [], status = 400) { super(message); this.fields = fields; this.status = status; }
 }
 export interface PoolConfiguration {
   name: string; source: string; processing_order: number;
@@ -111,11 +114,11 @@ export interface ScreeningRound {
 }
 
 export interface OrderView {
-  reconciliations?: { request_id: string; scope: string; status: string; message: string; created_at: string }[];
+  reconciliations?: { evidence?: string; request_id: string; scope: string; status: string; message: string; created_at: string }[];
   recoveries?: { recovery_id: string; status: string; backup_created_at: string; differences: { table: string; identity: string[]; evidence: Record<string, unknown> }[] }[];
   terminal: { accepted: boolean; message: string };
   pauses: { scope: string; message: string }[];
-  orders: { side?: "buy" | "sell"; order_id: string; operation_id: string; pool_id: string; stock_code: string; trading_date: string; configuration_version: number; quantity: number; price_yuan: string; status: string; contract_no: string | null; cancel_status: string; filled_quantity: number; filled_amount_yuan: string; filled_fee_yuan: string; message: string; reservation: { quantity: number; principal_yuan: string; fee_yuan: string } }[];
+  orders: { side?: "buy" | "sell"; updated_at?: string; order_id: string; operation_id: string; pool_id: string; stock_code: string; trading_date: string; configuration_version: number; quantity: number; price_yuan: string; status: string; contract_no: string | null; cancel_status: string; filled_quantity: number; filled_amount_yuan: string; filled_fee_yuan: string; message: string; reservation: { quantity: number; principal_yuan: string; fee_yuan: string } }[];
   fills: { side?: "buy" | "sell"; trading_date: string; contract_no: string; trade_id: string; pool_id: string; stock_code: string; quantity: number; amount_yuan: string; fee_yuan: string }[];
 }
 

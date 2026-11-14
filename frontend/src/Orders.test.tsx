@@ -45,5 +45,85 @@ test("从具体未知委托填写人工证据，失败保留输入且恢复为�
   expect(await screen.findByText("核对未通过，归属证据不足")).toBeVisible();
   expect(screen.getByLabelText("核实合同号")).toHaveValue("000123");
   expect(requests[0]).toMatchObject({ order_id: "unknown1", pool_id: "a", contract_no: "000123", final_status: "cancelled" });
-  expect(screen.getByRole("button", { name: "明确恢复此范围" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "明确恢复此范围" })).not.toBeInTheDocument();
+});
+
+test("核对超时刷新后冻结原证据并查询原请求，收到失败审计后才允许修改", async () => {
+  window.localStorage.clear();
+  const view = { terminal: { accepted: true, message: "测试终端" }, pauses: [], fills: [], orders: [{ order_id: "reload1", pool_id: "a", stock_code: "000001", trading_date: "2026-11-13", status: "unknown", quantity: 100, price_yuan: "10", contract_no: "c1", filled_quantity: 0, filled_amount_yuan: "0", filled_fee_yuan: "0", cancel_status: "none", message: "待核对", reservation: { quantity: 100, principal_yuan: "1000", fee_yuan: "5" } }] };
+  const requests: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/orders/reconcile") { requests.push(JSON.parse(init!.body as string)); if (requests.length === 1) throw new Error("超时"); return { ok: true, json: async () => ({ status: "failed", message: "股池份额证据不足" }) }; }
+    return { ok: true, json: async () => view };
+  }));
+  const first = render(<Orders />);
+  fireEvent.click(await screen.findByRole("button", { name: "人工核对" }));
+  fireEvent.change(screen.getByLabelText("核对来源与说明"), { target: { value: "券商历史记录" } });
+  fireEvent.click(screen.getByRole("button", { name: "提交具体委托核对" }));
+  await screen.findByText(/请求结果待核实/);
+  first.unmount(); render(<Orders />);
+  expect(await screen.findByLabelText("核实合同号")).toHaveValue("c1");
+  expect(screen.getByLabelText("核对来源与说明")).toHaveValue("券商历史记录");
+  expect(screen.getByLabelText("核实合同号")).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "查询原核对请求" }));
+  expect(await screen.findByText("股池份额证据不足")).toBeVisible();
+  expect(requests[1]).toEqual(requests[0]);
+  expect(screen.getByLabelText("核实合同号")).toBeEnabled();
+});
+
+test("旧备份补核逐笔填写账户外部成交，超时后冻结原归属并跨刷新查询", async () => {
+  window.localStorage.clear();
+  const view = { terminal: { accepted: true, message: "测试终端" }, pauses: [], orders: [], fills: [], recoveries: [{ recovery_id: "r1", status: "pending", backup_created_at: "2026-11-13", differences: [{ table: "trade_fills", identity: ["fill1"], evidence: { stock_code: "000001" } }] }] };
+  const requests: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/recovery/catch-up") { requests.push(JSON.parse(init!.body as string)); if (requests.length === 1) throw new Error("超时"); return { ok: true, json: async () => ({ status: "failed", message: "完整历史证据仍缺失" }) }; }
+    return { ok: true, json: async () => view };
+  }));
+  const first = render(<Orders />);
+  fireEvent.click(await screen.findByLabelText(/trade_fills/));
+  fireEvent.change(screen.getByLabelText("历史交易与归属核对说明"), { target: { value: "逐笔核实券商成交" } });
+  fireEvent.click(screen.getByRole("button", { name: "添加账户外部成交" }));
+  for (const [name, value] of [["证券代码 1", "000001"], ["原委托日 1", "2026-11-13"], ["实际成交日 1", "2026-11-14"], ["合同号 1", "c2"], ["成交编号 1", "t2"], ["股数 1", "100"], ["金额（元）1", "1000"], ["费用（元）1", "5"]]) fireEvent.change(screen.getByLabelText(name), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "提交逐笔交易及归属补核" }));
+  await screen.findByRole("button", { name: "查询原恢复请求" });
+  first.unmount(); render(<Orders />);
+  fireEvent.click(await screen.findByRole("button", { name: "查询原恢复请求" }));
+  expect(await screen.findByText("完整历史证据仍缺失")).toBeVisible();
+  expect(requests[0]).toMatchObject({ recovery_id: "r1", confirmed_differences: [["fill1"]], external_fills: [{ ownership: "account_external", stock_code: "000001", side: "buy", quantity: 100, original_order_date: "2026-11-13", trading_date: "2026-11-14", contract_no: "c2", trade_id: "t2", amount_yuan: "1000", fee_yuan: "5" }] });
+  expect(requests[1]).toEqual(requests[0]);
+});
+
+test("委托刷新失败仍可查看原记录并标注过期，未知委托没有重试与释放入口", async () => {
+  window.localStorage.clear();
+  let offline = false;
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    if (offline) throw new Error("断连");
+    return { ok: true, json: async () => ({ terminal: { accepted: false, message: "待验收" }, pauses: [{ scope: "stock:000001", message: "结果未知" }], fills: [], orders: [{ order_id: "stale1", operation_id: "op1", pool_id: "a", stock_code: "000001", trading_date: "2026-11-13", status: "unknown", quantity: 100, price_yuan: "10", contract_no: "c3", filled_quantity: 0, filled_amount_yuan: "0", filled_fee_yuan: "0", cancel_status: "none", message: "结果未知须核对", reservation: { quantity: 100, principal_yuan: "1000", fee_yuan: "5" } }] }) };
+  }));
+  render(<Orders />);
+  await screen.findByText("c3"); offline = true;
+  fireEvent.click(screen.getByRole("button", { name: "刷新记录" }));
+  expect(await screen.findByText(/数据过期 · 最后成功查询/)).toBeVisible();
+  expect(screen.getByText("c3")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "重新尝试" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "明确恢复此范围" })).not.toBeInTheDocument();
+});
+
+test("已接收撤单刷新页面后查询原任务进度，不再发送撤单", async () => {
+  window.localStorage.clear();
+  const task = { operation_id: "cancel-task", request_id: "r-cancel", action: "order_cancel", status: "running", message: "撤单待确认", configuration_version: 2 };
+  const view = { terminal: { accepted: true, message: "测试终端" }, pauses: [], fills: [], orders: [{ order_id: "accepted1", operation_id: "op1", pool_id: "a", stock_code: "000001", trading_date: "2026-11-13", status: "accepted", quantity: 100, price_yuan: "10", contract_no: "c4", filled_quantity: 0, filled_amount_yuan: "0", filled_fee_yuan: "0", cancel_status: "none", message: "已受理", reservation: { quantity: 100, principal_yuan: "1000", fee_yuan: "5" } }] };
+  let sends = 0; let queried = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/operations") { sends++; return { ok: true, json: async () => task }; }
+    if (url === "/api/operations/cancel-task") { queried = true; return { ok: true, json: async () => ({ ...task, status: "completed", message: "原任务已完成" }) }; }
+    return { ok: true, json: async () => view };
+  }));
+  const first = render(<Orders />);
+  fireEvent.click(await screen.findByRole("button", { name: "撤销余量" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("合同号 c4 · 未成交余量 100 股");
+  fireEvent.click(screen.getByRole("button", { name: "确认撤单" }));
+  await screen.findByText("撤单待确认"); first.unmount(); render(<Orders />);
+  expect(await screen.findByText("原任务已完成")).toBeVisible();
+  expect(queried).toBe(true); expect(sends).toBe(1);
 });
