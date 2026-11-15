@@ -66,5 +66,11 @@
 最终再次运行相同根 ruff、format、ty 与完整 pytest：检查全部通过，
 `337 passed / 44 subtests passed`，1 条相同弃用警告；`git diff --check` 通过。
 
+提交收尾时集成更新至 `d8b52925d7f0d6a11d393fd0618ba39f7de89641`（含 #41），
+已无冲突再次合入，合并提交 `c2689a3b4009fed1c2a2e8846f6bb91544d312c1`。
+`git merge-base --is-ancestor codex/spec-38 HEAD` 返回零。合并后增加 `pools` 检查目标，
+根 ruff、format（77 文件）、ty 全通过；完整 pytest 为 `380 passed / 44 subtests passed`，
+1 条相同弃用警告；`git diff --check` 通过，工作树干净。
+
 真实覆盖、逐股日期／源时刻推导、市场适用性及生产验收继续 pending；
 离线结果不开放真实交易。未关闭 GitHub issue。
