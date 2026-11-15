@@ -7,10 +7,10 @@ from enum import StrEnum
 from typing import Protocol
 
 from contracts.common import RunContext
-from contracts.configuration import ConfigurationSnapshot
+from contracts.configuration import ConfigurationSnapshot, PoolConfiguration
 from contracts.execution_rules import BuyPlan
 from contracts.factors import ScreeningResult
-from contracts.pools import CandidateBatch
+from contracts.pools import CandidateBatch, PoolView
 from contracts.portfolio import Ledger
 from contracts.terminal import SendEvidence
 
@@ -27,16 +27,27 @@ class TaskStatus(StrEnum):
     COMPLETED = "completed"
     BLOCKED = "blocked"
     REVIEW_REQUIRED = "review_required"
+    WAITING = "waiting"
+
+
+class OperationAction(StrEnum):
+    """
+    候选拉取与买入闭环共用接收、快照及串行队列，拉取不会发送委托。
+    """
+
+    BUY = "buy"
+    PULL_CANDIDATES = "pull_candidates"
 
 
 @dataclass(frozen=True)
 class OperationRequest:
     """
-    最小候选到买入请求；同 request_id 必须保持相同股池。
+    核心请求；同 request_id 必须保持相同股池和动作。
     """
 
     request_id: str
     pool_id: str
+    action: OperationAction = OperationAction.BUY
 
 
 @dataclass(frozen=True)
@@ -61,6 +72,18 @@ class Core(Protocol):
     """
     管理、CLI 与调度共用的请求及查询 seam，后续装配负责驱动工作。
     """
+
+    def save_pool(self, pool_id: str, configuration: PoolConfiguration) -> ConfigurationSnapshot:
+        """
+        校验后原子激活新版本，失败保留当前配置及已接收任务快照。
+        """
+        ...
+
+    def get_pool(self, pool_id: str) -> PoolView:
+        """
+        查询当前配置与本次北京自然日的候选、状态和原因。
+        """
+        ...
 
     def submit(self, request: OperationRequest) -> TaskProgress:
         """

@@ -4,6 +4,7 @@
 
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Protocol
 
 
 @dataclass(frozen=True)
@@ -15,6 +16,77 @@ class FactorConfiguration:
     factor_id: str
     enabled: bool
     parameters: tuple[tuple[str, Decimal], ...]
+
+
+class FactorConfigurationValidator(Protocol):
+    """
+    注入因子定义的存在性及参数校验；失败抛出中文 ContractViolation，禁用项允许无参数。
+    """
+
+    def validate(self, factors: tuple[FactorConfiguration, ...]) -> None:
+        """
+        校验全部引用定义和启用项参数，不执行因子计算。
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class BuyingConfiguration:
+    """
+    股池预算与费用估算依据；金额为元，滑点为百分数，费率为小数比例。
+    """
+
+    budget_yuan: Decimal
+    allocation: str
+    slots: int | None
+    commission_rate: Decimal
+    minimum_commission_yuan: Decimal
+    transfer_rate: Decimal
+    fee_basis: str
+    buy_slippage_pct: Decimal = Decimal(0)
+
+
+@dataclass(frozen=True)
+class TimedSell:
+    """
+    买入成交日为第零日，达到交易日数后在北京时刻提交卖出。
+    """
+
+    trading_days: int
+    submit_time: str
+
+
+@dataclass(frozen=True)
+class SellingConfiguration:
+    """
+    独立可选卖出条件；比例使用百分数，空值表示不启用该条件。
+    """
+
+    take_profit_pct: Decimal | None = None
+    stop_loss_pct: Decimal | None = None
+    max_holding_days: int | None = None
+    timed: TimedSell | None = None
+    sell_slippage_pct: Decimal = Decimal(0)
+    auction_discount_pct: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class PoolConfiguration:
+    """
+    管理字段对应的完整业务配置；轮询时间为北京 HH:MM，候选始终保留来源顺序。
+    """
+
+    name: str
+    source: str
+    processing_order: int
+    polling_enabled: bool
+    polling_start: str
+    polling_end: str
+    polling_interval_seconds: int
+    sort: str
+    factors: tuple[FactorConfiguration, ...] = ()
+    buying: BuyingConfiguration | None = None
+    selling: SellingConfiguration | None = None
 
 
 @dataclass(frozen=True)
@@ -31,3 +103,4 @@ class ConfigurationSnapshot:
     factors: tuple[FactorConfiguration, ...]
     authorization_generation: int
     trading_enabled: bool
+    configuration: PoolConfiguration | None = None

@@ -1,5 +1,5 @@
 """
-版本一合同的显式 JSON 映射，金额使用十进制字符串、日期使用 ISO 格式。
+新格式合同的显式 JSON 映射，金额使用十进制字符串、日期使用 ISO 格式。
 仅仓储内部使用，不读取类名、不动态加载类型，也不承载通用序列化能力。
 """
 
@@ -9,12 +9,19 @@ from decimal import Decimal
 from typing import Any
 
 from contracts.common import Exchange, RunContext, Security, Side
-from contracts.configuration import ConfigurationSnapshot, FactorConfiguration
-from contracts.core import OperationRequest, TaskProgress, TaskStatus
+from contracts.configuration import (
+    BuyingConfiguration,
+    ConfigurationSnapshot,
+    FactorConfiguration,
+    PoolConfiguration,
+    SellingConfiguration,
+    TimedSell,
+)
+from contracts.core import OperationAction, OperationRequest, TaskProgress, TaskStatus
 from contracts.execution_rules import BuyPlan
 from contracts.factors import CandidateScreening, FactorResult, FactorVerdict, ScreeningResult
 from contracts.market import InputEvidence
-from contracts.pools import BatchStatus, Candidate, CandidateBatch
+from contracts.pools import BatchStatus, Candidate, CandidateBatch, PoolDay
 from contracts.portfolio import Holding, Ledger, Reservation
 from contracts.terminal import ExternalOrderReference, FillEvidence, SendEvidence, SendStatus
 
@@ -56,6 +63,7 @@ def _configuration(value: ConfigurationSnapshot) -> list[object]:
         ],
         value.authorization_generation,
         value.trading_enabled,
+        _pool_configuration(value.configuration) if value.configuration is not None else None,
     ]
 
 
@@ -72,6 +80,92 @@ def _read_configuration(value: Any) -> ConfigurationSnapshot:
         ),
         value[6],
         value[7],
+        _read_pool_configuration(value[8]) if value[8] is not None else None,
+    )
+
+
+def _pool_configuration(value: PoolConfiguration) -> dict[str, object]:
+    buying = value.buying
+    selling = value.selling
+    return {
+        "name": value.name,
+        "source": value.source,
+        "processing_order": value.processing_order,
+        "polling_enabled": value.polling_enabled,
+        "polling_start": value.polling_start,
+        "polling_end": value.polling_end,
+        "polling_interval_seconds": value.polling_interval_seconds,
+        "sort": value.sort,
+        "factors": [
+            [item.factor_id, item.enabled, [[key, str(number)] for key, number in item.parameters]]
+            for item in value.factors
+        ],
+        "buying": {
+            "budget_yuan": str(buying.budget_yuan),
+            "allocation": buying.allocation,
+            "slots": buying.slots,
+            "commission_rate": str(buying.commission_rate),
+            "minimum_commission_yuan": str(buying.minimum_commission_yuan),
+            "transfer_rate": str(buying.transfer_rate),
+            "fee_basis": buying.fee_basis,
+            "buy_slippage_pct": str(buying.buy_slippage_pct),
+        }
+        if buying is not None
+        else None,
+        "selling": {
+            "take_profit_pct": str(selling.take_profit_pct) if selling.take_profit_pct is not None else None,
+            "stop_loss_pct": str(selling.stop_loss_pct) if selling.stop_loss_pct is not None else None,
+            "max_holding_days": selling.max_holding_days,
+            "timed": {"trading_days": selling.timed.trading_days, "submit_time": selling.timed.submit_time}
+            if selling.timed
+            else None,
+            "sell_slippage_pct": str(selling.sell_slippage_pct),
+            "auction_discount_pct": str(selling.auction_discount_pct)
+            if selling.auction_discount_pct is not None
+            else None,
+        }
+        if selling is not None
+        else None,
+    }
+
+
+def _read_pool_configuration(value: Any) -> PoolConfiguration:
+    buying, selling = value["buying"], value["selling"]
+    return PoolConfiguration(
+        value["name"],
+        value["source"],
+        value["processing_order"],
+        value["polling_enabled"],
+        value["polling_start"],
+        value["polling_end"],
+        value["polling_interval_seconds"],
+        value["sort"],
+        tuple(
+            FactorConfiguration(item[0], item[1], tuple((pair[0], Decimal(pair[1])) for pair in item[2]))
+            for item in value["factors"]
+        ),
+        BuyingConfiguration(
+            Decimal(buying["budget_yuan"]),
+            buying["allocation"],
+            buying["slots"],
+            Decimal(buying["commission_rate"]),
+            Decimal(buying["minimum_commission_yuan"]),
+            Decimal(buying["transfer_rate"]),
+            buying["fee_basis"],
+            Decimal(buying["buy_slippage_pct"]),
+        )
+        if buying
+        else None,
+        SellingConfiguration(
+            Decimal(selling["take_profit_pct"]) if selling["take_profit_pct"] is not None else None,
+            Decimal(selling["stop_loss_pct"]) if selling["stop_loss_pct"] is not None else None,
+            selling["max_holding_days"],
+            TimedSell(selling["timed"]["trading_days"], selling["timed"]["submit_time"]) if selling["timed"] else None,
+            Decimal(selling["sell_slippage_pct"]),
+            Decimal(selling["auction_discount_pct"]) if selling["auction_discount_pct"] is not None else None,
+        )
+        if selling
+        else None,
     )
 
 
@@ -84,7 +178,7 @@ def dump_configuration(value: ConfigurationSnapshot) -> str:
 
 def load_configuration(payload: str) -> ConfigurationSnapshot:
     """
-    读取版本一的配置快照。
+    读取当前新格式的完整配置快照。
     """
     return _read_configuration(json.loads(payload))
 
@@ -122,7 +216,7 @@ def _batch(value: CandidateBatch) -> list[object]:
         value.source_id,
         value.trading_date.isoformat(),
         value.fetched_at.isoformat(),
-        [[_security(item.security), item.source_order] for item in value.candidates],
+        [[_security(item.security), item.source_order, item.name] for item in value.candidates],
         value.status.value,
         value.reason,
     ]
@@ -135,7 +229,7 @@ def _read_batch(value: Any) -> CandidateBatch:
         value[2],
         date.fromisoformat(value[3]),
         datetime.fromisoformat(value[4]),
-        tuple(Candidate(_read_security(item[0]), item[1]) for item in value[5]),
+        tuple(Candidate(_read_security(item[0]), item[1], item[2]) for item in value[5]),
         BatchStatus(value[6]),
         value[7],
     )
@@ -151,6 +245,31 @@ def _factor(value: FactorResult) -> list[object]:
         value.reason,
         [_evidence(item) for item in value.evidence],
     ]
+
+
+def dump_pool_day(value: PoolDay) -> str:
+    """
+    显式保存原完整批次及最近尝试，不将失败序列化为合法空结果。
+    """
+    return json.dumps(
+        [
+            value.pool_id,
+            value.trading_date.isoformat(),
+            _batch(value.batch) if value.batch else None,
+            _batch(value.latest),
+        ],
+        ensure_ascii=False,
+    )
+
+
+def load_pool_day(payload: str) -> PoolDay:
+    """
+    恢复日期、批次身份、来源顺序与最近结果。
+    """
+    value = json.loads(payload)
+    return PoolDay(
+        value[0], date.fromisoformat(value[1]), _read_batch(value[2]) if value[2] else None, _read_batch(value[3])
+    )
 
 
 def _read_factor(value: Any) -> FactorResult:
@@ -210,7 +329,7 @@ def dump_task(value: TaskProgress) -> str:
     send = value.send_evidence
     return json.dumps(
         [
-            [value.request.request_id, value.request.pool_id],
+            [value.request.request_id, value.request.pool_id, value.request.action],
             _context(value.context),
             _configuration(value.snapshot),
             value.status.value,
@@ -234,7 +353,7 @@ def load_task(payload: str) -> TaskProgress:
     value = json.loads(payload)
     send = value[8]
     return TaskProgress(
-        OperationRequest(value[0][0], value[0][1]),
+        OperationRequest(value[0][0], value[0][1], OperationAction(value[0][2])),
         _read_context(value[1]),
         _read_configuration(value[2]),
         TaskStatus(value[3]),
