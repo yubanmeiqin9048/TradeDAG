@@ -17,6 +17,7 @@ from contracts.acceptance import (
     IndependentAcceptance,
 )
 from contracts.common import Clock, Security, Side, current_deadline
+from contracts.configuration import ConfigurationSnapshot
 from contracts.core import (
     CancelAction,
     CancelState,
@@ -33,7 +34,16 @@ from contracts.errors import ContractViolation, RequestConflict, StorageUnavaila
 from contracts.execution_rules import BuyingInput, BuyingRules, BuyPlan, SellingRules
 from contracts.factors import FactorVerdict, Screening
 from contracts.lifecycle import ExecutionMode, SendGate
-from contracts.market import OpeningRequest, QuoteField, QuoteRequest, QuoteResult, ResultStatus, UnifiedMarket
+from contracts.management import BudgetView, PositionView
+from contracts.market import (
+    CalendarResult,
+    OpeningRequest,
+    QuoteField,
+    QuoteRequest,
+    QuoteResult,
+    ResultStatus,
+    UnifiedMarket,
+)
 from contracts.market_rules import MarketDecision, RuleInputProvider, RuleRequest, TradeRules, TradingAction
 from contracts.pools import BatchStatus, CandidateBatch, CandidateSource, PoolDay, Pools
 from contracts.portfolio import Ledger, Portfolio, TradingPause
@@ -51,6 +61,7 @@ from contracts.terminal import (
     SubmitRequest,
     Terminal,
     TerminalCall,
+    TerminalCapabilities,
     TerminalFeature,
 )
 from core.input_market import InputMarket
@@ -117,6 +128,33 @@ class Workflow:
         立即关闭共用发送放行点，不等待正在进行的外部调用。
         """
         self._send_gate.stop()
+
+    def save_progress(self, task: TaskProgress) -> TaskProgress:
+        """
+        供统一队列可靠保存执行生命周期，不建立另一发送路径。
+        """
+        return self._save(task)
+
+    def terminal_capabilities(self) -> TerminalCapabilities:
+        """
+        读取声明及当前可用能力，返回合同而非终端实现状态。
+        """
+        return self._terminal.capabilities()
+
+    def public_finances(
+        self,
+        ledger: Ledger,
+        snapshots: tuple[ConfigurationSnapshot, ...],
+        account: AccountSnapshot | None,
+        calendars: tuple[CalendarResult, ...],
+        today: date,
+    ) -> tuple[tuple[BudgetView, ...], tuple[PositionView, ...]]:
+        """
+        管理查询只消费领域只读合同，不重新筛选、预占或发送。
+        """
+        return self._portfolio.public_budgets(ledger, snapshots, account), self._portfolio.public_positions(
+            ledger, account, calendars, today
+        )
 
     def sell(self, task: TaskProgress) -> TaskProgress:
         """
@@ -338,6 +376,7 @@ class Workflow:
             return self._save(replace(task, status=TaskStatus.COMPLETED, message="没有通过筛选的候选。"))
         try:
             account = self._account(context.trading_date, f"{context.operation_id}:prepare")
+            task = replace(task, account_snapshot=account)
             ledger = self._storage.get_ledger()
             capacity = self._portfolio.buying_capacity(ledger, task.snapshot, account)
             inputs = self._inputs(task, inputs_market, ledger)
@@ -480,7 +519,11 @@ class Workflow:
                 )
                 task = self._order_task(task, index, possible, TaskStatus.POSSIBLY_SENT)
                 pause = TradingPause(
-                    order.plan.security, None, "委托可能发送，保留预占等待可靠核对。", self._clock.now()
+                    order.plan.security,
+                    None,
+                    "委托可能发送，保留预占等待可靠核对。",
+                    self._clock.now(),
+                    order_id=order.order_id,
                 )
                 transaction.put_ledger(replace(ledger, pauses=(*ledger.pauses, pause)))
                 transaction.put_task(task)
@@ -677,6 +720,25 @@ class Workflow:
                         raise ContractViolation("开盘指标未确认或与因子版本不同。")
                 if self._paused(ledger, security, task.context.pool_id):
                     raise ContractViolation("证券或账户已暂停。")
+                if task.request.action == OperationAction.ORDER_RETRY and security != task.request.security:
+                    values.append(BuyingInput(security, reason="人工重试仅处理原证券。"))
+                    continue
+                prior_orders = tuple(
+                    order
+                    for saved in self._storage.tasks()
+                    if saved.context.batch_id == task.context.batch_id and saved.context.pool_id == task.context.pool_id
+                    for order in saved.orders
+                    if order.side == Side.BUY and order.plan.security == security
+                )
+                if (
+                    planned is None
+                    and any(
+                        order.state in (OrderState.REJECTED, OrderState.CANCELLED_REMAINING) for order in prior_orders
+                    )
+                    and task.request.action != OperationAction.ORDER_RETRY
+                ):
+                    values.append(BuyingInput(security, reason="原买单已结束，须显式人工重试。"))
+                    continue
                 if planned is not None and planned.security != security:
                     values.append(BuyingInput(security, opening=opening))
                     continue
@@ -838,6 +900,7 @@ class Workflow:
         return task
 
     def _save(self, task: TaskProgress) -> TaskProgress:
+        task = replace(task, updated_at=self._clock.now())
         with self._storage.transaction() as transaction:
             transaction.put_task(task)
             commit(transaction)

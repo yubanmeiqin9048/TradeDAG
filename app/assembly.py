@@ -12,6 +12,7 @@ import httpx
 from acceptance.service import AcceptanceService
 from app.config import LocalConfiguration
 from app.supervisor import Supervisor
+from contracts.acceptance import ImplementationIdentity
 from contracts.common import Clock, Deadline, Security
 from contracts.core import Core
 from contracts.errors import ContractViolation
@@ -121,11 +122,17 @@ def assemble_modules(
         client = isolated.eltdx
     primary = EltdxAdapter(client, clock, isolated.moments if isolated else None)
     supervisor.acquire("主行情", primary.close)
-    supplement = BaoStockAdapter(isolated.baostock, clock) if isolated else BaoStockAdapter.from_sdk(clock)
+    supplement = (
+        BaoStockAdapter(isolated.baostock, clock, quota=storage)
+        if isolated
+        else BaoStockAdapter.from_sdk(clock, quota=storage)
+    )
     supervisor.acquire("补充行情", supplement.close, start=supplement.start)
     rules = MarketRulesService()
-    market = MarketService(primary, supplement, clock, rules)
-    terminal = XiadanTerminal(config.terminal, clock=clock, windows=isolated.windows if isolated else None)
+    market = MarketService(primary, supplement, clock, rules, cache_reader=storage, cache_writer=storage)
+    terminal = XiadanTerminal(
+        config.terminal, clock=clock, windows=isolated.windows if isolated and config.terminal.configured else None
+    )
     supervisor.acquire("交易终端", lambda deadline: terminal.close(call=TerminalCall(deadline.expires_at)).closed)
     supervisor.observe_terminal(terminal)
     screening = ScreeningService(
@@ -134,6 +141,7 @@ def assemble_modules(
         calendar_start=date(1990, 12, 19),
         timeout_seconds=config.operation_timeout_seconds,
     )
+    acceptance = AcceptanceService(storage, writer=storage)
     workflow = Workflow(
         storage,
         clock,
@@ -144,7 +152,7 @@ def assemble_modules(
         BuyingService(),
         PortfolioService(),
         terminal,
-        AcceptanceService(storage),
+        acceptance,
         rule_inputs=(isolated.rule_inputs if isolated and isolated.rule_inputs else PendingRuleInputs()),
         mode=config.mode,
         send_gate=gate,
@@ -156,4 +164,13 @@ def assemble_modules(
         workflow,
         pools=PoolService(source, registry),
         timeout_seconds=config.operation_timeout_seconds,
+        catalog=registry,
+        evidence=acceptance,
+        market_cache=storage,
+        identities=(
+            ImplementationIdentity("eltdx", "3.3.5", isolated is not None),
+            ImplementationIdentity("baostock", "0.9.4", isolated is not None),
+            ImplementationIdentity("ordinary-a", "ordinary-a-2026-11-16", isolated is not None),
+            ImplementationIdentity("xiadan", "2023.03.30.0/contract-1", isolated is not None),
+        ),
     )

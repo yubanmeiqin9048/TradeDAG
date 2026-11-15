@@ -3,6 +3,7 @@
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Protocol
 
@@ -90,6 +91,17 @@ class PoolConfiguration:
 
 
 @dataclass(frozen=True)
+class ConfigurationRevision:
+    """
+    已激活配置的历史业务依据；保存时间为原始时间，不在查询时刷新。
+    """
+
+    version: int
+    saved_at: datetime | None
+    configuration: PoolConfiguration | None
+
+
+@dataclass(frozen=True)
 class ConfigurationSnapshot:
     """
     任务接收时固定的业务依据；金额以元计，版本与授权代次供发送前复核。
@@ -104,3 +116,5 @@ class ConfigurationSnapshot:
     authorization_generation: int
     trading_enabled: bool
     configuration: PoolConfiguration | None = None
+    saved_at: datetime | None = None
+    history: tuple[ConfigurationRevision, ...] = ()

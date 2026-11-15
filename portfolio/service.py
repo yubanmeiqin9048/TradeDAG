@@ -3,12 +3,15 @@
 """
 
 from dataclasses import replace
+from datetime import date, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 
 from contracts.common import Security
 from contracts.configuration import ConfigurationSnapshot
 from contracts.errors import ContractViolation
 from contracts.execution_rules import BuyingCapacity, BuyPlan, HoldingAge, LotAllocation, SellingCapacity, SellPlan
+from contracts.management import BudgetView, PositionView
+from contracts.market import CalendarResult, ResultStatus
 from contracts.portfolio import Holding, HoldingLot, Ledger, Reservation, SellReservation
 from contracts.terminal import AccountSnapshot, FillEvidence
 
@@ -17,6 +20,92 @@ class PortfolioService:
     """
     不提交、不发送；本金与含费用成本分开，现金扣除全股池预占。
     """
+
+    def public_budgets(
+        self, ledger: Ledger, snapshots: tuple[ConfigurationSnapshot, ...], account: AccountSnapshot | None
+    ) -> tuple[BudgetView, ...]:
+        """
+        本金与费用分别展示；账户未知仍可查询池预算，不依赖真实服务。
+        """
+        cash = account.available_cash if account else None
+        result = []
+        for snapshot in snapshots:
+            holdings = tuple(item for item in ledger.holdings if item.pool_id == snapshot.pool_id and item.quantity > 0)
+            reserves = tuple(
+                item for item in ledger.reservations if item.pool_id == snapshot.pool_id and item.remaining_quantity > 0
+            )
+            principal = sum((item.principal for item in holdings), Decimal(0))
+            reserved = sum((item.principal for item in reserves), Decimal(0))
+            result.append(
+                BudgetView(
+                    snapshot.pool_id,
+                    snapshot.budget if snapshot.configuration and snapshot.configuration.buying else None,
+                    principal,
+                    reserved,
+                    sum((item.fee for item in reserves), Decimal(0)),
+                    snapshot.budget - principal - reserved,
+                    len({item.security for item in (*holdings, *reserves)}),
+                    cash,
+                    cash - sum((item.amount for item in ledger.reservations), Decimal(0)) if cash is not None else None,
+                )
+            )
+        return tuple(result)
+
+    def public_positions(
+        self, ledger: Ledger, account: AccountSnapshot | None, calendars: tuple[CalendarResult, ...], today: date
+    ) -> tuple[PositionView, ...]:
+        """
+        均价使用未含费本金；只按完整原日历和账户可卖扣除全部池预占。
+        """
+        result = []
+        for holding in ledger.holdings:
+            if holding.quantity <= 0:
+                continue
+            lots = tuple(
+                lot
+                for lot in ledger.lots
+                if lot.pool_id == holding.pool_id and lot.security == holding.security and lot.quantity > 0
+            )
+            ages = []
+            for lot in lots:
+                days = None
+                for calendar in reversed(calendars):
+                    if calendar.request.exchange != lot.security.exchange or calendar.status != ResultStatus.AVAILABLE:
+                        continue
+                    by_date = {day.trading_date: day.is_trading_day for day in calendar.days}
+                    dates = tuple(lot.filled_on + timedelta(days=i) for i in range((today - lot.filled_on).days + 1))
+                    if (
+                        dates
+                        and all(day in by_date and by_date[day] is not None for day in dates)
+                        and by_date[dates[0]] is True
+                        and by_date[dates[-1]] is True
+                    ):
+                        days = sum(by_date[day] is True for day in dates[1:])
+                        break
+                ages.append(HoldingAge(lot.lot_id, days))
+            sellable = (
+                self.selling_capacity(ledger, holding.pool_id, holding.security, tuple(ages), account).allocations
+                if account
+                else ()
+            )
+            reserved = sum(
+                item.remaining_quantity
+                for item in ledger.sell_reservations
+                if item.pool_id == holding.pool_id and item.security == holding.security
+            )
+            result.append(
+                PositionView(
+                    holding.pool_id,
+                    holding.security,
+                    holding.quantity,
+                    holding.principal,
+                    holding.principal / holding.quantity,
+                    sum(item.quantity for item in sellable),
+                    reserved,
+                    tuple((lot, age.days) for lot, age in zip(lots, ages, strict=True)),
+                )
+            )
+        return tuple(result)
 
     def buying_capacity(
         self, ledger: Ledger, snapshot: ConfigurationSnapshot, account: AccountSnapshot

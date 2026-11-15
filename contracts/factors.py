@@ -83,6 +83,42 @@ class FactorDefinition:
     validate_parameters: Callable[[Mapping[str, Decimal]], None]
     requirements: Callable[[Mapping[str, Decimal]], FactorRequirement]
     evaluate: Callable[[FactorInputs, Mapping[str, Decimal]], FactorValue]
+    parameters: tuple[tuple[str, str, str], ...] = ()
+    custom: bool = False
+
+
+@dataclass(frozen=True)
+class FactorCatalogItem:
+    """
+    只读参数目录，不向管理者暴露计算或校验回调。
+    """
+
+    factor_id: str
+    name: str
+    custom: bool
+    parameters: tuple[tuple[str, str, str], ...]
+
+
+@dataclass(frozen=True)
+class FactorCatalog:
+    """
+    启动加载后的可用定义及局部失败，查询不加载本地代码。
+    """
+
+    items: tuple[FactorCatalogItem, ...] = ()
+    failures: tuple[tuple[str, str], ...] = ()
+
+
+class FactorCatalogReader(Protocol):
+    """
+    核心注入的启动目录读取合同。
+    """
+
+    def catalog(self) -> FactorCatalog:
+        """
+        返回无回调、无秘密的只读目录。
+        """
+        ...
 
 
 @dataclass(frozen=True)

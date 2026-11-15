@@ -35,6 +35,7 @@ def account_prepared_orders(
             ledger,
             reservations=tuple(item for item in ledger.reservations if item.order_id != order.order_id),
             sell_reservations=tuple(item for item in ledger.sell_reservations if item.order_id != order.order_id),
+            pauses=tuple(item for item in ledger.pauses if item.order_id != order.order_id),
         )
         if order.side == Side.SELL and order.state in (OrderState.CANCELLED_REMAINING, OrderState.REJECTED):
             if not any(

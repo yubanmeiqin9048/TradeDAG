@@ -2,7 +2,7 @@
 独立验收记录的显式保存、查询与动作准入；构造和查询不触发现场工作。
 """
 
-from datetime import date
+from datetime import date, datetime
 
 from acceptance.checks.evidence import check_requirement
 from contracts.acceptance import (
@@ -11,6 +11,9 @@ from contracts.acceptance import (
     AcceptanceDecision,
     AcceptanceRecord,
     AcceptanceRequest,
+    EvidenceOrigin,
+    ImplementationIdentity,
+    Verification,
 )
 from contracts.common import Security
 from contracts.errors import ContractViolation, StorageUnavailable
@@ -32,8 +35,67 @@ class AcceptanceService:
     仅消费类型化持久证据；支持能力、当前可用与独立验收分别保留。
     """
 
-    def __init__(self, records: AcceptanceReader) -> None:
+    def __init__(self, records: AcceptanceReader, *, writer: AcceptanceStorage | None = None) -> None:
         self._records = records
+        self._writer = writer
+
+    def save_record(self, record: AcceptanceRecord) -> None:
+        """
+        通过显式注入的写能力可靠保存管理登记证据，不进行现场验收。
+        """
+        if self._writer is None:
+            raise ContractViolation("验收记录写能力未装配。")
+        self.record(record, self._writer)
+
+    def public_availability(
+        self, identities: tuple[ImplementationIdentity, ...], account_id: str, at: datetime
+    ) -> tuple[tuple[str, bool, str], ...]:
+        """
+        展示完整检查项覆盖；离线、自我声明、错版、错账户及过期记录不算生产验收。
+        """
+        checklist = {
+            "source:pool": ("identity_date", "opening_units"),
+            "source:calendar": ("coverage_refresh",),
+            "source:history": ("units_suspension", "cash_dividend", "bonus_split", "rights_issue", "beijing_coverage"),
+            "source:quotes": ("identity_time", "book_bounds", "gap_lunch", "authorization"),
+            **{
+                f"market:{key}": ("identity", "quotes", "rules", "terminal")
+                for key in ("main", "chinext", "star", "beijing")
+            },
+            "terminal:xiadan": ("daily_query", "query", "submit", "cancel", "gap_lunch", "interruption"),
+            "terminal:portable": ("runtime", "paths", "lifecycle", "upgrade_restore"),
+        }
+        result = []
+        for group, required in checklist.items():
+            scope, key = group.split(":")
+            matched = tuple(record for record in self.records() if record.scope == scope and record.key == key)
+            available = bool(account_id) and all(
+                any(
+                    record.item == item
+                    and record.result == "passed"
+                    and record.implementation in identities
+                    and not record.implementation.simulated
+                    and record.origin == EvidenceOrigin.INDEPENDENT
+                    and record.reviewed_by.strip()
+                    and record.reviewed_by != record.implementation.implementation_id
+                    and record.version == record.implementation.version
+                    and record.applicability.account_id == account_id
+                    and record.applicability.start <= at.date() <= record.applicability.end
+                    and record.verified_at <= at
+                    and record.verification
+                    in ((Verification.WINDOWS,) if scope == "terminal" else (Verification.ONLINE, Verification.WINDOWS))
+                    for record in matched
+                )
+                for item in required
+            )
+            result.append(
+                (
+                    group,
+                    available,
+                    "独立现场检查项覆盖已满足。" if available else "独立现场检查项或实际装配范围尚未完整满足。",
+                )
+            )
+        return tuple(result)
 
     def records(self) -> tuple[AcceptanceRecord, ...]:
         """

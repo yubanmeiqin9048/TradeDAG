@@ -43,6 +43,8 @@ class LocalConfiguration:
     market: MarketConfig
     terminal: XiadanConfig = field(repr=False)
     factor_directory: Path | None
+    host: str = "127.0.0.1"
+    port: int = 8765
 
     def view(self) -> dict[str, object]:
         """
@@ -54,6 +56,8 @@ class LocalConfiguration:
             "source_credentials_configured": bool(self.source.token),
             "account_configured": bool(self.terminal.account_id),
             "operation_timeout_seconds": self.operation_timeout_seconds,
+            "host": self.host,
+            "port": self.port,
         }
 
 
@@ -89,29 +93,43 @@ def load_configuration(directory: Path, *, environment: Mapping[str, str] | None
         raise ContractViolation("本机配置缺失或 TOML 无效，请在独立本机目录显式初始化。") from None
     if raw.keys() - {"program", *IMPLEMENTATIONS, *IDENTITY_FIELDS}:
         raise ContractViolation("本机配置存在未知或旧扁平字段，请使用分段配置。")
-    program = _section(raw, "program", {"mode", "operation_timeout_seconds"})
+    program = _section(raw, "program", {"mode", "operation_timeout_seconds"}, {"host", "port"})
     source = _section(raw, "pools", {"implementation", "token", "timeout_seconds"})
     market = _section(raw, "market", {"implementation", "host", "port"})
-    terminal = _section(raw, "terminal", {"implementation", "account_id", "path", "timeout_seconds"})
+    terminal = _section(raw, "terminal", {"implementation", "timeout_seconds"}, {"configured", "account_id", "path"})
     factors = _section(raw, "factors", {"implementation"}, {"directory"})
     for name in ("storage", "market_rules", "portfolio", "execution_rules", "acceptance"):
         _section(raw, name, {"implementation"})
     try:
         mode = ExecutionMode(program["mode"])
+        host = program.get("host", "127.0.0.1")
+        port = program.get("port", 8765)
         timeout = program["operation_timeout_seconds"]
         if type(timeout) not in (int, float) or not isfinite(timeout) or timeout <= 0:
             raise ValueError
         source_config = SourceConfiguration(source["token"], source["timeout_seconds"])
         market_config = MarketConfig(market["host"], market["port"])
-        terminal_config = XiadanConfig(terminal["account_id"], Path(terminal["path"]), terminal["timeout_seconds"])
+        configured = terminal.get("configured", True)
+        if type(configured) is not bool:
+            raise ValueError
+        terminal_config = XiadanConfig(
+            terminal.get("account_id", ""),
+            Path(terminal["path"]) if "path" in terminal else None,
+            terminal["timeout_seconds"],
+            configured,
+        )
         local = Path(factors["directory"]) if "directory" in factors else None
     except (ValueError, TypeError, AttributeError):
         raise ContractViolation("本机模块字段或模式无效，请检查连接、路径与时间预算。") from None
+    if host != "127.0.0.1" or type(port) is not int or not 1024 <= port <= 65535:
+        raise ContractViolation("program.host/port：仅允许本机127.0.0.1和1024至65535端口。")
     if (
-        not terminal_config.path
-        or not terminal_config.path.is_absolute()
+        terminal_config.configured
+        and (not terminal_config.path or not terminal_config.path.is_absolute())
         or local is not None
         and not local.is_absolute()
     ):
         raise ContractViolation("本机实现路径必须为绝对路径。")
-    return LocalConfiguration(resolved, mode, float(timeout), source_config, market_config, terminal_config, local)
+    return LocalConfiguration(
+        resolved, mode, float(timeout), source_config, market_config, terminal_config, local, host, port
+    )

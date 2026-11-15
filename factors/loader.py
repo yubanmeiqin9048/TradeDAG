@@ -2,7 +2,7 @@
 启动时一次读取可信本地 Python 定义；不热加载，不提供在线编辑或沙箱。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from contracts.factors import FactorDefinition
@@ -34,7 +34,7 @@ def load(directory: Path) -> tuple[tuple[FactorDefinition, ...], tuple[LoadFailu
             definition = namespace["FACTOR"]
             if not isinstance(definition, FactorDefinition):
                 raise TypeError
-            definitions.append(definition)
+            definitions.append(replace(definition, custom=True))
         except Exception:  # noqa: BLE001 — 用户代码异常类型不封闭，必须隔离单文件失败。
             failures.append(LoadFailure(path.name, "可信本地因子加载失败，相关配置不可激活。"))
     return tuple(definitions), tuple(failures)

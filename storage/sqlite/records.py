@@ -11,6 +11,7 @@ from typing import Any
 from contracts.common import Exchange, RunContext, Security, Side
 from contracts.configuration import (
     BuyingConfiguration,
+    ConfigurationRevision,
     ConfigurationSnapshot,
     FactorConfiguration,
     PoolConfiguration,
@@ -114,10 +115,21 @@ def _configuration(value: ConfigurationSnapshot) -> list[object]:
         value.authorization_generation,
         value.trading_enabled,
         _pool_configuration(value.configuration) if value.configuration is not None else None,
+        value.saved_at.isoformat() if value.saved_at else None,
+        [
+            [
+                item.version,
+                item.saved_at.isoformat() if item.saved_at else None,
+                _pool_configuration(item.configuration) if item.configuration else None,
+            ]
+            for item in value.history
+        ],
     ]
 
 
 def _read_configuration(value: Any) -> ConfigurationSnapshot:
+    if not isinstance(value, list) or len(value) != 11:
+        raise ValueError("配置记录不是完整 DB10 格式。")
     return ConfigurationSnapshot(
         value[0],
         value[1],
@@ -131,6 +143,15 @@ def _read_configuration(value: Any) -> ConfigurationSnapshot:
         value[6],
         value[7],
         _read_pool_configuration(value[8]) if value[8] is not None else None,
+        datetime.fromisoformat(value[9]) if value[9] else None,
+        tuple(
+            ConfigurationRevision(
+                item[0],
+                datetime.fromisoformat(item[1]) if item[1] else None,
+                _read_pool_configuration(item[2]) if item[2] else None,
+            )
+            for item in value[10]
+        ),
     )
 
 
@@ -866,6 +887,7 @@ def dump_task(value: TaskProgress) -> str:
                 value.request.trigger,
                 _security(value.request.security) if value.request.security else None,
                 value.request.resume_order_id,
+                value.request.target_id,
             ],
             _context(value.context),
             _configuration(value.snapshot),
@@ -926,6 +948,22 @@ def dump_task(value: TaskProgress) -> str:
                 [_security(item.security), item.reason, _plan(item.plan) if item.plan else None]
                 for item in value.sell_items
             ],
+            value.created_at.isoformat() if value.created_at else None,
+            value.updated_at.isoformat() if value.updated_at else None,
+            value.error_code,
+            value.running,
+            _query(
+                QueryResult(
+                    value.account_snapshot.account_id,
+                    value.account_snapshot.trading_date,
+                    False,
+                    (),
+                    (),
+                    account=value.account_snapshot,
+                )
+            )
+            if value.account_snapshot
+            else None,
         ],
         ensure_ascii=False,
     )
@@ -936,6 +974,8 @@ def load_task(payload: str) -> TaskProgress:
     返回纯合同值，不向核心泄漏 ORM 或 JSON 数据。
     """
     value = json.loads(payload)
+    if not isinstance(value, list) or len(value) != 20 or not isinstance(value[0], list) or len(value[0]) != 7:
+        raise ValueError("任务记录不是完整 DB10 格式。")
     send = value[8]
     return TaskProgress(
         OperationRequest(
@@ -945,6 +985,7 @@ def load_task(payload: str) -> TaskProgress:
             OperationTrigger(value[0][3]),
             _read_security(value[0][4]) if value[0][4] else None,
             value[0][5],
+            value[0][6],
         ),
         _read_context(value[1]),
         _read_configuration(value[2]),
@@ -1000,6 +1041,11 @@ def load_task(payload: str) -> TaskProgress:
             SellItem(_read_security(item[0]), item[1], _read_sell_item_plan(item[2]) if item[2] else None)
             for item in value[14]
         ),
+        datetime.fromisoformat(value[15]) if value[15] else None,
+        datetime.fromisoformat(value[16]) if value[16] else None,
+        value[17],
+        value[18],
+        _read_query(value[19]).account if value[19] else None,
     )
 
 

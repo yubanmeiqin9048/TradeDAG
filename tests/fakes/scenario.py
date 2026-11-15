@@ -341,6 +341,18 @@ class FixedPortfolio:
     独立已知金额样例的预占及含费用核算，返回新账本而不自行提交。
     """
 
+    def public_budgets(self, ledger, snapshots, account):
+        """
+        百股最小隔离夹具不声明管理预算能力。
+        """
+        return ()
+
+    def public_positions(self, ledger, account, calendars, today):
+        """
+        百股最小隔离夹具不声明管理份额能力。
+        """
+        return ()
+
     def buying_capacity(
         self, ledger: Ledger, snapshot: ConfigurationSnapshot, account: AccountSnapshot
     ) -> BuyingCapacity:

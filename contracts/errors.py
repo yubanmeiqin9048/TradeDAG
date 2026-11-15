@@ -14,6 +14,13 @@ class ContractViolation(ValueError):
     阶段身份、证据或必要准入不满足合同。
     """
 
+    def __init__(self, message: str, *, fields: tuple[str, ...] = ()) -> None:
+        """
+        字段定位由校验者提供，管理层不从错误文案猜测路径。
+        """
+        super().__init__(message)
+        self.fields = fields
+
 
 class StorageUnavailable(RuntimeError):
     """

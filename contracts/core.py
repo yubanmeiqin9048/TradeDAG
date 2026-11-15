@@ -16,6 +16,7 @@ from contracts.market_rules import Board
 from contracts.pools import CandidateBatch, PoolView
 from contracts.portfolio import Ledger
 from contracts.terminal import (
+    AccountSnapshot,
     CancelRequest,
     ExternalOrderReference,
     LateEvidence,
@@ -26,11 +27,21 @@ from contracts.terminal import (
 )
 
 if TYPE_CHECKING:
+    from contracts.acceptance import AcceptanceRecord
+    from contracts.management import (
+        AutomationChange,
+        AutomationPreview,
+        AutomationSettings,
+        CommandResult,
+        ManagementState,
+        TimeRecoveryRequest,
+    )
     from contracts.recovery import (
         AccountQueryScope,
         ExternalReconciliation,
         ManualReconciliation,
         ReconciliationAudit,
+        RecoveryCatchUp,
         RecoveryState,
         ResumeRequest,
     )
@@ -61,6 +72,10 @@ class OperationAction(StrEnum):
     SCREEN_CANDIDATES = "screen_candidates"
     SELL = "sell"
     SELL_RESUME = "sell_resume"
+    STATUS_CHECK = "status_check"
+    ORDER_QUERY = "order_query"
+    ORDER_CANCEL = "order_cancel"
+    ORDER_RETRY = "order_retry"
 
 
 class OperationTrigger(StrEnum):
@@ -135,6 +150,7 @@ class OperationRequest:
     trigger: OperationTrigger = OperationTrigger.MANUAL
     security: Security | None = None
     resume_order_id: str | None = None
+    target_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -178,6 +194,11 @@ class TaskProgress:
     queries: tuple[QueryObservation, ...] = ()
     late_evidence: tuple[LateEvidence, ...] = ()
     sell_items: tuple[SellItem, ...] = ()
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    error_code: str | None = None
+    running: bool = False
+    account_snapshot: AccountSnapshot | None = None
 
 
 def account_query_ids(task: TaskProgress) -> tuple[str, ...]:
@@ -239,6 +260,60 @@ class Core(Protocol):
     """
     管理、CLI 与调度共用的请求及查询 seam，后续装配负责驱动工作。
     """
+
+    def get_management(self) -> "ManagementState":
+        """
+        返回已提交管理集合，不执行业务计算或外部请求。
+        """
+        ...
+
+    def get_operation(self, operation_id: str) -> TaskProgress | None:
+        """
+        按可靠 operation_id 查询，与 request_id 明确区分。
+        """
+        ...
+
+    def acceptance_evidence(self, record: "AcceptanceRecord") -> None:
+        """
+        经注入证据能力保存，不因离线通过开放生产。
+        """
+        ...
+
+    def automation_settings(self) -> "AutomationSettings":
+        """
+        查询自动化设置；未装配时返回明确关闭的初始设置。
+        """
+        ...
+
+    def automation_preview(self, side: str) -> "AutomationPreview":
+        """
+        查询后续算法提供的确认范围，未接通时包含 blocker。
+        """
+        ...
+
+    def automation_change(self, request: "AutomationChange") -> "CommandResult":
+        """
+        转发共享授权命令；未接通返回 pending，不伪造授权成功。
+        """
+        ...
+
+    def save_automation_settings(self, settings: "AutomationSettings") -> "AutomationSettings":
+        """
+        保存设置，未装配时明确拒绝。
+        """
+        ...
+
+    def recover_time(self, request: "TimeRecoveryRequest") -> "CommandResult":
+        """
+        复核后恢复时间范围，未接通返回 pending。
+        """
+        ...
+
+    def catch_up(self, request: "RecoveryCatchUp") -> "ReconciliationAudit | CommandResult":
+        """
+        #54 接入完整补核；未接通返回 pending，不解除恢复约束。
+        """
+        ...
 
     def stop_accepting(self) -> None:
         """
