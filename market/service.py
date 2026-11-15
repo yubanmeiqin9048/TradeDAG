@@ -341,7 +341,9 @@ class MarketService:
         最小核心视图由统一实时及固定开盘结果投影；详细消费方使用相同结果及版本。
         """
         budget = deadline or Deadline(self.clock.monotonic() + 5)
-        quote = self.quote(QuoteRequest(security, trading_date, (QuoteField.LAST, QuoteField.TRADING), 1), budget)
+        quote = self.quote(
+            QuoteRequest(security, trading_date, (QuoteField.LAST, QuoteField.TRADING), 1), budget, refresh=True
+        )
         opening = self.opening(OpeningRequest(security, trading_date), budget)
         quote = self.quote(quote.request, budget)
         book = quote.book

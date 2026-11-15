@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from contracts.common import Deadline, Exchange, Security
 from contracts.market import DailyField, HistoryRequest, ResultStatus
 from market.adapters.baostock import BaoStockAdapter
+from market.adapters.base import SourceQuote
 from market.adapters.eltdx import EltdxAdapter
 from market.service import MarketService
 
@@ -285,7 +286,7 @@ def test_precision_must_be_declared_and_rounding_must_explain_the_difference() -
     class DeclaredSource:
         source_id = "declared"
 
-        def quote(self, security: Security, depth: int, status: bool, deadline: Deadline):
+        def quote(self, security: Security, depth: int, status: bool, deadline: Deadline) -> SourceQuote:
             return tdx.quote(security, depth, status, deadline)
 
         def history(self, security: Security, start: date, end: date, deadline: Deadline) -> SourceHistory:

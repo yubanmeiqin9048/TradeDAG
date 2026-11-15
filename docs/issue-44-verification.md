@@ -44,5 +44,27 @@
 - `python -m pytest tests/modules/market -q`：44 passed。
 - `python -m pytest -q`：293 passed、44 subtests passed；1 条既存 Starlette 弃用警告。
 
-最终合并及检查结果在交付提交追加。真实覆盖、逐股日期／源时刻推导、市场适用性及生产验收
-继续 pending；离线结果不开放真实交易。未关闭 GitHub issue。
+## 最终集成与检查
+
+实现提交 `05bf2ca8bd3a4cef24f865d28f638d15b29778c4` 后，已合入
+`codex/spec-38` 最新 `951646ded3a2fd34ec9d8d1a7daf549ba16a3709`（含 #46），
+合并提交 `02f9582e4c3983b98a768e3ee1291d06fdfad630`，无冲突。
+`git merge-base --is-ancestor 951646d HEAD` 返回零。
+
+合并后实际执行：
+
+- `ruff check contracts core market storage app terminal tests`：通过。
+- `ruff format --check contracts core market storage app terminal tests`：71 文件通过。
+- `ty check backend contracts core market storage app terminal tests --python C:/Users/zhang/Downloads/trading/.venv`：通过。
+- `python -m pytest -q`：336 passed、44 subtests passed；1 条相同既存弃用警告。
+- `ruff check backend`：108 条既存错误。
+- `ruff format --check backend`：43 文件既存失败、12 文件通过。
+- `git diff --check`：通过。
+
+最后补充最小 `snapshot` 的请求语义回归：每次调用显式取得新实时证据，防止首轮缓存过期后
+后续核心永远读旧证据；`quote` 的显式缓存重读仍不刷新原获取时间。
+最终再次运行相同根 ruff、format、ty 与完整 pytest：检查全部通过，
+`337 passed / 44 subtests passed`，1 条相同弃用警告；`git diff --check` 通过。
+
+真实覆盖、逐股日期／源时刻推导、市场适用性及生产验收继续 pending；
+离线结果不开放真实交易。未关闭 GitHub issue。

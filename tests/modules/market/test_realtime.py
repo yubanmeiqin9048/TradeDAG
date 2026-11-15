@@ -338,3 +338,20 @@ def test_cross_day_rejects_fixed_opening_without_rewriting_original_result() -> 
     result = market.opening(request, Deadline(clock.seconds + 10))
     assert result.status == ResultStatus.UNAVAILABLE and result.percent is None
     assert old.percent == Decimal(2) and old.status == ResultStatus.AVAILABLE
+
+
+def test_minimal_snapshot_fetches_current_evidence_after_previous_quote_expires() -> None:
+    class TradingQuotes(Quotes):
+        def legacy(self, codes: list[str]) -> list[SimpleNamespace]:
+            return [SimpleNamespace(exchange="sz", code="000001", market_id=0, trading_status_raw=0)]
+
+    clock = Clock()
+    market, moments, _ = fixture_market(clock, TradingQuotes())
+    first = market.snapshot(SECURITY, TODAY)
+    clock.current += timedelta(seconds=10)
+    clock.seconds += 10
+    moments.source_time = clock.current
+    current = market.snapshot(SECURITY, TODAY)
+    assert first.valid and current.valid
+    assert first.evidence[0].fetched_monotonic == 100
+    assert current.evidence[0].fetched_monotonic == 110
