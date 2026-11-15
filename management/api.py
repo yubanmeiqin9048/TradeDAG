@@ -232,6 +232,8 @@ def create_app(
 
     @app.post("/api/operations", status_code=202, response_model=schemas.TaskProgress)
     def submit(request: schemas.OperationRequest) -> schemas.TaskProgress:
+        if request.action == "pool_poll":
+            raise ContractViolation("该动作仅允许可信自动调度入口提交。", fields=("action",))
         actions = {"buy_check": OperationAction.BUY, "sell_check": OperationAction.SELL}
         action = actions.get(request.action) or OperationAction(request.action)
         return views.task(

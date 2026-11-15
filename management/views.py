@@ -424,7 +424,7 @@ def orders(state: ManagementState) -> dict[str, object]:
         )
     fill_views = [
         {
-            "side": fill.side.value,
+            "side": fill.side.value if fill.side is not None else None,
             "trading_date": fill.fill_date.isoformat(),
             "contract_no": fill.reference.contract_number,
             "trade_id": fill.fill_id,

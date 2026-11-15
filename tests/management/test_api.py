@@ -462,3 +462,63 @@ def test_detached_wait_keeps_same_progress_and_never_sends_again(tmp_path: Path)
     assert client.get(f"/api/operations/{accepted['operation_id']}").json()["status"] == "completed"
     assert len(scenario.terminal.sent) == 2
     storage.close()
+
+
+def test_ui_order_query_targets_reconcile_all_pending_orders_and_cancel_keeps_original(tmp_path: Path) -> None:
+    from contracts.core import OperationRequest
+    from contracts.terminal import AccountPosition, OrderStatus, SendEvidence, SendStatus
+
+    scenario, storage = buying_scenario(tmp_path)
+    core = scenario.application()
+    core.submit(OperationRequest("buy", "pool-1"))
+    original = core.run_next()
+    assert original is not None
+    scenario.terminal.publish_fill()
+    result = scenario.terminal.result
+    first = replace(result.orders[0], quantity=400, full_fill=False, status=OrderStatus.PARTIALLY_FILLED)
+    second = replace(
+        first,
+        reference=replace(first.reference, contract_number="00002"),
+        security=original.orders[1].plan.security,
+        filled_quantity=0,
+        filled_amount=Decimal(0),
+        status=OrderStatus.ACCEPTED,
+    )
+    scenario.terminal.result = replace(
+        result, orders=(first, second), positions=(AccountPosition(scenario.security, 100, 0),)
+    )
+    client = http_client(core)
+    for index, target in enumerate((original.orders[0].order_id, "pool-1", None)):
+        payload = {"request_id": f"query-{index}", "action": "order_query"}
+        if target is not None:
+            payload["target_id"] = target
+        accepted = client.post("/api/operations", json=payload, headers=ORIGIN).json()
+        queried = core.run_next()
+        assert queried is not None and queried.queries and queried.queries[0].result is not None
+        assert client.get(f"/api/operations/{accepted['operation_id']}").json()["status"] == "completed"
+    orders = client.get("/api/orders").json()["orders"]
+    assert [item["status"] for item in orders] == ["partially_filled", "accepted"]
+    assert orders[0]["filled_quantity"] == 100 and orders[0]["reservation"]["quantity"] == 300
+    capabilities = scenario.terminal.capabilities
+    scenario.terminal.capabilities = lambda: replace(
+        capabilities(),
+        features=tuple(replace(item, supported=True, available=True) for item in capabilities().features),
+    )
+    cancels = []
+
+    def cancel(request, *, call=None):
+        cancels.append(request)
+        return SendEvidence(SendStatus.ACCEPTED, request.reference, "隔离撤单受理")
+
+    scenario.terminal.cancel = cancel
+    payload = {"request_id": "cancel", "action": "order_cancel", "target_id": original.orders[0].order_id}
+    accepted = client.post("/api/operations", json=payload, headers=ORIGIN).json()
+    core.run_next()
+    assert len(cancels) == 1 and cancels[0].reference.contract_number == "00001"
+    assert (
+        client.post("/api/operations", json=payload, headers=ORIGIN).json()["operation_id"] == accepted["operation_id"]
+    )
+    cancelled = client.get("/api/orders").json()["orders"][0]
+    assert cancelled["status"] == "partially_filled" and cancelled["cancel_status"] == "pending"
+    assert cancelled["reservation"]["quantity"] == 300 and len(cancels) == 1
+    storage.close()

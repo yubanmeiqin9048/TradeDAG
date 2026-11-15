@@ -429,7 +429,9 @@ class Application:
                     0,
                     False,
                 )
-                missing = request.action != OperationAction.STATUS_CHECK
+                missing = request.action != OperationAction.STATUS_CHECK and not (
+                    request.action == OperationAction.ORDER_QUERY and not request.target_id
+                )
             if (
                 request.action
                 in (OperationAction.ORDER_CANCEL, OperationAction.ORDER_RETRY, OperationAction.SELL_RESUME)
@@ -590,37 +592,58 @@ class Application:
                 return result
 
     def _run(self, task: TaskProgress) -> TaskProgress:
-        if task.request.action == OperationAction.STATUS_CHECK:
-            state = self._storage.get_recovery()
-            for scope in state.query_scopes:
-                self._workflow.recovery().query_account(scope)
-            return replace(
-                task, status=TaskStatus.COMPLETED, message="状态查询完成；无已确认账户范围时保留待查询状态。"
-            )
-        if task.request.action in (OperationAction.ORDER_QUERY, OperationAction.ORDER_CANCEL):
+        if task.request.action in (OperationAction.STATUS_CHECK, OperationAction.ORDER_QUERY):
             originals = tuple(
                 saved
                 for saved in self._storage.tasks()
                 if saved.request != task.request
                 and saved.orders
-                and (
-                    saved.context.pool_id == task.request.target_id
-                    or any(order.order_id == task.request.target_id for order in saved.orders)
-                )
+                and any(order.status not in (TaskStatus.COMPLETED, TaskStatus.BLOCKED) for order in saved.orders)
             )
             queries = []
             for saved in originals:
-                result = (
-                    self._workflow.cancel(saved, task.request.target_id or "", task.request.request_id)
-                    if task.request.action == OperationAction.ORDER_CANCEL
-                    else self._workflow.reconcile(saved)
+                result = self._workflow.reconcile(saved)
+                queries.extend(result.queries[len(saved.queries) :])
+            if queries:
+                return replace(
+                    task,
+                    queries=tuple(queries),
+                    status=TaskStatus.BLOCKED if any(item.error for item in queries) else TaskStatus.COMPLETED,
+                    message="当前账户和全部未决原单证据已查询，原单终态以可靠核对记录为准。"
+                    if not any(item.error for item in queries)
+                    else "账户查询未完整完成，请查看原单记录和暂停原因。",
                 )
+            state = self._storage.get_recovery()
+            if not state.query_scopes:
+                return replace(
+                    task, status=TaskStatus.WAITING, message="缺少已确认的账户查询市场范围，尚未查询账户；管理仍可用。"
+                )
+            observed_count = len(state.observations)
+            for scope in state.query_scopes:
+                state = self._workflow.recovery().query_account(scope)
+            failed = any(item.error for item in state.observations[observed_count:])
+            return replace(
+                task,
+                status=TaskStatus.BLOCKED if failed else TaskStatus.COMPLETED,
+                message="当前账户查询已完成。" if not failed else "当前账户查询证据不足，请查看暂停原因。",
+            )
+        if task.request.action == OperationAction.ORDER_CANCEL:
+            originals = tuple(
+                saved
+                for saved in self._storage.tasks()
+                if saved.request != task.request
+                and saved.orders
+                and (any(order.order_id == task.request.target_id for order in saved.orders))
+            )
+            queries = []
+            for saved in originals:
+                result = self._workflow.cancel(saved, task.request.target_id or "", task.request.request_id)
                 queries.extend(result.queries)
             return replace(
                 task,
                 status=TaskStatus.COMPLETED,
                 queries=tuple(queries),
-                message="原单查询或撤单请求已处理，原单终态以可靠证据为准。",
+                message="原单撤单请求已处理，撤单回显不表示余量最终取消。",
             )
         if task.request.action in (OperationAction.SELL, OperationAction.SELL_RESUME):
             return self._workflow.sell(task)

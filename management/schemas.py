@@ -101,6 +101,7 @@ class OperationRequest(HttpModel):
         "order_cancel",
         "order_retry",
         "sell_resume",
+        "pool_poll",
     ] = Field(description="人工动作，内部名称由管理适配")
     target_id: str | None = Field(default=None, description="股池或原单标识，状态查询可为空")
 
@@ -264,7 +265,7 @@ class AcceptanceScope(HttpModel):
     """
 
     exchange: Literal["SH", "SZ", "BJ"] = Field(description="显式交易所")
-    board: str = Field(description="显式板块")
+    board: Literal["main", "chinext", "star", "beijing"] = Field(description="显式板块")
     start: date = Field(description="适用日期起点，包含")
     end: date = Field(description="适用日期终点，包含")
     date_basis: str = Field(description="原生或已验证日期路径")
@@ -290,6 +291,8 @@ class AcceptanceRecord(HttpModel):
     notes: str = Field(min_length=1, max_length=1000, description="核验说明，禁止填写秘密")
     verified_at: datetime | None = Field(default=None, description="原核验时间，缺失时记录本次登记时间")
     implementation: ImplementationIdentity | None = Field(default=None, description="独立声明的实际实现身份")
-    capability: str | None = Field(default=None, description="独立验收的实际能力")
+    capability: Literal["quote", "market_rules", "query", "submit", "cancel", "recovery"] | None = Field(
+        default=None, description="独立验收的实际能力"
+    )
     applicability: AcceptanceScope | None = Field(default=None, description="独立明确的适用范围")
     reviewed_by: str = Field(default="", description="独立核验者身份，空值不生产放行")
