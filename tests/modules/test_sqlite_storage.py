@@ -20,7 +20,15 @@ from contracts.market import MarketSnapshot
 from contracts.pools import CandidateBatch
 from contracts.portfolio import Ledger
 from contracts.storage import CommitOutcome
-from contracts.terminal import AccountSnapshot, QueryResult, SendEvidence, SendStatus, SubmitRequest
+from contracts.terminal import (
+    AccountSnapshot,
+    QueryRequest,
+    QueryResult,
+    SendEvidence,
+    SendStatus,
+    SubmitRequest,
+    TerminalCall,
+)
 from core.application import Application
 from core.workflow import Workflow
 from storage.sqlite.repositories import SQLiteStorage
@@ -229,21 +237,21 @@ def test_external_calls_allow_an_independent_database_writer(tmp_path: Path) -> 
             write_probe()
             return acquire(snapshot, trading_date)
 
-        def checked_account(trading_date: date) -> AccountSnapshot:
+        def checked_account(trading_date: date, *, call: TerminalCall | None = None) -> AccountSnapshot:
             write_probe()
-            return account(trading_date)
+            return account(trading_date, call=call)
 
         def checked_snapshot(security: Security, trading_date: date) -> MarketSnapshot:
             write_probe()
             return snapshot(security, trading_date)
 
-        def checked_submit(request: SubmitRequest) -> SendEvidence:
+        def checked_submit(request: SubmitRequest, *, call: TerminalCall | None = None) -> SendEvidence:
             write_probe()
-            return submit(request)
+            return submit(request, call=call)
 
-        def checked_query(order_date: date) -> QueryResult:
+        def checked_query(order_date: date | QueryRequest, *, call: TerminalCall | None = None) -> QueryResult:
             write_probe()
-            return query(order_date)
+            return query(order_date, call=call)
 
         scenario.candidates.acquire = checked_acquire
         scenario.terminal.account = checked_account

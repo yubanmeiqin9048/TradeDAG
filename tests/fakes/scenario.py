@@ -17,13 +17,21 @@ from contracts.pools import BatchStatus, Candidate, CandidateBatch
 from contracts.portfolio import Holding, Ledger, Reservation
 from contracts.terminal import (
     AccountSnapshot,
+    CancelRequest,
+    CloseResult,
     ExternalOrderReference,
+    FeatureAvailability,
     FillEvidence,
+    LateEvidence,
     OrderEvidence,
+    QueryRequest,
     QueryResult,
     SendEvidence,
     SendStatus,
     SubmitRequest,
+    TerminalCall,
+    TerminalCapabilities,
+    TerminalFeature,
 )
 from core.application import Application
 from core.workflow import Workflow
@@ -224,7 +232,7 @@ class SimulatedTerminal:
         self.reference_account = self.account_id
         self.result = QueryResult(self.account_id, clock.now().date(), True, (), ())
 
-    def account(self, trading_date: date) -> AccountSnapshot:
+    def account(self, trading_date: date, *, call: TerminalCall | None = None) -> AccountSnapshot:
         """
         返回隔离账户的新鲜资金证据。
         """
@@ -232,7 +240,7 @@ class SimulatedTerminal:
             self.account_id, trading_date, self.clock.now(), self.clock.now(), Decimal(10000), self.account_complete
         )
 
-    def submit(self, request: SubmitRequest) -> SendEvidence:
+    def submit(self, request: SubmitRequest, *, call: TerminalCall | None = None) -> SendEvidence:
         """
         记录模拟发送，可注入发送点之后的异常。
         """
@@ -242,11 +250,47 @@ class SimulatedTerminal:
         reference = ExternalOrderReference(self.reference_account, request.order_date, "00001")
         return SendEvidence(self.receipt_status, reference, "离线模拟证据")
 
-    def query(self, order_date: date) -> QueryResult:
+    def query(self, order_date: date | QueryRequest, *, call: TerminalCall | None = None) -> QueryResult:
         """
         返回可控的原委托日外部证据。
         """
         return self.result
+
+    def cancel(self, request: CancelRequest, *, call: TerminalCall | None = None) -> SendEvidence:
+        """
+        最小离线替身不模拟撤单，明确返回未发送。
+        """
+        return SendEvidence(SendStatus.NOT_SENT, request.reference, "该离线替身未启用撤单。")
+
+    def capabilities(self) -> TerminalCapabilities:
+        """
+        显式声明隔离替身支持的最小能力，不代表真实终端验收。
+        """
+        return TerminalCapabilities(
+            "offline-fixture",
+            "1",
+            self.account_id,
+            tuple(
+                FeatureAvailability(
+                    feature,
+                    feature not in (TerminalFeature.CANCEL, TerminalFeature.HISTORY),
+                    feature not in (TerminalFeature.CANCEL, TerminalFeature.HISTORY),
+                )
+                for feature in TerminalFeature
+            ),
+        )
+
+    def close(self, *, call: TerminalCall | None = None) -> CloseResult:
+        """
+        无外部资源的替身关闭立即完成。
+        """
+        return CloseResult(True)
+
+    def drain_late_evidence(self) -> tuple[LateEvidence, ...]:
+        """
+        同步固定替身没有迟到工作。
+        """
+        return ()
 
     def publish_fill(self) -> None:
         """
