@@ -38,9 +38,10 @@ pythonpath = ["backend"]
 
 [tool.ruff]
 target-version = "py312"
+line-length = 120
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP"]
+extend-select = ["B", "W", "PERF", "UP", "I", "SIM"]
 
 [tool.ty.environment]
 python = ".venv"

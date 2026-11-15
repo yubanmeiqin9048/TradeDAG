@@ -138,25 +138,30 @@ class XiadanWindows:
         raise SourceError("terminal_timeout", "终端未返回结果，委托可能已发送。")
 
     def navigate(self, page: str) -> Any:
+        """
+        通过树控件消息切换查询页，不激活窗口或注入键鼠输入。
+        """
         window = self.window()
         tree = next(
-            (
-                item
-                for item in window.descendants()
-                if item.class_name() == "SysTreeView32"
-            ),
+            (item for item in window.descendants() if item.class_name() == "SysTreeView32"),
             None,
         )
         if tree is None:
             raise SourceError("terminal_tree_missing", "交易窗口未提供查询菜单。")
-        tree.get_item(["查询[F4]", page]).select()
+        item = tree.get_item(["查询[F4]", page], exact=True)
+        # 不调用 select()：pywinauto 会先抢前台焦点并移动鼠标。
+        selected = tree.send_message_timeout(0x110B, 9, item.elem, timeout=1)
+        current = tree.send_message_timeout(0x110A, 9, 0, timeout=1)
+        if not selected or current != item.elem:
+            raise SourceError("terminal_navigation_failed", "终端未切换到指定查询页，已取消本次读取。")
         time.sleep(0.1)
         return window
 
     def table(self, page: str) -> str:
+        """
+        刷新并复制当前版本的查询表格，不弹出菜单；会覆盖系统剪贴板。
+        """
         import win32con
-        from pywinauto import Desktop
-        from pywinauto.controls.menuwrapper import Menu
 
         # pywin32 提供原生扩展而无类型声明，限制在此 Windows 边界动态加载。
         win32clipboard = importlib.import_module("win32clipboard")
@@ -164,43 +169,24 @@ class XiadanWindows:
 
         window = self.navigate(page)
         grid = next(
-            (
-                item
-                for item in window.descendants()
-                if item.class_name() == "CVirtualGridCtrl" and item.is_visible()
-            ),
+            (item for item in window.descendants() if item.class_name() == "CVirtualGridCtrl" and item.is_visible()),
             None,
         )
         if grid is None:
             raise SourceError("terminal_table_missing", "查询未返回表格，不能记为空。")
-        # 菜单刷新由当前券商执行；右键复制适用于 Ctrl+C 无效的版本。
+        # 当前版本的工具栏刷新命令；直接发送表格复制命令，避免菜单抢焦点。
         win32gui.PostMessage(window.handle, 0x0111, 32790, 0)
         time.sleep(0.3)
         sequence = win32clipboard.GetClipboardSequenceNumber()
-        win32gui.PostMessage(grid.handle, 0x007B, grid.handle, -1)
-        popup = Desktop(backend="win32").window(class_name="#32768")
-        popup.wait("visible", timeout=2)
-        handle = win32gui.SendMessage(popup.handle, 0x01E1, 0, 0)
-        menu = Menu(popup.wrapper_object(), handle, is_main_menu=False)
-        copies = [
-            item for item in menu.items() if item.text().replace("&", "") == "复制"
-        ]
-        if len(copies) != 1:
-            raise SourceError("terminal_copy_missing", "未找到唯一的表格复制菜单。")
-        command_id = copies[0].item_id()
-        ctypes.windll.user32.EndMenu()
-        win32gui.PostMessage(grid.handle, 0x0111, command_id, 0)
+        # 57634 是已在 xiadan 2023.03.30.0 实机核对的“复制”命令。
+        win32gui.PostMessage(grid.handle, 0x0111, 57634, 0)
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             if win32clipboard.GetClipboardSequenceNumber() != sequence:
                 win32clipboard.OpenClipboard()
                 try:
-                    if win32clipboard.IsClipboardFormatAvailable(
-                        win32con.CF_UNICODETEXT
-                    ):
-                        return str(
-                            win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
-                        )
+                    if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+                        return str(win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT))
                 finally:
                     win32clipboard.CloseClipboard()
             time.sleep(0.05)
@@ -210,11 +196,12 @@ class XiadanWindows:
         )
 
     def balance(self) -> str:
+        """
+        读取资金股票页可用金额的元文本，不使用剪贴板或键鼠输入。
+        """
         window = self.navigate("资金股票")
         values = [
-            item.window_text()
-            for item in window.descendants()
-            if item.control_id() == 1016 and item.is_visible()
+            item.window_text() for item in window.descendants() if item.control_id() == 1016 and item.is_visible()
         ]
         if len(values) != 1:
             raise SourceError("terminal_balance_missing", "未找到唯一的可用金额控件。")
