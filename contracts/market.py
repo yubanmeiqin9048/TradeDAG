@@ -439,3 +439,57 @@ class PhaseResolver(Protocol):
         未确认适用规则时返回空；源时刻与当前时刻必须属于同一确认阶段。
         """
         ...
+
+
+@dataclass(frozen=True)
+class MarketCacheRecords:
+    """
+    独立持久缓存的纯合同记录；日历事实包含跨请求的已确认日期及持续冲突。
+    """
+
+    calendars: tuple[CalendarResult, ...] = ()
+    calendar_days: tuple[CalendarDay, ...] = ()
+    histories: tuple[HistoryResult, ...] = ()
+    history_conflicts: tuple[DailyBar, ...] = ()
+
+
+class MarketCacheReader(Protocol):
+    """
+    读取已提交的行情缓存，不返回连接、ORM 或序列化格式。
+    """
+
+    def read_market_cache(self) -> MarketCacheRecords:
+        """
+        保留原获取时刻、来源版本、请求和实际覆盖，不能重打时间戳。
+        """
+        ...
+
+
+class MarketCacheWriter(Protocol):
+    """
+    行情可独立提交；失败或提交无法确认时抛出 StorageUnavailable。
+    """
+
+    def put_calendar_cache(self, result: CalendarResult) -> None:
+        """
+        保存请求结果与已观察日期；冲突不得被后续正常刷新删除。
+        """
+        ...
+
+    def put_history_cache(self, result: HistoryResult) -> None:
+        """
+        以不复权请求、截止日及实际覆盖保存历史；新版本不改已交付合同值。
+        """
+        ...
+
+
+class BaoStockQuota(Protocol):
+    """
+    BaoStock 每北京时间自然日最多五万次请求，失败请求不退还占用。
+    """
+
+    def consume_baostock_quota(self, day: date, *, requests: int = 1) -> bool:
+        """
+        发起请求前原子持久占用；超额返回假且不增加，提交失败抛 StorageUnavailable。
+        """
+        ...

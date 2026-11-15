@@ -3,6 +3,7 @@
 """
 
 import tomllib
+from datetime import date
 from decimal import InvalidOperation
 from pathlib import Path
 from uuid import uuid4
@@ -26,13 +27,16 @@ from storage.config import (
     REINITIALIZE,
 )
 from storage.sqlite.acceptance_records import load_acceptance
+from storage.sqlite.market_records import validate_market_cache
 from storage.sqlite.migrations.v0001 import initialize
 from storage.sqlite.models import (
     AcceptanceEvidenceRecord,
+    BaoStockQuotaRecord,
     Base,
     ConfigurationRecord,
     DatabaseIdentity,
     LedgerRecord,
+    MarketCacheRecord,
     PoolDayRecord,
     RecoveryRecord,
     TaskRecord,
@@ -163,6 +167,15 @@ def open_database(path: Path) -> Engine:
                     raise ValueError
             for record in session.scalars(select(AcceptanceEvidenceRecord)):
                 if load_acceptance(record.payload).evidence_id != record.evidence_id:
+                    raise ValueError
+            for record in session.scalars(select(MarketCacheRecord)):
+                validate_market_cache(record.kind, record.cache_key, record.payload)
+            for record in session.scalars(select(BaoStockQuotaRecord)):
+                if (
+                    date.fromisoformat(record.day).isoformat() != record.day
+                    or type(record.requests) is not int
+                    or not 0 <= record.requests <= 50000
+                ):
                     raise ValueError
     except (ValueError, TypeError, KeyError, IndexError, InvalidOperation, SQLAlchemyError):
         engine.dispose()

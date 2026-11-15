@@ -1,5 +1,5 @@
 """
-验证当前 DB8 身份、筛选、恢复、卖出与验收证据共存，旧格式现场拒绝且不迁移。
+验证当前 DB9 身份、筛选、恢复、卖出、行情缓存与验收证据共存，旧格式现场拒绝且不迁移。
 """
 
 import json
@@ -39,9 +39,9 @@ def test_current_initialization_preserves_screening_and_acceptance_evidence_afte
             "SELECT format_id, configuration_version, database_version, instance_id FROM database_identity"
         ).fetchone()
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert DATABASE_VERSION == configuration["database_version"] == 8
+    assert DATABASE_VERSION == configuration["database_version"] == 9
     assert configuration["configuration_version"] == CONFIGURATION_VERSION
-    assert identity == (FORMAT_ID, CONFIGURATION_VERSION, 8, configuration["instance_id"])
+    assert identity == (FORMAT_ID, CONFIGURATION_VERSION, 9, configuration["instance_id"])
     assert tables == {
         "database_identity",
         "configurations",
@@ -50,6 +50,8 @@ def test_current_initialization_preserves_screening_and_acceptance_evidence_afte
         "pool_days",
         "acceptance_evidence",
         "recovery",
+        "market_cache",
+        "baostock_quota",
     }
 
     before = {item.name: item.read_bytes() for item in path.iterdir()}
@@ -116,10 +118,12 @@ def test_both_previous_db7_schemas_are_preserved_and_rejected_even_if_relabelled
     screen(app)
     storage.close()
     path = tmp_path / "data"
-    version = 8 if relabelled else 7
+    version = DATABASE_VERSION if relabelled else 7
     configuration = path / "config.toml"
     configuration.write_text(
-        configuration.read_text(encoding="utf-8").replace("database_version = 8", f"database_version = {version}"),
+        configuration.read_text(encoding="utf-8").replace(
+            f"database_version = {DATABASE_VERSION}", f"database_version = {version}"
+        ),
         encoding="utf-8",
     )
     with sqlite3.connect(path / "trading.sqlite3") as connection:

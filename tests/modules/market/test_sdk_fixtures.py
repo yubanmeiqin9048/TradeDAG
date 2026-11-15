@@ -84,6 +84,57 @@ def test_baostock_094_result_data_without_socket_or_dataframe() -> None:
     assert result.days[0].evidence[0].sdk_version == "0.9.4"
 
 
+@pytest.mark.parametrize("failure", ["none", "eof", "error", "raise", "empty_success"])
+def test_baostock_real_full_page_requires_confirmed_next_response(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    import json
+    from datetime import timedelta
+
+    from baostock.data import resultset
+    from baostock.data.messageheader import to_message_header
+    from baostock.data.resultset import ResultData
+
+    start = date(2020, 1, 1)
+    end = start + timedelta(days=1999)
+
+    class SDK:
+        def query_trade_dates(self, start_date: str, end_date: str) -> ResultData:
+            result = ResultData()
+            result.error_code = "0"
+            result.msg_type = "33"  # ty: ignore[invalid-assignment] — SDK 整数初始占位在真实协议中被字符串覆盖。
+            result.msg_body = "query_trade_dates\x01anonymous\x011\x012000"
+            result.cur_page_num = "1"
+            result.setFields("calendar_date,is_trading_day")
+            result.setData(
+                json.dumps({"record": [[(start + timedelta(days=i)).isoformat(), "1"] for i in range(2000)]})
+            )
+            return result
+
+    def send_msg(message: str) -> str | None:
+        if failure == "none":
+            return None
+        if failure == "eof":
+            return ""
+        if failure == "raise":
+            raise EOFError("token=secret")
+        if failure == "empty_success":
+            body = '0\x01\x01query_trade_dates\x01anonymous\x012\x012000\x01{"record":[]}'
+            return to_message_header("34", len(body)) + body + "\n"
+        body = "1001\x01token=secret"
+        return to_message_header("34", len(body)) + body + "\n"
+
+    monkeypatch.setattr(resultset.sock, "send_msg", send_msg)
+    result = BaoStockAdapter(SDK(), Clock()).calendar(start, end, Deadline(110))
+    if failure == "empty_success":
+        assert len(result.days) == 2000
+        assert not result.issues
+        return
+    assert result.days == ()
+    assert result.issues[0].code == "source_failure"
+    assert "secret" not in repr(result)
+
+
 def test_eltdx_335_snapshot_depth_and_status_formal_models_keep_pending_dates() -> None:
     eltdx = pytest.importorskip("eltdx")
     from eltdx.models.quote import LegacyQuote, QuoteLevel, QuoteRefreshPage, QuoteRefreshRecord, QuoteSnapshot
