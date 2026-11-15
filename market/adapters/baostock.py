@@ -24,6 +24,15 @@ class _QuotaExhausted(RuntimeError):
     pass
 
 
+class _QuotaMissing(RuntimeError):
+    pass
+
+
+class _QuotaRequired:
+    def consume_baostock_quota(self, day: date, *, requests: int = 1) -> bool:
+        raise _QuotaMissing("正式 BaoStock 请求必须注入持久额度")
+
+
 class BaoStockAdapter:
     """
     显式注入 SDK；构造不登录，start 才登录，离线夹具可直接提供已就绪会话。
@@ -45,9 +54,9 @@ class BaoStockAdapter:
         self.resource = SerialResource(clock, _SESSION_GATE)
 
     @classmethod
-    def from_sdk(cls, clock: Clock, *, quota: BaoStockQuota) -> "BaoStockAdapter":
+    def from_sdk(cls, clock: Clock, *, quota: BaoStockQuota | None = None) -> "BaoStockAdapter":
         """
-        绑定正式 SDK、持久额度与退出清理，不登录或发起网络调用。
+        绑定正式 SDK 与退出清理；未注入持久额度可构造，但不能放行请求。
         """
         import baostock
         from baostock.common import context
@@ -58,7 +67,7 @@ class BaoStockAdapter:
                 connection.close()
                 setattr(context, "default_socket", None)  # noqa: B010 — SDK 动态全局属性没有静态声明。
 
-        return cls(baostock, clock, cleanup, quota=quota)
+        return cls(baostock, clock, cleanup, quota=quota if quota is not None else _QuotaRequired())
 
     def _consume(self, deadline: Deadline) -> None:
         deadline.check(self.clock)
@@ -90,6 +99,8 @@ class BaoStockAdapter:
             raise TimeoutError("补充来源登录超时，资源仍在途") from None
         except _QuotaExhausted:
             raise RuntimeError("BaoStock 今日五万次请求额度已耗尽，登录未放行") from None
+        except _QuotaMissing:
+            raise RuntimeError("正式 BaoStock 登录未放行，请注入持久额度") from None
         except Exception:  # noqa: BLE001 — SDK 边界统一脱敏，不暴露服务端错误及凭据。
             raise RuntimeError("补充来源登录失败") from None
 

@@ -124,3 +124,17 @@ def test_failed_login_keeps_quota_used(tmp_path: Path) -> None:
         assert not storage.consume_baostock_quota(date(2026, 11, 16))
     finally:
         storage.close()
+
+
+def test_formal_sdk_can_bind_before_quota_injection_but_cannot_request_without_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import baostock
+
+    def forbidden_login() -> None:
+        raise AssertionError("缺持久额度不能放行正式 SDK 登录")
+
+    monkeypatch.setattr(baostock, "login", forbidden_login)
+    adapter = BaoStockAdapter.from_sdk(Clock())
+    with pytest.raises(RuntimeError, match="持久额度"):
+        adapter.start(Deadline(110))

@@ -3,9 +3,9 @@
 ## 基点、范围与依据
 
 - 独立工作树：`C:\Users\zhang\Downloads\trading\.worktrees\spec-38-market-retention`；分支：`codex/spec-38-market-retention`。
-- 固定基点：`751dc146b578b6660a8955032a90176ed667becf`；初始 HEAD 相同，`git merge-base --is-ancestor <基点> HEAD` 返回 0。交付前执行 `git merge --no-edit codex/spec-38`，返回 `Already up to date`，集成 tip 仍为该基点。
+- 固定基点：`751dc146b578b6660a8955032a90176ed667becf`；初始 HEAD 相同，ancestry 返回 0。独立实现提交 `848dda762379b33780e07ffa272f776c00a30a51`。用户告知 #51 已集成后合并最新 `codex/spec-38` tip `3b6e154f30ae395d642202c9ca61d2776f5692ab`，自动合并无冲突，合并提交 `c8e094bd3f736d35b621ab0e1c6b99df2fa1b6ae`，latest ancestry 返回 0。
 - 已读 AGENTS、共享 `spec-38.md`、`spec-17.md` 第 97/109 行、`decision-34.md` 第 68–74 行、`ticket-42.md` 和 `final-regression-gaps.md` 最后缓存/额度两行。共享 environment 明确 TDD 边界已经父规格确认；使用共享缓存的 TDD skill，按公开行情、SDK/transport 与 SQLite 存储入口验证。
-- 只修改 `contracts/market.py`、market 内部、SQLite 及数据库版本常量、market/storage 测试和本记录。未修改 core、app、management、CLI 或 `contracts/common.py`；未关闭任何票、未 push，未访问实际账户或真实行情服务。
+- sidecar 只修改 `contracts/market.py`、market 内部、SQLite 及数据库版本常量、market/storage 测试和本记录。用户后续仅扩展 `tests/core/test_buying.py` 的 DB9 一致性断言同步范围，保留全部旧格式拒绝参数。未编辑 core 实现、app、management、CLI 或 `contracts/common.py`；#51 的既有文件变化仅通过 merge 纳入。未关闭任何票、未 push，未访问实际账户或真实行情服务。
 
 ## 可交给主代理的注入接口
 
@@ -37,9 +37,9 @@ market = MarketService(
 )
 ```
 
-正式 `from_sdk` 要求持久额度参数；直接 SDK 替身构造可使用 `BaoStockAdapter(sdk, clock, cleanup=None, *, quota=storage)`，未注入额度的离线替身仍受实例内每日五万次限制。所有跨模块输入输出均为 contracts 值，无 ORM/Session/Engine 泄漏。构造不登录、不联网、不启动线程；MarketService 在存储已经打开后读取纯合同缓存，存储必须在 SDK 在途工作退出后再关闭。
+正式 `from_sdk` 在兼容 #51 无副作用构造时可暂不传 quota，但实际请求前必须注入持久额度；未注入时登录/查询均不调用 SDK，登录返回脱敏的持久额度缺失错误。直接 SDK 替身构造可使用 `BaoStockAdapter(sdk, clock, cleanup=None, *, quota=storage)`，未注入额度的离线替身仍受实例内每日五万次限制。所有跨模块输入输出均为 contracts 值，无 ORM/Session/Engine 泄漏。构造不登录、不联网、不启动线程；MarketService 在存储已经打开后读取纯合同缓存，存储必须在 SDK 在途工作退出后再关闭。
 
-共享 context 已写 `market-retention-interface.md`，含上述接口及 full pytest 越界修正定位。
+共享 context 已写 `market-retention-interface.md`，含上述接口、提交信息及验证结果。
 
 ## 已实现的行为
 
@@ -50,6 +50,7 @@ market = MarketService(
 - `baostock_quota` 按北京时间自然日原子占用，每日官方五万次。登录、初始日历/历史请求、真实 SDK 后页请求在 SDK 调用前独立提交；失败不退还。`49999 → 失败请求占满 → SQLite/Adapter 重建仍拒绝 → UTC 16:00 北京跨日重置` 已覆盖。提交失败或回执不确定时不给 SDK 放行。
 - BaoStock 0.9.4 真实 `ResultData` 恰 2000 行时，SDK 遇 None/EOF 会保留 error_code=0 并返回 False。适配器要求后页页码推进才接受完整终止；None、EOF、显式错误码及异常均返回来源失败，不能把前页当完整响应。页码推进的合法空尾页仍接受，分页失败也占持久额度。夹具仅替换 SDK transport；未迁回旧自研帧协议。
 - 新表将 DB8 演进为 DB9；原任务、账本序列化字段未改。已只读核对 #51 分段配置的 IDENTITY_FIELDS，仍为顶层 format/configuration_version/database_version/instance_id；DB9 保留 configuration_version=1，允许追加分段表。公开存储测试证明带分段表的 DB9 可开、改回 DB8 仍拒且保文件。普通 open/init 严格检查身份、精确表集合、列、缓存键/payload/类别和额度日期/计数，拒绝 DB8、伪改版本及错配且保留原字节。没有隐式升级；显式 DB8→DB9 迁移留给 #54。
+- latest 合并保留 #51 `current_deadline`、operation_budget 与非 daemon SDK Resource 线程；行情缓存/额度提交不创建新请求预算，登录、初始请求、翻页、锁等待继续共用传入 deadline。#51 生产构造离线测试通过。
 
 ## TDD 与实际检查
 
@@ -60,23 +61,23 @@ market = MarketService(
 | 实际执行命令 | 结果 |
 | --- | --- |
 | `ruff check <根目标>` | 通过 |
-| `ruff format --check <根目标>` | 通过，121 个文件格式正确 |
+| `ruff format --check <根目标>` | 通过，132 个文件格式正确 |
 | `ty check --python <项目虚拟环境> <根目标>` | 通过 |
-| `pytest tests/modules/market tests/modules/test_market_cache_storage.py tests/modules/test_sqlite_storage.py tests/modules/test_storage_initialization.py tests/modules/test_storage_schema_integration.py tests/contracts/test_sqlite_storage.py -q` | 120 passed，5 subtests passed |
-| `pytest -q` | 733 passed，8 failed，44 subtests passed，1 个既存 Starlette/httpx 弃用 warning；见下节 |
+| `pytest tests/app tests/core/test_buying.py::test_current_db_has_matching_versions_and_old_formats_are_preserved_on_rejection tests/modules/market tests/modules/test_market_cache_storage.py tests/modules/test_sqlite_storage.py tests/modules/test_storage_initialization.py tests/modules/test_storage_schema_integration.py tests/contracts/test_sqlite_storage.py -q` | latest 合并后 153 passed，5 subtests passed |
+| `pytest -q` | latest 合并及修正后 765 passed，44 subtests passed，1 个既存 Starlette/httpx 弃用 warning；初次 DB8 断言失败已修正 |
 | `ruff check backend` | 108 项既存基线问题，未修改旧代码 |
 | `ruff format --check backend` | 43 个文件需格式化，12 个格式正确，未修改旧代码 |
 | `ty check --python <项目虚拟环境> backend` | 通过 |
-| 共享 `verify_architecture.py .` | 通过，80 个根 Python 模块，contracts/core 与模块导入方向符合规范 |
+| 共享 `verify_architecture.py .` | latest 合并后通过，86 个根 Python 模块，contracts/core 与模块导入方向符合规范 |
 | clean-core `python -m unittest tests.core.test_replacements tests.core.test_workflow -q` | 16 tests，OK；该虚拟环境不含第三方实现依赖 |
 | `git diff --check` | 通过 |
 
 最初 clean-core 命令额外误列不存在的 `tests.core.test_lifecycle`，产生 ModuleNotFoundError；纠正为存在的替换与工作流边界后 16 项通过。没有把未运行的生命周期测试报成通过。
 
-## 主代理需处理的越界测试与后续工作
+## 初次失败修正与后续工作
 
-Full pytest 的八个失败全部位于 `tests/core/test_buying.py::test_db8_has_matching_versions_and_old_formats_are_preserved_on_rejection`，第 580 行硬编码 `DATABASE_VERSION == 8`，第 582 行 SQL 身份期望 `(8,)`，第 585 行 TOML replace 也硬编码 8。DB9 新库行为符合本任务；该文件超出 sidecar 明确的 market/storage 测试写入范围，未编辑。主代理需将新库断言更新为 DB9、替换字符串使用 DATABASE_VERSION，保留旧版本拒绝参数，然后重跑 full pytest。这次 full pytest 不能描述为通过。
+初次 full pytest 的八个失败均为 `tests/core/test_buying.py` 硬编码 DB8。用户明确扩展该测试写入 scope 后，函数更名为 `test_current_db_has_matching_versions_and_old_formats_are_preserved_on_rejection`，新库头字段、SQL 身份和替换字符串均使用 DATABASE_VERSION，全部旧版本拒绝参数原样保留。独立八个参数及 latest 相关检查已通过。
 
 主代理还需接入上述 app 注入接口，#54 负责显式迁移。未运行在线行情覆盖、真实登录、实机交易或账户验收；离线测试不代表生产准入。
 
-用户随后确认 #51 尚在最终检查、主 tip 稳定且允许先提交独立版本，注入由 #52 接收；本记录不等待 #51 或提前合其未提交变化。新增分段头字段用例后相关测试重跑 120 项通过；full pytest 是此前版本的实际结果，新增用例未在 full suite 重跑。
+合并 #51 后，原正式 `from_sdk` 必需参数曾导致生产构造 TypeError 和根 ty 缺参数。Adapter 保留构造不产生动作并用内部拒绝请求的额度实现处理尚未接线的正式 SDK，不改 app；新增 red→green 用例证明未注入额度可构造且不登录 SDK。#52 仍需接入持久 cache/quota，#54 负责显式迁移。
