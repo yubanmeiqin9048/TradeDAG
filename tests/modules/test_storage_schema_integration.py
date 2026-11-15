@@ -1,5 +1,5 @@
 """
-验证当前 DB6 身份、筛选与验收证据共存，旧格式现场拒绝且不迁移。
+验证当前 DB7 身份、筛选、恢复与验收证据共存，旧格式现场拒绝且不迁移。
 """
 
 import json
@@ -39,10 +39,18 @@ def test_current_initialization_preserves_screening_and_acceptance_evidence_afte
             "SELECT format_id, configuration_version, database_version, instance_id FROM database_identity"
         ).fetchone()
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert DATABASE_VERSION == configuration["database_version"] == 6
+    assert DATABASE_VERSION == configuration["database_version"] == 7
     assert configuration["configuration_version"] == CONFIGURATION_VERSION
-    assert identity == (FORMAT_ID, CONFIGURATION_VERSION, 6, configuration["instance_id"])
-    assert tables == {"database_identity", "configurations", "tasks", "ledger", "pool_days", "acceptance_evidence"}
+    assert identity == (FORMAT_ID, CONFIGURATION_VERSION, 7, configuration["instance_id"])
+    assert tables == {
+        "database_identity",
+        "configurations",
+        "tasks",
+        "ledger",
+        "pool_days",
+        "acceptance_evidence",
+        "recovery",
+    }
 
     before = {item.name: item.read_bytes() for item in path.iterdir()}
     reopened = SQLiteStorage.open(path)

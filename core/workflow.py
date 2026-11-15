@@ -35,6 +35,7 @@ from contracts.market import OpeningRequest, QuoteField, QuoteRequest, QuoteResu
 from contracts.market_rules import MarketDecision, RuleInputProvider, RuleRequest, TradeRules, TradingAction
 from contracts.pools import BatchStatus, CandidateBatch, CandidateSource, PoolDay, Pools
 from contracts.portfolio import Ledger, Portfolio, TradingPause
+from contracts.recovery import AccountQueryScope
 from contracts.storage import CommitOutcome, Storage, Transaction
 from contracts.terminal import (
     AccountSnapshot,
@@ -51,7 +52,8 @@ from contracts.terminal import (
     TerminalFeature,
 )
 from core.input_market import InputMarket
-from core.reconciliation import prepare_order, validate_fill_set, validate_query
+from core.reconciliation import observe_account, prepare_order, validate_fill_set, validate_query
+from core.recovery import RecoveryService
 
 BEIJING = timezone(timedelta(hours=8))
 
@@ -99,6 +101,76 @@ class Workflow:
         self._rule_inputs = rule_inputs
         self._mode = mode
         self._send_gate = send_gate
+
+    @property
+    def account_id(self) -> str:
+        """
+        返回恢复及查询绑定的同一终端账户。
+        """
+        return self._terminal.account_id
+
+    def recovery(self) -> RecoveryService:
+        """
+        使用同一存储、核算与终端查询构建无状态恢复编排。
+        """
+        return RecoveryService(self._storage, self._clock, self._portfolio, self.account_id, self.query_evidence)
+
+    def query_evidence(self, scope: AccountQueryScope, history_start: date) -> QueryObservation:
+        """
+        完整独立验收后在事务外查询同一终端；不持有写事务或发送委托。
+        """
+        today = self._clock.now().astimezone(BEIJING).date()
+        request = QueryRequest(today, history_start, today, str(uuid4()))
+        result: QueryResult | None = None
+        try:
+            capabilities = self._terminal.capabilities()
+            acceptance_scope = AcceptanceScope(
+                scope.security.exchange, scope.board, today, today, "原生日期", "", self.account_id
+            )
+            requirements = tuple(
+                AcceptanceRequirement(
+                    ImplementationIdentity(
+                        capabilities.adapter_id, capabilities.adapter_version, self._mode == ExecutionMode.SIMULATION
+                    ),
+                    AcceptanceCapability.QUERY,
+                    acceptance_scope,
+                    any(item.feature == feature and item.supported for item in capabilities.features),
+                    any(item.feature == feature and item.available for item in capabilities.features),
+                )
+                for feature in (
+                    TerminalFeature.FUNDS,
+                    TerminalFeature.POSITIONS,
+                    TerminalFeature.ORDERS,
+                    TerminalFeature.FILLS,
+                    TerminalFeature.HISTORY,
+                )
+            )
+            expected = AcceptanceRequest(
+                self.account_id, scope.security, today, AcceptanceAction.QUERY, self._clock.now(), requirements
+            )
+            decision = self._acceptance.evaluate(expected)
+            if (
+                capabilities.account_id != self.account_id
+                or decision.account_id != expected.account_id
+                or decision.security != expected.security
+                or decision.trading_date != today
+                or decision.action != expected.action
+                or not decision.allowed
+                or tuple(item.requirement for item in decision.checks) != requirements
+                or not all(item.accepted and item.supported and item.current_available for item in decision.checks)
+                or self._mode == ExecutionMode.PRODUCTION
+                and not decision.production_allowed
+            ):
+                raise ContractViolation("本次账户查询独立验收不足。")
+            result = self._terminal.query(request, call=TerminalCall(self._clock.monotonic() + 5, self._send_gate))
+            error = (
+                ""
+                if validate_query(result, request, self.account_id, self._clock.now())
+                else "当前账户证据不完整或不新鲜。"
+            )
+        except Exception:  # noqa: BLE001
+            error = "独立账户查询失败或验收不足。"
+        return QueryObservation(request, self._clock.now(), result, error)
 
     def pull_candidates(self, task: TaskProgress, pools: Pools) -> TaskProgress:
         """
@@ -776,6 +848,11 @@ class Workflow:
                 )
                 task = replace(task, orders=tuple(orders), status=status, queries=(*task.queries, observation))
                 ledger = self._observed_pauses(ledger, task, result)
+                recovery = transaction.get_recovery()
+                recovery = observe_account(recovery, ledger, result, self._clock.now())
+                transaction.put_recovery(recovery)
+                for security in recovery.unresolved_stocks:
+                    ledger = self._add_pause(ledger, security, "账户观察与已证明数量存在未核对差异。")
                 transaction.put_ledger(ledger)
                 transaction.put_task(task)
                 commit(transaction)
@@ -807,6 +884,10 @@ class Workflow:
             if not any(item.request.request_id == observation.request.request_id for item in current.queries):
                 current = replace(current, queries=(*current.queries, observation))
             ledger = self._add_pause(transaction.get_ledger(), None, observation.error)
+            recovery = transaction.get_recovery()
+            if observation.result is not None and observation.result.account_id == self.account_id:
+                recovery = observe_account(recovery, ledger, observation.result, self._clock.now(), reliable=False)
+                transaction.put_recovery(recovery)
             for order in current.orders:
                 ledger = self._add_pause(ledger, order.plan.security, "查询未完成可靠核算，保留原单事实及预占。")
             transaction.put_ledger(ledger)

@@ -5,7 +5,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from contracts.common import RunContext, Side
 from contracts.configuration import ConfigurationSnapshot, PoolConfiguration
@@ -15,7 +15,25 @@ from contracts.factors import ScreeningResult
 from contracts.market_rules import Board
 from contracts.pools import CandidateBatch, PoolView
 from contracts.portfolio import Ledger
-from contracts.terminal import CancelRequest, LateEvidence, OrderEvidence, QueryRequest, QueryResult, SendEvidence
+from contracts.terminal import (
+    CancelRequest,
+    ExternalOrderReference,
+    LateEvidence,
+    OrderEvidence,
+    QueryRequest,
+    QueryResult,
+    SendEvidence,
+)
+
+if TYPE_CHECKING:
+    from contracts.recovery import (
+        AccountQueryScope,
+        ExternalReconciliation,
+        ManualReconciliation,
+        ReconciliationAudit,
+        RecoveryState,
+        ResumeRequest,
+    )
 
 
 class TaskStatus(StrEnum):
@@ -132,6 +150,7 @@ class OrderProgress:
     order_evidence: OrderEvidence | None = None
     cancel_actions: tuple[CancelAction, ...] = ()
     board: Board | None = None
+    reconciled_reference: ExternalOrderReference | None = None
 
 
 @dataclass(frozen=True)
@@ -193,6 +212,8 @@ def validate_task_facts(task: TaskProgress, previous: TaskProgress | None) -> No
                 raise RequestConflict("已保存的撤单身份、可能发送事实或回执不可改写。")
         if original.board != current.board:
             raise RequestConflict("原委托已确认板块不可改写。")
+        if original.reconciled_reference is not None and original.reconciled_reference != current.reconciled_reference:
+            raise RequestConflict("已人工核验的原委托引用不可改写。")
     if task.queries[: len(previous.queries)] != previous.queries or (
         task.late_evidence[: len(previous.late_evidence)] != previous.late_evidence
     ):
@@ -261,5 +282,41 @@ class Core(Protocol):
     def save_late_evidence(self, request_id: str, evidence: LateEvidence) -> TaskProgress:
         """
         供生命周期托管者可靠保存迟到证据，不触发发送或自动核算。
+        """
+        ...
+
+    def prepare_recovery(self) -> "RecoveryState":
+        """
+        显式恢复新格式未决事实、关闭双侧自动授权，不补跑旧请求。
+        """
+        ...
+
+    def get_recovery(self) -> "RecoveryState":
+        """
+        返回持久边界、观察量、未决差异与核对审计，供管理转换。
+        """
+        ...
+
+    def query_account(self, scope: "AccountQueryScope") -> "RecoveryState":
+        """
+        按已确认市场范围查询账户，固定首次外部边界。
+        """
+        ...
+
+    def reconcile_manual(self, request: "ManualReconciliation") -> "ReconciliationAudit":
+        """
+        原单人工逐笔核对，同请求一致幂等，冲突及失败均不覆盖可靠事实。
+        """
+        ...
+
+    def reconcile_external(self, request: "ExternalReconciliation") -> "ReconciliationAudit":
+        """
+        日常外部核对不形成股池份额，成功仍暂停至单独恢复。
+        """
+        ...
+
+    def resume(self, request: "ResumeRequest") -> "ReconciliationAudit":
+        """
+        只解除明确范围，不发送委托且不开自动授权。
         """
         ...

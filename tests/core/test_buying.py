@@ -549,8 +549,8 @@ def test_saved_execution_identity_and_possible_send_evidence_cannot_be_erased(tm
     storage.close()
 
 
-@pytest.mark.parametrize("toml_version,identity_version", [(4, 4), (5, 5), (5, 6), (6, 5)])
-def test_db6_has_matching_versions_and_old_formats_are_preserved_on_rejection(
+@pytest.mark.parametrize("toml_version,identity_version", [(4, 4), (5, 5), (6, 6), (6, 7), (7, 6)])
+def test_db7_has_matching_versions_and_old_formats_are_preserved_on_rejection(
     tmp_path: Path, toml_version: int, identity_version: int
 ) -> None:
     scenario, storage = buying_scenario(tmp_path)
@@ -561,12 +561,12 @@ def test_db6_has_matching_versions_and_old_formats_are_preserved_on_rejection(
     path = tmp_path / "data"
     configuration = path / "config.toml"
     with configuration.open("rb") as file:
-        assert tomllib.load(file)["database_version"] == DATABASE_VERSION == 6
+        assert tomllib.load(file)["database_version"] == DATABASE_VERSION == 7
     with sqlite3.connect(path / "trading.sqlite3") as connection:
-        assert connection.execute("SELECT database_version FROM database_identity").fetchone() == (6,)
+        assert connection.execute("SELECT database_version FROM database_identity").fetchone() == (7,)
         connection.execute("UPDATE database_identity SET database_version=?", (identity_version,))
     configuration.write_text(
-        configuration.read_text(encoding="utf-8").replace("database_version = 6", f"database_version = {toml_version}"),
+        configuration.read_text(encoding="utf-8").replace("database_version = 7", f"database_version = {toml_version}"),
         encoding="utf-8",
     )
     before = {file.name: file.read_bytes() for file in path.iterdir()}

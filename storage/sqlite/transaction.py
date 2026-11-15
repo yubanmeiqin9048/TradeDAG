@@ -16,9 +16,17 @@ from contracts.core import TaskProgress, validate_task_facts
 from contracts.errors import RequestConflict, StorageUnavailable
 from contracts.pools import PoolDay
 from contracts.portfolio import Ledger
+from contracts.recovery import RecoveryState, validate_recovery_facts
 from contracts.storage import CommitOutcome
 from storage.sqlite.acceptance_records import dump_acceptance, load_acceptance
-from storage.sqlite.models import AcceptanceEvidenceRecord, ConfigurationRecord, LedgerRecord, PoolDayRecord, TaskRecord
+from storage.sqlite.models import (
+    AcceptanceEvidenceRecord,
+    ConfigurationRecord,
+    LedgerRecord,
+    PoolDayRecord,
+    RecoveryRecord,
+    TaskRecord,
+)
 from storage.sqlite.records import (
     dump_configuration,
     dump_ledger,
@@ -29,6 +37,7 @@ from storage.sqlite.records import (
     load_pool_day,
     load_task,
 )
+from storage.sqlite.recovery_records import dump_recovery, load_recovery
 
 
 class SQLiteTransaction:
@@ -43,6 +52,32 @@ class SQLiteTransaction:
     def _check_active(self) -> None:
         if self._finished:
             raise StorageUnavailable("事务已经结束，请重新创建事务。")
+
+    def configurations(self) -> tuple[ConfigurationSnapshot, ...]:
+        """
+        返回事务内全部已激活配置。
+        """
+        self._check_active()
+        return tuple(load_configuration(item.payload) for item in self._session.scalars(select(ConfigurationRecord)))
+
+    def get_recovery(self) -> RecoveryState:
+        """
+        读取与账本共事务的类型化恢复记录。
+        """
+        self._check_active()
+        record = self._session.get(RecoveryRecord, 1)
+        assert record is not None
+        return load_recovery(record.payload)
+
+    def put_recovery(self, state: RecoveryState) -> None:
+        """
+        暂存恢复记录，不自行提交或解除暂停。
+        """
+        self._check_active()
+        record = self._session.get(RecoveryRecord, 1)
+        assert record is not None
+        validate_recovery_facts(state, load_recovery(record.payload))
+        record.payload = dump_recovery(state)
 
     def put_acceptance_record(self, evidence: AcceptanceRecord) -> None:
         """

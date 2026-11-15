@@ -10,6 +10,7 @@ from contracts.common import Side
 from contracts.core import OrderProgress, OrderState, TaskStatus
 from contracts.errors import ContractViolation
 from contracts.portfolio import Ledger
+from contracts.recovery import AccountQuantity, ExternalBoundary, RecoveryState
 from contracts.terminal import EvidenceKind, FillEvidence, OrderStatus, QueryRequest, QueryResult
 
 BEIJING = timezone(timedelta(hours=8))
@@ -79,17 +80,149 @@ def validate_fill_set(result: QueryResult, ledger: Ledger) -> None:
         known[key] = fill
 
 
+def validate_external_fill(fill: FillEvidence, account_id: str, today: date) -> None:
+    """
+    外部逐笔必须有真实账户、方向、原引用、成交日与金额实际费用，不能按净额认领。
+    """
+    if (
+        fill.reference.account_id != account_id
+        or not fill.reference.contract_number
+        or not fill.fill_id
+        or not fill.security.confirmed
+        or fill.side not in (Side.BUY, Side.SELL)
+        or not fill.reference.order_date <= fill.fill_date <= today
+        or type(fill.quantity) is not int
+        or fill.quantity <= 0
+        or not _money(fill.amount, positive=True)
+        or fill.fee is None
+        or not _money(fill.fee)
+    ):
+        raise ContractViolation("外部成交账户、身份、方向、日期、股数、金额或实际费用无效。")
+
+
+def history_covers(result: QueryResult, start: date, end: date) -> bool:
+    """
+    完整实际历史须覆盖原边界至今日，当前完整性不能代替历史范围。
+    """
+    history = result.history
+    return bool(
+        history is not None
+        and history.complete
+        and history.requested_start <= start
+        and history.requested_end >= end
+        and history.covered_start is not None
+        and history.covered_end is not None
+        and history.covered_start <= start
+        and history.covered_end >= end
+    )
+
+
+def observe_account(
+    state: RecoveryState, ledger: Ledger, result: QueryResult, now: datetime, *, reliable: bool = True
+) -> RecoveryState:
+    """
+    锁存首次可信性和已观察差异；总量回到一致或后续完整历史都不能删除早前风险。
+    """
+    if state.account_id and state.account_id != result.account_id:
+        raise ContractViolation("账户观察与固定恢复账户不一致。")
+    today = now.astimezone(BEIJING).date()
+    boundary = state.boundary
+    quantities = {item.security: item for item in state.quantities}
+    positions = {item.security: item for item in result.positions}
+    owned = {
+        security: sum(item.quantity for item in ledger.holdings if item.security == security)
+        for security in {item.security for item in ledger.holdings}
+    }
+    unresolved = set(state.unresolved_stocks)
+    system = list(state.system_fills)
+    reflected: tuple[FillEvidence, ...] = ()
+    if boundary is None:
+        trusted = reliable and not ledger.fills and not ledger.holdings and history_covers(result, today, today)
+        reflected_valid = reliable
+        try:
+            for fill in result.fills:
+                validate_external_fill(fill, result.account_id, today)
+            keys = {(fill.reference.account_id, fill.fill_date, fill.fill_id) for fill in result.fills}
+            trusted = trusted and len(keys) == len(result.fills)
+            reflected_valid = reflected_valid and len(keys) == len(result.fills)
+        except ContractViolation:
+            trusted = False
+            reflected_valid = False
+        reflected = result.fills if reflected_valid else ()
+        boundary = ExternalBoundary(today, now, trusted, reflected)
+        system = list(ledger.fills)
+    for security in set(quantities) | set(positions) | set(owned):
+        position = positions.get(security)
+        observed = position.quantity if position else 0
+        if type(observed) is not int or observed < 0:
+            unresolved.add(security)
+            continue
+        current = quantities.get(security)
+        if current is None:
+            initial = max(0, observed - owned.get(security, 0)) if state.boundary is None else 0
+            current = AccountQuantity(
+                security,
+                observed,
+                (owned.get(security, 0) + initial) if state.boundary is None else 0,
+                initial,
+                position.sellable_quantity if position else 0,
+                now,
+                initial,
+            )
+        quantities[security] = replace(
+            current,
+            observed_quantity=observed,
+            sellable_quantity=position.sellable_quantity if position else 0,
+            observed_at=now,
+        )
+    known_system = {(item.reference.account_id, item.fill_date, item.fill_id): item for item in system}
+    reflected_keys = {
+        (item.reference.account_id, item.fill_date, item.fill_id): item for item in boundary.reflected_fills
+    }
+    for fill in ledger.fills:
+        key = (fill.reference.account_id, fill.fill_date, fill.fill_id)
+        if key in known_system:
+            if known_system[key] != fill:
+                raise ContractViolation("已核算系统成交身份冲突。")
+            continue
+        if key in reflected_keys:
+            if reflected_keys[key] != fill:
+                raise ContractViolation("首次已反映成交身份被改写。")
+        else:
+            current = quantities[fill.security]
+            quantities[fill.security] = replace(
+                current,
+                expected_quantity=current.expected_quantity
+                + (fill.quantity if fill.side == Side.BUY else -fill.quantity),
+            )
+        known_system[key] = fill
+        system.append(fill)
+    for security, current in quantities.items():
+        if current.observed_quantity != current.expected_quantity or current.observed_quantity < owned.get(security, 0):
+            unresolved.add(security)
+    return replace(
+        state,
+        account_id=result.account_id,
+        boundary=boundary,
+        quantities=tuple(quantities[key] for key in sorted(quantities, key=lambda item: (item.exchange, item.code))),
+        system_fills=tuple(system),
+        unresolved_stocks=tuple(sorted(unresolved, key=lambda item: (item.exchange, item.code))),
+    )
+
+
 def prepare_order(
     order: OrderProgress,
     result: QueryResult,
     ledger: Ledger,
     account_id: str,
     trading_date: date,
+    *,
+    manual_history: bool = False,
 ) -> tuple[OrderProgress, tuple[FillEvidence, ...]]:
     """
-    按账户、原日及原文合同关联；方向校验和限价规则同时支持买卖。
+    按账户、原日及原文合同关联；manual_history 只用于人工已确认的目标原单，不改写终端覆盖。
     """
-    reference = order.send_evidence.reference if order.send_evidence else None
+    reference = order.reconciled_reference or (order.send_evidence.reference if order.send_evidence else None)
     unknown = replace(order, status=TaskStatus.REVIEW_REQUIRED, message="原单身份、明细或历史覆盖不足，保留预占。")
     if (
         reference is None
@@ -97,8 +230,11 @@ def prepare_order(
         or reference.account_id != account_id
         or (reference.order_date != order.plan.context.trading_date)
     ):
-        return replace(unknown, state=OrderState.UNKNOWN), ()
-    if reference.order_date < trading_date:
+        return replace(
+            unknown,
+            state=OrderState.UNKNOWN if order.state in (OrderState.PENDING, OrderState.SUBMITTING) else order.state,
+        ), ()
+    if reference.order_date < trading_date and not manual_history:
         history = result.history
         if (
             history is None

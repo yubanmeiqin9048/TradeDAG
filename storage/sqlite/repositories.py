@@ -16,11 +16,13 @@ from contracts.configuration import ConfigurationSnapshot
 from contracts.core import TaskProgress
 from contracts.errors import StorageUnavailable
 from contracts.portfolio import Ledger
+from contracts.recovery import RecoveryState
 from contracts.storage import AcceptanceTransaction, Transaction
 from storage.sqlite.acceptance_records import load_acceptance
 from storage.sqlite.database import initialize_database, open_database
-from storage.sqlite.models import AcceptanceEvidenceRecord, LedgerRecord, TaskRecord
+from storage.sqlite.models import AcceptanceEvidenceRecord, LedgerRecord, RecoveryRecord, TaskRecord
 from storage.sqlite.records import load_ledger, load_task
+from storage.sqlite.recovery_records import load_recovery
 from storage.sqlite.transaction import SQLiteTransaction
 
 
@@ -84,6 +86,17 @@ class SQLiteStorage:
             with Session(self._engine) as session:
                 record = session.scalar(select(TaskRecord).where(TaskRecord.request_id == request_id))
                 return load_task(record.payload) if record is not None else None
+
+    def get_recovery(self) -> RecoveryState:
+        """
+        返回已提交的独立恢复事实。
+        """
+        with self._lock:
+            self._check_open()
+            with Session(self._engine) as session:
+                record = session.get(RecoveryRecord, 1)
+                assert record is not None
+                return load_recovery(record.payload)
 
     @contextmanager
     def acceptance_transaction(self) -> Generator[AcceptanceTransaction]:

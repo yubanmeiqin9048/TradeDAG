@@ -875,6 +875,7 @@ def dump_task(value: TaskProgress) -> str:
                     _order(item.order_evidence) if item.order_evidence else None,
                     [_cancel(action) for action in item.cancel_actions],
                     item.board.value if item.board else None,
+                    _reference(item.reconciled_reference) if item.reconciled_reference else None,
                 ]
                 for item in value.orders
             ],
@@ -942,6 +943,7 @@ def load_task(payload: str) -> TaskProgress:
                 _read_order(item[8]) if item[8] else None,
                 tuple(_read_cancel(action) for action in item[9]),
                 Board(item[10]) if item[10] else None,
+                _read_reference(item[11]) if item[11] else None,
             )
             for item in value[11]
         ),
