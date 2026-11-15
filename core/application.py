@@ -1,0 +1,90 @@
+"""
+统一同步核心入口，持久接收请求并串行驱动最小闭环。
+"""
+
+from collections import deque
+from datetime import timedelta, timezone
+from threading import RLock
+from uuid import uuid4
+
+from contracts.common import Clock, RunContext
+from contracts.core import OperationRequest, TaskProgress, TaskStatus
+from contracts.errors import RequestConflict, StorageUnavailable
+from contracts.portfolio import Ledger
+from contracts.storage import CommitOutcome, Storage
+from core.workflow import Workflow
+
+BEIJING = timezone(timedelta(hours=8))
+
+
+class Application:
+    """
+    构造不查询来源、不启动线程；调用方显式驱动 run_next 和 reconcile。
+    """
+
+    def __init__(self, storage: Storage, clock: Clock, workflow: Workflow) -> None:
+        self._storage = storage
+        self._clock = clock
+        self._workflow = workflow
+        self._pending: deque[str] = deque()
+        self._lock = RLock()
+
+    def submit(self, request: OperationRequest) -> TaskProgress:
+        """
+        原子接收请求与快照；重复请求返回原进度，不加入发送队列。
+        """
+        with self._lock, self._storage.transaction() as transaction:
+            previous = transaction.get_task(request.request_id)
+            if previous is not None:
+                if previous.request != request:
+                    raise RequestConflict("请求标识已用于其他股池，请使用新请求。")
+                return previous
+            snapshot = transaction.get_configuration(request.pool_id)
+            context = RunContext(
+                request.request_id,
+                str(uuid4()),
+                request.pool_id,
+                self._clock.now().astimezone(BEIJING).date(),
+                snapshot.version,
+                snapshot.snapshot_id,
+            )
+            task = TaskProgress(request, context, snapshot, TaskStatus.QUEUED)
+            transaction.put_task(task)
+            if transaction.commit() != CommitOutcome.COMMITTED:
+                raise StorageUnavailable("请求提交失败或无法确认，请核对本地记录。")
+            self._pending.append(request.request_id)
+            return task
+
+    def run_next(self) -> TaskProgress | None:
+        """
+        推进本实例可靠接收的一个任务；重建实例不自动补跑旧任务。
+        """
+        with self._lock:
+            if not self._pending:
+                return None
+            request_id = self._pending.popleft()
+            task = self._storage.get_task(request_id)
+            assert task is not None
+            return self._workflow.execute(task)
+
+    def get_progress(self, request_id: str) -> TaskProgress | None:
+        """
+        仅返回可靠存储中已有的任务事实。
+        """
+        return self._storage.get_task(request_id)
+
+    def get_ledger(self) -> Ledger:
+        """
+        返回已提交账本，不暴露事务或实现细节。
+        """
+        return self._storage.get_ledger()
+
+    def reconcile(self, request_id: str) -> TaskProgress:
+        """
+        串行查询既有委托并核算，绝不补发。
+        """
+        with self._lock:
+            task = self._storage.get_task(request_id)
+            if task is None:
+                raise RequestConflict("请求不存在，请先确认请求标识。")
+            return self._workflow.reconcile(task)
