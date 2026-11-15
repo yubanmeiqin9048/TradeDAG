@@ -3,12 +3,16 @@
 工作树 `C:/Users/zhang/Downloads/trading/.worktrees/issue-42`，分支 `codex/issue-42`。
 基于 #39 集成 `f804734edddfcc975b2ffa512816c15ec75adb7e`；已执行
 `git merge-base --is-ancestor f804734 HEAD`。结束前执行
-`git merge --no-edit codex/spec-38`，结果 `Already up to date`，集成 tip 仍为上述提交。
+`git merge --no-edit codex/spec-38` 首次结果 `Already up to date`。
+#42 实现提交 `ddae5725c6d5e119c8e3c9a52c1b7bb850086e32` 后再次检查，集成已更新至
+`82819531322bbf21efdc53635c307dffe3347e26`（含 #40）；已无冲突合入，
+合并提交为 `5f02e9116c74c444d5709ec3d3e62b5f45f8b840`，并通过集成 ancestry 检查。
 
 ## 范围与接口
 
 只增加 `market/`、历史/日历标准库合同及 `tests/modules/market/`。
-未编辑 core、storage、terminal、旧 backend 或发行入口，未实现实时 #44、市场规则 #45。
+本票未编辑 core、storage、terminal、旧 backend 或发行入口，未实现实时 #44、市场规则 #45。
+最终分支中的 storage/app 改动来自最新集成 #40，未在本票重写。
 
 - 消费方通过 `HistoricalMarket.history(HistoryRequest, Deadline)` 和
   `calendar(CalendarRequest, Deadline)` 获取不可变结果；价格金额为元、数量为股、涨幅为百分数。
@@ -56,6 +60,11 @@
 - `ruff check backend`：108 条既存错误，未批量修改。
 - `ruff format --check backend`：43 文件既存失败、12 文件通过，未批量修改。
 - `git diff --check`：通过。
+
+合入 #40 后另执行 `ruff check contracts core market storage app tests`、
+`ruff format --check contracts core market storage app tests`（61 文件）及
+`ty check backend contracts core market storage app tests --python C:/Users/zhang/Downloads/trading/.venv`，均通过。
+合并后完整 `python -m pytest -q`：271 passed、44 subtests passed，1 条相同既存弃用警告。
 
 真实来源历史覆盖、除权/远历史参考价、跨市场日历适用性、日期推导以及生产资源现场验收均未执行。
 离线结果不开放真实交易。发行依赖及新根布局由 #55 承接；本票没有改变 pyproject 的旧打包选择。
