@@ -24,8 +24,17 @@ from storage.config import (
     FORMAT_ID,
     REINITIALIZE,
 )
+from storage.sqlite.acceptance_records import load_acceptance
 from storage.sqlite.migrations.v0001 import initialize
-from storage.sqlite.models import Base, ConfigurationRecord, DatabaseIdentity, LedgerRecord, PoolDayRecord, TaskRecord
+from storage.sqlite.models import (
+    AcceptanceEvidenceRecord,
+    Base,
+    ConfigurationRecord,
+    DatabaseIdentity,
+    LedgerRecord,
+    PoolDayRecord,
+    TaskRecord,
+)
 from storage.sqlite.records import (
     dump_configuration,
     dump_ledger,
@@ -144,6 +153,9 @@ def open_database(path: Path) -> Engine:
             for record in session.scalars(select(PoolDayRecord)):
                 day = load_pool_day(record.payload)
                 if day.pool_id != record.pool_id or day.trading_date.isoformat() != record.trading_date:
+                    raise ValueError
+            for record in session.scalars(select(AcceptanceEvidenceRecord)):
+                if load_acceptance(record.payload).evidence_id != record.evidence_id:
                     raise ValueError
     except (ValueError, TypeError, KeyError, IndexError, InvalidOperation, SQLAlchemyError):
         engine.dispose()

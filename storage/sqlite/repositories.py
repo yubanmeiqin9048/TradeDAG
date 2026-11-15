@@ -11,13 +11,15 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from contracts.acceptance import AcceptanceRecord
 from contracts.configuration import ConfigurationSnapshot
 from contracts.core import TaskProgress
 from contracts.errors import StorageUnavailable
 from contracts.portfolio import Ledger
-from contracts.storage import Transaction
+from contracts.storage import AcceptanceTransaction, Transaction
+from storage.sqlite.acceptance_records import load_acceptance
 from storage.sqlite.database import initialize_database, open_database
-from storage.sqlite.models import LedgerRecord, TaskRecord
+from storage.sqlite.models import AcceptanceEvidenceRecord, LedgerRecord, TaskRecord
 from storage.sqlite.records import load_ledger, load_task
 from storage.sqlite.transaction import SQLiteTransaction
 
@@ -82,6 +84,34 @@ class SQLiteStorage:
             with Session(self._engine) as session:
                 record = session.scalar(select(TaskRecord).where(TaskRecord.request_id == request_id))
                 return load_task(record.payload) if record is not None else None
+
+    @contextmanager
+    def acceptance_transaction(self) -> Generator[AcceptanceTransaction]:
+        """
+        使用相同短工作单元可靠性保存验收，不扩大交易核心所需接口。
+        """
+        with self._lock:
+            self._check_open()
+            with Session(self._engine, autoflush=False, expire_on_commit=False) as session:
+                transaction = SQLiteTransaction(session)
+                try:
+                    yield transaction
+                finally:
+                    transaction.rollback()
+
+    def acceptance_records(self) -> tuple[AcceptanceRecord, ...]:
+        """
+        返回所有已提交的类型化证据；不以插入顺序推定验收时间。
+        """
+        with self._lock:
+            self._check_open()
+            with Session(self._engine) as session:
+                return tuple(
+                    load_acceptance(record.payload)
+                    for record in session.scalars(
+                        select(AcceptanceEvidenceRecord).order_by(AcceptanceEvidenceRecord.evidence_id)
+                    )
+                )
 
     def tasks(self) -> tuple[TaskProgress, ...]:
         """
