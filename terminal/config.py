@@ -20,5 +20,9 @@ class XiadanConfig:
     def __post_init__(self) -> None:
         if not self.account_id or self.account_id != self.account_id.strip():
             raise ValueError("终端必须配置完整绑定账户身份。")
-        if not isfinite(self.timeout_seconds) or self.timeout_seconds <= 0:
+        if (
+            type(self.timeout_seconds) not in (int, float)
+            or not isfinite(self.timeout_seconds)
+            or self.timeout_seconds <= 0
+        ):
             raise ValueError("终端总时间预算必须为有限正秒数。")

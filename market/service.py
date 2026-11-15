@@ -8,7 +8,7 @@ from decimal import Decimal
 from math import isfinite
 from uuid import uuid4
 
-from contracts.common import Clock, Deadline, Security
+from contracts.common import Clock, Deadline, Security, current_deadline
 from contracts.market import (
     CalendarDay,
     CalendarRequest,
@@ -342,16 +342,14 @@ class MarketService:
         """
         from contracts.common import Exchange
 
-        result = self.calendar(
-            CalendarRequest(Exchange.SH, trading_date, trading_date), Deadline(self.clock.monotonic() + 5)
-        )
+        result = self.calendar(CalendarRequest(Exchange.SH, trading_date, trading_date), current_deadline(self.clock))
         return self._today() == trading_date and any(day.is_trading_day is True for day in result.days)
 
     def snapshot(self, security: Security, trading_date: date, deadline: Deadline | None = None) -> MarketSnapshot:
         """
         最小核心视图由统一实时及固定开盘结果投影；详细消费方使用相同结果及版本。
         """
-        budget = deadline or Deadline(self.clock.monotonic() + 5)
+        budget = deadline or current_deadline(self.clock)
         quote = self.quote(
             QuoteRequest(security, trading_date, (QuoteField.LAST, QuoteField.TRADING), 1), budget, refresh=True
         )

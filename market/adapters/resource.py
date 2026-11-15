@@ -52,7 +52,7 @@ class SerialResource:
                 self.gate.release()
                 done.set()
 
-        worker = Thread(target=execute, name="market-sdk", daemon=True)
+        worker = Thread(target=execute, name="market-sdk", daemon=False)
         try:
             worker.start()
         except BaseException:
