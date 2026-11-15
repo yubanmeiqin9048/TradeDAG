@@ -32,11 +32,12 @@ class TaskStatus(StrEnum):
 
 class OperationAction(StrEnum):
     """
-    候选拉取与买入闭环共用接收、快照及串行队列，拉取不会发送委托。
+    候选拉取、独立筛选与买入共用接收、快照及串行队列；前两者不会发送委托。
     """
 
     BUY = "buy"
     PULL_CANDIDATES = "pull_candidates"
+    SCREEN_CANDIDATES = "screen_candidates"
 
 
 @dataclass(frozen=True)
