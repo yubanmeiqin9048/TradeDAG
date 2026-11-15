@@ -1,24 +1,38 @@
 """
-组合历史日线与共用日历，保留逐项来源、已知冲突和不可变获取版本。
+统一历史、日历、实时与固定开盘，保留逐项来源、已知冲突和不可变获取版本。
 """
 
 from dataclasses import replace
 from datetime import date, timedelta, timezone
+from decimal import Decimal
+from math import isfinite
+from uuid import uuid4
 
-from contracts.common import Clock, Deadline
+from contracts.common import Clock, Deadline, Security
 from contracts.market import (
     CalendarDay,
     CalendarRequest,
     CalendarResult,
     DailyBar,
     DailyField,
+    FieldEvidence,
     FieldValue,
     HistoryRequest,
     HistoryResult,
+    InputEvidence,
     MarketIssue,
+    MarketSnapshot,
+    OpeningRequest,
+    OpeningResult,
+    PhaseResolver,
+    QuoteEvidence,
+    QuoteField,
+    QuoteRequest,
+    QuoteResult,
+    QuoteValue,
     ResultStatus,
 )
-from market.adapters.base import HistorySource
+from market.adapters.base import HistorySource, MarketSource, SourceQuote
 from market.validation import equivalent, validate_bar
 
 _BEIJING = timezone(timedelta(hours=8))
@@ -36,20 +50,325 @@ def _status(available: int, total: int) -> ResultStatus:
 
 class MarketService:
     """
-    仅实现历史与日历合同；来源显式注入，构造不启动工作或连接。
+    一个服务组合两源；阶段由规则能力注入，缺少阶段或日期证据时实时不可交易。
 
     历史缓存键包含请求字段、证券、窗口和截止日；refresh 发布新版本，不改旧输入。
     """
 
-    def __init__(self, primary: HistorySource, supplement: HistorySource, clock: Clock) -> None:
+    def __init__(
+        self, primary: MarketSource, supplement: HistorySource, clock: Clock, phases: PhaseResolver | None = None
+    ) -> None:
         self.primary = primary
         self.supplement = supplement
         self.clock = clock
+        self.phases = phases
+        self._quotes: dict[QuoteRequest, SourceQuote] = {}
+        self._openings: dict[OpeningRequest, OpeningResult] = {}
         self._histories: dict[tuple[HistoryRequest, date], HistoryResult] = {}
         self._calendars: dict[CalendarRequest, CalendarResult] = {}
         self._calendar_conflicts: dict[date, CalendarDay] = {}
         self._calendar_observed: dict[date, CalendarDay] = {}
         self._field_conflicts: dict[tuple[object, date, DailyField], FieldValue] = {}
+
+    def _identity(self, security: Security) -> None:
+        if (
+            not security.confirmed
+            or len(security.code) != 6
+            or not security.code.isascii()
+            or not security.code.isdigit()
+        ):
+            raise ValueError("行情请求证券身份未确认或代码非法")
+
+    def _evidence_reason(
+        self, evidence: tuple[QuoteEvidence, ...], security: Security, trading_date: date, *, fixed: bool = False
+    ) -> str:
+        if self._today() != trading_date:
+            return "日期未确认：已跨本次北京时间交易日"
+        if not evidence or any(item.trading_date != trading_date or not item.date_basis for item in evidence):
+            return "日期未确认：逐证券日期推导待实际验证或不属于本次交易日"
+        now, mono = self.clock.now(), self.clock.monotonic()
+        for item in evidence:
+            if item.fetched_at.utcoffset() is None or not isfinite(item.fetched_monotonic):
+                return "获取时刻非法"
+            wall_age, mono_age = (now - item.fetched_at).total_seconds(), mono - item.fetched_monotonic
+            if wall_age < 0 or mono_age < 0:
+                return "获取时刻来自未来"
+            if item.source_time is not None and (
+                item.source_time.utcoffset() is None
+                or item.source_time > now
+                or item.source_time.astimezone(_BEIJING).date() != trading_date
+            ):
+                return "源时刻来自未来或日期不一致"
+            if fixed:
+                continue
+            source = item.source_time
+            if source is None or source.utcoffset() is None:
+                return "源时刻未确认"
+            if source.astimezone(_BEIJING).date() != trading_date:
+                return "源时刻日期不一致"
+            if not all(0 <= age <= 5 for age in ((now - source).total_seconds(), wall_age, mono_age)):
+                return "三路年龄过期或来自未来，须均在闭区间零至五秒"
+            if (
+                self.phases is None
+                or item.phase is None
+                or self.phases.phase(security, source) != item.phase
+                or self.phases.phase(security, now) != item.phase
+            ):
+                return "交易阶段未确认或不一致"
+        return ""
+
+    def quote(self, request: QuoteRequest, deadline: Deadline, *, refresh: bool = False) -> QuoteResult:
+        """
+        对缓存和新响应执行同一三路年龄检查；不向 BaoStock 或候选来源回退实时报价。
+        """
+        self._identity(request.security)
+        if not 0 <= request.depth <= 5 or not (request.fields or request.depth):
+            raise ValueError("实时请求须有字段或零至五档盘口需求")
+        raw = self._quotes.get(request)
+        if refresh or raw is None:
+            raw = self.primary.quote(request.security, request.depth, QuoteField.TRADING in request.fields, deadline)
+            self._quotes[request] = raw
+            self._observe_opening(OpeningRequest(request.security, request.trading_date), raw)
+        issues = list(raw.issues)
+        fields: list[QuoteValue] = []
+        for item in raw.fields:
+            reason = item.reason or self._evidence_reason(item.evidence, request.security, request.trading_date)
+            if item.value is None:
+                reason = item.reason or "缺字段或无有效价格"
+            fields.append(replace(item, usable=not reason, reason=reason))
+        for field in request.fields:
+            item = next((item for item in fields if item.field == field), QuoteValue(field, None, reason="缺字段"))
+            if not item.usable:
+                issues.append(
+                    MarketIssue("unusable_field", "combined", f"{field.value}：{item.reason}", request.trading_date)
+                )
+        book = raw.book
+        if book is not None:
+            reason = self._evidence_reason(book.evidence, request.security, request.trading_date)
+            if book.missing_bids or book.missing_asks:
+                reason = f"{reason}；盘口覆盖不足" if reason else "盘口覆盖不足"
+            book = replace(book, usable=not reason, reason=reason)
+        if request.depth and (book is None or not book.usable):
+            issues.append(
+                MarketIssue("coverage", "combined", book.reason if book else "未返回盘口", request.trading_date)
+            )
+        count = sum(any(item.field == field and item.usable for item in fields) for field in request.fields)
+        count += int(bool(request.depth and book is not None and book.usable))
+        return QuoteResult(
+            request, tuple(fields), book, _status(count, len(request.fields) + bool(request.depth)), tuple(issues)
+        )
+
+    def _fixed_value(self, item: QuoteValue, request: OpeningRequest) -> QuoteValue:
+        reason = item.reason or self._evidence_reason(item.evidence, request.security, request.trading_date, fixed=True)
+        if not isinstance(item.value, Decimal) or not item.value.is_finite() or item.value <= 0:
+            reason = item.reason or "缺少有效价格"
+        if item.field == QuoteField.OPEN and not all(e.opening_formed for e in item.evidence):
+            reason = "实际开盘尚未确认形成"
+        return replace(item, usable=not reason, reason=reason)
+
+    def _observe_opening(self, request: OpeningRequest, raw: SourceQuote) -> None:
+        previous = self._openings.get(request)
+        values = []
+        issues = list(raw.issues)
+        for field in (QuoteField.OPEN, QuoteField.PRECLOSE):
+            incoming = next((x for x in raw.fields if x.field == field), QuoteValue(field, None))
+            incoming = self._fixed_value(incoming, request)
+            old = (previous.opening if field == QuoteField.OPEN else previous.preclose) if previous else None
+            # 未确认日期的响应不能修订已有同日证据；已知冲突则持续保留。
+            if old is not None and (old.observations or not incoming.usable):
+                incoming = old
+            elif old is not None and old.usable and incoming.usable:
+                sources = {e.source_id for e in old.evidence}
+                if sources != {e.source_id for e in incoming.evidence} and not self._opening_equivalent(old, incoming):
+                    incoming = self._opening_conflict(old, incoming)
+                    issues.append(MarketIssue("conflict", "combined", incoming.reason, request.trading_date))
+            values.append(incoming)
+        opening, preclose = values
+        if previous is not None:
+            issues.extend(issue for issue in previous.issues if issue.code == "conflict")
+        unique_issues = tuple(dict.fromkeys(issues))
+        percent = None
+        if opening.usable and preclose.usable:
+            assert isinstance(opening.value, Decimal) and isinstance(preclose.value, Decimal)
+            percent = (opening.value / preclose.value - 1) * 100
+        status = _status(int(opening.usable) + int(preclose.usable), 2)
+        result = OpeningResult(request, opening, preclose, percent, uuid4().hex, status, unique_issues)
+        if previous is not None and (previous.opening, previous.preclose, previous.issues) == (
+            opening,
+            preclose,
+            unique_issues,
+        ):
+            result = previous
+        self._openings[request] = result
+
+    def _opening_equivalent(self, left: QuoteValue, right: QuoteValue) -> bool:
+        def as_daily(item: QuoteValue) -> FieldValue:
+            evidence = tuple(
+                FieldEvidence(
+                    e.source_id,
+                    e.trading_date,
+                    e.fetched_at,
+                    e.fetched_monotonic,
+                    e.version,
+                    e.sdk_version,
+                    quantum=e.quantum,
+                    rounding=e.rounding,
+                )
+                for e in item.evidence
+                if e.trading_date is not None
+            )
+            return FieldValue(DailyField(item.field.value), item.value, evidence)
+
+        return equivalent(as_daily(left), as_daily(right))
+
+    def _opening_conflict(self, left: QuoteValue, right: QuoteValue) -> QuoteValue:
+        assert left.value is not None and right.value is not None
+        return QuoteValue(
+            left.field, None, left.evidence + right.evidence, False, "同日开盘字段来源冲突", (left.value, right.value)
+        )
+
+    def opening(self, request: OpeningRequest, deadline: Deadline, *, refresh: bool = False) -> OpeningResult:
+        """
+        实际开盘与同日有效昨收计算百分数；只补已发布同日字段，固定证据不套五秒。
+        """
+        self._identity(request.security)
+        old = self._openings.get(request)
+        if old is None or refresh:
+            self.quote(
+                QuoteRequest(request.security, request.trading_date, (QuoteField.OPEN, QuoteField.PRECLOSE)),
+                deadline,
+                refresh=refresh,
+            )
+            old = self._openings.get(request)
+        if old is None:
+            old = OpeningResult(
+                request,
+                QuoteValue(QuoteField.OPEN, None),
+                QuoteValue(QuoteField.PRECLOSE, None),
+                None,
+                uuid4().hex,
+                ResultStatus.UNAVAILABLE,
+            )
+        opening, preclose = self._fixed_value(old.opening, request), self._fixed_value(old.preclose, request)
+        issues = list(old.issues)
+        if refresh or not (opening.usable and preclose.usable):
+            supplement = self.supplement.history(request.security, request.trading_date, request.trading_date, deadline)
+            issues.extend(supplement.issues)
+            for bar in supplement.bars:
+                if (
+                    bar.security != request.security
+                    or bar.trading_date != request.trading_date
+                    or not validate_bar(bar)
+                ):
+                    issues.append(
+                        MarketIssue("invalid_record", self.supplement.source_id, "开盘补充记录身份、日期或数值非法")
+                    )
+                    continue
+                for field in (DailyField.OPEN, DailyField.PRECLOSE):
+                    value = bar.get(field)
+                    evidence = tuple(
+                        QuoteEvidence(
+                            e.source_id,
+                            e.trading_date,
+                            e.source_time,
+                            e.fetched_at,
+                            e.fetched_monotonic,
+                            e.version,
+                            e.sdk_version,
+                            e.date_basis,
+                            opening_formed=True,
+                            quantum=e.quantum,
+                            rounding=e.rounding,
+                        )
+                        for e in value.evidence
+                    )
+                    incoming = self._fixed_value(QuoteValue(QuoteField(field.value), value.value, evidence), request)
+                    if field == DailyField.OPEN and bar.get(DailyField.TRADING).value is not True:
+                        incoming = replace(incoming, usable=False, reason="补充记录未确认已形成实际开盘")
+                    current = opening if field == DailyField.OPEN else preclose
+                    if current.observations:
+                        continue
+                    if incoming.usable:
+                        if current.usable and not self._opening_equivalent(current, incoming):
+                            current = self._opening_conflict(current, incoming)
+                            issues.append(
+                                MarketIssue("conflict", "combined", current.reason, request.trading_date, field)
+                            )
+                        elif current.usable:
+                            current = replace(current, evidence=current.evidence + incoming.evidence)
+                        elif not current.usable:
+                            current = incoming
+                    if field == DailyField.OPEN:
+                        opening = current
+                    else:
+                        preclose = current
+        percent = None
+        if opening.usable and preclose.usable:
+            assert isinstance(opening.value, Decimal) and isinstance(preclose.value, Decimal)
+            percent = (opening.value / preclose.value - 1) * 100
+        issues.extend(
+            MarketIssue("opening_unavailable", "combined", item.reason or "缺字段", request.trading_date)
+            for item in (opening, preclose)
+            if not item.usable
+        )
+        result = OpeningResult(
+            request,
+            opening,
+            preclose,
+            percent,
+            uuid4().hex,
+            _status(int(opening.usable) + int(preclose.usable), 2),
+            tuple(dict.fromkeys(issues)),
+        )
+        if (old.opening, old.preclose, old.issues) == (opening, preclose, result.issues):
+            result = old
+        self._openings[request] = result
+        return result
+
+    def is_trading_date(self, trading_date: date) -> bool:
+        """
+        最小核心合同沿用同一日历服务，绝不按星期或最近交易日推定。
+        """
+        from contracts.common import Exchange
+
+        result = self.calendar(
+            CalendarRequest(Exchange.SH, trading_date, trading_date), Deadline(self.clock.monotonic() + 5)
+        )
+        return self._today() == trading_date and any(day.is_trading_day is True for day in result.days)
+
+    def snapshot(self, security: Security, trading_date: date, deadline: Deadline | None = None) -> MarketSnapshot:
+        """
+        最小核心视图由统一实时及固定开盘结果投影；详细消费方使用相同结果及版本。
+        """
+        budget = deadline or Deadline(self.clock.monotonic() + 5)
+        quote = self.quote(
+            QuoteRequest(security, trading_date, (QuoteField.LAST, QuoteField.TRADING), 1), budget, refresh=True
+        )
+        opening = self.opening(OpeningRequest(security, trading_date), budget)
+        quote = self.quote(quote.request, budget)
+        book = quote.book
+        ask = next((level.price for level in book.asks if level.rank == 1), None) if book else None
+        valid = (
+            quote.status == ResultStatus.AVAILABLE and quote.get(QuoteField.TRADING).value is True and ask is not None
+        )
+        inputs = tuple(e for item in quote.fields if item.field in quote.request.fields for e in item.evidence)
+        inputs += book.evidence if book is not None else ()
+        evidence = tuple(
+            InputEvidence(e.source_id, trading_date, e.source_time, e.fetched_at, e.fetched_monotonic, e.version, True)
+            for e in inputs
+            if e.source_time is not None and valid
+        )
+        return MarketSnapshot(
+            security,
+            trading_date,
+            ask,
+            opening.percent,
+            evidence,
+            valid,
+            "" if valid else "实时价格、盘口或当前状态证据不足",
+            quote,
+            opening,
+        )
 
     def _today(self) -> date:
         return self.clock.now().astimezone(_BEIJING).date()
