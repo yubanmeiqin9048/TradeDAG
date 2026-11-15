@@ -3,14 +3,15 @@
 """
 
 from collections import deque
+from dataclasses import replace
 from datetime import timedelta, timezone
 from decimal import Decimal
 from threading import RLock
 from uuid import uuid4
 
-from contracts.common import Clock, RunContext
+from contracts.common import Clock, RunContext, Side
 from contracts.configuration import ConfigurationSnapshot, PoolConfiguration
-from contracts.core import OperationAction, OperationRequest, TaskProgress, TaskStatus
+from contracts.core import OperationAction, OperationRequest, OperationTrigger, OrderState, TaskProgress, TaskStatus
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
 from contracts.pools import Pools, PoolView
 from contracts.portfolio import Ledger
@@ -90,6 +91,8 @@ class Application:
                 OperationAction.BUY,
                 OperationAction.PULL_CANDIDATES,
                 OperationAction.SCREEN_CANDIDATES,
+                OperationAction.SELL,
+                OperationAction.SELL_RESUME,
             ):
                 raise ContractViolation("action：不支持的核心动作。")
             previous = transaction.get_task(request.request_id)
@@ -98,6 +101,30 @@ class Application:
                     raise RequestConflict("请求标识已用于其他股池或动作，请使用新请求。")
                 return previous
             snapshot = transaction.get_configuration(request.pool_id)
+            if request.action == OperationAction.SELL_RESUME:
+                originals = tuple(
+                    order
+                    for saved in self._storage.tasks()
+                    for order in saved.orders
+                    if order.order_id == request.resume_order_id
+                )
+                if len(originals) != 1:
+                    raise RequestConflict("人工卖出恢复必须指定已有原卖单。")
+                original = originals[0]
+                if (
+                    request.trigger != OperationTrigger.MANUAL
+                    or original.side != Side.SELL
+                    or original.state not in (OrderState.REJECTED, OrderState.CANCELLED_REMAINING)
+                    or original.plan.context.pool_id != request.pool_id
+                    or original.plan.security != request.security
+                ):
+                    raise ContractViolation("仅可人工恢复具体已拒绝或已撤余量的原卖单。")
+                ledger = transaction.get_ledger()
+                if any(
+                    (pause.security is None or pause.security == request.security) and not pause.sell_only
+                    for pause in ledger.pauses
+                ):
+                    raise ContractViolation("账户或证券暂停未解除，不能恢复卖出。")
             context = RunContext(
                 request.request_id,
                 str(uuid4()),
@@ -108,10 +135,46 @@ class Application:
             )
             task = TaskProgress(request, context, snapshot, TaskStatus.QUEUED)
             transaction.put_task(task)
+            if request.action == OperationAction.SELL_RESUME:
+                transaction.put_ledger(
+                    replace(
+                        ledger,
+                        pauses=tuple(
+                            pause
+                            for pause in ledger.pauses
+                            if not (
+                                pause.sell_only
+                                and pause.pool_id == request.pool_id
+                                and pause.security == request.security
+                            )
+                        ),
+                    )
+                )
             if transaction.commit() != CommitOutcome.COMMITTED:
                 raise StorageUnavailable("请求提交失败或无法确认，请核对本地记录。")
             self._pending.append(request.request_id)
             return task
+
+    def sell_resume(self, request_id: str, order_id: str) -> TaskProgress:
+        """
+        人工按原拒绝或已撤余量卖单接收恢复请求；随后重新检查当前条件和剩余份额。
+        """
+        with self._lock:
+            original = next(
+                (order for task in self._storage.tasks() for order in task.orders if order.order_id == order_id), None
+            )
+            if original is None:
+                raise RequestConflict("原卖单不存在。")
+            return self.submit(
+                OperationRequest(
+                    request_id,
+                    original.plan.context.pool_id,
+                    OperationAction.SELL_RESUME,
+                    OperationTrigger.MANUAL,
+                    original.plan.security,
+                    order_id,
+                )
+            )
 
     def run_next(self) -> TaskProgress | None:
         """
@@ -123,6 +186,8 @@ class Application:
             request_id = self._pending.popleft()
             task = self._storage.get_task(request_id)
             assert task is not None
+            if task.request.action in (OperationAction.SELL, OperationAction.SELL_RESUME):
+                return self._workflow.sell(task)
             if task.request.action == OperationAction.PULL_CANDIDATES:
                 if self._pools is None:
                     raise ContractViolation("股池能力未配置。")

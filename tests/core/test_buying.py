@@ -15,6 +15,7 @@ from contracts.common import Exchange, Security
 from contracts.configuration import BuyingConfiguration, PoolConfiguration
 from contracts.core import OperationRequest, OperationTrigger, TaskStatus
 from contracts.errors import RequestConflict, StorageUnavailable
+from contracts.execution_rules import BuyPlan
 from contracts.lifecycle import ExecutionMode
 from contracts.market import ResultStatus
 from contracts.pools import Candidate
@@ -24,6 +25,7 @@ from contracts.terminal import AccountPosition, ExternalOrderReference, FillEvid
 from core.application import Application
 from core.workflow import Workflow
 from execution_rules.buying import BuyingService
+from execution_rules.selling import SellingService
 from portfolio.service import PortfolioService
 from storage.config import DATABASE_VERSION
 from storage.sqlite.repositories import SQLiteStorage
@@ -71,6 +73,7 @@ class BuyingScenario:
             rule_inputs=self.rule_inputs,
             mode=ExecutionMode.SIMULATION,
             send_gate=self.send_gate,
+            selling=SellingService(),
         )
         return Application(self.storage, self.clock, workflow)
 
@@ -102,7 +105,11 @@ def test_full_batch_keeps_fixed_cash_allocation_and_atomic_order_identities(tmp_
         ("000001", 400, Decimal(10)),
         ("000002", 400, Decimal(10)),
     ]
-    assert [item.plan.allocation for item in progress.orders] == [Decimal(5000), Decimal(5000)]
+    assert all(isinstance(item.plan, BuyPlan) for item in progress.orders)
+    assert [item.plan.allocation for item in progress.orders if isinstance(item.plan, BuyPlan)] == [
+        Decimal(5000),
+        Decimal(5000),
+    ]
     assert len({item.order_id for item in progress.orders}) == 2
     assert [item.amount for item in app.get_ledger().reservations] == [Decimal(4005), Decimal(4005)]
     storage.close()
@@ -395,6 +402,7 @@ def test_invalid_star_minimum_does_not_redistribute_allocation_to_second_stock(t
     assert progress is not None
     assert [request.quantity for request in scenario.terminal.sent] == [100]
     assert progress.buy_items[0].plan is None
+    assert isinstance(progress.orders[0].plan, BuyPlan)
     assert progress.orders[0].plan.allocation == Decimal(1500)
     storage.close()
 
@@ -460,9 +468,15 @@ def test_slots_keep_configured_fraction_and_principal_excludes_fee_and_other_poo
     app.submit(OperationRequest("buy", "pool-1"))
     progress = app.run_next()
     assert progress is not None and progress.status == TaskStatus.AWAITING_FILLS
-    assert [order.plan.allocation for order in progress.orders] == [Decimal(5000), Decimal(5000)]
+    assert [order.plan.allocation for order in progress.orders if isinstance(order.plan, BuyPlan)] == [
+        Decimal(5000),
+        Decimal(5000),
+    ]
     assert [order.plan.quantity for order in progress.orders] == [400, 400]
-    assert [order.plan.principal for order in progress.orders] == [Decimal(4000), Decimal(4000)]
+    assert [order.plan.principal for order in progress.orders if isinstance(order.plan, BuyPlan)] == [
+        Decimal(4000),
+        Decimal(4000),
+    ]
     storage.close()
 
 
@@ -549,8 +563,10 @@ def test_saved_execution_identity_and_possible_send_evidence_cannot_be_erased(tm
     storage.close()
 
 
-@pytest.mark.parametrize("toml_version,identity_version", [(4, 4), (5, 5), (6, 6), (6, 7), (7, 6)])
-def test_db7_has_matching_versions_and_old_formats_are_preserved_on_rejection(
+@pytest.mark.parametrize(
+    "toml_version,identity_version", [(4, 4), (5, 5), (5, 6), (6, 5), (6, 6), (7, 7), (7, 8), (8, 7)]
+)
+def test_db8_has_matching_versions_and_old_formats_are_preserved_on_rejection(
     tmp_path: Path, toml_version: int, identity_version: int
 ) -> None:
     scenario, storage = buying_scenario(tmp_path)
@@ -561,12 +577,12 @@ def test_db7_has_matching_versions_and_old_formats_are_preserved_on_rejection(
     path = tmp_path / "data"
     configuration = path / "config.toml"
     with configuration.open("rb") as file:
-        assert tomllib.load(file)["database_version"] == DATABASE_VERSION == 7
+        assert tomllib.load(file)["database_version"] == DATABASE_VERSION == 8
     with sqlite3.connect(path / "trading.sqlite3") as connection:
-        assert connection.execute("SELECT database_version FROM database_identity").fetchone() == (7,)
+        assert connection.execute("SELECT database_version FROM database_identity").fetchone() == (8,)
         connection.execute("UPDATE database_identity SET database_version=?", (identity_version,))
     configuration.write_text(
-        configuration.read_text(encoding="utf-8").replace("database_version = 7", f"database_version = {toml_version}"),
+        configuration.read_text(encoding="utf-8").replace("database_version = 8", f"database_version = {toml_version}"),
         encoding="utf-8",
     )
     before = {file.name: file.read_bytes() for file in path.iterdir()}

@@ -9,11 +9,65 @@ from decimal import Decimal
 from contracts.common import Side
 from contracts.core import OrderProgress, OrderState, TaskStatus
 from contracts.errors import ContractViolation
-from contracts.portfolio import Ledger
+from contracts.portfolio import Ledger, Portfolio, TradingPause
 from contracts.recovery import AccountQuantity, ExternalBoundary, RecoveryState
 from contracts.terminal import EvidenceKind, FillEvidence, OrderStatus, QueryRequest, QueryResult
 
 BEIJING = timezone(timedelta(hours=8))
+
+
+def account_prepared_orders(
+    ledger: Ledger,
+    prepared: tuple[tuple[OrderProgress, tuple[FillEvidence, ...]], ...],
+    portfolio: Portfolio,
+    now: datetime,
+) -> Ledger:
+    """
+    查询与人工核对共用成交核算及终态释放，保留 #49 的卖出 lot 分配和原单暂停。
+    """
+    for order, fills in prepared:
+        for fill in fills:
+            ledger = portfolio.account_fill(ledger, order.plan, order.order_id, fill)
+            ledger = replace(ledger, fills=(*ledger.fills, fill))
+        if order.status != TaskStatus.COMPLETED:
+            continue
+        ledger = replace(
+            ledger,
+            reservations=tuple(item for item in ledger.reservations if item.order_id != order.order_id),
+            sell_reservations=tuple(item for item in ledger.sell_reservations if item.order_id != order.order_id),
+        )
+        if order.side == Side.SELL and order.state in (OrderState.CANCELLED_REMAINING, OrderState.REJECTED):
+            if not any(
+                item.security == order.plan.security and item.pool_id == order.plan.context.pool_id and item.sell_only
+                for item in ledger.pauses
+            ):
+                ledger = replace(
+                    ledger,
+                    pauses=(
+                        *ledger.pauses,
+                        TradingPause(
+                            order.plan.security,
+                            order.plan.context.pool_id,
+                            "卖单已拒绝或已撤余量，须人工按原单恢复卖出。",
+                            now,
+                            True,
+                        ),
+                    ),
+                )
+            if not any(item.security == order.plan.security for item in ledger.sell_reservations):
+                ledger = replace(
+                    ledger,
+                    pauses=tuple(
+                        item
+                        for item in ledger.pauses
+                        if not (
+                            item.security == order.plan.security
+                            and item.pool_id is None
+                            and item.order_id == order.order_id
+                        )
+                    ),
+                )
+    return ledger
 
 
 def validate_query(result: QueryResult, request: QueryRequest, account_id: str, now: datetime) -> bool:

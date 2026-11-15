@@ -1,5 +1,5 @@
 """
-DB7 恢复记录的显式 JSON 映射，保留规范化人工 payload 与完整查询证据。
+DB8 恢复记录的显式 JSON 映射，保留规范化人工 payload 与完整查询证据。
 """
 
 import json

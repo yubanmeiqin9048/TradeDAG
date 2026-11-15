@@ -9,7 +9,7 @@ from typing import Protocol
 
 from contracts.common import Security
 from contracts.configuration import ConfigurationSnapshot
-from contracts.execution_rules import BuyingCapacity, BuyPlan
+from contracts.execution_rules import BuyingCapacity, BuyPlan, HoldingAge, LotAllocation, SellingCapacity, SellPlan
 from contracts.terminal import AccountSnapshot, FillEvidence
 
 
@@ -43,6 +43,20 @@ class Holding:
 
 
 @dataclass(frozen=True)
+class SellReservation:
+    """
+    与原卖单及计划身份绑定的份额预占，分配按实际成交日与 lot_id 固定。
+    """
+
+    order_id: str
+    plan_id: str
+    pool_id: str
+    security: Security
+    remaining_quantity: int
+    allocations: tuple[LotAllocation, ...]
+
+
+@dataclass(frozen=True)
 class HoldingLot:
     """
     实际成交日的不可变份额事实；本金不含费，cost 含费，供 T+1 与卖出核算。
@@ -57,18 +71,24 @@ class HoldingLot:
     quantity: int
     principal: Decimal
     cost: Decimal
+    duration_due: bool = False
+    timed_due: bool = False
 
 
 @dataclass(frozen=True)
 class TradingPause:
     """
     持久暂停；security 为空表示全账户，pool_id 为空表示跨股池约束。
+
+    sell_only 仅限制本池卖出；order_id 绑定可能发送约束，可靠终态仅解除原单自身约束。
     """
 
     security: Security | None
     pool_id: str | None
     reason: str
     created_at: datetime
+    sell_only: bool = False
+    order_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +103,7 @@ class Ledger:
     fills: tuple[FillEvidence, ...] = ()
     lots: tuple[HoldingLot, ...] = ()
     pauses: tuple[TradingPause, ...] = ()
+    sell_reservations: tuple[SellReservation, ...] = ()
 
 
 class Portfolio(Protocol):
@@ -96,9 +117,28 @@ class Portfolio(Protocol):
         """
         ...
 
-    def account_fill(self, ledger: Ledger, plan: BuyPlan, order_id: str, fill: FillEvidence) -> Ledger:
+    def account_fill(self, ledger: Ledger, plan: BuyPlan | SellPlan, order_id: str, fill: FillEvidence) -> Ledger:
         """
         对核心已校验且未入账的逐笔成交核算实际金额、费用、份额与剩余预占。
+        """
+        ...
+
+    def selling_capacity(
+        self,
+        ledger: Ledger,
+        pool_id: str,
+        security: Security,
+        ages: tuple[HoldingAge, ...],
+        account: AccountSnapshot,
+    ) -> SellingCapacity:
+        """
+        账户可卖扣除所有池预占后，只按目标池的 T+1 lot 分配。
+        """
+        ...
+
+    def reserve_sell(self, ledger: Ledger, plan: SellPlan, order_id: str) -> Ledger:
+        """
+        整单预占固定 lot 分配，不改变资金或预算本金。
         """
         ...
 

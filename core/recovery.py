@@ -25,6 +25,7 @@ from contracts.recovery import (
 from contracts.storage import CommitOutcome, Storage
 from contracts.terminal import ExternalOrderReference, FillEvidence, OrderEvidence, OrderStatus, SendStatus
 from core.reconciliation import (
+    account_prepared_orders,
     history_covers,
     observe_account,
     prepare_order,
@@ -128,9 +129,11 @@ def prepare_recovery(storage: Storage, clock: Clock, account_id: str) -> Recover
                     replace(task, orders=tuple(orders), status=status, message="重启恢复已记录；旧请求不自动补跑。")
                 )
         ledger = replace(
-            ledger, reservations=tuple(item for item in ledger.reservations if item.order_id not in not_sent)
+            ledger,
+            reservations=tuple(item for item in ledger.reservations if item.order_id not in not_sent),
+            sell_reservations=tuple(item for item in ledger.sell_reservations if item.order_id not in not_sent),
         )
-        if any(item.order_id not in known_orders for item in ledger.reservations):
+        if any(item.order_id not in known_orders for item in (*ledger.reservations, *ledger.sell_reservations)):
             ledger = pause(ledger, None, "存在无法确认未发送的孤立预占，等待全账户核对。", clock)
         transaction.put_ledger(ledger)
         transaction.put_recovery(state)
@@ -540,17 +543,7 @@ class RecoveryService:
                     )
                     orders.append(updated)
                     prepared.append((updated, fresh))
-                for item, fresh in prepared:
-                    for fill in fresh:
-                        ledger = self._portfolio.account_fill(ledger, item.plan, item.order_id, fill)
-                        ledger = replace(ledger, fills=(*ledger.fills, fill))
-                    if item.status == TaskStatus.COMPLETED:
-                        ledger = replace(
-                            ledger,
-                            reservations=tuple(
-                                value for value in ledger.reservations if value.order_id != item.order_id
-                            ),
-                        )
+                ledger = account_prepared_orders(ledger, tuple(prepared), self._portfolio, self._clock.now())
                 quantity = sum(
                     item.quantity
                     for item in ledger.holdings

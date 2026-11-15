@@ -7,10 +7,10 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
-from contracts.common import RunContext, Side
+from contracts.common import RunContext, Security, Side
 from contracts.configuration import ConfigurationSnapshot, PoolConfiguration
 from contracts.errors import RequestConflict
-from contracts.execution_rules import BuyItem, BuyPlan
+from contracts.execution_rules import BuyItem, BuyPlan, SellItem, SellPlan
 from contracts.factors import ScreeningResult
 from contracts.market_rules import Board
 from contracts.pools import CandidateBatch, PoolView
@@ -59,6 +59,8 @@ class OperationAction(StrEnum):
     BUY = "buy"
     PULL_CANDIDATES = "pull_candidates"
     SCREEN_CANDIDATES = "screen_candidates"
+    SELL = "sell"
+    SELL_RESUME = "sell_resume"
 
 
 class OperationTrigger(StrEnum):
@@ -131,6 +133,8 @@ class OperationRequest:
     pool_id: str
     action: OperationAction = OperationAction.BUY
     trigger: OperationTrigger = OperationTrigger.MANUAL
+    security: Security | None = None
+    resume_order_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -140,7 +144,7 @@ class OrderProgress:
     """
 
     order_id: str
-    plan: BuyPlan
+    plan: BuyPlan | SellPlan
     status: TaskStatus
     possibly_sent_at: datetime | None = None
     send_evidence: SendEvidence | None = None
@@ -165,7 +169,7 @@ class TaskProgress:
     status: TaskStatus
     batch: CandidateBatch | None = None
     screening: ScreeningResult | None = None
-    plan: BuyPlan | None = None
+    plan: BuyPlan | SellPlan | None = None
     order_id: str | None = None
     send_evidence: SendEvidence | None = None
     message: str = ""
@@ -173,6 +177,7 @@ class TaskProgress:
     orders: tuple[OrderProgress, ...] = ()
     queries: tuple[QueryObservation, ...] = ()
     late_evidence: tuple[LateEvidence, ...] = ()
+    sell_items: tuple[SellItem, ...] = ()
 
 
 def validate_task_facts(task: TaskProgress, previous: TaskProgress | None) -> None:
@@ -193,6 +198,8 @@ def validate_task_facts(task: TaskProgress, previous: TaskProgress | None) -> No
         raise RequestConflict("已保存的委托身份及计划不可改写。")
     if previous.buy_items != task.buy_items:
         raise RequestConflict("已保存的整批买入计划与解释不可改写。")
+    if previous.sell_items != task.sell_items:
+        raise RequestConflict("已保存的卖出计划与解释不可改写。")
     for original, current in zip(previous.orders, task.orders, strict=True):
         if (
             original.possibly_sent_at is not None
@@ -276,6 +283,12 @@ class Core(Protocol):
     def cancel(self, request_id: str, order_id: str, action_id: str) -> TaskProgress:
         """
         可靠记录独立撤单动作后发送一次；同 action_id 不重复发送。
+        """
+        ...
+
+    def sell_resume(self, request_id: str, order_id: str) -> TaskProgress:
+        """
+        人工针对原已拒绝或已撤余量卖单恢复，接收后重新检查条件与当前份额。
         """
         ...
 

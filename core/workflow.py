@@ -20,6 +20,7 @@ from contracts.common import Clock, Deadline, Security, Side
 from contracts.core import (
     CancelAction,
     CancelState,
+    OperationAction,
     OperationTrigger,
     OrderProgress,
     OrderState,
@@ -28,7 +29,7 @@ from contracts.core import (
     TaskStatus,
 )
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
-from contracts.execution_rules import BuyingInput, BuyingRules, BuyPlan
+from contracts.execution_rules import BuyingInput, BuyingRules, BuyPlan, SellingRules
 from contracts.factors import FactorVerdict, Screening
 from contracts.lifecycle import ExecutionMode, SendGate
 from contracts.market import OpeningRequest, QuoteField, QuoteRequest, QuoteResult, ResultStatus, UnifiedMarket
@@ -52,7 +53,13 @@ from contracts.terminal import (
     TerminalFeature,
 )
 from core.input_market import InputMarket
-from core.reconciliation import observe_account, prepare_order, validate_fill_set, validate_query
+from core.reconciliation import (
+    account_prepared_orders,
+    observe_account,
+    prepare_order,
+    validate_fill_set,
+    validate_query,
+)
 from core.recovery import RecoveryService
 
 BEIJING = timezone(timedelta(hours=8))
@@ -87,6 +94,7 @@ class Workflow:
         rule_inputs: RuleInputProvider,
         mode: ExecutionMode,
         send_gate: SendGate,
+        selling: SellingRules | None = None,
     ) -> None:
         self._storage = storage
         self._clock = clock
@@ -101,6 +109,17 @@ class Workflow:
         self._rule_inputs = rule_inputs
         self._mode = mode
         self._send_gate = send_gate
+        self._selling = selling
+
+    def sell(self, task: TaskProgress) -> TaskProgress:
+        """
+        持仓卖出检查独立于候选轮询，复用同一账户终端与发送约束。
+        """
+        from core.selling import execute_sell
+
+        if self._selling is None:
+            raise ContractViolation("卖出规则能力未配置。")
+        return execute_sell(self, task, self._selling)
 
     @property
     def account_id(self) -> str:
@@ -362,6 +381,7 @@ class Workflow:
             ledger = replace(transaction.get_ledger(), cash=account.available_cash)
             try:
                 for order in orders:
+                    assert isinstance(order.plan, BuyPlan)
                     ledger = self._portfolio.reserve(ledger, task.snapshot, order.plan, order.order_id)
             except ContractViolation:
                 transaction.rollback()
@@ -381,6 +401,7 @@ class Workflow:
                 transaction.put_pool_day(PoolDay(context.pool_id, context.trading_date, batch, batch))
             commit(transaction)
         for index, order in enumerate(orders):
+            assert isinstance(order.plan, BuyPlan)
             try:
                 fresh_market = InputMarket(self._market, refresh=True)
                 fresh_screened = self._screening.screen(context, batch, task.snapshot, fresh_market)
@@ -516,7 +537,8 @@ class Workflow:
             and current == task.snapshot
             and (task.request.trigger == OperationTrigger.MANUAL or current.trading_enabled)
             and (
-                day is None
+                task.request.action in (OperationAction.SELL, OperationAction.SELL_RESUME)
+                or day is None
                 and not published
                 or day is not None
                 and day.batch == task.batch
@@ -524,18 +546,23 @@ class Workflow:
             )
         )
 
-    def _paused(self, ledger: Ledger, security: Security, pool_id: str) -> bool:
+    def _paused(self, ledger: Ledger, security: Security, pool_id: str, side: Side = Side.BUY) -> bool:
         return any(
             (pause.security is None or pause.security == security)
             and (pause.pool_id is None or pause.pool_id == pool_id)
+            and (not pause.sell_only or side == Side.SELL)
             for pause in ledger.pauses
         )
 
-    def _fresh(self, account: AccountSnapshot, quote: QuoteResult | None) -> bool:
+    def _fresh(self, account: AccountSnapshot, quote: QuoteResult | None, *, auction: bool = False) -> bool:
         now = self._clock.now()
-        if quote is None or quote.book is None:
+        if quote is None or not auction and quote.book is None:
             return False
-        evidence = quote.get(QuoteField.LAST).evidence + quote.get(QuoteField.TRADING).evidence + quote.book.evidence
+        evidence = quote.get(QuoteField.LAST).evidence + quote.get(QuoteField.TRADING).evidence
+        if auction:
+            evidence += quote.get(QuoteField.PRECLOSE).evidence
+        elif quote.book is not None:
+            evidence += quote.book.evidence
         return (
             bool(evidence)
             and 0 <= (now - account.started_at).total_seconds() <= 5
@@ -676,7 +703,9 @@ class Workflow:
             values.append(BuyingInput(security, quote, rules, opening, reason))
         return tuple(values)
 
-    def _check_acceptance(self, task: TaskProgress, rules: MarketDecision, security: Security, at: datetime) -> None:
+    def _check_acceptance(
+        self, task: TaskProgress, rules: MarketDecision, security: Security, at: datetime, side: Side = Side.BUY
+    ) -> None:
         capabilities = self._terminal.capabilities()
         simulated = self._mode == ExecutionMode.SIMULATION
         if capabilities.account_id != self._terminal.account_id or rules.board is None:
@@ -720,7 +749,7 @@ class Workflow:
             )
         )
         for capability, feature in (
-            (AcceptanceCapability.SUBMIT, TerminalFeature.BUY),
+            (AcceptanceCapability.SUBMIT, TerminalFeature.BUY if side == Side.BUY else TerminalFeature.SELL),
             (AcceptanceCapability.QUERY, TerminalFeature.FUNDS),
             (AcceptanceCapability.QUERY, TerminalFeature.POSITIONS),
         ):
@@ -778,6 +807,9 @@ class Workflow:
                 replace(
                     ledger,
                     reservations=tuple(value for value in ledger.reservations if value.order_id not in blocked_ids),
+                    sell_reservations=tuple(
+                        value for value in ledger.sell_reservations if value.order_id not in blocked_ids
+                    ),
                 )
             )
             transaction.put_task(task)
@@ -830,15 +862,7 @@ class Workflow:
                     order, fills = prepare_order(order, result, ledger, self._terminal.account_id, today)
                     orders.append(order)
                     prepared.append((order, fills))
-                for order, fills in prepared:
-                    for fill in fills:
-                        ledger = self._portfolio.account_fill(ledger, order.plan, order.order_id, fill)
-                        ledger = replace(ledger, fills=(*ledger.fills, fill))
-                    if order.status == TaskStatus.COMPLETED:
-                        ledger = replace(
-                            ledger,
-                            reservations=tuple(item for item in ledger.reservations if item.order_id != order.order_id),
-                        )
+                ledger = account_prepared_orders(ledger, tuple(prepared), self._portfolio, self._clock.now())
                 status = (
                     TaskStatus.REVIEW_REQUIRED
                     if any(order.status == TaskStatus.REVIEW_REQUIRED for order in orders)
@@ -870,6 +894,11 @@ class Workflow:
         for order in task.orders:
             if order.status == TaskStatus.REVIEW_REQUIRED:
                 ledger = self._add_pause(ledger, order.plan.security, "原单结果未决，保留预占待核对。")
+        recovery = self._storage.get_recovery()
+        if recovery.boundary is not None:
+            observed = observe_account(recovery, ledger, result, self._clock.now())
+            for security in observed.unresolved_stocks:
+                ledger = self._add_pause(ledger, security, "账户观察与已证明数量存在未核对差异。")
         return ledger
 
     def _add_pause(self, ledger: Ledger, security: Security | None, reason: str) -> Ledger:
