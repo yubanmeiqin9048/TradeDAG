@@ -3,11 +3,13 @@
 """
 
 from contextlib import AbstractContextManager
+from datetime import date
 from enum import StrEnum
 from typing import Protocol
 
 from contracts.configuration import ConfigurationSnapshot
 from contracts.core import TaskProgress
+from contracts.pools import PoolDay
 from contracts.portfolio import Ledger
 
 
@@ -25,6 +27,18 @@ class Transaction(Protocol):
     """
     同一事务内的任务、防重、配置与账本能力，退出未提交事务必须回滚。
     """
+
+    def get_pool_day(self, pool_id: str, trading_date: date) -> PoolDay | None:
+        """
+        读取指定自然日的完整批次与最近尝试，无记录返回空值。
+        """
+        ...
+
+    def put_pool_day(self, day: PoolDay) -> None:
+        """
+        暂存股池日期记录，与该次任务进度共同提交。
+        """
+        ...
 
     def get_task(self, request_id: str) -> TaskProgress | None:
         """

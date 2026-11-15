@@ -25,8 +25,15 @@ from storage.config import (
     REINITIALIZE,
 )
 from storage.sqlite.migrations.v0001 import initialize
-from storage.sqlite.models import Base, ConfigurationRecord, DatabaseIdentity, LedgerRecord, TaskRecord
-from storage.sqlite.records import dump_configuration, dump_ledger, load_configuration, load_ledger, load_task
+from storage.sqlite.models import Base, ConfigurationRecord, DatabaseIdentity, LedgerRecord, PoolDayRecord, TaskRecord
+from storage.sqlite.records import (
+    dump_configuration,
+    dump_ledger,
+    load_configuration,
+    load_ledger,
+    load_pool_day,
+    load_task,
+)
 
 
 def _engine(path: Path) -> Engine:
@@ -133,6 +140,10 @@ def open_database(path: Path) -> Engine:
                     or task.order_id != record.order_id
                     or (task.plan.plan_id if task.plan is not None else None) != record.plan_id
                 ):
+                    raise ValueError
+            for record in session.scalars(select(PoolDayRecord)):
+                day = load_pool_day(record.payload)
+                if day.pool_id != record.pool_id or day.trading_date.isoformat() != record.trading_date:
                     raise ValueError
     except (ValueError, TypeError, KeyError, IndexError, InvalidOperation, SQLAlchemyError):
         engine.dispose()
