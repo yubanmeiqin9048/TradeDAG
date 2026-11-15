@@ -57,3 +57,14 @@ class LedgerRecord(Base):
     __tablename__ = "ledger"
     id: Mapped[int] = mapped_column(primary_key=True)
     payload: Mapped[str] = mapped_column(Text)
+
+
+class PoolDayRecord(Base):
+    """
+    股池与自然日为唯一键，完整批次及最近尝试共同保存。
+    """
+
+    __tablename__ = "pool_days"
+    pool_id: Mapped[str] = mapped_column(primary_key=True)
+    trading_date: Mapped[str] = mapped_column(primary_key=True)
+    payload: Mapped[str] = mapped_column(Text)

@@ -4,6 +4,7 @@
 
 from dataclasses import replace
 from datetime import timedelta, timezone
+from uuid import uuid4
 
 from contracts.acceptance import Acceptance
 from contracts.common import Clock, Side
@@ -13,7 +14,7 @@ from contracts.execution_rules import BuyingRules
 from contracts.factors import FactorVerdict, Screening
 from contracts.market import Market
 from contracts.market_rules import MarketRules
-from contracts.pools import BatchStatus, CandidateSource
+from contracts.pools import BatchStatus, CandidateBatch, CandidateSource, Pools
 from contracts.portfolio import Portfolio
 from contracts.storage import CommitOutcome, Storage, Transaction
 from contracts.terminal import SendEvidence, SendStatus, SubmitRequest, Terminal
@@ -59,11 +60,74 @@ class Workflow:
         self._terminal = terminal
         self._acceptance = acceptance
 
-    def execute(self, task: TaskProgress) -> TaskProgress:
+    def pull_candidates(self, task: TaskProgress, pools: Pools) -> TaskProgress:
+        """
+        拉取与交易共用任务身份；请求前及返回后核验日期，批次与任务共同提交。
+        """
+        context = task.context
+        day = context.trading_date
+        if not self._market.is_trading_date(day) or self._clock.now().astimezone(BEIJING).date() != day:
+            return self._save(
+                replace(task, status=TaskStatus.BLOCKED, message="本次日期不是已确认交易日或请求已跨日。")
+            )
+        with self._storage.transaction() as transaction:
+            previous = transaction.get_pool_day(context.pool_id, day)
+        if previous is not None and previous.batch is not None and previous.batch.source_id != task.snapshot.source_id:
+            received = CandidateBatch(
+                str(uuid4()),
+                context.pool_id,
+                task.snapshot.source_id,
+                day,
+                self._clock.now(),
+                (),
+                BatchStatus.CONFLICT,
+                "当天完整批次来自其他来源，保留原批次。",
+            )
+        else:
+            received = pools.acquire(task.snapshot, day)
+        if (
+            not self._market.is_trading_date(day)
+            or self._clock.now().astimezone(BEIJING).date() != day
+            or received.pool_id != context.pool_id
+            or received.source_id != task.snapshot.source_id
+            or received.trading_date != day
+        ):
+            return self._save(
+                replace(task, status=TaskStatus.BLOCKED, message="来源返回后日期或批次身份不符，未发布结果。")
+            )
+        with self._storage.transaction() as transaction:
+            record = pools.resolve(transaction.get_pool_day(context.pool_id, day), received)
+            latest = record.latest
+            task = replace(
+                task,
+                batch=latest,
+                context=replace(context, batch_id=latest.batch_id),
+                status=TaskStatus.COMPLETED
+                if latest.status == BatchStatus.VALID
+                else TaskStatus.WAITING
+                if latest.status == BatchStatus.PENDING
+                else TaskStatus.BLOCKED,
+                message=latest.reason,
+            )
+            transaction.put_pool_day(record)
+            transaction.put_task(task)
+            commit(transaction)
+        return task
+
+    def execute(self, task: TaskProgress, *, published: bool = False) -> TaskProgress:
         """
         分阶段可靠保存，外部行情和终端调用期间不持有写事务。
         """
-        batch = self._candidates.acquire(task.snapshot, task.context.trading_date)
+        if published:
+            with self._storage.transaction() as transaction:
+                day = transaction.get_pool_day(task.context.pool_id, task.context.trading_date)
+            if day is None or day.batch is None or day.latest.status != BatchStatus.VALID:
+                return self._save(
+                    replace(task, status=TaskStatus.BLOCKED, message="当天有效完整批次不可用，请先拉取候选。")
+                )
+            batch = day.batch
+        else:
+            batch = self._candidates.acquire(task.snapshot, task.context.trading_date)
         if (
             batch.trading_date != task.context.trading_date
             or batch.pool_id != task.context.pool_id

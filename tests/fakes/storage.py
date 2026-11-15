@@ -4,11 +4,13 @@
 
 from collections.abc import Generator
 from contextlib import contextmanager
+from datetime import date
 from threading import RLock
 
 from contracts.configuration import ConfigurationSnapshot
 from contracts.core import TaskProgress
 from contracts.errors import RequestConflict
+from contracts.pools import PoolDay
 from contracts.portfolio import Ledger
 from contracts.storage import CommitOutcome, Transaction
 
@@ -22,8 +24,21 @@ class MemoryTransaction:
         self._storage = storage
         self._tasks = dict(storage._tasks)
         self._configurations = dict(storage._configurations)
+        self._pool_days = dict(storage._pool_days)
         self._ledger = storage._ledger
         self._finished = False
+
+    def get_pool_day(self, pool_id: str, trading_date: date) -> PoolDay | None:
+        """
+        返回暂存或原有的日期记录。
+        """
+        return self._pool_days.get((pool_id, trading_date))
+
+    def put_pool_day(self, day: PoolDay) -> None:
+        """
+        暂存日期记录，退出未提交时丢弃。
+        """
+        self._pool_days[(day.pool_id, day.trading_date)] = day
 
     def get_task(self, request_id: str) -> TaskProgress | None:
         """
@@ -89,6 +104,7 @@ class MemoryTransaction:
         if outcome == CommitOutcome.COMMITTED or (outcome == CommitOutcome.UNKNOWN and persist):
             self._storage._tasks = dict(self._tasks)
             self._storage._configurations = dict(self._configurations)
+            self._storage._pool_days = dict(self._pool_days)
             self._storage._ledger = self._ledger
         self._finished = True
         return outcome
@@ -108,6 +124,7 @@ class MemoryStorage:
     def __init__(self, configuration: ConfigurationSnapshot, ledger: Ledger) -> None:
         self._tasks: dict[str, TaskProgress] = {}
         self._configurations = {configuration.pool_id: configuration}
+        self._pool_days: dict[tuple[str, date], PoolDay] = {}
         self._ledger = ledger
         self._lock = RLock()
         self._next_outcome = (CommitOutcome.COMMITTED, True)

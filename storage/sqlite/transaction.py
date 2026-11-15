@@ -2,6 +2,7 @@
 短 SQLite 工作单元；先 flush 校验约束，再按真实 COMMIT 结果报告可靠性。
 """
 
+from datetime import date
 from sqlite3 import Connection as SQLiteConnection
 from sqlite3 import Error as SQLiteError
 
@@ -12,15 +13,18 @@ from sqlalchemy.orm import Session
 from contracts.configuration import ConfigurationSnapshot
 from contracts.core import TaskProgress
 from contracts.errors import RequestConflict, StorageUnavailable
+from contracts.pools import PoolDay
 from contracts.portfolio import Ledger
 from contracts.storage import CommitOutcome
-from storage.sqlite.models import ConfigurationRecord, LedgerRecord, TaskRecord
+from storage.sqlite.models import ConfigurationRecord, LedgerRecord, PoolDayRecord, TaskRecord
 from storage.sqlite.records import (
     dump_configuration,
     dump_ledger,
+    dump_pool_day,
     dump_task,
     load_configuration,
     load_ledger,
+    load_pool_day,
     load_task,
 )
 
@@ -37,6 +41,35 @@ class SQLiteTransaction:
     def _check_active(self) -> None:
         if self._finished:
             raise StorageUnavailable("事务已经结束，请重新创建事务。")
+
+    def _pool_day_record(self, pool_id: str, trading_date: date) -> PoolDayRecord | None:
+        for record in self._session.new:
+            if (
+                isinstance(record, PoolDayRecord)
+                and record.pool_id == pool_id
+                and record.trading_date == trading_date.isoformat()
+            ):
+                return record
+        return self._session.get(PoolDayRecord, (pool_id, trading_date.isoformat()))
+
+    def get_pool_day(self, pool_id: str, trading_date: date) -> PoolDay | None:
+        """
+        查询指定日的原批次及最近尝试；不存在不回退。
+        """
+        self._check_active()
+        record = self._pool_day_record(pool_id, trading_date)
+        return load_pool_day(record.payload) if record else None
+
+    def put_pool_day(self, day: PoolDay) -> None:
+        """
+        暂存候选日期记录，随本次任务原子提交。
+        """
+        self._check_active()
+        record = self._pool_day_record(day.pool_id, day.trading_date)
+        if record is None:
+            record = PoolDayRecord(pool_id=day.pool_id, trading_date=day.trading_date.isoformat())
+            self._session.add(record)
+        record.payload = dump_pool_day(day)
 
     def get_task(self, request_id: str) -> TaskProgress | None:
         """

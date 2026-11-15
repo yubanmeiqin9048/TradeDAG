@@ -4,12 +4,15 @@
 
 from collections import deque
 from datetime import timedelta, timezone
+from decimal import Decimal
 from threading import RLock
 from uuid import uuid4
 
 from contracts.common import Clock, RunContext
-from contracts.core import OperationRequest, TaskProgress, TaskStatus
-from contracts.errors import RequestConflict, StorageUnavailable
+from contracts.configuration import ConfigurationSnapshot, PoolConfiguration
+from contracts.core import OperationAction, OperationRequest, TaskProgress, TaskStatus
+from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
+from contracts.pools import Pools, PoolView
 from contracts.portfolio import Ledger
 from contracts.storage import CommitOutcome, Storage
 from core.workflow import Workflow
@@ -22,22 +25,63 @@ class Application:
     构造不查询来源、不启动线程；调用方显式驱动 run_next 和 reconcile。
     """
 
-    def __init__(self, storage: Storage, clock: Clock, workflow: Workflow) -> None:
+    def __init__(self, storage: Storage, clock: Clock, workflow: Workflow, *, pools: Pools | None = None) -> None:
         self._storage = storage
         self._clock = clock
         self._workflow = workflow
+        self._pools = pools
         self._pending: deque[str] = deque()
         self._lock = RLock()
+
+    def save_pool(self, pool_id: str, configuration: PoolConfiguration) -> ConfigurationSnapshot:
+        """
+        校验完成后短事务激活新版本；已接收任务保留原不可变快照。
+        """
+        if self._pools is None:
+            raise ContractViolation("股池能力未配置。")
+        self._pools.validate(configuration)
+        with self._lock, self._storage.transaction() as transaction:
+            try:
+                previous = transaction.get_configuration(pool_id)
+            except KeyError:
+                previous = None
+            snapshot = ConfigurationSnapshot(
+                str(uuid4()),
+                previous.version + 1 if previous else 1,
+                pool_id,
+                configuration.source,
+                configuration.buying.budget_yuan if configuration.buying else Decimal(0),
+                configuration.factors,
+                previous.authorization_generation if previous else 0,
+                previous.trading_enabled if previous else False,
+                configuration,
+            )
+            transaction.put_configuration(snapshot)
+            if transaction.commit() != CommitOutcome.COMMITTED:
+                raise StorageUnavailable("股池配置提交失败或无法确认，请查询有效版本。")
+            return snapshot
+
+    def get_pool(self, pool_id: str) -> PoolView:
+        """
+        查询本次北京自然日，不回退到最近成功日期。
+        """
+        with self._storage.transaction() as transaction:
+            return PoolView(
+                transaction.get_configuration(pool_id),
+                transaction.get_pool_day(pool_id, self._clock.now().astimezone(BEIJING).date()),
+            )
 
     def submit(self, request: OperationRequest) -> TaskProgress:
         """
         原子接收请求与快照；重复请求返回原进度，不加入发送队列。
         """
         with self._lock, self._storage.transaction() as transaction:
+            if request.action not in (OperationAction.BUY, OperationAction.PULL_CANDIDATES):
+                raise ContractViolation("action：不支持的核心动作。")
             previous = transaction.get_task(request.request_id)
             if previous is not None:
                 if previous.request != request:
-                    raise RequestConflict("请求标识已用于其他股池，请使用新请求。")
+                    raise RequestConflict("请求标识已用于其他股池或动作，请使用新请求。")
                 return previous
             snapshot = transaction.get_configuration(request.pool_id)
             context = RunContext(
@@ -65,7 +109,11 @@ class Application:
             request_id = self._pending.popleft()
             task = self._storage.get_task(request_id)
             assert task is not None
-            return self._workflow.execute(task)
+            if task.request.action == OperationAction.PULL_CANDIDATES:
+                if self._pools is None:
+                    raise ContractViolation("股池能力未配置。")
+                return self._workflow.pull_candidates(task, self._pools)
+            return self._workflow.execute(task, published=self._pools is not None)
 
     def get_progress(self, request_id: str) -> TaskProgress | None:
         """
