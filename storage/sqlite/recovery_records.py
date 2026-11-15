@@ -174,7 +174,7 @@ def _read_observation(value: Any) -> QueryObservation:
 
 def dump_recovery(value: RecoveryState) -> str:
     """
-    以固定字段保存恢复事实，不通过动态类名加载类型。
+    以固定字段保存恢复事实；失败观察的成交方向为空时原样保存，不补值核算。
     """
     boundary = value.boundary
     return json.dumps(
@@ -248,7 +248,7 @@ def dump_recovery(value: RecoveryState) -> str:
 
 def load_recovery(payload: str) -> RecoveryState:
     """
-    恢复独立双侧授权、边界、观察、审计及副本差异身份。
+    恢复独立双侧授权、边界、观察、审计及副本差异身份，缺方向证据仍保留为空。
     """
     value = json.loads(payload)
     boundary = value["boundary"]

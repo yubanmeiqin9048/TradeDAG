@@ -126,15 +126,11 @@ def request_for(scenario: BuyingScenario, request_id: str, fills: tuple[FillEvid
     """
     保留原 HTTP 字段的类型化归属声明。
     """
+    declared = []
     for item in fills:
+        assert item.side is not None
         assert item.fee is not None
-    return ExternalReconciliation(
-        request_id,
-        scenario.security.code,
-        scenario.clock.now().date(),
-        scenario.clock.now().date(),
-        "隔离终端逐笔复核",
-        tuple(
+        declared.append(
             ExternalFill(
                 item.security.code,
                 item.reference.order_date,
@@ -144,10 +140,16 @@ def request_for(scenario: BuyingScenario, request_id: str, fills: tuple[FillEvid
                 item.side,
                 item.quantity,
                 item.amount,
-                item.fee if item.fee is not None else Decimal(0),
+                item.fee,
             )
-            for item in fills
-        ),
+        )
+    return ExternalReconciliation(
+        request_id,
+        scenario.security.code,
+        scenario.clock.now().date(),
+        scenario.clock.now().date(),
+        "隔离终端逐笔复核",
+        tuple(declared),
     )
 
 
@@ -172,6 +174,57 @@ def test_external_buy_is_idempotent_preserves_pool_principal_and_requires_separa
     assert app.resume(ResumeRequest("resume", "stock:000001")).status == "passed"
     assert not app.get_recovery().authorization.buy.enabled and not app.get_recovery().authorization.sell.enabled
     storage.close()
+
+
+def test_missing_terminal_fill_side_keeps_failed_audit_and_risk_after_sqlite_reopen(tmp_path: Path) -> None:
+    scenario, storage, app = external_scenario(tmp_path)
+    fill = external_fill(scenario, "missing-side", 100)
+    request = request_for(scenario, "missing-side", (fill,))
+    # 人工声明有 BUY；终端缺失方向时只能保存坏证据，不能补值核算。
+    missing_side = replace(fill, side=None)
+    scenario.terminal.result = replace(
+        scenario.terminal.result,
+        fills=(*scenario.terminal.result.fills, missing_side),
+        positions=(AccountPosition(scenario.security, 1500, 600),),
+    )
+    before = app.get_ledger()
+    known = app.get_recovery()
+    audit = app.reconcile_external(request)
+    assert audit.status == "failed" and app.reconcile_external(request) == audit
+    assert audit.observation is not None and audit.observation.result is not None
+    assert audit.observation.result.fills[-1] == missing_side
+    ledger = app.get_ledger()
+    assert replace(ledger, pauses=before.pauses) == before
+    assert any(item.security == scenario.security for item in ledger.pauses)
+    recovery = app.get_recovery()
+    assert recovery.boundary == known.boundary and recovery.system_fills == known.system_fills
+    assert recovery.external_fills == () and recovery.unresolved_stocks == (scenario.security,)
+    quantity = recovery.quantities[0]
+    assert (quantity.observed_quantity, quantity.expected_quantity, quantity.external_quantity) == (1500, 1400, 500)
+    storage.close()
+
+    scenario.storage = reopened = SQLiteStorage.open(tmp_path / "data")
+    rebuilt = scenario.application()
+    assert rebuilt.get_ledger() == ledger and rebuilt.get_recovery() == recovery
+    saved = rebuilt.get_recovery().audits[-1]
+    assert saved == audit and saved.observation is not None and saved.observation.result is not None
+    assert saved.observation.result.fills[-1].side is None
+    assert saved.request == request and request.external_fills[0].side == Side.BUY
+    # 即使终端后来补齐证据，同 ID 仍返回原失败审计。
+    scenario.terminal.result = replace(scenario.terminal.result, fills=(*scenario.terminal.result.fills[:-1], fill))
+    assert rebuilt.reconcile_external(request) == saved
+    # 重新核对读回的坏证据仍失败，不能因反序列化升级为已核验成交或解除暂停。
+    scenario.terminal.result = saved.observation.result
+    repeated = rebuilt.reconcile_external(replace(request, request_id="missing-side-recheck"))
+    assert repeated.status == "failed"
+    assert repeated.observation is not None and repeated.observation.result is not None
+    assert repeated.observation.result.fills[-1].side is None
+    assert rebuilt.resume(ResumeRequest("missing-side-resume", "stock:000001")).status == "failed"
+    assert rebuilt.get_ledger() == ledger
+    assert rebuilt.get_recovery().system_fills == known.system_fills
+    assert rebuilt.get_recovery().external_fills == ()
+    assert len(scenario.terminal.sent) == 0
+    reopened.close()
 
 
 @pytest.mark.parametrize("future_days", [0, 3])
