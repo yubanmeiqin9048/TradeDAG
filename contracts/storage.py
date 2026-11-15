@@ -34,7 +34,7 @@ class Transaction(Protocol):
 
     def put_task(self, task: TaskProgress) -> None:
         """
-        保存任务及执行身份；相同请求不得改写成另一请求或快照。
+        保存任务及执行身份；相同请求不得改写成另一请求或快照，操作身份不得跨请求复用。
         """
         ...
 

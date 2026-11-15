@@ -35,8 +35,17 @@ class MemoryTransaction:
         """
         暂存进度，禁止改写原请求与快照。
         """
+        if task.context.request_id != task.request.request_id or any(
+            item.context.operation_id == task.context.operation_id and item.request != task.request
+            for item in self._tasks.values()
+        ):
+            raise RequestConflict("操作身份与请求不一致或已用于其他请求。")
         previous = self._tasks.get(task.request.request_id)
-        if previous is not None and (previous.request != task.request or previous.snapshot != task.snapshot):
+        if previous is not None and (
+            previous.request != task.request
+            or previous.snapshot != task.snapshot
+            or previous.context.operation_id != task.context.operation_id
+        ):
             raise RequestConflict("同一请求不能覆盖原目标或配置快照。")
         self._tasks[task.request.request_id] = task
 
