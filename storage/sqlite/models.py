@@ -68,3 +68,13 @@ class PoolDayRecord(Base):
     pool_id: Mapped[str] = mapped_column(primary_key=True)
     trading_date: Mapped[str] = mapped_column(primary_key=True)
     payload: Mapped[str] = mapped_column(Text)
+
+
+class AcceptanceEvidenceRecord(Base):
+    """
+    不可变独立验收证据，精确实现及适用范围保留在固定类型化映射中。
+    """
+
+    __tablename__ = "acceptance_evidence"
+    evidence_id: Mapped[str] = mapped_column(primary_key=True)
+    payload: Mapped[str] = mapped_column(Text)
