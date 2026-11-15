@@ -59,6 +59,16 @@ class LedgerRecord(Base):
     payload: Mapped[str] = mapped_column(Text)
 
 
+class RecoveryRecord(Base):
+    """
+    独立恢复边界、风险观察与核对审计，参与同一交易事务。
+    """
+
+    __tablename__ = "recovery"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    payload: Mapped[str] = mapped_column(Text)
+
+
 class PoolDayRecord(Base):
     """
     股池与自然日为唯一键，完整批次及最近尝试共同保存。

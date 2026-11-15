@@ -20,7 +20,7 @@ from contracts.market import CalendarRequest, QuoteField, QuoteRequest, QuoteRes
 from contracts.market_rules import MarketDecision, RuleRequest, TradingAction
 from contracts.portfolio import Ledger, TradingPause
 from contracts.terminal import AccountSnapshot, QueryRequest, SendEvidence, SendStatus, SubmitRequest, TerminalCall
-from core.reconciliation import validate_query
+from core.reconciliation import observe_account, validate_query
 
 if TYPE_CHECKING:
     from core.workflow import Workflow
@@ -165,6 +165,9 @@ def execute_sell(workflow: "Workflow", task: TaskProgress, selling: SellingRules
         with workflow._storage.transaction() as transaction:
             current = transaction.get_ledger()
             transaction.put_ledger(workflow._observed_pauses(current, task, result))
+            recovery = transaction.get_recovery()
+            if recovery.boundary is not None:
+                transaction.put_recovery(observe_account(recovery, current, result, workflow._clock.now()))
             transaction.put_task(task)
             commit(transaction)
         ledger = workflow._storage.get_ledger()

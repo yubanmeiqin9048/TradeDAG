@@ -12,6 +12,7 @@ from contracts.core import TaskProgress, validate_task_facts
 from contracts.errors import RequestConflict
 from contracts.pools import PoolDay
 from contracts.portfolio import Ledger
+from contracts.recovery import RecoveryState, validate_recovery_facts
 from contracts.storage import CommitOutcome, Transaction
 
 
@@ -26,7 +27,27 @@ class MemoryTransaction:
         self._configurations = dict(storage._configurations)
         self._pool_days = dict(storage._pool_days)
         self._ledger = storage._ledger
+        self._recovery = storage._recovery
         self._finished = False
+
+    def configurations(self) -> tuple[ConfigurationSnapshot, ...]:
+        """
+        返回事务内全部配置。
+        """
+        return tuple(self._configurations.values())
+
+    def get_recovery(self) -> RecoveryState:
+        """
+        返回暂存恢复状态。
+        """
+        return self._recovery
+
+    def put_recovery(self, state: RecoveryState) -> None:
+        """
+        与账本共同暂存恢复状态。
+        """
+        validate_recovery_facts(state, self._recovery)
+        self._recovery = state
 
     def get_pool_day(self, pool_id: str, trading_date: date) -> PoolDay | None:
         """
@@ -114,6 +135,7 @@ class MemoryTransaction:
             self._storage._configurations = dict(self._configurations)
             self._storage._pool_days = dict(self._pool_days)
             self._storage._ledger = self._ledger
+            self._storage._recovery = self._recovery
         self._finished = True
         return outcome
 
@@ -134,6 +156,7 @@ class MemoryStorage:
         self._configurations = {configuration.pool_id: configuration}
         self._pool_days: dict[tuple[str, date], PoolDay] = {}
         self._ledger = ledger
+        self._recovery = RecoveryState()
         self._lock = RLock()
         self._next_outcome = (CommitOutcome.COMMITTED, True)
         self._fault_after: int | None = None
@@ -183,3 +206,10 @@ class MemoryStorage:
         """
         with self._lock:
             return self._ledger
+
+    def get_recovery(self) -> RecoveryState:
+        """
+        返回已发布恢复状态。
+        """
+        with self._lock:
+            return self._recovery

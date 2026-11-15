@@ -1,5 +1,5 @@
 """
-验证当前 DB7 身份、筛选与验收证据共存，旧格式现场拒绝且不迁移。
+验证当前 DB8 身份、筛选、恢复、卖出与验收证据共存，旧格式现场拒绝且不迁移。
 """
 
 import json
@@ -39,10 +39,18 @@ def test_current_initialization_preserves_screening_and_acceptance_evidence_afte
             "SELECT format_id, configuration_version, database_version, instance_id FROM database_identity"
         ).fetchone()
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert DATABASE_VERSION == configuration["database_version"] == 7
+    assert DATABASE_VERSION == configuration["database_version"] == 8
     assert configuration["configuration_version"] == CONFIGURATION_VERSION
-    assert identity == (FORMAT_ID, CONFIGURATION_VERSION, 7, configuration["instance_id"])
-    assert tables == {"database_identity", "configurations", "tasks", "ledger", "pool_days", "acceptance_evidence"}
+    assert identity == (FORMAT_ID, CONFIGURATION_VERSION, 8, configuration["instance_id"])
+    assert tables == {
+        "database_identity",
+        "configurations",
+        "tasks",
+        "ledger",
+        "pool_days",
+        "acceptance_evidence",
+        "recovery",
+    }
 
     before = {item.name: item.read_bytes() for item in path.iterdir()}
     reopened = SQLiteStorage.open(path)
@@ -91,6 +99,36 @@ def test_old_db3_schemas_and_relabelled_pairs_are_rejected_without_changes(
             connection.execute(
                 "UPDATE tasks SET payload=? WHERE request_id='screen'", (json.dumps(payload, ensure_ascii=False),)
             )
+    before = {item.name: item.read_bytes() for item in path.iterdir()}
+    with pytest.raises(StorageUnavailable, match="保留原目录.*重新初始化"):
+        SQLiteStorage.open(path)
+    assert {item.name: item.read_bytes() for item in path.iterdir()} == before
+
+
+@pytest.mark.parametrize("old_schema", ["issue_49", "issue_50"])
+@pytest.mark.parametrize("relabelled", [False, True])
+def test_both_previous_db7_schemas_are_preserved_and_rejected_even_if_relabelled(
+    tmp_path: Path,
+    old_schema: str,
+    relabelled: bool,
+) -> None:
+    app, storage, _, _ = setup(tmp_path, (factor("volume_ratio", period=2, threshold=2),))
+    screen(app)
+    storage.close()
+    path = tmp_path / "data"
+    version = 8 if relabelled else 7
+    configuration = path / "config.toml"
+    configuration.write_text(
+        configuration.read_text(encoding="utf-8").replace("database_version = 8", f"database_version = {version}"),
+        encoding="utf-8",
+    )
+    with sqlite3.connect(path / "trading.sqlite3") as connection:
+        connection.execute("UPDATE database_identity SET database_version=?", (version,))
+        if old_schema == "issue_49":
+            connection.execute("DROP TABLE recovery")
+        else:
+            payload = json.loads(connection.execute("SELECT payload FROM ledger").fetchone()[0])
+            connection.execute("UPDATE ledger SET payload=?", (json.dumps(payload[:6], ensure_ascii=False),))
     before = {item.name: item.read_bytes() for item in path.iterdir()}
     with pytest.raises(StorageUnavailable, match="保留原目录.*重新初始化"):
         SQLiteStorage.open(path)

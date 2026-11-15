@@ -12,6 +12,7 @@ from contracts.configuration import ConfigurationSnapshot
 from contracts.core import TaskProgress
 from contracts.pools import PoolDay
 from contracts.portfolio import Ledger
+from contracts.recovery import RecoveryState
 
 
 class CommitOutcome(StrEnum):
@@ -32,6 +33,24 @@ class Transaction(Protocol):
     def get_pool_day(self, pool_id: str, trading_date: date) -> PoolDay | None:
         """
         读取指定自然日的完整批次与最近尝试，无记录返回空值。
+        """
+        ...
+
+    def configurations(self) -> tuple[ConfigurationSnapshot, ...]:
+        """
+        返回全部当前配置，用于显式恢复关闭旧授权，任务快照不变。
+        """
+        ...
+
+    def get_recovery(self) -> RecoveryState:
+        """
+        返回事务内恢复状态，与成交核算共同提交。
+        """
+        ...
+
+    def put_recovery(self, state: RecoveryState) -> None:
+        """
+        暂存类型化恢复状态，不自行决定核对或授权。
         """
         ...
 
@@ -98,6 +117,12 @@ class Storage(Protocol):
     def transaction(self) -> AbstractContextManager[Transaction]:
         """
         创建短事务，退出时处理回滚并释放资源。
+        """
+        ...
+
+    def get_recovery(self) -> RecoveryState:
+        """
+        查询已可靠提交的恢复状态。
         """
         ...
 

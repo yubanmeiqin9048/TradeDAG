@@ -15,8 +15,17 @@ from contracts.core import OperationAction, OperationRequest, OperationTrigger, 
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
 from contracts.pools import Pools, PoolView
 from contracts.portfolio import Ledger
+from contracts.recovery import (
+    AccountQueryScope,
+    ExternalReconciliation,
+    ManualReconciliation,
+    ReconciliationAudit,
+    RecoveryState,
+    ResumeRequest,
+)
 from contracts.storage import CommitOutcome, Storage
 from contracts.terminal import LateEvidence
+from core.recovery import prepare_recovery
 from core.workflow import Workflow
 
 BEIJING = timezone(timedelta(hours=8))
@@ -200,6 +209,49 @@ class Application:
         返回已提交账本，不暴露事务或实现细节。
         """
         return self._storage.get_ledger()
+
+    def prepare_recovery(self) -> RecoveryState:
+        """
+        显式关闭双侧自动授权并中断旧队列，构造不修改可靠记录。
+        """
+        with self._lock:
+            state = prepare_recovery(self._storage, self._clock, self._workflow.account_id)
+            self._pending.clear()
+            return state
+
+    def get_recovery(self) -> RecoveryState:
+        """
+        返回可靠恢复事实与核对审计。
+        """
+        return self._storage.get_recovery()
+
+    def query_account(self, scope: AccountQueryScope) -> RecoveryState:
+        """
+        经同一串行核心观察完整账户，固定外部首次边界。
+        """
+        with self._lock:
+            return self._workflow.recovery().query_account(scope)
+
+    def reconcile_external(self, request: ExternalReconciliation) -> ReconciliationAudit:
+        """
+        人工确认外部逐笔归属，成功与失败均持久审计。
+        """
+        with self._lock:
+            return self._workflow.recovery().reconcile_external(request)
+
+    def reconcile_manual(self, request: ManualReconciliation) -> ReconciliationAudit:
+        """
+        核对原委托终态与实际逐笔，不重发且与正常查询共用核算。
+        """
+        with self._lock:
+            return self._workflow.recovery().reconcile_manual(request)
+
+    def resume(self, request: ResumeRequest) -> ReconciliationAudit:
+        """
+        单独解除明确范围暂停，不发送且不开自动授权。
+        """
+        with self._lock:
+            return self._workflow.recovery().resume(request)
 
     def reconcile(self, request_id: str) -> TaskProgress:
         """
