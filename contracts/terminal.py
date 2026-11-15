@@ -178,14 +178,14 @@ class AccountSnapshot:
 @dataclass(frozen=True)
 class FillEvidence:
     """
-    逐笔成交事实；金额和实际费用为元，缺费用不允许按零核算。
+    逐笔成交证据；金额和实际费用为元，缺方向或费用只保留原证据，不允许核算。
     """
 
     reference: ExternalOrderReference
     fill_date: date
     fill_id: str
     security: Security
-    side: Side
+    side: Side | None
     quantity: int
     amount: Decimal
     fee: Decimal | None

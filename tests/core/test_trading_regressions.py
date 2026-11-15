@@ -6,7 +6,6 @@ from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -361,7 +360,7 @@ def test_unproven_terminal_external_fills_fail_atomically_and_keep_the_original_
     fill = external_fill(scenario, "unproven-external", 100)
     declared = request_for(scenario, "external-" + fault, (fill,))
     # 故意模拟终端缺失真实方向；人工声明仍是 BUY，不能替真实证据补值。
-    real_fill = replace(fill, side=cast(Side, None)) if fault == "missing_terminal_side" else fill
+    real_fill = replace(fill, side=None) if fault == "missing_terminal_side" else fill
     scenario.terminal.result = replace(
         scenario.terminal.result,
         fills=(system_fill, real_fill, real_fill) if fault == "duplicate_terminal_fill" else (system_fill, real_fill),
