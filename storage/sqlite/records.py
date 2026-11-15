@@ -674,7 +674,7 @@ def _order(value: OrderEvidence) -> list[object]:
         value.filled_quantity,
         str(value.filled_amount),
         value.full_fill,
-        value.status.value,
+        value.status,
         value.cancelled_quantity,
     ]
 
@@ -689,7 +689,7 @@ def _read_order(value: Any) -> OrderEvidence:
         value[5],
         Decimal(value[6]),
         value[7],
-        OrderStatus(value[8]),
+        OrderStatus(value[8]) if value[8] in OrderStatus else value[8],
         value[9],
     )
 
@@ -700,7 +700,7 @@ def _fill(value: FillEvidence) -> list[object]:
         value.fill_date.isoformat(),
         value.fill_id,
         _security(value.security),
-        value.side.value,
+        value.side.value if value.side is not None else None,
         value.quantity,
         str(value.amount),
         str(value.fee) if value.fee is not None else None,
@@ -713,7 +713,7 @@ def _read_fill(value: Any) -> FillEvidence:
         date.fromisoformat(value[1]),
         value[2],
         _read_security(value[3]),
-        Side(value[4]),
+        Side(value[4]) if value[4] is not None else None,
         value[5],
         Decimal(value[6]),
         Decimal(value[7]) if value[7] is not None else None,
@@ -1088,19 +1088,7 @@ def dump_ledger(value: Ledger) -> str:
                 ]
                 for item in value.reservations
             ],
-            [
-                [
-                    _reference(item.reference),
-                    item.fill_date.isoformat(),
-                    item.fill_id,
-                    _security(item.security),
-                    item.side.value,
-                    item.quantity,
-                    str(item.amount),
-                    str(item.fee) if item.fee is not None else None,
-                ]
-                for item in value.fills
-            ],
+            [_fill(item) for item in value.fills],
             [
                 [
                     item.lot_id,
@@ -1157,19 +1145,7 @@ def load_ledger(payload: str) -> Ledger:
             )
             for item in value[2]
         ),
-        tuple(
-            FillEvidence(
-                _read_reference(item[0]),
-                date.fromisoformat(item[1]),
-                item[2],
-                _read_security(item[3]),
-                Side(item[4]),
-                item[5],
-                Decimal(item[6]),
-                Decimal(item[7]) if item[7] is not None else None,
-            )
-            for item in value[3]
-        ),
+        tuple(_read_fill(item) for item in value[3]),
         tuple(
             HoldingLot(
                 item[0],

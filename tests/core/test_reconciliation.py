@@ -7,6 +7,7 @@ from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import Event, Thread
+from typing import cast
 
 import pytest
 
@@ -62,6 +63,50 @@ def test_query_preserves_full_evidence_and_external_state_after_reopen(tmp_path:
     reopened = SQLiteStorage.open(tmp_path / "data")
     assert reopened.get_task("query") == task
     assert reopened.get_ledger().lots[0].filled_on == original.fills[0].fill_date
+    reopened.close()
+
+
+def test_invalid_terminal_status_is_preserved_with_failed_query_after_sqlite_reopen(tmp_path: Path) -> None:
+    scenario, storage = buying_scenario(tmp_path)
+    scenario.candidates.batch = replace(scenario.candidates.batch, candidates=scenario.candidates.batch.candidates[:1])
+    app = scenario.application()
+    app.submit(OperationRequest("invalid-status", "pool-1"))
+    app.run_next()
+    scenario.terminal.publish_fill()
+    original = scenario.terminal.result
+    # 原始异常状态与已撤余量矛盾，core 拒绝后仍须保存完整观察。
+    order = replace(
+        original.orders[0],
+        quantity=900,
+        full_fill=False,
+        status=cast(OrderStatus, "bad-status"),
+        cancelled_quantity=800,
+    )
+    scenario.terminal.result = replace(original, orders=(order,))
+    before = app.get_ledger()
+    with pytest.raises(ContractViolation, match="状态或累计成交冲突"):
+        app.query("invalid-status")
+    task = app.get_progress("invalid-status")
+    assert task is not None and task.queries[-1].error
+    observed = task.queries[-1].result
+    assert observed is not None and observed.orders == (order,)
+    assert task.orders[0].state == "accepted" and task.orders[0].order_evidence is None
+    ledger = app.get_ledger()
+    assert replace(ledger, pauses=before.pauses) == before
+    assert any(item.security is None for item in ledger.pauses)
+    storage.close()
+
+    scenario.storage = reopened = SQLiteStorage.open(tmp_path / "data")
+    rebuilt = scenario.application()
+    assert rebuilt.get_progress("invalid-status") == task and rebuilt.get_ledger() == ledger
+    saved = rebuilt.get_progress("invalid-status")
+    assert saved is not None and saved.queries[-1].result is not None
+    assert saved.queries[-1].result.orders[0].status == "bad-status"
+    assert type(saved.queries[-1].result.orders[0].status) is str
+    scenario.terminal.result = saved.queries[-1].result
+    with pytest.raises(ContractViolation, match="状态或累计成交冲突"):
+        rebuilt.query("invalid-status")
+    assert rebuilt.get_ledger() == ledger and len(scenario.terminal.sent) == 1
     reopened.close()
 
 
