@@ -6,24 +6,52 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from contracts.acceptance import AcceptanceDecision
-from contracts.common import Exchange, RunContext, Security, Side
+from contracts.acceptance import AcceptanceDecision, AcceptanceRequest, CapabilityDecision
+from contracts.common import Deadline, Exchange, RunContext, Security, Side
 from contracts.configuration import ConfigurationSnapshot, FactorConfiguration
-from contracts.execution_rules import BuyPlan
+from contracts.execution_rules import BuyingCapacity, BuyingInput, BuyItem, BuyPlan
 from contracts.factors import CandidateScreening, FactorResult, FactorVerdict, ScreeningResult
-from contracts.market import InputEvidence, Market, MarketSnapshot
-from contracts.market_rules import MarketDecision
+from contracts.lifecycle import ExecutionMode
+from contracts.market import (
+    BookLevel,
+    CalendarRequest,
+    CalendarResult,
+    HistoryRequest,
+    HistoryResult,
+    InputEvidence,
+    Market,
+    MarketSnapshot,
+    OpeningRequest,
+    OpeningResult,
+    OrderBook,
+    QuoteEvidence,
+    QuoteField,
+    QuoteRequest,
+    QuoteResult,
+    QuoteValue,
+    ResultStatus,
+)
+from contracts.market_rules import (
+    EventStatus,
+    MarketDecision,
+    RuleAuthority,
+    RuleEvidence,
+    RuleInputs,
+    RuleRequest,
+)
 from contracts.pools import BatchStatus, Candidate, CandidateBatch
 from contracts.portfolio import Holding, Ledger, Reservation
 from contracts.terminal import (
     AccountSnapshot,
     CancelRequest,
     CloseResult,
+    EvidenceKind,
     ExternalOrderReference,
     FeatureAvailability,
     FillEvidence,
     LateEvidence,
     OrderEvidence,
+    QueryCoverage,
     QueryRequest,
     QueryResult,
     SendEvidence,
@@ -34,7 +62,9 @@ from contracts.terminal import (
     TerminalFeature,
 )
 from core.application import Application
+from core.send_gate import SynchronizedSendGate
 from core.workflow import Workflow
+from market_rules.service import MarketRulesService
 from tests.fakes.storage import MemoryStorage
 
 
@@ -99,6 +129,56 @@ class FixedMarket:
         )
         return MarketSnapshot(security, trading_date, self.price, Decimal(1), (evidence,), True)
 
+    def quote(self, request: QuoteRequest, deadline: Deadline, *, refresh: bool = False) -> QuoteResult:
+        """
+        显式生成完整隔离盘口、逐股日期及阶段证据。
+        """
+        evidence = QuoteEvidence(
+            "offline-market",
+            request.trading_date,
+            self.clock.now(),
+            self.clock.now(),
+            self.clock.monotonic(),
+            "quote-1",
+            "1",
+            "原生日期",
+            "morning",
+            True,
+        )
+        fields = (
+            QuoteValue(QuoteField.LAST, self.price, (evidence,), True),
+            QuoteValue(QuoteField.TRADING, True, (evidence,), True),
+        )
+        level = BookLevel(1, self.price, Decimal(10000))
+        return QuoteResult(request, fields, OrderBook(1, (level,), (level,), (evidence,), True), ResultStatus.AVAILABLE)
+
+    def opening(self, request: OpeningRequest, deadline: Deadline, *, refresh: bool = False) -> OpeningResult:
+        """
+        明确同日已形成开盘，不用候选附价。
+        """
+        quote = self.quote(QuoteRequest(request.security, request.trading_date), deadline)
+        evidence = quote.fields[0].evidence
+        return OpeningResult(
+            request,
+            QuoteValue(QuoteField.OPEN, Decimal("10.1"), evidence, True),
+            QuoteValue(QuoteField.PRECLOSE, Decimal(10), evidence, True),
+            Decimal(1),
+            "opening-1",
+            ResultStatus.AVAILABLE,
+        )
+
+    def history(self, request: HistoryRequest, deadline: Deadline, *, refresh: bool = False) -> HistoryResult:
+        """
+        固定样例未提供历史需求。
+        """
+        raise RuntimeError("隔离样例未提供历史。")
+
+    def calendar(self, request: CalendarRequest, deadline: Deadline, *, refresh: bool = False) -> CalendarResult:
+        """
+        固定样例未提供区间日历。
+        """
+        raise RuntimeError("隔离样例未提供区间日历。")
+
 
 class FixedScreening:
     """
@@ -150,6 +230,38 @@ class FixedMarketRules:
         """
         return MarketDecision(market.security, market.trading_date, self.allowed, Decimal(9), Decimal(11))
 
+    def evaluate_trade(self, request: RuleRequest) -> MarketDecision:
+        """
+        完整入口消费真实规则算法，allowed 为离线故障开关。
+        """
+        decision = MarketRulesService().evaluate_trade(request)
+        return replace(
+            decision, allowed=decision.allowed and self.allowed, data_valid=decision.data_valid and self.allowed
+        )
+
+
+class FixedRuleInputs:
+    """
+    显式离线原生证据替身，绝不在生产装配隐式默认无事件。
+    """
+
+    def get(self, security: Security, trading_date: date) -> RuleInputs:
+        """
+        返回隔离样例已给定的边界及无事件证据。
+        """
+        evidence = RuleEvidence(security, trading_date, "offline-exchange", "1", "fixture", RuleAuthority.EXCHANGE)
+        return RuleInputs(
+            security,
+            trading_date,
+            Decimal(9),
+            Decimal(11),
+            evidence,
+            EventStatus.NONE,
+            evidence,
+            EventStatus.NONE,
+            evidence,
+        )
+
 
 class FixedBuyingRules:
     """
@@ -177,11 +289,58 @@ class FixedBuyingRules:
             context = replace(context, snapshot_id=self.snapshot_override)
         return BuyPlan(f"{context.operation_id}:plan:1", context, market.security, 100, market.ask_price)
 
+    def plan_batch(
+        self,
+        context: RunContext,
+        snapshot: ConfigurationSnapshot,
+        screening: ScreeningResult,
+        inputs: tuple[BuyingInput, ...],
+        capacity: BuyingCapacity,
+        account: AccountSnapshot,
+    ) -> tuple[BuyItem, ...]:
+        """
+        保留百股独立算例，同时通过新的整批合同提供解释。
+        """
+        values = []
+        for item, value in zip(screening.candidates, inputs, strict=True):
+            reason = value.reason
+            if item.security in capacity.blocked:
+                reason = "全账户已有持仓或预占。"
+            plan = None
+            if not reason and item.verdict == FactorVerdict.PASS and value.quote and value.quote.book:
+                price = value.quote.book.asks[0].price
+                assert price is not None
+                planned_context = (
+                    replace(context, snapshot_id=self.snapshot_override) if self.snapshot_override else context
+                )
+                plan = BuyPlan(
+                    f"{context.operation_id}:plan:1",
+                    planned_context,
+                    item.security,
+                    100,
+                    price,
+                    Decimal(1005),
+                    price * 100,
+                    Decimal(5),
+                )
+            values.append(BuyItem(item.security, reason or "隔离固定计划", plan, value.opening))
+        return tuple(values)
+
 
 class FixedPortfolio:
     """
     独立已知金额样例的预占及含费用核算，返回新账本而不自行提交。
     """
+
+    def buying_capacity(
+        self, ledger: Ledger, snapshot: ConfigurationSnapshot, account: AccountSnapshot
+    ) -> BuyingCapacity:
+        """
+        固定样例通过合同计算全账户防重与可用现金。
+        """
+        assert account.available_cash is not None
+        blocked = tuple(item.security for item in (*ledger.holdings, *ledger.reservations))
+        return BuyingCapacity(account.available_cash, snapshot.budget, blocked, blocked)
 
     def reserve(self, ledger: Ledger, snapshot: ConfigurationSnapshot, plan: BuyPlan, order_id: str) -> Ledger:
         """
@@ -247,14 +406,19 @@ class SimulatedTerminal:
         self.sent.append(request)
         if self.raise_after_send:
             raise TimeoutError("模拟已跨发送点后超时")
-        reference = ExternalOrderReference(self.reference_account, request.order_date, "00001")
+        reference = ExternalOrderReference(self.reference_account, request.order_date, f"{len(self.sent):05d}")
         return SendEvidence(self.receipt_status, reference, "离线模拟证据")
 
     def query(self, order_date: date | QueryRequest, *, call: TerminalCall | None = None) -> QueryResult:
         """
         返回可控的原委托日外部证据。
         """
-        return self.result
+        result = self.result
+        day = order_date.trading_date if isinstance(order_date, QueryRequest) else order_date
+        coverage = tuple(
+            QueryCoverage(kind, day, self.clock.now(), self.clock.now(), self.account_complete) for kind in EvidenceKind
+        )
+        return replace(result, coverage=coverage)
 
     def cancel(self, request: CancelRequest, *, call: TerminalCall | None = None) -> SendEvidence:
         """
@@ -318,6 +482,33 @@ class SimulatedAcceptance:
         """
         return AcceptanceDecision(account_id, security, trading_date, self.allowed, "仅离线样例")
 
+    def evaluate(self, request: AcceptanceRequest) -> AcceptanceDecision:
+        """
+        仅显式模拟装配放行，保留完整验收需求；绝不宣称生产通过。
+        """
+        checks = tuple(
+            CapabilityDecision(
+                item,
+                item.supported,
+                item.current_available,
+                self.allowed and item.implementation.simulated,
+                "offline-evidence",
+            )
+            for item in request.requirements
+        )
+        allowed = all(item.accepted and item.supported and item.current_available for item in checks)
+        return AcceptanceDecision(
+            request.account_id,
+            request.security,
+            request.trading_date,
+            allowed,
+            "仅离线样例",
+            False,
+            checks,
+            request.rules,
+            request.action,
+        )
+
 
 class Scenario:
     """
@@ -350,6 +541,8 @@ class Scenario:
         self.market = FixedMarket(self.clock)
         self.screening = FixedScreening()
         self.rules = FixedMarketRules()
+        self.rule_inputs = FixedRuleInputs()
+        self.send_gate = SynchronizedSendGate()
         self.buying = FixedBuyingRules()
         self.portfolio = FixedPortfolio()
         self.terminal = SimulatedTerminal(self.clock)
@@ -371,5 +564,8 @@ class Scenario:
             self.portfolio,
             self.terminal,
             self.acceptance,
+            rule_inputs=self.rule_inputs,
+            mode=ExecutionMode.SIMULATION,
+            send_gate=self.send_gate,
         )
         return Application(self.storage, self.clock, workflow)

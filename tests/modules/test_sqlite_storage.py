@@ -16,6 +16,7 @@ from contracts.common import Security
 from contracts.configuration import ConfigurationSnapshot
 from contracts.core import OperationRequest, TaskStatus
 from contracts.errors import StorageUnavailable
+from contracts.lifecycle import ExecutionMode
 from contracts.market import MarketSnapshot
 from contracts.pools import CandidateBatch
 from contracts.portfolio import Ledger
@@ -51,6 +52,9 @@ def application(scenario: Scenario, storage: SQLiteStorage) -> Application:
         scenario.portfolio,
         scenario.terminal,
         scenario.acceptance,
+        rule_inputs=scenario.rule_inputs,
+        mode=ExecutionMode.SIMULATION,
+        send_gate=scenario.send_gate,
     )
     return Application(storage, scenario.clock, workflow)
 
@@ -286,6 +290,8 @@ def test_flush_constraint_failure_rolls_back_task_and_ledger(tmp_path: Path) -> 
                 request=replace(original.request, request_id="request-2"),
                 context=replace(original.context, request_id="request-2", operation_id="operation-2"),
                 order_id="order-2",
+                orders=(),
+                buy_items=(),
             )
             with storage.transaction() as transaction:
                 transaction.put_task(second)

@@ -14,6 +14,7 @@ from contracts.configuration import FactorConfiguration
 from contracts.core import OperationAction, OperationRequest, TaskProgress, TaskStatus
 from contracts.errors import ContractViolation
 from contracts.factors import FactorVerdict
+from contracts.lifecycle import ExecutionMode
 from contracts.market import (
     CalendarDay,
     CalendarRequest,
@@ -173,6 +174,9 @@ def setup(
         scenario.portfolio,
         scenario.terminal,
         scenario.acceptance,
+        rule_inputs=scenario.rule_inputs,
+        mode=ExecutionMode.SIMULATION,
+        send_gate=scenario.send_gate,
     )
     app = Application(storage, scenario.clock, workflow, pools=PoolService(scenario.candidates, registry))
     app.save_pool("pool-1", replace(configuration(), factors=factors))

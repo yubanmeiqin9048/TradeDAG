@@ -7,6 +7,7 @@ from dataclasses import replace
 from decimal import Decimal
 
 from contracts.core import OperationRequest, TaskStatus
+from contracts.lifecycle import ExecutionMode
 from core.application import Application
 from core.workflow import Workflow
 from tests.fakes.alternatives import PublishedCandidates, PublishedMarket, PublishedTerminal, ThresholdScreening
@@ -46,6 +47,9 @@ class ReplacementTests(unittest.TestCase):
                     scenario.portfolio,
                     terminal,
                     scenario.acceptance,
+                    rule_inputs=scenario.rule_inputs,
+                    mode=ExecutionMode.SIMULATION,
+                    send_gate=scenario.send_gate,
                 )
                 application = Application(scenario.storage, scenario.clock, workflow)
                 application.submit(OperationRequest("request-1", "pool-1"))

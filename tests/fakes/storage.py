@@ -8,7 +8,7 @@ from datetime import date
 from threading import RLock
 
 from contracts.configuration import ConfigurationSnapshot
-from contracts.core import TaskProgress
+from contracts.core import TaskProgress, validate_task_facts
 from contracts.errors import RequestConflict
 from contracts.pools import PoolDay
 from contracts.portfolio import Ledger
@@ -56,6 +56,14 @@ class MemoryTransaction:
         ):
             raise RequestConflict("操作身份与请求不一致或已用于其他请求。")
         previous = self._tasks.get(task.request.request_id)
+        validate_task_facts(task, previous)
+        identities = {order.order_id for order in task.orders} | {order.plan.plan_id for order in task.orders}
+        if identities and any(
+            identities & ({order.order_id for order in other.orders} | {order.plan.plan_id for order in other.orders})
+            for other in self._tasks.values()
+            if other.request != task.request
+        ):
+            raise RequestConflict("每单执行身份已用于其他任务。")
         if previous is not None and (
             previous.request != task.request
             or previous.snapshot != task.snapshot
