@@ -70,3 +70,25 @@ class Clock(Protocol):
         返回用于总预算与年龄判断的单调秒数。
         """
         ...
+
+
+@dataclass(frozen=True)
+class Deadline:
+    """
+    同一单调时钟上的绝对截止秒数；排队、分页与补源不得重置预算。
+    """
+
+    expires_at: float
+
+    def remaining(self, clock: Clock) -> float:
+        """
+        返回非负剩余秒数，零表示已到期。
+        """
+        return max(0.0, self.expires_at - clock.monotonic())
+
+    def check(self, clock: Clock) -> None:
+        """
+        预算耗尽时抛出 TimeoutError，不表示在途工作已经退出。
+        """
+        if self.remaining(clock) <= 0:
+            raise TimeoutError("查询总时间预算已耗尽")
