@@ -3,12 +3,14 @@
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
 
 from contracts.common import RunContext
 from contracts.configuration import ConfigurationSnapshot, PoolConfiguration
-from contracts.execution_rules import BuyPlan
+from contracts.errors import RequestConflict
+from contracts.execution_rules import BuyItem, BuyPlan
 from contracts.factors import ScreeningResult
 from contracts.pools import CandidateBatch, PoolView
 from contracts.portfolio import Ledger
@@ -40,6 +42,15 @@ class OperationAction(StrEnum):
     SCREEN_CANDIDATES = "screen_candidates"
 
 
+class OperationTrigger(StrEnum):
+    """
+    人工一次请求与自动授权分开；两者均须复核当前配置、日期、暂停和授权代次。
+    """
+
+    MANUAL = "manual"
+    AUTOMATIC = "automatic"
+
+
 @dataclass(frozen=True)
 class OperationRequest:
     """
@@ -49,6 +60,21 @@ class OperationRequest:
     request_id: str
     pool_id: str
     action: OperationAction = OperationAction.BUY
+    trigger: OperationTrigger = OperationTrigger.MANUAL
+
+
+@dataclass(frozen=True)
+class OrderProgress:
+    """
+    每单身份与事实；可能发送时间不是成交或已发送证明，不能据空回执补发。
+    """
+
+    order_id: str
+    plan: BuyPlan
+    status: TaskStatus
+    possibly_sent_at: datetime | None = None
+    send_evidence: SendEvidence | None = None
+    message: str = ""
 
 
 @dataclass(frozen=True)
@@ -67,6 +93,36 @@ class TaskProgress:
     order_id: str | None = None
     send_evidence: SendEvidence | None = None
     message: str = ""
+    buy_items: tuple[BuyItem, ...] = ()
+    orders: tuple[OrderProgress, ...] = ()
+
+
+def validate_task_facts(task: TaskProgress, previous: TaskProgress | None) -> None:
+    """
+    共享持久事实约束：执行身份、计划和已知证据不可改写或抹除。
+    """
+    if len({order.order_id for order in task.orders}) != len(task.orders) or len(
+        {order.plan.plan_id for order in task.orders}
+    ) != len(task.orders):
+        raise RequestConflict("委托或计划身份重复。")
+    if any(order.plan.context != task.context for order in task.orders):
+        raise RequestConflict("委托计划与任务身份不一致。")
+    if previous is None or not previous.orders:
+        return
+    if tuple((order.order_id, order.plan) for order in previous.orders) != tuple(
+        (order.order_id, order.plan) for order in task.orders
+    ):
+        raise RequestConflict("已保存的委托身份及计划不可改写。")
+    if previous.buy_items != task.buy_items:
+        raise RequestConflict("已保存的整批买入计划与解释不可改写。")
+    for original, current in zip(previous.orders, task.orders, strict=True):
+        if (
+            original.possibly_sent_at is not None
+            and original.possibly_sent_at != current.possibly_sent_at
+            or original.send_evidence is not None
+            and original.send_evidence != current.send_evidence
+        ):
+            raise RequestConflict("已保存的可能发送事实或已知发送证据不可抹除。")
 
 
 class Core(Protocol):

@@ -4,19 +4,39 @@
 
 from dataclasses import dataclass, replace
 from datetime import date
+from decimal import Decimal
 
-from contracts.common import RunContext, Security
+from contracts.common import Deadline, RunContext, Security
 from contracts.configuration import ConfigurationSnapshot
 from contracts.factors import CandidateScreening, FactorResult, FactorVerdict, ScreeningResult
-from contracts.market import Market, MarketSnapshot
+from contracts.market import (
+    BookLevel,
+    CalendarRequest,
+    CalendarResult,
+    HistoryRequest,
+    HistoryResult,
+    Market,
+    MarketSnapshot,
+    OpeningRequest,
+    OpeningResult,
+    OrderBook,
+    QuoteEvidence,
+    QuoteField,
+    QuoteRequest,
+    QuoteResult,
+    QuoteValue,
+    ResultStatus,
+)
 from contracts.pools import CandidateBatch
 from contracts.terminal import (
     AccountSnapshot,
     CancelRequest,
     CloseResult,
+    EvidenceKind,
     ExternalOrderReference,
     FeatureAvailability,
     LateEvidence,
+    QueryCoverage,
     QueryRequest,
     QueryResult,
     SendEvidence,
@@ -108,6 +128,48 @@ class PublishedMarket:
         """
         return replace(self.value, security=security)
 
+    def quote(self, request: QuoteRequest, deadline: Deadline, *, refresh: bool = False) -> QuoteResult:
+        """
+        独立标准数据集提供完整实时合同，不由核心推导日期和阶段。
+        """
+        original = self.value.evidence[0]
+        evidence = QuoteEvidence(
+            original.source_id,
+            request.trading_date,
+            original.source_time,
+            original.fetched_at,
+            original.fetched_monotonic,
+            original.version,
+            "1",
+            "原生日期",
+            "morning",
+            True,
+        )
+        fields = (
+            QuoteValue(QuoteField.LAST, self.value.ask_price, (evidence,), True),
+            QuoteValue(QuoteField.TRADING, True, (evidence,), True),
+        )
+        level = BookLevel(1, self.value.ask_price, Decimal(10000))
+        return QuoteResult(request, fields, OrderBook(1, (level,), (level,), (evidence,), True), ResultStatus.AVAILABLE)
+
+    def opening(self, request: OpeningRequest, deadline: Deadline, *, refresh: bool = False) -> OpeningResult:
+        """
+        独立替身未提供固定开盘，明确拒绝该需求。
+        """
+        raise RuntimeError("该数据集未提供开盘。")
+
+    def history(self, request: HistoryRequest, deadline: Deadline, *, refresh: bool = False) -> HistoryResult:
+        """
+        独立替身未提供历史。
+        """
+        raise RuntimeError("该数据集未提供历史。")
+
+    def calendar(self, request: CalendarRequest, deadline: Deadline, *, refresh: bool = False) -> CalendarResult:
+        """
+        独立替身未提供区间日历。
+        """
+        raise RuntimeError("该数据集未提供区间日历。")
+
 
 class PublishedTerminal:
     """
@@ -145,7 +207,12 @@ class PublishedTerminal:
         """
         返回原委托日的外部成交夹具。
         """
-        return self.result
+        day = order_date.trading_date if isinstance(order_date, QueryRequest) else order_date
+        coverage = tuple(
+            QueryCoverage(kind, day, self.account_value.started_at, self.account_value.completed_at, True)
+            for kind in EvidenceKind
+        )
+        return replace(self.result, coverage=coverage)
 
     def cancel(self, request: CancelRequest, *, call: TerminalCall | None = None) -> SendEvidence:
         """

@@ -3,22 +3,42 @@
 """
 
 from dataclasses import replace
-from datetime import timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
 
-from contracts.acceptance import Acceptance
-from contracts.common import Clock, Side
-from contracts.core import TaskProgress, TaskStatus
+from contracts.acceptance import (
+    AcceptanceAction,
+    AcceptanceCapability,
+    AcceptanceRequest,
+    AcceptanceRequirement,
+    AcceptanceScope,
+    ImplementationIdentity,
+    IndependentAcceptance,
+)
+from contracts.common import Clock, Deadline, Security, Side
+from contracts.core import OperationTrigger, OrderProgress, TaskProgress, TaskStatus
 from contracts.errors import ContractViolation, StorageUnavailable
-from contracts.execution_rules import BuyingRules
+from contracts.execution_rules import BuyingInput, BuyingRules, BuyPlan
 from contracts.factors import FactorVerdict, Screening
-from contracts.market import Market
-from contracts.market_rules import MarketRules
-from contracts.pools import BatchStatus, CandidateBatch, CandidateSource, Pools
-from contracts.portfolio import Portfolio
+from contracts.lifecycle import ExecutionMode, SendGate
+from contracts.market import OpeningRequest, QuoteField, QuoteRequest, QuoteResult, ResultStatus, UnifiedMarket
+from contracts.market_rules import MarketDecision, RuleInputProvider, RuleRequest, TradeRules, TradingAction
+from contracts.pools import BatchStatus, CandidateBatch, CandidateSource, PoolDay, Pools
+from contracts.portfolio import Ledger, Portfolio, TradingPause
 from contracts.storage import CommitOutcome, Storage, Transaction
-from contracts.terminal import SendEvidence, SendStatus, SubmitRequest, Terminal
+from contracts.terminal import (
+    AccountSnapshot,
+    EvidenceKind,
+    QueryRequest,
+    SendEvidence,
+    SendStatus,
+    SubmitRequest,
+    Terminal,
+    TerminalCall,
+    TerminalFeature,
+)
+from core.input_market import InputMarket
 from core.reconciliation import reconcile_ledger
 
 BEIJING = timezone(timedelta(hours=8))
@@ -43,12 +63,16 @@ class Workflow:
         clock: Clock,
         candidates: CandidateSource,
         screening: Screening,
-        market: Market,
-        market_rules: MarketRules,
+        market: UnifiedMarket,
+        market_rules: TradeRules,
         buying: BuyingRules,
         portfolio: Portfolio,
         terminal: Terminal,
-        acceptance: Acceptance,
+        acceptance: IndependentAcceptance,
+        *,
+        rule_inputs: RuleInputProvider,
+        mode: ExecutionMode,
+        send_gate: SendGate,
     ) -> None:
         self._storage = storage
         self._clock = clock
@@ -60,6 +84,9 @@ class Workflow:
         self._portfolio = portfolio
         self._terminal = terminal
         self._acceptance = acceptance
+        self._rule_inputs = rule_inputs
+        self._mode = mode
+        self._send_gate = send_gate
 
     def pull_candidates(self, task: TaskProgress, pools: Pools) -> TaskProgress:
         """
@@ -145,7 +172,8 @@ class Workflow:
             )
         context = replace(task.context, batch_id=batch.batch_id)
         try:
-            screened = self._screening.screen(context, batch, task.snapshot, self._market)
+            inputs_market = InputMarket(self._market)
+            screened = self._screening.screen(context, batch, task.snapshot, inputs_market)
         except ContractViolation:
             return self._save(
                 replace(
@@ -198,136 +226,452 @@ class Workflow:
         eligible = tuple(item.security for item in screened.candidates if item.verdict == FactorVerdict.PASS)
         if not eligible:
             return self._save(replace(task, status=TaskStatus.COMPLETED, message="没有通过筛选的候选。"))
-        security = eligible[0]
-        if not security.confirmed:
-            return self._save(replace(task, status=TaskStatus.BLOCKED, message="证券身份未确认，不能交易。"))
-        ledger = self._storage.get_ledger()
-        if any(
-            item.pool_id == context.pool_id and item.security == security
-            for item in (*ledger.holdings, *ledger.reservations)
-        ):
-            return self._save(
-                replace(task, status=TaskStatus.BLOCKED, message="该股池证券已有份额或未决预占，请先核对。")
+        try:
+            account = self._account(context.trading_date)
+            ledger = self._storage.get_ledger()
+            capacity = self._portfolio.buying_capacity(ledger, task.snapshot, account)
+            inputs = self._inputs(task, inputs_market, ledger)
+            items = self._buying.plan_batch(context, task.snapshot, screened, inputs, capacity, account)
+        # 注入能力失败时保持阻断，不用旧账户或隐式规则默认值继续计划。
+        except Exception:  # noqa: BLE001
+            self._pause_account("账户或买入计划证据取得失败。")
+            return self._save(replace(task, status=TaskStatus.BLOCKED, message="账户或买入计划依据不足。"))
+        if tuple(item.security for item in items) != tuple(item.security for item in screened.candidates):
+            return self._save(replace(task, status=TaskStatus.BLOCKED, message="计划解释未覆盖完整批次。"))
+        plans = tuple(sorted((item.plan for item in items if item.plan is not None), key=lambda plan: plan.plan_id))
+        if any(plan.context != context or plan.quantity <= 0 or not plan.limit_price.is_finite() for plan in plans):
+            return self._save(replace(task, status=TaskStatus.BLOCKED, message="计划身份、数量或价格不满足同轮合同。"))
+        if not plans:
+            return self._save(replace(task, buy_items=items, status=TaskStatus.BLOCKED, message="完整批次无可买计划。"))
+        orders = tuple(
+            OrderProgress(f"{context.operation_id}:buy:{index}", plan, TaskStatus.PREPARED)
+            for index, plan in enumerate(plans, 1)
+        )
+        task = replace(
+            task, buy_items=items, orders=orders, plan=plans[0], order_id=orders[0].order_id, status=TaskStatus.PREPARED
+        )
+        with self._storage.transaction() as transaction:
+            if not self._current(transaction, task, published):
+                transaction.rollback()
+                return self._save(
+                    replace(
+                        task,
+                        orders=(),
+                        plan=None,
+                        order_id=None,
+                        status=TaskStatus.BLOCKED,
+                        message="当前批次、日期或配置已失效。",
+                    )
+                )
+            ledger = replace(transaction.get_ledger(), cash=account.available_cash)
+            try:
+                for order in orders:
+                    ledger = self._portfolio.reserve(ledger, task.snapshot, order.plan, order.order_id)
+            except ContractViolation:
+                transaction.rollback()
+                return self._save(
+                    replace(
+                        task,
+                        orders=(),
+                        plan=None,
+                        order_id=None,
+                        status=TaskStatus.BLOCKED,
+                        message="整批预占复核失败，未发布任何预占。",
+                    )
+                )
+            transaction.put_ledger(ledger)
+            transaction.put_task(task)
+            if not published:
+                transaction.put_pool_day(PoolDay(context.pool_id, context.trading_date, batch, batch))
+            commit(transaction)
+        for index, order in enumerate(orders):
+            try:
+                fresh_market = InputMarket(self._market, refresh=True)
+                fresh_screened = self._screening.screen(context, batch, task.snapshot, fresh_market)
+                fresh_account = self._account(context.trading_date)
+                fresh_inputs = self._inputs(task, fresh_market, self._storage.get_ledger(), planned=order.plan)
+                value = next(value for value in fresh_inputs if value.security == order.plan.security)
+                original = next(item for item in items if item.security == order.plan.security)
+                if (
+                    fresh_screened.context != context
+                    or tuple(item.security for item in fresh_screened.candidates)
+                    != tuple(item.security for item in screened.candidates)
+                    or any(
+                        item.verdict != FactorVerdict.PASS
+                        for item in fresh_screened.candidates
+                        if item.security == order.plan.security
+                    )
+                    or value.reason
+                    or any(
+                        item.opening != new.opening
+                        for item, new in zip(items, fresh_inputs, strict=True)
+                        if item.opening is not None
+                    )
+                    or original.opening != value.opening
+                ):
+                    raise ContractViolation("发送前因子、开盘版本或规则已失效。")
+                plan = order.plan
+                assert value.quote is not None
+                if value.quote.book is None:
+                    raise ContractViolation("发送前卖一缺失。")
+                ask = next((level.price for level in value.quote.book.asks if level.rank == 1), None)
+                if ask is None or ask > plan.limit_price:
+                    raise ContractViolation("最新卖一超过固定限价，不重做计划。")
+            # 单项外部能力异常不能被解释成安全的交易输入。
+            except Exception:  # noqa: BLE001
+                task = self._block_prepared(
+                    task, index, "发送前日期、账户、因子、报价或独立验收复核失败。", remaining=False
+                )
+                continue
+            with self._storage.transaction() as transaction:
+                ledger = transaction.get_ledger()
+                reservation = next((item for item in ledger.reservations if item.order_id == order.order_id), None)
+                if (
+                    not self._current(transaction, task, True)
+                    or not self._fresh(fresh_account, value.quote)
+                    or self._paused(ledger, order.plan.security, context.pool_id)
+                    or reservation is None
+                    or reservation.plan_id != order.plan.plan_id
+                    or reservation.security != order.plan.security
+                    or reservation.pool_id != context.pool_id
+                    or reservation.remaining_quantity != order.plan.quantity
+                    or reservation.amount != order.plan.principal + order.plan.fee
+                    or any(
+                        position.security == order.plan.security and position.quantity > 0
+                        for position in fresh_account.positions
+                    )
+                    or any(
+                        holding.security == order.plan.security and holding.quantity > 0 for holding in ledger.holdings
+                    )
+                    or fresh_account.available_cash is None
+                    or fresh_account.available_cash < sum((item.amount for item in ledger.reservations), Decimal(0))
+                ):
+                    transaction.rollback()
+                    return self._block_prepared(task, index, "短事务复核配置、授权、暂停、现金或预占失败。")
+                possible = replace(order, status=TaskStatus.POSSIBLY_SENT, possibly_sent_at=self._clock.now())
+                task = self._order_task(task, index, possible, TaskStatus.POSSIBLY_SENT)
+                pause = TradingPause(
+                    order.plan.security, None, "委托可能发送，保留预占等待可靠核对。", self._clock.now()
+                )
+                transaction.put_ledger(replace(ledger, pauses=(*ledger.pauses, pause)))
+                transaction.put_task(task)
+                commit(transaction)
+            if not self._send_gate.release():
+                return self._save(
+                    self._order_task(
+                        task,
+                        index,
+                        replace(
+                            possible,
+                            status=TaskStatus.REVIEW_REQUIRED,
+                            message="停止先于发送放行，保留已提交事实及预占。",
+                        ),
+                        TaskStatus.REVIEW_REQUIRED,
+                    )
+                )
+            try:
+                evidence = self._terminal.submit(
+                    SubmitRequest(
+                        order.order_id,
+                        self._terminal.account_id,
+                        order.plan.security,
+                        Side.BUY,
+                        context.trading_date,
+                        order.plan.quantity,
+                        order.plan.limit_price,
+                    ),
+                    call=TerminalCall(self._clock.monotonic() + 5, self._send_gate),
+                )
+            # 已跨过可能发送事实提交点，异常不能证明安全未发送。
+            except Exception:  # noqa: BLE001
+                evidence = SendEvidence(SendStatus.UNKNOWN, None, "终端结果未知，保留预占待核对。")
+            status = (
+                TaskStatus.AWAITING_FILLS
+                if evidence.status in (SendStatus.ACCEPTED, SendStatus.ECHO)
+                and evidence.reference is not None
+                and evidence.reference.account_id == self._terminal.account_id
+                and evidence.reference.order_date == context.trading_date
+                and evidence.reference.contract_number
+                else TaskStatus.REVIEW_REQUIRED
             )
-        market = self._market.snapshot(security, context.trading_date)
-        rules = self._market_rules.evaluate(market)
-        account = self._terminal.account(context.trading_date)
-        acceptance = self._acceptance.check(self._terminal.account_id, security, context.trading_date)
+            task = self._order_task(task, index, replace(possible, status=status, send_evidence=evidence), status)
+            self._save(task)
+            if status == TaskStatus.REVIEW_REQUIRED:
+                return task
+        return task
+
+    def _current(self, transaction: Transaction, task: TaskProgress, published: bool) -> bool:
+        current = transaction.get_configuration(task.context.pool_id)
+        day = transaction.get_pool_day(task.context.pool_id, task.context.trading_date)
+        return (
+            self._clock.now().astimezone(BEIJING).date() == task.context.trading_date
+            and current == task.snapshot
+            and (task.request.trigger == OperationTrigger.MANUAL or current.trading_enabled)
+            and (
+                day is None
+                and not published
+                or day is not None
+                and day.batch == task.batch
+                and day.latest.status == BatchStatus.VALID
+            )
+        )
+
+    def _paused(self, ledger: Ledger, security: Security, pool_id: str) -> bool:
+        return any(
+            (pause.security is None or pause.security == security)
+            and (pause.pool_id is None or pause.pool_id == pool_id)
+            for pause in ledger.pauses
+        )
+
+    def _fresh(self, account: AccountSnapshot, quote: QuoteResult | None) -> bool:
+        now = self._clock.now()
+        if quote is None or quote.book is None:
+            return False
+        evidence = quote.get(QuoteField.LAST).evidence + quote.get(QuoteField.TRADING).evidence + quote.book.evidence
+        return (
+            bool(evidence)
+            and 0 <= (now - account.started_at).total_seconds() <= 5
+            and all(
+                item.source_time is not None
+                and item.source_time.utcoffset() is not None
+                and item.fetched_at.utcoffset() is not None
+                and 0 <= (now - item.source_time).total_seconds() <= 5
+                and 0 <= (now - item.fetched_at).total_seconds() <= 5
+                and 0 <= self._clock.monotonic() - item.fetched_monotonic <= 5
+                for item in evidence
+            )
+        )
+
+    def _pause_account(self, reason: str) -> None:
+        with self._storage.transaction() as transaction:
+            ledger = transaction.get_ledger()
+            pause = TradingPause(None, None, reason, self._clock.now())
+            transaction.put_ledger(replace(ledger, pauses=(*ledger.pauses, pause)))
+            commit(transaction)
+
+    def _account(self, trading_date: date) -> AccountSnapshot:
+        account = self._terminal.account(trading_date)
+        result = self._terminal.query(QueryRequest(trading_date))
         now = self._clock.now()
         if (
-            now.astimezone(BEIJING).date() != context.trading_date
-            or not self._market.is_trading_date(context.trading_date)
-            or market.security != security
-            or market.trading_date != context.trading_date
-            or not market.valid
-            or market.ask_price is None
-            or not market.ask_price.is_finite()
-            or market.ask_price <= 0
-            or not market.evidence
-            or any(
-                not item.valid
-                or item.trading_date != context.trading_date
-                or item.source_time.utcoffset() is None
-                or item.fetched_at.utcoffset() is None
-                or not 0 <= (now - item.source_time).total_seconds() <= 5
-                or not 0 <= (now - item.fetched_at).total_seconds() <= 5
-                or not 0 <= self._clock.monotonic() - item.fetched_monotonic <= 5
-                for item in market.evidence
-            )
-            or account.account_id != self._terminal.account_id
-            or account.trading_date != context.trading_date
+            account.account_id != self._terminal.account_id
+            or account.trading_date != trading_date
             or not account.complete
             or account.available_cash is None
             or not account.available_cash.is_finite()
             or account.available_cash < 0
             or account.started_at.utcoffset() is None
             or account.completed_at.utcoffset() is None
-            or not 0 <= (account.completed_at - account.started_at).total_seconds() <= 5
             or not 0 <= (now - account.started_at).total_seconds() <= 5
-            or rules.security != security
-            or rules.trading_date != context.trading_date
-            or not rules.allowed
-            or not rules.minimum_price.is_finite()
-            or not rules.maximum_price.is_finite()
-            or not rules.minimum_price <= market.ask_price <= rules.maximum_price
-            or acceptance.account_id != self._terminal.account_id
-            or acceptance.security != security
-            or acceptance.trading_date != context.trading_date
-            or not acceptance.allowed
-        ):
-            return self._save(
-                replace(task, status=TaskStatus.BLOCKED, message="日期、行情、账户、规则或验收依据不足。")
+            or not 0 <= (account.completed_at - account.started_at).total_seconds() <= 5
+            or account.completed_at > now
+            or result.account_id != account.account_id
+            or result.order_date != trading_date
+            or not result.complete
+            or not {EvidenceKind.FUNDS, EvidenceKind.POSITIONS} <= {item.kind for item in result.coverage}
+            or any(
+                not item.complete
+                or item.trading_date != trading_date
+                or item.started_at.utcoffset() is None
+                or item.completed_at.utcoffset() is None
+                or not 0 <= (now - item.started_at).total_seconds() <= 5
+                or not 0 <= (item.completed_at - item.started_at).total_seconds() <= 5
+                or item.completed_at > now
+                for item in result.coverage
+                if item.kind in (EvidenceKind.FUNDS, EvidenceKind.POSITIONS)
             )
-        with self._storage.transaction() as transaction:
-            current = transaction.get_configuration(context.pool_id)
-        if current != task.snapshot or not current.trading_enabled:
-            return self._save(replace(task, status=TaskStatus.BLOCKED, message="配置或授权已失效，请使用新请求。"))
-        plan = self._buying.plan(context, task.snapshot, screened, market, rules, account)
-        if plan is None:
-            task = replace(task, context=context, batch=batch, screening=screened, status=TaskStatus.COMPLETED)
-            with self._storage.transaction() as transaction:
-                transaction.put_task(task)
-                commit(transaction)
-            return task
-        if (
-            plan.context != context
-            or plan.security != security
-            or type(plan.quantity) is not int
-            or plan.quantity <= 0
-            or not plan.limit_price.is_finite()
-            or not rules.minimum_price <= plan.limit_price <= rules.maximum_price
+            or any(
+                type(item.quantity) is not int or item.quantity < 0 or not 0 <= item.sellable_quantity <= item.quantity
+                for item in result.positions
+            )
         ):
-            return self._save(replace(task, status=TaskStatus.BLOCKED, message="计划身份、数量或价格不满足同轮合同。"))
-        order_id = f"{context.operation_id}:buy:1"
-        task = replace(
-            task,
-            context=context,
-            batch=batch,
-            screening=screened,
-            plan=plan,
-            order_id=order_id,
-            status=TaskStatus.PREPARED,
-        )
-        with self._storage.transaction() as transaction:
-            ledger = self._portfolio.reserve(transaction.get_ledger(), task.snapshot, plan, order_id)
-            transaction.put_ledger(ledger)
-            transaction.put_task(task)
-            commit(transaction)
-        task = replace(task, status=TaskStatus.POSSIBLY_SENT)
-        with self._storage.transaction() as transaction:
-            current = transaction.get_configuration(context.pool_id)
-            if current != task.snapshot or not current.trading_enabled:
-                task = replace(task, status=TaskStatus.BLOCKED, message="配置或授权已失效，请重新计算。")
-            transaction.put_task(task)
-            commit(transaction)
-        if task.status == TaskStatus.BLOCKED:
-            return task
-        try:
-            evidence = self._terminal.submit(
-                SubmitRequest(
-                    order_id,
-                    self._terminal.account_id,
+            raise ContractViolation("最新账户资金及持仓证据不完整。")
+        return replace(account, positions=result.positions)
+
+    def _inputs(
+        self, task: TaskProgress, market: InputMarket, ledger: Ledger, *, planned: BuyPlan | None = None
+    ) -> tuple[BuyingInput, ...]:
+        assert task.screening is not None
+        values = []
+        for item in task.screening.candidates:
+            security = item.security
+            opening = None
+            quote = None
+            rules = None
+            reason = ""
+            try:
+                config = task.snapshot.configuration
+                if config and config.sort != "source" or any(factor.opening is not None for factor in item.factors):
+                    opening = market.opening(
+                        OpeningRequest(security, task.context.trading_date), Deadline(self._clock.monotonic() + 5)
+                    )
+                    if (
+                        opening.request != OpeningRequest(security, task.context.trading_date)
+                        or opening.status != ResultStatus.AVAILABLE
+                        or not opening.version
+                        or opening.percent is None
+                        or not opening.percent.is_finite()
+                        or not opening.opening.usable
+                        or not opening.preclose.usable
+                        or not opening.evidence
+                        or any(e.trading_date != task.context.trading_date for e in opening.evidence)
+                        or not planned
+                        and any(factor.opening != opening for factor in item.factors if factor.opening is not None)
+                    ):
+                        raise ContractViolation("开盘指标未确认或与因子版本不同。")
+                if self._paused(ledger, security, task.context.pool_id):
+                    raise ContractViolation("证券或账户已暂停。")
+                if planned is not None and planned.security != security:
+                    values.append(BuyingInput(security, opening=opening))
+                    continue
+                quote = market.quote(
+                    QuoteRequest(security, task.context.trading_date, (QuoteField.LAST, QuoteField.TRADING), 1),
+                    Deadline(self._clock.monotonic() + 5),
+                    refresh=True,
+                )
+                inputs = self._rule_inputs.get(security, task.context.trading_date)
+                at = self._clock.now()
+                request = RuleRequest(
                     security,
-                    Side.BUY,
-                    context.trading_date,
-                    plan.quantity,
-                    plan.limit_price,
+                    task.context.trading_date,
+                    TradingAction.BUY,
+                    at,
+                    self._clock.monotonic(),
+                    quote,
+                    inputs,
+                    planned.quantity if planned and planned.security == security else None,
+                    planned.limit_price if planned and planned.security == security else None,
+                )
+                rules = self._market_rules.evaluate_trade(request)
+                if (
+                    rules.security != security
+                    or rules.trading_date != task.context.trading_date
+                    or not rules.data_valid
+                    or not rules.inputs_sufficient
+                    or not rules.applicable
+                    or rules.phase is None
+                    or rules.phase.pricing != "continuous"
+                    or not rules.phase.can_send
+                    or rules.evaluated_at != at
+                    or rules.action != TradingAction.BUY
+                    or not self._market.is_trading_date(task.context.trading_date)
+                    or at.astimezone(BEIJING).date() != task.context.trading_date
+                ):
+                    raise ContractViolation("市场规则输入或日期不满足。")
+                if planned and planned.security == security:
+                    if not rules.allowed:
+                        raise ContractViolation("固定计划不满足当前市场规则。")
+                    self._check_acceptance(task, rules, security, at)
+            # 缺失或失败的原生证据明确阻断，不能默认无 IPO/权息。
+            except Exception:  # noqa: BLE001
+                reason = "行情、规则原生证据、暂停或独立验收不足。"
+            values.append(BuyingInput(security, quote, rules, opening, reason))
+        return tuple(values)
+
+    def _check_acceptance(self, task: TaskProgress, rules: MarketDecision, security: Security, at: datetime) -> None:
+        capabilities = self._terminal.capabilities()
+        simulated = self._mode == ExecutionMode.SIMULATION
+        if capabilities.account_id != self._terminal.account_id or rules.board is None:
+            raise ContractViolation("验收账户或板块身份不符。")
+        requirements = []
+        for dependency in rules.dependencies:
+            scope = AcceptanceScope(
+                security.exchange,
+                rules.board,
+                task.context.trading_date,
+                task.context.trading_date,
+                dependency.date_basis,
+                rules.rule_version,
+                self._terminal.account_id,
+            )
+            requirements.append(
+                AcceptanceRequirement(
+                    ImplementationIdentity(dependency.source_id, dependency.implementation_version, simulated),
+                    AcceptanceCapability.QUOTE,
+                    scope,
+                    True,
+                    rules.data_valid,
                 )
             )
-        # 终端已可能跨过发送点，任何未分类异常均不能证明安全未发送。
-        except Exception:  # noqa: BLE001
-            evidence = SendEvidence(SendStatus.UNKNOWN, None, "终端调用未确认结果，保留预占待核对。")
-        status = (
-            TaskStatus.AWAITING_FILLS
-            if evidence.status in (SendStatus.ACCEPTED, SendStatus.ECHO)
-            and evidence.reference is not None
-            and evidence.reference.account_id == self._terminal.account_id
-            and evidence.reference.order_date == context.trading_date
-            and bool(evidence.reference.contract_number)
-            else TaskStatus.REVIEW_REQUIRED
+        scope = AcceptanceScope(
+            security.exchange,
+            rules.board,
+            task.context.trading_date,
+            task.context.trading_date,
+            "原生日期",
+            rules.rule_version,
+            self._terminal.account_id,
         )
-        task = replace(task, status=status, send_evidence=evidence)
+        requirements.append(
+            AcceptanceRequirement(
+                ImplementationIdentity(rules.implementation_id, rules.rule_version, simulated),
+                AcceptanceCapability.MARKET_RULES,
+                scope,
+                True,
+                rules.applicable,
+            )
+        )
+        for capability, feature in (
+            (AcceptanceCapability.SUBMIT, TerminalFeature.BUY),
+            (AcceptanceCapability.QUERY, TerminalFeature.FUNDS),
+            (AcceptanceCapability.QUERY, TerminalFeature.POSITIONS),
+        ):
+            availability = next((item for item in capabilities.features if item.feature == feature), None)
+            requirements.append(
+                AcceptanceRequirement(
+                    ImplementationIdentity(capabilities.adapter_id, capabilities.adapter_version, simulated),
+                    capability,
+                    scope,
+                    availability is not None and availability.supported,
+                    availability is not None and availability.available,
+                )
+            )
+        request = AcceptanceRequest(
+            self._terminal.account_id,
+            security,
+            task.context.trading_date,
+            AcceptanceAction.SUBMIT,
+            at,
+            tuple(requirements),
+            rules,
+        )
+        decision = self._acceptance.evaluate(request)
+        if (
+            decision.account_id != request.account_id
+            or decision.security != security
+            or decision.trading_date != request.trading_date
+            or decision.action != request.action
+            or decision.rules != rules
+            or not decision.allowed
+            or tuple(check.requirement for check in decision.checks) != request.requirements
+            or not all(check.accepted and check.supported and check.current_available for check in decision.checks)
+            or self._mode == ExecutionMode.PRODUCTION
+            and not decision.production_allowed
+        ):
+            raise ContractViolation("本次完整独立验收未通过。")
+
+    def _order_task(self, task: TaskProgress, index: int, order: OrderProgress, status: TaskStatus) -> TaskProgress:
+        orders = tuple(order if position == index else value for position, value in enumerate(task.orders))
+        return replace(task, orders=orders, status=status, send_evidence=orders[0].send_evidence if orders else None)
+
+    def _block_prepared(self, task: TaskProgress, index: int, message: str, *, remaining: bool = True) -> TaskProgress:
+        orders = tuple(
+            replace(order, status=TaskStatus.BLOCKED, message=message)
+            if position == index or remaining and position > index
+            else order
+            for position, order in enumerate(task.orders)
+        )
+        blocked_ids = {order.order_id for order in orders if order.status == TaskStatus.BLOCKED}
+        status = TaskStatus.REVIEW_REQUIRED if any(order.possibly_sent_at for order in orders) else TaskStatus.BLOCKED
+        task = replace(task, orders=orders, status=status, message=message)
         with self._storage.transaction() as transaction:
+            ledger = transaction.get_ledger()
+            transaction.put_ledger(
+                replace(
+                    ledger,
+                    reservations=tuple(value for value in ledger.reservations if value.order_id not in blocked_ids),
+                )
+            )
             transaction.put_task(task)
             commit(transaction)
         return task
@@ -346,7 +690,26 @@ class Workflow:
             return task
         result = self._terminal.query(task.context.trading_date)
         with self._storage.transaction() as transaction:
-            task, ledger = reconcile_ledger(task, result, transaction.get_ledger(), self._portfolio)
+            ledger = transaction.get_ledger()
+            if task.orders:
+                orders = []
+                for order in task.orders:
+                    if order.status == TaskStatus.BLOCKED:
+                        orders.append(order)
+                        continue
+                    single = replace(task, plan=order.plan, order_id=order.order_id, send_evidence=order.send_evidence)
+                    single, ledger = reconcile_ledger(single, result, ledger, self._portfolio)
+                    orders.append(replace(order, status=single.status, message=single.message))
+                status = (
+                    TaskStatus.REVIEW_REQUIRED
+                    if any(order.status == TaskStatus.REVIEW_REQUIRED for order in orders)
+                    else TaskStatus.COMPLETED
+                    if all(order.status in (TaskStatus.COMPLETED, TaskStatus.BLOCKED) for order in orders)
+                    else TaskStatus.AWAITING_FILLS
+                )
+                task = replace(task, orders=tuple(orders), status=status)
+            else:
+                task, ledger = reconcile_ledger(task, result, ledger, self._portfolio)
             transaction.put_ledger(ledger)
             transaction.put_task(task)
             commit(transaction)

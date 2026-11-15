@@ -17,8 +17,8 @@ from contracts.configuration import (
     SellingConfiguration,
     TimedSell,
 )
-from contracts.core import OperationAction, OperationRequest, TaskProgress, TaskStatus
-from contracts.execution_rules import BuyPlan
+from contracts.core import OperationAction, OperationRequest, OperationTrigger, OrderProgress, TaskProgress, TaskStatus
+from contracts.execution_rules import BuyItem, BuyPlan
 from contracts.factors import CandidateScreening, FactorResult, FactorVerdict, ScreeningResult
 from contracts.market import (
     CalendarDay,
@@ -38,7 +38,7 @@ from contracts.market import (
     ResultStatus,
 )
 from contracts.pools import BatchStatus, Candidate, CandidateBatch, PoolDay
-from contracts.portfolio import Holding, Ledger, Reservation
+from contracts.portfolio import Holding, HoldingLot, Ledger, Reservation, TradingPause
 from contracts.terminal import ExternalOrderReference, FillEvidence, SendEvidence, SendStatus
 
 
@@ -564,11 +564,29 @@ def _read_screening(value: Any) -> ScreeningResult:
 
 
 def _plan(value: BuyPlan) -> list[object]:
-    return [value.plan_id, _context(value.context), _security(value.security), value.quantity, str(value.limit_price)]
+    return [
+        value.plan_id,
+        _context(value.context),
+        _security(value.security),
+        value.quantity,
+        str(value.limit_price),
+        str(value.allocation),
+        str(value.principal),
+        str(value.fee),
+    ]
 
 
 def _read_plan(value: Any) -> BuyPlan:
-    return BuyPlan(value[0], _read_context(value[1]), _read_security(value[2]), value[3], Decimal(value[4]))
+    return BuyPlan(
+        value[0],
+        _read_context(value[1]),
+        _read_security(value[2]),
+        value[3],
+        Decimal(value[4]),
+        Decimal(value[5]),
+        Decimal(value[6]),
+        Decimal(value[7]),
+    )
 
 
 def _reference(value: ExternalOrderReference) -> list[str]:
@@ -586,7 +604,7 @@ def dump_task(value: TaskProgress) -> str:
     send = value.send_evidence
     return json.dumps(
         [
-            [value.request.request_id, value.request.pool_id, value.request.action],
+            [value.request.request_id, value.request.pool_id, value.request.action, value.request.trigger],
             _context(value.context),
             _configuration(value.snapshot),
             value.status.value,
@@ -598,6 +616,26 @@ def dump_task(value: TaskProgress) -> str:
             if send is not None
             else None,
             value.message,
+            [
+                [
+                    _security(item.security),
+                    item.reason,
+                    _plan(item.plan) if item.plan else None,
+                    _opening(item.opening) if item.opening else None,
+                ]
+                for item in value.buy_items
+            ],
+            [
+                [
+                    item.order_id,
+                    _plan(item.plan),
+                    item.status.value,
+                    item.possibly_sent_at.isoformat() if item.possibly_sent_at else None,
+                    _send(item.send_evidence) if item.send_evidence else None,
+                    item.message,
+                ]
+                for item in value.orders
+            ],
         ],
         ensure_ascii=False,
     )
@@ -610,7 +648,7 @@ def load_task(payload: str) -> TaskProgress:
     value = json.loads(payload)
     send = value[8]
     return TaskProgress(
-        OperationRequest(value[0][0], value[0][1], OperationAction(value[0][2])),
+        OperationRequest(value[0][0], value[0][1], OperationAction(value[0][2]), OperationTrigger(value[0][3])),
         _read_context(value[1]),
         _read_configuration(value[2]),
         TaskStatus(value[3]),
@@ -622,17 +660,48 @@ def load_task(payload: str) -> TaskProgress:
         if send is not None
         else None,
         value[9],
+        tuple(
+            BuyItem(
+                _read_security(item[0]),
+                item[1],
+                _read_plan(item[2]) if item[2] else None,
+                _read_opening(item[3]) if item[3] else None,
+            )
+            for item in value[10]
+        ),
+        tuple(
+            OrderProgress(
+                item[0],
+                _read_plan(item[1]),
+                TaskStatus(item[2]),
+                datetime.fromisoformat(item[3]) if item[3] else None,
+                _read_send(item[4]) if item[4] else None,
+                item[5],
+            )
+            for item in value[11]
+        ),
     )
+
+
+def _send(value: SendEvidence) -> list[object]:
+    return [value.status.value, _reference(value.reference) if value.reference else None, value.reason]
+
+
+def _read_send(value: Any) -> SendEvidence:
+    return SendEvidence(SendStatus(value[0]), _read_reference(value[1]) if value[1] else None, value[2])
 
 
 def dump_ledger(value: Ledger) -> str:
     """
-    现金、份额、预占、逐笔去重证据共用一个版本一记录。
+    现金、份额、预占、逐笔去重、lot 与暂停共用当前 DB5 账本记录。
     """
     return json.dumps(
         [
             str(value.cash),
-            [[item.pool_id, _security(item.security), item.quantity, str(item.cost)] for item in value.holdings],
+            [
+                [item.pool_id, _security(item.security), item.quantity, str(item.cost), str(item.principal)]
+                for item in value.holdings
+            ],
             [
                 [
                     item.order_id,
@@ -641,6 +710,8 @@ def dump_ledger(value: Ledger) -> str:
                     _security(item.security),
                     str(item.amount),
                     item.remaining_quantity,
+                    str(item.principal),
+                    str(item.fee),
                 ]
                 for item in value.reservations
             ],
@@ -657,6 +728,29 @@ def dump_ledger(value: Ledger) -> str:
                 ]
                 for item in value.fills
             ],
+            [
+                [
+                    item.lot_id,
+                    item.order_id,
+                    item.pool_id,
+                    _security(item.security),
+                    item.fill_id,
+                    item.filled_on.isoformat(),
+                    item.quantity,
+                    str(item.principal),
+                    str(item.cost),
+                ]
+                for item in value.lots
+            ],
+            [
+                [
+                    _security(item.security) if item.security else None,
+                    item.pool_id,
+                    item.reason,
+                    item.created_at.isoformat(),
+                ]
+                for item in value.pauses
+            ],
         ],
         ensure_ascii=False,
     )
@@ -669,9 +763,20 @@ def load_ledger(payload: str) -> Ledger:
     value = json.loads(payload)
     return Ledger(
         Decimal(value[0]),
-        tuple(Holding(item[0], _read_security(item[1]), item[2], Decimal(item[3])) for item in value[1]),
         tuple(
-            Reservation(item[0], item[1], item[2], _read_security(item[3]), Decimal(item[4]), item[5])
+            Holding(item[0], _read_security(item[1]), item[2], Decimal(item[3]), Decimal(item[4])) for item in value[1]
+        ),
+        tuple(
+            Reservation(
+                item[0],
+                item[1],
+                item[2],
+                _read_security(item[3]),
+                Decimal(item[4]),
+                item[5],
+                Decimal(item[6]),
+                Decimal(item[7]),
+            )
             for item in value[2]
         ),
         tuple(
@@ -686,5 +791,25 @@ def load_ledger(payload: str) -> Ledger:
                 Decimal(item[7]) if item[7] is not None else None,
             )
             for item in value[3]
+        ),
+        tuple(
+            HoldingLot(
+                item[0],
+                item[1],
+                item[2],
+                _read_security(item[3]),
+                item[4],
+                date.fromisoformat(item[5]),
+                item[6],
+                Decimal(item[7]),
+                Decimal(item[8]),
+            )
+            for item in value[4]
+        ),
+        tuple(
+            TradingPause(
+                _read_security(item[0]) if item[0] else None, item[1], item[2], datetime.fromisoformat(item[3])
+            )
+            for item in value[5]
         ),
     )

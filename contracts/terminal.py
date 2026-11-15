@@ -171,6 +171,7 @@ class AccountSnapshot:
     available_cash: Decimal | None
     complete: bool
     reason: str = ""
+    positions: tuple[AccountPosition, ...] = ()
 
 
 @dataclass(frozen=True)

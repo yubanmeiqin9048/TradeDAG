@@ -1,5 +1,5 @@
 """
-验证 #43 与 #45 合并后的 DB4 身份、证据共存与旧 DB3 现场拒绝，不执行旧格式迁移。
+验证当前 DB5 身份、筛选与验收证据共存，旧格式现场拒绝且不迁移。
 """
 
 import json
@@ -17,7 +17,7 @@ from tests.modules.test_acceptance import acceptance_fixture
 from tests.modules.test_factors import factor, screen, setup
 
 
-def test_db4_initialization_preserves_screening_and_acceptance_evidence_after_reopen(tmp_path: Path) -> None:
+def test_current_initialization_preserves_screening_and_acceptance_evidence_after_reopen(tmp_path: Path) -> None:
     app, storage, _, _ = setup(
         tmp_path, (factor("volume_ratio", period=2, threshold=2), factor("opening_change", threshold=-2))
     )
@@ -39,9 +39,9 @@ def test_db4_initialization_preserves_screening_and_acceptance_evidence_after_re
             "SELECT format_id, configuration_version, database_version, instance_id FROM database_identity"
         ).fetchone()
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert DATABASE_VERSION == configuration["database_version"] == 4
+    assert DATABASE_VERSION == configuration["database_version"] == 5
     assert configuration["configuration_version"] == CONFIGURATION_VERSION
-    assert identity == (FORMAT_ID, CONFIGURATION_VERSION, 4, configuration["instance_id"])
+    assert identity == (FORMAT_ID, CONFIGURATION_VERSION, 5, configuration["instance_id"])
     assert tables == {"database_identity", "configurations", "tasks", "ledger", "pool_days", "acceptance_evidence"}
 
     before = {item.name: item.read_bytes() for item in path.iterdir()}

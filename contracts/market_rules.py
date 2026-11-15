@@ -180,3 +180,15 @@ class TradeRules(Protocol):
         分别返回行情有效性、输入充分性、规则适用性及动作约束。
         """
         ...
+
+
+class RuleInputProvider(Protocol):
+    """
+    注入当日原生或独立规则证据；失败返回缺口或抛异常，绝不默认无 IPO/权息。
+    """
+
+    def get(self, security: Security, trading_date: date) -> RuleInputs:
+        """
+        返回同证券同日不可变规则输入，不发送委托。
+        """
+        ...

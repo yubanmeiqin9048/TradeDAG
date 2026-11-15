@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from contracts.acceptance import AcceptanceRecord
 from contracts.configuration import ConfigurationSnapshot
-from contracts.core import TaskProgress
+from contracts.core import TaskProgress, validate_task_facts
 from contracts.errors import RequestConflict, StorageUnavailable
 from contracts.pools import PoolDay
 from contracts.portfolio import Ledger
@@ -114,6 +114,17 @@ class SQLiteTransaction:
         """
         self._check_active()
         record = self._task_record(task.request.request_id)
+        validate_task_facts(task, load_task(record.payload) if record is not None else None)
+        identities = {order.order_id for order in task.orders} | {order.plan.plan_id for order in task.orders}
+        if identities and any(
+            identities & ({order.order_id for order in other.orders} | {order.plan.plan_id for order in other.orders})
+            for other in (
+                load_task(item.payload)
+                for item in self._session.scalars(select(TaskRecord))
+                if item.request_id != task.request.request_id
+            )
+        ):
+            raise RequestConflict("每单执行身份已用于其他任务。")
         owner = self._session.scalar(
             select(TaskRecord).where(
                 TaskRecord.operation_id == task.context.operation_id,

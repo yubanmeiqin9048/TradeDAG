@@ -20,6 +20,7 @@ from contracts.configuration import (
 )
 from contracts.core import OperationAction, OperationRequest, TaskProgress, TaskStatus
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
+from contracts.lifecycle import ExecutionMode
 from contracts.pools import BatchStatus, CandidateSource
 from contracts.storage import CommitOutcome
 from core.application import Application
@@ -88,6 +89,9 @@ def application(scenario: Scenario, storage: SQLiteStorage, source: CandidateSou
         scenario.portfolio,
         scenario.terminal,
         scenario.acceptance,
+        rule_inputs=scenario.rule_inputs,
+        mode=ExecutionMode.SIMULATION,
+        send_gate=scenario.send_gate,
     )
     return Application(
         storage, scenario.clock, workflow, pools=PoolService(source or scenario.candidates, FactorValidator())
