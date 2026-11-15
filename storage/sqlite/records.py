@@ -20,7 +20,23 @@ from contracts.configuration import (
 from contracts.core import OperationAction, OperationRequest, TaskProgress, TaskStatus
 from contracts.execution_rules import BuyPlan
 from contracts.factors import CandidateScreening, FactorResult, FactorVerdict, ScreeningResult
-from contracts.market import InputEvidence
+from contracts.market import (
+    CalendarDay,
+    CalendarRequest,
+    CalendarResult,
+    DailyBar,
+    DailyField,
+    FieldEvidence,
+    FieldValue,
+    InputEvidence,
+    MarketIssue,
+    OpeningRequest,
+    OpeningResult,
+    QuoteEvidence,
+    QuoteField,
+    QuoteValue,
+    ResultStatus,
+)
 from contracts.pools import BatchStatus, Candidate, CandidateBatch, PoolDay
 from contracts.portfolio import Holding, Ledger, Reservation
 from contracts.terminal import ExternalOrderReference, FillEvidence, SendEvidence, SendStatus
@@ -244,7 +260,243 @@ def _factor(value: FactorResult) -> list[object]:
         value.comparison,
         value.reason,
         [_evidence(item) for item in value.evidence],
+        [day.isoformat() for day in value.input_dates],
+        [_daily_bar(bar) for bar in value.history],
+        _opening(value.opening) if value.opening else None,
+        _calendar(value.calendar) if value.calendar else None,
+        [_issue(item) for item in value.history_issues],
     ]
+
+
+def _field_evidence(value: FieldEvidence) -> dict[str, object]:
+    return {
+        "source_id": value.source_id,
+        "trading_date": value.trading_date.isoformat(),
+        "fetched_at": value.fetched_at.isoformat(),
+        "fetched_monotonic": value.fetched_monotonic,
+        "version": value.version,
+        "sdk_version": value.sdk_version,
+        "source_time": value.source_time.isoformat() if value.source_time else None,
+        "date_basis": value.date_basis,
+        "quantum": str(value.quantum) if value.quantum is not None else None,
+        "rounding": value.rounding,
+    }
+
+
+def _read_field_evidence(value: Any) -> FieldEvidence:
+    return FieldEvidence(
+        value["source_id"],
+        date.fromisoformat(value["trading_date"]),
+        datetime.fromisoformat(value["fetched_at"]),
+        value["fetched_monotonic"],
+        value["version"],
+        value["sdk_version"],
+        datetime.fromisoformat(value["source_time"]) if value["source_time"] else None,
+        value["date_basis"],
+        Decimal(value["quantum"]) if value["quantum"] is not None else None,
+        value["rounding"],
+    )
+
+
+def _number(value: Decimal | bool | None) -> str | bool | None:
+    return str(value) if isinstance(value, Decimal) else value
+
+
+def _read_number(value: Any) -> Decimal | bool | None:
+    return Decimal(value) if isinstance(value, str) else value
+
+
+def _daily_bar(value: DailyBar) -> dict[str, object]:
+    return {
+        "security": _security(value.security),
+        "trading_date": value.trading_date.isoformat(),
+        "fields": [
+            {
+                "field": item.field.value,
+                "value": _number(item.value),
+                "reason": item.reason,
+                "observations": [_number(number) for number in item.observations],
+                "evidence": [_field_evidence(evidence) for evidence in item.evidence],
+            }
+            for item in value.fields
+        ],
+    }
+
+
+def _read_daily_bar(value: Any) -> DailyBar:
+    return DailyBar(
+        _read_security(value["security"]),
+        date.fromisoformat(value["trading_date"]),
+        tuple(
+            FieldValue(
+                DailyField(item["field"]),
+                _read_number(item["value"]),
+                tuple(_read_field_evidence(evidence) for evidence in item["evidence"]),
+                item["reason"],
+                tuple(Decimal(number) if isinstance(number, str) else number for number in item["observations"]),
+            )
+            for item in value["fields"]
+        ),
+    )
+
+
+def _quote_evidence(value: QuoteEvidence) -> dict[str, object]:
+    return {
+        "source_id": value.source_id,
+        "trading_date": value.trading_date.isoformat() if value.trading_date else None,
+        "source_time": value.source_time.isoformat() if value.source_time else None,
+        "fetched_at": value.fetched_at.isoformat(),
+        "fetched_monotonic": value.fetched_monotonic,
+        "version": value.version,
+        "sdk_version": value.sdk_version,
+        "date_basis": value.date_basis,
+        "phase": value.phase,
+        "opening_formed": value.opening_formed,
+        "quantum": str(value.quantum) if value.quantum is not None else None,
+        "rounding": value.rounding,
+    }
+
+
+def _read_quote_evidence(value: Any) -> QuoteEvidence:
+    return QuoteEvidence(
+        value["source_id"],
+        date.fromisoformat(value["trading_date"]) if value["trading_date"] else None,
+        datetime.fromisoformat(value["source_time"]) if value["source_time"] else None,
+        datetime.fromisoformat(value["fetched_at"]),
+        value["fetched_monotonic"],
+        value["version"],
+        value["sdk_version"],
+        value["date_basis"],
+        value["phase"],
+        value["opening_formed"],
+        Decimal(value["quantum"]) if value["quantum"] is not None else None,
+        value["rounding"],
+    )
+
+
+def _quote_value(value: QuoteValue) -> dict[str, object]:
+    return {
+        "field": value.field.value,
+        "value": _number(value.value),
+        "usable": value.usable,
+        "reason": value.reason,
+        "evidence": [_quote_evidence(item) for item in value.evidence],
+        "observations": [_number(item) for item in value.observations],
+    }
+
+
+def _read_quote_value(value: Any) -> QuoteValue:
+    return QuoteValue(
+        QuoteField(value["field"]),
+        _read_number(value["value"]),
+        tuple(_read_quote_evidence(item) for item in value["evidence"]),
+        value["usable"],
+        value["reason"],
+        tuple(Decimal(item) if isinstance(item, str) else item for item in value["observations"]),
+    )
+
+
+def _opening(value: OpeningResult) -> dict[str, object]:
+    return {
+        "security": _security(value.request.security),
+        "trading_date": value.request.trading_date.isoformat(),
+        "opening": _quote_value(value.opening),
+        "preclose": _quote_value(value.preclose),
+        "percent": str(value.percent) if value.percent is not None else None,
+        "version": value.version,
+        "status": value.status.value,
+        "issues": [
+            {
+                "code": item.code,
+                "source_id": item.source_id,
+                "reason": item.reason,
+                "trading_date": item.trading_date.isoformat() if item.trading_date else None,
+                "field": item.field.value if item.field else None,
+            }
+            for item in value.issues
+        ],
+    }
+
+
+def _issue(value: MarketIssue) -> dict[str, object]:
+    return {
+        "code": value.code,
+        "source_id": value.source_id,
+        "reason": value.reason,
+        "trading_date": value.trading_date.isoformat() if value.trading_date else None,
+        "field": value.field.value if value.field else None,
+    }
+
+
+def _read_issue(value: Any) -> MarketIssue:
+    return MarketIssue(
+        value["code"],
+        value["source_id"],
+        value["reason"],
+        date.fromisoformat(value["trading_date"]) if value["trading_date"] else None,
+        DailyField(value["field"]) if value["field"] else None,
+    )
+
+
+def _calendar(value: CalendarResult) -> dict[str, object]:
+    return {
+        "exchange": value.request.exchange.value,
+        "start": value.request.start.isoformat(),
+        "end": value.request.end.isoformat(),
+        "status": value.status.value,
+        "calendar_basis": value.calendar_basis,
+        "issues": [_issue(item) for item in value.issues],
+        "days": [
+            {
+                "trading_date": item.trading_date.isoformat(),
+                "is_trading_day": item.is_trading_day,
+                "reason": item.reason,
+                "evidence": [_field_evidence(evidence) for evidence in item.evidence],
+            }
+            for item in value.days
+        ],
+    }
+
+
+def _read_calendar(value: Any) -> CalendarResult:
+    return CalendarResult(
+        CalendarRequest(
+            Exchange(value["exchange"]), date.fromisoformat(value["start"]), date.fromisoformat(value["end"])
+        ),
+        tuple(
+            CalendarDay(
+                date.fromisoformat(item["trading_date"]),
+                item["is_trading_day"],
+                tuple(_read_field_evidence(evidence) for evidence in item["evidence"]),
+                item["reason"],
+            )
+            for item in value["days"]
+        ),
+        ResultStatus(value["status"]),
+        tuple(_read_issue(item) for item in value["issues"]),
+        value["calendar_basis"],
+    )
+
+
+def _read_opening(value: Any) -> OpeningResult:
+    return OpeningResult(
+        OpeningRequest(_read_security(value["security"]), date.fromisoformat(value["trading_date"])),
+        _read_quote_value(value["opening"]),
+        _read_quote_value(value["preclose"]),
+        Decimal(value["percent"]) if value["percent"] is not None else None,
+        value["version"],
+        ResultStatus(value["status"]),
+        tuple(
+            MarketIssue(
+                item["code"],
+                item["source_id"],
+                item["reason"],
+                date.fromisoformat(item["trading_date"]) if item["trading_date"] else None,
+                DailyField(item["field"]) if item["field"] else None,
+            )
+            for item in value["issues"]
+        ),
+    )
 
 
 def dump_pool_day(value: PoolDay) -> str:
@@ -281,6 +533,11 @@ def _read_factor(value: Any) -> FactorResult:
         value[4],
         value[5],
         tuple(_read_evidence(item) for item in value[6]),
+        tuple(date.fromisoformat(day) for day in value[7]),
+        tuple(_read_daily_bar(bar) for bar in value[8]),
+        _read_opening(value[9]) if value[9] else None,
+        _read_calendar(value[10]) if value[10] else None,
+        tuple(_read_issue(item) for item in value[11]),
     )
 
 

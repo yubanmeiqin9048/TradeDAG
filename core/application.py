@@ -76,7 +76,11 @@ class Application:
         原子接收请求与快照；重复请求返回原进度，不加入发送队列。
         """
         with self._lock, self._storage.transaction() as transaction:
-            if request.action not in (OperationAction.BUY, OperationAction.PULL_CANDIDATES):
+            if request.action not in (
+                OperationAction.BUY,
+                OperationAction.PULL_CANDIDATES,
+                OperationAction.SCREEN_CANDIDATES,
+            ):
                 raise ContractViolation("action：不支持的核心动作。")
             previous = transaction.get_task(request.request_id)
             if previous is not None:
@@ -113,7 +117,11 @@ class Application:
                 if self._pools is None:
                     raise ContractViolation("股池能力未配置。")
                 return self._workflow.pull_candidates(task, self._pools)
-            return self._workflow.execute(task, published=self._pools is not None)
+            return self._workflow.execute(
+                task,
+                published=self._pools is not None or task.request.action == OperationAction.SCREEN_CANDIDATES,
+                screening_only=task.request.action == OperationAction.SCREEN_CANDIDATES,
+            )
 
     def get_progress(self, request_id: str) -> TaskProgress | None:
         """

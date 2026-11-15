@@ -4,12 +4,13 @@
 
 from dataclasses import replace
 from datetime import timedelta, timezone
+from decimal import Decimal
 from uuid import uuid4
 
 from contracts.acceptance import Acceptance
 from contracts.common import Clock, Side
 from contracts.core import TaskProgress, TaskStatus
-from contracts.errors import StorageUnavailable
+from contracts.errors import ContractViolation, StorageUnavailable
 from contracts.execution_rules import BuyingRules
 from contracts.factors import FactorVerdict, Screening
 from contracts.market import Market
@@ -114,10 +115,15 @@ class Workflow:
             commit(transaction)
         return task
 
-    def execute(self, task: TaskProgress, *, published: bool = False) -> TaskProgress:
+    def execute(self, task: TaskProgress, *, published: bool = False, screening_only: bool = False) -> TaskProgress:
         """
         分阶段可靠保存，外部行情和终端调用期间不持有写事务。
         """
+        if screening_only and (
+            not self._market.is_trading_date(task.context.trading_date)
+            or self._clock.now().astimezone(BEIJING).date() != task.context.trading_date
+        ):
+            return self._save(replace(task, status=TaskStatus.BLOCKED, message="筛选日期不是本次已确认交易日。"))
         if published:
             with self._storage.transaction() as transaction:
                 day = transaction.get_pool_day(task.context.pool_id, task.context.trading_date)
@@ -138,7 +144,18 @@ class Workflow:
                 replace(task, batch=batch, status=TaskStatus.BLOCKED, message="候选批次身份或有效性不足，不能交易。")
             )
         context = replace(task.context, batch_id=batch.batch_id)
-        screened = self._screening.screen(context, batch, task.snapshot, self._market)
+        try:
+            screened = self._screening.screen(context, batch, task.snapshot, self._market)
+        except ContractViolation:
+            return self._save(
+                replace(
+                    task,
+                    context=context,
+                    batch=batch,
+                    status=TaskStatus.BLOCKED,
+                    message="因子配置不可用，请检查定义及显式参数。",
+                )
+            )
         task = replace(task, context=context, batch=batch, screening=screened)
         enabled = tuple(item for item in task.snapshot.factors if item.enabled)
         if (
@@ -147,7 +164,17 @@ class Workflow:
             or any(
                 tuple((factor.factor_id, factor.parameters) for factor in item.factors)
                 != tuple((factor.factor_id, factor.parameters) for factor in enabled)
-                or any(factor.value is not None and not factor.value.is_finite() for factor in item.factors)
+                or any(
+                    not isinstance(factor.verdict, FactorVerdict)
+                    or not factor.comparison
+                    or not factor.reason
+                    or (
+                        factor.value is not None
+                        and (not isinstance(factor.value, Decimal) or not factor.value.is_finite())
+                    )
+                    or (factor.verdict != FactorVerdict.UNCOMPUTABLE and factor.value is None)
+                    for factor in item.factors
+                )
                 or item.verdict
                 != (
                     FactorVerdict.REJECT
@@ -160,6 +187,12 @@ class Workflow:
             )
         ):
             return self._save(replace(task, status=TaskStatus.BLOCKED, message="筛选轮身份、完整性或三态解释不一致。"))
+        if screening_only:
+            if self._clock.now().astimezone(BEIJING).date() != context.trading_date or not self._market.is_trading_date(
+                context.trading_date
+            ):
+                return self._save(replace(task, status=TaskStatus.BLOCKED, message="筛选返回后日期已失效。"))
+            return self._save(replace(task, status=TaskStatus.COMPLETED, message="完整批次筛选完成。"))
         if not batch.candidates:
             return self._save(replace(task, status=TaskStatus.COMPLETED, message="有效空批次，无候选。"))
         eligible = tuple(item.security for item in screened.candidates if item.verdict == FactorVerdict.PASS)
