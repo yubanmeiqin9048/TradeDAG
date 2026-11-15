@@ -6,12 +6,20 @@ from collections import deque
 from dataclasses import replace
 from datetime import timedelta, timezone
 from decimal import Decimal
-from threading import RLock
+from threading import Lock, RLock
 from uuid import uuid4
 
-from contracts.common import Clock, RunContext, Side
+from contracts.common import Clock, Deadline, RunContext, Side, operation_budget
 from contracts.configuration import ConfigurationSnapshot, PoolConfiguration
-from contracts.core import OperationAction, OperationRequest, OperationTrigger, OrderState, TaskProgress, TaskStatus
+from contracts.core import (
+    OperationAction,
+    OperationRequest,
+    OperationTrigger,
+    OrderState,
+    QueryObservation,
+    TaskProgress,
+    TaskStatus,
+)
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
 from contracts.pools import Pools, PoolView
 from contracts.portfolio import Ledger
@@ -24,7 +32,8 @@ from contracts.recovery import (
     ResumeRequest,
 )
 from contracts.storage import CommitOutcome, Storage
-from contracts.terminal import LateEvidence
+from contracts.terminal import LateEvidence, QueryResult
+from core.reconciliation import validate_query
 from core.recovery import prepare_recovery
 from core.workflow import Workflow
 
@@ -36,13 +45,62 @@ class Application:
     构造不查询来源、不启动线程；调用方显式驱动 run_next 和 reconcile。
     """
 
-    def __init__(self, storage: Storage, clock: Clock, workflow: Workflow, *, pools: Pools | None = None) -> None:
+    def __init__(
+        self,
+        storage: Storage,
+        clock: Clock,
+        workflow: Workflow,
+        *,
+        pools: Pools | None = None,
+        timeout_seconds: float = 5,
+    ) -> None:
         self._storage = storage
         self._clock = clock
         self._workflow = workflow
         self._pools = pools
         self._pending: deque[str] = deque()
         self._lock = RLock()
+        self._execution = RLock()
+        self._admission = Lock()
+        self._stopped = False
+        self._deadlines: dict[str, Deadline] = {}
+        self._timeout_seconds = timeout_seconds
+
+    def stop_accepting(self) -> None:
+        """
+        不等待正在执行的核心锁；与发送共用 gate，先封住新请求和后续放行。
+        """
+        with self._admission:
+            self._stopped = True
+            self._workflow.stop()
+
+    def _check_accepting(self) -> None:
+        with self._admission:
+            if self._stopped:
+                raise ContractViolation("核心已停止接收新请求。")
+
+    def interrupt_pending(self) -> None:
+        """
+        原子可靠中断尚未执行队列；失败保留内存队列供关闭重试。
+        """
+        with self._lock, self._storage.transaction() as transaction:
+            for request_id in self._pending:
+                task = transaction.get_task(request_id)
+                assert task is not None
+                transaction.put_task(replace(task, status=TaskStatus.BLOCKED, message="停止已中断排队任务，不补跑。"))
+            if transaction.commit() != CommitOutcome.COMMITTED:
+                raise StorageUnavailable("排队中断未可靠保存，关闭须继续托管。")
+            self._pending.clear()
+            self._deadlines.clear()
+
+    def wait_idle(self, deadline: Deadline) -> bool:
+        """
+        等待所有同步核心业务调用，人工查询也包含在总截止内。
+        """
+        if not self._execution.acquire(timeout=deadline.remaining(self._clock)):
+            return False
+        self._execution.release()
+        return True
 
     def save_pool(self, pool_id: str, configuration: PoolConfiguration) -> ConfigurationSnapshot:
         """
@@ -52,6 +110,9 @@ class Application:
             raise ContractViolation("股池能力未配置。")
         self._pools.validate(configuration)
         with self._lock, self._storage.transaction() as transaction:
+            with self._admission:
+                if self._stopped:
+                    raise ContractViolation("核心已停止接收新请求。")
             try:
                 previous = transaction.get_configuration(pool_id)
             except KeyError:
@@ -86,7 +147,12 @@ class Application:
         """
         原子接收请求与快照；重复请求返回原进度，不加入发送队列。
         """
+        deadline = Deadline(self._clock.monotonic() + self._timeout_seconds)
+        self._check_accepting()
         with self._lock, self._storage.transaction() as transaction:
+            with self._admission:
+                if self._stopped:
+                    raise ContractViolation("核心已停止接收新请求。")
             if request.action not in (
                 OperationAction.BUY,
                 OperationAction.PULL_CANDIDATES,
@@ -153,6 +219,7 @@ class Application:
             if transaction.commit() != CommitOutcome.COMMITTED:
                 raise StorageUnavailable("请求提交失败或无法确认，请核对本地记录。")
             self._pending.append(request.request_id)
+            self._deadlines[request.request_id] = deadline
             return task
 
     def sell_resume(self, request_id: str, order_id: str) -> TaskProgress:
@@ -180,23 +247,36 @@ class Application:
         """
         推进本实例可靠接收的一个任务；重建实例不自动补跑旧任务。
         """
-        with self._lock:
-            if not self._pending:
-                return None
-            request_id = self._pending.popleft()
-            task = self._storage.get_task(request_id)
-            assert task is not None
-            if task.request.action in (OperationAction.SELL, OperationAction.SELL_RESUME):
-                return self._workflow.sell(task)
-            if task.request.action == OperationAction.PULL_CANDIDATES:
-                if self._pools is None:
-                    raise ContractViolation("股池能力未配置。")
-                return self._workflow.pull_candidates(task, self._pools)
-            return self._workflow.execute(
-                task,
-                published=self._pools is not None or task.request.action == OperationAction.SCREEN_CANDIDATES,
-                screening_only=task.request.action == OperationAction.SCREEN_CANDIDATES,
-            )
+        with self._execution:
+            with self._lock:
+                if not self._pending:
+                    return None
+                request_id = self._pending.popleft()
+                task = self._storage.get_task(request_id)
+                assert task is not None
+                deadline = self._deadlines.pop(request_id)
+            if self._stopped or deadline.remaining(self._clock) <= 0:
+                with self._storage.transaction() as transaction:
+                    task = replace(task, status=TaskStatus.BLOCKED, message="排队预算已到期或核心停止，未执行。")
+                    transaction.put_task(task)
+                    if transaction.commit() != CommitOutcome.COMMITTED:
+                        raise StorageUnavailable("任务中断保存失败，须从可靠记录恢复。")
+                return task
+            with operation_budget(deadline):
+                return self._run(task)
+
+    def _run(self, task: TaskProgress) -> TaskProgress:
+        if task.request.action in (OperationAction.SELL, OperationAction.SELL_RESUME):
+            return self._workflow.sell(task)
+        if task.request.action == OperationAction.PULL_CANDIDATES:
+            if self._pools is None:
+                raise ContractViolation("股池能力未配置。")
+            return self._workflow.pull_candidates(task, self._pools)
+        return self._workflow.execute(
+            task,
+            published=self._pools is not None or task.request.action == OperationAction.SCREEN_CANDIDATES,
+            screening_only=task.request.action == OperationAction.SCREEN_CANDIDATES,
+        )
 
     def get_progress(self, request_id: str) -> TaskProgress | None:
         """
@@ -214,9 +294,10 @@ class Application:
         """
         显式关闭双侧自动授权并中断旧队列，构造不修改可靠记录。
         """
-        with self._lock:
+        with self._execution, self._lock:
             state = prepare_recovery(self._storage, self._clock, self._workflow.account_id)
             self._pending.clear()
+            self._deadlines.clear()
             return state
 
     def get_recovery(self) -> RecoveryState:
@@ -229,35 +310,40 @@ class Application:
         """
         经同一串行核心观察完整账户，固定外部首次边界。
         """
-        with self._lock:
+        with operation_budget(Deadline(self._clock.monotonic() + self._timeout_seconds)), self._execution:
+            self._check_accepting()
             return self._workflow.recovery().query_account(scope)
 
     def reconcile_external(self, request: ExternalReconciliation) -> ReconciliationAudit:
         """
         人工确认外部逐笔归属，成功与失败均持久审计。
         """
-        with self._lock:
+        with operation_budget(Deadline(self._clock.monotonic() + self._timeout_seconds)), self._execution:
+            self._check_accepting()
             return self._workflow.recovery().reconcile_external(request)
 
     def reconcile_manual(self, request: ManualReconciliation) -> ReconciliationAudit:
         """
         核对原委托终态与实际逐笔，不重发且与正常查询共用核算。
         """
-        with self._lock:
+        with operation_budget(Deadline(self._clock.monotonic() + self._timeout_seconds)), self._execution:
+            self._check_accepting()
             return self._workflow.recovery().reconcile_manual(request)
 
     def resume(self, request: ResumeRequest) -> ReconciliationAudit:
         """
         单独解除明确范围暂停，不发送且不开自动授权。
         """
-        with self._lock:
+        with operation_budget(Deadline(self._clock.monotonic() + self._timeout_seconds)), self._execution:
+            self._check_accepting()
             return self._workflow.recovery().resume(request)
 
     def reconcile(self, request_id: str) -> TaskProgress:
         """
         串行查询既有委托并核算，绝不补发。
         """
-        with self._lock:
+        with operation_budget(Deadline(self._clock.monotonic() + self._timeout_seconds)), self._execution:
+            self._check_accepting()
             task = self._storage.get_task(request_id)
             if task is None:
                 raise RequestConflict("请求不存在，请先确认请求标识。")
@@ -273,15 +359,54 @@ class Application:
         """
         串行请求一次原单撤单；重复动作返回可靠事实，不能重发。
         """
-        with self._lock:
+        with operation_budget(Deadline(self._clock.monotonic() + self._timeout_seconds)), self._execution:
+            self._check_accepting()
             task = self._storage.get_task(request_id)
             if task is None:
                 raise RequestConflict("请求不存在，请先确认请求标识。")
             return self._workflow.cancel(task, order_id, action_id)
 
-    def save_late_evidence(self, request_id: str, evidence: LateEvidence) -> TaskProgress:
+    def save_late_evidence(self, request_id: str, evidence: LateEvidence) -> TaskProgress | RecoveryState:
         """
         托管入口只可靠保存原证据；不自动发送或把迟到证据直接算作成交。
         """
-        with self._lock:
+        with self._execution:
+            if self._storage.get_task(request_id) is None:
+                with self._storage.transaction() as transaction:
+                    state = transaction.get_recovery()
+                    original = next(
+                        (item for item in state.observations if item.request.request_id == request_id),
+                        None,
+                    )
+                    if (
+                        original is None
+                        or evidence.operation != "query"
+                        or evidence.request_id != request_id
+                        or not isinstance(evidence.evidence, QueryResult)
+                    ):
+                        raise RequestConflict("迟到证据未绑定已保存原查询。")
+                    valid = validate_query(
+                        evidence.evidence,
+                        original.request,
+                        self._workflow.account_id,
+                        self._clock.now(),
+                    )
+                    observation = QueryObservation(
+                        original.request,
+                        self._clock.now(),
+                        evidence.evidence,
+                        "迟到原查询证据已重验，不能用作新鲜查询或继续发送。" if valid else "迟到原查询证据有效性不足。",
+                    )
+                    if any(
+                        item.request == observation.request
+                        and item.result == observation.result
+                        and item.error.startswith("迟到")
+                        for item in state.observations
+                    ):
+                        return state
+                    state = replace(state, observations=(*state.observations, observation))
+                    transaction.put_recovery(state)
+                    if transaction.commit() != CommitOutcome.COMMITTED:
+                        raise StorageUnavailable("迟到查询证据保存未可靠确认。")
+                    return state
             return self._workflow.save_late_evidence(request_id, evidence)

@@ -11,7 +11,7 @@ from threading import Event, Thread
 import pytest
 
 from contracts.acceptance import AcceptanceAction
-from contracts.core import OperationRequest
+from contracts.core import OperationRequest, TaskProgress
 from contracts.errors import ContractViolation, StorageUnavailable
 from contracts.storage import CommitOutcome
 from contracts.terminal import (
@@ -189,6 +189,7 @@ def test_late_query_and_cancel_receipts_survive_reopen(tmp_path: Path) -> None:
     assert result is not None
     late = LateEvidence("query", task.queries[-1].request.request_id, result)
     task = app.save_late_evidence("query", late)
+    assert isinstance(task, TaskProgress)
     assert app.save_late_evidence("query", late) == task
     capabilities = scenario.terminal.capabilities
     scenario.terminal.capabilities = lambda: replace(
@@ -201,6 +202,7 @@ def test_late_query_and_cancel_receipts_survive_reopen(tmp_path: Path) -> None:
     assert send is not None
     receipt = SendEvidence(SendStatus.ECHO, send.reference, "迟到撤单回显")
     task = app.save_late_evidence("query", LateEvidence("cancel", "cancel-late", receipt))
+    assert isinstance(task, TaskProgress)
     assert task.orders[0].cancel_actions[0].state == "unknown"
     assert len(task.late_evidence) == 2
     storage.close()

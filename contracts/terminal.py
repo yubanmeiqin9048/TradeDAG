@@ -80,6 +80,7 @@ class TerminalCall:
 
     deadline: float
     stop: StopSignal | None = None
+    request_id: str = ""
 
 
 @dataclass(frozen=True)

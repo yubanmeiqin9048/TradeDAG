@@ -2,6 +2,9 @@
 闭环共享的证券身份、执行关联和时钟合同。
 """
 
+from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
@@ -92,3 +95,26 @@ class Deadline:
         """
         if self.remaining(clock) <= 0:
             raise TimeoutError("查询总时间预算已耗尽")
+
+
+_CURRENT_DEADLINE: ContextVar[Deadline | None] = ContextVar("operation_deadline", default=None)
+
+
+def current_deadline(clock: Clock, timeout_seconds: float = 5) -> Deadline:
+    """
+    返回本次核心调用的原绝对截止；独立模块调用才建立自己的预算。
+    """
+    return _CURRENT_DEADLINE.get() or Deadline(clock.monotonic() + timeout_seconds)
+
+
+@contextmanager
+def operation_budget(deadline: Deadline) -> Generator[None]:
+    """
+    在同一同步调用链中传递预算；退出后还原，不改写时钟或延长嵌套调用。
+    """
+    previous = _CURRENT_DEADLINE.get()
+    token = _CURRENT_DEADLINE.set(Deadline(min(previous.expires_at, deadline.expires_at)) if previous else deadline)
+    try:
+        yield
+    finally:
+        _CURRENT_DEADLINE.reset(token)

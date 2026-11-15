@@ -25,6 +25,15 @@ class DataDirectory:
         """
         if self._file is not None:
             return
+        if self.path.is_relative_to(Path(__file__).resolve().parents[1]):
+            raise StorageUnavailable("数据目录必须与程序目录分离，请选择本机独立目录。")
+        if str(self.path).startswith(("\\\\", "//")):
+            raise StorageUnavailable("数据目录必须位于本机磁盘，不能使用网络共享。")
+        if os.name == "nt":
+            import ctypes
+
+            if ctypes.windll.kernel32.GetDriveTypeW(self.path.anchor) == 4:
+                raise StorageUnavailable("数据目录必须位于本机磁盘。")
         self.path.mkdir(parents=True, exist_ok=True)
         file = (self.path / ".trading.lock").open("a+b")
         try:

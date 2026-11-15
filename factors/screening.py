@@ -9,7 +9,7 @@ from math import isfinite
 from types import MappingProxyType
 from typing import cast
 
-from contracts.common import Clock, Deadline, RunContext
+from contracts.common import Clock, RunContext, current_deadline
 from contracts.configuration import ConfigurationSnapshot, FactorConfiguration
 from contracts.factors import (
     CandidateScreening,
@@ -174,7 +174,7 @@ class ScreeningService:
         )
         count = max((item.requirement.history_count for item in prepared), default=0)
         fields = tuple(dict.fromkeys(field for item in prepared for field in item.requirement.fields))
-        deadline = Deadline(self._clock.monotonic() + self._timeout_seconds)
+        deadline = current_deadline(self._clock, self._timeout_seconds)
         candidates = []
         for candidate in batch.candidates:
             history = None
