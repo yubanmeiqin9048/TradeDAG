@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import Protocol
 
 from contracts.core import TaskProgress
+from contracts.errors import RequestConflict
 from contracts.storage import CommitOutcome, Storage
 
 
@@ -42,6 +43,70 @@ class StorageChecks:
         返回新隔离存储及尚未保存的任务。
         """
         raise NotImplementedError
+
+    def test_committed_values_are_atomic_and_keep_request_order(self: "StorageChecksTestCase") -> None:
+        fixture = self.make_fixture()
+        storage, task = fixture.storage, fixture.task
+        with storage.transaction() as transaction:
+            transaction.put_task(task)
+            transaction.put_configuration(replace(task.snapshot, version=2, snapshot_id="snapshot-2"))
+            transaction.put_ledger(replace(transaction.get_ledger(), cash=Decimal(9000)))
+            self.assertEqual(transaction.get_task(task.request.request_id), task)
+            self.assertIsNone(storage.get_task(task.request.request_id))
+            self.assertEqual(storage.get_ledger().cash, Decimal(10000))
+            self.assertEqual(transaction.commit(), CommitOutcome.COMMITTED)
+        second = replace(
+            task,
+            request=replace(task.request, request_id="request-2"),
+            context=replace(task.context, request_id="request-2", operation_id="operation-2"),
+        )
+        with storage.transaction() as transaction:
+            transaction.put_task(second)
+            transaction.put_task(replace(task, message="进度已更新"))
+            self.assertEqual(transaction.commit(), CommitOutcome.COMMITTED)
+        self.assertEqual(tuple(item.request.request_id for item in storage.tasks()), ("request-1", "request-2"))
+        self.assertEqual(storage.tasks()[0].message, "进度已更新")
+        self.assertEqual(storage.get_ledger().cash, Decimal(9000))
+        with storage.transaction() as transaction:
+            self.assertEqual(transaction.get_configuration(task.request.pool_id).snapshot_id, "snapshot-2")
+        self.assertEqual(storage.tasks()[0].snapshot.version, 1)
+
+    def test_same_request_cannot_replace_original_target_or_snapshot(self: "StorageChecksTestCase") -> None:
+        fixture = self.make_fixture()
+        storage, task = fixture.storage, fixture.task
+        with storage.transaction() as transaction:
+            transaction.put_task(task)
+            self.assertEqual(transaction.commit(), CommitOutcome.COMMITTED)
+        for conflicting in (
+            replace(task, request=replace(task.request, pool_id="other-pool")),
+            replace(task, snapshot=replace(task.snapshot, snapshot_id="other-snapshot")),
+            replace(task, context=replace(task.context, operation_id="other-operation")),
+        ):
+            with (
+                self.subTest(conflicting=conflicting),
+                self.assertRaises(RequestConflict),
+                storage.transaction() as transaction,
+            ):
+                transaction.put_task(conflicting)
+                transaction.commit()
+        self.assertEqual(storage.get_task(task.request.request_id), task)
+
+    def test_execution_identity_cannot_move_to_another_request(self: "StorageChecksTestCase") -> None:
+        fixture = self.make_fixture()
+        storage, task = fixture.storage, fixture.task
+        with storage.transaction() as transaction:
+            transaction.put_task(task)
+            self.assertEqual(transaction.commit(), CommitOutcome.COMMITTED)
+        conflicting = replace(
+            task,
+            request=replace(task.request, request_id="another-request"),
+            context=replace(task.context, request_id="another-request"),
+        )
+        with self.assertRaises(RequestConflict), storage.transaction() as transaction:
+            transaction.put_task(conflicting)
+            transaction.commit()
+        self.assertIsNone(storage.get_task("another-request"))
+        self.assertEqual(storage.get_task(task.request.request_id), task)
 
     def test_failed_commit_rolls_back_task_configuration_and_ledger(self: "StorageChecksTestCase") -> None:
         fixture = self.make_fixture()
