@@ -1,0 +1,151 @@
+"""
+与真实存储复用同一事务合同的内存替身，数据均为不可变合同值。
+"""
+
+from collections.abc import Generator
+from contextlib import contextmanager
+from threading import RLock
+
+from contracts.configuration import ConfigurationSnapshot
+from contracts.core import TaskProgress
+from contracts.errors import RequestConflict
+from contracts.portfolio import Ledger
+from contracts.storage import CommitOutcome, Transaction
+
+
+class MemoryTransaction:
+    """
+    使用独立暂存数据，可靠提交后统一发布任务、配置与账本。
+    """
+
+    def __init__(self, storage: "MemoryStorage") -> None:
+        self._storage = storage
+        self._tasks = dict(storage._tasks)
+        self._configurations = dict(storage._configurations)
+        self._ledger = storage._ledger
+        self._finished = False
+
+    def get_task(self, request_id: str) -> TaskProgress | None:
+        """
+        读取暂存任务，未接收请求返回空值。
+        """
+        return self._tasks.get(request_id)
+
+    def put_task(self, task: TaskProgress) -> None:
+        """
+        暂存进度，禁止改写原请求与快照。
+        """
+        previous = self._tasks.get(task.request.request_id)
+        if previous is not None and (previous.request != task.request or previous.snapshot != task.snapshot):
+            raise RequestConflict("同一请求不能覆盖原目标或配置快照。")
+        self._tasks[task.request.request_id] = task
+
+    def get_configuration(self, pool_id: str) -> ConfigurationSnapshot:
+        """
+        读取事务内当前配置。
+        """
+        return self._configurations[pool_id]
+
+    def put_configuration(self, snapshot: ConfigurationSnapshot) -> None:
+        """
+        暂存已校验的配置，提交前不对外发布。
+        """
+        self._configurations[snapshot.pool_id] = snapshot
+
+    def get_ledger(self) -> Ledger:
+        """
+        返回事务内账本。
+        """
+        return self._ledger
+
+    def put_ledger(self, ledger: Ledger) -> None:
+        """
+        暂存账本，随任务和配置一起提交。
+        """
+        self._ledger = ledger
+
+    def commit(self) -> CommitOutcome:
+        """
+        一次性发布或保留原数据，模拟提交回执丢失的两种情况。
+        """
+        if self._finished:
+            raise RuntimeError("事务已经结束。")
+        outcome, persist = CommitOutcome.COMMITTED, True
+        if self._storage._fault_after is not None:
+            if self._storage._fault_after == 0:
+                outcome, persist = self._storage._next_outcome
+                self._storage._fault_after = None
+            else:
+                self._storage._fault_after -= 1
+        if outcome == CommitOutcome.COMMITTED or (outcome == CommitOutcome.UNKNOWN and persist):
+            self._storage._tasks = dict(self._tasks)
+            self._storage._configurations = dict(self._configurations)
+            self._storage._ledger = self._ledger
+        self._finished = True
+        return outcome
+
+    def rollback(self) -> None:
+        """
+        丢弃未提交暂存；重复调用不会撤销已发布数据。
+        """
+        self._finished = True
+
+
+class MemoryStorage:
+    """
+    同一锁保护读写；事务退出不会自动提交。
+    """
+
+    def __init__(self, configuration: ConfigurationSnapshot, ledger: Ledger) -> None:
+        self._tasks: dict[str, TaskProgress] = {}
+        self._configurations = {configuration.pool_id: configuration}
+        self._ledger = ledger
+        self._lock = RLock()
+        self._next_outcome = (CommitOutcome.COMMITTED, True)
+        self._fault_after: int | None = None
+
+    def fail_next_commit(self, outcome: CommitOutcome, *, persist: bool = False) -> None:
+        """
+        模拟确认未提交或提交回执未知；persist 只对 UNKNOWN 有效。
+        """
+        self.fail_commit_after(0, outcome, persist=persist)
+
+    def fail_commit_after(self, successful_commits: int, outcome: CommitOutcome, *, persist: bool = False) -> None:
+        """
+        在指定数量成功提交后注入一次故障，用于控制业务提交间隙。
+        """
+        self._fault_after = successful_commits
+        self._next_outcome = (outcome, persist)
+
+    @contextmanager
+    def transaction(self) -> Generator[Transaction]:
+        """
+        串行创建暂存事务，退出自动回滚未提交修改。
+        """
+        with self._lock:
+            transaction = MemoryTransaction(self)
+            try:
+                yield transaction
+            finally:
+                transaction.rollback()
+
+    def get_task(self, request_id: str) -> TaskProgress | None:
+        """
+        返回已发布任务，未保存请求返回空值。
+        """
+        with self._lock:
+            return self._tasks.get(request_id)
+
+    def tasks(self) -> tuple[TaskProgress, ...]:
+        """
+        按可靠接收顺序返回已保存任务。
+        """
+        with self._lock:
+            return tuple(self._tasks.values())
+
+    def get_ledger(self) -> Ledger:
+        """
+        返回已发布的不可变账本。
+        """
+        with self._lock:
+            return self._ledger
