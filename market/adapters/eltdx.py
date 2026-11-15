@@ -1,5 +1,5 @@
 """
-eltdx 3.3.5 日线分页与指数日期适配，不使用本页上一收盘冒充有效昨收。
+eltdx 3.3.5 日线、逐响应快照与盘口适配；未验证的逐股日期不推导。
 """
 
 from dataclasses import replace
@@ -9,8 +9,20 @@ from typing import Any
 from uuid import uuid4
 
 from contracts.common import Clock, Deadline, Exchange, Security
-from contracts.market import CalendarDay, DailyBar, DailyField, FieldEvidence, FieldValue, MarketIssue
-from market.adapters.base import SourceCalendar, SourceHistory
+from contracts.market import (
+    BookLevel,
+    CalendarDay,
+    DailyBar,
+    DailyField,
+    FieldEvidence,
+    FieldValue,
+    MarketIssue,
+    OrderBook,
+    QuoteEvidence,
+    QuoteField,
+    QuoteValue,
+)
+from market.adapters.base import MomentResolver, SourceCalendar, SourceHistory, SourceMoment, SourceQuote
 from market.adapters.resource import SerialResource
 from market.validation import decimal_value, validate_bar
 
@@ -19,15 +31,149 @@ class EltdxAdapter:
     """
     注入已配置且未联网的 SDK client；装配须关闭主机探测，构造不连接。
 
-    本票仅消费 bars.get；历史参考价由 BaoStock 补充，未声称成交基准覆盖已验。
+    历史参考价由 BaoStock 补充；moments 默认无已验日期路径，构造不赋予现场验收。
     """
 
     source_id = "eltdx"
 
-    def __init__(self, client: Any, clock: Clock) -> None:
+    def __init__(self, client: Any, clock: Clock, moments: MomentResolver | None = None) -> None:
         self.client = client
         self.clock = clock
         self.resource = SerialResource(clock)
+        self.moments = moments
+
+    def _quote_stamp(self, endpoint: str, security: Security, raw: Any) -> QuoteEvidence:
+        moment = self.moments(endpoint, security, raw) if self.moments is not None else SourceMoment()
+        return QuoteEvidence(
+            self.source_id,
+            moment.trading_date,
+            moment.source_time,
+            self.clock.now(),
+            self.clock.monotonic(),
+            uuid4().hex,
+            "3.3.5",
+            moment.date_basis,
+            moment.phase,
+            moment.opening_formed,
+        )
+
+    def _record(self, records: Any, security: Security) -> Any:
+        matches = [
+            raw for raw in records if raw.exchange == security.exchange.value.lower() and raw.code == security.code
+        ]
+        if len(matches) != 1:
+            raise ValueError("逐证券响应缺失或重复")
+        raw = matches[0]
+        if raw.market_id != {Exchange.SH: 1, Exchange.SZ: 0, Exchange.BJ: 2}[security.exchange]:
+            raise ValueError("逐证券市场身份冲突")
+        return raw
+
+    def _levels(self, levels: Any, depth: int) -> tuple[BookLevel, ...]:
+        result: list[BookLevel] = []
+        for rank, raw in enumerate(levels[:depth], 1):
+            price, quantity = decimal_value(raw.price), decimal_value(raw.volume)
+            if price is None or quantity is None or price < 0 or quantity < 0 or (price == 0) != (quantity == 0):
+                raise ValueError("盘口档位数值非法")
+            result.append(BookLevel(rank, price if price else None, quantity * 100, price == 0))
+        return tuple(result)
+
+    def _book(self, raw: Any, depth: int, evidence: QuoteEvidence) -> OrderBook:
+        return OrderBook(depth, self._levels(raw.buy_levels, depth), self._levels(raw.sell_levels, depth), (evidence,))
+
+    def _snapshot(self, security: Security, depth: int, deadline: Deadline) -> SourceQuote:
+        raw = self._record(
+            self.client.quotes.get_snapshots([f"{security.exchange.value.lower()}{security.code}"]), security
+        )
+        deadline.check(self.clock)
+        stamp = self._quote_stamp("snapshot", security, raw)
+        fields: list[QuoteValue] = []
+        for field, value in (
+            (QuoteField.LAST, raw.last_price),
+            (QuoteField.OPEN, raw.open_price),
+            (QuoteField.PRECLOSE, raw.pre_close_price),
+            (QuoteField.HIGH, raw.high_price),
+            (QuoteField.LOW, raw.low_price),
+            (QuoteField.VOLUME, raw.total_hand),
+            (QuoteField.AMOUNT, raw.amount),
+        ):
+            number = decimal_value(value)
+            if number is not None and number < 0:
+                raise ValueError("快照数值非法")
+            if field in (QuoteField.VOLUME, QuoteField.AMOUNT):
+                if number is not None and field == QuoteField.VOLUME:
+                    number *= 100
+            elif number == 0:
+                number = None
+            fields.append(QuoteValue(field, number, (stamp,)))
+        book = None
+        issues = ()
+        if depth:
+            try:
+                book = self._book(raw, depth, stamp)
+            except (ValueError, TypeError, AttributeError):
+                issues = (MarketIssue("invalid_record", self.source_id, "快照盘口非法，价格字段独立保留"),)
+        return SourceQuote(tuple(fields), book, issues)
+
+    def quote(self, security: Security, depth: int, status: bool, deadline: Deadline) -> SourceQuote:
+        """
+        分别取得价格、深度和当前状态；后续失败保留已完成响应，所有调用共享总预算。
+        """
+        fields: tuple[QuoteValue, ...] = ()
+        book = None
+        issues: list[MarketIssue] = []
+        try:
+            snapshot = self.resource.run(lambda: self._snapshot(security, depth, deadline), deadline)
+            fields, book = snapshot.fields, snapshot.book
+            issues.extend(snapshot.issues)
+        except Exception as error:  # noqa: BLE001 — SDK 边界脱敏，不能把失败当空行情。
+            issues.append(
+                MarketIssue(
+                    "timeout" if isinstance(error, TimeoutError) else "source_failure",
+                    self.source_id,
+                    "逐证券快照未完成",
+                )
+            )
+        if depth > 1:
+
+            def read_depth() -> OrderBook:
+                page = self.client.quotes.get_depth([f"{security.exchange.value.lower()}{security.code}"])
+                deadline.check(self.clock)
+                raw = self._record(page.records, security)
+                return self._book(raw, depth, self._quote_stamp("depth", security, raw))
+
+            try:
+                book = self.resource.run(read_depth, deadline)
+            except Exception as error:  # noqa: BLE001 — 保留原一档及其证据，不假装已取得五档。
+                issues.append(
+                    MarketIssue(
+                        "timeout" if isinstance(error, TimeoutError) else "coverage",
+                        self.source_id,
+                        "独立深度未完成，保留已取得档位",
+                    )
+                )
+        if status:
+
+            def read_status() -> QuoteValue:
+                raw = self._record(
+                    self.client.quotes.legacy([f"{security.exchange.value.lower()}{security.code}"]), security
+                )
+                deadline.check(self.clock)
+                if not isinstance(raw.trading_status_raw, int) or raw.trading_status_raw < 0:
+                    raise ValueError("当前状态数值非法")
+                stamp = self._quote_stamp("status", security, raw)
+                return QuoteValue(QuoteField.TRADING, not bool(raw.trading_status_raw & 0x20), (stamp,))
+
+            try:
+                fields += (self.resource.run(read_status, deadline),)
+            except Exception as error:  # noqa: BLE001 — 状态空响应不证明正常交易。
+                issues.append(
+                    MarketIssue(
+                        "timeout" if isinstance(error, TimeoutError) else "source_failure",
+                        self.source_id,
+                        "逐证券当前状态未确认",
+                    )
+                )
+        return SourceQuote(fields, book, tuple(issues))
 
     def _read(
         self, code: str, start: date, end: date, deadline: Deadline, progress: list[SourceHistory]

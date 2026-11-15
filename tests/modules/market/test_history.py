@@ -285,6 +285,9 @@ def test_precision_must_be_declared_and_rounding_must_explain_the_difference() -
     class DeclaredSource:
         source_id = "declared"
 
+        def quote(self, security: Security, depth: int, status: bool, deadline: Deadline):
+            return tdx.quote(security, depth, status, deadline)
+
         def history(self, security: Security, start: date, end: date, deadline: Deadline) -> SourceHistory:
             return SourceHistory((declared,))
 

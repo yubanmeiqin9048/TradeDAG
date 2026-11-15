@@ -1,5 +1,5 @@
 """
-最小闭环所需的只读行情及逐项证据合同，后续行情能力按需扩展。
+统一行情的只读历史、日历、实时与固定开盘合同，逐项保留原始证据。
 """
 
 from dataclasses import dataclass
@@ -40,6 +40,8 @@ class MarketSnapshot:
     evidence: tuple[InputEvidence, ...]
     valid: bool
     reason: str = ""
+    quote_result: "QuoteResult | None" = None
+    opening_result: "OpeningResult | None" = None
 
 
 class Market(Protocol):
@@ -239,7 +241,7 @@ class HistoryResult:
 
 class HistoricalMarket(Protocol):
     """
-    历史与日历消费合同；实时和开盘能力由后续票扩展。
+    历史与日历消费能力，亦由统一行情实现提供。
     """
 
     def history(self, request: HistoryRequest, deadline: Deadline, *, refresh: bool = False) -> HistoryResult:
@@ -251,5 +253,189 @@ class HistoricalMarket(Protocol):
     def calendar(self, request: CalendarRequest, deadline: Deadline, *, refresh: bool = False) -> CalendarResult:
         """
         每日刷新，最长二十四小时复用原始证据；已知冲突持续保留。
+        """
+        ...
+
+
+class QuoteField(StrEnum):
+    """
+    实时字段；价格金额为元、数量为股，TRADING 只表示本次取得的交易状态。
+    """
+
+    LAST = "last"
+    OPEN = "open"
+    PRECLOSE = "preclose"
+    HIGH = "high"
+    LOW = "low"
+    VOLUME = "volume"
+    AMOUNT = "amount"
+    TRADING = "trading"
+
+
+@dataclass(frozen=True)
+class QuoteEvidence:
+    """
+    单个响应的原始证据；未知逐股日期、源时刻和阶段保持空，不能用获取时刻替代。
+
+    date_basis 记录原生日期或已验证推导路径；opening_formed 仅用于已形成的实际开盘。
+    """
+
+    source_id: str
+    trading_date: date | None
+    source_time: datetime | None
+    fetched_at: datetime
+    fetched_monotonic: float
+    version: str
+    sdk_version: str
+    date_basis: str = "日期推导待实际验证"
+    phase: str | None = None
+    opening_formed: bool = False
+    quantum: Decimal | None = None
+    rounding: str | None = None
+
+
+@dataclass(frozen=True)
+class QuoteValue:
+    """
+    可展示原值与可消费性分开表达；冲突保留原值，不能按优先来源静默选择。
+    """
+
+    field: QuoteField
+    value: Decimal | bool | None
+    evidence: tuple[QuoteEvidence, ...] = ()
+    usable: bool = False
+    reason: str = ""
+    observations: tuple[Decimal | bool, ...] = ()
+
+
+@dataclass(frozen=True)
+class BookLevel:
+    """
+    实际返回的档位；明确零价零量才为无挂单，未返回的档位不产生记录。
+    """
+
+    rank: int
+    price: Decimal | None
+    quantity: Decimal
+    no_order: bool = False
+
+
+@dataclass(frozen=True)
+class OrderBook:
+    """
+    独立盘口响应及实际两侧覆盖；不以请求成功推定五档齐全或同价源同时采样。
+    """
+
+    requested_depth: int
+    bids: tuple[BookLevel, ...]
+    asks: tuple[BookLevel, ...]
+    evidence: tuple[QuoteEvidence, ...]
+    usable: bool = False
+    reason: str = ""
+
+    @property
+    def missing_bids(self) -> tuple[int, ...]:
+        """
+        返回未取得的买档，不将明确无挂单算成缺档。
+        """
+        return tuple(rank for rank in range(1, self.requested_depth + 1) if rank not in {x.rank for x in self.bids})
+
+    @property
+    def missing_asks(self) -> tuple[int, ...]:
+        """
+        返回未取得的卖档。
+        """
+        return tuple(rank for rank in range(1, self.requested_depth + 1) if rank not in {x.rank for x in self.asks})
+
+
+@dataclass(frozen=True)
+class QuoteRequest:
+    """
+    指定本次交易日及实际字段需求；depth 为零表示不请求盘口，最大五档。
+    """
+
+    security: Security
+    trading_date: date
+    fields: tuple[QuoteField, ...] = (QuoteField.LAST,)
+    depth: int = 0
+
+
+@dataclass(frozen=True)
+class QuoteResult:
+    """
+    实时结果按本次字段及盘口需求判断完整性，局部失败不丢弃可用字段。
+    """
+
+    request: QuoteRequest
+    fields: tuple[QuoteValue, ...]
+    book: OrderBook | None
+    status: ResultStatus
+    issues: tuple[MarketIssue, ...] = ()
+
+    def get(self, field: QuoteField) -> QuoteValue:
+        """
+        未取得的字段明确不可用。
+        """
+        return next((item for item in self.fields if item.field == field), QuoteValue(field, None, reason="缺字段"))
+
+
+@dataclass(frozen=True)
+class OpeningRequest:
+    """
+    同证券同日的实际开盘与有效昨收请求；不读取选股附带报价。
+    """
+
+    security: Security
+    trading_date: date
+
+
+@dataclass(frozen=True)
+class OpeningResult:
+    """
+    固定开盘百分数及共同不可变版本；不套实时五秒，修订必须发布新版本并重验。
+    """
+
+    request: OpeningRequest
+    opening: QuoteValue
+    preclose: QuoteValue
+    percent: Decimal | None
+    version: str
+    status: ResultStatus
+    issues: tuple[MarketIssue, ...] = ()
+
+    @property
+    def evidence(self) -> tuple[QuoteEvidence, ...]:
+        """
+        保留组成字段的全部证据，混合来源不改写为单一来源。
+        """
+        return self.opening.evidence + self.preclose.evidence
+
+
+class UnifiedMarket(Market, HistoricalMarket, Protocol):
+    """
+    因子与规则共用的唯一行情消费者能力；预算为同一单调时钟的绝对截止点。
+    """
+
+    def quote(self, request: QuoteRequest, deadline: Deadline, *, refresh: bool = False) -> QuoteResult:
+        """
+        返回实时字段及独立盘口证据；缓存重读仍检查三路年龄与交易阶段。
+        """
+        ...
+
+    def opening(self, request: OpeningRequest, deadline: Deadline, *, refresh: bool = False) -> OpeningResult:
+        """
+        返回同日固定开盘指标，供因子与排序共同复用。
+        """
+        ...
+
+
+class PhaseResolver(Protocol):
+    """
+    由市场规则装配提供的只读阶段判断，不在行情中实现交易时段算法。
+    """
+
+    def phase(self, security: Security, at: datetime) -> str | None:
+        """
+        未确认适用规则时返回空；源时刻与当前时刻必须属于同一确认阶段。
         """
         ...

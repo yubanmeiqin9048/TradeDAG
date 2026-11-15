@@ -10,9 +10,10 @@ from typing import Any
 import pytest
 
 from contracts.common import Deadline, Exchange, Security
-from contracts.market import DailyField
+from contracts.market import DailyField, QuoteField, QuoteRequest, ResultStatus
 from market.adapters.baostock import BaoStockAdapter
 from market.adapters.eltdx import EltdxAdapter
+from market.service import MarketService
 from tests.modules.market.test_history import Clock
 
 
@@ -81,3 +82,82 @@ def test_baostock_094_result_data_without_socket_or_dataframe() -> None:
     assert not result.issues
     assert [day.is_trading_day for day in result.days] == [True, False]
     assert result.days[0].evidence[0].sdk_version == "0.9.4"
+
+
+def test_eltdx_335_snapshot_depth_and_status_formal_models_keep_pending_dates() -> None:
+    eltdx = pytest.importorskip("eltdx")
+    from eltdx.models.quote import LegacyQuote, QuoteLevel, QuoteRefreshPage, QuoteRefreshRecord, QuoteSnapshot
+    from eltdx.protocol.constants import TYPE_REFRESH_STREAM
+    from eltdx.transport import InMemoryTransport
+
+    from tests.modules.market.test_history import BaoSDK
+
+    common: dict[str, Any] = {
+        "exchange": "sz",
+        "market_id": 0,
+        "code": "000001",
+        "last_price": 10.5,
+        "pre_close_price": 10,
+        "open_price": 10.2,
+        "high_price": 11,
+        "low_price": 10,
+        "unknown_after_time_raw": 0,
+        "total_hand": 1,
+        "current_hand": 1,
+        "amount": 1300.5,
+        "amount_raw": 0xFFFFFFFF,
+        "inside_dish": 0,
+        "outer_disc": 0,
+        "unknown_after_outer_raw": 0,
+        "open_amount_raw": 0,
+        "open_amount_yuan": 0,
+        "buy_levels": (QuoteLevel(10.4, 1, 0),),
+        "sell_levels": (QuoteLevel(10.5, 2, 0),),
+    }
+    snapshot = QuoteSnapshot(**common, active1=1, time_raw=100000, tail_raw=b"")
+    depth_args = dict(common)
+    depth_args.pop("unknown_after_time_raw")
+    depth_args["last_close_price"] = depth_args.pop("pre_close_price")
+    depth_args["buy_levels"] = (QuoteLevel(0, 0, 0),) * 5
+    depth_args["sell_levels"] = tuple(QuoteLevel(10.5 + i / 10, 2, 0) for i in range(5))
+    depth = QuoteRefreshRecord(**depth_args, active=1, update_time_raw=100001, status_or_reserved_raw=0, tail_raw=b"")
+    legacy = LegacyQuote(
+        **common,
+        active1=1,
+        server_time_raw=100002,
+        trading_status_raw=0x20,
+        tail_metrics_raw=(0, 0, 0, 0),
+        rise_speed_raw=None,
+        active2=None,
+    )
+
+    class Memory(InMemoryTransport):
+        def execute(self, command: int, payload: dict[str, Any] | None = None) -> Any:
+            assert payload is not None and payload["codes"] == ["sz000001"]
+            if command == 0x054C:
+                return [snapshot]
+            if command == TYPE_REFRESH_STREAM:
+                return QuoteRefreshPage(("sz000001",), (depth,), b"")
+            if command == 0x053E:
+                return [legacy]
+            raise AssertionError("内存夹具不支持此命令")
+
+    clock = Clock()
+    client = eltdx.TdxClient(transport=Memory(), probe_hosts=False)
+    adapter = EltdxAdapter(client, clock)
+    market = MarketService(adapter, BaoStockAdapter(BaoSDK(), clock), clock)
+    result = market.quote(
+        QuoteRequest(
+            Security(Exchange.SZ, "000001", True), date(2026, 11, 16), (QuoteField.LAST, QuoteField.TRADING), 5
+        ),
+        Deadline(110),
+    )
+    assert result.status == ResultStatus.UNAVAILABLE
+    assert result.get(QuoteField.LAST).value == Decimal("10.5")
+    assert result.get(QuoteField.TRADING).value is False
+    assert result.get(QuoteField.AMOUNT).value == Decimal("1300.5")
+    assert result.book is not None and result.book.missing_bids == result.book.missing_asks == ()
+    assert all(level.no_order for level in result.book.bids)
+    assert result.book.asks[0].quantity == Decimal(200)
+    assert all(e.trading_date is None and e.source_time is None for e in result.book.evidence)
+    assert adapter.close(Deadline(110))

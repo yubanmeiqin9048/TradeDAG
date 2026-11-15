@@ -3,11 +3,11 @@
 """
 
 from dataclasses import dataclass
-from datetime import date
-from typing import Protocol
+from datetime import date, datetime
+from typing import Any, Protocol
 
 from contracts.common import Deadline, Security
-from contracts.market import CalendarDay, DailyBar, MarketIssue
+from contracts.market import CalendarDay, DailyBar, MarketIssue, OrderBook, QuoteValue
 
 
 @dataclass(frozen=True)
@@ -52,5 +52,53 @@ class HistorySource(Protocol):
     def close(self, deadline: Deadline) -> bool:
         """
         实际关闭完成才返回真。
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class SourceQuote:
+    """
+    逐响应的字段与盘口；原始值不代表日期或实时有效性已经确认。
+    """
+
+    fields: tuple[QuoteValue, ...] = ()
+    book: OrderBook | None = None
+    issues: tuple[MarketIssue, ...] = ()
+
+
+@dataclass(frozen=True)
+class SourceMoment:
+    """
+    已实际验证的逐证券时刻解码结果；默认全空，不能从请求日期或获取墙钟推导。
+    """
+
+    trading_date: date | None = None
+    source_time: datetime | None = None
+    date_basis: str = "日期推导待实际验证"
+    phase: str | None = None
+    opening_formed: bool = False
+
+
+class MomentResolver(Protocol):
+    """
+    SDK 内部的逐响应解码边界；装配只能注入已实际验证的路径，默认没有已验路径。
+    """
+
+    def __call__(self, endpoint: str, security: Security, raw: Any) -> SourceMoment:
+        """
+        按具体响应提供原生或已验推导证据，不能借其他来源日期为本源背书。
+        """
+        ...
+
+
+class MarketSource(HistorySource, Protocol):
+    """
+    同一主来源同时提供历史、日历和实时响应，消费者不另行选源。
+    """
+
+    def quote(self, security: Security, depth: int, status: bool, deadline: Deadline) -> SourceQuote:
+        """
+        价格、深度及状态响应共用一个截止时间。
         """
         ...
