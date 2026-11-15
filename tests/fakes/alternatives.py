@@ -12,11 +12,19 @@ from contracts.market import Market, MarketSnapshot
 from contracts.pools import CandidateBatch
 from contracts.terminal import (
     AccountSnapshot,
+    CancelRequest,
+    CloseResult,
     ExternalOrderReference,
+    FeatureAvailability,
+    LateEvidence,
+    QueryRequest,
     QueryResult,
     SendEvidence,
     SendStatus,
     SubmitRequest,
+    TerminalCall,
+    TerminalCapabilities,
+    TerminalFeature,
 )
 
 
@@ -118,13 +126,13 @@ class PublishedTerminal:
         """
         return self.account_value.account_id
 
-    def account(self, trading_date: date) -> AccountSnapshot:
+    def account(self, trading_date: date, *, call: TerminalCall | None = None) -> AccountSnapshot:
         """
         返回同一绑定账户的夹具证据。
         """
         return self.account_value
 
-    def submit(self, request: SubmitRequest) -> SendEvidence:
+    def submit(self, request: SubmitRequest, *, call: TerminalCall | None = None) -> SendEvidence:
         """
         记录单次模拟发送，仅返回回显，不能据此核算持仓。
         """
@@ -133,8 +141,44 @@ class PublishedTerminal:
             SendStatus.ECHO, ExternalOrderReference(self.account_id, request.order_date, "00001"), "独立离线终端回显"
         )
 
-    def query(self, order_date: date) -> QueryResult:
+    def query(self, order_date: date | QueryRequest, *, call: TerminalCall | None = None) -> QueryResult:
         """
         返回原委托日的外部成交夹具。
         """
         return self.result
+
+    def cancel(self, request: CancelRequest, *, call: TerminalCall | None = None) -> SendEvidence:
+        """
+        最小离线替身不模拟撤单，明确返回未发送。
+        """
+        return SendEvidence(SendStatus.NOT_SENT, request.reference, "该离线替身未启用撤单。")
+
+    def capabilities(self) -> TerminalCapabilities:
+        """
+        显式声明隔离替身支持的最小能力，不代表真实终端验收。
+        """
+        return TerminalCapabilities(
+            "offline-fixture",
+            "1",
+            self.account_id,
+            tuple(
+                FeatureAvailability(
+                    feature,
+                    feature not in (TerminalFeature.CANCEL, TerminalFeature.HISTORY),
+                    feature not in (TerminalFeature.CANCEL, TerminalFeature.HISTORY),
+                )
+                for feature in TerminalFeature
+            ),
+        )
+
+    def close(self, *, call: TerminalCall | None = None) -> CloseResult:
+        """
+        无外部资源的替身关闭立即完成。
+        """
+        return CloseResult(True)
+
+    def drain_late_evidence(self) -> tuple[LateEvidence, ...]:
+        """
+        同步固定替身没有迟到工作。
+        """
+        return ()
