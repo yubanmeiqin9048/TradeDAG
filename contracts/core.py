@@ -7,7 +7,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
-from contracts.common import RunContext, Security, Side
+from contracts.common import Deadline, RunContext, Security, Side
 from contracts.configuration import ConfigurationSnapshot, PoolConfiguration
 from contracts.errors import RequestConflict
 from contracts.execution_rules import BuyItem, BuyPlan, SellItem, SellPlan
@@ -180,6 +180,14 @@ class TaskProgress:
     sell_items: tuple[SellItem, ...] = ()
 
 
+def account_query_ids(task: TaskProgress) -> tuple[str, ...]:
+    """
+    账户准入查询的原动作身份由可靠操作及原计划唯一导出，不用空标识接收迟到证据。
+    """
+    rounds = (f"{task.context.operation_id}:prepare", *(f"{order.order_id}:recheck" for order in task.orders))
+    return tuple(f"{round_id}:{part}" for round_id in rounds for part in ("account", "positions"))
+
+
 def validate_task_facts(task: TaskProgress, previous: TaskProgress | None) -> None:
     """
     共享持久事实约束：执行身份、计划和已知证据不可改写或抹除。
@@ -231,6 +239,24 @@ class Core(Protocol):
     """
     管理、CLI 与调度共用的请求及查询 seam，后续装配负责驱动工作。
     """
+
+    def stop_accepting(self) -> None:
+        """
+        同步封住新请求和后续发送；返回不表示底层已退出。
+        """
+        ...
+
+    def interrupt_pending(self) -> None:
+        """
+        可靠中断排队任务；保存失败时调用方继续持有资源并重试。
+        """
+        ...
+
+    def wait_idle(self, deadline: Deadline) -> bool:
+        """
+        等待正在执行的同步核心调用退出，包含人工查询；不代替模块底层退出检查。
+        """
+        ...
 
     def save_pool(self, pool_id: str, configuration: PoolConfiguration) -> ConfigurationSnapshot:
         """
@@ -292,7 +318,7 @@ class Core(Protocol):
         """
         ...
 
-    def save_late_evidence(self, request_id: str, evidence: LateEvidence) -> TaskProgress:
+    def save_late_evidence(self, request_id: str, evidence: LateEvidence) -> "TaskProgress | RecoveryState":
         """
         供生命周期托管者可靠保存迟到证据，不触发发送或自动核算。
         """

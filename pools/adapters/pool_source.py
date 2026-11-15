@@ -6,13 +6,14 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import date
+from math import isfinite
 from typing import Literal
 from uuid import uuid4
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from contracts.common import Clock, Exchange, Security
+from contracts.common import Clock, Exchange, Security, current_deadline
 from contracts.configuration import ConfigurationSnapshot
 from contracts.pools import BatchStatus, Candidate, CandidateBatch
 from pools.config import SOURCE_IDS
@@ -28,6 +29,15 @@ class SourceConfiguration:
 
     token: str = field(repr=False)
     timeout_seconds: float = 15
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.token, str)
+            or type(self.timeout_seconds) not in (int, float)
+            or not isfinite(self.timeout_seconds)
+            or self.timeout_seconds <= 0
+        ):
+            raise ValueError("选股来源凭据类型或总时间预算无效。")
 
 
 class _SourceLogFilter(logging.Filter):
@@ -116,6 +126,8 @@ class PoolSource:
             reason = "选股来源标识无效。"
         else:
             try:
+                deadline = current_deadline(self._clock, self._configuration.timeout_seconds)
+                deadline.check(self._clock)
                 response = self._client.get(
                     "pools",
                     params={
@@ -123,7 +135,9 @@ class PoolSource:
                         "date": trading_date.isoformat(),
                         "strategy": snapshot.source_id,
                     },
+                    timeout=deadline.remaining(self._clock),
                 )
+                deadline.check(self._clock)
                 raw = response.json()
                 if (
                     response.status_code == 404
@@ -150,7 +164,7 @@ class PoolSource:
                         if len(identities) != len(candidates):
                             raise ValueError
                         status, reason = BatchStatus.VALID, "当天完整候选日期校验通过；证券身份仍待核验。"
-            except httpx.TimeoutException:
+            except (httpx.TimeoutException, TimeoutError):
                 reason = "选股来源请求超时，请查询任务后重新拉取。"
             except (httpx.HTTPError, ValueError, ValidationError):
                 reason = "选股来源连接或响应无效，未使用返回数据。"

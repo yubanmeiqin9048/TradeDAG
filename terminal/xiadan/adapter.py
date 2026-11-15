@@ -202,7 +202,7 @@ class XiadanTerminal:
         """
         从同一次四类查询取得账户准入证据；任一必需部分失败则不可用于交易。
         """
-        result = self.query(trading_date, call=call)
+        result = self.query(QueryRequest(trading_date, request_id=call.request_id if call else ""), call=call)
         assert result.account is not None
         return result.account
 

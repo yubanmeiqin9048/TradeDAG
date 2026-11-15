@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import timedelta, timezone
 from typing import TYPE_CHECKING
 
-from contracts.common import Deadline, Security, Side
+from contracts.common import Deadline, Security, Side, current_deadline
 from contracts.core import (
     OrderProgress,
     OrderState,
@@ -121,7 +121,7 @@ def execute_sell(workflow: "Workflow", task: TaskProgress, selling: SellingRules
     """
     from core.workflow import commit
 
-    deadline = Deadline(workflow._clock.monotonic() + 5)
+    deadline = current_deadline(workflow._clock)
     ages = holding_ages(workflow, task, workflow._storage.get_ledger(), selling, deadline)
     with workflow._storage.transaction() as transaction:
         ledger = transaction.get_ledger()
@@ -355,6 +355,12 @@ def execute_sell(workflow: "Workflow", task: TaskProgress, selling: SellingRules
                 workflow._order_task(
                     task, index, replace(possible, status=TaskStatus.REVIEW_REQUIRED), TaskStatus.REVIEW_REQUIRED
                 )
+            )
+        with workflow._storage.transaction() as transaction:
+            current = workflow._current(transaction, task, False)
+        if not current:
+            return workflow._save(
+                replace(task, status=TaskStatus.REVIEW_REQUIRED, message="放行后配置、授权或日期已失效，未调用终端。")
             )
         try:
             evidence = workflow._terminal.submit(

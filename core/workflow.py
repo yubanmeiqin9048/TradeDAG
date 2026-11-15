@@ -16,7 +16,7 @@ from contracts.acceptance import (
     ImplementationIdentity,
     IndependentAcceptance,
 )
-from contracts.common import Clock, Deadline, Security, Side
+from contracts.common import Clock, Security, Side, current_deadline
 from contracts.core import (
     CancelAction,
     CancelState,
@@ -27,6 +27,7 @@ from contracts.core import (
     QueryObservation,
     TaskProgress,
     TaskStatus,
+    account_query_ids,
 )
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
 from contracts.execution_rules import BuyingInput, BuyingRules, BuyPlan, SellingRules
@@ -111,6 +112,12 @@ class Workflow:
         self._send_gate = send_gate
         self._selling = selling
 
+    def stop(self) -> None:
+        """
+        立即关闭共用发送放行点，不等待正在进行的外部调用。
+        """
+        self._send_gate.stop()
+
     def sell(self, task: TaskProgress) -> TaskProgress:
         """
         持仓卖出检查独立于候选轮询，复用同一账户终端与发送约束。
@@ -136,12 +143,13 @@ class Workflow:
 
     def query_evidence(self, scope: AccountQueryScope, history_start: date) -> QueryObservation:
         """
-        完整独立验收后在事务外查询同一终端；不持有写事务或发送委托。
+        事务外只读查询同一终端确认当前能力，独立验收通过后才消费；不发送委托。
         """
         today = self._clock.now().astimezone(BEIJING).date()
         request = QueryRequest(today, history_start, today, str(uuid4()))
         result: QueryResult | None = None
         try:
+            result = self._terminal.query(request, call=TerminalCall(current_deadline(self._clock).expires_at))
             capabilities = self._terminal.capabilities()
             acceptance_scope = AcceptanceScope(
                 scope.security.exchange, scope.board, today, today, "原生日期", "", self.account_id
@@ -161,8 +169,8 @@ class Workflow:
                     TerminalFeature.POSITIONS,
                     TerminalFeature.ORDERS,
                     TerminalFeature.FILLS,
-                    TerminalFeature.HISTORY,
                 )
+                + ((TerminalFeature.HISTORY,) if history_start < today else ())
             )
             expected = AcceptanceRequest(
                 self.account_id, scope.security, today, AcceptanceAction.QUERY, self._clock.now(), requirements
@@ -181,7 +189,6 @@ class Workflow:
                 and not decision.production_allowed
             ):
                 raise ContractViolation("本次账户查询独立验收不足。")
-            result = self._terminal.query(request, call=TerminalCall(self._clock.monotonic() + 5, self._send_gate))
             error = (
                 ""
                 if validate_query(result, request, self.account_id, self._clock.now())
@@ -330,7 +337,7 @@ class Workflow:
         if not eligible:
             return self._save(replace(task, status=TaskStatus.COMPLETED, message="没有通过筛选的候选。"))
         try:
-            account = self._account(context.trading_date)
+            account = self._account(context.trading_date, f"{context.operation_id}:prepare")
             ledger = self._storage.get_ledger()
             capacity = self._portfolio.buying_capacity(ledger, task.snapshot, account)
             inputs = self._inputs(task, inputs_market, ledger)
@@ -405,7 +412,7 @@ class Workflow:
             try:
                 fresh_market = InputMarket(self._market, refresh=True)
                 fresh_screened = self._screening.screen(context, batch, task.snapshot, fresh_market)
-                fresh_account = self._account(context.trading_date)
+                fresh_account = self._account(context.trading_date, f"{order.order_id}:recheck")
                 fresh_inputs = self._inputs(task, fresh_market, self._storage.get_ledger(), planned=order.plan)
                 value = next(value for value in fresh_inputs if value.security == order.plan.security)
                 original = next(item for item in items if item.security == order.plan.security)
@@ -491,6 +498,14 @@ class Workflow:
                         TaskStatus.REVIEW_REQUIRED,
                     )
                 )
+            with self._storage.transaction() as transaction:
+                current = self._current(transaction, task, True)
+            if not current:
+                return self._save(
+                    replace(
+                        task, status=TaskStatus.REVIEW_REQUIRED, message="放行后配置、授权或日期已失效，未调用终端。"
+                    )
+                )
             try:
                 evidence = self._terminal.submit(
                     SubmitRequest(
@@ -502,7 +517,7 @@ class Workflow:
                         order.plan.quantity,
                         order.plan.limit_price,
                     ),
-                    call=TerminalCall(self._clock.monotonic() + 5, self._send_gate),
+                    call=TerminalCall(current_deadline(self._clock).expires_at, self._send_gate),
                 )
             # 已跨过可能发送事实提交点，异常不能证明安全未发送。
             except Exception:  # noqa: BLE001
@@ -534,6 +549,7 @@ class Workflow:
         day = transaction.get_pool_day(task.context.pool_id, task.context.trading_date)
         return (
             self._clock.now().astimezone(BEIJING).date() == task.context.trading_date
+            and current_deadline(self._clock).remaining(self._clock) > 0
             and current == task.snapshot
             and (task.request.trigger == OperationTrigger.MANUAL or current.trading_enabled)
             and (
@@ -584,9 +600,14 @@ class Workflow:
             transaction.put_ledger(replace(ledger, pauses=(*ledger.pauses, pause)))
             commit(transaction)
 
-    def _account(self, trading_date: date) -> AccountSnapshot:
-        account = self._terminal.account(trading_date)
-        result = self._terminal.query(QueryRequest(trading_date))
+    def _account(self, trading_date: date, action_id: str) -> AccountSnapshot:
+        account = self._terminal.account(
+            trading_date, call=TerminalCall(current_deadline(self._clock).expires_at, request_id=f"{action_id}:account")
+        )
+        result = self._terminal.query(
+            QueryRequest(trading_date, request_id=f"{action_id}:positions"),
+            call=TerminalCall(current_deadline(self._clock).expires_at),
+        )
         now = self._clock.now()
         if (
             account.account_id != self._terminal.account_id
@@ -638,7 +659,7 @@ class Workflow:
                 config = task.snapshot.configuration
                 if config and config.sort != "source" or any(factor.opening is not None for factor in item.factors):
                     opening = market.opening(
-                        OpeningRequest(security, task.context.trading_date), Deadline(self._clock.monotonic() + 5)
+                        OpeningRequest(security, task.context.trading_date), current_deadline(self._clock)
                     )
                     if (
                         opening.request != OpeningRequest(security, task.context.trading_date)
@@ -661,7 +682,7 @@ class Workflow:
                     continue
                 quote = market.quote(
                     QuoteRequest(security, task.context.trading_date, (QuoteField.LAST, QuoteField.TRADING), 1),
-                    Deadline(self._clock.monotonic() + 5),
+                    current_deadline(self._clock),
                     refresh=True,
                 )
                 inputs = self._rule_inputs.get(security, task.context.trading_date)
@@ -837,10 +858,10 @@ class Workflow:
             str(uuid4()),
         )
         result: QueryResult | None = None
-        deadline = self._clock.monotonic() + 5
+        deadline = current_deadline(self._clock).expires_at
         try:
             self.check_terminal_acceptance(task, AcceptanceAction.QUERY)
-            result = self._terminal.query(request, call=TerminalCall(deadline, self._send_gate))
+            result = self._terminal.query(request, call=TerminalCall(deadline))
         # 查询失败仍须保留观察和暂停，不从异常文本推断安全未发送。
         except Exception:  # noqa: BLE001
             return self._failed_query(
@@ -1033,7 +1054,7 @@ class Workflow:
             raise ContractViolation("原单身份不完整或已可靠终结，不能发送撤单。")
         if order.cancel_actions and order.cancel_actions[-1].state not in (CancelState.NOT_SENT, CancelState.REJECTED):
             raise ContractViolation("已有未决撤单，禁止重复发送。")
-        deadline = self._clock.monotonic() + 5
+        deadline = current_deadline(self._clock).expires_at
         today = self._clock.now().astimezone(BEIJING).date()
         at = self._clock.now()
         rules = self._market_rules.evaluate_trade(
@@ -1098,7 +1119,7 @@ class Workflow:
             if evidence.operation == "cancel":
                 valid_ids = {action.request.action_id for order in task.orders for action in order.cancel_actions}
             elif evidence.operation == "query":
-                valid_ids = {item.request.request_id for item in task.queries}
+                valid_ids = {item.request.request_id for item in task.queries} | set(account_query_ids(task))
             elif evidence.operation != "submit":
                 raise RequestConflict("迟到证据动作类型未知。")
             if evidence.request_id not in valid_ids:
@@ -1110,7 +1131,39 @@ class Workflow:
                 for item in task.late_evidence
             ):
                 raise RequestConflict("同一迟到动作证据冲突。")
-            task = replace(task, late_evidence=(*task.late_evidence, evidence))
+            valid = False
+            if evidence.operation == "query" and isinstance(evidence.evidence, QueryResult):
+                original = next(
+                    (item.request for item in task.queries if item.request.request_id == evidence.request_id),
+                    QueryRequest(task.context.trading_date, request_id=evidence.request_id),
+                )
+                valid = validate_query(evidence.evidence, original, self.account_id, self._clock.now())
+            elif isinstance(evidence.evidence, SendEvidence):
+                original_order = next(
+                    order
+                    for order in task.orders
+                    if order.order_id == evidence.request_id
+                    or any(action.request.action_id == evidence.request_id for action in order.cancel_actions)
+                )
+                reference = evidence.evidence.reference
+                valid = (
+                    reference is not None
+                    and reference.account_id == self.account_id
+                    and reference.order_date == original_order.plan.context.trading_date
+                    and bool(reference.contract_number)
+                    and (
+                        original_order.send_evidence is None
+                        or original_order.send_evidence.reference is None
+                        or reference == original_order.send_evidence.reference
+                    )
+                )
+            task = replace(
+                task,
+                late_evidence=(*task.late_evidence, evidence),
+                message="迟到原动作证据已重验，仅供核对、不续发。"
+                if valid
+                else "迟到原动作证据有效性不足，保留原事实待核对。",
+            )
             transaction.put_task(task)
             transaction.put_ledger(self._add_pause(transaction.get_ledger(), None, "迟到证据已保存，等待可靠核对。"))
             commit(transaction)

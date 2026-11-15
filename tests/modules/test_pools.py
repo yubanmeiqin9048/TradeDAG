@@ -296,7 +296,7 @@ def test_http_validation_compression_timeout_and_token_redaction(
     token = "isolated-source-token"
 
     def transport(request: httpx.Request) -> httpx.Response:
-        assert request.extensions["timeout"]["read"] == 15
+        assert request.extensions["timeout"]["read"] == 5
         if case == "timeout":
             raise httpx.ReadTimeout(f"包含凭据的错误 {token} {request.url}", request=request)
         if case == "http_error":
