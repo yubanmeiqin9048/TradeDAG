@@ -126,7 +126,14 @@ def prepare_recovery(storage: Storage, clock: Clock, account_id: str) -> Recover
                     else task.status
                 )
                 transaction.put_task(
-                    replace(task, orders=tuple(orders), status=status, message="重启恢复已记录；旧请求不自动补跑。")
+                    replace(
+                        task,
+                        orders=tuple(orders),
+                        status=status,
+                        message="重启恢复已记录；旧请求不自动补跑。",
+                        running=False,
+                        updated_at=clock.now(),
+                    )
                 )
         ledger = replace(
             ledger,

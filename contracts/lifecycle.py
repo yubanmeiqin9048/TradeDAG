@@ -7,10 +7,11 @@ from enum import StrEnum
 from typing import Protocol
 
 from contracts.common import Deadline
-from contracts.storage import AcceptanceReader, Storage
+from contracts.market import BaoStockQuota, MarketCacheReader, MarketCacheWriter
+from contracts.storage import AcceptanceStorage, Storage
 
 
-class RuntimeStorage(Storage, AcceptanceReader, Protocol):
+class RuntimeStorage(Storage, AcceptanceStorage, MarketCacheReader, MarketCacheWriter, BaoStockQuota, Protocol):
     """
     运行存储承接交易和独立验收；关闭只由运行层在全部使用者退出后调用。
     """

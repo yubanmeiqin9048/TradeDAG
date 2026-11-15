@@ -5,12 +5,16 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from contracts.common import Security
 from contracts.configuration import ConfigurationSnapshot
 from contracts.execution_rules import BuyingCapacity, BuyPlan, HoldingAge, LotAllocation, SellingCapacity, SellPlan
 from contracts.terminal import AccountSnapshot, FillEvidence
+
+if TYPE_CHECKING:
+    from contracts.management import BudgetView, PositionView
+    from contracts.market import CalendarResult
 
 
 @dataclass(frozen=True)
@@ -110,6 +114,22 @@ class Portfolio(Protocol):
     """
     只计算新的不可变账本；核心经同一事务保存计划、预占及进度。
     """
+
+    def public_budgets(
+        self, ledger: Ledger, snapshots: tuple[ConfigurationSnapshot, ...], account: AccountSnapshot | None
+    ) -> tuple["BudgetView", ...]:
+        """
+        只读投影本金、费用、槽位和已知账户量，不创建预占。
+        """
+        ...
+
+    def public_positions(
+        self, ledger: Ledger, account: AccountSnapshot | None, calendars: tuple["CalendarResult", ...], today: date
+    ) -> tuple["PositionView", ...]:
+        """
+        按原 lot 与已保存完整日历投影 T+1，不把缺日历视为零日。
+        """
+        ...
 
     def reserve(self, ledger: Ledger, snapshot: ConfigurationSnapshot, plan: BuyPlan, order_id: str) -> Ledger:
         """

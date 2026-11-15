@@ -16,10 +16,13 @@ class XiadanConfig:
     account_id: str
     path: Path | None = None
     timeout_seconds: float = 5.0
+    configured: bool = True
 
     def __post_init__(self) -> None:
-        if not self.account_id or self.account_id != self.account_id.strip():
+        if self.configured and (not self.account_id or self.account_id != self.account_id.strip()):
             raise ValueError("终端必须配置完整绑定账户身份。")
+        if not self.configured and (self.account_id or self.path is not None):
+            raise ValueError("未配置终端不能声明绑定账户或路径。")
         if (
             type(self.timeout_seconds) not in (int, float)
             or not isfinite(self.timeout_seconds)

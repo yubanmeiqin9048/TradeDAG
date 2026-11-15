@@ -1,0 +1,464 @@
+"""
+通过管理 HTTP 与真实核心、隔离 SQLite 验证页面合同。
+"""
+
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.core.test_buying import buying_scenario
+
+ORIGIN = {"origin": "http://127.0.0.1:8765"}
+
+
+def http_client(core):
+    from management.api import create_app
+
+    return TestClient(create_app(core), base_url="http://127.0.0.1:8765", client=("127.0.0.1", 1234))
+
+
+def test_local_management_keeps_task_identity_and_nested_unknown_values(tmp_path: Path) -> None:
+    from management.api import create_app
+
+    scenario, storage = buying_scenario(tmp_path)
+    core = scenario.application()
+    client = TestClient(create_app(core), base_url="http://127.0.0.1:8765", client=("127.0.0.1", 1234))
+    overview = client.get("/api/overview").json()
+    assert overview["automation"] == {"buy": False, "sell": False}
+    assert client.get("/api/pools").json()["pools"][0]["account"]["available_cash_yuan"] is None
+    payload = {"request_id": "http-buy", "action": "buy_check", "target_id": "pool-1"}
+    first = client.post("/api/operations", json=payload, headers={"origin": "http://127.0.0.1:8765"})
+    assert first.status_code == 202
+    task = first.json()
+    assert task["operation_id"] != "http-buy"
+    assert task["status"] == "queued" and task["configuration_snapshot"]["buying"]["budget_yuan"] == "10000"
+    assert client.get(f"/api/operations/{task['operation_id']}").json() == task
+    core.run_next()
+    done = client.post("/api/operations", json=payload, headers={"origin": "http://127.0.0.1:8765"}).json()
+    assert done["operation_id"] == task["operation_id"] and done["status"] == "completed"
+    assert len(scenario.terminal.sent) == 2
+    assert client.get("/api/orders").json()["orders"][0]["filled_quantity"] == 0
+    storage.close()
+
+
+def test_source_and_terminal_unconfigured_still_allow_actual_management(tmp_path: Path) -> None:
+    import httpx
+
+    from app.assembly import IsolatedTransports, assemble_modules
+    from app.runtime import Runtime
+    from cli import main
+    from contracts.common import Deadline
+    from management.api import create_app
+    from tests.app.test_assembly import IsolatedBao
+    from tests.fakes.scenario import ControlledClock
+    from tests.modules.market.test_history import TdxSDK
+    from tests.modules.test_terminal import OfflineWindows
+
+    assert main(["init", "--data-dir", str(tmp_path)]) == 0
+    text = (tmp_path / "config.toml").read_text(encoding="utf-8")
+    assert "configured = false" in text and "account_id =" not in text and 'token = ""' in text
+    (tmp_path / "config.toml").write_text(text.replace('mode = "production"', 'mode = "simulation"'), encoding="utf-8")
+    clock = ControlledClock()
+    isolated = IsolatedTransports(
+        httpx.MockTransport(lambda request: httpx.Response(503)), TdxSDK(), IsolatedBao(), OfflineWindows()
+    )
+
+    def assembly(config, storage, clock, gate, supervisor):
+        return assemble_modules(config, storage, clock, gate, supervisor, isolated=isolated)
+
+    runtime = Runtime(tmp_path, assemble=assembly, clock=clock)
+    runtime.start()
+    try:
+        client = TestClient(create_app(runtime.core), base_url="http://127.0.0.1:8765", client=("127.0.0.1", 1234))
+        assert client.get("/api/overview").status_code == 200
+        status = client.get("/api/status").json()
+        assert status["capabilities"]["management"]["available"] is True
+        assert status["capabilities"]["trading"]["available"] is False
+        assert status["terminal"]["state"] == "unavailable"
+    finally:
+        assert runtime.close(Deadline(110))
+
+
+def test_pool_validation_preserves_exact_fields_global_versions_and_original_snapshot(tmp_path: Path) -> None:
+    from contracts.lifecycle import ExecutionMode
+    from core.application import Application
+    from core.workflow import Workflow
+    from factors.registry import FactorRegistry
+    from management.views import configuration
+    from pools.service import PoolService
+    from portfolio.service import PortfolioService
+    from storage.sqlite.repositories import SQLiteStorage
+    from tests.fakes.scenario import Scenario
+    from tests.modules.test_pools import configuration as valid_configuration
+
+    scenario = Scenario()
+    storage = SQLiteStorage.initialize(tmp_path / "data", scenario.snapshot, scenario.storage.get_ledger())
+    registry = FactorRegistry()
+    core = Application(
+        storage,
+        scenario.clock,
+        Workflow(
+            storage,
+            scenario.clock,
+            scenario.candidates,
+            scenario.screening,
+            scenario.market,
+            scenario.rules,
+            scenario.buying,
+            PortfolioService(),
+            scenario.terminal,
+            scenario.acceptance,
+            rule_inputs=scenario.rule_inputs,
+            mode=ExecutionMode.SIMULATION,
+            send_gate=scenario.send_gate,
+        ),
+        pools=PoolService(scenario.candidates, registry),
+        catalog=registry,
+    )
+    client = http_client(core)
+    payload = configuration(valid_configuration())
+    assert payload is not None
+    saved = client.put("/api/pools/pool-1", json=payload, headers=ORIGIN)
+    assert saved.status_code == 200 and saved.json()["version"] == 2
+    queued = client.post(
+        "/api/operations", json={"request_id": "old", "action": "buy_check", "target_id": "pool-1"}, headers=ORIGIN
+    ).json()
+    bad = {**payload, "polling_end": "09:00"}
+    invalid = client.put("/api/pools/pool-1", json=bad, headers=ORIGIN)
+    assert invalid.status_code == 422 and invalid.json()["fields"] == ["body.polling_end"]
+    bad = {**payload, "factors": [{"factor_id": "volume_ratio", "enabled": True, "parameters": {"period": 2}}]}
+    invalid = client.put("/api/pools/pool-1", json=bad, headers=ORIGIN)
+    assert invalid.status_code == 422 and "body.factors.0.parameters.threshold" in invalid.json()["fields"]
+    other = client.put("/api/pools/pool-2", json={**payload, "name": "另一个池"}, headers=ORIGIN).json()
+    assert other["version"] == 3
+    updated = client.put("/api/pools/pool-1", json={**payload, "name": "新版"}, headers=ORIGIN).json()
+    assert updated["version"] == 4 and [item["version"] for item in updated["versions"]] == [1, 2, 4]
+    assert client.get("/api/overview").json()["configuration_version"] == 4
+    assert (
+        client.get(f"/api/operations/{queued['operation_id']}").json()["configuration_snapshot"]["name"]
+        == payload["name"]
+    )
+    assert len(client.get("/api/pools").json()["factors"]) == 7
+    storage.close()
+    reopened = SQLiteStorage.open(tmp_path / "data")
+    old_task = reopened.get_task("old")
+    assert old_task is not None and old_task.snapshot.version == 2
+    with reopened.transaction() as transaction:
+        assert [item.version for item in transaction.get_configuration("pool-1").history] == [1, 2]
+    reopened.close()
+
+
+def test_full_screening_is_projected_with_original_dates_units_and_evidence(tmp_path: Path) -> None:
+    from tests.modules.test_factors import factor, setup
+
+    core, storage, _, _ = setup(
+        tmp_path,
+        (factor("volume_ratio", period=2, threshold=2), factor("average_amount", period=2, lower=25, upper=25)),
+    )
+    client = http_client(core)
+    for action in ("pull_candidates", "screen_candidates"):
+        accepted = client.post(
+            "/api/operations", json={"request_id": action, "action": action, "target_id": "pool-1"}, headers=ORIGIN
+        ).json()
+        core.run_next()
+        assert client.get(f"/api/operations/{accepted['operation_id']}").json()["status"] == "completed"
+    detail = client.get("/api/pools/pool-1").json()
+    assert detail["screening"]["results"][0]["status"] == "passed"
+    factors = detail["screening"]["results"][0]["factors"]
+    assert [item["value"] for item in factors] == ["2", "250000"]
+    assert factors[0]["input_dates"] == ["2026-11-10", "2026-11-11", "2026-11-12"]
+    assert factors[0]["evidence"]["history"] and factors[0]["evidence"]["calendar"]
+    assert detail["batch"]["candidates"][0]["open_price"]["value"] is None
+    storage.close()
+
+
+def test_buy_retry_requires_zero_fill_terminal_state_uses_current_budget_and_original_target(tmp_path: Path) -> None:
+    from contracts.core import OperationRequest, OrderState, TaskStatus
+    from contracts.terminal import OrderEvidence, OrderStatus, Side
+
+    scenario, storage = buying_scenario(tmp_path)
+    scenario.candidates.batch = replace(scenario.candidates.batch, candidates=scenario.candidates.batch.candidates[:1])
+    core = scenario.application()
+    client = http_client(core)
+    first = client.post(
+        "/api/operations", json={"request_id": "rejected", "action": "buy_check", "target_id": "pool-1"}, headers=ORIGIN
+    ).json()
+    original = core.run_next()
+    assert original is not None
+    order = original.orders[0]
+    assert order.send_evidence is not None and order.send_evidence.reference is not None
+    scenario.terminal.result = replace(
+        scenario.terminal.result,
+        orders=(
+            OrderEvidence(
+                order.send_evidence.reference,
+                order.plan.security,
+                Side.BUY,
+                order.plan.quantity,
+                order.plan.limit_price,
+                0,
+                Decimal(0),
+                False,
+                OrderStatus.REJECTED,
+            ),
+        ),
+    )
+    original = core.reconcile("rejected")
+    assert original.orders[0].state == OrderState.REJECTED
+    core.submit(OperationRequest("ordinary-after-reject", "pool-1"))
+    blocked = core.run_next()
+    assert blocked is not None and blocked.status == TaskStatus.BLOCKED and len(scenario.terminal.sent) == 1
+    with storage.transaction() as transaction:
+        snapshot = transaction.get_configuration("pool-1")
+        assert snapshot.configuration is not None and snapshot.configuration.buying is not None
+        buying = replace(snapshot.configuration.buying, budget_yuan=Decimal(5000))
+        transaction.put_configuration(
+            replace(
+                snapshot, version=2, budget=Decimal(5000), configuration=replace(snapshot.configuration, buying=buying)
+            )
+        )
+        transaction.commit()
+    retry_request = {"request_id": "retry", "action": "order_retry", "target_id": original.orders[0].order_id}
+    retry = client.post("/api/operations", json=retry_request, headers=ORIGIN).json()
+    assert retry["target_id"] == original.orders[0].order_id and retry["configuration_version"] == 2
+    retried = core.run_next()
+    assert retried is not None
+    assert retried.orders, (
+        retried.message,
+        [(item.reason, item.plan) for item in retried.buy_items],
+        core.get_ledger().pauses,
+    )
+    assert scenario.terminal.sent[-1].quantity == 400 and len(scenario.terminal.sent) == 2
+    assert (
+        client.post("/api/operations", json=retry_request, headers=ORIGIN).json()["operation_id"]
+        == retry["operation_id"]
+    )
+    assert len(scenario.terminal.sent) == 2
+    first_task = core.get_operation(first["operation_id"])
+    assert first_task is not None and first_task.snapshot.version == 1
+    storage.close()
+
+
+@pytest.mark.parametrize("status", ["unknown", "accepted", "partial", "filled"])
+def test_unsafe_buy_retry_is_blocked_without_sending(tmp_path: Path, status: str) -> None:
+    from contracts.core import OrderState
+
+    scenario, storage = buying_scenario(tmp_path)
+    core = scenario.application()
+    client = http_client(core)
+    first = client.post(
+        "/api/operations", json={"request_id": "original", "action": "buy_check", "target_id": "pool-1"}, headers=ORIGIN
+    ).json()
+    original = core.run_next()
+    assert original is not None
+    with storage.transaction() as transaction:
+        transaction.put_task(
+            replace(original, orders=(replace(original.orders[0], state=OrderState(status)), *original.orders[1:]))
+        )
+        transaction.commit()
+    retry = client.post(
+        "/api/operations",
+        json={"request_id": "unsafe", "action": "order_retry", "target_id": original.orders[0].order_id},
+        headers=ORIGIN,
+    )
+    assert retry.status_code == 202 and retry.json()["status"] == "blocked"
+    assert len(scenario.terminal.sent) == 2 and core.run_next() is None
+    assert first["operation_id"] != retry.json()["operation_id"]
+    storage.close()
+
+
+def test_missing_pool_task_is_idempotent_and_queryable_after_reopen(tmp_path: Path) -> None:
+    from storage.sqlite.repositories import SQLiteStorage
+
+    scenario, storage = buying_scenario(tmp_path)
+    core = scenario.application()
+    client = http_client(core)
+    payload = {"request_id": "missing", "action": "buy_check", "target_id": "absent"}
+    response = client.post("/api/operations", json=payload, headers=ORIGIN)
+    assert response.status_code == 202 and response.json()["status"] == "blocked"
+    assert client.post("/api/operations", json=payload, headers=ORIGIN).json() == response.json()
+    assert client.post("/api/operations", json={**payload, "action": "sell_check"}, headers=ORIGIN).status_code == 409
+    operation_id = response.json()["operation_id"]
+    storage.close()
+    scenario.storage = SQLiteStorage.open(tmp_path / "data")
+    assert http_client(scenario.application()).get(f"/api/operations/{operation_id}").json() == response.json()
+    scenario.storage.close()
+
+
+def test_loopback_origin_and_spa_contract(tmp_path: Path) -> None:
+    from management.api import create_app
+
+    scenario, storage = buying_scenario(tmp_path)
+    root = tmp_path / "static"
+    root.mkdir()
+    (root / "index.html").write_text("<html>管理</html>", encoding="utf-8")
+    app = create_app(scenario.application(), static_root=root)
+    client = TestClient(app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 1))
+    for path in ("/", "/status", "/pools", "/holdings", "/orders"):
+        assert client.get(path).status_code == 200
+    assert client.get("/api/missing").status_code == 404
+    assert client.get("/api/overview", headers={"host": "evil:8765"}).status_code == 403
+    assert (
+        TestClient(app, base_url="http://127.0.0.1:8765", client=("10.0.0.1", 1)).get("/api/overview").status_code
+        == 403
+    )
+    payload = {"request_id": "origin", "action": "status_check"}
+    for headers in ({}, {"origin": "http://evil"}, {**ORIGIN, "sec-fetch-site": "same-site"}):
+        assert client.post("/api/operations", json=payload, headers=headers).status_code == 403
+    assert client.post("/api/operations", json=payload, headers=ORIGIN).status_code == 202
+    assert client.post("/api/operations", json={**payload, "action": "pool_poll"}, headers=ORIGIN).status_code == 422
+    storage.close()
+
+
+def test_audit_failure_is_persisted_idempotently_and_secrets_do_not_escape(tmp_path: Path) -> None:
+    scenario, storage = buying_scenario(tmp_path)
+    client = http_client(scenario.application())
+    payload = {
+        "request_id": "manual-fail",
+        "order_id": "missing",
+        "contract_no": "00001",
+        "trading_date": "2026-11-16",
+        "final_status": "rejected",
+        "filled_quantity": 0,
+        "filled_amount_yuan": "0",
+        "filled_fee_yuan": "0",
+        "pool_id": "pool-1",
+        "pool_quantity": 0,
+        "source": "独立核查",
+    }
+    result = client.post("/api/orders/reconcile", json=payload, headers=ORIGIN)
+    assert result.status_code == 200 and result.json()["status"] == "failed"
+    assert isinstance(result.json()["evidence"], str)
+    assert client.post("/api/orders/reconcile", json=payload, headers=ORIGIN).json() == result.json()
+    assert (
+        client.post("/api/orders/reconcile", json={**payload, "source": "另一依据"}, headers=ORIGIN).status_code == 409
+    )
+    view = client.get("/api/orders").json()
+    assert view["reconciliations"][0] == result.json() and view["pauses"]
+    assert client.post(
+        "/api/recovery/resume", json={"request_id": "bad-scope", "scope": "invalid-secret"}, headers=ORIGIN
+    ).json()["fields"] == ["body.scope"]
+    storage.close()
+
+
+def test_offline_evidence_survives_reopen_and_never_opens_any_market(tmp_path: Path) -> None:
+    from acceptance.service import AcceptanceService
+    from contracts.lifecycle import ExecutionMode
+    from core.application import Application
+    from core.workflow import Workflow
+    from storage.sqlite.repositories import SQLiteStorage
+
+    scenario, storage = buying_scenario(tmp_path)
+
+    def application():
+        workflow = Workflow(
+            scenario.storage,
+            scenario.clock,
+            scenario.candidates,
+            scenario.screening,
+            scenario.market,
+            scenario.rules,
+            scenario.buying,
+            scenario.portfolio,
+            scenario.terminal,
+            scenario.acceptance,
+            rule_inputs=scenario.rule_inputs,
+            mode=ExecutionMode.SIMULATION,
+            send_gate=scenario.send_gate,
+        )
+        return Application(
+            scenario.storage,
+            scenario.clock,
+            workflow,
+            evidence=AcceptanceService(scenario.storage, writer=scenario.storage),
+        )
+
+    client = http_client(application())
+    payload = {
+        "evidence_id": "offline",
+        "scope": "market",
+        "key": "main",
+        "item": "identity",
+        "result": "passed",
+        "verification": "offline",
+        "version": "v1",
+        "reference": "离线证据",
+        "notes": "仅用于离线验证",
+    }
+    assert client.post("/api/acceptance/evidence", json=payload, headers=ORIGIN).status_code == 200
+    storage.close()
+    scenario.storage = SQLiteStorage.open(tmp_path / "data")
+    client = http_client(application())
+    evidence = client.get("/api/acceptance").json()
+    assert evidence["evidence"][0]["evidence_id"] == "offline"
+    assert [item["available"] for item in evidence["markets"]] == [False, False, False, False]
+    assert client.get("/api/status").json()["capabilities"]["markets"]["available"] is False
+    assert (
+        client.post(
+            "/api/automation", json={"request_id": "enable", "side": "buy", "enabled": True}, headers=ORIGIN
+        ).json()["status"]
+        == "pending"
+    )
+    assert (
+        client.post(
+            "/api/recovery/time",
+            json={
+                "request_id": "time",
+                "scope": "clock",
+                "confirmed_date": "2026-11-16",
+                "confirmed_phase": "morning",
+                "source": "独立确认",
+            },
+            headers=ORIGIN,
+        ).json()["status"]
+        == "pending"
+    )
+    assert (
+        client.post(
+            "/api/recovery/catch-up",
+            json={"request_id": "catch", "recovery_id": "missing", "confirmed_differences": [], "source": "独立确认"},
+            headers=ORIGIN,
+        ).json()["status"]
+        == "pending"
+    )
+    scenario.storage.close()
+
+
+def test_detached_wait_keeps_same_progress_and_never_sends_again(tmp_path: Path) -> None:
+    from threading import Event, Thread
+
+    scenario, storage = buying_scenario(tmp_path)
+    entered, release = Event(), Event()
+    acquire = scenario.candidates.acquire
+
+    def slow(snapshot, trading_date):
+        entered.set()
+        assert release.wait(3)
+        return acquire(snapshot, trading_date)
+
+    scenario.candidates.acquire = slow
+    core = scenario.application()
+    client = http_client(core)
+    payload = {"request_id": "detached", "action": "buy_check", "target_id": "pool-1"}
+    accepted = client.post("/api/operations", json=payload, headers=ORIGIN).json()
+    worker = Thread(target=core.run_next)
+    worker.start()
+    try:
+        assert entered.wait(2)
+        progress = client.get(f"/api/operations/{accepted['operation_id']}").json()
+        assert progress["status"] == "running"
+        assert (
+            client.post("/api/operations", json=payload, headers=ORIGIN).json()["operation_id"]
+            == accepted["operation_id"]
+        )
+        assert not scenario.terminal.sent
+    finally:
+        release.set()
+        worker.join(3)
+    assert not worker.is_alive() and len(scenario.terminal.sent) == 2
+    assert client.get(f"/api/operations/{accepted['operation_id']}").json()["status"] == "completed"
+    assert len(scenario.terminal.sent) == 2
+    storage.close()

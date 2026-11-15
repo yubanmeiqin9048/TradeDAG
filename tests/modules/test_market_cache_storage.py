@@ -17,6 +17,7 @@ from contracts.storage import CommitOutcome
 from market.adapters.baostock import BaoStockAdapter
 from market.adapters.eltdx import EltdxAdapter
 from market.service import MarketService
+from storage.config import DATABASE_VERSION
 from storage.sqlite.repositories import SQLiteStorage
 from tests.fakes.scenario import Scenario
 from tests.fakes.sqlite import CommitFaults
@@ -32,7 +33,9 @@ def test_db8_is_preserved_and_rejected_including_relabelled_pair(tmp_path: Path,
     database = tmp_path / "trading.sqlite3"
     if not relabelled:
         configuration.write_text(
-            configuration.read_text(encoding="utf-8").replace("database_version = 9", "database_version = 8"),
+            configuration.read_text(encoding="utf-8").replace(
+                f"database_version = {DATABASE_VERSION}", "database_version = 8"
+            ),
             encoding="utf-8",
         )
     with sqlite3.connect(database) as connection:
@@ -167,7 +170,9 @@ def test_db9_identity_header_accepts_segmented_local_configuration(tmp_path: Pat
     finally:
         storage.close()
     configuration.write_text(
-        configuration.read_text(encoding="utf-8").replace("database_version = 9", "database_version = 8"),
+        configuration.read_text(encoding="utf-8").replace(
+            f"database_version = {DATABASE_VERSION}", "database_version = 8"
+        ),
         encoding="utf-8",
     )
     before = configuration.read_bytes(), (tmp_path / "trading.sqlite3").read_bytes()

@@ -1,0 +1,445 @@
+"""
+现有本机 HTTP 路径到注入共享核心的适配，不构造实现或读取数据库。
+"""
+
+from collections.abc import Awaitable, Callable
+from datetime import timedelta, timezone
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+
+from contracts import configuration as config_contracts
+from contracts import management as commands
+from contracts import recovery as recovery_contracts
+from contracts.acceptance import (
+    AcceptanceCapability,
+    AcceptanceRecord,
+    AcceptanceScope,
+    ImplementationIdentity,
+    Verification,
+)
+from contracts.common import Exchange, Side
+from contracts.core import Core, OperationAction, OperationRequest
+from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
+from contracts.market_rules import Board
+from management import schemas, views
+from management.web import mount_web
+
+BEIJING = timezone(timedelta(hours=8))
+
+
+def pool_configuration(request: schemas.PoolConfiguration) -> config_contracts.PoolConfiguration:
+    """
+    HTTP Decimal 及参数对象转为纯配置合同，不运行因子或买卖算法。
+    """
+    buying, selling = request.buying, request.selling
+    return config_contracts.PoolConfiguration(
+        request.name,
+        request.source,
+        request.processing_order,
+        request.polling_enabled,
+        request.polling_start,
+        request.polling_end,
+        request.polling_interval_seconds,
+        request.sort,
+        tuple(
+            config_contracts.FactorConfiguration(item.factor_id, item.enabled, tuple(item.parameters.items()))
+            for item in request.factors
+        ),
+        config_contracts.BuyingConfiguration(
+            buying.budget_yuan,
+            buying.allocation,
+            buying.slots,
+            buying.commission_rate,
+            buying.minimum_commission_yuan,
+            buying.transfer_rate,
+            buying.fee_basis,
+            buying.buy_slippage_pct,
+        )
+        if buying
+        else None,
+        config_contracts.SellingConfiguration(
+            selling.take_profit_pct,
+            selling.stop_loss_pct,
+            selling.max_holding_days,
+            config_contracts.TimedSell(selling.timed.trading_days, selling.timed.submit_time)
+            if selling.timed
+            else None,
+            selling.sell_slippage_pct,
+            selling.auction_discount_pct,
+        )
+        if selling
+        else None,
+    )
+
+
+def external_fill(request: schemas.ExternalFillAttribution) -> recovery_contracts.ExternalFill:
+    """
+    保留准确原委托日、成交日、合同号和外部归属。
+    """
+    return recovery_contracts.ExternalFill(
+        request.stock_code,
+        request.original_order_date,
+        request.trading_date,
+        request.contract_no,
+        request.trade_id,
+        Side(request.side),
+        request.quantity,
+        request.amount_yuan,
+        request.fee_yuan,
+        request.ownership,
+    )
+
+
+def create_app(
+    core: Core, *, port: int = 8765, deployment: dict[str, object] | None = None, static_root: Path | None = None
+) -> FastAPI:
+    """
+    持有唯一已启动核心；生命周期由外层 CLI/runtime 管理，无反向装配导入。
+
+    :param deployment: 外层提供的脱敏部署信息，不含配置秘密。
+    :param static_root: 绝对静态资源位置；未提供时只开放 API。
+    :return: 仅允许准确本机 client/Host/Origin 的管理应用。
+    """
+    app = FastAPI(title="本机交易管理", docs_url=None, redoc_url=None)
+    deploy = {
+        "host": "127.0.0.1",
+        "port": port,
+        "data_dir": "",
+        "workers": 1,
+        "schema_revision": "未知",
+        "source_credentials_configured": False,
+        **(deployment or {}),
+    }
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        host = f"127.0.0.1:{port}"
+        if request.client is None or request.client.host != "127.0.0.1" or request.headers.get("host") != host:
+            return JSONResponse({"detail": "仅允许通过本机 127.0.0.1 地址访问。"}, status_code=403)
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and (
+            request.headers.get("origin") != f"http://{host}"
+            or request.headers.get("sec-fetch-site") in {"cross-site", "same-site"}
+        ):
+            return JSONResponse({"detail": "操作来源校验失败，请从本机管理页面重试。"}, status_code=403)
+        response = await call_next(request)
+        response.headers.update(
+            {
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "DENY",
+                "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+            }
+        )
+        return response
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        return JSONResponse(
+            {
+                "detail": "请求字段非法，请检查输入。",
+                "fields": [".".join(map(str, item["loc"])) for item in exc.errors()],
+            },
+            status_code=422,
+        )
+
+    @app.exception_handler(ContractViolation)
+    async def contract_error(request: Request, exc: ContractViolation) -> JSONResponse:
+        return JSONResponse(
+            {"detail": views.safe_text(str(exc)), "fields": [f"body.{field}" for field in exc.fields]},
+            status_code=422 if exc.fields else 409,
+        )
+
+    @app.exception_handler(RequestConflict)
+    async def conflict(request: Request, exc: RequestConflict) -> JSONResponse:
+        return JSONResponse({"detail": "请求标识或证据与原记录冲突，请检查原请求。"}, status_code=409)
+
+    @app.exception_handler(StorageUnavailable)
+    async def storage_error(request: Request, exc: StorageUnavailable) -> JSONResponse:
+        return JSONResponse(
+            {"detail": "本地记录保存失败或无法确认，请查询原标识并核对，禁止自动重发。"}, status_code=503
+        )
+
+    @app.get("/api/overview")
+    def overview() -> dict[str, object]:
+        state = core.get_management()
+        return {
+            "automation": {
+                "buy": state.recovery.authorization.buy.enabled,
+                "sell": state.recovery.authorization.sell.enabled,
+            },
+            "configuration_version": state.configuration_version,
+            "recent_tasks": [views.task(item).model_dump(mode="json") for item in reversed(state.tasks[-50:])],
+            "trading_pauses": views.pauses(state),
+        }
+
+    @app.get("/api/status")
+    def status() -> dict[str, object]:
+        state = core.get_management()
+        accepted = views.acceptance(state)
+        terminal_available = any(item.available for item in state.terminal.features)
+        market_available = all(item["available"] for item in views.plain(accepted["markets"]))
+        return {
+            "configuration": {"valid": True, "message": "本机配置有效；未配置能力保持不可用。"},
+            "deployment": deploy,
+            "market_data": views.market_data(state),
+            "terminal": {
+                "state": "available" if terminal_available else "unavailable",
+                "message": "当前查询能力可用。" if terminal_available else "终端未配置、未查询或当前不可用。",
+                "last_success": views.plain(state.account.completed_at) if state.account else None,
+                "available_cash_yuan": str(state.account.available_cash)
+                if state.account and state.account.available_cash is not None
+                else None,
+            },
+            "capabilities": {
+                "management": {"available": True, "message": "管理核心可用。"},
+                "trading": {
+                    "available": terminal_available and market_available and not state.ledger.pauses,
+                    "message": "发送仍需逐次完整准入。",
+                },
+                "sources": {
+                    "available": bool(deploy["source_credentials_configured"]),
+                    "message": "来源凭据已配置。"
+                    if deploy["source_credentials_configured"]
+                    else "选股来源凭据尚未配置。",
+                },
+                "markets": {"available": market_available, "message": "四板块独立现场验收尚未完整满足。"},
+            },
+        }
+
+    @app.get("/api/pools")
+    def pools() -> dict[str, object]:
+        return views.pool_listing(core.get_management())
+
+    @app.get("/api/pools/{pool_id}")
+    def pool(pool_id: str) -> dict[str, object]:
+        state = core.get_management()
+        found = next((item for item in state.pools if item.configuration.pool_id == pool_id), None)
+        if found is None:
+            raise HTTPException(404, "股池不存在。")
+        return views.pool(found, state)
+
+    @app.put("/api/pools/{pool_id}")
+    def save_pool(pool_id: str, request: schemas.PoolConfiguration) -> dict[str, object]:
+        import re
+
+        if re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", pool_id) is None:
+            raise ContractViolation("股池标识非法。", fields=("pool_id",))
+        core.save_pool(pool_id, pool_configuration(request))
+        return pool(pool_id)
+
+    @app.post("/api/operations", status_code=202, response_model=schemas.TaskProgress)
+    def submit(request: schemas.OperationRequest) -> schemas.TaskProgress:
+        actions = {"buy_check": OperationAction.BUY, "sell_check": OperationAction.SELL}
+        action = actions.get(request.action) or OperationAction(request.action)
+        return views.task(
+            core.submit(
+                OperationRequest(request.request_id, request.target_id or "", action, target_id=request.target_id)
+            )
+        )
+
+    @app.get("/api/operations/{operation_id}", response_model=schemas.TaskProgress)
+    def progress(operation_id: str) -> schemas.TaskProgress:
+        found = core.get_operation(operation_id)
+        if found is None:
+            raise HTTPException(404, "任务不存在，请检查操作标识。")
+        return views.task(found)
+
+    @app.get("/api/orders")
+    def orders() -> dict[str, object]:
+        return views.orders(core.get_management())
+
+    @app.get("/api/holdings")
+    def holdings() -> dict[str, object]:
+        return views.holdings(core.get_management())
+
+    @app.post("/api/orders/reconcile")
+    def reconcile_order(request: schemas.ManualReconciliationRequest) -> dict[str, object]:
+        command = recovery_contracts.ManualReconciliation(
+            request.request_id,
+            request.order_id,
+            request.contract_no,
+            request.trading_date,
+            request.final_status,
+            request.filled_quantity,
+            request.filled_amount_yuan,
+            request.filled_fee_yuan,
+            request.pool_id,
+            request.pool_quantity,
+            request.source,
+            tuple(
+                recovery_contracts.ReconciledFill(
+                    item.trade_id, item.trading_date, item.quantity, item.amount_yuan, item.fee_yuan
+                )
+                for item in request.fills
+            ),
+        )
+        return views.audit(core.reconcile_manual(command))
+
+    @app.post("/api/orders/reconcile-external")
+    def reconcile_external(request: schemas.ExternalReconciliationRequest) -> dict[str, object]:
+        return views.audit(
+            core.reconcile_external(
+                recovery_contracts.ExternalReconciliation(
+                    request.request_id,
+                    request.stock_code,
+                    request.history_start,
+                    request.history_end,
+                    request.source,
+                    tuple(external_fill(item) for item in request.external_fills),
+                )
+            )
+        )
+
+    @app.post("/api/recovery/resume")
+    def resume_scope(request: schemas.ResumeRequest) -> dict[str, object]:
+        return views.audit(core.resume(recovery_contracts.ResumeRequest(request.request_id, request.scope)))
+
+    @app.post("/api/recovery/catch-up")
+    def catch_up(request: schemas.RecoveryCatchupRequest) -> dict[str, object]:
+        result = core.catch_up(
+            recovery_contracts.RecoveryCatchUp(
+                request.request_id,
+                request.recovery_id,
+                tuple(tuple(item) for item in request.confirmed_differences),
+                request.source,
+                tuple(external_fill(item) for item in request.external_fills),
+            )
+        )
+        return (
+            views.audit(result) if isinstance(result, recovery_contracts.ReconciliationAudit) else views.plain(result)
+        )
+
+    @app.post("/api/recovery/time")
+    def time_recovery(request: schemas.TimeRecoveryRequest) -> dict[str, object]:
+        return views.plain(
+            core.recover_time(
+                commands.TimeRecoveryRequest(
+                    request.request_id, request.scope, request.confirmed_date, request.confirmed_phase, request.source
+                )
+            )
+        )
+
+    @app.get("/api/automation")
+    def automation() -> dict[str, object]:
+        state = core.get_management()
+        return {
+            "buy": state.recovery.authorization.buy.enabled,
+            "sell": state.recovery.authorization.sell.enabled,
+            **views.plain(core.automation_settings()),
+        }
+
+    @app.get("/api/automation/preview/{side}")
+    def automation_preview(side: str) -> dict[str, object]:
+        if side not in ("buy", "sell"):
+            raise HTTPException(404, "自动类型不存在。")
+        preview = core.automation_preview(side)
+        state = core.get_management()
+        return {
+            "side": side,
+            "enabled": preview.enabled,
+            "preview_token": preview.preview_token,
+            "blockers": list(preview.blockers),
+            "pauses": views.pauses(state),
+            "pools": [
+                {
+                    "pool_id": item.pool_id,
+                    "version": item.version,
+                    "configuration": views.configuration(item.configuration),
+                    "positions": [
+                        {"stock_code": position.security.code, "quantity": position.quantity}
+                        for position in state.positions
+                        if position.pool_id == item.pool_id
+                    ],
+                }
+                for item in preview.pools
+            ],
+        }
+
+    @app.post("/api/automation")
+    def automation_change(request: schemas.AutomationChange) -> dict[str, object]:
+        return views.plain(
+            core.automation_change(
+                commands.AutomationChange(
+                    request.request_id,
+                    request.side,
+                    request.enabled,
+                    request.preview_token,
+                    tuple(request.confirmed_pool_ids),
+                )
+            )
+        )
+
+    @app.put("/api/automation/settings")
+    def automation_settings(request: schemas.AutomationSettings) -> dict[str, object]:
+        core.save_automation_settings(
+            commands.AutomationSettings(request.sell_interval_seconds, request.order_tracking)
+        )
+        return automation()
+
+    @app.get("/api/acceptance")
+    def acceptance() -> dict[str, object]:
+        return views.acceptance(core.get_management())
+
+    @app.post("/api/acceptance/evidence")
+    def evidence(request: schemas.AcceptanceRecord) -> dict[str, object]:
+        state = core.get_management()
+        at = request.verified_at or state.at
+        identity = (
+            ImplementationIdentity(
+                request.implementation.implementation_id,
+                request.implementation.version,
+                request.implementation.simulated,
+            )
+            if request.implementation
+            else ImplementationIdentity("未提供独立实现身份", request.version, True)
+        )
+        applicability = request.applicability
+        scope = (
+            AcceptanceScope(
+                Exchange(applicability.exchange),
+                Board(applicability.board),
+                applicability.start,
+                applicability.end,
+                applicability.date_basis,
+                applicability.rule_version,
+                applicability.account_id,
+            )
+            if applicability
+            else AcceptanceScope(
+                Exchange.SZ,
+                Board.MAIN,
+                at.astimezone(BEIJING).date(),
+                at.astimezone(BEIJING).date(),
+                "未提供独立适用范围",
+                "",
+                "",
+            )
+        )
+        verification = (
+            Verification(request.verification) if applicability and request.implementation else Verification.OFFLINE
+        )
+        record = AcceptanceRecord(
+            request.evidence_id,
+            request.scope,
+            request.key,
+            request.item,
+            request.result,
+            verification,
+            request.version,
+            views.safe_text(request.reference),
+            views.safe_text(request.notes),
+            at,
+            identity,
+            AcceptanceCapability(request.capability) if request.capability else AcceptanceCapability.QUERY,
+            scope,
+            reviewed_by=request.reviewed_by,
+        )
+        core.acceptance_evidence(record)
+        return {"status": "passed", "message": "验收登记已可靠保存；离线或缺适用范围的记录不开放生产交易。"}
+
+    if static_root is not None:
+        mount_web(app, static_root)
+    return app

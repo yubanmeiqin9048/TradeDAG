@@ -13,7 +13,7 @@ SOURCE_IDS = ("auction_long", "morning_star", "auction_alpha", "gold_230", "half
 
 def _require(condition: bool, field: str) -> None:
     if not condition:
-        raise ContractViolation(f"{field}：配置值无效，请检查该字段。")
+        raise ContractViolation(f"{field}：配置值无效，请检查该字段。", fields=(field,))
 
 
 def _integer(value: int, minimum: int, maximum: int) -> bool:

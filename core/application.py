@@ -9,8 +9,9 @@ from decimal import Decimal
 from threading import Lock, RLock
 from uuid import uuid4
 
+from contracts.acceptance import AcceptanceRecord, ImplementationIdentity
 from contracts.common import Clock, Deadline, RunContext, Side, operation_budget
-from contracts.configuration import ConfigurationSnapshot, PoolConfiguration
+from contracts.configuration import ConfigurationRevision, ConfigurationSnapshot, PoolConfiguration
 from contracts.core import (
     OperationAction,
     OperationRequest,
@@ -21,6 +22,19 @@ from contracts.core import (
     TaskStatus,
 )
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
+from contracts.factors import FactorCatalog, FactorCatalogReader
+from contracts.management import (
+    AcceptanceRecords,
+    AutomationChange,
+    AutomationControl,
+    AutomationPreview,
+    AutomationSettings,
+    CommandResult,
+    ManagementState,
+    OrderView,
+    TimeRecoveryRequest,
+)
+from contracts.market import MarketCacheReader
 from contracts.pools import Pools, PoolView
 from contracts.portfolio import Ledger
 from contracts.recovery import (
@@ -28,6 +42,7 @@ from contracts.recovery import (
     ExternalReconciliation,
     ManualReconciliation,
     ReconciliationAudit,
+    RecoveryCatchUp,
     RecoveryState,
     ResumeRequest,
 )
@@ -53,6 +68,11 @@ class Application:
         *,
         pools: Pools | None = None,
         timeout_seconds: float = 5,
+        catalog: FactorCatalogReader | None = None,
+        evidence: AcceptanceRecords | None = None,
+        market_cache: MarketCacheReader | None = None,
+        automation: AutomationControl | None = None,
+        identities: tuple[ImplementationIdentity, ...] = (),
     ) -> None:
         self._storage = storage
         self._clock = clock
@@ -65,6 +85,12 @@ class Application:
         self._stopped = False
         self._deadlines: dict[str, Deadline] = {}
         self._timeout_seconds = timeout_seconds
+        self._catalog = catalog
+        self._evidence = evidence
+        self._market_cache = market_cache
+        self._automation = automation
+        self._running: set[str] = set()
+        self._identities = identities
 
     def stop_accepting(self) -> None:
         """
@@ -119,7 +145,7 @@ class Application:
                 previous = None
             snapshot = ConfigurationSnapshot(
                 str(uuid4()),
-                previous.version + 1 if previous else 1,
+                max((item.version for item in transaction.configurations()), default=0) + 1,
                 pool_id,
                 configuration.source,
                 configuration.buying.budget_yuan if configuration.buying else Decimal(0),
@@ -127,11 +153,202 @@ class Application:
                 previous.authorization_generation if previous else 0,
                 previous.trading_enabled if previous else False,
                 configuration,
+                self._clock.now(),
+                (*previous.history, ConfigurationRevision(previous.version, previous.saved_at, previous.configuration))
+                if previous
+                else (),
             )
             transaction.put_configuration(snapshot)
             if transaction.commit() != CommitOutcome.COMMITTED:
                 raise StorageUnavailable("股池配置提交失败或无法确认，请查询有效版本。")
             return snapshot
+
+    def get_operation(self, operation_id: str) -> TaskProgress | None:
+        """
+        使用持久 operation_id 检索，重开后仍可查原任务。
+        """
+        found = next((task for task in self._storage.tasks() if task.context.operation_id == operation_id), None)
+        return replace(found, running=found.request.request_id in self._running) if found else None
+
+    def get_management(self) -> ManagementState:
+        """
+        查询已提交的配置、原任务、原单和账本，由领域合同提供预算及份额投影。
+        """
+        with self._lock, self._storage.transaction() as transaction:
+            snapshots = tuple(
+                sorted(
+                    transaction.configurations(),
+                    key=lambda item: (item.configuration.processing_order if item.configuration else 0, item.pool_id),
+                )
+            )
+            ledger = transaction.get_ledger()
+            recovery = transaction.get_recovery()
+            tasks = tuple(
+                replace(task, running=task.request.request_id in self._running) for task in self._storage.tasks()
+            )
+            today = self._clock.now().astimezone(BEIJING).date()
+            pools = []
+            for snapshot in snapshots:
+                day = transaction.get_pool_day(snapshot.pool_id, today)
+                if day is None:
+                    historical = tuple(
+                        task.batch
+                        for task in tasks
+                        if task.context.pool_id == snapshot.pool_id
+                        and task.batch
+                        and task.batch.status.value == "valid"
+                    )
+                    if historical:
+                        from contracts.pools import PoolDay
+
+                        batch = historical[-1]
+                        assert batch is not None
+                        day = PoolDay(snapshot.pool_id, batch.trading_date, batch, batch)
+                pools.append(PoolView(snapshot, day))
+        observations = (*recovery.observations, *(observation for task in tasks for observation in task.queries))
+        accounts = [task.account_snapshot for task in tasks if task.account_snapshot is not None]
+        accounts.extend(
+            replace(item.result.account, positions=item.result.positions)
+            for item in observations
+            if not item.error and item.result and item.result.account and item.result.complete
+        )
+        account = max(accounts, key=lambda item: item.completed_at, default=None)
+        if account is not None and (
+            not account.complete or not 0 <= (self._clock.now() - account.completed_at).total_seconds() <= 5
+        ):
+            account = None
+        cache = self._market_cache.read_market_cache() if self._market_cache else None
+        calendars = cache.calendars if cache else ()
+        histories = cache.histories if cache else ()
+        calendars = (
+            *calendars,
+            *(
+                factor.calendar
+                for task in tasks
+                if task.screening
+                for candidate in task.screening.candidates
+                for factor in candidate.factors
+                if factor.calendar
+            ),
+        )
+        budgets, positions = self._workflow.public_finances(ledger, snapshots, account, calendars, today)
+        orders = []
+        for task in tasks:
+            for order in task.orders:
+                reference = order.reconciled_reference or (
+                    order.send_evidence.reference if order.send_evidence else None
+                )
+                fills = tuple(
+                    fill
+                    for fill in ledger.fills
+                    if fill.reference == reference and fill.security == order.plan.security and fill.side == order.side
+                )
+                buy_reserve = next((item for item in ledger.reservations if item.order_id == order.order_id), None)
+                sell_reserve = next(
+                    (item for item in ledger.sell_reservations if item.order_id == order.order_id), None
+                )
+                orders.append(
+                    OrderView(
+                        task,
+                        order,
+                        fills,
+                        sum(fill.quantity for fill in fills),
+                        sum((fill.amount for fill in fills), Decimal(0)),
+                        sum((fill.fee for fill in fills if fill.fee is not None), Decimal(0)),
+                        buy_reserve.remaining_quantity
+                        if buy_reserve
+                        else sell_reserve.remaining_quantity
+                        if sell_reserve
+                        else 0,
+                        buy_reserve.principal if buy_reserve else Decimal(0),
+                        buy_reserve.fee if buy_reserve else Decimal(0),
+                    )
+                )
+        summary = (
+            self._evidence.public_availability(
+                self._identities, self._workflow.account_id, self._clock.now().astimezone(BEIJING)
+            )
+            if self._evidence
+            else ()
+        )
+        return ManagementState(
+            self._clock.now(),
+            max((item.version for item in snapshots), default=0),
+            tuple(pools),
+            tasks,
+            ledger,
+            recovery,
+            budgets,
+            positions,
+            tuple(orders),
+            account,
+            self._catalog.catalog() if self._catalog else FactorCatalog(),
+            self._evidence.records() if self._evidence else (),
+            self._workflow.terminal_capabilities(),
+            calendars,
+            histories,
+            summary,
+            next((available for group, available, _ in summary if group == "terminal:xiadan"), False),
+        )
+
+    def acceptance_evidence(self, record: AcceptanceRecord) -> None:
+        """
+        只通过共享记录合同保存，独立准入仍由交易路径逐项判断。
+        """
+        if self._evidence is None:
+            raise ContractViolation("验收记录写能力未装配。")
+        self._evidence.save_record(record)
+
+    def automation_settings(self) -> AutomationSettings:
+        """
+        查询 #53 设置，未接通时保持默认关闭授权与独立跟踪配置。
+        """
+        return self._automation.settings() if self._automation else AutomationSettings()
+
+    def automation_preview(self, side: str) -> AutomationPreview:
+        """
+        保留预览路径；算法未接通时明确阻断，不能冒充可启用。
+        """
+        if self._automation:
+            return self._automation.preview(side)
+        with self._storage.transaction() as transaction:
+            return AutomationPreview(
+                side, False, "", ("自动授权与未来调度能力尚未就绪。",), transaction.configurations()
+            )
+
+    def automation_change(self, request: AutomationChange) -> CommandResult:
+        """
+        接入共享授权命令，pending 不是已保存或已授权。
+        """
+        return (
+            self._automation.change(request)
+            if self._automation
+            else CommandResult("pending", "自动授权能力尚未就绪，当前未启用。")
+        )
+
+    def save_automation_settings(self, settings: AutomationSettings) -> AutomationSettings:
+        """
+        未接通不得回显设置假称已保存。
+        """
+        if self._automation is None:
+            raise ContractViolation("自动化设置能力尚未就绪，尚未保存。")
+        return self._automation.save_settings(settings)
+
+    def recover_time(self, request: TimeRecoveryRequest) -> CommandResult:
+        """
+        由 #53 实际核验，不走普通暂停恢复绕过时间门禁。
+        """
+        return (
+            self._automation.recover_time(request)
+            if self._automation
+            else CommandResult("pending", "时间与日历恢复能力尚未就绪，暂停未解除。")
+        )
+
+    def catch_up(self, request: RecoveryCatchUp) -> CommandResult:
+        """
+        保留 #54 补核入口并明确尚未完成；不解除任何恢复约束。
+        """
+        return CommandResult("pending", "恢复差异补核能力尚未就绪，恢复约束未解除。")
 
     def get_pool(self, pool_id: str) -> PoolView:
         """
@@ -159,14 +376,84 @@ class Application:
                 OperationAction.SCREEN_CANDIDATES,
                 OperationAction.SELL,
                 OperationAction.SELL_RESUME,
+                OperationAction.STATUS_CHECK,
+                OperationAction.ORDER_QUERY,
+                OperationAction.ORDER_CANCEL,
+                OperationAction.ORDER_RETRY,
             ):
                 raise ContractViolation("action：不支持的核心动作。")
             previous = transaction.get_task(request.request_id)
             if previous is not None:
-                if previous.request != request:
+                if (
+                    previous.request.action,
+                    previous.request.target_id or previous.request.resume_order_id or previous.request.pool_id,
+                ) != (request.action, request.target_id or request.resume_order_id or request.pool_id):
                     raise RequestConflict("请求标识已用于其他股池或动作，请使用新请求。")
-                return previous
-            snapshot = transaction.get_configuration(request.pool_id)
+                return replace(previous, running=previous.request.request_id in self._running)
+            target = request.target_id or request.resume_order_id or request.pool_id
+            original_task = next(
+                (saved for saved in self._storage.tasks() if any(order.order_id == target for order in saved.orders)),
+                None,
+            )
+            original = (
+                next((order for order in original_task.orders if order.order_id == target), None)
+                if original_task
+                else None
+            )
+            if original is not None and request.action in (
+                OperationAction.ORDER_CANCEL,
+                OperationAction.ORDER_RETRY,
+                OperationAction.SELL_RESUME,
+                OperationAction.ORDER_QUERY,
+            ):
+                request = replace(
+                    request,
+                    pool_id=original.plan.context.pool_id,
+                    security=original.plan.security,
+                    resume_order_id=target
+                    if request.action == OperationAction.SELL_RESUME
+                    else request.resume_order_id,
+                    target_id=target,
+                )
+            missing = False
+            try:
+                snapshot = transaction.get_configuration(request.pool_id)
+            except KeyError:
+                snapshot = ConfigurationSnapshot(
+                    str(uuid4()),
+                    max((item.version for item in transaction.configurations()), default=0),
+                    request.pool_id,
+                    "",
+                    Decimal(0),
+                    (),
+                    0,
+                    False,
+                )
+                missing = request.action != OperationAction.STATUS_CHECK
+            if (
+                request.action
+                in (OperationAction.ORDER_CANCEL, OperationAction.ORDER_RETRY, OperationAction.SELL_RESUME)
+                and original is None
+            ):
+                missing = True
+            if request.action == OperationAction.ORDER_RETRY and original is not None:
+                ledger = transaction.get_ledger()
+                if (
+                    request.trigger != OperationTrigger.MANUAL
+                    or original.side != Side.BUY
+                    or original.state not in (OrderState.REJECTED, OrderState.CANCELLED_REMAINING)
+                    or any(
+                        fill.reference
+                        == (
+                            original.reconciled_reference
+                            or (original.send_evidence.reference if original.send_evidence else None)
+                        )
+                        for fill in ledger.fills
+                    )
+                    or original.order_evidence is not None
+                    and original.order_evidence.filled_quantity != 0
+                ):
+                    missing = True
             if request.action == OperationAction.SELL_RESUME:
                 originals = tuple(
                     order
@@ -199,7 +486,16 @@ class Application:
                 snapshot.version,
                 snapshot.snapshot_id,
             )
-            task = TaskProgress(request, context, snapshot, TaskStatus.QUEUED)
+            task = TaskProgress(
+                request,
+                context,
+                snapshot,
+                TaskStatus.BLOCKED if missing else TaskStatus.QUEUED,
+                message="目标不存在或原单不满足安全人工重试条件。" if missing else "",
+                created_at=self._clock.now(),
+                updated_at=self._clock.now(),
+                error_code="invalid_target" if missing else None,
+            )
             transaction.put_task(task)
             if request.action == OperationAction.SELL_RESUME:
                 transaction.put_ledger(
@@ -218,8 +514,9 @@ class Application:
                 )
             if transaction.commit() != CommitOutcome.COMMITTED:
                 raise StorageUnavailable("请求提交失败或无法确认，请核对本地记录。")
-            self._pending.append(request.request_id)
-            self._deadlines[request.request_id] = deadline
+            if not missing:
+                self._pending.append(request.request_id)
+                self._deadlines[request.request_id] = deadline
             return task
 
     def sell_resume(self, request_id: str, order_id: str) -> TaskProgress:
@@ -263,9 +560,68 @@ class Application:
                         raise StorageUnavailable("任务中断保存失败，须从可靠记录恢复。")
                 return task
             with operation_budget(deadline):
-                return self._run(task)
+                self._running.add(request_id)
+                try:
+                    result = self._run(task)
+                except StorageUnavailable:
+                    raise
+                except Exception:
+                    saved = self._storage.get_task(request_id) or task
+                    self._workflow.save_progress(
+                        replace(
+                            saved,
+                            running=False,
+                            status=TaskStatus.REVIEW_REQUIRED
+                            if any(order.possibly_sent_at for order in saved.orders)
+                            else TaskStatus.BLOCKED,
+                            error_code="execution_failure",
+                            message="本次执行未完成，请查询原记录并核对；不会自动重发。",
+                        )
+                    )
+                    raise
+                finally:
+                    self._running.discard(request_id)
+                if task.request.action in (
+                    OperationAction.STATUS_CHECK,
+                    OperationAction.ORDER_QUERY,
+                    OperationAction.ORDER_CANCEL,
+                ):
+                    return self._workflow.save_progress(result)
+                return result
 
     def _run(self, task: TaskProgress) -> TaskProgress:
+        if task.request.action == OperationAction.STATUS_CHECK:
+            state = self._storage.get_recovery()
+            for scope in state.query_scopes:
+                self._workflow.recovery().query_account(scope)
+            return replace(
+                task, status=TaskStatus.COMPLETED, message="状态查询完成；无已确认账户范围时保留待查询状态。"
+            )
+        if task.request.action in (OperationAction.ORDER_QUERY, OperationAction.ORDER_CANCEL):
+            originals = tuple(
+                saved
+                for saved in self._storage.tasks()
+                if saved.request != task.request
+                and saved.orders
+                and (
+                    saved.context.pool_id == task.request.target_id
+                    or any(order.order_id == task.request.target_id for order in saved.orders)
+                )
+            )
+            queries = []
+            for saved in originals:
+                result = (
+                    self._workflow.cancel(saved, task.request.target_id or "", task.request.request_id)
+                    if task.request.action == OperationAction.ORDER_CANCEL
+                    else self._workflow.reconcile(saved)
+                )
+                queries.extend(result.queries)
+            return replace(
+                task,
+                status=TaskStatus.COMPLETED,
+                queries=tuple(queries),
+                message="原单查询或撤单请求已处理，原单终态以可靠证据为准。",
+            )
         if task.request.action in (OperationAction.SELL, OperationAction.SELL_RESUME):
             return self._workflow.sell(task)
         if task.request.action == OperationAction.PULL_CANDIDATES:
@@ -282,7 +638,8 @@ class Application:
         """
         仅返回可靠存储中已有的任务事实。
         """
-        return self._storage.get_task(request_id)
+        found = self._storage.get_task(request_id)
+        return replace(found, running=request_id in self._running) if found else None
 
     def get_ledger(self) -> Ledger:
         """

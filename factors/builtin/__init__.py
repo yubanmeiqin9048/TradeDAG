@@ -111,7 +111,28 @@ def definitions() -> tuple[FactorDefinition, ...]:
     返回七项同合同定义；参数和需求均由显式股池配置决定。
     """
     return tuple(
-        FactorDefinition(key, name, partial(_validate, key), partial(_requirements, key), partial(_evaluate, key))
+        FactorDefinition(
+            key,
+            name,
+            partial(_validate, key),
+            partial(_requirements, key),
+            partial(_evaluate, key),
+            tuple(
+                (parameter, "integer" if parameter == "period" else "number", title)
+                for parameter, title in (
+                    ("period", "交易日数"),
+                    ("threshold", "阈值"),
+                    ("lower", "区间下限"),
+                    ("upper", "区间上限"),
+                )
+                if parameter == "period"
+                and key in _PERIOD
+                or parameter == "threshold"
+                and key in _THRESHOLD
+                or parameter in ("lower", "upper")
+                and key not in _THRESHOLD
+            ),
+        )
         for key, name in (
             ("volume_ratio", "昨日成交量相对前 N 日均量"),
             ("cumulative_change", "截至昨日 N 日累计涨幅"),
