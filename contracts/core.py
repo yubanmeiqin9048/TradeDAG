@@ -7,14 +7,15 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
 
-from contracts.common import RunContext
+from contracts.common import RunContext, Side
 from contracts.configuration import ConfigurationSnapshot, PoolConfiguration
 from contracts.errors import RequestConflict
 from contracts.execution_rules import BuyItem, BuyPlan
 from contracts.factors import ScreeningResult
+from contracts.market_rules import Board
 from contracts.pools import CandidateBatch, PoolView
 from contracts.portfolio import Ledger
-from contracts.terminal import SendEvidence
+from contracts.terminal import CancelRequest, LateEvidence, OrderEvidence, QueryRequest, QueryResult, SendEvidence
 
 
 class TaskStatus(StrEnum):
@@ -51,6 +52,57 @@ class OperationTrigger(StrEnum):
     AUTOMATIC = "automatic"
 
 
+class OrderState(StrEnum):
+    """
+    原委托事实独立于任务执行阶段；缺失查询不抹除已受理或部分成交。
+    """
+
+    PENDING = "pending"
+    SUBMITTING = "submitting"
+    ACCEPTED = "accepted"
+    PARTIAL = "partial"
+    FILLED = "filled"
+    CANCELLED_REMAINING = "cancelled_remaining"
+    REJECTED = "rejected"
+    UNKNOWN = "unknown"
+
+
+class CancelState(StrEnum):
+    """
+    撤单动作认知状态；任何受理或回显均不改变原单余量。
+    """
+
+    UNKNOWN = "unknown"
+    NOT_SENT = "not_sent"
+    ECHO = "echo"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+
+
+@dataclass(frozen=True)
+class CancelAction:
+    """
+    独立撤单身份及可能发送事实；receipt 仅表示动作回执，不表示原单终态。
+    """
+
+    request: CancelRequest
+    possibly_sent_at: datetime
+    receipt: SendEvidence | None = None
+    state: CancelState = CancelState.UNKNOWN
+
+
+@dataclass(frozen=True)
+class QueryObservation:
+    """
+    原始本次查询及失败原因；失败核算后仍须可靠保留所观察的外部事实。
+    """
+
+    request: QueryRequest
+    observed_at: datetime
+    result: QueryResult | None
+    error: str = ""
+
+
 @dataclass(frozen=True)
 class OperationRequest:
     """
@@ -75,6 +127,11 @@ class OrderProgress:
     possibly_sent_at: datetime | None = None
     send_evidence: SendEvidence | None = None
     message: str = ""
+    state: OrderState = OrderState.PENDING
+    side: Side = Side.BUY
+    order_evidence: OrderEvidence | None = None
+    cancel_actions: tuple[CancelAction, ...] = ()
+    board: Board | None = None
 
 
 @dataclass(frozen=True)
@@ -95,6 +152,8 @@ class TaskProgress:
     message: str = ""
     buy_items: tuple[BuyItem, ...] = ()
     orders: tuple[OrderProgress, ...] = ()
+    queries: tuple[QueryObservation, ...] = ()
+    late_evidence: tuple[LateEvidence, ...] = ()
 
 
 def validate_task_facts(task: TaskProgress, previous: TaskProgress | None) -> None:
@@ -123,6 +182,21 @@ def validate_task_facts(task: TaskProgress, previous: TaskProgress | None) -> No
             and original.send_evidence != current.send_evidence
         ):
             raise RequestConflict("已保存的可能发送事实或已知发送证据不可抹除。")
+        if original.side != current.side or len(current.cancel_actions) < len(original.cancel_actions):
+            raise RequestConflict("已保存的委托方向及撤单事实不可抹除。")
+        for old, new in zip(original.cancel_actions, current.cancel_actions, strict=False):
+            if (
+                old.request != new.request
+                or old.possibly_sent_at != new.possibly_sent_at
+                or (old.receipt is not None and old.receipt != new.receipt)
+            ):
+                raise RequestConflict("已保存的撤单身份、可能发送事实或回执不可改写。")
+        if original.board != current.board:
+            raise RequestConflict("原委托已确认板块不可改写。")
+    if task.queries[: len(previous.queries)] != previous.queries or (
+        task.late_evidence[: len(previous.late_evidence)] != previous.late_evidence
+    ):
+        raise RequestConflict("已保存的查询和迟到证据不可抹除。")
 
 
 class Core(Protocol):
@@ -169,5 +243,23 @@ class Core(Protocol):
     def reconcile(self, request_id: str) -> TaskProgress:
         """
         只查询和核算既有委托，不重新发送。
+        """
+        ...
+
+    def query(self, request_id: str) -> TaskProgress:
+        """
+        查询并核算已接收任务的全部原单，保存当前与历史覆盖。
+        """
+        ...
+
+    def cancel(self, request_id: str, order_id: str, action_id: str) -> TaskProgress:
+        """
+        可靠记录独立撤单动作后发送一次；同 action_id 不重复发送。
+        """
+        ...
+
+    def save_late_evidence(self, request_id: str, evidence: LateEvidence) -> TaskProgress:
+        """
+        供生命周期托管者可靠保存迟到证据，不触发发送或自动核算。
         """
         ...

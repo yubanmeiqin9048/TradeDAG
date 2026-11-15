@@ -17,7 +17,18 @@ from contracts.configuration import (
     SellingConfiguration,
     TimedSell,
 )
-from contracts.core import OperationAction, OperationRequest, OperationTrigger, OrderProgress, TaskProgress, TaskStatus
+from contracts.core import (
+    CancelAction,
+    CancelState,
+    OperationAction,
+    OperationRequest,
+    OperationTrigger,
+    OrderProgress,
+    OrderState,
+    QueryObservation,
+    TaskProgress,
+    TaskStatus,
+)
 from contracts.execution_rules import BuyItem, BuyPlan
 from contracts.factors import CandidateScreening, FactorResult, FactorVerdict, ScreeningResult
 from contracts.market import (
@@ -37,9 +48,26 @@ from contracts.market import (
     QuoteValue,
     ResultStatus,
 )
+from contracts.market_rules import Board
 from contracts.pools import BatchStatus, Candidate, CandidateBatch, PoolDay
 from contracts.portfolio import Holding, HoldingLot, Ledger, Reservation, TradingPause
-from contracts.terminal import ExternalOrderReference, FillEvidence, SendEvidence, SendStatus
+from contracts.terminal import (
+    AccountPosition,
+    AccountSnapshot,
+    CancelRequest,
+    EvidenceKind,
+    ExternalOrderReference,
+    FillEvidence,
+    HistoryCoverage,
+    LateEvidence,
+    OrderEvidence,
+    OrderStatus,
+    QueryCoverage,
+    QueryRequest,
+    QueryResult,
+    SendEvidence,
+    SendStatus,
+)
 
 
 def _security(value: Security) -> list[object]:
@@ -597,6 +625,215 @@ def _read_reference(value: Any) -> ExternalOrderReference:
     return ExternalOrderReference(value[0], date.fromisoformat(value[1]), value[2])
 
 
+def _order(value: OrderEvidence) -> list[object]:
+    return [
+        _reference(value.reference),
+        _security(value.security),
+        value.side.value,
+        value.quantity,
+        str(value.limit_price),
+        value.filled_quantity,
+        str(value.filled_amount),
+        value.full_fill,
+        value.status.value,
+        value.cancelled_quantity,
+    ]
+
+
+def _read_order(value: Any) -> OrderEvidence:
+    return OrderEvidence(
+        _read_reference(value[0]),
+        _read_security(value[1]),
+        Side(value[2]),
+        value[3],
+        Decimal(value[4]),
+        value[5],
+        Decimal(value[6]),
+        value[7],
+        OrderStatus(value[8]),
+        value[9],
+    )
+
+
+def _fill(value: FillEvidence) -> list[object]:
+    return [
+        _reference(value.reference),
+        value.fill_date.isoformat(),
+        value.fill_id,
+        _security(value.security),
+        value.side.value,
+        value.quantity,
+        str(value.amount),
+        str(value.fee) if value.fee is not None else None,
+    ]
+
+
+def _read_fill(value: Any) -> FillEvidence:
+    return FillEvidence(
+        _read_reference(value[0]),
+        date.fromisoformat(value[1]),
+        value[2],
+        _read_security(value[3]),
+        Side(value[4]),
+        value[5],
+        Decimal(value[6]),
+        Decimal(value[7]) if value[7] is not None else None,
+    )
+
+
+def _position(value: AccountPosition) -> list[object]:
+    return [_security(value.security), value.quantity, value.sellable_quantity]
+
+
+def _read_position(value: Any) -> AccountPosition:
+    return AccountPosition(_read_security(value[0]), value[1], value[2])
+
+
+def _query_request(value: QueryRequest) -> list[object]:
+    return [
+        value.trading_date.isoformat(),
+        value.history_start.isoformat() if value.history_start else None,
+        value.history_end.isoformat() if value.history_end else None,
+        value.request_id,
+    ]
+
+
+def _read_query_request(value: Any) -> QueryRequest:
+    return QueryRequest(
+        date.fromisoformat(value[0]),
+        date.fromisoformat(value[1]) if value[1] else None,
+        date.fromisoformat(value[2]) if value[2] else None,
+        value[3],
+    )
+
+
+def _query(value: QueryResult) -> dict[str, object]:
+    account = value.account
+    history = value.history
+    return {
+        "account_id": value.account_id,
+        "order_date": value.order_date.isoformat(),
+        "complete": value.complete,
+        "orders": [_order(item) for item in value.orders],
+        "fills": [_fill(item) for item in value.fills],
+        "reason": value.reason,
+        "account": [
+            account.account_id,
+            account.trading_date.isoformat(),
+            account.started_at.isoformat(),
+            account.completed_at.isoformat(),
+            str(account.available_cash) if account.available_cash is not None else None,
+            account.complete,
+            account.reason,
+            [_position(item) for item in account.positions],
+        ]
+        if account
+        else None,
+        "positions": [_position(item) for item in value.positions],
+        "coverage": [
+            [
+                item.kind.value,
+                item.trading_date.isoformat(),
+                item.started_at.isoformat(),
+                item.completed_at.isoformat(),
+                item.complete,
+                item.reason,
+            ]
+            for item in value.coverage
+        ],
+        "history": [
+            history.requested_start.isoformat(),
+            history.requested_end.isoformat(),
+            history.covered_start.isoformat() if history.covered_start else None,
+            history.covered_end.isoformat() if history.covered_end else None,
+            history.complete,
+            history.reason,
+        ]
+        if history
+        else None,
+    }
+
+
+def _read_query(value: Any) -> QueryResult:
+    account, history = value["account"], value["history"]
+    return QueryResult(
+        value["account_id"],
+        date.fromisoformat(value["order_date"]),
+        value["complete"],
+        tuple(_read_order(item) for item in value["orders"]),
+        tuple(_read_fill(item) for item in value["fills"]),
+        value["reason"],
+        AccountSnapshot(
+            account[0],
+            date.fromisoformat(account[1]),
+            datetime.fromisoformat(account[2]),
+            datetime.fromisoformat(account[3]),
+            Decimal(account[4]) if account[4] is not None else None,
+            account[5],
+            account[6],
+            tuple(_read_position(item) for item in account[7]),
+        )
+        if account
+        else None,
+        tuple(_read_position(item) for item in value["positions"]),
+        tuple(
+            QueryCoverage(
+                EvidenceKind(item[0]),
+                date.fromisoformat(item[1]),
+                datetime.fromisoformat(item[2]),
+                datetime.fromisoformat(item[3]),
+                item[4],
+                item[5],
+            )
+            for item in value["coverage"]
+        ),
+        HistoryCoverage(
+            date.fromisoformat(history[0]),
+            date.fromisoformat(history[1]),
+            date.fromisoformat(history[2]) if history[2] else None,
+            date.fromisoformat(history[3]) if history[3] else None,
+            history[4],
+            history[5],
+        )
+        if history
+        else None,
+    )
+
+
+def _cancel(value: CancelAction) -> list[object]:
+    request = value.request
+    return [
+        [
+            request.action_id,
+            _reference(request.reference),
+            _security(request.security),
+            request.side.value,
+            request.quantity,
+            str(request.limit_price),
+        ],
+        value.possibly_sent_at.isoformat(),
+        _send(value.receipt) if value.receipt else None,
+        value.state.value,
+    ]
+
+
+def _read_cancel(value: Any) -> CancelAction:
+    request = value[0]
+    return CancelAction(
+        CancelRequest(
+            request[0],
+            _read_reference(request[1]),
+            _read_security(request[2]),
+            Side(request[3]),
+            request[4],
+            Decimal(request[5]),
+        ),
+        datetime.fromisoformat(value[1]),
+        _read_send(value[2]) if value[2] else None,
+        CancelState(value[3]),
+    )
+
+
 def dump_task(value: TaskProgress) -> str:
     """
     原样保存任务、快照、计划、执行身份及已取得的阶段证据。
@@ -633,8 +870,31 @@ def dump_task(value: TaskProgress) -> str:
                     item.possibly_sent_at.isoformat() if item.possibly_sent_at else None,
                     _send(item.send_evidence) if item.send_evidence else None,
                     item.message,
+                    item.state.value,
+                    item.side.value,
+                    _order(item.order_evidence) if item.order_evidence else None,
+                    [_cancel(action) for action in item.cancel_actions],
+                    item.board.value if item.board else None,
                 ]
                 for item in value.orders
+            ],
+            [
+                [
+                    _query_request(item.request),
+                    item.observed_at.isoformat(),
+                    _query(item.result) if item.result else None,
+                    item.error,
+                ]
+                for item in value.queries
+            ],
+            [
+                [
+                    item.operation,
+                    item.request_id,
+                    isinstance(item.evidence, QueryResult),
+                    _query(item.evidence) if isinstance(item.evidence, QueryResult) else _send(item.evidence),
+                ]
+                for item in value.late_evidence
             ],
         ],
         ensure_ascii=False,
@@ -677,8 +937,26 @@ def load_task(payload: str) -> TaskProgress:
                 datetime.fromisoformat(item[3]) if item[3] else None,
                 _read_send(item[4]) if item[4] else None,
                 item[5],
+                OrderState(item[6]),
+                Side(item[7]),
+                _read_order(item[8]) if item[8] else None,
+                tuple(_read_cancel(action) for action in item[9]),
+                Board(item[10]) if item[10] else None,
             )
             for item in value[11]
+        ),
+        tuple(
+            QueryObservation(
+                _read_query_request(item[0]),
+                datetime.fromisoformat(item[1]),
+                _read_query(item[2]) if item[2] else None,
+                item[3],
+            )
+            for item in value[12]
+        ),
+        tuple(
+            LateEvidence(item[0], item[1], _read_query(item[3]) if item[2] else _read_send(item[3]))
+            for item in value[13]
         ),
     )
 
@@ -693,7 +971,7 @@ def _read_send(value: Any) -> SendEvidence:
 
 def dump_ledger(value: Ledger) -> str:
     """
-    现金、份额、预占、逐笔去重、lot 与暂停共用当前 DB5 账本记录。
+    现金、份额、预占、逐笔去重、lot 与暂停共用当前 DB6 账本记录。
     """
     return json.dumps(
         [

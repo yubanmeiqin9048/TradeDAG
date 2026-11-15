@@ -185,7 +185,9 @@ def test_fill_state_deduplication_holdings_and_reservation_commit_together(
                 assert rebuilt.get_ledger().reservations == ()
             else:
                 assert progress.status == TaskStatus.AWAITING_FILLS
-                assert rebuilt.get_ledger() == before
+                assert replace(rebuilt.get_ledger(), pauses=before.pauses) == before
+                assert progress.queries[-1].result is not None
+                assert progress.queries[-1].error
             rebuilt.reconcile(request.request_id)
             rebuilt.reconcile(request.request_id)
             assert rebuilt.get_ledger().cash == Decimal(8998)
@@ -212,7 +214,7 @@ def test_cross_day_reopen_without_external_record_keeps_pending_facts(tmp_path: 
             rebuilt = application(scenario, storage)
             progress = rebuilt.reconcile(request.request_id)
             assert progress.status == TaskStatus.REVIEW_REQUIRED
-            assert rebuilt.get_ledger() == before
+            assert replace(rebuilt.get_ledger(), pauses=before.pauses) == before
             assert rebuilt.submit(request) == progress
             assert rebuilt.run_next() is None
             assert len(scenario.terminal.sent) == 1
