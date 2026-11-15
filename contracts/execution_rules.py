@@ -3,6 +3,7 @@
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Protocol
 
@@ -65,6 +66,95 @@ class BuyItem:
     reason: str
     plan: BuyPlan | None = None
     opening: OpeningResult | None = None
+
+
+@dataclass(frozen=True)
+class LotAllocation:
+    """
+    一笔剩余买入 lot 的卖出分配；quantity 为本单尚未消费的整数股。
+    """
+
+    lot_id: str
+    quantity: int
+
+
+@dataclass(frozen=True)
+class HoldingAge:
+    """
+    日历确认的持有交易日数；未知为 None，到期锁存不因行情失败清除。
+    """
+
+    lot_id: str
+    days: int | None
+    duration_due: bool = False
+    timed_due: bool = False
+
+
+@dataclass(frozen=True)
+class SellingCapacity:
+    """
+    本池全部剩余份额及不含费本金用于均价；allocations 仅含 T+1 且未预占份额。
+    """
+
+    quantity: int
+    principal: Decimal
+    allocations: tuple[LotAllocation, ...]
+
+
+@dataclass(frozen=True)
+class SellPlan:
+    """
+    固定价格与有序 lot 分配的卖出计划；不借外部或其他股池份额。
+    """
+
+    plan_id: str
+    context: RunContext
+    security: Security
+    quantity: int
+    limit_price: Decimal
+    allocations: tuple[LotAllocation, ...]
+    triggers: tuple[str, ...]
+    resume_order_id: str | None = None
+
+
+@dataclass(frozen=True)
+class SellItem:
+    """
+    每证券的卖出条件、固定计划或阻断解释。
+    """
+
+    security: Security
+    reason: str
+    plan: SellPlan | None = None
+
+
+class SellingRules(Protocol):
+    """
+    只计算到期锁存、条件与阶段价格，不查询账户、发送或提交。
+    """
+
+    def due(
+        self, snapshot: ConfigurationSnapshot, ages: tuple[HoldingAge, ...], at: datetime
+    ) -> tuple[HoldingAge, ...]:
+        """
+        使用确认的交易日数更新到期事实，保留已有锁存。
+        """
+        ...
+
+    def plan(
+        self,
+        context: RunContext,
+        snapshot: ConfigurationSnapshot,
+        security: Security,
+        capacity: SellingCapacity,
+        ages: tuple[HoldingAge, ...],
+        quote: QuoteResult,
+        rules: MarketDecision,
+    ) -> SellItem:
+        """
+        取全部剩余本金均价判条件，按阶段显式定价，数量不取整或拆单。
+        """
+        ...
 
 
 class BuyingRules(Protocol):

@@ -9,7 +9,16 @@ from decimal import Decimal
 from contracts.acceptance import AcceptanceDecision, AcceptanceRequest, CapabilityDecision
 from contracts.common import Deadline, Exchange, RunContext, Security, Side
 from contracts.configuration import ConfigurationSnapshot, FactorConfiguration
-from contracts.execution_rules import BuyingCapacity, BuyingInput, BuyItem, BuyPlan
+from contracts.errors import ContractViolation
+from contracts.execution_rules import (
+    BuyingCapacity,
+    BuyingInput,
+    BuyItem,
+    BuyPlan,
+    HoldingAge,
+    SellingCapacity,
+    SellPlan,
+)
 from contracts.factors import CandidateScreening, FactorResult, FactorVerdict, ScreeningResult
 from contracts.lifecycle import ExecutionMode
 from contracts.market import (
@@ -349,7 +358,21 @@ class FixedPortfolio:
         reservation = Reservation(order_id, plan.plan_id, snapshot.pool_id, plan.security, Decimal(1005), 100)
         return replace(ledger, reservations=(*ledger.reservations, reservation))
 
-    def account_fill(self, ledger: Ledger, plan: BuyPlan, order_id: str, fill: FillEvidence) -> Ledger:
+    def selling_capacity(
+        self, ledger: Ledger, pool_id: str, security: Security, ages: tuple[HoldingAge, ...], account: AccountSnapshot
+    ) -> SellingCapacity:
+        """
+        百股买入样例未提供卖出账本，不伪造可卖份额。
+        """
+        raise ContractViolation("该隔离样例未提供卖出账本。")
+
+    def reserve_sell(self, ledger: Ledger, plan: SellPlan, order_id: str) -> Ledger:
+        """
+        百股买入样例未提供卖出预占。
+        """
+        raise ContractViolation("该隔离样例未提供卖出预占。")
+
+    def account_fill(self, ledger: Ledger, plan: BuyPlan | SellPlan, order_id: str, fill: FillEvidence) -> Ledger:
         """
         核算固定完整成交的实际成本，不修改核心维护的成交去重记录。
         """

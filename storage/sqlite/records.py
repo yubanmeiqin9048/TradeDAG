@@ -29,7 +29,7 @@ from contracts.core import (
     TaskProgress,
     TaskStatus,
 )
-from contracts.execution_rules import BuyItem, BuyPlan
+from contracts.execution_rules import BuyItem, BuyPlan, SellItem, SellPlan
 from contracts.factors import CandidateScreening, FactorResult, FactorVerdict, ScreeningResult
 from contracts.market import (
     CalendarDay,
@@ -67,6 +67,12 @@ from contracts.terminal import (
     QueryResult,
     SendEvidence,
     SendStatus,
+)
+from storage.sqlite.selling_records import (
+    read_sell_plan,
+    read_sell_reservation,
+    sell_plan_record,
+    sell_reservation_record,
 )
 
 
@@ -591,8 +597,11 @@ def _read_screening(value: Any) -> ScreeningResult:
     )
 
 
-def _plan(value: BuyPlan) -> list[object]:
+def _plan(value: BuyPlan | SellPlan) -> list[object]:
+    if isinstance(value, SellPlan):
+        return ["sell", value.plan_id, _context(value.context), _security(value.security), sell_plan_record(value)]
     return [
+        "buy",
         value.plan_id,
         _context(value.context),
         _security(value.security),
@@ -604,7 +613,16 @@ def _plan(value: BuyPlan) -> list[object]:
     ]
 
 
-def _read_plan(value: Any) -> BuyPlan:
+def _read_plan(value: Any) -> BuyPlan | SellPlan:
+    if value[0] == "sell":
+        return read_sell_plan(value[4], value[1], _read_context(value[2]), _read_security(value[3]))
+    return _read_buy_plan(value)
+
+
+def _read_buy_plan(value: Any) -> BuyPlan:
+    if value[0] != "buy":
+        raise ValueError("买入计划格式无效。")
+    value = value[1:]
     return BuyPlan(
         value[0],
         _read_context(value[1]),
@@ -841,7 +859,14 @@ def dump_task(value: TaskProgress) -> str:
     send = value.send_evidence
     return json.dumps(
         [
-            [value.request.request_id, value.request.pool_id, value.request.action, value.request.trigger],
+            [
+                value.request.request_id,
+                value.request.pool_id,
+                value.request.action,
+                value.request.trigger,
+                _security(value.request.security) if value.request.security else None,
+                value.request.resume_order_id,
+            ],
             _context(value.context),
             _configuration(value.snapshot),
             value.status.value,
@@ -896,6 +921,10 @@ def dump_task(value: TaskProgress) -> str:
                 ]
                 for item in value.late_evidence
             ],
+            [
+                [_security(item.security), item.reason, _plan(item.plan) if item.plan else None]
+                for item in value.sell_items
+            ],
         ],
         ensure_ascii=False,
     )
@@ -908,7 +937,14 @@ def load_task(payload: str) -> TaskProgress:
     value = json.loads(payload)
     send = value[8]
     return TaskProgress(
-        OperationRequest(value[0][0], value[0][1], OperationAction(value[0][2]), OperationTrigger(value[0][3])),
+        OperationRequest(
+            value[0][0],
+            value[0][1],
+            OperationAction(value[0][2]),
+            OperationTrigger(value[0][3]),
+            _read_security(value[0][4]) if value[0][4] else None,
+            value[0][5],
+        ),
         _read_context(value[1]),
         _read_configuration(value[2]),
         TaskStatus(value[3]),
@@ -924,7 +960,7 @@ def load_task(payload: str) -> TaskProgress:
             BuyItem(
                 _read_security(item[0]),
                 item[1],
-                _read_plan(item[2]) if item[2] else None,
+                _read_buy_plan(item[2]) if item[2] else None,
                 _read_opening(item[3]) if item[3] else None,
             )
             for item in value[10]
@@ -958,7 +994,18 @@ def load_task(payload: str) -> TaskProgress:
             LateEvidence(item[0], item[1], _read_query(item[3]) if item[2] else _read_send(item[3]))
             for item in value[13]
         ),
+        tuple(
+            SellItem(_read_security(item[0]), item[1], _read_sell_item_plan(item[2]) if item[2] else None)
+            for item in value[14]
+        ),
     )
+
+
+def _read_sell_item_plan(value: Any) -> SellPlan:
+    plan = _read_plan(value)
+    if not isinstance(plan, SellPlan):
+        raise TypeError("卖出计划格式无效。")
+    return plan
 
 
 def _send(value: SendEvidence) -> list[object]:
@@ -971,7 +1018,7 @@ def _read_send(value: Any) -> SendEvidence:
 
 def dump_ledger(value: Ledger) -> str:
     """
-    现金、份额、预占、逐笔去重、lot 与暂停共用当前 DB6 账本记录。
+    现金、份额、预占、逐笔去重、lot 锁存与暂停共用当前 DB7 账本记录。
     """
     return json.dumps(
         [
@@ -1017,6 +1064,8 @@ def dump_ledger(value: Ledger) -> str:
                     item.quantity,
                     str(item.principal),
                     str(item.cost),
+                    item.duration_due,
+                    item.timed_due,
                 ]
                 for item in value.lots
             ],
@@ -1026,9 +1075,12 @@ def dump_ledger(value: Ledger) -> str:
                     item.pool_id,
                     item.reason,
                     item.created_at.isoformat(),
+                    item.sell_only,
+                    item.order_id,
                 ]
                 for item in value.pauses
             ],
+            [[_security(item.security), sell_reservation_record(item)] for item in value.sell_reservations],
         ],
         ensure_ascii=False,
     )
@@ -1081,13 +1133,21 @@ def load_ledger(payload: str) -> Ledger:
                 item[6],
                 Decimal(item[7]),
                 Decimal(item[8]),
+                item[9],
+                item[10],
             )
             for item in value[4]
         ),
         tuple(
             TradingPause(
-                _read_security(item[0]) if item[0] else None, item[1], item[2], datetime.fromisoformat(item[3])
+                _read_security(item[0]) if item[0] else None,
+                item[1],
+                item[2],
+                datetime.fromisoformat(item[3]),
+                item[4],
+                item[5],
             )
             for item in value[5]
         ),
+        tuple(read_sell_reservation(item[1], _read_security(item[0])) for item in value[6]),
     )

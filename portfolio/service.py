@@ -3,12 +3,13 @@
 """
 
 from dataclasses import replace
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal
 
+from contracts.common import Security
 from contracts.configuration import ConfigurationSnapshot
 from contracts.errors import ContractViolation
-from contracts.execution_rules import BuyingCapacity, BuyPlan
-from contracts.portfolio import Holding, HoldingLot, Ledger, Reservation
+from contracts.execution_rules import BuyingCapacity, BuyPlan, HoldingAge, LotAllocation, SellingCapacity, SellPlan
+from contracts.portfolio import Holding, HoldingLot, Ledger, Reservation, SellReservation
 from contracts.terminal import AccountSnapshot, FillEvidence
 
 
@@ -88,12 +89,70 @@ class PortfolioService:
         )
         return replace(ledger, reservations=(*ledger.reservations, reservation))
 
-    def account_fill(self, ledger: Ledger, plan: BuyPlan, order_id: str, fill: FillEvidence) -> Ledger:
+    def selling_capacity(
+        self, ledger: Ledger, pool_id: str, security: Security, ages: tuple[HoldingAge, ...], account: AccountSnapshot
+    ) -> SellingCapacity:
+        """
+        T+1 按每笔实际成交日；账户可卖扣所有池预占，均价仍含全部本池剩余 lot。
+        """
+        lots = sorted(
+            (lot for lot in ledger.lots if lot.pool_id == pool_id and lot.security == security and lot.quantity > 0),
+            key=lambda lot: (lot.filled_on, lot.lot_id),
+        )
+        position = next((item for item in account.positions if item.security == security), None)
+        reserved = sum(item.remaining_quantity for item in ledger.sell_reservations if item.security == security)
+        available = max(0, (position.sellable_quantity if position else 0) - reserved)
+        allocations = []
+        days = {age.lot_id: age.days for age in ages}
+        if any(item.pool_id == pool_id and item.security == security for item in ledger.sell_reservations):
+            available = 0
+        for lot in lots:
+            age = days.get(lot.lot_id)
+            if age is not None and age > 0:
+                quantity = min(lot.quantity, available)
+                if quantity:
+                    allocations.append(LotAllocation(lot.lot_id, quantity))
+                    available -= quantity
+        return SellingCapacity(
+            sum(lot.quantity for lot in lots), sum((lot.principal for lot in lots), Decimal(0)), tuple(allocations)
+        )
+
+    def reserve_sell(self, ledger: Ledger, plan: SellPlan, order_id: str) -> Ledger:
+        """
+        固定份额、计划及 lot 分配共同预占，不改变本金或现金。
+        """
+        if (
+            plan.quantity <= 0
+            or sum(item.quantity for item in plan.allocations) != plan.quantity
+            or len({item.lot_id for item in plan.allocations}) != len(plan.allocations)
+            or any(
+                item.pool_id == plan.context.pool_id and item.security == plan.security
+                for item in ledger.sell_reservations
+            )
+        ):
+            raise ContractViolation("卖出固定份额与分配冲突。")
+        for item in plan.allocations:
+            lot = next((lot for lot in ledger.lots if lot.lot_id == item.lot_id), None)
+            if (
+                lot is None
+                or lot.pool_id != plan.context.pool_id
+                or lot.security != plan.security
+                or not 0 < item.quantity <= lot.quantity
+            ):
+                raise ContractViolation("卖出分配不能借用其他股池或外部份额。")
+        reservation = SellReservation(
+            order_id, plan.plan_id, plan.context.pool_id, plan.security, plan.quantity, plan.allocations
+        )
+        return replace(ledger, sell_reservations=(*ledger.sell_reservations, reservation))
+
+    def account_fill(self, ledger: Ledger, plan: BuyPlan | SellPlan, order_id: str, fill: FillEvidence) -> Ledger:
         """
         核心完成关联与去重后核算实际金额和费用，保留逐笔实际成交日。
         """
         if fill.fee is None:
             raise ContractViolation("实际成交费用缺失。")
+        if isinstance(plan, SellPlan):
+            return self._sell_fill(ledger, plan, order_id, fill)
         reservation = next(value for value in ledger.reservations if value.order_id == order_id)
         if fill.quantity > reservation.remaining_quantity:
             raise ContractViolation("成交数量超过剩余预占。")
@@ -140,4 +199,85 @@ class PortfolioService:
                 if value != reservation or quantity
             ),
             lots=(*ledger.lots, lot),
+        )
+
+    def _sell_fill(self, ledger: Ledger, plan: SellPlan, order_id: str, fill: FillEvidence) -> Ledger:
+        assert fill.fee is not None
+        reservation = next((item for item in ledger.sell_reservations if item.order_id == order_id), None)
+        if reservation is None or fill.quantity > reservation.remaining_quantity:
+            raise ContractViolation("卖出成交超过剩余份额预占。")
+        lots = {lot.lot_id: lot for lot in ledger.lots}
+        allocations = []
+        remaining = fill.quantity
+        principal, cost = Decimal(0), Decimal(0)
+        for allocation in reservation.allocations:
+            lot = lots.get(allocation.lot_id)
+            if (
+                lot is None
+                or lot.pool_id != plan.context.pool_id
+                or lot.security != plan.security
+                or allocation.quantity > lot.quantity
+            ):
+                raise ContractViolation("卖出预占 lot 或剩余份额冲突。")
+            quantity = min(remaining, allocation.quantity)
+            if quantity:
+                # 部分释放按原本金及含费成本分别四舍六入五成双到分；卖完释放全部残值。
+                released_principal = (
+                    lot.principal
+                    if quantity == lot.quantity
+                    else (lot.principal * quantity / lot.quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
+                )
+                released_cost = (
+                    lot.cost
+                    if quantity == lot.quantity
+                    else (lot.cost * quantity / lot.quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
+                )
+                principal += released_principal
+                cost += released_cost
+                lots[lot.lot_id] = replace(
+                    lot,
+                    quantity=lot.quantity - quantity,
+                    principal=lot.principal - released_principal,
+                    cost=lot.cost - released_cost,
+                )
+                remaining -= quantity
+            if allocation.quantity > quantity:
+                allocations.append(replace(allocation, quantity=allocation.quantity - quantity))
+        if remaining:
+            raise ContractViolation("卖出成交超出固定 lot 分配。")
+        holding = next(
+            (
+                item
+                for item in ledger.holdings
+                if item.pool_id == plan.context.pool_id and item.security == plan.security
+            ),
+            None,
+        )
+        if holding is None or fill.quantity > holding.quantity:
+            raise ContractViolation("卖出成交超出本池汇总份额。")
+        holding_remaining = replace(
+            holding,
+            quantity=holding.quantity - fill.quantity,
+            principal=holding.principal - principal,
+            cost=holding.cost - cost,
+        )
+        reserve_remaining = replace(
+            reservation,
+            remaining_quantity=reservation.remaining_quantity - fill.quantity,
+            allocations=tuple(allocations),
+        )
+        return replace(
+            ledger,
+            cash=ledger.cash + fill.amount - fill.fee,
+            holdings=tuple(
+                holding_remaining if item == holding else item
+                for item in ledger.holdings
+                if item != holding or holding_remaining.quantity
+            ),
+            lots=tuple(lots[lot.lot_id] for lot in ledger.lots if lots[lot.lot_id].quantity),
+            sell_reservations=tuple(
+                reserve_remaining if item == reservation else item
+                for item in ledger.sell_reservations
+                if item != reservation or reserve_remaining.remaining_quantity
+            ),
         )
