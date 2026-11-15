@@ -20,6 +20,8 @@ from contracts.market import (
     HistoryRequest,
     HistoryResult,
     InputEvidence,
+    MarketCacheReader,
+    MarketCacheWriter,
     MarketIssue,
     MarketSnapshot,
     OpeningRequest,
@@ -33,6 +35,7 @@ from contracts.market import (
     ResultStatus,
 )
 from market.adapters.base import HistorySource, MarketSource, SourceQuote
+from market.cache import MarketCache
 from market.validation import equivalent, validate_bar
 
 _BEIJING = timezone(timedelta(hours=8))
@@ -56,7 +59,14 @@ class MarketService:
     """
 
     def __init__(
-        self, primary: MarketSource, supplement: HistorySource, clock: Clock, phases: PhaseResolver | None = None
+        self,
+        primary: MarketSource,
+        supplement: HistorySource,
+        clock: Clock,
+        phases: PhaseResolver | None = None,
+        *,
+        cache_reader: MarketCacheReader | None = None,
+        cache_writer: MarketCacheWriter | None = None,
     ) -> None:
         self.primary = primary
         self.supplement = supplement
@@ -64,11 +74,12 @@ class MarketService:
         self.phases = phases
         self._quotes: dict[QuoteRequest, SourceQuote] = {}
         self._openings: dict[OpeningRequest, OpeningResult] = {}
-        self._histories: dict[tuple[HistoryRequest, date], HistoryResult] = {}
-        self._calendars: dict[CalendarRequest, CalendarResult] = {}
-        self._calendar_conflicts: dict[date, CalendarDay] = {}
-        self._calendar_observed: dict[date, CalendarDay] = {}
-        self._field_conflicts: dict[tuple[object, date, DailyField], FieldValue] = {}
+        self.cache = MarketCache(cache_reader, cache_writer)
+        self._histories = self.cache.histories
+        self._calendars = self.cache.calendars
+        self._calendar_conflicts = self.cache.calendar_conflicts
+        self._calendar_observed = self.cache.calendar_observed
+        self._field_conflicts = self.cache.field_conflicts
 
     def _identity(self, security: Security) -> None:
         if (
@@ -380,8 +391,10 @@ class MarketService:
         now = self.clock.now()
         monotonic = self.clock.monotonic()
         return all(
-            0 <= (now - item.fetched_at).total_seconds() <= 86400
-            and 0 <= monotonic - item.fetched_monotonic <= 86400
+            item.fetched_at.utcoffset() is not None
+            and isfinite(item.fetched_monotonic)
+            and 0 <= (now - item.fetched_at).total_seconds() <= 86400
+            and (item.version in self.cache.restored_versions or 0 <= monotonic - item.fetched_monotonic <= 86400)
             and (not daily or item.fetched_at.astimezone(_BEIJING).date() == self._today())
             for item in evidence
         )
@@ -442,7 +455,7 @@ class MarketService:
         result = CalendarResult(
             request, tuple(days), _status(sum(day.is_trading_day is not None for day in days), len(days)), tuple(issues)
         )
-        self._calendars[request] = result
+        self.cache.put_calendar(result)
         return result
 
     def _merge(self, primary: DailyBar | None, supplement: DailyBar | None, issues: list[MarketIssue]) -> DailyBar:
@@ -515,7 +528,7 @@ class MarketService:
                 calendar=calendar,
                 issues=tuple(issue for issue in old.issues if issue not in old.calendar.issues) + calendar.issues,
             )
-            self._histories[key] = result
+            self.cache.put_history(result)
             return result
         expected = tuple(day.trading_date for day in calendar.days if day.is_trading_day is True)[-request.window :]
         issues = list(calendar.issues)
@@ -567,7 +580,7 @@ class MarketService:
         if calendar.status != ResultStatus.AVAILABLE and status == ResultStatus.AVAILABLE:
             status = ResultStatus.PARTIAL
         result = HistoryResult(request, cutoff, expected, tuple(bars), calendar, status, tuple(issues))
-        self._histories[key] = result
+        self.cache.put_history(result)
         return result
 
     def _aligned(

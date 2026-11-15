@@ -88,3 +88,24 @@ class AcceptanceEvidenceRecord(Base):
     __tablename__ = "acceptance_evidence"
     evidence_id: Mapped[str] = mapped_column(primary_key=True)
     payload: Mapped[str] = mapped_column(Text)
+
+
+class MarketCacheRecord(Base):
+    """
+    独立行情缓存；类别与完整请求身份为键，实际覆盖及原证据保留在 payload。
+    """
+
+    __tablename__ = "market_cache"
+    kind: Mapped[str] = mapped_column(primary_key=True)
+    cache_key: Mapped[str] = mapped_column(primary_key=True)
+    payload: Mapped[str] = mapped_column(Text)
+
+
+class BaoStockQuotaRecord(Base):
+    """
+    北京时间自然日请求计数；独立于任务事务，失败请求不回滚占用。
+    """
+
+    __tablename__ = "baostock_quota"
+    day: Mapped[str] = mapped_column(primary_key=True)
+    requests: Mapped[int] = mapped_column(Integer)
