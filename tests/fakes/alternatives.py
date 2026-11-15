@@ -212,7 +212,7 @@ class PublishedTerminal:
             QueryCoverage(kind, day, self.account_value.started_at, self.account_value.completed_at, True)
             for kind in EvidenceKind
         )
-        return replace(self.result, coverage=coverage)
+        return replace(self.result, account=self.account_value, coverage=coverage)
 
     def cancel(self, request: CancelRequest, *, call: TerminalCall | None = None) -> SendEvidence:
         """

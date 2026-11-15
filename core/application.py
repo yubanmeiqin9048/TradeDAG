@@ -15,6 +15,7 @@ from contracts.errors import ContractViolation, RequestConflict, StorageUnavaila
 from contracts.pools import Pools, PoolView
 from contracts.portfolio import Ledger
 from contracts.storage import CommitOutcome, Storage
+from contracts.terminal import LateEvidence
 from core.workflow import Workflow
 
 BEIJING = timezone(timedelta(hours=8))
@@ -144,3 +145,26 @@ class Application:
             if task is None:
                 raise RequestConflict("请求不存在，请先确认请求标识。")
             return self._workflow.reconcile(task)
+
+    def query(self, request_id: str) -> TaskProgress:
+        """
+        经同一串行核心及同一账户终端查询，不建立第二条证据来源。
+        """
+        return self.reconcile(request_id)
+
+    def cancel(self, request_id: str, order_id: str, action_id: str) -> TaskProgress:
+        """
+        串行请求一次原单撤单；重复动作返回可靠事实，不能重发。
+        """
+        with self._lock:
+            task = self._storage.get_task(request_id)
+            if task is None:
+                raise RequestConflict("请求不存在，请先确认请求标识。")
+            return self._workflow.cancel(task, order_id, action_id)
+
+    def save_late_evidence(self, request_id: str, evidence: LateEvidence) -> TaskProgress:
+        """
+        托管入口只可靠保存原证据；不自动发送或把迟到证据直接算作成交。
+        """
+        with self._lock:
+            return self._workflow.save_late_evidence(request_id, evidence)

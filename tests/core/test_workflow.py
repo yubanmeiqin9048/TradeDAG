@@ -51,8 +51,12 @@ class WorkflowTests(unittest.TestCase):
         scenario.storage.fail_next_commit(CommitOutcome.FAILED)
         with self.assertRaises(StorageUnavailable):
             application.reconcile(request.request_id)
-        self.assertEqual(application.get_ledger(), before)
-        self.assertEqual(application.get_progress(request.request_id), progress)
+        self.assertEqual(replace(application.get_ledger(), pauses=before.pauses), before)
+        saved = application.get_progress(request.request_id)
+        assert saved is not None and progress is not None
+        self.assertEqual(saved.orders, progress.orders)
+        self.assertTrue(saved.queries[-1].error)
+        self.assertTrue(any(pause.security is None for pause in application.get_ledger().pauses))
         completed = application.reconcile(request.request_id)
         self.assertEqual(completed.status, TaskStatus.COMPLETED)
         self.assertEqual(application.get_ledger().cash, Decimal(8998))
@@ -71,7 +75,7 @@ class WorkflowTests(unittest.TestCase):
         scenario.terminal.result = replace(original, fills=(replace(original.fills[0], fee=Decimal(3)),))
         with self.assertRaises(ContractViolation):
             application.reconcile(request.request_id)
-        self.assertEqual(application.get_ledger(), before)
+        self.assertEqual(replace(application.get_ledger(), pauses=before.pauses), before)
 
     def test_cross_day_empty_query_keeps_unresolved_order_and_reservation(self) -> None:
         scenario = Scenario()
@@ -268,7 +272,7 @@ class WorkflowTests(unittest.TestCase):
                 scenario.terminal.result = replace(result, fills=(invalid,))
                 with self.assertRaises(ContractViolation):
                     application.reconcile(request.request_id)
-                self.assertEqual(application.get_ledger(), before)
+                self.assertEqual(replace(application.get_ledger(), pauses=before.pauses), before)
                 progress = application.get_progress(request.request_id)
                 assert progress is not None
                 self.assertEqual(progress.status, TaskStatus.AWAITING_FILLS)

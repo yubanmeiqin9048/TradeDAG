@@ -224,7 +224,8 @@ class OrderEvidence:
 @dataclass(frozen=True)
 class QueryResult:
     """
-    原委托日的实际覆盖及外部事实；完整空结果不证明未发送。
+    order_date 是本次当前证据适用日；原单日期保留在各自 reference，历史覆盖独立声明。
+    完整空结果不证明未发送，account、positions 及各类 coverage 不得以旧快照补齐。
     """
 
     account_id: str

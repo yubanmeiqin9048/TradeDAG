@@ -418,7 +418,7 @@ class SimulatedTerminal:
         coverage = tuple(
             QueryCoverage(kind, day, self.clock.now(), self.clock.now(), self.account_complete) for kind in EvidenceKind
         )
-        return replace(result, coverage=coverage)
+        return replace(result, order_date=day, account=self.account(day), coverage=coverage)
 
     def cancel(self, request: CancelRequest, *, call: TerminalCall | None = None) -> SendEvidence:
         """
