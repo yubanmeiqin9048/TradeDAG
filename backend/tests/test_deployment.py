@@ -1,9 +1,67 @@
+import json
+import os
+import subprocess
+import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 from conftest import OfflineMarketSource
 from trading.config import Settings, StartupError
 from trading.deployment import initialize_database, open_runtime
+
+
+def assert_private_paths(paths: list[Path]) -> None:
+    if sys.platform != "win32":
+        for path in paths:
+            assert path.stat().st_mode & 0o077 == 0, path
+        return
+    powershell = (
+        Path(os.environ["SystemRoot"])
+        / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    )
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$env:PSModulePath = "$PSHOME\Modules"
+$currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$paths = ConvertFrom-Json $env:TRADING_PERMISSION_PATHS
+@($paths | ForEach-Object {
+    $acl = Get-Acl -LiteralPath $_
+    [pscustomobject]@{
+        current_sid = $currentSid
+        protected = $acl.AreAccessRulesProtected
+        rules = @($acl.GetAccessRules($true, $true,
+            [System.Security.Principal.SecurityIdentifier]) | ForEach-Object {
+            [pscustomobject]@{
+                sid = $_.IdentityReference.Value
+                allow = ($_.AccessControlType -eq 'Allow')
+                full_control = ($_.FileSystemRights -eq 'FullControl')
+            }
+        })
+    }
+}) | ConvertTo-Json -Depth 4 -Compress
+"""
+    result = subprocess.run(
+        [str(powershell), "-NoProfile", "-NonInteractive", "-Command", script],
+        env={
+            **os.environ,
+            "TRADING_PERMISSION_PATHS": json.dumps(list(map(str, paths))),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    records = json.loads(result.stdout)
+    if isinstance(records, dict):
+        records = [records]
+    assert len(records) == len(paths)
+    for path, record in zip(paths, records, strict=True):
+        assert record["protected"], path
+        assert record["rules"] == [
+            {"sid": record["current_sid"], "allow": True, "full_control": True}
+        ], path
 
 
 def test_first_start_requires_explicit_initialization_and_defaults_to_trading_off(
@@ -181,11 +239,29 @@ def test_consistent_backup_restore_preserves_current_and_blocks_failed_restore(
     assert manifest["database_revision"] == "0010_external_reconciliation"
     assert manifest["config_version"] == 1
     assert "local-secret" not in (backup / "manifest.json").read_text(encoding="utf-8")
-    assert (backup / "config.toml").stat().st_mode & 0o077 == 0
+    assert_private_paths(
+        [
+            backup.parent,
+            backup,
+            *(backup / name for name in manifest["files"]),
+            backup / "manifest.json",
+        ]
+    )
     config.write_text("port = 8234\n", encoding="utf-8")
-    with sqlite3.connect(settings.data_dir / "trading.sqlite3") as connection:
+    with (
+        closing(sqlite3.connect(settings.data_dir / "trading.sqlite3")) as connection,
+        connection,
+    ):
         connection.execute("UPDATE business_settings SET auto_buy=1, auto_sell=1")
     preserved = restore_data(settings, backup)
+    assert_private_paths(
+        [
+            preserved,
+            preserved / "config.toml",
+            settings.data_dir / "trading.sqlite3",
+            config,
+        ]
+    )
     assert (preserved / "config.toml").read_text(encoding="utf-8") == "port = 8234\n"
     assert config.read_text(encoding="utf-8").startswith("port = 8123")
     with open_runtime(settings, market_source=market_source) as runtime:
@@ -306,6 +382,14 @@ def test_valid_backup_restores_after_corruption_preserving_forensic_current(
     (settings.data_dir / "trading.sqlite3").write_bytes(b"corrupted current evidence")
     preserved = restore_data(settings, backup)
     assert (preserved / "trading.sqlite3").read_bytes() == b"corrupted current evidence"
+    assert_private_paths(
+        [
+            preserved,
+            preserved / "trading.sqlite3",
+            preserved / "maintenance.json",
+            preserved / "forensic.json",
+        ]
+    )
     with open_runtime(settings, market_source=market_source) as runtime:
         runtime.tasks.wait()
         record = runtime.orders.view()["recoveries"][0]
@@ -342,6 +426,7 @@ def test_migration_backup_failure_prevents_mutation_and_migration_failure_leaves
         migrate_database(settings)
     assert list((settings.data_dir / "backups").glob("before-migrate-*/manifest.json"))
     assert (settings.data_dir / "maintenance.json").is_file()
+    assert_private_paths([settings.data_dir / "maintenance.json"])
     with pytest.raises(StartupError, match="未完成"):
         with open_runtime(settings, market_source=market_source):
             pass
@@ -380,3 +465,47 @@ print('bounded', flush=True)
         timeout=3,
     )
     assert result.returncode == 0 and result.stdout.strip() == "bounded"
+
+
+def test_maintenance_guard_is_flushed_with_a_writable_handle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading.backups import write_guard
+
+    fsync = os.fsync
+    synced = []
+
+    def sync(descriptor: int) -> None:
+        # 零字节写入不会改变内容，但在只读句柄上会失败。
+        os.write(descriptor, b"")
+        synced.append(
+            json.loads((tmp_path / "maintenance.json").read_text(encoding="utf-8"))
+        )
+        fsync(descriptor)
+
+    monkeypatch.setattr("trading.backups.os.fsync", sync)
+    write_guard(tmp_path, "restore")
+    assert len(synced) == 1
+    assert synced[0]["operation"] == "restore"
+    assert_private_paths([tmp_path / "maintenance.json"])
+
+
+def test_backup_permission_failure_stops_before_copying_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading.deployment import backup_data
+
+    settings = Settings(data_dir=tmp_path / "data")
+    initialize_database(settings)
+    config = settings.data_dir / "config.toml"
+    config.write_text('source_token = "local-secret"\n', encoding="utf-8")
+
+    def deny(path: Path) -> None:
+        raise PermissionError("权限设置失败")
+
+    monkeypatch.setattr("trading.backups.restrict_to_current_user", deny)
+    with pytest.raises(StartupError, match="权限") as error:
+        backup_data(settings)
+    assert "local-secret" not in str(error.value)
+    assert not list((settings.data_dir / "backups").rglob("config.toml"))
+    assert not list((settings.data_dir / "backups").rglob("trading.sqlite3"))

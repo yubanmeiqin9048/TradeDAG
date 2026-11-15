@@ -44,6 +44,7 @@ from trading.terminal import (
     Terminal,
     TerminalFill,
     TerminalOrder,
+    TerminalReceipt,
     TerminalSnapshot,
 )
 
@@ -418,7 +419,11 @@ class OrderService:
                 order.possible_send_at = self.clock().isoformat()
                 session.commit()
             try:
-                self.terminal.submit(self.pending(order))
+                receipt = self.terminal.submit(self.pending(order))
+                if isinstance(receipt, TerminalReceipt):
+                    order.contract_no = receipt.contract_no
+                    order.message = receipt.message
+                    session.commit()
             except Exception:
                 session.rollback()
                 order = session.get_one(TradeOrder, order_id)

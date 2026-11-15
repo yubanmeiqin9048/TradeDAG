@@ -259,7 +259,7 @@ class TaskService:
                 if self.status_check is not None:
                     self.status_check()
                 task.status = "completed"
-                task.message = "系统状态检查完成；交易能力仍需单独验收。"
+                task.message = "系统状态检查完成；连接、缓存和能力条件已更新。"
             elif task.action == "pool_poll" and self.pools is not None:
                 from trading.models import PoolRecord
 

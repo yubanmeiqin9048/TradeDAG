@@ -12,3 +12,4 @@ frontend/dist/
 .trading.toml
 
 frontend/*.tsbuildinfo
+.windows-validation/

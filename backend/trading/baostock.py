@@ -103,7 +103,7 @@ class BoundedBaoStockTransport:
                     header = bytes(frame[:21]).decode("ascii").split("\1")
                     if (
                         len(header) != 3
-                        or header[0] != "00.9.40"
+                        or header[0] not in {"00.9.10", "00.9.40"}
                         or not header[2].isdigit()
                     ):
                         raise ValueError
@@ -112,7 +112,22 @@ class BoundedBaoStockTransport:
                         raise ValueError
                     compressed = header[1] in {"96", "99", "9B", "9D"}
                     target = 21 + length + len(marker)
-            if len(frame) != target or bytes(frame[-len(marker) :]) != marker:
+            # 0.9.10 未压缩响应在正文长度之外追加分隔符和 CRC32。
+            for _ in range(11):
+                if bytes(frame[-len(marker) :]) == marker:
+                    break
+                connection.settimeout(self._remaining(deadline))
+                chunk = connection.recv(1)
+                if not chunk:
+                    raise ValueError
+                frame.extend(chunk)
+            if bytes(frame[-len(marker) :]) != marker:
+                raise ValueError
+            checksum = bytes(frame[21 + length : -len(marker)])
+            if checksum and (
+                not re.fullmatch(rb"\x01[0-9]{1,10}", checksum)
+                or int(checksum[1:]) != zlib.crc32(bytes(frame[: 21 + length]))
+            ):
                 raise ValueError
             body = bytes(frame[21 : 21 + length])
             if compressed:

@@ -73,21 +73,28 @@ def test_sdk_collects_exact_2000_row_page_and_does_not_accept_a_failed_next_page
     engine.dispose()
 
 
-def test_bounded_transport_handles_short_writes_fragments_and_compressed_frames() -> (
-    None
-):
+@pytest.mark.parametrize("version", [b"00.9.10", b"00.9.40"])
+@pytest.mark.parametrize("encoding", ["compressed", "checksum", "bad_checksum"])
+def test_bounded_transport_handles_short_writes_fragments_and_compressed_frames(
+    version: bytes,
+    encoding: str,
+) -> None:
     import zlib
 
     from trading.baostock import BoundedBaoStockTransport
 
     payload = b"0\1ok\1data\n"
-    packed = zlib.compress(payload)
+    packed = zlib.compress(payload) if encoding == "compressed" else payload
     frame = (
-        b"00.9.40\x0196\x01"
+        version
+        + (b"\x0196\x01" if encoding == "compressed" else b"\x0134\x01")
         + str(len(packed)).zfill(10).encode()
         + packed
-        + b"<![CDATA[]]>\n"
     )
+    if encoding != "compressed":
+        checksum = zlib.crc32(frame) + (1 if encoding == "bad_checksum" else 0)
+        frame += b"\x01" + str(checksum).encode()
+    frame += b"<![CDATA[]]>\n"
 
     class Connection:
         def __init__(self) -> None:
@@ -117,6 +124,11 @@ def test_bounded_transport_handles_short_writes_fragments_and_compressed_frames(
         connector=lambda timeout: connection, monotonic=lambda: 0
     )
     transport.connect(10)
+    if encoding == "bad_checksum":
+        with pytest.raises(SourceError, match="格式无效"):
+            transport.exchange("request", 10)
+        assert connection.closed
+        return
     assert transport.exchange("request", 10)[21:] == payload.decode()
     assert connection.sent == b"request\n"
     transport.close()

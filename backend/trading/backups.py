@@ -8,6 +8,7 @@ import os
 import shutil
 import sqlite3
 import tomllib
+from contextlib import closing
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from trading.config import Settings, StartupError
 from trading.models import BusinessSettings, RecoveryRecord, TradingPause
+from trading.permissions import restrict_to_current_user
 
 GUARD_NAME = "maintenance.json"
 
@@ -46,20 +48,19 @@ def check_guard(data_dir: Path) -> None:
 
 def write_guard(data_dir: Path, operation: str, backup: Path | None = None) -> None:
     path = guard_path(data_dir)
-    path.write_text(
-        json.dumps(
+    with path.open("w", encoding="utf-8") as stream:
+        restrict_to_current_user(path)
+        json.dump(
             {
                 "operation": operation,
                 "created_at": datetime.now(UTC).isoformat(),
                 "backup": str(backup) if backup else None,
                 "message": "维护未完成，禁止普通启动；请保留现场及备份。",
             },
+            stream,
             ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    path.chmod(0o600)
-    with path.open("rb") as stream:
+        )
+        stream.flush()
         os.fsync(stream.fileno())
 
 
@@ -71,7 +72,9 @@ def file_digest(path: Path) -> dict[str, str | int]:
 
 
 def database_revision(path: Path) -> str:
-    with sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True) as connection:
+    with closing(
+        sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    ) as connection:
         if connection.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise StartupError("数据库完整性校验失败，请保留现场。")
         rows = connection.execute("SELECT version_num FROM alembic_version").fetchall()
@@ -112,10 +115,14 @@ def create_backup(
         / "backups"
         / f"{prefix}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%f')}-{uuid4().hex[:8]}"
     )
-    backup.mkdir(parents=True, mode=0o700)
-    backup.parent.chmod(0o700)
-    with sqlite3.connect(f"file:{database.as_posix()}?mode=ro", uri=True) as source:
-        with sqlite3.connect(backup / "trading.sqlite3") as destination:
+    backup.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    restrict_to_current_user(backup.parent)
+    backup.mkdir(mode=0o700)
+    restrict_to_current_user(backup)
+    with closing(
+        sqlite3.connect(f"file:{database.as_posix()}?mode=ro", uri=True)
+    ) as source:
+        with closing(sqlite3.connect(backup / "trading.sqlite3")) as destination:
             source.backup(destination)
     if database_revision(backup / "trading.sqlite3") != revision:
         raise StartupError("备份数据库版本校验失败。")
@@ -124,7 +131,7 @@ def create_backup(
         shutil.copyfile(config, backup / "config.toml")
         names.append("config.toml")
     for name in names:
-        (backup / name).chmod(0o600)
+        restrict_to_current_user(backup / name)
     manifest = BackupManifest(
         program_version=version("local-trading"),
         database_revision=revision,
@@ -136,7 +143,7 @@ def create_backup(
     )
     path = backup / "manifest.json"
     path.write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
-    path.chmod(0o600)
+    restrict_to_current_user(path)
     return backup
 
 
@@ -168,7 +175,10 @@ def validate_backup(backup: Path, expected: str) -> BackupManifest:
 
 def recovery_differences(restored: Path, preserved: Path) -> list[dict[str, object]]:
     differences: list[dict[str, object]] = []
-    with sqlite3.connect(restored) as old, sqlite3.connect(preserved) as current:
+    with (
+        closing(sqlite3.connect(restored)) as old,
+        closing(sqlite3.connect(preserved)) as current,
+    ):
         old.row_factory = current.row_factory = sqlite3.Row
         for table, keys in (
             ("trade_orders", ("order_id",)),
@@ -192,7 +202,10 @@ def recovery_differences(restored: Path, preserved: Path) -> list[dict[str, obje
 
 def preserve_forensic(settings: Settings, data_dir: Path) -> Path:
     preserved = data_dir / "backups" / f"before-restore-forensic-{uuid4().hex}"
-    preserved.mkdir(parents=True, mode=0o700)
+    preserved.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    restrict_to_current_user(preserved.parent)
+    preserved.mkdir(mode=0o700)
+    restrict_to_current_user(preserved)
     files = {}
     for name in (
         "trading.sqlite3",
@@ -203,12 +216,12 @@ def preserve_forensic(settings: Settings, data_dir: Path) -> Path:
         path = data_dir / name
         if path.is_file():
             shutil.copyfile(path, preserved / name)
-            (preserved / name).chmod(0o600)
+            restrict_to_current_user(preserved / name)
             files[name] = file_digest(preserved / name)
     config = configuration_path(settings)
     if config.is_file():
         shutil.copyfile(config, preserved / "config.toml")
-        (preserved / "config.toml").chmod(0o600)
+        restrict_to_current_user(preserved / "config.toml")
         files["config.toml"] = file_digest(preserved / "config.toml")
     (preserved / "forensic.json").write_text(
         json.dumps(
@@ -224,7 +237,7 @@ def preserve_forensic(settings: Settings, data_dir: Path) -> Path:
         ),
         encoding="utf-8",
     )
-    (preserved / "forensic.json").chmod(0o600)
+    restrict_to_current_user(preserved / "forensic.json")
     return preserved
 
 
@@ -253,8 +266,9 @@ def install_backup(
             }
         ]
     staging = data_dir / f"restore-{uuid4().hex}.sqlite3"
+    staging.touch(mode=0o600, exist_ok=False)
+    restrict_to_current_user(staging)
     shutil.copyfile(backup / "trading.sqlite3", staging)
-    staging.chmod(0o600)
     from sqlalchemy import create_engine
 
     restored_engine = create_engine(f"sqlite:///{staging}")
@@ -293,8 +307,9 @@ def install_backup(
     if manifest.config_present:
         config.parent.mkdir(parents=True, exist_ok=True)
         temp_config = config.with_name(f"{config.name}.{uuid4().hex}.tmp")
+        temp_config.touch(mode=0o600, exist_ok=False)
+        restrict_to_current_user(temp_config)
         shutil.copyfile(backup / "config.toml", temp_config)
-        temp_config.chmod(0o600)
         os.replace(temp_config, config)
     else:
         config.unlink(missing_ok=True)

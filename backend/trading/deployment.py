@@ -178,10 +178,16 @@ class Runtime:
             simulated_terminal=terminal is not None
             and not isinstance(terminal, XiadanTerminal),
         )
+        self.terminal = terminal or XiadanTerminal(settings.terminal_path, clock=clock)
         self.buying = BuyingService(
             engine,
             self.calendar,
-            account_source or PendingAccountSource(),
+            account_source
+            or (
+                self.terminal
+                if isinstance(self.terminal, XiadanTerminal)
+                else PendingAccountSource()
+            ),
             self.quotes,
             clock=clock,
             safety=self.safety,
@@ -197,7 +203,6 @@ class Runtime:
             screening=self.screening,
             buying=self.buying,
         )
-        self.terminal = terminal or XiadanTerminal(settings.terminal_path)
         self.orders = OrderService(
             engine, self.buying, self.terminal, clock=clock, screening=self.screening
         )
@@ -235,7 +240,14 @@ class Runtime:
             self.calendar.calendar(today - timedelta(days=40), today, refresh=True)
         finally:
             view = self.orders.view()
-            if view["orders"] or view["recoveries"]:
+            if (
+                view["orders"]
+                or view["recoveries"]
+                or (
+                    isinstance(self.terminal, XiadanTerminal)
+                    and self.terminal.capabilities().accepted
+                )
+            ):
                 try:
                     self.orders.refresh()
                 except SourceError:
@@ -285,16 +297,38 @@ class Runtime:
     def status(self) -> dict[str, Any]:
         with self.engine.connect() as connection:
             revision = MigrationContext.configure(connection).get_current_revision()
-        terminal_present = (
-            sys.platform == "win32"
-            and self.settings.terminal_path is not None
-            and self.settings.terminal_path.is_file()
+        terminal_capability = self.terminal.capabilities()
+        terminal_status = (
+            self.terminal.status()
+            if isinstance(self.terminal, XiadanTerminal)
+            else {
+                "state": "available" if terminal_capability.accepted else "unavailable",
+                "message": terminal_capability.message,
+            }
         )
+        source_configured = bool(self.settings.source_token.get_secret_value())
+        source_accepted = self.acceptance.available("source", "pool")
+        terminal_ready = self.acceptance.terminal_ready(terminal_capability.accepted)
         terminal_reason = (
-            "交易终端已发现，Windows 实机验收尚未完成。"
-            if terminal_present
-            else "交易终端不可用；仍可管理系统和查看任务。"
+            terminal_capability.message
+            if terminal_ready
+            else "自动交易待委托、撤单及中断恢复实机核验；账户查询可独立使用。"
+            if terminal_capability.accepted
+            else terminal_capability.message
         )
+        data_status = market_data_status(self.engine, self.clock)
+        history_accepted = self.acceptance.available("source", "history")
+        calendar_accepted = self.acceptance.available("source", "calendar")
+        data_status["acceptance"] = {
+            "state": "accepted"
+            if history_accepted and calendar_accepted
+            else "unverified",
+            "available": history_accepted and calendar_accepted,
+            "message": "日历与历史来源均已通过在线核验。"
+            if history_accepted and calendar_accepted
+            else "在线专项记录待补充；实时连接和缓存状态见上方各来源。",
+        }
+        quotes_accepted = self.acceptance.available("source", "quotes")
         return {
             "configuration": {
                 "valid": True,
@@ -316,30 +350,29 @@ class Runtime:
                 "message": "可信本地代码仅在启动加载；不热加载。",
             },
             "quotes": {
-                "state": "accepted"
-                if self.acceptance.available("source", "quotes")
-                else "pending",
-                "available": self.acceptance.available("source", "quotes"),
-                "message": "通达信 TCP 源日期、时刻、价格边界与数据授权尚未验收。",
+                "state": "accepted" if quotes_accepted else "pending",
+                "available": quotes_accepted,
+                "message": "通达信来源专项核验通过，提交前仍检查报价有效性。"
+                if quotes_accepted
+                else "请配置行情服务并核验源时刻、盘口和价格边界。",
             },
-            "market_data": market_data_status(self.engine, self.clock),
+            "market_data": data_status,
             "trading_pauses": {"items": self.orders.view()["pauses"]},
-            "terminal": {
-                "state": "unverified" if terminal_present else "unavailable",
-                "message": terminal_reason,
-            },
+            "terminal": terminal_status,
             "acceptance": self.acceptance.view(),
             "capabilities": {
                 "management": {"available": True, "message": "本机管理可用"},
                 "trading": {
-                    "available": self.acceptance.terminal_ready(
-                        self.terminal.capabilities().accepted
-                    ),
+                    "available": terminal_ready,
                     "message": terminal_reason,
                 },
                 "sources": {
-                    "available": False,
-                    "message": "选股来源尚未配置及在线验收",
+                    "available": source_configured and source_accepted,
+                    "message": "选股来源已配置并通过在线核验。"
+                    if source_configured and source_accepted
+                    else "请在本机配置中填写选股来源凭据。"
+                    if not source_configured
+                    else "选股来源已配置，等待候选日期和开盘字段在线核验。",
                 },
                 "markets": {
                     "available": any(

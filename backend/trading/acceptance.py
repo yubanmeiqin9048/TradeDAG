@@ -43,6 +43,7 @@ CHECKLISTS: dict[str, dict[str, dict[str, str]]] = {
     },
     "terminal": {
         "xiadan": {
+            "daily_query": "资金、持仓、当日委托和当日成交四类查询",
             "query": "四类完整新鲜查询、原委托日/合同/成交关联及历史覆盖",
             "submit": "买卖发送、受理、拒绝、部分及全部成交证据",
             "cancel": "撤单受理、成交交错及余量最终确认",
@@ -175,7 +176,11 @@ class AcceptanceService:
                         {
                             "item": item,
                             "label": label,
-                            "state": "passed" if passed else "pending",
+                            "state": "passed"
+                            if passed
+                            else "failed"
+                            if latest and latest["result"] == "failed"
+                            else "pending",
                             "required_verification": required,
                             "evidence": latest,
                         }

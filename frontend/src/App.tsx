@@ -127,7 +127,7 @@ function Application() {
       </header>
       {(error || statusResource.error) && <div role="alert" className="error-banner"><ShieldAlert size={20} aria-hidden="true" /><div><strong>操作未完成</strong><p>{error || statusResource.error}</p></div><Button variant="outline" onClick={() => void refresh()}>重新连接</Button></div>}
       {!overview || !status ? <div aria-busy="true" aria-label="正在读取系统状态" className="loading"><div /><div /><div /></div> : <>
-        <section className="notice" aria-label="终端能力提醒"><ShieldAlert size={22} aria-hidden="true" /><div><h2>{status.terminal.state === "unavailable" ? "交易终端不可用" : "交易终端待验收"}</h2><p>{status.terminal.message}</p><p className="notice-hint">来源、市场及 Windows 终端验收完成前，依赖它们的买卖操作均被阻止。</p></div>{!isStatus && <a href="/status">查看系统状态<ArrowUpRight size={15} aria-hidden="true" /></a>}</section>
+        <section className="notice" aria-label="终端能力提醒"><ShieldAlert size={22} aria-hidden="true" /><div><h2>{status.terminal.state === "available" ? "交易终端查询正常" : status.terminal.state === "unavailable" ? "交易终端不可用" : "交易终端待查询"}</h2><p>{status.terminal.message}</p>{status.terminal.available_cash_yuan != null && <p>账户可用资金 {status.terminal.available_cash_yuan} 元{status.terminal.last_success && ` · 查询于 ${new Date(status.terminal.last_success).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}`}</p>}<p className="notice-hint">每笔交易分别检查账户、行情、交易日与时段；提交回显不代表成交。</p></div>{!isStatus && <a href="/status">查看系统状态<ArrowUpRight size={15} aria-hidden="true" /></a>}</section>
         {isStatus ? <>
           <section className="section"><h2>能力准入</h2><div className="row-list">{Object.entries(status.capabilities).map(([key, capability]) => <div className="status-row" key={key}><span className="row-title">{capabilityNames[key] ?? key}</span><span className={`state ${capability.available ? "positive" : "warning"}`}>{capability.available ? <CircleCheck size={15} aria-hidden="true" /> : <CircleHelp size={15} aria-hidden="true" />}{capability.available ? "可用" : "未开放"}</span><p>{capability.message}</p></div>)}</div></section>
           {status.market_data && <section className="section"><h2>日历与历史数据</h2>
@@ -141,7 +141,7 @@ function Application() {
                   <p>最近成功：{source.last_success ? new Date(source.last_success).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "尚未成功获取"}</p>
                   {source.error_code && <p className="warning">{sourceErrors[source.error_code] ?? "来源异常"}</p>}
                 </div></div>;
-            })}<div className="status-row"><span className="row-title">来源验收</span><span className="state warning">未验收</span><p>{status.market_data.acceptance.message}</p></div></div>
+            })}<div className="status-row"><span className="row-title">来源验收</span><span className={`state ${status.market_data.acceptance.available ? "positive" : "warning"}`}>{status.market_data.acceptance.available ? "已通过" : "待核验"}</span><p>{status.market_data.acceptance.message}</p></div></div>
             <p className="section-description">价格：元 · 成交量：股 · 成交额：元；不复权日线及 preclose。</p>
           </section>}
           <Acceptance />
@@ -157,7 +157,7 @@ function Application() {
             {selectedTask && <div className="task-detail" aria-live="polite"><div><h3>{actionNames[selectedTask.action] ?? selectedTask.action} · {taskStates[selectedTask.status]}</h3><Button variant="outline" onClick={() => void queryTask(selectedTask.operation_id)}>查询进度</Button></div><p>{selectedTask.message}</p><p className="operation-id">操作标识：{selectedTask.operation_id}</p></div>}
           </section>
         </>}
-        <footer className="page-footer">配置 v{overview.configuration_version}<span>本机管理可用 · 交易能力尚未验收</span></footer>
+        <footer className="page-footer">配置 v{overview.configuration_version}<span>本机管理可用 · {status.terminal.state === "available" ? "账户查询正常" : "查看终端查询状态"}</span></footer>
       </>}
       </>}
     </main>

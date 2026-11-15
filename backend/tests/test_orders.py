@@ -15,6 +15,7 @@ from test_buying import (
 from test_pools import TradingCalendar, configuration, response
 from trading.config import Settings
 from trading.deployment import Runtime, initialize_database, open_runtime
+from trading.market_data import SourceError
 from trading.terminal import (
     AccountPosition,
     PendingOrder,
@@ -128,6 +129,37 @@ def test_buy_check_submits_once_and_acceptance_is_not_a_fill(tmp_path: Path) -> 
         assert order["status"] == "accepted" and order["contract_no"] == "0000123"
         assert order["filled_quantity"] == 0 and order["filled_amount_yuan"] == "0.00"
         assert order["possible_send_at"] is not None and len(terminal.sent) == 1
+        assert runtime.pools.get("a")["budget"]["position_principal_yuan"] == "0.00"
+
+
+def test_submit_receipt_retains_contract_when_independent_query_fails(
+    tmp_path: Path,
+) -> None:
+    from trading.terminal import TerminalReceipt
+
+    class ReceiptTerminal(SimulatedTerminal):
+        def query(self, pending: tuple[PendingOrder, ...]) -> TerminalSnapshot:
+            if self.sent:
+                raise SourceError("terminal_query_failed", "独立查询中断。")
+            return super().query(pending)
+
+    terminal = ReceiptTerminal()
+    from unittest.mock import patch
+
+    with trading_runtime(tmp_path, terminal) as runtime:
+
+        def submit(pending: PendingOrder) -> TerminalReceipt:
+            terminal.sent.append(pending)
+            return TerminalReceipt("0000123", "回显合同号，等待查询。")
+
+        with patch.object(terminal, "submit", side_effect=submit):
+            run(runtime, "a", "buy_check", "buy")
+        run(runtime, "a", "buy_check", "buy")
+        order = runtime.orders.view()["orders"][0]
+        assert order["status"] == "unknown"
+        assert order["contract_no"] == "0000123"
+        assert order["reservation"]["principal_yuan"] == "9000.00"
+        assert len(terminal.sent) == 1
         assert runtime.pools.get("a")["budget"]["position_principal_yuan"] == "0.00"
 
 

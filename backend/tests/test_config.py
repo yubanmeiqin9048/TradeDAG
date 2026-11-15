@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from trading.config import load_settings
 
 
@@ -56,7 +57,23 @@ def test_data_directory_is_selected_before_local_configuration(tmp_path: Path) -
 
     with pytest.raises(StartupError, match="data_dir"):
         load_settings(environ={"TRADING_DATA_DIR": str(data)})
-    assert (
-        load_settings(environ={"XDG_DATA_HOME": str(tmp_path)}).data_dir
-        == tmp_path / "lightweight-trading"
-    )
+
+
+@pytest.mark.parametrize(
+    ("platform", "environment_name", "directory_name"),
+    [
+        ("win32", "LOCALAPPDATA", "LightweightTrading"),
+        ("linux", "XDG_DATA_HOME", "lightweight-trading"),
+    ],
+)
+def test_default_data_directory_uses_platform_location(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    platform: str,
+    environment_name: str,
+    directory_name: str,
+) -> None:
+    monkeypatch.setattr("trading.config.sys.platform", platform)
+    settings = load_settings(environ={environment_name: str(tmp_path)})
+    assert settings.data_dir == tmp_path / directory_name
+    assert settings.config_file == tmp_path / directory_name / "config.toml"

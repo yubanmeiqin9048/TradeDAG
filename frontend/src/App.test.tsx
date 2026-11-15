@@ -39,6 +39,18 @@ test("系统状态页显示能力准入、配置校验及凭据配置状态", as
   window.history.pushState({}, "", "/");
 });
 
+test("账户查询成功显示实际资金和查询时间", async () => {
+  window.history.replaceState({}, "", "/");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => ({ ok: true, json: async () => {
+    if (url === "/api/holdings") return { positions: [], account_positions: [], checks: [] };
+    if (url === "/api/overview") return { automation: { buy: false, sell: false }, configuration_version: 1, recent_tasks: [] };
+    return { configuration: { valid: true, message: "校验通过" }, deployment: {}, terminal: { state: "available", message: "四类查询正常", available_cash_yuan: "101597.98", last_success: "2026-11-15T08:50:00+00:00" }, capabilities: {} };
+  } })));
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "交易终端查询正常" })).toBeVisible();
+  expect(screen.getByText(/账户可用资金 101597.98 元/)).toBeVisible();
+});
+
 test("系统状态区分日历缺日、来源失败和在线未验收并显示实际覆盖", async () => {
   window.history.pushState({}, "", "/status");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => ({

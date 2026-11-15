@@ -25,7 +25,7 @@ export interface SystemStatus {
     host: string; port: number; data_dir: string; workers: number;
     schema_revision: string; source_credentials_configured: boolean;
   };
-  terminal: { state: string; message: string };
+  terminal: { state: string; message: string; last_success?: string | null; available_cash_yuan?: string | null };
   market_data?: {
     calendar: DataSourceStatus; history: DataSourceStatus;
     acceptance: { state: string; available: boolean; message: string };
