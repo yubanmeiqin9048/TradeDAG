@@ -121,8 +121,6 @@ class BuyingService:
                         reason = "股池槽位已占满。"
                     elif principal > principal_left:
                         reason = "股池剩余本金不足，不借其他股池预算。"
-                    elif principal + fee > cash:
-                        reason = "最新可用现金不足，不临时缩量或重新均分。"
                     else:
                         plan = BuyPlan(
                             f"{context.operation_id}:plan:{index:08d}",
@@ -137,5 +135,7 @@ class BuyingService:
                         cash -= principal + fee
                         principal_left -= principal
                         slots_left -= 1
+                        if cash < 0:
+                            reason = "最新可用现金不足，保留固定数量供整批预占复核，不临时缩量或重新均分。"
             items[value.security] = BuyItem(value.security, reason or "已形成固定金额买入计划。", plan, value.opening)
         return tuple(items[result.security] for result in screening.candidates)

@@ -45,6 +45,7 @@ if TYPE_CHECKING:
         RecoveryState,
         ResumeRequest,
     )
+    from contracts.scheduler import ScheduledTrigger, ScheduleView
 
 
 class TaskStatus(StrEnum):
@@ -76,6 +77,7 @@ class OperationAction(StrEnum):
     ORDER_QUERY = "order_query"
     ORDER_CANCEL = "order_cancel"
     ORDER_RETRY = "order_retry"
+    POOL_POLL = "pool_poll"
 
 
 class OperationTrigger(StrEnum):
@@ -261,6 +263,18 @@ class Core(Protocol):
     管理、CLI 与调度共用的请求及查询 seam，后续装配负责驱动工作。
     """
 
+    def schedule_view(self) -> "ScheduleView":
+        """
+        返回同一核心的可靠未来计划依据，检测时间跳变。
+        """
+        ...
+
+    def submit_triggers(self, triggers: tuple["ScheduledTrigger", ...]) -> tuple[TaskProgress, ...]:
+        """
+        可信调度专用整轮接收，不映射为 HTTP 客户端参数。
+        """
+        ...
+
     def get_management(self) -> "ManagementState":
         """
         返回已提交管理集合，不执行业务计算或外部请求。
@@ -281,31 +295,31 @@ class Core(Protocol):
 
     def automation_settings(self) -> "AutomationSettings":
         """
-        查询自动化设置；未装配时返回明确关闭的初始设置。
+        查询可靠的卖出频率与独立原单跟踪设置。
         """
         ...
 
     def automation_preview(self, side: str) -> "AutomationPreview":
         """
-        查询后续算法提供的确认范围，未接通时包含 blocker。
+        查询当前配置、持仓、代次及准入对应的确认范围与 blocker。
         """
         ...
 
     def automation_change(self, request: "AutomationChange") -> "CommandResult":
         """
-        转发共享授权命令；未接通返回 pending，不伪造授权成功。
+        幂等保存双侧独立授权，关闭再开启不复活旧任务。
         """
         ...
 
     def save_automation_settings(self, settings: "AutomationSettings") -> "AutomationSettings":
         """
-        保存设置，未装配时明确拒绝。
+        可靠保存独立跟踪与频率，不改变双侧授权。
         """
         ...
 
     def recover_time(self, request: "TimeRecoveryRequest") -> "CommandResult":
         """
-        复核后恢复时间范围，未接通返回 pending。
+        重新核验当前日期、阶段与完整日历覆盖后只解除指定时间范围。
         """
         ...
 

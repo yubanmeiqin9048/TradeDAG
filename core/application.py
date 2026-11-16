@@ -46,10 +46,13 @@ from contracts.recovery import (
     RecoveryState,
     ResumeRequest,
 )
+from contracts.scheduler import ScheduledTrigger, ScheduleView
 from contracts.storage import CommitOutcome, Storage
 from contracts.terminal import LateEvidence, QueryResult
+from core.automation import AutomationService
 from core.reconciliation import validate_query
 from core.recovery import prepare_recovery
+from core.time_safety import TimeSafety
 from core.workflow import Workflow
 
 BEIJING = timezone(timedelta(hours=8))
@@ -88,9 +91,125 @@ class Application:
         self._catalog = catalog
         self._evidence = evidence
         self._market_cache = market_cache
-        self._automation = automation
+        self._automation = automation or AutomationService(storage, clock, self._automation_ready)
         self._running: set[str] = set()
         self._identities = identities
+        self._time_safety = TimeSafety(storage, clock, workflow.verify_time_recovery)
+        workflow.bind_time_safety(self._time_safety)
+        workflow.bind_calendar_cache(market_cache)
+        if automation is None:
+            assert isinstance(self._automation, AutomationService)
+            self._automation.time_recovery = self._time_safety.recover
+
+    def _automation_ready(self) -> bool:
+        if self._workflow.automation_ready():
+            return True
+        summary = (
+            self._evidence.public_availability(
+                self._identities, self._workflow.account_id, self._clock.now().astimezone(BEIJING)
+            )
+            if self._evidence
+            else ()
+        )
+        required = {"terminal:xiadan", "source:calendar", "source:quotes"}
+        return required <= {group for group, available, _ in summary if available} and self._workflow.terminal_ready()
+
+    def schedule_view(self) -> ScheduleView:
+        """
+        只返回可靠配置、持仓与设置，运行时钟跳变先持久暂停。
+        """
+        self._workflow.observe_calendar_conflicts()
+        self._time_safety.check()
+        with self._lock, self._storage.transaction() as transaction:
+            pools = tuple(
+                sorted(
+                    transaction.configurations(),
+                    key=lambda item: (item.configuration.processing_order if item.configuration else 0, item.pool_id),
+                )
+            )
+            return ScheduleView(
+                self._clock.now(),
+                pools,
+                tuple(
+                    sorted({holding.pool_id for holding in transaction.get_ledger().holdings if holding.quantity > 0})
+                ),
+                transaction.get_recovery().authorization,
+                transaction.get_scheduler(),
+            )
+
+    def submit_triggers(self, triggers: tuple[ScheduledTrigger, ...]) -> tuple[TaskProgress, ...]:
+        """
+        可信调度整轮与原身份同事务接收，可靠提交后才公布到唯一核心队列。
+        """
+        deadline = Deadline(self._clock.monotonic() + self._timeout_seconds)
+        self._check_accepting()
+        self._time_safety.check()
+        with self._lock, self._storage.transaction() as transaction:
+            self._check_accepting()
+            scheduler = transaction.get_scheduler()
+            recovery = transaction.get_recovery()
+            tasks, accepted = [], []
+            for trigger in triggers:
+                request = trigger.request
+                previous = transaction.get_task(request.request_id)
+                if previous:
+                    if (previous.request.action, previous.request.pool_id) != (request.action, request.pool_id):
+                        raise RequestConflict("该请求已有不同股池或动作。")
+                    tasks.append(previous)
+                    continue
+                if request.trigger != OperationTrigger.AUTOMATIC or request.action not in (
+                    OperationAction.POOL_POLL,
+                    OperationAction.SELL,
+                    OperationAction.ORDER_QUERY,
+                ):
+                    raise ContractViolation("仅接收可信调度轮询、卖出或原单跟踪。")
+                if request != OperationRequest(
+                    request.request_id, request.pool_id, request.action, OperationTrigger.AUTOMATIC
+                ):
+                    raise ContractViolation("调度请求不得附带人工目标或证券身份。")
+                now = self._clock.now().astimezone(BEIJING)
+                if trigger.epoch != scheduler.epoch or not 0 <= (now - trigger.scheduled_at).total_seconds() < 1:
+                    continue
+                if request.action == OperationAction.ORDER_QUERY:
+                    if not scheduler.settings.order_tracking:
+                        continue
+                    snapshot = ConfigurationSnapshot(str(uuid4()), 0, "", "", Decimal(0), (), 0, False)
+                else:
+                    snapshot = transaction.get_configuration(request.pool_id)
+                    config = snapshot.configuration
+                    if config is None or snapshot.version != trigger.configuration_version or scheduler.pauses:
+                        continue
+                    if request.action == OperationAction.POOL_POLL and (
+                        not config.polling_enabled
+                        or not config.polling_start <= now.strftime("%H:%M") < config.polling_end
+                    ):
+                        continue
+                    if request.action == OperationAction.SELL and (
+                        not recovery.authorization.sell.enabled
+                        or recovery.authorization.sell.generation != trigger.generation
+                    ):
+                        continue
+                context = RunContext(
+                    request.request_id,
+                    str(uuid4()),
+                    request.pool_id,
+                    now.date(),
+                    snapshot.version,
+                    snapshot.snapshot_id,
+                )
+                task = TaskProgress(request, context, snapshot, TaskStatus.QUEUED, created_at=now, updated_at=now)
+                transaction.put_task(task)
+                tasks.append(task)
+                accepted.append(trigger)
+            if not accepted:
+                return tuple(tasks)
+            transaction.put_scheduler(replace(scheduler, admissions=(*scheduler.admissions, *accepted)))
+            if transaction.commit() != CommitOutcome.COMMITTED:
+                raise StorageUnavailable("调度整轮接收未可靠保存，旧轮次不补跑。")
+            for trigger in accepted:
+                self._pending.append(trigger.request.request_id)
+                self._deadlines[trigger.request.request_id] = deadline
+            return tuple(tasks)
 
     def stop_accepting(self) -> None:
         """
@@ -174,6 +293,8 @@ class Application:
         """
         查询已提交的配置、原任务、原单和账本，由领域合同提供预算及份额投影。
         """
+        self._workflow.observe_calendar_conflicts()
+        self._time_safety.check()
         with self._lock, self._storage.transaction() as transaction:
             snapshots = tuple(
                 sorted(
@@ -183,6 +304,7 @@ class Application:
             )
             ledger = transaction.get_ledger()
             recovery = transaction.get_recovery()
+            time_pauses = tuple((item.scope, item.reason) for item in transaction.get_scheduler().pauses)
             tasks = tuple(
                 replace(task, running=task.request.request_id in self._running) for task in self._storage.tasks()
             )
@@ -289,6 +411,7 @@ class Application:
             histories,
             summary,
             next((available for group, available, _ in summary if group == "terminal:xiadan"), False),
+            time_pauses,
         )
 
     def acceptance_evidence(self, record: AcceptanceRecord) -> None:
@@ -301,48 +424,41 @@ class Application:
 
     def automation_settings(self) -> AutomationSettings:
         """
-        查询 #53 设置，未接通时保持默认关闭授权与独立跟踪配置。
+        查询可靠的独立原单跟踪及卖出频率。
         """
-        return self._automation.settings() if self._automation else AutomationSettings()
+        return self._automation.settings()
 
     def automation_preview(self, side: str) -> AutomationPreview:
         """
-        保留预览路径；算法未接通时明确阻断，不能冒充可启用。
+        预览绑定当前配置、持仓、暂停与独立验收，读取不授权。
         """
-        if self._automation:
-            return self._automation.preview(side)
-        with self._storage.transaction() as transaction:
-            return AutomationPreview(
-                side, False, "", ("自动授权与未来调度能力尚未就绪。",), transaction.configurations()
-            )
+        self._workflow.observe_calendar_conflicts()
+        self._time_safety.check()
+        return self._automation.preview(side)
 
     def automation_change(self, request: AutomationChange) -> CommandResult:
         """
-        接入共享授权命令，pending 不是已保存或已授权。
+        与配置变更共用锁，幂等授权不复活旧代次。
         """
-        return (
-            self._automation.change(request)
-            if self._automation
-            else CommandResult("pending", "自动授权能力尚未就绪，当前未启用。")
-        )
+        with self._lock:
+            self._check_accepting()
+            return self._automation.change(request)
 
     def save_automation_settings(self, settings: AutomationSettings) -> AutomationSettings:
         """
-        未接通不得回显设置假称已保存。
+        可靠保存独立跟踪设置，不改变双侧授权。
         """
-        if self._automation is None:
-            raise ContractViolation("自动化设置能力尚未就绪，尚未保存。")
-        return self._automation.save_settings(settings)
+        with self._lock:
+            self._check_accepting()
+            return self._automation.save_settings(settings)
 
     def recover_time(self, request: TimeRecoveryRequest) -> CommandResult:
         """
         由 #53 实际核验，不走普通暂停恢复绕过时间门禁。
         """
-        return (
-            self._automation.recover_time(request)
-            if self._automation
-            else CommandResult("pending", "时间与日历恢复能力尚未就绪，暂停未解除。")
-        )
+        with operation_budget(Deadline(self._clock.monotonic() + self._timeout_seconds)), self._execution, self._lock:
+            self._check_accepting()
+            return self._automation.recover_time(request)
 
     def catch_up(self, request: RecoveryCatchUp) -> CommandResult:
         """
@@ -366,6 +482,8 @@ class Application:
         """
         deadline = Deadline(self._clock.monotonic() + self._timeout_seconds)
         self._check_accepting()
+        if request.action == OperationAction.POOL_POLL:
+            raise RequestConflict("股池轮询仅允许可信调度入口，人工不能伪造调度动作。")
         with self._lock, self._storage.transaction() as transaction:
             with self._admission:
                 if self._stopped:
@@ -550,7 +668,15 @@ class Application:
             with self._lock:
                 if not self._pending:
                     return None
-                request_id = self._pending.popleft()
+
+                def priority(request_id: str) -> tuple[int, str]:
+                    pending = self._storage.get_task(request_id)
+                    assert pending is not None
+                    configuration = pending.snapshot.configuration
+                    return (configuration.processing_order if configuration else 0, pending.context.pool_id)
+
+                request_id = min(self._pending, key=priority)
+                self._pending.remove(request_id)
                 task = self._storage.get_task(request_id)
                 assert task is not None
                 deadline = self._deadlines.pop(request_id)
@@ -592,6 +718,20 @@ class Application:
                 return result
 
     def _run(self, task: TaskProgress) -> TaskProgress:
+        if task.request.action == OperationAction.POOL_POLL:
+            if not self._workflow.poll_current(task):
+                return self._workflow.save_progress(
+                    replace(task, status=TaskStatus.BLOCKED, message="轮询窗口、日期或计划已失效，不补跑。")
+                )
+            if self._pools is not None:
+                task = self._workflow.pull_candidates(task, self._pools)
+                if task.status != TaskStatus.COMPLETED:
+                    return task
+            return self._workflow.execute(
+                task,
+                published=self._pools is not None,
+                screening_only=not self._workflow.automatic_current(task, Side.BUY),
+            )
         if task.request.action in (OperationAction.STATUS_CHECK, OperationAction.ORDER_QUERY):
             originals = tuple(
                 saved

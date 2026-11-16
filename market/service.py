@@ -9,6 +9,7 @@ from math import isfinite
 from uuid import uuid4
 
 from contracts.common import Clock, Deadline, Security, current_deadline
+from contracts.errors import ContractViolation
 from contracts.market import (
     CalendarDay,
     CalendarRequest,
@@ -455,6 +456,50 @@ class MarketService:
         )
         self.cache.put_calendar(result)
         return result
+
+    def reconcile_calendars(
+        self, requests: tuple[CalendarRequest, ...], deadline: Deadline
+    ) -> tuple[CalendarResult, ...]:
+        """
+        全覆盖直接重取，不用旧缓存补缺；全部验证后才原子替换冲突。
+        """
+        results = []
+        for request in requests:
+            primary = self.primary.calendar(request.start, request.end, deadline)
+            supplement = self.supplement.calendar(request.start, request.end, deadline)
+            days = []
+            for trading_date in _dates(request.start, request.end):
+                observations = tuple(
+                    day for day in (*primary.days, *supplement.days) if day.trading_date == trading_date
+                )
+                states = {day.is_trading_day for day in observations if day.is_trading_day is not None}
+                evidence = tuple(item for day in observations for item in day.evidence)
+                if (
+                    len(states) != 1
+                    or not evidence
+                    or any(not 0 <= (self.clock.now() - item.fetched_at).total_seconds() <= 86400 for item in evidence)
+                ):
+                    raise ContractViolation("完整日历重取存在缺口、冲突或无效原始获取时间。")
+                days.append(CalendarDay(trading_date, next(iter(states)), evidence))
+            results.append(CalendarResult(request, tuple(days), ResultStatus.AVAILABLE))
+        frozen = tuple(results)
+        by_date: dict[date, bool] = {}
+        for result in frozen:
+            for day in result.days:
+                assert day.is_trading_day is not None
+                if day.trading_date in by_date and by_date[day.trading_date] != day.is_trading_day:
+                    raise ContractViolation("重取的日历覆盖之间存在冲突。")
+                by_date[day.trading_date] = day.is_trading_day
+        if by_date.get(self._today()) is not True:
+            raise ContractViolation("当前北京自然日未确认交易日，不能解除日历暂停。")
+        if self.cache.writer is not None:
+            self.cache.writer.reconcile_calendar_cache(frozen)
+        for result in frozen:
+            self._calendars[result.request] = result
+            for day in result.days:
+                self._calendar_conflicts.pop(day.trading_date, None)
+                self._calendar_observed[day.trading_date] = day
+        return frozen
 
     def _merge(self, primary: DailyBar | None, supplement: DailyBar | None, issues: list[MarketIssue]) -> DailyBar:
         base = primary if primary is not None else supplement

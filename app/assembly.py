@@ -157,6 +157,7 @@ def assemble_modules(
         mode=config.mode,
         send_gate=gate,
         selling=SellingService(),
+        calendar_recovery=market,
     )
     return Application(
         storage,

@@ -92,6 +92,7 @@ class ManagementState:
     histories: tuple[HistoryResult, ...] = ()
     acceptance_summary: tuple[tuple[str, bool, str], ...] = ()
     terminal_accepted: bool = False
+    time_pauses: tuple[tuple[str, str], ...] = ()
 
 
 class AcceptanceRecords(Protocol):
@@ -123,7 +124,7 @@ class AcceptanceRecords(Protocol):
 @dataclass(frozen=True)
 class AutomationSettings:
     """
-    自动卖出频率和独立原单跟踪开关，由 #53 持久化。
+    自动卖出频率和独立原单跟踪开关，持久化独立于双侧自动授权。
     """
 
     sell_interval_seconds: int = 5
@@ -146,7 +147,7 @@ class AutomationChange:
 @dataclass(frozen=True)
 class AutomationPreview:
     """
-    实际确认范围及不可放行原因；token 由 #53 产生并复核。
+    实际确认范围及不可放行原因；token 绑定完整配置、持仓和该侧代次。
     """
 
     side: str
@@ -181,7 +182,7 @@ class CommandResult:
 
 class AutomationControl(Protocol):
     """
-    #53 注入唯一核心的自动授权与时间恢复能力，不得另持执行队列。
+    注入唯一核心的自动授权与时间恢复能力，不得另持执行队列。
     """
 
     def settings(self) -> AutomationSettings:
