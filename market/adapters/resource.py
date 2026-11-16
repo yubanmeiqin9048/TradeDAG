@@ -2,6 +2,7 @@
 托管 SDK 串行调用；超时仅终止等待，在途工作继续持锁，关闭不得假退出。
 """
 
+from _thread import LockType
 from collections.abc import Callable
 from threading import Event, Lock, Thread
 from typing import TypeVar
@@ -16,7 +17,7 @@ class SerialResource:
     构造不启动线程；锁可由 BaoStock 全局会话共享，关闭失败可重复等待。
     """
 
-    def __init__(self, clock: Clock, gate: Lock | None = None) -> None:
+    def __init__(self, clock: Clock, gate: LockType | None = None) -> None:
         self.clock = clock
         self.gate = gate if gate is not None else Lock()
         self.closing = False

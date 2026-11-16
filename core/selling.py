@@ -167,7 +167,9 @@ def execute_sell(workflow: "Workflow", task: TaskProgress, selling: SellingRules
             transaction.put_ledger(workflow._observed_pauses(current, task, result))
             recovery = transaction.get_recovery()
             if recovery.boundary is not None:
-                transaction.put_recovery(observe_account(recovery, current, result, workflow._clock.now()))
+                transaction.put_recovery(
+                    observe_account(recovery, current, result, workflow._clock.now(), tasks=workflow._storage.tasks())
+                )
             transaction.put_task(task)
             commit(transaction)
         ledger = workflow._storage.get_ledger()

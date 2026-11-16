@@ -209,7 +209,9 @@ class RecoveryService:
             and validate_query(result, observation.request, self._account_id, self._clock.now())
         )
         if result is not None and result.account_id == self._account_id:
-            state = observe_account(state, ledger, result, self._clock.now(), reliable=reliable)
+            state = observe_account(
+                state, ledger, result, self._clock.now(), reliable=reliable, tasks=self._storage.tasks()
+            )
         unresolved = set(state.unresolved_stocks)
         if security and not isinstance(request, ResumeRequest):
             unresolved.add(security)
@@ -240,9 +242,11 @@ class RecoveryService:
         if observation.result is None or observation.error:
             ledger = pause(ledger, None, "账户查询不可用，保留原观察与全账户暂停。", self._clock)
             if observation.result is not None and observation.result.account_id == self._account_id:
-                state = observe_account(state, ledger, observation.result, self._clock.now(), reliable=False)
+                state = observe_account(
+                    state, ledger, observation.result, self._clock.now(), reliable=False, tasks=self._storage.tasks()
+                )
         else:
-            state = observe_account(state, ledger, observation.result, self._clock.now())
+            state = observe_account(state, ledger, observation.result, self._clock.now(), tasks=self._storage.tasks())
             for security in state.unresolved_stocks:
                 ledger = pause(ledger, security, "账户观察与已证明数量存在未核对差异。", self._clock)
         state = replace(
@@ -369,7 +373,7 @@ class RecoveryService:
                             else TaskStatus.REVIEW_REQUIRED,
                         )
                     )
-                state = observe_account(state, ledger, result, self._clock.now())
+                state = observe_account(state, ledger, result, self._clock.now(), tasks=tuple(combined.values()))
                 assert state.boundary is not None
                 system_refs = {
                     order.reconciled_reference or (order.send_evidence.reference if order.send_evidence else None)
@@ -617,7 +621,9 @@ class RecoveryService:
                 if sells > balance:
                     raise ContractViolation("当日外卖超过此前外部份额，不能借当日或未来买入及股池份额覆盖。")
                 balance += buys - sells
-            state = observe_account(state, self._storage.get_ledger(), result, self._clock.now())
+            state = observe_account(
+                state, self._storage.get_ledger(), result, self._clock.now(), tasks=self._storage.tasks()
+            )
             delta = balance - current.external_quantity
             quantities = tuple(
                 replace(item, external_quantity=balance, expected_quantity=item.expected_quantity + delta)
@@ -819,7 +825,7 @@ class RecoveryService:
                     raise ContractViolation("核后股池数量或账户真实数量与人工归属不一致。")
                 if state.boundary is not None:
                     was_unresolved = security in state.unresolved_stocks
-                    state = observe_account(state, ledger, result, self._clock.now())
+                    state = observe_account(state, ledger, result, self._clock.now(), tasks=self._storage.tasks())
                     current = next(item for item in state.quantities if item.security == security)
                     if current.expected_quantity != current.observed_quantity:
                         raise ContractViolation("原单核对后仍存在未核对账户差异。")
@@ -901,7 +907,9 @@ class RecoveryService:
             )
             if observation.result is None or observation.error:
                 raise ContractViolation("恢复查询整体不可用。")
-            state = observe_account(state, self._storage.get_ledger(), observation.result, self._clock.now())
+            state = observe_account(
+                state, self._storage.get_ledger(), observation.result, self._clock.now(), tasks=tasks
+            )
             ledger = self._storage.get_ledger()
             boundary = state.boundary
             today = self._clock.now().astimezone(BEIJING).date()

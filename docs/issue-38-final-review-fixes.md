@@ -39,3 +39,17 @@ DB12 不升级。既有 DB8、9、10、两类11、12 的精确维护矩阵和 fo
 完整 pytest 后仅对日历序列化加了兼容性条件：旧正常及旧文案冲突继续原 JSON 形状，新文案 typed 冲突保留可选字段；该最终调整由上述 45 项与根检查实际复验，未再次重复 full。无 Web 变更，不重复已完成的 Web25/check/build。
 
 未构建 wheel、未安装、未运行 portable、未执行实际 Linux/Windows GitHub CI；按主代理安排交 freshmerger 运行最终发行和 CI。未 push、开 PR、关票、改全局 Git 身份或用户进程。
+
+## 2026-11-16：Spec 复核与 Python 3.12 CI 收集修复
+
+继续同一工作树，先合并最新 `codex/spec-38` 至 `edbde3f1943866091eccf201be1baa41b08c1524`。本轮范围仅为 `final-review-spec-recheck.md` 两处关联缺陷及 CI 43798885652 的 Python 3.12 收集失败。
+
+| 缺陷 | 实际红灯 | 最小修复与绿灯 |
+| --- | --- | --- |
+| 同账户／日期／合同引用直接视为系统原单，漏过身份矛盾 | 公共用例以系统已拒绝原单和独立股池复现 security、side、quantity、limit_price 四种冲突；原实现继续发送，零新增发送断言失败。首轮夹具被已有批次规则拦截，改为独立股池后确认缺陷红灯 | 系统引用命中后继续核对计划证券、方向、原数量及限价，并核对累计成交回退与终态证据变化；矛盾加入双方相关证券的持久未决。四种用例均通过，普通空查询及 SQLite 重开后仍保留原证据和零新增发送。 |
+| 账户观察未携带系统任务，accepted 单被锁存为外部未决 | 公共 accepted→query_account 用例两个参数分支均在“系统证券不应进入外部未决”断言失败 | recovery、workflow、selling 的账户观察入口传入对应系统任务快照，共用上述完整身份判断。成交核算后显式 resume 成功；跨日缺历史时原单仍 accepted／review_required，预占保留、resume 失败且不重发。两分支均通过。 |
+| Python 3.12 `threading.Lock` 为工厂，`Lock \| None` 在导入时求值失败 | 实际 Linux CI pytest 收集 13 errors，同源于 `market/adapters/resource.py:19`；本机将 `threading.Lock` 替换为 `_thread.allocate_lock` 后复现注解 TypeError | 构造参数改用标准库 `_thread.LockType \| None`，同样工厂语义下导入及注解读取通过。扫描相关根目录未发现其他 `Lock`／`RLock` 联合类型同类用法。CI 矩阵设 `fail-fast: false`，保留全部检查目标与双平台。 |
+
+本轮实际执行：六个新增公共参数用例先红后绿（最终 6 passed）；完整 `pytest -q` 为 **714 passed、44 subtests passed，103.57 秒**，只有既有 Starlette/httpx 弃用提示。全部根目标 `ruff check`、`ruff format --check`（163 文件）、显式主 venv 的 `ty check` 及同目标 `ty --python-platform linux --python-version 3.12` 均通过，`git diff --check` 通过。
+
+本轮运行环境仍为 Windows CPython 3.14，工厂语义复现与 Linux/3.12 类型检查不等于实际 Python 3.12／Linux 执行。实际双平台 CI、最终 wheel／安装／portable 由 freshmerger 验证；本 worker 未重复发行、Web、架构或 clean-core 验证，未新增范围、schema 或依赖。

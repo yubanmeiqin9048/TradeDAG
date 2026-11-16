@@ -1218,7 +1218,7 @@ class Workflow:
                 task = replace(task, orders=tuple(orders), status=status, queries=(*task.queries, observation))
                 ledger = self._observed_pauses(ledger, task, result)
                 recovery = transaction.get_recovery()
-                recovery = observe_account(recovery, ledger, result, self._clock.now())
+                recovery = observe_account(recovery, ledger, result, self._clock.now(), tasks=self._storage.tasks())
                 transaction.put_recovery(recovery)
                 for security in recovery.unresolved_stocks:
                     ledger = self._add_pause(ledger, security, "账户观察与已证明数量存在未核对差异。")
@@ -1241,7 +1241,7 @@ class Workflow:
                 ledger = self._add_pause(ledger, order.plan.security, "原单结果未决，保留预占待核对。")
         recovery = self._storage.get_recovery()
         if recovery.boundary is not None:
-            observed = observe_account(recovery, ledger, result, self._clock.now())
+            observed = observe_account(recovery, ledger, result, self._clock.now(), tasks=self._storage.tasks())
             for security in observed.unresolved_stocks:
                 ledger = self._add_pause(ledger, security, "账户观察与已证明数量存在未核对差异。")
         return ledger
@@ -1260,7 +1260,9 @@ class Workflow:
             ledger = self._add_pause(transaction.get_ledger(), None, observation.error)
             recovery = transaction.get_recovery()
             if observation.result is not None and observation.result.account_id == self.account_id:
-                recovery = observe_account(recovery, ledger, observation.result, self._clock.now(), reliable=False)
+                recovery = observe_account(
+                    recovery, ledger, observation.result, self._clock.now(), reliable=False, tasks=self._storage.tasks()
+                )
                 transaction.put_recovery(recovery)
             for order in current.orders:
                 ledger = self._add_pause(ledger, order.plan.security, "查询未完成可靠核算，保留原单事实及预占。")
