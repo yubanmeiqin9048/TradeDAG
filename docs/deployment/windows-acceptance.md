@@ -17,7 +17,7 @@
 
 脚本先在 web 离线安装并构建，仅清 static；构建机用 `build --wheel --no-isolation` 生成项目 wheel，再从 wheelhouse 离线安装 wheel 到 app，避免对源码进行隐式隔离构建。复制 runtime、trading.cmd 与本说明，保留失败产物供排查；拒绝覆盖已有发行。`NpmCache` 可省略，此时用默认 npm 缓存。
 
-从任意当前目录运行包内 `trading.cmd --help`、非法命令、含空格数据路径的 init/backup/migrate/restore。核对帮助退出0、非法参数退出2、已有现场 init退出1且字节不变、合法维护退出0；两入口行为一致。资源必须取自 app/web/static，生产机器不需要 Node。核对五页面、全部引用资产、API/不存在资产404和本机Host限制。源码及安装隔离验证事实见仓库 `docs/issue-55-verification.md`。
+从任意当前目录运行包内 `trading.cmd --help`、非法命令、含空格数据路径的 init/backup/migrate/restore。核对帮助退出0、非法参数退出2、已有现场 init退出1且字节不变、合法维护退出0；两入口行为一致。资源必须取自 app/web/static，生产机器不需要 Node。核对五页面、全部引用资产、API/不存在资产404和本机Host限制。源码及安装隔离验证事实见 [#55 验证记录](https://github.com/yubanmeiqin9048/trading/issues/55#issuecomment-6907797890)。
 
 ## 开发期旧现场的一次切换
 
@@ -40,7 +40,7 @@
 & 'C:\发行\Lightweight Trading\trading.cmd' restore --data-dir 'C:\本机数据' --backup 'C:\本机备份\完整备份'
 ```
 
-普通启动仅接受 DB12。显式迁移只接受经过精确结构与记录合同校验的新格式 DB8–DB11；版本矩阵见仓库 `docs/issue-54-verification.md`。维护先私有备份，校验config与DB实例、版本、文件集合/size/hash，再替换；中断的 maintenance.json 保留并阻普通启动，勿手工删除以放行。坏备份不覆盖当前，损坏现场先保存原始 forensic字节。成功恢复后双自动关、账户暂停，保留任务、未知事实、审计、预占及行情缓存/额度。
+普通启动仅接受 DB12。显式迁移只接受经过精确结构与记录合同校验的新格式 DB8–DB11；版本矩阵见 [#54 验证记录](https://github.com/yubanmeiqin9048/trading/issues/54#issuecomment-6907796926)。维护先私有备份，校验config与DB实例、版本、文件集合/size/hash，再替换；中断的 maintenance.json 保留并阻普通启动，勿手工删除以放行。坏备份不覆盖当前，损坏现场先保存原始 forensic字节。成功恢复后双自动关、账户暂停，保留任务、未知事实、审计、预占及行情缓存/额度。
 
 备份后缺失成交需完整历史与原身份逐笔追补；同总量不代表无差异。补核成功后另行解除已证实范围暂停，clock/calendar按独立时间恢复接口核对。自动开关仍须当前范围预览和明确确认，历史格点不补跑。
 

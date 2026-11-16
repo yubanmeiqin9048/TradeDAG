@@ -81,7 +81,7 @@ trading migrate --data-dir /本机数据
 trading restore --data-dir /本机数据 --backup /本机备份/完整备份目录
 ```
 
-三个维护入口须停机并取得同一目录锁。普通打开只接受 DB12，不隐式升级。新格式 DB8/9/10 和两个精确 DB11 形态可显式迁到 DB12；旧 backend 的 0001–0010 链、旧配置与旧备份不导入。新格式版本矩阵见 [#54 验证](docs/issue-54-verification.md)。备份精确包含 config.toml、trading.sqlite3、manifest.json，校验版本、实例、大小、SHA256 和记录合同；秘密不进入清单。替换前保存当前一致副本或原损坏字节，权限失败先于复制秘密。中断保留维护标记及现场，普通 open/init 不会清除标记。
+三个维护入口须停机并取得同一目录锁。普通打开只接受 DB12，不隐式升级。新格式 DB8/9/10 和两个精确 DB11 形态可显式迁到 DB12；旧 backend 的 0001–0010 链、旧配置与旧备份不导入。新格式版本矩阵见 [#54 验证](https://github.com/yubanmeiqin9048/trading/issues/54#issuecomment-6907796926)。备份精确包含 config.toml、trading.sqlite3、manifest.json，校验版本、实例、大小、SHA256 和记录合同；秘密不进入清单。替换前保存当前一致副本或原损坏字节，权限失败先于复制秘密。中断保留维护标记及现场，普通 open/init 不会清除标记。
 
 恢复关闭双自动并保留账户暂停，需完整历史和逐笔追补，总持仓相同不足以通过。公开 `Core.catch_up`、`reconcile_external`、`resume` 分别对应详细补核、日常外部成交核对和独立解除指定暂停；时间异常另需 `recover_time`。HTTP 路径保持 `/api/recovery/catch-up`、`/api/orders/reconcile-external`、`/api/recovery/resume`。解除暂停不会开启自动开关或重放旧任务。
 
@@ -102,7 +102,7 @@ npm --prefix web run build
 python -m build --wheel --no-isolation
 ```
 
-工作树共享工具时为 ty 指定 `--python`。Web 开发命令 `npm --prefix web run dev` 保留 `/api` 到本机后端代理，正式操作联调用同源构建页；写请求校验精确 Origin、Host 和本机客户端。Vite 仅清理 `web/static`；提交前端修改时提交产物。Node 26 的 Web Storage 标志同时传给 Vitest worker。CI 检查 Linux/Windows 根 Python 与 Web，完整发行的仓库外安装、无实现依赖核心及隔离便携演练记录见 [#55 验证](docs/issue-55-verification.md)。
+工作树共享工具时为 ty 指定 `--python`。Web 开发命令 `npm --prefix web run dev` 保留 `/api` 到本机后端代理，正式操作联调用同源构建页；写请求校验精确 Origin、Host 和本机客户端。Vite 仅清理 `web/static`；提交前端修改时提交产物。Node 26 的 Web Storage 标志同时传给 Vitest worker。CI 检查 Linux/Windows 根 Python 与 Web，完整发行的仓库外安装、无实现依赖核心及隔离便携演练记录见 [#55 验证](https://github.com/yubanmeiqin9048/trading/issues/55#issuecomment-6907797890)。
 
 ## 许可证与验收边界
 

@@ -28,7 +28,7 @@ web
 
 ## Evidence on Hand
 
-事实来源为 GitHub #38 及其引用决议、#17 保留业务合同，离线验证记录见 docs 中对应工单说明。离线替身与安装验证不构成在线来源、实盘、Windows 终端或便携包现场验收证据，页面只展示可靠记录。
+事实来源为 GitHub #38 及其引用决议、#17 保留业务合同，离线验证正文见 [#38 归档索引](https://github.com/yubanmeiqin9048/trading/issues/38#issuecomment-6907825974)及对应工单评论。离线替身与安装验证不构成在线来源、实盘、Windows 终端或便携包现场验收证据，页面只展示可靠记录。
 
 ## Product Principles
 
