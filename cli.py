@@ -66,8 +66,6 @@ def initialize(directory: Path) -> None:
         snapshot = ConfigurationSnapshot(
             str(uuid4()), 1, "pool-1", configuration.source, Decimal(0), (), 0, False, configuration, datetime.now(UTC)
         )
-        storage = SQLiteStorage.initialize(directory, snapshot, Ledger(Decimal(0)))
-        storage.close()
         path = directory / "config.toml"
         text = '\n[program]\nmode = "production"\noperation_timeout_seconds = 5\nhost = "127.0.0.1"\nport = 8765\n'
         for section, implementation in IMPLEMENTATIONS.items():
@@ -78,9 +76,11 @@ def initialize(directory: Path) -> None:
                 text += 'host = "127.0.0.1"\nport = 7709\n'
             elif section == "terminal":
                 text += "configured = false\ntimeout_seconds = 5\n"
-        path.write_text(path.read_text(encoding="utf-8") + text, encoding="utf-8")
         restrict_to_current_user(directory)
+        storage = SQLiteStorage.initialize(directory, snapshot, Ledger(Decimal(0)), local_configuration=text)
+        storage.close()
         restrict_to_current_user(path)
+        restrict_to_current_user(directory / "trading.sqlite3")
         load_configuration(directory, environment={})
 
 
@@ -133,7 +133,9 @@ def main(argv: Sequence[str] | None = None, *, maintenance: Maintenance | None =
             if args.command == "restore" and args.backup is None:
                 raise ContractViolation("恢复必须通过 --backup 明确指定备份目录。")
             if maintenance is None:
-                raise ContractViolation("停机维护能力尚未就绪，当前未执行迁移、备份或恢复。")
+                from app.maintenance import MaintenanceService
+
+                maintenance = MaintenanceService()
             print(maintenance.run(args.command, directory, args.backup))
         else:
             import uvicorn

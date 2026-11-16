@@ -344,11 +344,13 @@ class Application:
             else CommandResult("pending", "时间与日历恢复能力尚未就绪，暂停未解除。")
         )
 
-    def catch_up(self, request: RecoveryCatchUp) -> CommandResult:
+    def catch_up(self, request: RecoveryCatchUp) -> ReconciliationAudit:
         """
-        保留 #54 补核入口并明确尚未完成；不解除任何恢复约束。
+        经同一串行核心完整补核备份差异，核算后仍须独立恢复范围。
         """
-        return CommandResult("pending", "恢复差异补核能力尚未就绪，恢复约束未解除。")
+        with operation_budget(Deadline(self._clock.monotonic() + self._timeout_seconds)), self._execution:
+            self._check_accepting()
+            return self._workflow.recovery().catch_up(request)
 
     def get_pool(self, pool_id: str) -> PoolView:
         """

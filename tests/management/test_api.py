@@ -422,7 +422,7 @@ def test_offline_evidence_survives_reopen_and_never_opens_any_market(tmp_path: P
             json={"request_id": "catch", "recovery_id": "missing", "confirmed_differences": [], "source": "独立确认"},
             headers=ORIGIN,
         ).json()["status"]
-        == "pending"
+        == "failed"
     )
     scenario.storage.close()
 

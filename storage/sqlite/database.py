@@ -2,6 +2,8 @@
 新 SQLite 基线的显式初始化与配置/数据库身份检查，不迁入已有现场。
 """
 
+import hashlib
+import os
 import tomllib
 from datetime import date
 from decimal import InvalidOperation
@@ -27,7 +29,9 @@ from storage.config import (
     REINITIALIZE,
 )
 from storage.sqlite.acceptance_records import load_acceptance
+from storage.sqlite.maintenance_guard import check_guard, clear_guard, write_guard
 from storage.sqlite.market_records import validate_market_cache
+from storage.sqlite.migrations.upgrade import read_identity
 from storage.sqlite.migrations.v0001 import initialize
 from storage.sqlite.models import (
     AcceptanceEvidenceRecord,
@@ -61,14 +65,18 @@ def _engine(path: Path) -> Engine:
     return engine
 
 
-def initialize_database(path: Path, configuration: ConfigurationSnapshot, ledger: Ledger) -> Engine:
+def initialize_database(
+    path: Path, configuration: ConfigurationSnapshot, ledger: Ledger, *, local_configuration: str = ""
+) -> Engine:
     """
     调用方须已独占目录；仅空目录可初始化，已有文件一律保留并拒绝。
     """
+    check_guard(path)
     path.mkdir(parents=True, exist_ok=True)
     if any(item.name != ".trading.lock" for item in path.iterdir()):
         raise StorageUnavailable(f"数据目录非空，不能覆盖已有配置或数据库。{REINITIALIZE}")
     instance_id = str(uuid4())
+    write_guard(path, "initialize", database_version=DATABASE_VERSION, instance_id=instance_id)
     database = path / DATABASE_FILE
     with database.open("xb"):
         pass
@@ -92,21 +100,49 @@ def initialize_database(path: Path, configuration: ConfigurationSnapshot, ledger
                 session.add(LedgerRecord(id=1, payload=dump_ledger(ledger)))
                 session.add(RecoveryRecord(id=1, payload=dump_recovery(RecoveryState())))
                 session.flush()
+        configuration_text = (
+            f'format = "{FORMAT_ID}"\nconfiguration_version = {CONFIGURATION_VERSION}\n'
+            f'database_version = {DATABASE_VERSION}\ninstance_id = "{instance_id}"\n'
+            f"{local_configuration}"
+        )
+        configuration_bytes = configuration_text.replace("\n", os.linesep).encode("utf-8")
+        database_bytes = database.read_bytes()
+        write_guard(
+            path,
+            "initialize",
+            database_version=DATABASE_VERSION,
+            instance_id=instance_id,
+            pair={
+                DATABASE_FILE: {"size": len(database_bytes), "sha256": hashlib.sha256(database_bytes).hexdigest()},
+                CONFIGURATION_FILE: {
+                    "size": len(configuration_bytes),
+                    "sha256": hashlib.sha256(configuration_bytes).hexdigest(),
+                },
+            },
+        )
         with (path / CONFIGURATION_FILE).open("x", encoding="utf-8") as file:
-            file.write(
-                f'format = "{FORMAT_ID}"\nconfiguration_version = {CONFIGURATION_VERSION}\n'
-                f'database_version = {DATABASE_VERSION}\ninstance_id = "{instance_id}"\n'
-            )
+            file.write(configuration_text)
+            file.flush()
+            os.fsync(file.fileno())
+        with database.open("r+b") as file:
+            os.fsync(file.fileno())
+        if (path / CONFIGURATION_FILE).read_bytes() != configuration_bytes:
+            raise StorageUnavailable("初始化配置文件清单不匹配，保留维护标记阻断交易。")
+        read_identity(path)
+        clear_guard(path)
     except (OSError, SQLAlchemyError):
         engine.dispose()
         raise StorageUnavailable(f"新库初始化未完成，已生成文件保留供核查。{REINITIALIZE}") from None
     return engine
 
 
-def open_database(path: Path) -> Engine:
+def open_database(path: Path, *, maintenance: bool = False) -> Engine:
     """
     配置身份、数据库身份和精确新表结构均匹配才打开，不自动建库或迁移。
     """
+    if not maintenance:
+        check_guard(path)
+    read_identity(path)
     try:
         with (path / CONFIGURATION_FILE).open("rb") as file:
             configuration = tomllib.load(file)
