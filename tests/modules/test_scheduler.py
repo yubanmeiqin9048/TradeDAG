@@ -1,0 +1,239 @@
+"""
+可控时钟经调度公共入口产生未来轮次，观察同一个核心的可靠任务。
+"""
+
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+from tests.core.test_buying import buying_scenario
+
+
+def test_http_configuration_triggers_same_core_and_keeps_independent_generation(tmp_path: Path) -> None:
+    from contracts.management import AutomationChange
+    from scheduler.service import SchedulerService
+    from tests.management.test_api import ORIGIN, http_client
+
+    scenario, storage = buying_scenario(tmp_path)
+    core = scenario.application()
+    client = http_client(core)
+    assert (
+        client.put(
+            "/api/automation/settings", headers=ORIGIN, json={"sell_interval_seconds": 8, "order_tracking": False}
+        ).status_code
+        == 200
+    )
+    preview = client.get("/api/automation/preview/buy").json()
+    assert (
+        client.post(
+            "/api/automation",
+            headers=ORIGIN,
+            json={
+                "request_id": "enable",
+                "side": "buy",
+                "enabled": True,
+                "preview_token": preview["preview_token"],
+                "confirmed_pool_ids": ["pool-1"],
+            },
+        ).status_code
+        == 200
+    )
+    scheduler = SchedulerService(core, scenario.clock)
+    scheduler.rebuild()
+    scenario.clock.current += timedelta(seconds=30)
+    scenario.clock.seconds += 30
+    scheduler.dispatch()
+    progress = core.run_next()
+    assert progress is not None and progress.request.action.value == "pool_poll"
+    assert len(scenario.terminal.sent) == 2
+    generation = core.get_recovery().authorization.buy.generation
+    assert core.automation_change(AutomationChange("off", "buy", False)).status == "passed"
+    assert core.get_recovery().authorization.buy.generation == generation + 1
+    assert core.get_recovery().authorization.sell.generation == 0
+    storage.close()
+
+
+def test_future_poll_ticks_skip_missed_rounds_and_keep_original_operation(tmp_path: Path) -> None:
+    from scheduler.service import SchedulerService
+
+    scenario, storage = buying_scenario(tmp_path)
+    core = scenario.application()
+    scheduler = SchedulerService(core, scenario.clock)
+    scheduler.rebuild()
+    scheduler.dispatch()
+    assert core.get_management().tasks == ()
+    scenario.clock.current += timedelta(seconds=30)
+    scenario.clock.seconds += 30
+    scheduler.dispatch()
+    assert [task.request.action.value for task in core.get_management().tasks] == ["pool_poll"]
+    scheduler.dispatch()
+    assert len(core.get_management().tasks) == 1
+    scenario.clock.current += timedelta(seconds=47)
+    scenario.clock.seconds += 47
+    scheduler.dispatch()
+    assert len(core.get_management().tasks) == 1
+    storage.close()
+
+
+@pytest.mark.parametrize("late,expected", [(0, 1), (0.999, 1), (1, 0)])
+def test_poll_window_start_is_inclusive_end_exclusive_and_lateness_is_less_than_one(
+    tmp_path: Path, late: float, expected: int
+) -> None:
+    from dataclasses import replace
+
+    from contracts.management import AutomationSettings
+    from scheduler.service import SchedulerService
+
+    scenario, storage = buying_scenario(tmp_path)
+    config = scenario.snapshot.configuration
+    assert config is not None
+    with storage.transaction() as transaction:
+        transaction.put_configuration(
+            replace(scenario.snapshot, configuration=replace(config, polling_start="10:00", polling_end="10:01"))
+        )
+        transaction.commit()
+    scenario.clock.current -= timedelta(seconds=1)
+    core = scenario.application()
+    core.save_automation_settings(AutomationSettings(5, False))
+    scheduler = SchedulerService(core, scenario.clock)
+    scheduler.rebuild()
+    scenario.clock.current += timedelta(seconds=1 + late)
+    scenario.clock.seconds += 1 + late
+    scheduler.dispatch()
+    assert len(core.get_management().tasks) == expected
+    scenario.clock.current = scenario.clock.current.replace(minute=1, second=0, microsecond=0)
+    scenario.clock.seconds += 60
+    scheduler.dispatch()
+    assert len(core.get_management().tasks) == expected
+    storage.close()
+
+
+def test_poll_pause_does_not_stop_selling_or_existing_order_queries(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from contracts.management import AutomationChange, AutomationSettings
+    from scheduler.service import SchedulerService
+    from tests.core.test_selling import selling_scenario
+
+    scenario, storage = selling_scenario(tmp_path)
+    config = scenario.snapshot.configuration
+    assert config is not None
+    with storage.transaction() as transaction:
+        transaction.put_configuration(replace(scenario.snapshot, configuration=replace(config, polling_enabled=False)))
+        transaction.commit()
+    core = scenario.application()
+    preview = core.automation_preview("sell")
+    core.automation_change(AutomationChange("sell-on", "sell", True, preview.preview_token, ("pool-1", "pool-2")))
+    scheduler = SchedulerService(core, scenario.clock)
+    scheduler.rebuild()
+    scenario.clock.current += timedelta(seconds=5)
+    scenario.clock.seconds += 5
+    scheduler.dispatch()
+    assert [task.request.action.value for task in core.get_management().tasks] == ["sell", "sell", "order_query"]
+    core.automation_change(AutomationChange("sell-off", "sell", False))
+    scenario.clock.current += timedelta(seconds=5)
+    scenario.clock.seconds += 5
+    scheduler.dispatch()
+    assert [task.request.action.value for task in core.get_management().tasks] == [
+        "sell",
+        "sell",
+        "order_query",
+        "order_query",
+    ]
+    core.save_automation_settings(AutomationSettings(8, False))
+    scenario.clock.current += timedelta(seconds=5)
+    scenario.clock.seconds += 5
+    scheduler.dispatch()
+    assert len(core.get_management().tasks) == 4
+    storage.close()
+
+
+def test_same_processing_order_uses_pool_id_and_restarts_only_future_ticks(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from contracts.management import AutomationSettings
+    from scheduler.service import SchedulerService
+
+    scenario, storage = buying_scenario(tmp_path)
+    with storage.transaction() as transaction:
+        for pool_id in ("b", "a"):
+            transaction.put_configuration(replace(scenario.snapshot, pool_id=pool_id, snapshot_id=f"snap-{pool_id}"))
+        transaction.commit()
+    core = scenario.application()
+    core.save_automation_settings(AutomationSettings(5, False))
+    scheduler = SchedulerService(core, scenario.clock)
+    scheduler.rebuild()
+    scenario.clock.current += timedelta(seconds=30)
+    scenario.clock.seconds += 30
+    scheduler.dispatch()
+    assert [task.context.pool_id for task in core.get_management().tasks] == ["a", "b", "pool-1"]
+    restarted = scenario.application()
+    restarted.prepare_recovery()
+    next_scheduler = SchedulerService(restarted, scenario.clock)
+    next_scheduler.rebuild()
+    next_scheduler.dispatch()
+    assert restarted.run_next() is None
+    assert not restarted.get_recovery().authorization.buy.enabled
+    assert not restarted.get_recovery().authorization.sell.enabled
+    assert len(restarted.get_management().tasks) == 3
+    storage.close()
+
+
+def test_beijing_day_change_rebuilds_strictly_future_and_never_replays_old_poll(tmp_path: Path) -> None:
+    from contracts.management import AutomationSettings
+    from scheduler.service import SchedulerService
+
+    scenario, storage = buying_scenario(tmp_path)
+    core = scenario.application()
+    core.save_automation_settings(AutomationSettings(5, False))
+    scheduler = SchedulerService(core, scenario.clock)
+    scheduler.rebuild()
+    scenario.clock.current += timedelta(days=1)
+    scenario.clock.seconds += 86400
+    scheduler.dispatch()
+    assert core.get_management().tasks == ()
+    scenario.clock.current += timedelta(seconds=30)
+    scenario.clock.seconds += 30
+    scheduler.dispatch()
+    tasks = core.get_management().tasks
+    assert len(tasks) == 1 and tasks[0].context.trading_date.isoformat() == "2026-11-17"
+    storage.close()
+
+
+def test_close_retains_dispatch_until_clock_barrier_releases(tmp_path: Path) -> None:
+    from threading import Event, Thread
+
+    from contracts.common import Deadline
+    from scheduler.service import SchedulerService
+    from tests.fakes.scenario import ControlledClock
+
+    entered, release = Event(), Event()
+
+    class BarrierClock(ControlledClock):
+        blocking = False
+
+        def now(self):
+            if self.blocking:
+                entered.set()
+                assert release.wait(5)
+            return super().now()
+
+    scenario, storage = buying_scenario(tmp_path)
+    scenario.clock = clock = BarrierClock()
+    core = scenario.application()
+    scheduler = SchedulerService(core, clock)
+    scheduler.rebuild()
+    clock.blocking = True
+    dispatch = Thread(target=scheduler.dispatch)
+    dispatch.start()
+    assert entered.wait(5)
+    try:
+        assert scheduler.close(Deadline(100.01)) is False
+        assert core.get_ledger().cash == 10000
+    finally:
+        release.set()
+        dispatch.join(5)
+    assert scheduler.close(Deadline(101)) is True
+    assert core.get_progress("unused") is None
+    storage.close()

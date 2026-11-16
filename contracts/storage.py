@@ -5,7 +5,10 @@
 from contextlib import AbstractContextManager
 from datetime import date
 from enum import StrEnum
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from contracts.scheduler import SchedulerState
 
 from contracts.acceptance import AcceptanceRecord
 from contracts.configuration import ConfigurationSnapshot
@@ -29,6 +32,18 @@ class Transaction(Protocol):
     """
     同一事务内的任务、防重、配置与账本能力，退出未提交事务必须回滚。
     """
+
+    def get_scheduler(self) -> "SchedulerState":
+        """
+        查询本事务内调度设置、时间暂停及不可变审计。
+        """
+        ...
+
+    def put_scheduler(self, state: "SchedulerState") -> None:
+        """
+        与请求或授权同事务保存，不自行重排未来触发。
+        """
+        ...
 
     def get_pool_day(self, pool_id: str, trading_date: date) -> PoolDay | None:
         """

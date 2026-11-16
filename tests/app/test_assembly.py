@@ -16,6 +16,7 @@ from app.runtime import Runtime
 from contracts.common import Deadline
 from contracts.errors import ContractViolation
 from contracts.lifecycle import ExecutionMode
+from contracts.management import AutomationSettings
 from tests.app.test_runtime import initialized_directory
 from tests.modules.market.test_history import BaoSDK, TdxSDK
 from tests.modules.test_terminal import OfflineWindows
@@ -146,5 +147,7 @@ def test_production_constructor_does_not_create_sdk_threads_or_call_network(tmp_
     )
     assert {thread.ident for thread in enumerate_threads()} == threads_before
     assert core.get_ledger().cash == 10000
+    assert core.automation_preview("buy").blockers
+    assert core.save_automation_settings(AutomationSettings(8, False)).sell_interval_seconds == 8
     assert supervisor.close_resources(Deadline(monotonic() + 2))
     storage.close()

@@ -117,7 +117,7 @@ def pauses(state: ManagementState) -> list[dict[str, str]]:
             "message": safe_text(item.reason),
         }
         for item in state.ledger.pauses
-    ]
+    ] + [{"scope": scope, "message": safe_text(message)} for scope, message in state.time_pauses]
 
 
 def screening(value: TaskProgress | None, state: ManagementState) -> dict[str, object] | None:

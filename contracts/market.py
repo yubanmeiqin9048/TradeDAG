@@ -257,6 +257,20 @@ class HistoricalMarket(Protocol):
         ...
 
 
+class CalendarRecovery(Protocol):
+    """
+    明确恢复日历冲突的独立能力，普通行情查询不取得恢复权限。
+    """
+
+    def reconcile_calendars(
+        self, requests: tuple[CalendarRequest, ...], deadline: Deadline
+    ) -> tuple[CalendarResult, ...]:
+        """
+        显式重取全部指定覆盖，原始来源一致且完整后才解除已知日历冲突。
+        """
+        ...
+
+
 class QuoteField(StrEnum):
     """
     实时字段；价格金额为元、数量为股，TRADING 只表示本次取得的交易状态。
@@ -473,6 +487,12 @@ class MarketCacheWriter(Protocol):
     def put_calendar_cache(self, result: CalendarResult) -> None:
         """
         保存请求结果与已观察日期；冲突不得被后续正常刷新删除。
+        """
+        ...
+
+    def reconcile_calendar_cache(self, results: tuple[CalendarResult, ...]) -> None:
+        """
+        仅显式完整核对后原子替换日历冲突；普通刷新不得调用。
         """
         ...
 

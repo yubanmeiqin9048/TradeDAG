@@ -77,3 +77,35 @@ Event().wait(10)
     assert runtime.core.run_next() is None
     assert not scenario.terminal.sent
     assert runtime.close(Deadline(monotonic() + 2))
+
+
+def test_forced_exit_preserves_clock_pause_and_restart_disables_both_sides(tmp_path: Path) -> None:
+    initialized_directory(tmp_path)
+    script = """
+import os, sys
+from datetime import timedelta
+from pathlib import Path
+from app.runtime import Runtime
+from tests.app.test_runtime import isolated_assembly
+from tests.fakes.scenario import Scenario
+scenario = Scenario()
+runtime = Runtime(Path(sys.argv[1]), assemble=isolated_assembly(scenario), clock=scenario.clock)
+runtime.start()
+scenario.clock.current += timedelta(seconds=60)
+assert runtime.core.schedule_view().state.pauses[0].scope == 'clock'
+os._exit(24)
+"""
+    process = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path)], check=False, timeout=10, capture_output=True
+    )
+    assert process.returncode == 24, process.stderr.decode(errors="replace")
+    scenario = Scenario()
+    runtime = Runtime(tmp_path, assemble=isolated_assembly(scenario), clock=scenario.clock)
+    runtime.start()
+    try:
+        assert runtime.core.get_management().time_pauses[0][0] == "clock"
+        assert not runtime.core.get_recovery().authorization.buy.enabled
+        assert not runtime.core.get_recovery().authorization.sell.enabled
+        assert not scenario.terminal.sent
+    finally:
+        assert runtime.close(Deadline(110))
