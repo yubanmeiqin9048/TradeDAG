@@ -12,9 +12,9 @@ from app.config import LocalConfiguration
 from app.data_directory import DataDirectory
 from app.runtime import Runtime
 from contracts.common import Clock, Deadline
-from contracts.core import Core, OperationRequest
+from contracts.core import Core, OperationAction, OperationRequest
 from contracts.errors import ContractViolation, StorageUnavailable
-from contracts.storage import Storage
+from contracts.storage import CommitOutcome, Storage
 from contracts.terminal import TerminalCall
 from core.application import Application
 from core.send_gate import SynchronizedSendGate
@@ -24,6 +24,7 @@ from terminal.config import XiadanConfig
 from terminal.xiadan.adapter import XiadanTerminal
 from tests.app.test_configuration import configuration_text
 from tests.fakes.scenario import FixedCandidates, Scenario, SimulatedTerminal
+from tests.fakes.sqlite import CommitFaults
 from tests.modules.test_terminal import OfflineWindows
 
 
@@ -75,6 +76,47 @@ def isolated_assembly(scenario: Scenario):
         return Application(storage, clock, workflow, timeout_seconds=config.operation_timeout_seconds)
 
     return assemble
+
+
+def test_single_task_commit_failure_does_not_leave_following_query_permanently_queued(tmp_path: Path) -> None:
+    from time import sleep
+
+    initialized_directory(tmp_path)
+    scenario = Scenario()
+    entered, release = Event(), Event()
+
+    class Source(FixedCandidates):
+        def acquire(self, snapshot, trading_date):
+            entered.set()
+            assert release.wait(3)
+            return scenario.candidates.batch
+
+    scenario.candidates = Source(scenario.candidates.batch)
+    faults = CommitFaults()
+    with faults.connection_patch():
+        runtime = Runtime(tmp_path, assemble=isolated_assembly(scenario))
+        runtime.start()
+        try:
+            runtime.core.submit(OperationRequest("failed", "pool-1"))
+            assert entered.wait(2)
+            faults.fail_next_commit(CommitOutcome.FAILED)
+            release.set()
+            limit = monotonic() + 2
+            while not runtime.status().errors and monotonic() < limit:
+                sleep(0.01)
+            assert runtime.status().errors
+            runtime.core.submit(OperationRequest("next-query", "pool-1", OperationAction.STATUS_CHECK))
+            limit = monotonic() + 2
+            while monotonic() < limit:
+                progress = runtime.core.get_progress("next-query")
+                if progress is not None and progress.status.value != "queued":
+                    break
+                sleep(0.01)
+            assert progress is not None and progress.status.value != "queued"
+            assert scenario.terminal.sent == []
+        finally:
+            release.set()
+            assert runtime.close(Deadline(monotonic() + 3))
 
 
 def test_close_deadline_keeps_storage_and_lock_until_real_source_exits(tmp_path: Path) -> None:

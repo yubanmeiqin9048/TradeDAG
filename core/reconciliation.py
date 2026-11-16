@@ -6,8 +6,8 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from contracts.common import Side
-from contracts.core import OrderProgress, OrderState, TaskStatus
+from contracts.common import Security, Side
+from contracts.core import OrderProgress, OrderState, TaskProgress, TaskStatus
 from contracts.errors import ContractViolation
 from contracts.portfolio import Ledger, Portfolio, TradingPause
 from contracts.recovery import AccountQuantity, ExternalBoundary, RecoveryState
@@ -173,7 +173,13 @@ def history_covers(result: QueryResult, start: date, end: date) -> bool:
 
 
 def observe_account(
-    state: RecoveryState, ledger: Ledger, result: QueryResult, now: datetime, *, reliable: bool = True
+    state: RecoveryState,
+    ledger: Ledger,
+    result: QueryResult,
+    now: datetime,
+    *,
+    reliable: bool = True,
+    tasks: tuple[TaskProgress, ...] = (),
 ) -> RecoveryState:
     """
     锁存首次可信性和已观察差异；总量回到一致或后续完整历史都不能删除早前风险。
@@ -189,6 +195,18 @@ def observe_account(
         for security in {item.security for item in ledger.holdings}
     }
     unresolved = set(state.unresolved_stocks)
+    unresolved.update(unresolved_order_securities(state, result, today, tasks))
+    known_fills = {
+        (fill.reference.account_id, fill.fill_date, fill.fill_id): fill
+        for fill in (*ledger.fills, *state.system_fills, *state.external_fills)
+    }
+    if state.boundary is not None:
+        known_fills.update(
+            ((fill.reference.account_id, fill.fill_date, fill.fill_id), fill) for fill in state.boundary.reflected_fills
+        )
+    for fill in result.fills:
+        if known_fills.get((fill.reference.account_id, fill.fill_date, fill.fill_id)) != fill:
+            unresolved.add(fill.security)
     system = list(state.system_fills)
     reflected: tuple[FillEvidence, ...] = ()
     if boundary is None:
@@ -206,7 +224,9 @@ def observe_account(
         reflected = result.fills if reflected_valid else ()
         boundary = ExternalBoundary(today, now, trusted, reflected)
         system = list(ledger.fills)
-    for security in set(quantities) | set(positions) | set(owned):
+    for security in (
+        set(quantities) | set(positions) | set(owned) | {item.security for item in (*result.orders, *result.fills)}
+    ):
         position = positions.get(security)
         observed = position.quantity if position else 0
         if type(observed) is not int or observed < 0:
@@ -263,6 +283,67 @@ def observe_account(
         system_fills=tuple(system),
         unresolved_stocks=tuple(sorted(unresolved, key=lambda item: (item.exchange, item.code))),
     )
+
+
+def unresolved_order_securities(
+    state: RecoveryState, result: QueryResult, today: date, tasks: tuple[TaskProgress, ...] = ()
+) -> set[Security]:
+    """
+    外部原单消失不证明终结；历史跨日必须完整且保留精确原引用与累计逐笔证明。
+    """
+    observed = [order for item in state.observations if item.result for order in item.result.orders]
+    observed.extend(result.orders)
+    pending = set()
+    system_references = {
+        order.reconciled_reference or (order.send_evidence.reference if order.send_evidence else None)
+        for task in tasks
+        for order in task.orders
+    }
+    for original in observed:
+        if original.reference in system_references:
+            continue
+        matches = tuple(item for item in result.orders if item.reference == original.reference)
+        current = matches[0] if matches else None
+        if current is None or any(item != current for item in matches):
+            pending.add(original.security)
+            continue
+        fills = tuple(dict.fromkeys(item for item in result.fills if item.reference == original.reference))
+        final = (
+            current.reference.account_id == result.account_id
+            and bool(current.reference.contract_number)
+            and current.security == original.security
+            and current.side == original.side
+            and current.quantity == original.quantity
+            and current.limit_price == original.limit_price
+            and type(current.quantity) is int
+            and current.quantity > 0
+            and type(current.filled_quantity) is int
+            and 0 <= current.filled_quantity <= current.quantity
+            and _money(current.limit_price, positive=True)
+            and _money(current.filled_amount)
+            and current.filled_quantity == sum(fill.quantity for fill in fills)
+            and current.filled_amount == sum((fill.amount for fill in fills), Decimal(0))
+            and (
+                current.status == OrderStatus.FILLED
+                and current.filled_quantity == current.quantity
+                or current.full_fill
+                and current.filled_quantity == current.quantity
+                or current.status == OrderStatus.REJECTED
+                and current.filled_quantity == 0
+                or current.status == OrderStatus.CANCELLED
+                and current.cancelled_quantity == current.quantity - current.filled_quantity
+            )
+            and original.reference.order_date <= today
+            and (original.reference.order_date == today or history_covers(result, original.reference.order_date, today))
+        )
+        try:
+            for fill in fills:
+                validate_external_fill(fill, result.account_id, today)
+        except ContractViolation:
+            final = False
+        if not final:
+            pending.add(original.security)
+    return pending
 
 
 def prepare_order(

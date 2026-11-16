@@ -36,6 +36,7 @@ from contracts.factors import FactorVerdict, Screening
 from contracts.lifecycle import ExecutionMode, SendGate
 from contracts.management import BudgetView, PositionView, TimeRecoveryRequest
 from contracts.market import (
+    CalendarDayStatus,
     CalendarRecovery,
     CalendarRequest,
     CalendarResult,
@@ -143,8 +144,8 @@ class Workflow:
         """
         if self._calendar_cache is not None and self._time_safety is not None:
             cache = self._calendar_cache.read_market_cache()
-            if any(day.reason == "日历来源冲突" for day in cache.calendar_days) or any(
-                day.reason == "日历来源冲突" for result in cache.calendars for day in result.days
+            if any(day.status == CalendarDayStatus.CONFLICT for day in cache.calendar_days) or any(
+                day.status == CalendarDayStatus.CONFLICT for result in cache.calendars for day in result.days
             ):
                 self._time_safety.pause_calendar("已知日历冲突，请完整核对全部缓存覆盖后明确恢复。")
 
@@ -559,6 +560,8 @@ class Workflow:
             capacity = self._portfolio.buying_capacity(ledger, task.snapshot, account)
             inputs = self._inputs(task, inputs_market, ledger)
             items = self._buying.plan_batch(context, task.snapshot, screened, inputs, capacity, account)
+        except StorageUnavailable:
+            raise
         # 注入能力失败时保持阻断，不用旧账户或隐式规则默认值继续计划。
         except Exception:  # noqa: BLE001
             self._pause_account("账户或买入计划证据取得失败。")
@@ -678,12 +681,20 @@ class Workflow:
                     or reservation.pool_id != context.pool_id
                     or reservation.remaining_quantity != order.plan.quantity
                     or reservation.amount != order.plan.principal + order.plan.fee
-                    or any(
-                        position.security == order.plan.security and position.quantity > 0
-                        for position in fresh_account.positions
+                    or next(
+                        (
+                            position.quantity
+                            for position in fresh_account.positions
+                            if position.security == order.plan.security
+                        ),
+                        0,
                     )
+                    != sum(holding.quantity for holding in ledger.holdings if holding.security == order.plan.security)
                     or any(
-                        holding.security == order.plan.security and holding.quantity > 0 for holding in ledger.holdings
+                        holding.security == order.plan.security
+                        and holding.quantity > 0
+                        and holding.pool_id == context.pool_id
+                        for holding in ledger.holdings
                     )
                     or fresh_account.available_cash is None
                     or fresh_account.available_cash < sum((item.amount for item in ledger.reservations), Decimal(0))
@@ -842,14 +853,31 @@ class Workflow:
             commit(transaction)
 
     def _account(self, trading_date: date, action_id: str) -> AccountSnapshot:
+        recovery = self._storage.get_recovery()
+        original_dates = [
+            order.reference.order_date
+            for observation in recovery.observations
+            if observation.result
+            for order in observation.result.orders
+        ]
+        if recovery.boundary is not None:
+            original_dates.append(recovery.boundary.history_start)
+        start = min(original_dates, default=trading_date)
+        request = QueryRequest(
+            trading_date,
+            start if start < trading_date else None,
+            trading_date if start < trading_date else None,
+            f"{action_id}:positions",
+        )
         account = self._terminal.account(
             trading_date, call=TerminalCall(current_deadline(self._clock).expires_at, request_id=f"{action_id}:account")
         )
         result = self._terminal.query(
-            QueryRequest(trading_date, request_id=f"{action_id}:positions"),
+            request,
             call=TerminalCall(current_deadline(self._clock).expires_at),
         )
         now = self._clock.now()
+        valid = validate_query(result, request, self._terminal.account_id, now)
         if (
             account.account_id != self._terminal.account_id
             or account.trading_date != trading_date
@@ -864,7 +892,7 @@ class Workflow:
             or account.completed_at > now
             or result.account_id != account.account_id
             or result.order_date != trading_date
-            or not result.complete
+            or not valid
             or not {EvidenceKind.FUNDS, EvidenceKind.POSITIONS} <= {item.kind for item in result.coverage}
             or any(
                 not item.complete
@@ -882,7 +910,42 @@ class Workflow:
                 for item in result.positions
             )
         ):
+            with self._storage.transaction() as transaction:
+                state = transaction.get_recovery()
+                observation = QueryObservation(request, now, result, "交易账户四类证据不完整或不新鲜。")
+                transaction.put_recovery(replace(state, observations=(*state.observations, observation)))
+                transaction.put_ledger(self._add_pause(transaction.get_ledger(), None, observation.error))
+                commit(transaction)
             raise ContractViolation("最新账户资金及持仓证据不完整。")
+        with self._storage.transaction() as transaction:
+            state, ledger = transaction.get_recovery(), transaction.get_ledger()
+            owned = {
+                security: sum(item.quantity for item in ledger.holdings if item.security == security)
+                for security in {item.security for item in ledger.holdings}
+            }
+            positions = {item.security: item.quantity for item in result.positions}
+            differences = {
+                security
+                for security in set(owned) | set(positions)
+                if owned.get(security, 0) != positions.get(security, 0)
+            }
+            if not result.orders and not result.fills and not differences:
+                transaction.rollback()
+                return replace(account, positions=result.positions)
+            if state.boundary is not None or result.orders or result.fills or differences:
+                state = observe_account(state, ledger, result, now, tasks=self._storage.tasks())
+                state = replace(
+                    state,
+                    unresolved_stocks=tuple(
+                        sorted(set(state.unresolved_stocks) | differences, key=lambda item: (item.exchange, item.code))
+                    ),
+                )
+            for security in state.unresolved_stocks:
+                ledger = self._add_pause(ledger, security, "账户外部委托、成交或份额尚未完整核对。")
+            observation = QueryObservation(request, now, result)
+            transaction.put_recovery(replace(state, observations=(*state.observations, observation)))
+            transaction.put_ledger(ledger)
+            commit(transaction)
         return replace(account, positions=result.positions)
 
     def _inputs(

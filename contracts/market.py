@@ -176,6 +176,15 @@ class CalendarRequest:
     end: date
 
 
+class CalendarDayStatus(StrEnum):
+    """
+    稳定的日历冲突标识；NORMAL 仍可因覆盖不足而未确认，原因文案仅供展示。
+    """
+
+    NORMAL = "normal"
+    CONFLICT = "conflict"
+
+
 @dataclass(frozen=True)
 class CalendarDay:
     """
@@ -186,6 +195,7 @@ class CalendarDay:
     is_trading_day: bool | None
     evidence: tuple[FieldEvidence, ...] = ()
     reason: str = ""
+    status: CalendarDayStatus = CalendarDayStatus.NORMAL
 
 
 @dataclass(frozen=True)

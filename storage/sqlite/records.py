@@ -34,6 +34,7 @@ from contracts.execution_rules import BuyItem, BuyPlan, SellItem, SellPlan
 from contracts.factors import CandidateScreening, FactorResult, FactorVerdict, ScreeningResult
 from contracts.market import (
     CalendarDay,
+    CalendarDayStatus,
     CalendarRequest,
     CalendarResult,
     DailyBar,
@@ -506,6 +507,11 @@ def _calendar(value: CalendarResult) -> dict[str, object]:
                 "trading_date": item.trading_date.isoformat(),
                 "is_trading_day": item.is_trading_day,
                 "reason": item.reason,
+                **(
+                    {"day_status": item.status.value}
+                    if item.status == CalendarDayStatus.CONFLICT and item.reason != "日历来源冲突"
+                    else {}
+                ),
                 "evidence": [_field_evidence(evidence) for evidence in item.evidence],
             }
             for item in value.days
@@ -524,6 +530,12 @@ def _read_calendar(value: Any) -> CalendarResult:
                 item["is_trading_day"],
                 tuple(_read_field_evidence(evidence) for evidence in item["evidence"]),
                 item["reason"],
+                CalendarDayStatus(
+                    item.get(
+                        "day_status",
+                        "conflict" if item["is_trading_day"] is None and item["reason"] == "日历来源冲突" else "normal",
+                    )
+                ),
             )
             for item in value["days"]
         ),

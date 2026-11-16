@@ -105,6 +105,8 @@ class XiadanWindows:
         return controls[0]
 
     def send(self, command: str, context: CommandContext) -> str:
+        if sys.platform != "win32":
+            raise BeforeSendError("xiadan 仅支持 Windows，尚未发送。")
         from ctypes import wintypes
 
         context.check()
@@ -197,9 +199,8 @@ class XiadanWindows:
         """
         刷新并复制当前版本的查询表格，不弹出菜单；会覆盖系统剪贴板。
         """
-        import win32con
-
         # pywin32 提供原生扩展而无类型声明，限制在此 Windows 边界动态加载。
+        win32con = importlib.import_module("win32con")
         win32clipboard = importlib.import_module("win32clipboard")
         win32gui = importlib.import_module("win32gui")
 

@@ -111,7 +111,7 @@ class PortfolioService:
         self, ledger: Ledger, snapshot: ConfigurationSnapshot, account: AccountSnapshot
     ) -> BuyingCapacity:
         """
-        计算持续预算剩余与全股票防重，不以卖出收入或含费成本代替本金。
+        计算持续预算与同池防重；外部未归属数量和跨池未决预占仍阻断。
         """
         if account.available_cash is None:
             raise ContractViolation("账户现金未确认。")
@@ -136,9 +136,18 @@ class PortfolioService:
             occupied,
             tuple(
                 dict.fromkeys(
-                    [value.security for value in ledger.holdings if value.quantity > 0]
+                    [
+                        value.security
+                        for value in ledger.holdings
+                        if value.pool_id == snapshot.pool_id and value.quantity > 0
+                    ]
                     + [value.security for value in ledger.reservations if value.remaining_quantity > 0]
-                    + [value.security for value in account.positions if value.quantity > 0]
+                    + [
+                        value.security
+                        for value in account.positions
+                        if value.quantity
+                        != sum(item.quantity for item in ledger.holdings if item.security == value.security)
+                    ]
                 )
             ),
         )
@@ -159,7 +168,10 @@ class PortfolioService:
             or ledger.cash - sum((value.amount for value in ledger.reservations), Decimal(0))
             < plan.principal + plan.fee
             or any(value.security == plan.security for value in ledger.reservations)
-            or any(value.security == plan.security and value.quantity > 0 for value in ledger.holdings)
+            or any(
+                value.security == plan.security and value.quantity > 0 and value.pool_id == snapshot.pool_id
+                for value in ledger.holdings
+            )
             or buying is not None
             and buying.allocation == "slots"
             and buying.slots is not None

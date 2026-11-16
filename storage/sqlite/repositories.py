@@ -20,7 +20,7 @@ from contracts.acceptance import AcceptanceRecord
 from contracts.configuration import ConfigurationSnapshot
 from contracts.core import TaskProgress
 from contracts.errors import StorageUnavailable
-from contracts.market import CalendarRequest, CalendarResult, HistoryResult, MarketCacheRecords
+from contracts.market import CalendarDayStatus, CalendarRequest, CalendarResult, HistoryResult, MarketCacheRecords
 from contracts.portfolio import Ledger
 from contracts.recovery import RecoveryState
 from contracts.storage import AcceptanceTransaction, Transaction
@@ -146,11 +146,11 @@ class SQLiteStorage:
                         )
                     )
                     for day in result.days:
-                        if day.is_trading_day is None and day.reason != "日历来源冲突":
+                        if day.is_trading_day is None and day.status != CalendarDayStatus.CONFLICT:
                             continue
                         key = day.trading_date.isoformat()
                         old = session.get(MarketCacheRecord, ("calendar_day", key))
-                        if old is not None and load_calendar(old.payload).days[0].reason == "日历来源冲突":
+                        if old is not None and load_calendar(old.payload).days[0].status == CalendarDayStatus.CONFLICT:
                             continue
                         single = CalendarResult(
                             CalendarRequest(result.request.exchange, day.trading_date, day.trading_date),

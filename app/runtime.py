@@ -108,9 +108,15 @@ class Runtime:
     def _work(self) -> None:
         assert self._core is not None
         while not self._stop.is_set():
-            self._core.run_next()
+            try:
+                self._core.run_next()
+            except Exception:  # noqa: BLE001 — 单任务失败只记录脱敏错误；已出队任务不重新入队或重发。
+                self._supervisor.error("核心任务")
             if self._storage is not None:
-                self._supervisor.save_late(self._core, self._storage)
+                try:
+                    self._supervisor.save_late(self._core, self._storage)
+                except Exception:  # noqa: BLE001 — 暂时存储故障保留迟到证据，下一轮继续托管。
+                    self._supervisor.error("迟到证据保存")
             self._stop.wait(0.01)
 
     def close(self, deadline: Deadline) -> bool:
