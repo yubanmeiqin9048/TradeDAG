@@ -69,6 +69,16 @@ class RecoveryRecord(Base):
     payload: Mapped[str] = mapped_column(Text)
 
 
+class SchedulerRecord(Base):
+    """
+    DB11 的独立调度设置、原轮次和时间恢复审计。
+    """
+
+    __tablename__ = "scheduler"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    payload: Mapped[str] = mapped_column(Text)
+
+
 class PoolDayRecord(Base):
     """
     股池与自然日为唯一键，完整批次及最近尝试共同保存。

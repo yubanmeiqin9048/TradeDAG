@@ -164,6 +164,39 @@ class SQLiteStorage:
             except SQLAlchemyError:
                 raise StorageUnavailable("行情缓存提交失败或无法确认，请检查存储后重试。") from None
 
+    def reconcile_calendar_cache(self, results: tuple[CalendarResult, ...]) -> None:
+        """
+        显式完整日历核对一次提交全部日期；普通刷新仍保留冲突。
+        """
+        with self._lock:
+            self._check_open()
+            try:
+                with Session(self._engine) as session:
+                    for result in results:
+                        if any(day.is_trading_day is None or not day.evidence for day in result.days):
+                            raise StorageUnavailable("显式日历核对结果不完整。")
+                        session.merge(
+                            MarketCacheRecord(
+                                kind="calendar", cache_key=calendar_key(result.request), payload=dump_calendar(result)
+                            )
+                        )
+                        for day in result.days:
+                            single = replace(
+                                result,
+                                request=CalendarRequest(result.request.exchange, day.trading_date, day.trading_date),
+                                days=(day,),
+                            )
+                            session.merge(
+                                MarketCacheRecord(
+                                    kind="calendar_day",
+                                    cache_key=day.trading_date.isoformat(),
+                                    payload=dump_calendar(single),
+                                )
+                            )
+                    session.commit()
+            except SQLAlchemyError:
+                raise StorageUnavailable("显式完整日历核对未可靠保存。") from None
+
     def put_history_cache(self, result: HistoryResult) -> None:
         """
         历史结果和已知字段冲突独立原子提交，覆盖不同请求时不丢弃冲突。

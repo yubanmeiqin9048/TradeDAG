@@ -86,6 +86,8 @@ def create_backup(source: Path, destination: Path) -> BackupManifest:
     copy_database(source / DATABASE_FILE, destination / DATABASE_FILE)
     shutil.copyfile(source / CONFIGURATION_FILE, destination / CONFIGURATION_FILE)
     sync_files(destination)
+    if read_identity(destination) != (version, instance):
+        raise StorageUnavailable("备份副本与原始实例及版本不匹配。")
     if version == DATABASE_VERSION:
         validate_records(destination)
     manifest = BackupManifest(

@@ -19,6 +19,7 @@ from app.permissions import restrict_to_current_user
 from contracts.errors import ContractViolation, StorageUnavailable
 from contracts.portfolio import TradingPause
 from contracts.recovery import AutomaticAuthorization
+from contracts.scheduler import ScheduledTrigger, SchedulerAudit, SchedulerState
 from contracts.storage import CommitOutcome
 from storage.config import DATABASE_FILE, DATABASE_VERSION
 from storage.sqlite.backups import (
@@ -55,6 +56,33 @@ def protect_files(directory: Path) -> None:
             if path.is_symlink():
                 raise StorageUnavailable("维护路径不能为符号链接，请核查本机现场。")
             restrict_to_current_user(path)
+
+
+def _append_scheduler_facts[T: (ScheduledTrigger, SchedulerAudit)](
+    backup: tuple[T, ...], current: tuple[T, ...]
+) -> tuple[T, ...]:
+    originals = list(backup)
+    for item in current:
+        previous = next((old for old in originals if old.request.request_id == item.request.request_id), None)
+        if previous is not None and previous != item:
+            raise StorageUnavailable("恢复副本与现场的调度身份冲突，继续阻断交易。")
+        if previous is None:
+            originals.append(item)
+    return tuple(originals)
+
+
+def _scheduler_facts(backup: SchedulerState, current: SchedulerState) -> SchedulerState:
+    # 恢复不得撤销任何已保存时间暂停或抹去旧轮次；相同身份冲突不能猜测取舍。
+    pauses = backup.pauses + tuple(
+        item for item in current.pauses if item.scope not in {old.scope for old in backup.pauses}
+    )
+    return replace(
+        backup,
+        pauses=pauses,
+        epoch=max(backup.epoch, current.epoch),
+        admissions=_append_scheduler_facts(backup.admissions, current.admissions),
+        audits=_append_scheduler_facts(backup.audits, current.audits),
+    )
 
 
 class MaintenanceService:
@@ -170,16 +198,55 @@ class MaintenanceService:
             comparison = preserved
         source = recovery_source(stage, comparison, manifest, unreadable=unreadable)
         source = replace(source, preserved_id=str(preserved.relative_to(directory)))
+        current_recovery = None
+        current_scheduler = None
+        current_generations: dict[str, int] = {}
+        if not unreadable:
+            current = SQLiteStorage.open(comparison)
+            try:
+                with current.transaction() as transaction:
+                    current_recovery = transaction.get_recovery()
+                    current_scheduler = transaction.get_scheduler()
+                    current_generations = {
+                        item.pool_id: item.authorization_generation for item in transaction.configurations()
+                    }
+            finally:
+                current.close()
         storage = SQLiteStorage.open(stage)
         try:
             with storage.transaction() as transaction:
                 state = transaction.get_recovery()
                 authorization = AutomaticAuthorization(
-                    replace(state.authorization.buy, enabled=False), replace(state.authorization.sell, enabled=False)
+                    replace(
+                        state.authorization.buy,
+                        enabled=False,
+                        generation=max(
+                            state.authorization.buy.generation,
+                            current_recovery.authorization.buy.generation if current_recovery else 0,
+                        ),
+                    ),
+                    replace(
+                        state.authorization.sell,
+                        enabled=False,
+                        generation=max(
+                            state.authorization.sell.generation,
+                            current_recovery.authorization.sell.generation if current_recovery else 0,
+                        ),
+                    ),
                 )
                 transaction.put_recovery(replace(state, authorization=authorization, sources=(*state.sources, source)))
+                if current_scheduler is not None:
+                    transaction.put_scheduler(_scheduler_facts(transaction.get_scheduler(), current_scheduler))
                 for snapshot in transaction.configurations():
-                    transaction.put_configuration(replace(snapshot, trading_enabled=False))
+                    transaction.put_configuration(
+                        replace(
+                            snapshot,
+                            trading_enabled=False,
+                            authorization_generation=max(
+                                snapshot.authorization_generation, current_generations.get(snapshot.pool_id, 0)
+                            ),
+                        )
+                    )
                 ledger = transaction.get_ledger()
                 transaction.put_ledger(
                     replace(

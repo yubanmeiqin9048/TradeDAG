@@ -17,6 +17,7 @@ from contracts.errors import RequestConflict, StorageUnavailable
 from contracts.pools import PoolDay
 from contracts.portfolio import Ledger
 from contracts.recovery import RecoveryState, validate_recovery_facts
+from contracts.scheduler import SchedulerState
 from contracts.storage import CommitOutcome
 from storage.sqlite.acceptance_records import dump_acceptance, load_acceptance
 from storage.sqlite.models import (
@@ -25,6 +26,7 @@ from storage.sqlite.models import (
     LedgerRecord,
     PoolDayRecord,
     RecoveryRecord,
+    SchedulerRecord,
     TaskRecord,
 )
 from storage.sqlite.records import (
@@ -38,6 +40,7 @@ from storage.sqlite.records import (
     load_task,
 )
 from storage.sqlite.recovery_records import dump_recovery, load_recovery
+from storage.sqlite.scheduler_records import dump_scheduler, load_scheduler
 
 
 class SQLiteTransaction:
@@ -52,6 +55,30 @@ class SQLiteTransaction:
     def _check_active(self) -> None:
         if self._finished:
             raise StorageUnavailable("事务已经结束，请重新创建事务。")
+
+    def get_scheduler(self) -> SchedulerState:
+        """
+        读取独立调度记录，仍使用同一个交易工作单元。
+        """
+        self._check_active()
+        record = self._session.get(SchedulerRecord, 1)
+        assert record is not None
+        return load_scheduler(record.payload)
+
+    def put_scheduler(self, state: SchedulerState) -> None:
+        """
+        原轮次与审计只追加，时间 epoch 不回退。
+        """
+        previous = self.get_scheduler()
+        if (
+            state.epoch < previous.epoch
+            or state.admissions[: len(previous.admissions)] != previous.admissions
+            or state.audits[: len(previous.audits)] != previous.audits
+        ):
+            raise RequestConflict("已保存调度轮次、审计或时间代次不可抹除。")
+        record = self._session.get(SchedulerRecord, 1)
+        assert record is not None
+        record.payload = dump_scheduler(state)
 
     def configurations(self) -> tuple[ConfigurationSnapshot, ...]:
         """

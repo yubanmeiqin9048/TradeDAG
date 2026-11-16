@@ -1,5 +1,5 @@
 """
-仅支持新框架 DB8→DB9→DB10→DB11 的显式转换，不引用旧 Alembic 链。
+仅支持新框架 DB8→DB9→DB10→两类 DB11→DB12 的显式转换，不引用旧 Alembic 链。
 """
 
 import json
@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from contracts.errors import StorageUnavailable
+from contracts.scheduler import SchedulerState
 from storage.config import CONFIGURATION_VERSION, DATABASE_FILE, DATABASE_VERSION, FORMAT_ID, REINITIALIZE
 from storage.sqlite.acceptance_records import dump_acceptance, load_acceptance
 from storage.sqlite.market_records import validate_market_cache
@@ -26,8 +27,9 @@ from storage.sqlite.records import (
     load_task,
 )
 from storage.sqlite.recovery_records import dump_recovery, load_recovery
+from storage.sqlite.scheduler_records import dump_scheduler, load_scheduler
 
-SUPPORTED_VERSIONS = (8, 9, 10, 11)
+SUPPORTED_VERSIONS = (8, 9, 10, 11, 12)
 COMMON_TABLES = {
     "database_identity": {"id", "format_id", "database_version", "configuration_version", "instance_id"},
     "configurations": {"pool_id", "payload"},
@@ -41,11 +43,25 @@ CACHE_TABLES = {
     "market_cache": {"kind", "cache_key", "payload"},
     "baostock_quota": {"day", "requests"},
 }
+SCHEDULER_TABLES = {"scheduler": {"id", "payload"}}
 VERSION_TABLES = {
     8: COMMON_TABLES,
     9: COMMON_TABLES | CACHE_TABLES,
     10: COMMON_TABLES | CACHE_TABLES,
     11: COMMON_TABLES | CACHE_TABLES,
+    12: COMMON_TABLES | CACHE_TABLES | SCHEDULER_TABLES,
+}
+PRIMARY_KEYS = {
+    "database_identity": ("id",),
+    "configurations": ("pool_id",),
+    "tasks": ("sequence",),
+    "ledger": ("id",),
+    "recovery": ("id",),
+    "pool_days": ("pool_id", "trading_date"),
+    "acceptance_evidence": ("evidence_id",),
+    "market_cache": ("kind", "cache_key"),
+    "baostock_quota": ("day",),
+    "scheduler": ("id",),
 }
 RECOVERY_KEYS = {
     "account_id",
@@ -91,8 +107,29 @@ def _task_payload(value: Any, version: int) -> list[Any]:
 
 
 def _recovery_payload(value: Any, version: int) -> dict[str, Any]:
-    if not isinstance(value, dict) or set(value) != RECOVERY_KEYS | ({"recovery_version"} if version == 11 else set()):
+    if not isinstance(value, dict) or set(value) != RECOVERY_KEYS | ({"recovery_version"} if version >= 11 else set()):
         raise ValueError("恢复字段集合与声明版本不匹配。")
+    sides = value["authorization"]
+    if not isinstance(sides, list) or len(sides) != 2:
+        raise ValueError("双侧授权字段不完整。")
+    for side in sides:
+        if (
+            not isinstance(side, list)
+            or len(side) != 3
+            or type(side[0]) is not bool
+            or type(side[1]) is not int
+            or side[1] < 0
+            or not isinstance(side[2], list)
+            or any(
+                not isinstance(pair, list)
+                or len(pair) != 2
+                or not isinstance(pair[0], str)
+                or type(pair[1]) is not int
+                or pair[1] < 0
+                for pair in side[2]
+            )
+        ):
+            raise ValueError("授权开关、代次或确认范围无效。")
     if version < 11:
         for source in value["sources"]:
             if not isinstance(source, list) or len(source) != 8:
@@ -103,12 +140,14 @@ def _recovery_payload(value: Any, version: int) -> dict[str, Any]:
                 difference += [None, None, None]
             source += [value["account_id"], ""]
         value["recovery_version"] = 2
+    elif type(value["recovery_version"]) is not int or value["recovery_version"] != 2:
+        raise ValueError("恢复版本与声明格式不匹配。")
     if json.loads(dump_recovery(load_recovery(json.dumps(value)))) != value:
         raise ValueError("恢复边界、观察、坏证据或来源嵌套字段不匹配。")
     return value
 
 
-def _validate_records(connection: sqlite3.Connection, version: int) -> None:
+def _validate_records(connection: sqlite3.Connection, version: int, *, scheduler: bool) -> None:
     configurations = connection.execute("SELECT pool_id,payload FROM configurations").fetchall()
     if not configurations:
         raise ValueError
@@ -134,7 +173,16 @@ def _validate_records(connection: sqlite3.Connection, version: int) -> None:
     ledger = json.loads(ledgers[0][1])
     if json.loads(dump_ledger(load_ledger(json.dumps(ledger)))) != ledger:
         raise ValueError
-    _recovery_payload(json.loads(recoveries[0][1]), version)
+    # 两种并行 DB11 只能各含一项新增合同；同时含有两项必须声明 DB12。
+    recovery_version = 10 if version == 11 and scheduler else version
+    _recovery_payload(json.loads(recoveries[0][1]), recovery_version)
+    if scheduler:
+        schedulers = connection.execute("SELECT id,payload FROM scheduler").fetchall()
+        if len(schedulers) != 1 or schedulers[0][0] != 1:
+            raise ValueError
+        payload = json.loads(schedulers[0][1])
+        if json.loads(dump_scheduler(load_scheduler(json.dumps(payload)))) != payload:
+            raise ValueError("调度暂停、轮次或审计嵌套字段不匹配。")
     for pool_id, trading_date, payload in connection.execute("SELECT pool_id,trading_date,payload FROM pool_days"):
         day = load_pool_day(payload)
         if (
@@ -181,19 +229,46 @@ def read_identity(directory: Path) -> tuple[int, str]:
             ).fetchall()
             if identity != [(1, FORMAT_ID, version, CONFIGURATION_VERSION, config["instance_id"])]:
                 raise ValueError
-            expected = VERSION_TABLES[version]
             actual = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            scheduler = "scheduler" in actual
+            expected = VERSION_TABLES[version]
+            if version == 11 and scheduler:
+                expected = expected | SCHEDULER_TABLES
             if actual != set(expected):
                 raise ValueError
             for name in expected:
-                columns = {row[1] for row in connection.execute(f'PRAGMA table_info("{name}")')}
-                if columns != expected[name]:
+                columns = connection.execute(f'PRAGMA table_info("{name}")').fetchall()
+                if {row[1] for row in columns} != expected[name]:
                     raise ValueError
-            _validate_records(connection, version)
+                for _, column, column_type, required, default, primary in columns:
+                    expected_type = (
+                        "TEXT"
+                        if column == "payload"
+                        else "INTEGER"
+                        if column in ("id", "sequence", "database_version", "configuration_version", "requests")
+                        else "VARCHAR"
+                    )
+                    expected_primary = PRIMARY_KEYS[name].index(column) + 1 if column in PRIMARY_KEYS[name] else 0
+                    if (column_type, required, default, primary) != (
+                        expected_type,
+                        int(name != "tasks" or column not in ("plan_id", "order_id")),
+                        None,
+                        expected_primary,
+                    ):
+                        raise ValueError("列类型、空值或主键合同不匹配。")
+                if name == "tasks":
+                    unique = {
+                        tuple(item[2] for item in connection.execute(f'PRAGMA index_info("{index[1]}")'))
+                        for index in connection.execute('PRAGMA index_list("tasks")')
+                        if index[2] and not index[4]
+                    }
+                    if unique != {("request_id",), ("operation_id",), ("plan_id",), ("order_id",)}:
+                        raise ValueError("任务防重唯一键合同不匹配。")
+            _validate_records(connection, version, scheduler=scheduler)
         return version, config["instance_id"]
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, InvalidOperation, sqlite3.Error):
         raise StorageUnavailable(
-            f"新格式版本、表结构、完整性或配置实例不匹配；仅支持 DB8→9→10→11。{REINITIALIZE}"
+            f"新格式版本、表结构、完整性或配置实例不匹配；仅支持 DB8→9→10→两类11→12。{REINITIALIZE}"
         ) from None
 
 
@@ -203,6 +278,10 @@ def upgrade_database(directory: Path) -> None:
     """
     version, _ = read_identity(directory)
     with closing(sqlite3.connect(directory / DATABASE_FILE)) as connection, connection:
+        scheduler = (
+            connection.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='scheduler'").fetchone()
+            is not None
+        )
         if version == 8:
             connection.execute(
                 "CREATE TABLE market_cache (kind VARCHAR NOT NULL, cache_key VARCHAR NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (kind, cache_key))"
@@ -224,10 +303,13 @@ def upgrade_database(directory: Path) -> None:
                     "UPDATE tasks SET payload=? WHERE sequence=?", (json.dumps(task, ensure_ascii=False), sequence)
                 )
             version = 10
-        if version == 10:
+        if version == 10 or version == 11 and scheduler:
             payload = connection.execute("SELECT payload FROM recovery WHERE id=1").fetchone()[0]
-            recovery = _recovery_payload(json.loads(payload), version)
+            recovery = _recovery_payload(json.loads(payload), 10)
             connection.execute("UPDATE recovery SET payload=? WHERE id=1", (json.dumps(recovery, ensure_ascii=False),))
+        if not scheduler:
+            connection.execute("CREATE TABLE scheduler (id INTEGER NOT NULL PRIMARY KEY, payload TEXT NOT NULL)")
+            connection.execute("INSERT INTO scheduler (id,payload) VALUES (1,?)", (dump_scheduler(SchedulerState()),))
         connection.execute("UPDATE database_identity SET database_version=? WHERE id=1", (DATABASE_VERSION,))
     config_path = directory / "config.toml"
     text = config_path.read_text(encoding="utf-8")

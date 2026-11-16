@@ -399,8 +399,8 @@ def test_offline_evidence_survives_reopen_and_never_opens_any_market(tmp_path: P
     assert (
         client.post(
             "/api/automation", json={"request_id": "enable", "side": "buy", "enabled": True}, headers=ORIGIN
-        ).json()["status"]
-        == "pending"
+        ).status_code
+        == 409
     )
     assert (
         client.post(
@@ -414,7 +414,7 @@ def test_offline_evidence_survives_reopen_and_never_opens_any_market(tmp_path: P
             },
             headers=ORIGIN,
         ).json()["status"]
-        == "pending"
+        == "failed"
     )
     assert (
         client.post(

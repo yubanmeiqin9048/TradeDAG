@@ -1,5 +1,5 @@
 """
-DB8 恢复记录的显式 JSON 映射，保留规范化人工 payload 与完整查询证据。
+恢复 v2 的显式 JSON 映射，保留规范化人工 payload 与完整查询证据。
 """
 
 import json
@@ -262,7 +262,7 @@ def load_recovery(payload: str) -> RecoveryState:
     """
     value = json.loads(payload)
     if value.get("recovery_version") != 2:
-        raise ValueError("恢复记录不是完整 DB11 格式，请显式迁移。")
+        raise ValueError("恢复记录不是完整 v2 格式，请显式迁移。")
     boundary = value["boundary"]
     sides = tuple(
         SideAuthorization(item[0], item[1], tuple((pair[0], pair[1]) for pair in item[2]))

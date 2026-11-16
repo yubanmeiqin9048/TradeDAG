@@ -16,7 +16,7 @@ from contracts.acceptance import (
     ImplementationIdentity,
     IndependentAcceptance,
 )
-from contracts.common import Clock, Security, Side, current_deadline
+from contracts.common import Clock, Exchange, Security, Side, current_deadline
 from contracts.configuration import ConfigurationSnapshot
 from contracts.core import (
     CancelAction,
@@ -34,9 +34,12 @@ from contracts.errors import ContractViolation, RequestConflict, StorageUnavaila
 from contracts.execution_rules import BuyingInput, BuyingRules, BuyPlan, SellingRules
 from contracts.factors import FactorVerdict, Screening
 from contracts.lifecycle import ExecutionMode, SendGate
-from contracts.management import BudgetView, PositionView
+from contracts.management import BudgetView, PositionView, TimeRecoveryRequest
 from contracts.market import (
+    CalendarRecovery,
+    CalendarRequest,
     CalendarResult,
+    MarketCacheReader,
     OpeningRequest,
     QuoteField,
     QuoteRequest,
@@ -73,6 +76,7 @@ from core.reconciliation import (
     validate_query,
 )
 from core.recovery import RecoveryService
+from core.time_safety import TimeSafety
 
 BEIJING = timezone(timedelta(hours=8))
 
@@ -107,6 +111,7 @@ class Workflow:
         mode: ExecutionMode,
         send_gate: SendGate,
         selling: SellingRules | None = None,
+        calendar_recovery: CalendarRecovery | None = None,
     ) -> None:
         self._storage = storage
         self._clock = clock
@@ -122,12 +127,179 @@ class Workflow:
         self._mode = mode
         self._send_gate = send_gate
         self._selling = selling
+        self._calendar_recovery = calendar_recovery
+        self._time_safety: TimeSafety | None = None
+        self._calendar_cache: MarketCacheReader | None = None
+
+    def bind_calendar_cache(self, cache: MarketCacheReader | None) -> None:
+        """
+        注入全部日历实际覆盖供明确时间恢复重验，不读取实现数据库。
+        """
+        self._calendar_cache = cache
+
+    def observe_calendar_conflicts(self) -> None:
+        """
+        已知日历冲突提升为运行级持久暂停，不因来源回原值自动解除。
+        """
+        if self._calendar_cache is not None and self._time_safety is not None:
+            cache = self._calendar_cache.read_market_cache()
+            if any(day.reason == "日历来源冲突" for day in cache.calendar_days) or any(
+                day.reason == "日历来源冲突" for result in cache.calendars for day in result.days
+            ):
+                self._time_safety.pause_calendar("已知日历冲突，请完整核对全部缓存覆盖后明确恢复。")
+
+    def bind_time_safety(self, safety: TimeSafety) -> None:
+        """
+        唯一核心构造时绑定运行级门禁，不创建另一个发送器。
+        """
+        self._time_safety = safety
+
+    def verify_time_recovery(self, request: TimeRecoveryRequest) -> None:
+        """
+        重新核验当前北京日期、实际阶段及全部已缓存日历覆盖，失败保持暂停。
+        """
+        probe = Security(Exchange.SH, "600000", True)
+        rules = self._market_rules.evaluate_trade(
+            RuleRequest(
+                probe,
+                request.confirmed_date,
+                TradingAction.CANCEL,
+                self._clock.now(),
+                self._clock.monotonic(),
+                None,
+                self._rule_inputs.get(probe, request.confirmed_date),
+            )
+        )
+        if rules.phase is None or rules.phase.name != request.confirmed_phase:
+            raise ContractViolation("核对阶段与当前市场实际阶段不一致。")
+        requests = (CalendarRequest(Exchange.SH, request.confirmed_date, request.confirmed_date),)
+        if self._calendar_cache is not None:
+            requests = tuple(
+                dict.fromkeys(
+                    (*requests, *(item.request for item in self._calendar_cache.read_market_cache().calendars))
+                )
+            )
+        if request.scope == "calendar" and self._calendar_recovery is None:
+            raise ContractViolation("完整日历恢复能力未装配。")
+        results = (
+            self._calendar_recovery.reconcile_calendars(requests, current_deadline(self._clock))
+            if request.scope == "calendar" and self._calendar_recovery is not None
+            else tuple(self._market.calendar(item, current_deadline(self._clock), refresh=True) for item in requests)
+        )
+        for calendar_request, result in zip(requests, results, strict=True):
+            expected = tuple(
+                calendar_request.start + timedelta(days=i)
+                for i in range((calendar_request.end - calendar_request.start).days + 1)
+            )
+            if (
+                result.request != calendar_request
+                or result.status != ResultStatus.AVAILABLE
+                or result.coverage != expected
+            ):
+                raise ContractViolation("日历全部实际覆盖未确认。")
+            if any(
+                not day.evidence
+                or any(not 0 <= (self._clock.now() - item.fetched_at).total_seconds() <= 86400 for item in day.evidence)
+                for day in result.days
+            ):
+                raise ContractViolation("日历原始证据缺失或年龄超出 [0,24h]。")
+            if (
+                calendar_request.start <= request.confirmed_date <= calendar_request.end
+                and not next(day for day in result.days if day.trading_date == request.confirmed_date).is_trading_day
+            ):
+                raise ContractViolation("当前北京自然日尚未确认交易日。")
+        at = self._clock.now()
+        phase = self._market_rules.evaluate_trade(
+            RuleRequest(
+                probe,
+                at.astimezone(BEIJING).date(),
+                TradingAction.CANCEL,
+                at,
+                self._clock.monotonic(),
+                None,
+                self._rule_inputs.get(probe, at.astimezone(BEIJING).date()),
+            )
+        )
+        if (
+            at.astimezone(BEIJING).date() != request.confirmed_date
+            or phase.phase is None
+            or phase.phase.name != request.confirmed_phase
+        ):
+            raise ContractViolation("日历核验返回后当前北京日期或阶段已变化，请重新核对。")
+
+    def automatic_current(self, task: TaskProgress, side: Side) -> bool:
+        """
+        读取该侧当前授权及任务接收时的可信轮次，关闭再开启不能复活旧任务。
+        """
+        with self._storage.transaction() as transaction:
+            return self._automatic_current(transaction, task, side)
+
+    def _automatic_current(self, transaction: Transaction, task: TaskProgress, side: Side) -> bool:
+        state = transaction.get_scheduler()
+        trigger = next((item for item in state.admissions if item.request.request_id == task.request.request_id), None)
+        authorization = getattr(transaction.get_recovery().authorization, side.value)
+        return bool(
+            trigger
+            and trigger.epoch == state.epoch
+            and trigger.generation == authorization.generation
+            and authorization.enabled
+            and (task.context.pool_id, task.snapshot.version) in authorization.confirmed_pools
+        )
+
+    def poll_current(self, task: TaskProgress) -> bool:
+        """
+        执行时复核当前配置及 [start,end) 北京窗口，轮询仍可独立筛选。
+        """
+        if self._time_safety is not None and not self._time_safety.check():
+            return False
+        with self._storage.transaction() as transaction:
+            config = task.snapshot.configuration
+            state = transaction.get_scheduler()
+            trigger = next(
+                (item for item in state.admissions if item.request.request_id == task.request.request_id), None
+            )
+            now = self._clock.now().astimezone(BEIJING)
+            return bool(
+                trigger
+                and trigger.epoch == state.epoch
+                and config
+                and config.polling_enabled
+                and transaction.get_configuration(task.context.pool_id) == task.snapshot
+                and now.date() == task.context.trading_date
+                and config.polling_start <= now.strftime("%H:%M") < config.polling_end
+            )
 
     def stop(self) -> None:
         """
         立即关闭共用发送放行点，不等待正在进行的外部调用。
         """
         self._send_gate.stop()
+
+    def automation_ready(self) -> bool:
+        """
+        模拟仅支持隔离能力；生产需当前账户与真实终端独立证据，发送仍逐项复核。
+        """
+        capabilities = self._terminal.capabilities()
+        return self._mode == ExecutionMode.SIMULATION and any(
+            item.feature == TerminalFeature.BUY and item.supported and item.available for item in capabilities.features
+        )
+
+    def terminal_ready(self) -> bool:
+        """
+        当前账户买卖、资金与查询能力独立于现场验收，不能自证生产放行。
+        """
+        features = self._terminal.capabilities().features
+        return all(
+            any(item.feature == feature and item.supported and item.available for item in features)
+            for feature in (
+                TerminalFeature.BUY,
+                TerminalFeature.SELL,
+                TerminalFeature.FUNDS,
+                TerminalFeature.POSITIONS,
+                TerminalFeature.ORDERS,
+                TerminalFeature.FILLS,
+            )
+        )
 
     def save_progress(self, task: TaskProgress) -> TaskProgress:
         """
@@ -162,6 +334,9 @@ class Workflow:
         """
         from core.selling import execute_sell
 
+        self.observe_calendar_conflicts()
+        if self._time_safety is not None and not self._time_safety.check():
+            return self._save(replace(task, status=TaskStatus.BLOCKED, message="时间或日历暂停，不能卖出。"))
         if self._selling is None:
             raise ContractViolation("卖出规则能力未配置。")
         return execute_sell(self, task, self._selling)
@@ -294,6 +469,9 @@ class Workflow:
         """
         分阶段可靠保存，外部行情和终端调用期间不持有写事务。
         """
+        self.observe_calendar_conflicts()
+        if self._time_safety is not None and not self._time_safety.check():
+            return self._save(replace(task, status=TaskStatus.BLOCKED, message="时间或日历持续暂停，请明确核对恢复。"))
         if screening_only and (
             not self._market.is_trading_date(task.context.trading_date)
             or self._clock.now().astimezone(BEIJING).date() != task.context.trading_date
@@ -434,9 +612,7 @@ class Workflow:
                 return self._save(
                     replace(
                         task,
-                        orders=(),
-                        plan=None,
-                        order_id=None,
+                        orders=tuple(replace(order, status=TaskStatus.BLOCKED) for order in orders),
                         status=TaskStatus.BLOCKED,
                         message="整批预占复核失败，未发布任何预占。",
                     )
@@ -486,6 +662,9 @@ class Workflow:
                     task, index, "发送前日期、账户、因子、报价或独立验收复核失败。", remaining=False
                 )
                 continue
+            self.observe_calendar_conflicts()
+            if self._time_safety is not None and not self._time_safety.check():
+                return self._block_prepared(task, index, "运行时钟或日历已暂停，未调用终端。")
             with self._storage.transaction() as transaction:
                 ledger = transaction.get_ledger()
                 reservation = next((item for item in ledger.reservations if item.order_id == order.order_id), None)
@@ -541,9 +720,10 @@ class Workflow:
                         TaskStatus.REVIEW_REQUIRED,
                     )
                 )
+            time_valid = self._time_safety is None or self._time_safety.check()
             with self._storage.transaction() as transaction:
                 current = self._current(transaction, task, True)
-            if not current:
+            if not current or not time_valid:
                 return self._save(
                     replace(
                         task, status=TaskStatus.REVIEW_REQUIRED, message="放行后配置、授权或日期已失效，未调用终端。"
@@ -594,7 +774,25 @@ class Workflow:
             self._clock.now().astimezone(BEIJING).date() == task.context.trading_date
             and current_deadline(self._clock).remaining(self._clock) > 0
             and current == task.snapshot
-            and (task.request.trigger == OperationTrigger.MANUAL or current.trading_enabled)
+            and not transaction.get_scheduler().pauses
+            and (
+                task.request.action != OperationAction.POOL_POLL
+                or current.configuration is not None
+                and current.configuration.polling_enabled
+                and current.configuration.polling_start
+                <= self._clock.now().astimezone(BEIJING).strftime("%H:%M")
+                < current.configuration.polling_end
+            )
+            and (
+                task.request.trigger == OperationTrigger.MANUAL
+                or self._automatic_current(
+                    transaction,
+                    task,
+                    Side.SELL
+                    if task.request.action in (OperationAction.SELL, OperationAction.SELL_RESUME)
+                    else Side.BUY,
+                )
+            )
             and (
                 task.request.action in (OperationAction.SELL, OperationAction.SELL_RESUME)
                 or day is None
@@ -1094,6 +1292,9 @@ class Workflow:
         """
         同一总截止预算内先可靠保存动作和暂停，再经共同发送闸门调用一次终端。
         """
+        self.observe_calendar_conflicts()
+        if self._time_safety is not None and not self._time_safety.check():
+            raise ContractViolation("时间或日历持续暂停，不能撤单，请明确核对恢复。")
         if not action_id:
             raise RequestConflict("撤单动作身份不能为空。")
         for saved in self._storage.tasks():
@@ -1148,6 +1349,8 @@ class Workflow:
             action_id, reference, order.plan.security, order.side, order.plan.quantity, order.plan.limit_price
         )
         action = CancelAction(request, self._clock.now())
+        if self._time_safety is not None and not self._time_safety.check():
+            raise ContractViolation("撤单复核期间时间跳变，暂停本次撤单。")
         with self._storage.transaction() as transaction:
             if transaction.get_task(task.request.request_id) != task or self._clock.monotonic() >= deadline:
                 raise ContractViolation("撤单前原单事实已变化或总截止预算已耗尽。")
@@ -1159,6 +1362,8 @@ class Workflow:
             )
             commit(transaction)
         if self._clock.monotonic() >= deadline or not self._send_gate.release():
+            return task
+        if self._time_safety is not None and not self._time_safety.check():
             return task
         try:
             receipt = self._terminal.cancel(request, call=TerminalCall(deadline, self._send_gate))

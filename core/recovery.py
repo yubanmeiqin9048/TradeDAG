@@ -64,12 +64,12 @@ def prepare_recovery(storage: Storage, clock: Clock, account_id: str) -> Recover
                 replace(
                     state.authorization.buy,
                     enabled=False,
-                    generation=state.authorization.buy.generation + int(state.authorization.buy.enabled),
+                    generation=state.authorization.buy.generation + 1,
                 ),
                 replace(
                     state.authorization.sell,
                     enabled=False,
-                    generation=state.authorization.sell.generation + int(state.authorization.sell.enabled),
+                    generation=state.authorization.sell.generation + 1,
                 ),
             ),
         )

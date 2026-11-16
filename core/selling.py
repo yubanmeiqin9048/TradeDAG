@@ -300,6 +300,8 @@ def execute_sell(workflow: "Workflow", task: TaskProgress, selling: SellingRules
                 task, index, "发送前卖出价格、条件、账户或独立验收复核失败。", remaining=False
             )
             continue
+        if workflow._time_safety is not None and not workflow._time_safety.check():
+            return workflow._block_prepared(task, index, "卖出复核期间时间跳变，未调用终端。")
         with workflow._storage.transaction() as transaction:
             current = transaction.get_ledger()
             reserve = next((item for item in current.sell_reservations if item.order_id == order.order_id), None)
@@ -356,9 +358,10 @@ def execute_sell(workflow: "Workflow", task: TaskProgress, selling: SellingRules
                     task, index, replace(possible, status=TaskStatus.REVIEW_REQUIRED), TaskStatus.REVIEW_REQUIRED
                 )
             )
+        time_valid = workflow._time_safety is None or workflow._time_safety.check()
         with workflow._storage.transaction() as transaction:
             current = workflow._current(transaction, task, False)
-        if not current:
+        if not current or not time_valid:
             return workflow._save(
                 replace(task, status=TaskStatus.REVIEW_REQUIRED, message="放行后配置、授权或日期已失效，未调用终端。")
             )

@@ -16,6 +16,7 @@ from app.data_directory import DataDirectory
 from app.permissions import restrict_to_current_user
 from cli import main
 from contracts.errors import StorageUnavailable
+from storage.config import DATABASE_VERSION
 from storage.sqlite.repositories import SQLiteStorage
 
 
@@ -45,6 +46,7 @@ def test_explicit_new_format_migration_converts_records_and_preserves_original(t
     # 独立历史格式夹具来自 DB8/9 的九项配置与 DB10 的旧恢复映射。
     with closing(sqlite3.connect(directory / "trading.sqlite3")) as connection, connection:
         connection.execute("UPDATE database_identity SET database_version=?", (version,))
+        connection.execute("DROP TABLE scheduler")
         payload = json.loads(connection.execute("SELECT payload FROM recovery").fetchone()[0])
         del payload["recovery_version"]
         connection.execute("UPDATE recovery SET payload=?", (json.dumps(payload),))
@@ -56,7 +58,9 @@ def test_explicit_new_format_migration_converts_records_and_preserves_original(t
             connection.execute("DROP TABLE baostock_quota")
     config_path = directory / "config.toml"
     config_path.write_text(
-        config_path.read_text(encoding="utf-8").replace("database_version = 11", f"database_version = {version}"),
+        config_path.read_text(encoding="utf-8").replace(
+            f"database_version = {DATABASE_VERSION}", f"database_version = {version}"
+        ),
         encoding="utf-8",
     )
     with pytest.raises(StorageUnavailable):
@@ -219,12 +223,15 @@ def test_migration_rejects_false_version_and_bad_nested_records_before_changes(t
     directory = tmp_path / "data"
     config_path = directory / "config.toml"
     config_path.write_text(
-        config_path.read_text(encoding="utf-8").replace("database_version = 11", "database_version = 9")
+        config_path.read_text(encoding="utf-8").replace(
+            f"database_version = {DATABASE_VERSION}", "database_version = 9"
+        )
         + configuration_text(),
         encoding="utf-8",
     )
     with closing(sqlite3.connect(directory / "trading.sqlite3")) as connection, connection:
         connection.execute("UPDATE database_identity SET database_version=9")
+        connection.execute("DROP TABLE scheduler")
         if fault != "wrong_label":
             recovery = json.loads(connection.execute("SELECT payload FROM recovery").fetchone()[0])
             del recovery["recovery_version"]
@@ -268,6 +275,7 @@ def test_db9_migration_converts_task_snapshot_and_keeps_bad_audit_side_and_raw_s
     directory = tmp_path / "data"
     with closing(sqlite3.connect(directory / "trading.sqlite3")) as connection, connection:
         connection.execute("UPDATE database_identity SET database_version=9")
+        connection.execute("DROP TABLE scheduler")
         for pool_id, payload in connection.execute("SELECT pool_id,payload FROM configurations").fetchall():
             connection.execute(
                 "UPDATE configurations SET payload=? WHERE pool_id=?", (json.dumps(json.loads(payload)[:9]), pool_id)
@@ -282,7 +290,9 @@ def test_db9_migration_converts_task_snapshot_and_keeps_bad_audit_side_and_raw_s
         connection.execute("UPDATE recovery SET payload=?", (json.dumps(old_recovery),))
     config_path = directory / "config.toml"
     config_path.write_text(
-        config_path.read_text(encoding="utf-8").replace("database_version = 11", "database_version = 9")
+        config_path.read_text(encoding="utf-8").replace(
+            f"database_version = {DATABASE_VERSION}", "database_version = 9"
+        )
         + configuration_text(),
         encoding="utf-8",
     )

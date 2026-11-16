@@ -20,6 +20,7 @@ from contracts.configuration import ConfigurationSnapshot
 from contracts.errors import StorageUnavailable
 from contracts.portfolio import Ledger
 from contracts.recovery import RecoveryState
+from contracts.scheduler import SchedulerState
 from storage.config import (
     CONFIGURATION_FILE,
     CONFIGURATION_VERSION,
@@ -43,6 +44,7 @@ from storage.sqlite.models import (
     MarketCacheRecord,
     PoolDayRecord,
     RecoveryRecord,
+    SchedulerRecord,
     TaskRecord,
 )
 from storage.sqlite.records import (
@@ -54,6 +56,7 @@ from storage.sqlite.records import (
     load_task,
 )
 from storage.sqlite.recovery_records import dump_recovery, load_recovery
+from storage.sqlite.scheduler_records import dump_scheduler, load_scheduler
 
 
 def _engine(path: Path) -> Engine:
@@ -99,6 +102,7 @@ def initialize_database(
                 )
                 session.add(LedgerRecord(id=1, payload=dump_ledger(ledger)))
                 session.add(RecoveryRecord(id=1, payload=dump_recovery(RecoveryState())))
+                session.add(SchedulerRecord(id=1, payload=dump_scheduler(SchedulerState())))
                 session.flush()
         configuration_text = (
             f'format = "{FORMAT_ID}"\nconfiguration_version = {CONFIGURATION_VERSION}\n'
@@ -171,6 +175,7 @@ def open_database(path: Path, *, maintenance: bool = False) -> Engine:
             identity = session.get(DatabaseIdentity, 1)
             ledger = session.get(LedgerRecord, 1)
             recovery = session.get(RecoveryRecord, 1)
+            scheduler = session.get(SchedulerRecord, 1)
             if (
                 connection.exec_driver_sql("PRAGMA quick_check").scalar_one() != "ok"
                 or identity is None
@@ -180,11 +185,13 @@ def open_database(path: Path, *, maintenance: bool = False) -> Engine:
                 or identity.instance_id != configuration["instance_id"]
                 or ledger is None
                 or recovery is None
+                or scheduler is None
                 or session.scalar(select(ConfigurationRecord.pool_id).limit(1)) is None
             ):
                 raise ValueError
             load_ledger(ledger.payload)
             load_recovery(recovery.payload)
+            load_scheduler(scheduler.payload)
             for record in session.scalars(select(ConfigurationRecord)):
                 if load_configuration(record.payload).pool_id != record.pool_id:
                     raise ValueError

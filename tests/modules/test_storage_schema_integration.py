@@ -1,5 +1,5 @@
 """
-验证当前新格式身份、筛选、恢复、卖出、行情缓存与验收证据共存，普通打开不迁移。
+验证当前 DB12 身份、筛选、恢复、卖出、行情缓存、调度与验收证据共存，普通打开不迁移。
 """
 
 import json
@@ -39,7 +39,7 @@ def test_current_initialization_preserves_screening_and_acceptance_evidence_afte
             "SELECT format_id, configuration_version, database_version, instance_id FROM database_identity"
         ).fetchone()
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert DATABASE_VERSION == configuration["database_version"] == 11
+    assert DATABASE_VERSION == configuration["database_version"] == 12
     assert configuration["configuration_version"] == CONFIGURATION_VERSION
     assert identity == (FORMAT_ID, CONFIGURATION_VERSION, DATABASE_VERSION, configuration["instance_id"])
     assert tables == {
@@ -52,6 +52,7 @@ def test_current_initialization_preserves_screening_and_acceptance_evidence_afte
         "recovery",
         "market_cache",
         "baostock_quota",
+        "scheduler",
     }
 
     before = {item.name: item.read_bytes() for item in path.iterdir()}
@@ -63,6 +64,31 @@ def test_current_initialization_preserves_screening_and_acceptance_evidence_afte
     finally:
         reopened.close()
     assert {item.name: item.read_bytes() for item in path.iterdir()} == before
+
+
+@pytest.mark.parametrize("relabelled", [False, True])
+def test_db10_without_scheduler_state_is_preserved_and_rejected_even_if_relabelled(
+    tmp_path: Path, relabelled: bool
+) -> None:
+    _, storage, _, _ = setup(tmp_path, ())
+    storage.close()
+    directory = tmp_path / "data"
+    if not relabelled:
+        config = directory / "config.toml"
+        config.write_text(
+            config.read_text(encoding="utf-8").replace(
+                f"database_version = {DATABASE_VERSION}", "database_version = 10"
+            ),
+            encoding="utf-8",
+        )
+    with sqlite3.connect(directory / "trading.sqlite3") as connection:
+        connection.execute("DROP TABLE scheduler")
+        if not relabelled:
+            connection.execute("UPDATE database_identity SET database_version=10")
+    before = {file.name: file.read_bytes() for file in directory.iterdir()}
+    with pytest.raises(StorageUnavailable, match="重新初始化"):
+        SQLiteStorage.open(directory)
+    assert {file.name: file.read_bytes() for file in directory.iterdir()} == before
 
 
 @pytest.mark.parametrize("old_schema", ["issue_43", "issue_45"])

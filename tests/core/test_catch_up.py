@@ -28,7 +28,7 @@ def test_catch_up_uses_full_history_preserves_system_accounting_and_separate_res
     source = RecoverySource(
         "backup-1",
         "instance",
-        11,
+        DATABASE_VERSION,
         scenario.clock.now(),
         state.boundary.history_start,
         (),
@@ -384,3 +384,112 @@ def test_catch_up_commit_failure_or_unknown_keeps_audit_and_no_duplicate_externa
         reopened = SQLiteStorage.open(tmp_path / "data")
         assert reopened.get_recovery().audits[-1] == audit
         reopened.close()
+
+
+def test_restore_catch_up_resume_preserve_time_scopes_and_time_recovery_keeps_switches(tmp_path: Path) -> None:
+    from contracts.lifecycle import ExecutionMode
+    from contracts.management import AutomationSettings, TimeRecoveryRequest
+    from contracts.recovery import AutomaticAuthorization, SideAuthorization
+    from contracts.scheduler import SchedulerState, TimePause
+    from core.application import Application
+    from core.workflow import Workflow
+    from market.adapters.baostock import BaoStockAdapter
+    from market.adapters.eltdx import EltdxAdapter
+    from market.service import MarketService
+    from tests.modules.market.test_calendar import CalendarBao, EmptyTdx
+
+    scenario, storage, app = external_scenario(tmp_path)
+    scheduler = SchedulerState(
+        AutomationSettings(11, False),
+        (
+            TimePause("clock", scenario.clock.now(), "备份时钟暂停"),
+            TimePause("calendar", scenario.clock.now(), "备份日历暂停"),
+        ),
+        6,
+    )
+    with storage.transaction() as transaction:
+        transaction.put_scheduler(scheduler)
+        recovery = transaction.get_recovery()
+        transaction.put_recovery(
+            replace(
+                recovery, authorization=AutomaticAuthorization(SideAuthorization(True, 4), SideAuthorization(True, 9))
+            )
+        )
+        assert transaction.commit() == CommitOutcome.COMMITTED
+    directory, backup = tmp_path / "data", tmp_path / "backup"
+    config = directory / "config.toml"
+    config.write_text(config.read_text(encoding="utf-8") + configuration_text(), encoding="utf-8")
+    storage.close()
+    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    scenario.storage = storage = SQLiteStorage.open(directory)
+    app = scenario.application()
+    source = app.get_recovery().sources[-1]
+    assert (
+        app.catch_up(
+            RecoveryCatchUp(
+                "combo-catch", source.recovery_id, tuple(item.identity for item in source.differences), "完整逐笔补核"
+            )
+        ).status
+        == "passed"
+    )
+    assert app.get_ledger().pauses
+    assert app.resume(ResumeRequest("combo-resume", "account")).status == "passed"
+    with storage.transaction() as transaction:
+        assert transaction.get_scheduler() == scheduler
+    assert app.resume(ResumeRequest("bypass-time", "clock")).status == "failed"
+    sdk = CalendarBao()
+    sdk.rows.append([scenario.clock.now().date().isoformat(), "1"])
+    market = MarketService(
+        EltdxAdapter(EmptyTdx(), scenario.clock),
+        BaoStockAdapter(sdk, scenario.clock),
+        scenario.clock,
+        cache_reader=storage,
+        cache_writer=storage,
+    )
+    workflow = Workflow(
+        storage,
+        scenario.clock,
+        scenario.candidates,
+        scenario.screening,
+        market,
+        scenario.rules,
+        scenario.buying,
+        scenario.portfolio,
+        scenario.terminal,
+        scenario.acceptance,
+        rule_inputs=scenario.rule_inputs,
+        mode=ExecutionMode.SIMULATION,
+        send_gate=scenario.send_gate,
+        calendar_recovery=market,
+    )
+    core = Application(storage, scenario.clock, workflow, market_cache=storage)
+    authorization = core.get_recovery().authorization
+    assert (
+        core.recover_time(
+            TimeRecoveryRequest("combo-clock", "clock", scenario.clock.now().date(), "morning", "隔离日历与时钟核验")
+        ).status
+        == "passed"
+    )
+    assert [item.scope for item in core.schedule_view().state.pauses] == ["calendar"]
+    assert core.get_recovery().authorization == authorization
+    assert (
+        core.recover_time(
+            TimeRecoveryRequest(
+                "combo-calendar", "calendar", scenario.clock.now().date(), "morning", "隔离完整日历核验"
+            )
+        ).status
+        == "passed"
+    )
+    state = core.schedule_view().state
+    assert not state.pauses and state.epoch == 8 and len(state.audits) == 2
+    assert core.get_recovery().authorization == authorization
+    assert (authorization.buy.generation, authorization.sell.generation) == (4, 9)
+    assert not authorization.buy.enabled and not authorization.sell.enabled
+    assert scenario.terminal.sent == []
+    storage.close()
+    reopened = SQLiteStorage.open(directory)
+    with reopened.transaction() as transaction:
+        assert transaction.get_scheduler() == state
+    assert reopened.get_recovery().authorization == authorization
+    reopened.close()

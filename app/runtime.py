@@ -34,11 +34,12 @@ class Runtime:
         triggers: TriggerFactory | None = None,
     ) -> None:
         from app.assembly import SystemClock, assemble_modules
+        from scheduler.service import SchedulerService
 
         self._directory = directory
         self._assemble = assemble or assemble_modules
         self._clock = clock or SystemClock()
-        self._trigger_factory = triggers
+        self._trigger_factory = triggers or SchedulerService
         self._trigger: TriggerService | None = None
         self._core: Core | None = None
         self._storage: RuntimeStorage | None = None
