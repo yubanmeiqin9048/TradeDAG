@@ -23,7 +23,7 @@
 
 所有版本先逐 record 校验嵌套合同并重编码比对，再允许备份及变更；多余表、错标签、坏配置/任务嵌套在 mutation 前拒绝。旧坏方向 None 和 raw 无效状态保留为失败证据，不能反序列化成有效交易。
 
-与并行 #53 集成后必须统一 DB12，并明确区分 #53 DB11（scheduler 表、原恢复）和本票 DB11（无 scheduler、恢复v2），拒绝交叉伪标签。此段是尚待合并的工作，不能作为 DB12 已通过记录。
+按最新协调安排，#54 先以独立 DB11 干净提交交付 freshmerger；#53 随后合最新集成统一 DB12，并明确区分 #53 DB11（scheduler 表、原恢复）和本票 DB11（无 scheduler、恢复v2），拒绝交叉伪标签。这是 #53 后续合并工作，本报告不声称 DB12 已实现或验证。
 
 ## 实际检查记录
 
@@ -34,7 +34,8 @@
 | 根 ruff check | 通过，退出0 |
 | 根 ruff format --check | 150 files，退出0 |
 | 根 ty check | 通过，退出0 |
-| 完整 `pytest -q` | 831 passed、44 subtests、1 既有 FastAPI/httpx 弃用提示，退出0；之后初始化清单/备份权限的小改已跑23项维护测试，最终合并后重跑全套 |
+| 最终完整 `pytest -q` | 831 passed、44 subtests、1 既有 FastAPI/httpx 弃用提示，128.89秒，退出0；覆盖全部最后小改 |
+| 最终相关维护/补核/HTTP/CLI | 50 passed、1既有提示，退出0；包含小改后恢复原guard保留断言 |
 | `verify_architecture.py <worktree>` | 97根模块，导入方向与合同图通过，退出0；本阶段保留 backend，不使用 --final 冒充最终发行 |
 | clean-core `python -B -m unittest tests.core.test_workflow tests.contracts.test_memory_storage tests.core.test_replacements -q` | 22 tests，OK，退出0 |
 | 仓库外 clean-core `verify_complete_core.py <worktree>` | 20 passed/0 failed，八项实现依赖及 pytest/Pydantic/uvicorn 等均缺失，退出0 |
@@ -46,4 +47,8 @@
 
 ## 发行与验证边界
 
-#55 必须把 `storage/sqlite/migrations/*.py`、备份/guard 模块和根 CLI 纳入最终 wheel；切换后同步实际 DB12 和支持矩阵，旧链不进入新运行路径。未做真实终端、真实行情、外部服务验收，production 所有既有独立验收和保守准入仍有效。最终合并 SHA、DB12 矩阵和合后检查待下段追加。
+#55 未开始，按用户指令完成 #53/#54 后停，明确继续才可进行发行工作。本票不修改发行配置或旧目录。未做真实终端、真实行情、外部服务验收，production 所有既有独立验收和保守准入仍有效。
+
+## 独立交付
+
+实现提交 `c7a207cbe5a70d8d3a7cc759308687b39f5ef805` 后，补充保留原中断 guard 的私有字节副本、优先沿用可靠恢复来源账户身份，以及共享 Core.catch_up 返回 ReconciliationAudit 的准确合同；恢复相关50项、根ruff/format/ty、架构97模块、clean22与完整Core20组合均重新执行通过。最终完整pytest为831 passed/44 subtests，退出0。最新集成仍为指定基点 `65d0c03`，本票不等待/实现 #53 算法，不操作 #55；freshmerger先集成本票，再由 #53 统一DB12并完整回归。

@@ -182,6 +182,7 @@ def recovery_source(stage: Path, preserved: Path, manifest: BackupManifest, *, u
         if state.boundary:
             days.append(state.boundary.history_start)
         differences: list[RecoveryDifference] = []
+        account_id = state.account_id
         if unreadable:
             differences.append(RecoveryDifference("unreadable_current", ("unreadable_current",), None))
         else:
@@ -192,6 +193,7 @@ def recovery_source(stage: Path, preserved: Path, manifest: BackupManifest, *, u
                     current_record = session.get(RecoveryRecord, 1)
                     assert current_record is not None
                     current_state = load_recovery(current_record.payload)
+                account_id = account_id or current_state.account_id
                 old_orders = {order.order_id: order for task in tasks for order in task.orders}
                 for task in original:
                     for order in task.orders:
@@ -268,7 +270,7 @@ def recovery_source(stage: Path, preserved: Path, manifest: BackupManifest, *, u
             min(days) if days else manifest.created_at.date(),
             tuple(differences),
             True,
-            account_id=state.account_id,
+            account_id=account_id,
             preserved_id=preserved.name,
         )
     finally:

@@ -82,7 +82,7 @@ class MaintenanceService:
                 if command == "restore":
                     if backup is None:
                         raise ContractViolation("恢复必须明确选择备份目录。")
-                    return self._restore(directory, backup.resolve())
+                    return self._restore(directory, backup.absolute())
                 if command == "migrate":
                     check_guard(directory)
                     return self._migrate(directory)
@@ -145,11 +145,17 @@ class MaintenanceService:
             raise StorageUnavailable("恢复源不能为符号链接，请明确选择私有本机备份。")
         if backup.is_dir():
             protect_files(backup)
+        root = directory / f"maintenance-{uuid4().hex}"
+        private_directory(root)
+        previous_guard = directory / "maintenance.json"
+        if previous_guard.exists():
+            shutil.copyfile(previous_guard, root / "original-maintenance.json")
+            restrict_to_current_user(root / "original-maintenance.json")
+            with (root / "original-maintenance.json").open("r+b") as file:
+                os.fsync(file.fileno())
         write_guard(directory, "restore")
         manifest = validate_backup(backup)
         self._validate_configuration(backup)
-        root = directory / f"maintenance-{uuid4().hex}"
-        private_directory(root)
         preserved, stage = root / "before-restore", root / "staging"
         unreadable = self._preserve(directory, preserved)
         private_directory(stage)

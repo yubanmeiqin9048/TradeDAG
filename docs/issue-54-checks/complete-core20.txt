@@ -1,4 +1,4 @@
-ENV {"repo": "C:\\Users\\zhang\\Downloads\\trading\\.worktrees\\issue-54", "head": "65d0c03824b5e67d10b74d3116ce75a3cad643b6", "python": "3.14.10", "eight_absent": ["eltdx", "baostock", "pywinauto", "sqlalchemy", "alembic", "fastapi", "apscheduler", "httpx"], "extra_absent": ["pytest", "pydantic", "uvicorn", "win32api", "comtypes"]}
+ENV {"repo": "C:\\Users\\zhang\\Downloads\\trading\\.worktrees\\issue-54", "head": "c7a207cbe5a70d8d3a7cc759308687b39f5ef805", "python": "3.14.10", "eight_absent": ["eltdx", "baostock", "pywinauto", "sqlalchemy", "alembic", "fastapi", "apscheduler", "httpx"], "extra_absent": ["pytest", "pydantic", "uvicorn", "win32api", "comtypes"]}
 PASS baseline/complete-buy-sell {"budget": "1005", "cash": "10045", "fees": "5", "sent": 2, "t_plus_one": "blocked_then_filled"}
 PASS baseline/unknown-buy-reboot-empty-history {"buy_reservation": 1, "fills": 0, "history_complete": true, "lots": 0, "sell_reservation": 0, "sent": 1, "state": "unknown"}
 PASS baseline/unknown-sell-reboot-empty-history {"buy_reservation": 0, "fills": 1, "history_complete": true, "lots": 1, "sell_reservation": 1, "sent": 2, "state": "unknown"}

@@ -309,9 +309,9 @@ class Core(Protocol):
         """
         ...
 
-    def catch_up(self, request: "RecoveryCatchUp") -> "ReconciliationAudit | CommandResult":
+    def catch_up(self, request: "RecoveryCatchUp") -> "ReconciliationAudit":
         """
-        #54 接入完整补核；未接通返回 pending，不解除恢复约束。
+        完整补核可信恢复副本与账户逐笔，成功仍须独立恢复范围。
         """
         ...
 

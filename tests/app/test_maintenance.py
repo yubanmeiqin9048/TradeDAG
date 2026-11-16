@@ -116,6 +116,7 @@ main(['restore', '--data-dir', sys.argv[1], '--backup', sys.argv[2]])
     )
     assert process.returncode == 23
     guard = json.loads((directory / "maintenance.json").read_text(encoding="utf-8"))
+    original_guard = (directory / "maintenance.json").read_bytes()
     assert guard["operation"] == "restore" and set(guard["pair"]) == {"config.toml", "trading.sqlite3"}
     assert b"8766" in config_path.read_bytes()
     with pytest.raises(StorageUnavailable, match="未完成"):
@@ -123,6 +124,9 @@ main(['restore', '--data-dir', sys.argv[1], '--backup', sys.argv[2]])
     assert main(["init", "--data-dir", str(directory)]) == 1
     assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 0
     assert b"8765" in config_path.read_bytes()
+    assert any(
+        path.read_bytes() == original_guard for path in directory.glob("maintenance-*/original-maintenance.json")
+    )
 
 
 def test_bad_backup_preserves_current_bytes_and_blocks_open_and_init(tmp_path: Path) -> None:
