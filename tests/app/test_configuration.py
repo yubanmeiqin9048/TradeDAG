@@ -12,7 +12,7 @@ from contracts.lifecycle import ExecutionMode
 
 
 def configuration_text() -> str:
-    return """
+    return f"""
 [program]
 mode = "simulation"
 operation_timeout_seconds = 5
@@ -37,7 +37,7 @@ implementation = "ordinary_a"
 [terminal]
 implementation = "xiadan"
 account_id = "isolated-account"
-path = "C:/isolated/xiadan.exe"
+path = "{(Path.cwd() / "isolated" / "xiadan.exe").as_posix()}"
 timeout_seconds = 5
 [acceptance]
 implementation = "records"

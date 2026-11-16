@@ -19,9 +19,11 @@
 
 ## 验证
 
-- 修改 Python 代码后，在项目虚拟环境中运行 `ruff check backend`、`ruff format --check backend` 和 `ty check backend`；优先修正类型和接口，必要的检查豁免须说明具体原因。
+- 修改 Python 代码后，在项目虚拟环境中运行 `ruff check acceptance app contracts core execution_rules factors management market market_rules pools portfolio scheduler storage terminal web/__init__.py cli.py tests`、相同目标的 `ruff format --check` 和 `ty check`；工作树共用虚拟环境时为 ty 显式指定 `--python`。优先修正类型和接口，必要的检查豁免须说明具体原因。
 - 行为变更运行相关 `pytest` 测试；缺陷修复优先补充能复现问题的用例。影响共享模型、成交规则、存储或任务生命周期时，运行完整测试 `pytest -q`。
 - 网络请求测试替换传输层，验证响应校验、超时、压缩及错误脱敏；普通测试不依赖真实外部服务或凭据。
+- Web 修改运行 `npm --prefix web run check`、`npm --prefix web test`、`npm --prefix web run build`，提交 `web/static` 产物；Vite 清理范围只限 static。
+- 发行或维护变更同时核对 wheel 的根包、CLI、静态资源、迁移及许可证，并在仓库外纯运行依赖环境验证两类入口和资源。部署或单次切换时读取 [Windows 验收与停机切换](docs/deployment/windows-acceptance.md)，按隔离与现场边界记录结果。
 - 仅文档修改检查内容、链接和命令的一致性，无须运行产品测试。
 - 交付时说明实际执行的检查及结果；未运行、失败或受环境限制的项目如实列明，不能将未执行的检查描述为通过。
 

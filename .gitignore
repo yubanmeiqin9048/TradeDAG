@@ -4,12 +4,13 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
-frontend/node_modules/
-frontend/dist/
+web/node_modules/
 .impeccable/review/
 *.sqlite3
 *.sqlite3-*
 .trading.toml
 
-frontend/*.tsbuildinfo
+web/*.tsbuildinfo
 .windows-validation/
+build/
+dist/
