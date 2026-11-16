@@ -8,10 +8,10 @@ from decimal import Decimal
 from enum import StrEnum
 
 from contracts.common import Security, Side
-from contracts.core import QueryObservation
+from contracts.core import QueryObservation, TaskProgress
 from contracts.errors import RequestConflict
 from contracts.market_rules import Board
-from contracts.terminal import FillEvidence
+from contracts.terminal import ExternalOrderReference, FillEvidence
 
 
 class ReconciliationStatus(StrEnum):
@@ -133,18 +133,23 @@ class ResumeRequest:
 class RecoveryDifference:
     """
     新格式可靠恢复副本的差异身份；文件保护与副本选择由维护层负责。
+    original_task 仅供可靠副本中缺失原单的精确身份与计划核对，不作为重新发送授权。
     """
 
     table: str
     identity: tuple[str, ...]
     security: Security | None
     original_fills: tuple[FillEvidence, ...] = ()
+    order_id: str | None = None
+    reference: ExternalOrderReference | None = None
+    original_task: TaskProgress | None = None
 
 
 @dataclass(frozen=True)
 class RecoverySource:
     """
-    供 #54 接入的新格式可信副本元数据，不接受旧格式备份。
+    新格式可信副本元数据，不接受旧格式备份。
+    preserved_id 是当前数据目录内私有现场副本的相对路径；账户身份不得由后来查询覆盖。
     """
 
     recovery_id: str
@@ -155,6 +160,8 @@ class RecoverySource:
     differences: tuple[RecoveryDifference, ...]
     trusted: bool
     status: ReconciliationStatus = ReconciliationStatus.FAILED
+    account_id: str = ""
+    preserved_id: str = ""
 
 
 @dataclass(frozen=True)

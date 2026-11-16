@@ -46,7 +46,7 @@ def test_cli_initialization_help_and_errors_keep_shape_exit_codes_and_no_secrets
     bad_argument = run_cli("serve", "--unknown", "secret-value")
     assert bad_argument.returncode == 2 and "secret-value" not in bad_argument.stderr
     assert run_cli("restore", "--data-dir", str(tmp_path)).returncode == 1
-    assert run_cli("backup", "--data-dir", str(tmp_path)).returncode == 1
+    assert run_cli("backup", "--data-dir", str(tmp_path)).returncode == 0
 
 
 def test_program_port_is_loaded_and_non_loopback_file_rejected(tmp_path: Path) -> None:

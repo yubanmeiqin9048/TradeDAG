@@ -1,0 +1,2331 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "本机交易管理",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/overview": {
+      "get": {
+        "summary": "Overview",
+        "operationId": "overview_api_overview_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Overview Api Overview Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/status": {
+      "get": {
+        "summary": "Status",
+        "operationId": "status_api_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Status Api Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pools": {
+      "get": {
+        "summary": "Pools",
+        "operationId": "pools_api_pools_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Pools Api Pools Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pools/{pool_id}": {
+      "get": {
+        "summary": "Pool",
+        "operationId": "pool_api_pools__pool_id__get",
+        "parameters": [
+          {
+            "name": "pool_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Pool Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Pool Api Pools  Pool Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Save Pool",
+        "operationId": "save_pool_api_pools__pool_id__put",
+        "parameters": [
+          {
+            "name": "pool_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Pool Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PoolConfiguration-Input"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Save Pool Api Pools  Pool Id  Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/operations": {
+      "post": {
+        "summary": "Submit",
+        "operationId": "submit_api_operations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProgress"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/operations/{operation_id}": {
+      "get": {
+        "summary": "Progress",
+        "operationId": "progress_api_operations__operation_id__get",
+        "parameters": [
+          {
+            "name": "operation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Operation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProgress"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orders": {
+      "get": {
+        "summary": "Orders",
+        "operationId": "orders_api_orders_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Orders Api Orders Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/holdings": {
+      "get": {
+        "summary": "Holdings",
+        "operationId": "holdings_api_holdings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Holdings Api Holdings Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orders/reconcile": {
+      "post": {
+        "summary": "Reconcile Order",
+        "operationId": "reconcile_order_api_orders_reconcile_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualReconciliationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Reconcile Order Api Orders Reconcile Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orders/reconcile-external": {
+      "post": {
+        "summary": "Reconcile External",
+        "operationId": "reconcile_external_api_orders_reconcile_external_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalReconciliationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Reconcile External Api Orders Reconcile External Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/recovery/resume": {
+      "post": {
+        "summary": "Resume Scope",
+        "operationId": "resume_scope_api_recovery_resume_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Resume Scope Api Recovery Resume Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/recovery/catch-up": {
+      "post": {
+        "summary": "Catch Up",
+        "operationId": "catch_up_api_recovery_catch_up_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoveryCatchupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Catch Up Api Recovery Catch Up Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/recovery/time": {
+      "post": {
+        "summary": "Time Recovery",
+        "operationId": "time_recovery_api_recovery_time_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimeRecoveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Time Recovery Api Recovery Time Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/automation": {
+      "get": {
+        "summary": "Automation",
+        "operationId": "automation_api_automation_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Automation Api Automation Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Automation Change",
+        "operationId": "automation_change_api_automation_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutomationChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Automation Change Api Automation Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/automation/preview/{side}": {
+      "get": {
+        "summary": "Automation Preview",
+        "operationId": "automation_preview_api_automation_preview__side__get",
+        "parameters": [
+          {
+            "name": "side",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Side"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Automation Preview Api Automation Preview  Side  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/automation/settings": {
+      "put": {
+        "summary": "Automation Settings",
+        "operationId": "automation_settings_api_automation_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutomationSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Automation Settings Api Automation Settings Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acceptance": {
+      "get": {
+        "summary": "Acceptance",
+        "operationId": "acceptance_api_acceptance_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Acceptance Api Acceptance Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acceptance/evidence": {
+      "post": {
+        "summary": "Evidence",
+        "operationId": "evidence_api_acceptance_evidence_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptanceRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Evidence Api Acceptance Evidence Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AcceptanceRecord": {
+        "properties": {
+          "evidence_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_.:-]+$",
+            "title": "Evidence Id",
+            "description": "不可变验收证据身份"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "source",
+              "market",
+              "terminal"
+            ],
+            "title": "Scope",
+            "description": "来源、市场或终端验收分类"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "具体验收对象"
+          },
+          "item": {
+            "type": "string",
+            "title": "Item",
+            "description": "具体检查项"
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "failed",
+              "pending"
+            ],
+            "title": "Result",
+            "description": "独立核验结果"
+          },
+          "verification": {
+            "type": "string",
+            "enum": [
+              "offline",
+              "simulated",
+              "online",
+              "windows"
+            ],
+            "title": "Verification",
+            "description": "实际核验方式，离线不生产放行"
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Version",
+            "description": "证据适用实现版本"
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reference",
+            "description": "独立证据引用"
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Notes",
+            "description": "核验说明，禁止填写秘密"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified At",
+            "description": "原核验时间，缺失时记录本次登记时间"
+          },
+          "implementation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImplementationIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "独立声明的实际实现身份"
+          },
+          "capability": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "quote",
+                  "market_rules",
+                  "query",
+                  "submit",
+                  "cancel",
+                  "recovery"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capability",
+            "description": "独立验收的实际能力"
+          },
+          "applicability": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AcceptanceScope"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "独立明确的适用范围"
+          },
+          "reviewed_by": {
+            "type": "string",
+            "title": "Reviewed By",
+            "description": "独立核验者身份，空值不生产放行",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "evidence_id",
+          "scope",
+          "key",
+          "item",
+          "result",
+          "verification",
+          "version",
+          "reference",
+          "notes"
+        ],
+        "title": "AcceptanceRecord",
+        "description": "旧登记字段完整保留；无新上下文的登记只保留为离线非生产证据。"
+      },
+      "AcceptanceScope": {
+        "properties": {
+          "exchange": {
+            "type": "string",
+            "enum": [
+              "SH",
+              "SZ",
+              "BJ"
+            ],
+            "title": "Exchange",
+            "description": "显式交易所"
+          },
+          "board": {
+            "type": "string",
+            "enum": [
+              "main",
+              "chinext",
+              "star",
+              "beijing"
+            ],
+            "title": "Board",
+            "description": "显式板块"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "title": "Start",
+            "description": "适用日期起点，包含"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "title": "End",
+            "description": "适用日期终点，包含"
+          },
+          "date_basis": {
+            "type": "string",
+            "title": "Date Basis",
+            "description": "原生或已验证日期路径"
+          },
+          "rule_version": {
+            "type": "string",
+            "title": "Rule Version",
+            "description": "明确规则版本"
+          },
+          "account_id": {
+            "type": "string",
+            "title": "Account Id",
+            "description": "完整绑定账户，仅写入证据，不在公开视图回显"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "exchange",
+          "board",
+          "start",
+          "end",
+          "date_basis",
+          "rule_version",
+          "account_id"
+        ],
+        "title": "AcceptanceScope",
+        "description": "验收适用范围由独立证据明确声明。"
+      },
+      "AutomationChange": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_.:-]+$",
+            "title": "Request Id",
+            "description": "本次授权变更防重标识"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "title": "Side",
+            "description": "独立买入或卖出侧"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "启用或关闭自动授权"
+          },
+          "preview_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Token",
+            "description": "启用所确认的当前预览标识"
+          },
+          "confirmed_pool_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Confirmed Pool Ids",
+            "description": "人工确认的完整股池范围"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "side",
+          "enabled"
+        ],
+        "title": "AutomationChange",
+        "description": "确认预览后的独立自动授权命令。"
+      },
+      "AutomationSettings": {
+        "properties": {
+          "sell_interval_seconds": {
+            "type": "integer",
+            "maximum": 86400.0,
+            "minimum": 1.0,
+            "title": "Sell Interval Seconds",
+            "description": "自动卖出检查间隔，单位秒"
+          },
+          "order_tracking": {
+            "type": "boolean",
+            "title": "Order Tracking",
+            "description": "是否独立跟踪已有委托"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sell_interval_seconds",
+          "order_tracking"
+        ],
+        "title": "AutomationSettings",
+        "description": "跟踪开关独立于自动买卖。"
+      },
+      "BudgetConfiguration-Input": {
+        "properties": {
+          "budget_yuan": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Budget Yuan",
+            "description": "股池持续预算本金，单位元"
+          },
+          "allocation": {
+            "type": "string",
+            "enum": [
+              "equal_cash",
+              "slots"
+            ],
+            "title": "Allocation",
+            "description": "等分现金或固定槽位分配"
+          },
+          "slots": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slots",
+            "description": "槽位数，槽位模式必须提供"
+          },
+          "commission_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Commission Rate",
+            "description": "佣金费率，小数比例"
+          },
+          "minimum_commission_yuan": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Minimum Commission Yuan",
+            "description": "最低佣金，单位元"
+          },
+          "transfer_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Transfer Rate",
+            "description": "过户费率，小数比例"
+          },
+          "fee_basis": {
+            "type": "string",
+            "title": "Fee Basis",
+            "description": "费用估算的明确依据"
+          },
+          "buy_slippage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Buy Slippage Pct",
+            "description": "买入滑点，百分数",
+            "default": "0"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "budget_yuan",
+          "allocation",
+          "commission_rate",
+          "minimum_commission_yuan",
+          "transfer_rate",
+          "fee_basis"
+        ],
+        "title": "BudgetConfiguration",
+        "description": "预算本金与账户现金分开；费率为小数比例，滑点为百分数。"
+      },
+      "BudgetConfiguration-Output": {
+        "properties": {
+          "budget_yuan": {
+            "type": "string",
+            "title": "Budget Yuan",
+            "description": "股池持续预算本金，单位元"
+          },
+          "allocation": {
+            "type": "string",
+            "enum": [
+              "equal_cash",
+              "slots"
+            ],
+            "title": "Allocation",
+            "description": "等分现金或固定槽位分配"
+          },
+          "slots": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slots",
+            "description": "槽位数，槽位模式必须提供"
+          },
+          "commission_rate": {
+            "type": "string",
+            "title": "Commission Rate",
+            "description": "佣金费率，小数比例"
+          },
+          "minimum_commission_yuan": {
+            "type": "string",
+            "title": "Minimum Commission Yuan",
+            "description": "最低佣金，单位元"
+          },
+          "transfer_rate": {
+            "type": "string",
+            "title": "Transfer Rate",
+            "description": "过户费率，小数比例"
+          },
+          "fee_basis": {
+            "type": "string",
+            "title": "Fee Basis",
+            "description": "费用估算的明确依据"
+          },
+          "buy_slippage_pct": {
+            "type": "string",
+            "title": "Buy Slippage Pct",
+            "description": "买入滑点，百分数",
+            "default": "0"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "budget_yuan",
+          "allocation",
+          "commission_rate",
+          "minimum_commission_yuan",
+          "transfer_rate",
+          "fee_basis"
+        ],
+        "title": "BudgetConfiguration",
+        "description": "预算本金与账户现金分开；费率为小数比例，滑点为百分数。"
+      },
+      "ExternalFillAttribution": {
+        "properties": {
+          "stock_code": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$",
+            "title": "Stock Code",
+            "description": "六位证券代码"
+          },
+          "original_order_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Original Order Date",
+            "description": "原委托日期"
+          },
+          "trading_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Trading Date",
+            "description": "实际成交日期"
+          },
+          "contract_no": {
+            "type": "string",
+            "title": "Contract No",
+            "description": "准确券商合同号"
+          },
+          "trade_id": {
+            "type": "string",
+            "title": "Trade Id",
+            "description": "原始成交编号"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "title": "Side",
+            "description": "买卖方向"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Quantity",
+            "description": "成交股数"
+          },
+          "amount_yuan": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount Yuan",
+            "description": "实际成交金额，元"
+          },
+          "fee_yuan": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Fee Yuan",
+            "description": "实际成交费用，元"
+          },
+          "ownership": {
+            "type": "string",
+            "const": "account_external",
+            "title": "Ownership",
+            "description": "明确账户外部归属"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "stock_code",
+          "original_order_date",
+          "trading_date",
+          "contract_no",
+          "trade_id",
+          "side",
+          "quantity",
+          "amount_yuan",
+          "fee_yuan",
+          "ownership"
+        ],
+        "title": "ExternalFillAttribution",
+        "description": "外部逐笔成交只能归属账户外部，不创建系统股池份额。"
+      },
+      "ExternalReconciliationRequest": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_.:-]+$",
+            "title": "Request Id",
+            "description": "外部核对防重标识"
+          },
+          "stock_code": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$",
+            "title": "Stock Code",
+            "description": "本次完整核对证券"
+          },
+          "history_start": {
+            "type": "string",
+            "format": "date",
+            "title": "History Start",
+            "description": "核对起日，包含"
+          },
+          "history_end": {
+            "type": "string",
+            "format": "date",
+            "title": "History End",
+            "description": "核对止日，包含当前北京日期"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Source",
+            "description": "完整逐笔核对依据"
+          },
+          "external_fills": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalFillAttribution"
+            },
+            "type": "array",
+            "title": "External Fills",
+            "description": "完整账户外部逐笔声明"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "stock_code",
+          "history_start",
+          "history_end",
+          "source",
+          "external_fills"
+        ],
+        "title": "ExternalReconciliationRequest",
+        "description": "完整历史范围的日常外部核对。"
+      },
+      "FactorConfiguration-Input": {
+        "properties": {
+          "factor_id": {
+            "type": "string",
+            "title": "Factor Id",
+            "description": "已注册因子的唯一标识"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "是否启用本因子"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Parameters",
+            "description": "显式有限参数，不补业务默认值"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "factor_id",
+          "enabled",
+          "parameters"
+        ],
+        "title": "FactorConfiguration",
+        "description": "因子参数保留原有数字或字符串输入，禁用项可无计算参数。"
+      },
+      "FactorConfiguration-Output": {
+        "properties": {
+          "factor_id": {
+            "type": "string",
+            "title": "Factor Id",
+            "description": "已注册因子的唯一标识"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "是否启用本因子"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Parameters",
+            "description": "显式有限参数，不补业务默认值"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "factor_id",
+          "enabled",
+          "parameters"
+        ],
+        "title": "FactorConfiguration",
+        "description": "因子参数保留原有数字或字符串输入，禁用项可无计算参数。"
+      },
+      "FillEvidence": {
+        "properties": {
+          "trade_id": {
+            "type": "string",
+            "title": "Trade Id",
+            "description": "原始成交编号，保留前导零"
+          },
+          "trading_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Trading Date",
+            "description": "实际成交日期"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Quantity",
+            "description": "成交股数"
+          },
+          "amount_yuan": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount Yuan",
+            "description": "实际成交金额，元"
+          },
+          "fee_yuan": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Fee Yuan",
+            "description": "实际成交费用，元，必须已确认"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "trade_id",
+          "trading_date",
+          "quantity",
+          "amount_yuan",
+          "fee_yuan"
+        ],
+        "title": "FillEvidence",
+        "description": "原单逐笔人工核对，日期为实际成交日。"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ImplementationIdentity": {
+        "properties": {
+          "implementation_id": {
+            "type": "string",
+            "title": "Implementation Id",
+            "description": "实际实现标识"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "实际实现精确版本"
+          },
+          "simulated": {
+            "type": "boolean",
+            "title": "Simulated",
+            "description": "是否明确模拟实现",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "implementation_id",
+          "version"
+        ],
+        "title": "ImplementationIdentity",
+        "description": "新验收可选可信上下文，不从旧布尔值猜生产身份。"
+      },
+      "ManualReconciliationRequest": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_.:-]+$",
+            "title": "Request Id",
+            "description": "核对证据防重标识"
+          },
+          "order_id": {
+            "type": "string",
+            "title": "Order Id",
+            "description": "本地原委托身份"
+          },
+          "contract_no": {
+            "type": "string",
+            "title": "Contract No",
+            "description": "券商准确合同号"
+          },
+          "trading_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Trading Date",
+            "description": "原委托日期"
+          },
+          "final_status": {
+            "type": "string",
+            "enum": [
+              "filled",
+              "cancelled",
+              "rejected"
+            ],
+            "title": "Final Status",
+            "description": "证据确认的最终状态"
+          },
+          "filled_quantity": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Filled Quantity",
+            "description": "累计成交股数"
+          },
+          "filled_amount_yuan": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Filled Amount Yuan",
+            "description": "累计实际成交金额，元"
+          },
+          "filled_fee_yuan": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Filled Fee Yuan",
+            "description": "累计实际成交费用，元"
+          },
+          "pool_id": {
+            "type": "string",
+            "title": "Pool Id",
+            "description": "原股池归属"
+          },
+          "pool_quantity": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Pool Quantity",
+            "description": "核对后本池份额，股"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Source",
+            "description": "独立核对依据"
+          },
+          "fills": {
+            "items": {
+              "$ref": "#/components/schemas/FillEvidence"
+            },
+            "type": "array",
+            "title": "Fills",
+            "description": "全部逐笔成交证据"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "order_id",
+          "contract_no",
+          "trading_date",
+          "final_status",
+          "filled_quantity",
+          "filled_amount_yuan",
+          "filled_fee_yuan",
+          "pool_id",
+          "pool_quantity",
+          "source"
+        ],
+        "title": "ManualReconciliationRequest",
+        "description": "原单具体证据核对，成功不自动解除暂停。"
+      },
+      "OperationRequest": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_.:-]+$",
+            "title": "Request Id",
+            "description": "客户端先持久保存的防重请求标识"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "status_check",
+              "pull_candidates",
+              "screen_candidates",
+              "buy_check",
+              "sell_check",
+              "order_query",
+              "order_cancel",
+              "order_retry",
+              "sell_resume",
+              "pool_poll"
+            ],
+            "title": "Action",
+            "description": "人工动作，内部名称由管理适配"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id",
+            "description": "股池或原单标识，状态查询可为空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "action"
+        ],
+        "title": "OperationRequest",
+        "description": "人工一次操作；pool_poll 仅能由可信调度入口提交。"
+      },
+      "PoolConfiguration-Input": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "股池显示名称"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "选股来源标识"
+          },
+          "processing_order": {
+            "type": "integer",
+            "title": "Processing Order",
+            "description": "全股池处理顺序"
+          },
+          "polling_enabled": {
+            "type": "boolean",
+            "title": "Polling Enabled",
+            "description": "是否参加自动候选轮询"
+          },
+          "polling_start": {
+            "type": "string",
+            "title": "Polling Start",
+            "description": "北京时间 HH:MM，轮询起点包含"
+          },
+          "polling_end": {
+            "type": "string",
+            "title": "Polling End",
+            "description": "北京时间 HH:MM，轮询终点不包含"
+          },
+          "polling_interval_seconds": {
+            "type": "integer",
+            "title": "Polling Interval Seconds",
+            "description": "轮询间隔，单位秒"
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "source",
+              "open_rise_asc",
+              "open_rise_desc"
+            ],
+            "title": "Sort",
+            "description": "来源顺序或统一开盘涨幅排序"
+          },
+          "factors": {
+            "items": {
+              "$ref": "#/components/schemas/FactorConfiguration-Input"
+            },
+            "type": "array",
+            "title": "Factors",
+            "description": "有序因子配置，不短路计算"
+          },
+          "buying": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BudgetConfiguration-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "买入预算和费用，空值不授权买入"
+          },
+          "selling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SellConfiguration-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "持仓卖出条件"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "source",
+          "processing_order",
+          "polling_enabled",
+          "polling_start",
+          "polling_end",
+          "polling_interval_seconds",
+          "sort"
+        ],
+        "title": "PoolConfiguration",
+        "description": "整体替换股池业务配置，非法值不激活新版本。"
+      },
+      "PoolConfiguration-Output": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "股池显示名称"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "选股来源标识"
+          },
+          "processing_order": {
+            "type": "integer",
+            "title": "Processing Order",
+            "description": "全股池处理顺序"
+          },
+          "polling_enabled": {
+            "type": "boolean",
+            "title": "Polling Enabled",
+            "description": "是否参加自动候选轮询"
+          },
+          "polling_start": {
+            "type": "string",
+            "title": "Polling Start",
+            "description": "北京时间 HH:MM，轮询起点包含"
+          },
+          "polling_end": {
+            "type": "string",
+            "title": "Polling End",
+            "description": "北京时间 HH:MM，轮询终点不包含"
+          },
+          "polling_interval_seconds": {
+            "type": "integer",
+            "title": "Polling Interval Seconds",
+            "description": "轮询间隔，单位秒"
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "source",
+              "open_rise_asc",
+              "open_rise_desc"
+            ],
+            "title": "Sort",
+            "description": "来源顺序或统一开盘涨幅排序"
+          },
+          "factors": {
+            "items": {
+              "$ref": "#/components/schemas/FactorConfiguration-Output"
+            },
+            "type": "array",
+            "title": "Factors",
+            "description": "有序因子配置，不短路计算"
+          },
+          "buying": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BudgetConfiguration-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "买入预算和费用，空值不授权买入"
+          },
+          "selling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SellConfiguration-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "持仓卖出条件"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "source",
+          "processing_order",
+          "polling_enabled",
+          "polling_start",
+          "polling_end",
+          "polling_interval_seconds",
+          "sort"
+        ],
+        "title": "PoolConfiguration",
+        "description": "整体替换股池业务配置，非法值不激活新版本。"
+      },
+      "RecoveryCatchupRequest": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_.:-]+$",
+            "title": "Request Id",
+            "description": "补核防重标识"
+          },
+          "recovery_id": {
+            "type": "string",
+            "title": "Recovery Id",
+            "description": "可信恢复来源标识"
+          },
+          "confirmed_differences": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Confirmed Differences",
+            "description": "逐项确认的原差异身份数组"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Source",
+            "description": "完整补核依据"
+          },
+          "external_fills": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalFillAttribution"
+            },
+            "type": "array",
+            "title": "External Fills",
+            "description": "账户外部逐笔补核声明"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "recovery_id",
+          "confirmed_differences",
+          "source"
+        ],
+        "title": "RecoveryCatchupRequest",
+        "description": "新格式副本详细补核，不能只用总量证明无差异。"
+      },
+      "ResumeRequest": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_.:-]+$",
+            "title": "Request Id",
+            "description": "恢复防重标识"
+          },
+          "scope": {
+            "type": "string",
+            "pattern": "^(account|stock:[0-9]{6}|sell:[a-zA-Z0-9_-]+:[0-9]{6})$",
+            "title": "Scope",
+            "description": "账户、证券或本池卖出暂停范围"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "scope"
+        ],
+        "title": "ResumeRequest",
+        "description": "明确范围恢复，不能启用自动授权。"
+      },
+      "SellConfiguration-Input": {
+        "properties": {
+          "take_profit_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Take Profit Pct",
+            "description": "止盈阈值，百分数"
+          },
+          "stop_loss_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Loss Pct",
+            "description": "止损阈值，百分数"
+          },
+          "max_holding_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Holding Days",
+            "description": "持有交易日上限"
+          },
+          "timed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimedSell"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "定日定时卖出条件"
+          },
+          "sell_slippage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Sell Slippage Pct",
+            "description": "卖出滑点，百分数",
+            "default": "0"
+          },
+          "auction_discount_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auction Discount Pct",
+            "description": "竞价折价，百分数，空值不授权竞价"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SellConfiguration",
+        "description": "空值表示未启用该条件，多个命中条件共用一份卖单。"
+      },
+      "SellConfiguration-Output": {
+        "properties": {
+          "take_profit_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Take Profit Pct",
+            "description": "止盈阈值，百分数"
+          },
+          "stop_loss_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Loss Pct",
+            "description": "止损阈值，百分数"
+          },
+          "max_holding_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Holding Days",
+            "description": "持有交易日上限"
+          },
+          "timed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimedSell"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "定日定时卖出条件"
+          },
+          "sell_slippage_pct": {
+            "type": "string",
+            "title": "Sell Slippage Pct",
+            "description": "卖出滑点，百分数",
+            "default": "0"
+          },
+          "auction_discount_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auction Discount Pct",
+            "description": "竞价折价，百分数，空值不授权竞价"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SellConfiguration",
+        "description": "空值表示未启用该条件，多个命中条件共用一份卖单。"
+      },
+      "TaskProgress": {
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "title": "Operation Id",
+            "description": "核心可靠操作标识，供进度 URL 查询"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "原防重请求标识"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action",
+            "description": "浏览器请求的动作名称"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id",
+            "description": "原请求目标，人工重试保留原单"
+          },
+          "trigger": {
+            "type": "string",
+            "title": "Trigger",
+            "description": "人工或自动触发来源"
+          },
+          "automation_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Automation Generation",
+            "description": "接收时自动授权代次"
+          },
+          "configuration_version": {
+            "type": "integer",
+            "title": "Configuration Version",
+            "description": "任务固定的全局配置版本"
+          },
+          "configuration_snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PoolConfiguration-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "原业务快照，不含秘密或客户端"
+          },
+          "requested_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Date",
+            "description": "请求对应北京自然日期"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id",
+            "description": "本任务实际关联的候选批次"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "blocked",
+              "failed",
+              "interrupted",
+              "waiting"
+            ],
+            "title": "Status",
+            "description": "浏览器执行状态，不表示原单最终结果"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code",
+            "description": "结构化错误分类，空值表示无分类错误"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "中文阶段说明，不回显底层秘密"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At",
+            "description": "可靠接收时间，历史未知保持空"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "最近保存原任务的时间，读取不刷新"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operation_id",
+          "request_id",
+          "action",
+          "target_id",
+          "trigger",
+          "configuration_version",
+          "status",
+          "error_code",
+          "message",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "TaskProgress",
+        "description": "浏览器轮询状态独立于原单受理和最终成交。"
+      },
+      "TimeRecoveryRequest": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_.:-]+$",
+            "title": "Request Id",
+            "description": "时间恢复防重标识"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "clock",
+              "calendar"
+            ],
+            "title": "Scope",
+            "description": "仅恢复指定时间或日历范围"
+          },
+          "confirmed_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Confirmed Date",
+            "description": "人工确认当前北京自然日期"
+          },
+          "confirmed_phase": {
+            "type": "string",
+            "enum": [
+              "opening_auction",
+              "opening_gap",
+              "morning",
+              "lunch",
+              "afternoon",
+              "closing_auction",
+              "closed"
+            ],
+            "title": "Confirmed Phase",
+            "description": "人工确认当前实际交易阶段"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Source",
+            "description": "非空独立核验依据"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "scope",
+          "confirmed_date",
+          "confirmed_phase",
+          "source"
+        ],
+        "title": "TimeRecoveryRequest",
+        "description": "人工确认北京日期、阶段及原日历依据后恢复。"
+      },
+      "TimedSell": {
+        "properties": {
+          "trading_days": {
+            "type": "integer",
+            "title": "Trading Days",
+            "description": "买入成交日后的持有交易日数"
+          },
+          "submit_time": {
+            "type": "string",
+            "title": "Submit Time",
+            "description": "北京时间 HH:MM，发送时刻不包含15:00"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "trading_days",
+          "submit_time"
+        ],
+        "title": "TimedSell",
+        "description": "成交日为第零日，到期时刻使用北京时间。"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

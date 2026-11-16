@@ -1,0 +1,23 @@
+ENV {"repo": "C:\\Users\\zhang\\Downloads\\trading\\.worktrees\\issue-54", "head": "ed2a8a64ea329da094640be8f649c2cd31f8a1bb", "python": "3.14.10", "eight_absent": ["eltdx", "baostock", "pywinauto", "sqlalchemy", "alembic", "fastapi", "apscheduler", "httpx"], "extra_absent": ["pytest", "pydantic", "uvicorn", "win32api", "comtypes"]}
+PASS baseline/complete-buy-sell {"budget": "1005", "cash": "10045", "fees": "5", "sent": 2, "t_plus_one": "blocked_then_filled"}
+PASS baseline/unknown-buy-reboot-empty-history {"buy_reservation": 1, "fills": 0, "history_complete": true, "lots": 0, "sell_reservation": 0, "sent": 1, "state": "unknown"}
+PASS baseline/unknown-sell-reboot-empty-history {"buy_reservation": 0, "fills": 1, "history_complete": true, "lots": 1, "sell_reservation": 1, "sent": 2, "state": "unknown"}
+PASS candidate/complete-buy-sell {"budget": "1005", "cash": "10045", "fees": "5", "sent": 2, "t_plus_one": "blocked_then_filled"}
+PASS candidate/unknown-buy-reboot-empty-history {"buy_reservation": 1, "fills": 0, "history_complete": true, "lots": 0, "sell_reservation": 0, "sent": 1, "state": "unknown"}
+PASS candidate/unknown-sell-reboot-empty-history {"buy_reservation": 0, "fills": 1, "history_complete": true, "lots": 1, "sell_reservation": 1, "sent": 2, "state": "unknown"}
+PASS factor/complete-buy-sell {"budget": "1005", "cash": "10045", "fees": "5", "sent": 2, "t_plus_one": "blocked_then_filled"}
+PASS factor/unknown-buy-reboot-empty-history {"buy_reservation": 1, "fills": 0, "history_complete": true, "lots": 0, "sell_reservation": 0, "sent": 1, "state": "unknown"}
+PASS factor/unknown-sell-reboot-empty-history {"buy_reservation": 0, "fills": 1, "history_complete": true, "lots": 1, "sell_reservation": 1, "sent": 2, "state": "unknown"}
+PASS market/complete-buy-sell {"budget": "1005", "cash": "10045", "fees": "5", "sent": 2, "t_plus_one": "blocked_then_filled"}
+PASS market/unknown-buy-reboot-empty-history {"buy_reservation": 1, "fills": 0, "history_complete": true, "lots": 0, "sell_reservation": 0, "sent": 1, "state": "unknown"}
+PASS market/unknown-sell-reboot-empty-history {"buy_reservation": 0, "fills": 1, "history_complete": true, "lots": 1, "sell_reservation": 1, "sent": 2, "state": "unknown"}
+PASS terminal/complete-buy-sell {"budget": "1005", "cash": "10045", "fees": "5", "sent": 2, "t_plus_one": "blocked_then_filled"}
+PASS terminal/unknown-buy-reboot-empty-history {"buy_reservation": 1, "fills": 0, "history_complete": true, "lots": 0, "sell_reservation": 0, "sent": 1, "state": "unknown"}
+PASS terminal/unknown-sell-reboot-empty-history {"buy_reservation": 0, "fills": 1, "history_complete": true, "lots": 1, "sell_reservation": 1, "sent": 2, "state": "unknown"}
+PASS baseline/unknown-buy-reboot-missing-history {"buy_reservation": 1, "fills": 0, "history_complete": false, "lots": 0, "sell_reservation": 0, "sent": 1, "state": "unknown"}
+PASS baseline/unknown-sell-reboot-missing-history {"buy_reservation": 0, "fills": 1, "history_complete": false, "lots": 1, "sell_reservation": 1, "sent": 2, "state": "unknown"}
+PASS baseline/send-commit-failed-persist-False {"outcome": "failed", "persist": false, "reservation_after_reboot": 0, "sent": 0}
+PASS baseline/send-commit-unknown-persist-False {"outcome": "unknown", "persist": false, "reservation_after_reboot": 0, "sent": 0}
+PASS baseline/send-commit-unknown-persist-True {"outcome": "unknown", "persist": true, "reservation_after_reboot": 1, "sent": 0}
+IMPORTS {"contracts": "C:\\Users\\zhang\\Downloads\\trading\\.worktrees\\issue-54\\contracts\\__init__.py", "core.application": "C:\\Users\\zhang\\Downloads\\trading\\.worktrees\\issue-54\\core\\application.py", "core.workflow": "C:\\Users\\zhang\\Downloads\\trading\\.worktrees\\issue-54\\core\\workflow.py", "execution_rules.buying": "C:\\Users\\zhang\\Downloads\\trading\\.worktrees\\issue-54\\execution_rules\\buying.py", "execution_rules.selling": "C:\\Users\\zhang\\Downloads\\trading\\.worktrees\\issue-54\\execution_rules\\selling.py", "market_rules.service": "C:\\Users\\zhang\\Downloads\\trading\\.worktrees\\issue-54\\market_rules\\service.py", "portfolio.service": "C:\\Users\\zhang\\Downloads\\trading\\.worktrees\\issue-54\\portfolio\\service.py", "tests.fakes.alternatives": "C:\\Users\\zhang\\Downloads\\trading\\.worktrees\\issue-54\\tests\\fakes\\alternatives.py", "tests.fakes.scenario": "C:\\Users\\zhang\\Downloads\\trading\\.worktrees\\issue-54\\tests\\fakes\\scenario.py", "tests.fakes.storage": "C:\\Users\\zhang\\Downloads\\trading\\.worktrees\\issue-54\\tests\\fakes\\storage.py"}
+RESULT {"passed": 20, "failed": 0, "failed_combinations": []}

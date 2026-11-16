@@ -1,5 +1,5 @@
 """
-DB8 恢复记录的显式 JSON 映射，保留规范化人工 payload 与完整查询证据。
+恢复 v2 的显式 JSON 映射，保留规范化人工 payload 与完整查询证据。
 """
 
 import json
@@ -36,8 +36,12 @@ from storage.sqlite.records import (
     _read_fill,
     _read_query,
     _read_query_request,
+    _read_reference,
     _read_security,
+    _reference,
     _security,
+    dump_task,
+    load_task,
 )
 
 
@@ -179,6 +183,7 @@ def dump_recovery(value: RecoveryState) -> str:
     boundary = value.boundary
     return json.dumps(
         {
+            "recovery_version": 2,
             "account_id": value.account_id,
             "authorization": [
                 [item.enabled, item.generation, item.confirmed_pools]
@@ -232,11 +237,16 @@ def dump_recovery(value: RecoveryState) -> str:
                             diff.identity,
                             _security(diff.security) if diff.security else None,
                             [_fill(fill) for fill in diff.original_fills],
+                            diff.order_id,
+                            _reference(diff.reference) if diff.reference else None,
+                            dump_task(diff.original_task) if diff.original_task else None,
                         ]
                         for diff in item.differences
                     ],
                     item.trusted,
                     item.status.value,
+                    item.account_id,
+                    item.preserved_id,
                 ]
                 for item in value.sources
             ],
@@ -251,6 +261,8 @@ def load_recovery(payload: str) -> RecoveryState:
     恢复独立双侧授权、边界、观察、审计及副本差异身份，缺方向证据仍保留为空。
     """
     value = json.loads(payload)
+    if value.get("recovery_version") != 2:
+        raise ValueError("恢复记录不是完整 v2 格式，请显式迁移。")
     boundary = value["boundary"]
     sides = tuple(
         SideAuthorization(item[0], item[1], tuple((pair[0], pair[1]) for pair in item[2]))
@@ -301,11 +313,16 @@ def load_recovery(payload: str) -> RecoveryState:
                         tuple(diff[1]),
                         _read_security(diff[2]) if diff[2] else None,
                         tuple(_read_fill(fill) for fill in diff[3]),
+                        diff[4],
+                        _read_reference(diff[5]) if diff[5] else None,
+                        load_task(diff[6]) if diff[6] else None,
                     )
                     for diff in item[5]
                 ),
                 item[6],
                 ReconciliationStatus(item[7]),
+                item[8],
+                item[9],
             )
             for item in value["sources"]
         ),

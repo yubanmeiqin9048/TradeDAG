@@ -10,6 +10,7 @@ from decimal import Decimal
 from contracts.common import Clock, Security, Side
 from contracts.core import OrderState, QueryObservation, TaskStatus
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
+from contracts.execution_rules import BuyPlan
 from contracts.portfolio import Ledger, Portfolio, TradingPause
 from contracts.recovery import (
     AccountQueryScope,
@@ -19,6 +20,7 @@ from contracts.recovery import (
     ReconciliationAudit,
     ReconciliationRequest,
     ReconciliationStatus,
+    RecoveryCatchUp,
     RecoveryState,
     ResumeRequest,
 )
@@ -249,6 +251,257 @@ class RecoveryService:
         )
         self._persist(state, ledger)
         return state
+
+    def catch_up(self, request: RecoveryCatchUp) -> ReconciliationAudit:
+        """
+        逐笔证明新格式副本差异，共用原单核算且不重发；成功不解除暂停或自动授权。
+        """
+        previous = self._saved(request)
+        if previous:
+            return previous
+        observation: QueryObservation | None = None
+        try:
+            state = self._storage.get_recovery()
+            source = next((item for item in state.sources if item.recovery_id == request.recovery_id), None)
+            if (
+                source is None
+                or not source.trusted
+                or source.account_id
+                and source.account_id != self._account_id
+                or not request.source.strip()
+                or len(set(request.confirmed_differences)) != len(request.confirmed_differences)
+                or set(request.confirmed_differences) != {item.identity for item in source.differences}
+                or state.boundary is None
+                or not state.boundary.trusted
+            ):
+                raise ContractViolation("可信恢复来源、账户、差异确认或首次历史边界不足，不能补核。")
+            tasks = self._storage.tasks()
+            scope = next(iter(state.query_scopes), None)
+            if scope is None:
+                scope = next(
+                    (
+                        AccountQueryScope(order.plan.security, order.board)
+                        for task in tasks
+                        for order in task.orders
+                        if order.board is not None
+                    ),
+                    None,
+                )
+            if scope is None:
+                raise ContractViolation("补核缺少已确认证券市场范围，请先查询账户。")
+            start = min(source.history_start, state.boundary.history_start)
+            today = self._clock.now().astimezone(BEIJING).date()
+            observation = self._query(scope, start)
+            result = observation.result
+            if (
+                result is None
+                or observation.error
+                or not validate_query(result, observation.request, self._account_id, self._clock.now())
+                or not history_covers(result, start, today)
+            ):
+                raise ContractViolation("补核需要新鲜四类账户证据及从恢复边界至今日的完整历史。")
+            real = {}
+            for fill in result.fills:
+                validate_external_fill(fill, self._account_id, today)
+                key = (fill.reference.account_id, fill.fill_date, fill.fill_id)
+                if key in real:
+                    raise ContractViolation("补核历史成交身份重复。")
+                real[key] = fill
+            for known in (
+                *state.boundary.reflected_fills,
+                *state.system_fills,
+                *state.external_fills,
+                *(fill for diff in source.differences for fill in diff.original_fills),
+            ):
+                if real.get((known.reference.account_id, known.fill_date, known.fill_id)) != known:
+                    raise ContractViolation("原已反映或已核验成交在完整历史中缺失或被改写。")
+            with self._storage.transaction() as transaction:
+                ledger = transaction.get_ledger()
+                state = transaction.get_recovery()
+                assert state.boundary is not None
+                validate_fill_set(result, ledger)
+                owned = {order.order_id for task in tasks for order in task.orders}
+                additions = {}
+                for diff in source.differences:
+                    saved = diff.original_task
+                    if saved is not None:
+                        absent = tuple(order for order in saved.orders if order.order_id not in owned)
+                        if absent:
+                            additions[saved.request.request_id] = replace(saved, orders=absent, running=False)
+                combined = {task.request.request_id: task for task in tasks}
+                for request_id, addition in additions.items():
+                    existing = combined.get(request_id)
+                    combined[request_id] = (
+                        replace(existing, orders=(*existing.orders, *addition.orders)) if existing else addition
+                    )
+                for task in combined.values():
+                    orders, prepared = [], []
+                    for order in task.orders:
+                        if order.order_id not in owned:
+                            if isinstance(order.plan, BuyPlan):
+                                ledger = self._portfolio.reserve(ledger, task.snapshot, order.plan, order.order_id)
+                            else:
+                                ledger = self._portfolio.reserve_sell(ledger, order.plan, order.order_id)
+                        original = next((diff for diff in source.differences if diff.order_id == order.order_id), None)
+                        if original and original.reference:
+                            order = replace(order, reconciled_reference=original.reference)
+                        if (
+                            order.status == TaskStatus.BLOCKED
+                            and order.possibly_sent_at is None
+                            and order.send_evidence is None
+                        ):
+                            orders.append(order)
+                            continue
+                        updated, fills = prepare_order(order, result, ledger, self._account_id, today)
+                        orders.append(updated)
+                        prepared.append((updated, fills))
+                    ledger = account_prepared_orders(ledger, tuple(prepared), self._portfolio, self._clock.now())
+                    transaction.put_task(
+                        replace(
+                            task,
+                            orders=tuple(orders),
+                            queries=(*task.queries, observation),
+                            running=False,
+                            updated_at=self._clock.now(),
+                            status=TaskStatus.COMPLETED
+                            if all(order.status in (TaskStatus.COMPLETED, TaskStatus.BLOCKED) for order in orders)
+                            else TaskStatus.REVIEW_REQUIRED,
+                        )
+                    )
+                state = observe_account(state, ledger, result, self._clock.now())
+                assert state.boundary is not None
+                system_refs = {
+                    order.reconciled_reference or (order.send_evidence.reference if order.send_evidence else None)
+                    for task in combined.values()
+                    for order in task.orders
+                }
+                system_refs |= {diff.reference for diff in source.differences if diff.order_id}
+                submitted = []
+                for item in request.external_fills:
+                    security = next(
+                        (
+                            security
+                            for security in {position.security for position in result.positions}
+                            | {fill.security for fill in result.fills}
+                            if security.code == item.stock_code
+                        ),
+                        None,
+                    )
+                    if security is None or item.ownership != "account_external":
+                        raise ContractViolation("外部补核证券或归属无效。")
+                    submitted.append(
+                        FillEvidence(
+                            ExternalOrderReference(self._account_id, item.original_order_date, item.contract_no),
+                            item.trading_date,
+                            item.trade_id,
+                            security,
+                            item.side,
+                            item.quantity,
+                            item.amount_yuan,
+                            item.fee_yuan,
+                        )
+                    )
+                submitted += [
+                    fill
+                    for diff in source.differences
+                    if diff.table == "external_fills"
+                    for fill in diff.original_fills
+                ]
+                known = {
+                    (fill.reference.account_id, fill.fill_date, fill.fill_id): fill
+                    for fill in (*state.boundary.reflected_fills, *state.external_fills, *state.system_fills)
+                }
+                declared = {}
+                for fill in submitted:
+                    key = (fill.reference.account_id, fill.fill_date, fill.fill_id)
+                    if (
+                        fill.reference in system_refs
+                        or real.get(key) != fill
+                        or key in declared
+                        and declared[key] != fill
+                    ):
+                        raise ContractViolation("外部补核声明与真实逐笔不一致，不能改变系统归属。")
+                    declared[key] = fill
+                unknown = {key: fill for key, fill in real.items() if key not in known}
+                if any(fill.reference in system_refs or declared.get(key) != fill for key, fill in unknown.items()):
+                    raise ContractViolation("完整历史仍有未归属系统或外部成交，不能按总量确认恢复。")
+                fresh = tuple(fill for key, fill in declared.items() if key not in known)
+                quantities = {item.security: item for item in state.quantities}
+                preserved_unresolved = {
+                    diff.security for diff in source.differences if diff.table == "unresolved_stocks"
+                }
+                proven = {fill.security for fill in fresh} | {
+                    diff.security
+                    for diff in source.differences
+                    if diff.table == "orders"
+                    and diff.security is not None
+                    and diff.security not in preserved_unresolved
+                }
+                for security in {fill.security for fill in fresh}:
+                    current = quantities[security]
+                    balance = current.initial_external_quantity
+                    external = tuple(fill for fill in (*state.external_fills, *fresh) if fill.security == security)
+                    for day in sorted({fill.fill_date for fill in external}):
+                        sold = sum(
+                            fill.quantity for fill in external if fill.fill_date == day and fill.side == Side.SELL
+                        )
+                        bought = sum(
+                            fill.quantity for fill in external if fill.fill_date == day and fill.side == Side.BUY
+                        )
+                        if sold > balance:
+                            raise ContractViolation("外卖超过此前外部份额，不能借当日或未来买入覆盖。")
+                        balance += bought - sold
+                    quantities[security] = replace(
+                        current,
+                        external_quantity=balance,
+                        expected_quantity=current.expected_quantity + balance - current.external_quantity,
+                    )
+                unresolved = set(state.unresolved_stocks) | {
+                    diff.security
+                    for diff in source.differences
+                    if diff.table == "unresolved_stocks" and diff.security is not None
+                }
+                for security in proven:
+                    current = quantities.get(security)
+                    if current and current.expected_quantity == current.observed_quantity:
+                        unresolved.discard(security)
+                for current in quantities.values():
+                    if current.expected_quantity != current.observed_quantity:
+                        raise ContractViolation("逐笔补核后仍存在账户数量残差。")
+                ledger = pause(ledger, None, "恢复补核完成，等待单独恢复账户范围。", self._clock)
+                for security in unresolved:
+                    ledger = pause(ledger, security, "外部逐笔证据未完整证明，继续暂停。", self._clock)
+                audit = ReconciliationAudit(
+                    request,
+                    "account",
+                    ReconciliationStatus.PASSED,
+                    "恢复逐笔补核完成，仍须独立恢复范围。",
+                    self._clock.now(),
+                    observation,
+                )
+                state = replace(
+                    state,
+                    quantities=tuple(quantities.values()),
+                    external_fills=(*state.external_fills, *fresh),
+                    unresolved_stocks=tuple(
+                        sorted(unresolved, key=lambda security: (security.exchange, security.code))
+                    ),
+                    sources=tuple(
+                        replace(item, status=ReconciliationStatus.PASSED)
+                        if item.recovery_id == source.recovery_id
+                        else item
+                        for item in state.sources
+                    ),
+                    audits=(*state.audits, audit),
+                    observations=(*state.observations, observation),
+                )
+                transaction.put_recovery(state)
+                transaction.put_ledger(ledger)
+                if transaction.commit() != CommitOutcome.COMMITTED:
+                    raise StorageUnavailable("补核核算提交失败或无法确认。")
+                return audit
+        except (ContractViolation, StorageUnavailable) as error:
+            return self._risk(request, "account", None, observation, str(error))
 
     def reconcile_external(self, request: ExternalReconciliation) -> ReconciliationAudit:
         """

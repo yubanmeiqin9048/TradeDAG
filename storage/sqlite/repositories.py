@@ -68,11 +68,15 @@ class SQLiteStorage:
         return storage
 
     @classmethod
-    def initialize(cls, path: Path, configuration: ConfigurationSnapshot, ledger: Ledger) -> "SQLiteStorage":
+    def initialize(
+        cls, path: Path, configuration: ConfigurationSnapshot, ledger: Ledger, *, local_configuration: str = ""
+    ) -> "SQLiteStorage":
         """
         在已独占的空目录显式初始化新格式；已有现场拒绝覆盖。
         """
-        return cls._from_engine(initialize_database(path, configuration, ledger))
+        return cls._from_engine(
+            initialize_database(path, configuration, ledger, local_configuration=local_configuration)
+        )
 
     @classmethod
     def open(cls, path: Path) -> "SQLiteStorage":
