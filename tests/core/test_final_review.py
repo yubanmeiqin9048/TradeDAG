@@ -206,3 +206,133 @@ def test_new_database_external_pending_order_blocks_and_survives_empty_query_reo
         assert any(evidence in item.result.orders for item in core.get_recovery().observations if item.result)
     finally:
         storage.close()
+
+
+@pytest.mark.parametrize("conflict", ["security", "side", "quantity", "limit_price"])
+def test_system_reference_cannot_hide_conflicting_order_identity_after_reopen(tmp_path: Path, conflict: str) -> None:
+    scenario, storage = buying_scenario(tmp_path)
+    first = scenario.candidates.batch.candidates[0]
+    second = scenario.candidates.batch.candidates[1]
+    scenario.candidates.batch = replace(scenario.candidates.batch, candidates=(first,))
+    core = scenario.application()
+    core.submit(OperationRequest("original", "pool-1"))
+    core.run_next()
+    sent = scenario.terminal.sent[0]
+    reference = ExternalOrderReference(scenario.terminal.account_id, sent.order_date, "00001")
+    rejected = OrderEvidence(
+        reference, first.security, Side.BUY, sent.quantity, sent.limit_price, 0, Decimal(0), False, OrderStatus.REJECTED
+    )
+    scenario.terminal.result = replace(scenario.terminal.result, orders=(rejected,))
+    core.reconcile("original")
+    if conflict == "security":
+        conflicting = replace(rejected, security=second.security, status=OrderStatus.ACCEPTED)
+        candidate = second
+    elif conflict == "side":
+        conflicting = replace(rejected, side=Side.SELL, status=OrderStatus.ACCEPTED)
+        candidate = first
+    elif conflict == "quantity":
+        conflicting = replace(rejected, quantity=sent.quantity + 100, status=OrderStatus.ACCEPTED)
+        candidate = first
+    else:
+        conflicting = replace(rejected, limit_price=sent.limit_price + 1, status=OrderStatus.ACCEPTED)
+        candidate = first
+    scenario.terminal.result = replace(scenario.terminal.result, orders=(conflicting,))
+    with storage.transaction() as transaction:
+        transaction.put_configuration(replace(scenario.snapshot, pool_id="pool-2", snapshot_id="snapshot-2"))
+        assert transaction.commit() == CommitOutcome.COMMITTED
+    scenario.candidates.batch = replace(
+        scenario.candidates.batch, pool_id="pool-2", batch_id="batch-2", candidates=(candidate,)
+    )
+    core.submit(OperationRequest("conflicting", "pool-2"))
+    core.run_next()
+    assert len(scenario.terminal.sent) == 1
+    assert candidate.security in core.get_recovery().unresolved_stocks
+    assert first.security in core.get_recovery().unresolved_stocks
+    storage.close()
+    scenario.storage = SQLiteStorage.open(tmp_path / "data")
+    try:
+        scenario.terminal.result = replace(scenario.terminal.result, orders=())
+        core = scenario.application()
+        core.submit(OperationRequest("reopened-conflict", "pool-2"))
+        core.run_next()
+        assert len(scenario.terminal.sent) == 1
+        assert candidate.security in core.get_recovery().unresolved_stocks
+        assert any(conflicting in item.result.orders for item in core.get_recovery().observations if item.result)
+    finally:
+        scenario.storage.close()
+
+
+@pytest.mark.parametrize("missing_history", [False, True])
+def test_system_accepted_query_keeps_internal_ownership_and_allows_proven_resume(
+    tmp_path: Path, missing_history: bool
+) -> None:
+    scenario, storage = buying_scenario(tmp_path)
+    scenario.candidates.batch = replace(scenario.candidates.batch, candidates=scenario.candidates.batch.candidates[:1])
+    capabilities = scenario.terminal.capabilities
+    scenario.terminal.capabilities = lambda: replace(
+        capabilities(),
+        features=tuple(replace(item, supported=True, available=True) for item in capabilities().features),
+    )
+    day = scenario.clock.now().date()
+    scenario.terminal.result = replace(scenario.terminal.result, history=HistoryCoverage(day, day, day, day, True))
+    core = scenario.application()
+    scope = AccountQueryScope(scenario.security, Board.MAIN)
+    core.query_account(scope)
+    core.submit(OperationRequest("system-buy", "pool-1"))
+    core.run_next()
+    sent = scenario.terminal.sent[0]
+    reference = ExternalOrderReference(scenario.terminal.account_id, day, "00001")
+    accepted = OrderEvidence(
+        reference,
+        scenario.security,
+        Side.BUY,
+        sent.quantity,
+        sent.limit_price,
+        0,
+        Decimal(0),
+        False,
+        OrderStatus.ACCEPTED,
+    )
+    scenario.terminal.result = replace(scenario.terminal.result, orders=(accepted,))
+    core.query_account(scope)
+    assert scenario.security not in core.get_recovery().unresolved_stocks
+    if missing_history:
+        scenario.clock.current += timedelta(days=1)
+        scenario.clock.seconds += 86400
+        scenario.terminal.result = replace(scenario.terminal.result, orders=(), history=None)
+        core.query_account(scope)
+        progress = core.reconcile("system-buy")
+        assert progress.orders[0].state == "accepted"
+        assert progress.orders[0].status == "review_required"
+        assert core.get_ledger().reservations
+        assert core.resume(ResumeRequest("missing-history", "stock:000001")).status == "failed"
+    else:
+        fill = FillEvidence(
+            reference,
+            day,
+            "system-fill",
+            scenario.security,
+            Side.BUY,
+            sent.quantity,
+            sent.limit_price * sent.quantity,
+            Decimal(5),
+        )
+        scenario.terminal.result = replace(
+            scenario.terminal.result,
+            orders=(
+                replace(
+                    accepted,
+                    filled_quantity=sent.quantity,
+                    filled_amount=fill.amount,
+                    full_fill=True,
+                    status=OrderStatus.FILLED,
+                ),
+            ),
+            fills=(fill,),
+            positions=(AccountPosition(scenario.security, sent.quantity, 0),),
+        )
+        core.reconcile("system-buy")
+        assert core.resume(ResumeRequest("proven-resume", "stock:000001")).status == "passed"
+        assert not core.get_ledger().pauses
+    assert len(scenario.terminal.sent) == 1
+    storage.close()

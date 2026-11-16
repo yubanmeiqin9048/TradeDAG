@@ -294,13 +294,33 @@ def unresolved_order_securities(
     observed = [order for item in state.observations if item.result for order in item.result.orders]
     observed.extend(result.orders)
     pending = set()
-    system_references = {
-        order.reconciled_reference or (order.send_evidence.reference if order.send_evidence else None)
-        for task in tasks
-        for order in task.orders
-    }
+    system_orders = tuple(order for task in tasks for order in task.orders)
     for original in observed:
-        if original.reference in system_references:
+        related = tuple(
+            order
+            for order in system_orders
+            if (order.reconciled_reference or (order.send_evidence.reference if order.send_evidence else None))
+            == original.reference
+        )
+        if related:
+            current = tuple(item for item in result.orders if item.reference == original.reference)
+            for order in related:
+                identity = (order.plan.security, order.side, order.plan.quantity, order.plan.limit_price)
+                previous = order.order_evidence
+                if any(
+                    (item.security, item.side, item.quantity, item.limit_price) != identity
+                    for item in (original, *current)
+                ) or any(
+                    previous is not None
+                    and (
+                        item.filled_quantity < previous.filled_quantity
+                        or item.filled_amount < previous.filled_amount
+                        or order.state in (OrderState.FILLED, OrderState.REJECTED, OrderState.CANCELLED_REMAINING)
+                        and item != previous
+                    )
+                    for item in current
+                ):
+                    pending.update((original.security, order.plan.security, *(item.security for item in current)))
             continue
         matches = tuple(item for item in result.orders if item.reference == original.reference)
         current = matches[0] if matches else None
