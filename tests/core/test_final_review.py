@@ -336,3 +336,82 @@ def test_system_accepted_query_keeps_internal_ownership_and_allows_proven_resume
         assert not core.get_ledger().pauses
     assert len(scenario.terminal.sent) == 1
     storage.close()
+
+
+@pytest.mark.parametrize("conflict", ["terminal", "filled_quantity", "filled_amount", "same_query"])
+def test_system_order_observation_conflict_survives_later_evidence_and_reopen(tmp_path: Path, conflict: str) -> None:
+    scenario, storage = buying_scenario(tmp_path)
+    scenario.candidates.batch = replace(scenario.candidates.batch, candidates=scenario.candidates.batch.candidates[:1])
+    capabilities = scenario.terminal.capabilities
+    scenario.terminal.capabilities = lambda: replace(
+        capabilities(),
+        features=tuple(replace(item, supported=True, available=True) for item in capabilities().features),
+    )
+    day = scenario.clock.now().date()
+    scenario.terminal.result = replace(scenario.terminal.result, history=HistoryCoverage(day, day, day, day, True))
+    core = scenario.application()
+    scope = AccountQueryScope(scenario.security, Board.MAIN)
+    core.query_account(scope)
+    core.submit(OperationRequest("observed-order", "pool-1"))
+    core.run_next()
+    sent = scenario.terminal.sent[0]
+    reference = ExternalOrderReference(scenario.terminal.account_id, day, "00001")
+    rejected = OrderEvidence(
+        reference,
+        scenario.security,
+        Side.BUY,
+        sent.quantity,
+        sent.limit_price,
+        0,
+        Decimal(0),
+        False,
+        OrderStatus.REJECTED,
+    )
+    if conflict == "terminal":
+        earlier = replace(rejected, status=OrderStatus.CANCELLED, cancelled_quantity=sent.quantity)
+        later = rejected
+    elif conflict == "same_query":
+        earlier = replace(rejected, status=OrderStatus.ACCEPTED)
+        later = replace(earlier, status=OrderStatus.PARTIALLY_FILLED, filled_quantity=100, filled_amount=Decimal(1000))
+    else:
+        earlier = replace(
+            rejected,
+            status=OrderStatus.PARTIALLY_FILLED,
+            filled_quantity=200 if conflict == "filled_quantity" else 100,
+            filled_amount=Decimal(1000),
+        )
+        later = replace(
+            earlier, filled_quantity=100, filled_amount=Decimal(900 if conflict == "filled_amount" else 1000)
+        )
+    queries = ((earlier, later),) if conflict == "same_query" else ((earlier,), (later,))
+    for orders in queries:
+        scenario.terminal.result = replace(scenario.terminal.result, orders=orders)
+        core.query_account(scope)
+    progress = core.get_progress("observed-order")
+    assert progress is not None and progress.orders[0].order_evidence is None
+    assert scenario.security in core.get_recovery().unresolved_stocks
+    scenario.terminal.result = replace(scenario.terminal.result, orders=(rejected,))
+    core.reconcile("observed-order")
+    scenario.terminal.result = replace(scenario.terminal.result, orders=())
+    core.query_account(scope)
+    storage.close()
+    scenario.storage = SQLiteStorage.open(tmp_path / "data")
+    try:
+        core = scenario.application()
+        scenario.terminal.result = replace(scenario.terminal.result, orders=(rejected,))
+        core.query_account(scope)
+        assert core.resume(ResumeRequest("observed-conflict-resume", "stock:000001")).status == "failed"
+        assert scenario.security in core.get_recovery().unresolved_stocks
+        assert all(
+            any(evidence in item.result.orders for item in core.get_recovery().observations if item.result)
+            for evidence in (earlier, later)
+        )
+        with scenario.storage.transaction() as transaction:
+            transaction.put_configuration(replace(scenario.snapshot, pool_id="pool-2", snapshot_id="snapshot-2"))
+            assert transaction.commit() == CommitOutcome.COMMITTED
+        scenario.candidates.batch = replace(scenario.candidates.batch, pool_id="pool-2", batch_id="batch-2")
+        core.submit(OperationRequest("after-observed-conflict", "pool-2"))
+        core.run_next()
+        assert len(scenario.terminal.sent) == 1
+    finally:
+        scenario.storage.close()

@@ -11,7 +11,15 @@ from contracts.core import OrderProgress, OrderState, TaskProgress, TaskStatus
 from contracts.errors import ContractViolation
 from contracts.portfolio import Ledger, Portfolio, TradingPause
 from contracts.recovery import AccountQuantity, ExternalBoundary, RecoveryState
-from contracts.terminal import EvidenceKind, FillEvidence, OrderStatus, QueryRequest, QueryResult
+from contracts.terminal import (
+    EvidenceKind,
+    ExternalOrderReference,
+    FillEvidence,
+    OrderEvidence,
+    OrderStatus,
+    QueryRequest,
+    QueryResult,
+)
 
 BEIJING = timezone(timedelta(hours=8))
 
@@ -195,7 +203,7 @@ def observe_account(
         for security in {item.security for item in ledger.holdings}
     }
     unresolved = set(state.unresolved_stocks)
-    unresolved.update(unresolved_order_securities(state, result, today, tasks))
+    unresolved.update(unresolved_order_securities(state, result, today, tasks, reliable=reliable))
     known_fills = {
         (fill.reference.account_id, fill.fill_date, fill.fill_id): fill
         for fill in (*ledger.fills, *state.system_fills, *state.external_fills)
@@ -286,14 +294,55 @@ def observe_account(
 
 
 def unresolved_order_securities(
-    state: RecoveryState, result: QueryResult, today: date, tasks: tuple[TaskProgress, ...] = ()
+    state: RecoveryState,
+    result: QueryResult,
+    today: date,
+    tasks: tuple[TaskProgress, ...] = (),
+    *,
+    reliable: bool = True,
 ) -> set[Security]:
     """
+    有序可信观察不可回退或改写终态；同次重复引用须完全一致，空查询不重置原证据。
     外部原单消失不证明终结；历史跨日必须完整且保留精确原引用与累计逐笔证明。
     """
-    observed = [order for item in state.observations if item.result for order in item.result.orders]
-    observed.extend(result.orders)
+    queries = tuple(
+        (
+            item.result,
+            not item.error and validate_query(item.result, item.request, result.account_id, item.observed_at),
+        )
+        for item in state.observations
+        if item.result is not None
+    ) + ((result, reliable),)
+    observed = []
     pending = set()
+    previous_by_reference: dict[ExternalOrderReference, OrderEvidence] = {}
+    for query, query_reliable in queries:
+        current_by_reference: dict[ExternalOrderReference, OrderEvidence] = {}
+        for evidence in query.orders:
+            observed.append(evidence)
+            duplicate = current_by_reference.get(evidence.reference)
+            if duplicate is not None and duplicate != evidence:
+                pending.update((duplicate.security, evidence.security))
+            else:
+                current_by_reference[evidence.reference] = evidence
+        for evidence in current_by_reference.values():
+            if not query_reliable or (
+                evidence.reference.order_date < query.order_date
+                and not history_covers(query, evidence.reference.order_date, query.order_date)
+            ):
+                continue
+            previous = previous_by_reference.get(evidence.reference)
+            if previous is not None and (
+                evidence.filled_quantity < previous.filled_quantity
+                or evidence.filled_amount < previous.filled_amount
+                or (
+                    previous.full_fill
+                    or previous.status in (OrderStatus.FILLED, OrderStatus.REJECTED, OrderStatus.CANCELLED)
+                )
+                and evidence != previous
+            ):
+                pending.update((evidence.security, previous.security))
+            previous_by_reference[evidence.reference] = evidence
     system_orders = tuple(order for task in tasks for order in task.orders)
     for original in observed:
         related = tuple(

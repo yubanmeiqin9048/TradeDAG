@@ -46,10 +46,22 @@ DB12 不升级。既有 DB8、9、10、两类11、12 的精确维护矩阵和 fo
 
 | 缺陷 | 实际红灯 | 最小修复与绿灯 |
 | --- | --- | --- |
-| 同账户／日期／合同引用直接视为系统原单，漏过身份矛盾 | 公共用例以系统已拒绝原单和独立股池复现 security、side、quantity、limit_price 四种冲突；原实现继续发送，零新增发送断言失败。首轮夹具被已有批次规则拦截，改为独立股池后确认缺陷红灯 | 系统引用命中后继续核对计划证券、方向、原数量及限价，并核对累计成交回退与终态证据变化；矛盾加入双方相关证券的持久未决。四种用例均通过，普通空查询及 SQLite 重开后仍保留原证据和零新增发送。 |
+| 同账户／日期／合同引用直接视为系统原单，漏过身份矛盾 | 公共用例以系统已拒绝原单和独立股池复现 security、side、quantity、limit_price 四种冲突；原实现继续发送，零新增发送断言失败。首轮夹具被已有批次规则拦截，改为独立股池后确认缺陷红灯 | 系统引用命中后继续核对计划证券、方向、原数量及限价；任务 order_evidence 作为额外基线核对累计回退与终态变化。此轮尚未覆盖任务无 order_evidence 时的历史观察冲突，见下节追加修复。四种身份用例均通过，普通空查询及 SQLite 重开后仍保留原证据和零新增发送。 |
 | 账户观察未携带系统任务，accepted 单被锁存为外部未决 | 公共 accepted→query_account 用例两个参数分支均在“系统证券不应进入外部未决”断言失败 | recovery、workflow、selling 的账户观察入口传入对应系统任务快照，共用上述完整身份判断。成交核算后显式 resume 成功；跨日缺历史时原单仍 accepted／review_required，预占保留、resume 失败且不重发。两分支均通过。 |
 | Python 3.12 `threading.Lock` 为工厂，`Lock \| None` 在导入时求值失败 | 实际 Linux CI pytest 收集 13 errors，同源于 `market/adapters/resource.py:19`；本机将 `threading.Lock` 替换为 `_thread.allocate_lock` 后复现注解 TypeError | 构造参数改用标准库 `_thread.LockType \| None`，同样工厂语义下导入及注解读取通过。扫描相关根目录未发现其他 `Lock`／`RLock` 联合类型同类用法。CI 矩阵设 `fail-fast: false`，保留全部检查目标与双平台。 |
 
 本轮实际执行：六个新增公共参数用例先红后绿（最终 6 passed）；完整 `pytest -q` 为 **714 passed、44 subtests passed，103.57 秒**，只有既有 Starlette/httpx 弃用提示。全部根目标 `ruff check`、`ruff format --check`（163 文件）、显式主 venv 的 `ty check` 及同目标 `ty --python-platform linux --python-version 3.12` 均通过，`git diff --check` 通过。
 
 本轮运行环境仍为 Windows CPython 3.14，工厂语义复现与 Linux/3.12 类型检查不等于实际 Python 3.12／Linux 执行。实际双平台 CI、最终 wheel／安装／portable 由 freshmerger 验证；本 worker 未重复发行、Web、架构或 clean-core 验证，未新增范围、schema 或依赖。
+
+## 2026-11-16：同引用历史观察冲突追加修复
+
+同一工作树先 fast-forward 合并 `codex/spec-38` 至 `9eb6b9fb97cdfceb05d238e420a691918823196c`，起点 clean。按 `final-review-spec-last.md` 仅修任务尚无 order_evidence 时，早前查询终态或累计值被后续同引用观察洗掉的缺口。
+
+实际红灯：新增公共参数用例经过 query_account 保存两次同引用证据、reconcile、空查询、SQLite 重开及完整历史恢复，取消→拒绝、累计股数回退、累计金额回退三分支均错误返回 resume passed。补充同次查询 accepted 与 partial 两条同引用记录时，首版顺序链仍未标记未决，单项断言实际失败。
+
+最小修复在 `unresolved_order_securities` 中按原观察顺序逐次处理查询集合，再处理本次结果；同次重复引用仅允许完全一致。可靠查询的同引用证据保留累计股数／金额单调与终态不变约束，缺历史的跨日记录不推进基线，空查询不重置；原计划精确身份校验和任务 order_evidence 额外基线保留。冲突进入现有未决锁存，原始两条观察继续保存，后续正常证据、空查询及重开不能清除风险，无 schema 或依赖变动。
+
+四个公共参数分支最终全部通过：query_account 即标记未决，reconcile 后完整历史 resume 仍失败，重开保留两条原证据，独立股池零新增发送。相关 `final_review + recovery + buying` 为 **74 passed，14.05 秒**；根 ruff、格式（163 文件）、显式主 venv ty 及 Linux／Python 3.12 类型模式均通过。
+
+本轮最终完整 `pytest -q` 为 **718 passed、44 subtests passed，102.29 秒**，仅有既有 Starlette/httpx 弃用提示。上述 full 与根检查覆盖最终产品 patch；随后仅更新本记录。既有主线双平台绿灯属于 `9eb6b9f`，本次新增行为仍需下一轮实际 CI；本 worker 未执行发行、安装或 portable。
