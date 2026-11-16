@@ -12,6 +12,7 @@ from contracts.common import Clock, Deadline, Security, current_deadline
 from contracts.errors import ContractViolation
 from contracts.market import (
     CalendarDay,
+    CalendarDayStatus,
     CalendarRequest,
     CalendarResult,
     DailyBar,
@@ -433,7 +434,9 @@ class MarketService:
                 previous = self._calendar_conflicts.get(trading_date)
                 if previous is not None:
                     evidence = previous.evidence + evidence
-                self._calendar_conflicts[trading_date] = CalendarDay(trading_date, None, evidence, "日历来源冲突")
+                self._calendar_conflicts[trading_date] = CalendarDay(
+                    trading_date, None, evidence, "日历来源冲突", CalendarDayStatus.CONFLICT
+                )
             conflict = self._calendar_conflicts.get(trading_date)
             if conflict is not None:
                 day = conflict

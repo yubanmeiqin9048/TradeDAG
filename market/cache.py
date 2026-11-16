@@ -7,6 +7,7 @@ from datetime import date
 from contracts.common import Security
 from contracts.market import (
     CalendarDay,
+    CalendarDayStatus,
     CalendarRequest,
     CalendarResult,
     DailyField,
@@ -31,10 +32,10 @@ class MarketCache:
         self.calendar_observed: dict[date, CalendarDay] = {}
         self.calendar_conflicts: dict[date, CalendarDay] = {}
         for day in records.calendar_days:
-            if day.is_trading_day is not None:
-                self.calendar_observed[day.trading_date] = day
-            elif day.reason == "日历来源冲突":
+            if day.status == CalendarDayStatus.CONFLICT:
                 self.calendar_conflicts[day.trading_date] = day
+            elif day.is_trading_day is not None:
+                self.calendar_observed[day.trading_date] = day
         self.restored_versions = {
             e.version for result in records.calendars for day in result.days for e in day.evidence
         }

@@ -15,6 +15,7 @@ from cli import main
 from contracts.core import OperationAction, OperationRequest, OperationTrigger
 from contracts.errors import StorageUnavailable
 from contracts.management import AutomationChange, AutomationSettings, CommandResult
+from contracts.market import CalendarDayStatus
 from contracts.recovery import AutomaticAuthorization, SideAuthorization
 from contracts.scheduler import ScheduledTrigger, SchedulerAudit, SchedulerState, TimePause
 from contracts.storage import CommitOutcome
@@ -127,6 +128,43 @@ def test_exact_history_backup_migrate_restore_roundtrip(tmp_path: Path, layout: 
         assert (authorization.buy.generation, authorization.sell.generation) == (3, 8)
     finally:
         reopened.close()
+
+
+@pytest.mark.parametrize("layout", ["9", "10", "11-53", "11-54", "12"])
+def test_legacy_calendar_conflict_payload_survives_backup_migrate_restore(tmp_path: Path, layout: str) -> None:
+    directory, _ = historical_directory(tmp_path, layout)
+    payload = json.dumps(
+        {
+            "exchange": "SZ",
+            "start": "2026-11-16",
+            "end": "2026-11-16",
+            "status": "unavailable",
+            "calendar_basis": "上交所来源共用 A 股日历",
+            "issues": [],
+            "days": [{"trading_date": "2026-11-16", "is_trading_day": None, "reason": "日历来源冲突", "evidence": []}],
+        },
+        ensure_ascii=False,
+    )
+    with closing(sqlite3.connect(directory / "trading.sqlite3")) as connection, connection:
+        connection.execute(
+            "INSERT INTO market_cache VALUES (?, ?, ?)",
+            (
+                "calendar",
+                json.dumps(["SZ", "2026-11-16", "2026-11-16"]),
+                payload,
+            ),
+        )
+        connection.execute("INSERT INTO market_cache VALUES (?, ?, ?)", ("calendar_day", "2026-11-16", payload))
+    backup = tmp_path / "legacy-backup"
+    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    assert main(["migrate", "--data-dir", str(directory)]) == 0
+    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    storage = SQLiteStorage.open(directory)
+    try:
+        assert storage.read_market_cache().calendar_days[0].status == CalendarDayStatus.CONFLICT
+        assert storage.read_market_cache().calendars[0].days[0].status == CalendarDayStatus.CONFLICT
+    finally:
+        storage.close()
 
 
 @pytest.mark.parametrize(

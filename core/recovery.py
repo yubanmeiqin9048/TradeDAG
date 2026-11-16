@@ -31,6 +31,7 @@ from core.reconciliation import (
     history_covers,
     observe_account,
     prepare_order,
+    unresolved_order_securities,
     validate_external_fill,
     validate_fill_set,
     validate_query,
@@ -548,6 +549,8 @@ class RecoveryService:
                 or any(source.status != ReconciliationStatus.PASSED for source in state.sources)
             ):
                 raise ContractViolation("首次边界不可信、恢复未完成或完整历史范围不足，不能认领外部成交。")
+            if security in unresolved_order_securities(state, result, today, self._storage.tasks()):
+                raise ContractViolation("该证券仍有未决或缺少完整历史的外部原单，不能解除核对约束。")
             real: dict[tuple[str, object, str], FillEvidence] = {}
             for fill in result.fills:
                 validate_external_fill(fill, self._account_id, today)
@@ -904,6 +907,9 @@ class RecoveryService:
             today = self._clock.now().astimezone(BEIJING).date()
             if boundary is None or not history_covers(observation.result, boundary.history_start, today):
                 raise ContractViolation("恢复缺少从首次边界至今日的完整历史。")
+            pending = unresolved_order_securities(state, observation.result, today, tasks)
+            if any(security is None or item == security for item in pending):
+                raise ContractViolation("仍有未决或未完整证明终态的外部原单，不能恢复。")
             known = {
                 (item.reference.account_id, item.fill_date, item.fill_id): item
                 for item in (*boundary.reflected_fills, *state.system_fills, *state.external_fills)
