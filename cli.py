@@ -23,7 +23,7 @@ from contracts.portfolio import Ledger
 
 class Maintenance(Protocol):
     """
-    #54 注入停机维护实现；同一目录锁与新格式身份不能绕过。
+    停机维护实现；同一目录锁与新格式身份不能绕过。
     """
 
     def run(self, command: str, directory: Path, backup: Path | None) -> str:
@@ -86,10 +86,9 @@ def initialize(directory: Path) -> None:
 
 def static_directory() -> Path:
     """
-    优先使用新 web 安装资源锚点；#55 切换前沿用已构建源码资源。
+    返回 Web 包内的静态资源；源码与安装运行均不依赖当前目录。
     """
-    root = Path(str(files("web").joinpath("static")))
-    return root if (root / "index.html").is_file() else Path(__file__).resolve().parent / "backend/trading/static"
+    return Path(str(files("web").joinpath("static")))
 
 
 def main(argv: Sequence[str] | None = None, *, maintenance: Maintenance | None = None) -> int:
