@@ -7,6 +7,7 @@ name = "local-trading"
 version = "0.1.0"
 description = "单账户本机交易管理核心"
 requires-python = ">=3.12"
+license-files = ["third_party/*.txt"]
 dependencies = [
   "fastapi>=0.115,<1",
   "pydantic>=2.10,<3",
@@ -15,31 +16,48 @@ dependencies = [
   "alembic>=1.15,<2",
   "APScheduler>=3.11,<4",
   "httpx>=0.28,<1",
+  "eltdx==3.3.5",
   "baostock==0.9.4",
   "tzdata>=2025.1; sys_platform == 'win32'",
+  "pywinauto==0.6.9; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.3", "ruff>=0.11", "ty>=0.0.1"]
+dev = ["pytest>=8.3", "ruff>=0.11", "ty>=0.0.1", "build>=1.2"]
 
 [project.scripts]
-trading = "trading.cli:main"
+trading = "cli:main"
+
+[tool.setuptools]
+py-modules = ["cli"]
+include-package-data = false
 
 [tool.setuptools.packages.find]
-where = ["backend"]
+where = ["."]
+include = [
+  "contracts", "contracts.*", "core", "core.*", "pools", "pools.*",
+  "factors", "factors.*", "market", "market.*", "market_rules", "market_rules.*",
+  "portfolio", "portfolio.*", "execution_rules", "execution_rules.*",
+  "terminal", "terminal.*", "storage", "storage.*", "acceptance", "acceptance.*",
+  "scheduler", "scheduler.*", "management", "management.*", "app", "app.*", "web",
+]
+namespaces = false
 
 [tool.setuptools.package-data]
-trading = ["migrations/*.py", "migrations/versions/*.py", "static/*", "static/assets/*", "third_party/*.txt"]
+web = ["static/*", "static/assets/*"]
+"storage.sqlite" = ["migrations/*.py"]
 
 [tool.pytest.ini_options]
-testpaths = ["backend/tests"]
-pythonpath = ["backend"]
+testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.ruff]
 target-version = "py312"
+line-length = 120
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP"]
+extend-select = ["B", "W", "PERF", "UP", "I", "SIM"]
 
 [tool.ty.environment]
 python = ".venv"
+root = ["."]

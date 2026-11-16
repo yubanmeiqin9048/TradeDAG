@@ -7,14 +7,23 @@
 - 导入按标准库、第三方库、项目模块分组；不使用通配符导入。
 - 路径操作使用 `pathlib.Path`，文本读写显式使用 UTF-8，字符串插值优先使用 f-string。
 - 项目自行发起的 HTTP(S) 请求统一使用 `httpx`，集中在行情或来源适配模块；`urllib.parse` 可继续用于纯 URL 解析和编码。
+
+## 中文注释与文档字符串
+
 - 新增或修改的注释、docstring、CLI 帮助和面向用户的错误说明使用中文；标识符、产品名、协议名和工具指令保留原文。
+- 有实质内容的新模块说明职责；公共类和公共函数说明调用契约。简单且含义明确的私有辅助函数无需机械补注释。
 - docstring 使用三双引号，起止引号各占一行；需要参数、返回值或异常说明时，统一使用 `:param name:`、`:return:`、`:raises ExceptionType:`。
+- 优先解释业务原因、百分比口径、金额与数量单位、日期范围、阈值是否包含等号、空值和失败语义。
+- 数据结构的非显然字段说明含义和单位，已有类型注解不再机械复述。对外 Pydantic 字段使用 `Field(description="中文说明")`，让说明进入 JSON Schema / OpenAPI。
+- 普通注释放在相关代码上方。实现变化时同步修改失效注释；延期事项说明原因与后续处理条件，不保留无上下文的 TODO 或注释掉的旧代码。
 
 ## 验证
 
-- 修改 Python 代码后，在项目虚拟环境中运行 `ruff check backend`、`ruff format --check backend` 和 `ty check backend`；优先修正类型和接口，必要的检查豁免须说明具体原因。
+- 修改 Python 代码后，在项目虚拟环境中运行 `ruff check acceptance app contracts core execution_rules factors management market market_rules pools portfolio scheduler storage terminal web/__init__.py cli.py tests`、相同目标的 `ruff format --check` 和 `ty check`；工作树共用虚拟环境时为 ty 显式指定 `--python`。优先修正类型和接口，必要的检查豁免须说明具体原因。
 - 行为变更运行相关 `pytest` 测试；缺陷修复优先补充能复现问题的用例。影响共享模型、成交规则、存储或任务生命周期时，运行完整测试 `pytest -q`。
 - 网络请求测试替换传输层，验证响应校验、超时、压缩及错误脱敏；普通测试不依赖真实外部服务或凭据。
+- Web 修改运行 `npm --prefix web run check`、`npm --prefix web test`、`npm --prefix web run build`，提交 `web/static` 产物；Vite 清理范围只限 static。
+- 发行或维护变更同时核对 wheel 的根包、CLI、静态资源、迁移及许可证，并在仓库外纯运行依赖环境验证两类入口和资源。部署或单次切换时读取 [Windows 验收与停机切换](docs/deployment/windows-acceptance.md)，按隔离与现场边界记录结果。
 - 仅文档修改检查内容、链接和命令的一致性，无须运行产品测试。
 - 交付时说明实际执行的检查及结果；未运行、失败或受环境限制的项目如实列明，不能将未执行的检查描述为通过。
 
