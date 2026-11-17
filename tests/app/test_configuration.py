@@ -70,3 +70,20 @@ def test_legacy_environment_alias_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ContractViolation, match="旧") as failure:
         load_configuration(tmp_path, environment={"TRADING_TOKEN": "isolated-secret"})
     assert "isolated-secret" not in str(failure.value)
+
+
+def test_market_defaults_to_sdk_servers_and_preserves_explicit_server(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(configuration_text(), encoding="utf-8")
+    explicit = load_configuration(tmp_path, environment={})
+    assert (explicit.market.host, explicit.market.port) == ("127.0.0.1", 7709)
+    path.write_text(configuration_text().replace('host = "127.0.0.1"\nport = 7709\n', ""), encoding="utf-8")
+    defaults = load_configuration(tmp_path, environment={})
+    assert defaults.market.host is None and defaults.market.port is None
+
+
+@pytest.mark.parametrize("missing", ['host = "127.0.0.1"\n', "port = 7709\n"])
+def test_market_rejects_incomplete_server_override(tmp_path: Path, missing: str) -> None:
+    (tmp_path / "config.toml").write_text(configuration_text().replace(missing, ""), encoding="utf-8")
+    with pytest.raises(ContractViolation):
+        load_configuration(tmp_path, environment={})

@@ -37,6 +37,7 @@ def test_cli_initialization_help_and_errors_keep_shape_exit_codes_and_no_secrets
     assert initialized.returncode == 0 and "初始化完成" in initialized.stdout
     config = load_configuration(tmp_path, environment={})
     assert config.host == "127.0.0.1" and config.port == 8765 and not config.terminal.configured
+    assert config.market.host is None and config.market.port is None
     assert run_cli("init", "--data-dir", str(tmp_path)).returncode == 1
     help_result = run_cli("--help")
     assert help_result.returncode == 0 and "停机备份或恢复" in help_result.stdout

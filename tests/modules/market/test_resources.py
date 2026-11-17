@@ -2,10 +2,13 @@
 SDK 分页总预算、串行等待和真实在途关闭的离线协议测试。
 """
 
+import socket
 import time
 from datetime import UTC, date, datetime, timedelta, timezone
 from threading import Event
 from types import SimpleNamespace
+
+import pytest
 
 from contracts.common import Deadline, Exchange, Security
 from contracts.market import HistoryRequest, ResultStatus
@@ -158,3 +161,110 @@ def test_completed_primary_page_survives_later_page_failure() -> None:
     assert result.bars[0].trading_date == date(2026, 11, 14)
     assert any(issue.code == "source_failure" for issue in result.issues)
     assert "secret" not in repr(result)
+
+
+def test_formal_baostock_socket_uses_remaining_budget_and_restores_factory(monkeypatch: pytest.MonkeyPatch) -> None:
+    import baostock
+    from baostock.common import context
+    from baostock.util import socketutil
+
+    class Quota:
+        def consume_baostock_quota(self, day: date, *, requests: int = 1) -> bool:
+            return True
+
+    clock = Clock()
+    original = socketutil.socket
+    timeouts = []
+
+    def connect(connection, address):
+        timeouts.append(connection.gettimeout())
+        clock.seconds += 1
+
+    def send(connection, data, flags=0):
+        timeouts.append(connection.gettimeout())
+        clock.seconds += 1
+        return len(data)
+
+    def recv(connection, size, flags=0):
+        timeouts.append(connection.gettimeout())
+        return b"response"
+
+    def login():
+        connection = socketutil.socket.socket(socketutil.socket.AF_INET, socketutil.socket.SOCK_STREAM)
+        monkeypatch.setattr(context, "default_socket", connection, raising=False)
+        connection.connect(("offline", 10030))
+        connection.send(b"request")
+        assert connection.recv(32) == b"response"
+        return SimpleNamespace(error_code="0")
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket.socket, "send", send)
+    monkeypatch.setattr(socket.socket, "recv", recv)
+    monkeypatch.setattr(baostock, "login", login)
+    monkeypatch.setattr(context, "default_socket", None, raising=False)
+    adapter = BaoStockAdapter.from_sdk(clock, quota=Quota())
+    try:
+        adapter.start(Deadline(105))
+        assert timeouts == [5, 4, 3]
+        assert socketutil.socket is original
+        connection = getattr(context, "default_socket", None)
+        assert connection is not None
+        clock.seconds = 105
+        with pytest.raises(TimeoutError):
+            connection.recv(32)
+        assert timeouts == [5, 4, 3]
+        clock.seconds = 104
+        monkeypatch.setattr(socket.socket, "recv", lambda *args: b"")
+        with pytest.raises(ConnectionError, match="响应未完整"):
+            connection.recv(32)
+    finally:
+        connection = getattr(context, "default_socket", None)
+        if connection is not None:
+            connection.close()
+
+
+def test_formal_baostock_failure_restores_socket_factory(monkeypatch: pytest.MonkeyPatch) -> None:
+    import baostock
+    from baostock.util import socketutil
+
+    class Quota:
+        def consume_baostock_quota(self, day: date, *, requests: int = 1) -> bool:
+            return True
+
+    def login():
+        raise OSError("private-connection-detail")
+
+    original = socketutil.socket
+    monkeypatch.setattr(baostock, "login", login)
+    adapter = BaoStockAdapter.from_sdk(Clock(), quota=Quota())
+    with pytest.raises(RuntimeError, match="登录失败") as failure:
+        adapter.start(Deadline(110))
+    assert "private-connection-detail" not in str(failure.value)
+    assert socketutil.socket is original
+
+
+def test_formal_baostock_retries_failed_startup_login_on_next_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    import baostock
+
+    requests = []
+
+    class Quota:
+        def consume_baostock_quota(self, day: date, *, requests: int = 1) -> bool:
+            return True
+
+    def login():
+        requests.append("login")
+        return SimpleNamespace(error_code="1001" if len(requests) == 1 else "0")
+
+    def calendar(**kwargs):
+        requests.append("calendar")
+        return Result(["calendar_date", "is_trading_day"], [["2026-11-13", "1"]])
+
+    monkeypatch.setattr(baostock, "login", login)
+    monkeypatch.setattr(baostock, "query_trade_dates", calendar)
+    adapter = BaoStockAdapter.from_sdk(Clock(), quota=Quota())
+    with pytest.raises(RuntimeError, match="登录失败"):
+        adapter.start(Deadline(110))
+    result = adapter.calendar(date(2026, 11, 13), date(2026, 11, 13), Deadline(110))
+    assert result.days[0].is_trading_day is True
+    assert requests == ["login", "login", "calendar"]

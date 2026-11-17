@@ -126,11 +126,27 @@ def test_actual_query_works_with_failed_source_and_independent_simulated_record(
         assert runtime.close(Deadline(110))
 
 
-def test_production_constructor_does_not_create_sdk_threads_or_call_network(tmp_path: Path) -> None:
+@pytest.mark.parametrize("default_servers", [False, True])
+def test_production_constructor_does_not_create_sdk_threads_or_call_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, default_servers: bool
+) -> None:
+    from eltdx import transport
+
+    original_transport = transport.SocketTransport
+    selected_hosts = []
+
+    def create_transport(**kwargs):
+        selected_hosts.append(kwargs["hosts"])
+        return original_transport(**kwargs)
+
+    monkeypatch.setattr(transport, "SocketTransport", create_transport)
     initialized_directory(tmp_path)
     config_file = tmp_path / "config.toml"
+    text = config_file.read_text(encoding="utf-8").replace('mode = "simulation"', 'mode = "production"')
+    if default_servers:
+        text = text.replace('host = "127.0.0.1"\nport = 7709\n', "")
     config_file.write_text(
-        config_file.read_text(encoding="utf-8").replace('mode = "simulation"', 'mode = "production"'),
+        text,
         encoding="utf-8",
     )
     assert load_configuration(tmp_path, environment={}).mode == ExecutionMode.PRODUCTION
@@ -145,6 +161,7 @@ def test_production_constructor_does_not_create_sdk_threads_or_call_network(tmp_
     core = assemble_modules(
         load_configuration(tmp_path, environment={}), storage, clock, SynchronizedSendGate(), supervisor
     )
+    assert selected_hosts == [None if default_servers else ["127.0.0.1:7709"]]
     assert {thread.ident for thread in enumerate_threads()} == threads_before
     assert core.get_ledger().cash == 10000
     assert core.automation_preview("buy").blockers

@@ -95,7 +95,7 @@ def load_configuration(directory: Path, *, environment: Mapping[str, str] | None
         raise ContractViolation("本机配置存在未知或旧扁平字段，请使用分段配置。")
     program = _section(raw, "program", {"mode", "operation_timeout_seconds"}, {"host", "port"})
     source = _section(raw, "pools", {"implementation", "token", "timeout_seconds"})
-    market = _section(raw, "market", {"implementation", "host", "port"})
+    market = _section(raw, "market", {"implementation"}, {"host", "port"})
     terminal = _section(raw, "terminal", {"implementation", "timeout_seconds"}, {"configured", "account_id", "path"})
     factors = _section(raw, "factors", {"implementation"}, {"directory"})
     for name in ("storage", "market_rules", "portfolio", "execution_rules", "acceptance"):
@@ -108,7 +108,7 @@ def load_configuration(directory: Path, *, environment: Mapping[str, str] | None
         if type(timeout) not in (int, float) or not isfinite(timeout) or timeout <= 0:
             raise ValueError
         source_config = SourceConfiguration(source["token"], source["timeout_seconds"])
-        market_config = MarketConfig(market["host"], market["port"])
+        market_config = MarketConfig(market.get("host"), market.get("port"))
         configured = terminal.get("configured", True)
         if type(configured) is not bool:
             raise ValueError

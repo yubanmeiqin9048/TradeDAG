@@ -70,8 +70,6 @@ def initialize(directory: Path) -> None:
             text += f'\n[{section}]\nimplementation = "{implementation}"\n'
             if section == "pools":
                 text += 'token = ""\ntimeout_seconds = 5\n'
-            elif section == "market":
-                text += 'host = "127.0.0.1"\nport = 7709\n'
             elif section == "terminal":
                 text += "configured = false\ntimeout_seconds = 5\n"
         restrict_to_current_user(directory)

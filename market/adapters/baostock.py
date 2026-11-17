@@ -2,10 +2,12 @@
 BaoStock 0.9.4 不复权日线与显式上交所日历适配，全局会话串行。
 """
 
+import socket
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import date, timedelta, timezone
 from threading import Lock
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -33,6 +35,32 @@ class _QuotaRequired:
         raise _QuotaMissing("正式 BaoStock 请求必须注入持久额度")
 
 
+class _DeadlineSocket(socket.socket):
+    def __init__(self, family: int, kind: int, clock: Clock, deadline: Deadline) -> None:
+        super().__init__(family, kind)
+        self.clock = clock
+        self.deadline = deadline
+
+    def _limit(self) -> None:
+        self.deadline.check(self.clock)
+        self.settimeout(self.deadline.remaining(self.clock))
+
+    def connect(self, address: Any) -> None:
+        self._limit()
+        super().connect(address)
+
+    def send(self, data: Any, flags: int = 0) -> int:
+        self._limit()
+        return super().send(data, flags)
+
+    def recv(self, bufsize: int, flags: int = 0) -> bytes:
+        self._limit()
+        data = super().recv(bufsize, flags)
+        if not data:
+            raise ConnectionError("BaoStock 连接已关闭，响应未完整接收。")
+        return data
+
+
 class BaoStockAdapter:
     """
     显式注入 SDK；构造不登录，start 才登录，离线夹具可直接提供已就绪会话。
@@ -52,6 +80,9 @@ class BaoStockAdapter:
         self.quota = quota
         self._requests: dict[date, int] = {}
         self.resource = SerialResource(clock, _SESSION_GATE)
+        self._socket_util: Any = None
+        self._sdk_context: Any = None
+        self._logged_in = False
 
     @classmethod
     def from_sdk(cls, clock: Clock, *, quota: BaoStockQuota | None = None) -> "BaoStockAdapter":
@@ -60,6 +91,7 @@ class BaoStockAdapter:
         """
         import baostock
         from baostock.common import context
+        from baostock.util import socketutil
 
         def cleanup() -> None:
             connection = getattr(context, "default_socket", None)
@@ -67,7 +99,36 @@ class BaoStockAdapter:
                 connection.close()
                 setattr(context, "default_socket", None)  # noqa: B010 — SDK 动态全局属性没有静态声明。
 
-        return cls(baostock, clock, cleanup, quota=quota if quota is not None else _QuotaRequired())
+        adapter = cls(baostock, clock, cleanup, quota=quota if quota is not None else _QuotaRequired())
+        adapter._socket_util = socketutil
+        adapter._sdk_context = context
+        return adapter
+
+    def _sdk_call[T](self, work: Callable[[], T], deadline: Deadline, *, ensure_login: bool = True) -> T:
+        if self._socket_util is None:
+            return work()
+        connection = getattr(self._sdk_context, "default_socket", None)
+        if isinstance(connection, _DeadlineSocket):
+            connection.deadline = deadline
+        original = self._socket_util.socket
+        # 只替换 BaoStock 模块的工厂；调用由全局会话锁保护，不修改 Python 全局 socket。
+        self._socket_util.socket = SimpleNamespace(
+            AF_INET=socket.AF_INET,
+            SOCK_STREAM=socket.SOCK_STREAM,
+            socket=lambda family, kind: _DeadlineSocket(family, kind, self.clock, deadline),
+        )
+        try:
+            if ensure_login and not self._logged_in:
+                self._login(deadline)
+            return work()
+        finally:
+            self._socket_util.socket = original
+
+    def _login(self, deadline: Deadline) -> None:
+        self._consume(deadline)
+        if self.sdk.login().error_code != "0":
+            raise RuntimeError("补充来源登录失败")
+        self._logged_in = True
 
     def _consume(self, deadline: Deadline) -> None:
         deadline.check(self.clock)
@@ -89,12 +150,10 @@ class BaoStockAdapter:
         """
 
         def login() -> None:
-            self._consume(deadline)
-            if self.sdk.login().error_code != "0":
-                raise RuntimeError("补充来源登录失败")
+            self._login(deadline)
 
         try:
-            self.resource.run(login, deadline)
+            self.resource.run(lambda: self._sdk_call(login, deadline, ensure_login=False), deadline)
         except TimeoutError:
             raise TimeoutError("补充来源登录超时，资源仍在途") from None
         except _QuotaExhausted:
@@ -184,7 +243,9 @@ class BaoStockAdapter:
         if security.exchange.value == "BJ":
             return SourceHistory(issues=(MarketIssue("unsupported", self.source_id, "北交所日线支持未确认"),))
         try:
-            return self.resource.run(lambda: self._history(security, start, end, deadline), deadline)
+            return self.resource.run(
+                lambda: self._sdk_call(lambda: self._history(security, start, end, deadline), deadline), deadline
+            )
         except Exception as error:  # noqa: BLE001 — SDK 异常类型不封闭，边界保留失败而非回显原文。
             code = (
                 "quota_exhausted"
@@ -223,7 +284,7 @@ class BaoStockAdapter:
             return SourceCalendar(tuple(days), tuple(issues))
 
         try:
-            return self.resource.run(query, deadline)
+            return self.resource.run(lambda: self._sdk_call(query, deadline), deadline)
         except Exception as error:  # noqa: BLE001 — 同上，显式日历失败不能伪装为休市。
             code = (
                 "quota_exhausted"
@@ -247,4 +308,4 @@ class BaoStockAdapter:
                 if self.cleanup is not None:
                     self.cleanup()
 
-        return self.resource.close(finish, deadline)
+        return self.resource.close(lambda: self._sdk_call(finish, deadline, ensure_login=False), deadline)

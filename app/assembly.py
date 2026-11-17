@@ -113,7 +113,7 @@ def assemble_modules(
 
         # 单槽传输构造不创建 Rust Engine；关闭探测与心跳，首次业务调用才连接。
         transport = SocketTransport(
-            hosts=[f"{config.market.host}:{config.market.port}"],
+            hosts=[f"{config.market.host}:{config.market.port}"] if config.market.host is not None else None,
             timeout=config.operation_timeout_seconds,
             heartbeat_interval=None,
         )
