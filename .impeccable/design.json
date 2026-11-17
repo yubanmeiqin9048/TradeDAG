@@ -1,9 +1,0 @@
-{
-  "version": 1,
-  "mode": "operate",
-  "tokens": {
-    "background": "#f5f6f8", "surface": "#ffffff", "foreground": "#17212f",
-    "muted": "#566375", "border": "#dce1e7", "accent": "#155e75",
-    "warning": "#8a4b08", "success": "#166534", "fontFamily": "system-ui, sans-serif"
-  }
-}
