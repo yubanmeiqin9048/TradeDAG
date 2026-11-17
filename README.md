@@ -6,19 +6,19 @@
 
 ## 安装与启动
 
-要求 Python >=3.12。Windows 将以下 `python` 换为所用环境的 `python.exe`；源码开发可先创建 `.venv` 并安装 `.[dev]`。wheel 内含已构建的 `web/static` 页面与资产。
+仅支持 Windows，要求 Python >=3.12。以下命令在 PowerShell 中运行，`python` 为所用环境的 `python.exe`；源码开发可先创建 `.venv` 并安装 `.[dev]`。wheel 内含已构建的 `web/static` 页面与资产。
 
-```sh
-python -m pip install /发行目录/local_trading-0.1.0-py3-none-any.whl
-trading init --data-dir /本机磁盘/独立新目录
-trading serve --data-dir /本机磁盘/独立新目录
+```powershell
+python -m pip install 'C:\发行目录\local_trading-0.1.0-py3-none-any.whl'
+trading init --data-dir 'C:\本机数据\独立新目录'
+trading serve --data-dir 'C:\本机数据\独立新目录'
 ```
 
 浏览器访问 <http://127.0.0.1:8765>。`serve` 是单进程、单 worker 入口。数据目录须位于本机磁盘并与程序目录分离；同一目录由操作系统锁独占。`init` 只接受空现场，不覆盖已有数据；首次、重启和恢复后自动买卖关闭，未配置终端仍可查看管理页面。
 
 ## 本机配置与业务配置
 
-先由 `--data-dir` 选目录；只给 `--config` 时选其父目录，该文件必须名为 `config.toml`。两者同时给出须指向同一目录，TOML 不能重定向现场。默认目录在 Windows 为 `%LOCALAPPDATA%/LightweightTrading`，Linux 为 `${XDG_DATA_HOME:-~/.local/share}/lightweight-trading`。`--host`、`--port` 覆盖配置中同名监听项，其次使用文件，缺省为 `127.0.0.1:8765`；仅允许该本机地址及 1024–65535 端口。旧 `TRADING_*` 环境别名和扁平 TOML 已取消。
+先由 `--data-dir` 选目录；只给 `--config` 时选其父目录，该文件必须名为 `config.toml`。两者同时给出须指向同一目录，TOML 不能重定向现场。默认目录为 `%LOCALAPPDATA%\LightweightTrading`。`--host`、`--port` 覆盖配置中同名监听项，其次使用文件，缺省为 `127.0.0.1:8765`；仅允许该本机地址及 1024–65535 端口。旧 `TRADING_*` 环境别名和扁平 TOML 已取消。
 
 初始化生成格式、DB12、配置版本和实例身份；保留文件顶层身份字段。其余字段按职责分段，下面是连接配置部分，直接编辑初始化文件对应段落：
 
@@ -102,7 +102,7 @@ npm --prefix web run build
 python -m build --wheel --no-isolation
 ```
 
-工作树共享工具时为 ty 指定 `--python`。Web 开发命令 `npm --prefix web run dev` 保留 `/api` 到本机后端代理，正式操作联调用同源构建页；写请求校验精确 Origin、Host 和本机客户端。Vite 仅清理 `web/static`；提交前端修改时提交产物。Node 26 的 Web Storage 标志同时传给 Vitest worker。CI 检查 Linux/Windows 根 Python 与 Web，完整发行的仓库外安装、无实现依赖核心及隔离便携演练记录见 [#55 验证](https://github.com/yubanmeiqin9048/trading/issues/55#issuecomment-6907797890)。
+工作树共享工具时为 ty 指定 `--python`。Web 开发命令 `npm --prefix web run dev` 保留 `/api` 到本机后端代理，正式操作联调用同源构建页；写请求校验精确 Origin、Host 和本机客户端。Vite 仅清理 `web/static`；提交前端修改时提交产物。Node 26 的 Web Storage 标志同时传给 Vitest worker。CI 检查 Windows 根 Python 与 Web，完整发行的仓库外安装、无实现依赖核心及隔离便携演练记录见 [#55 验证](https://github.com/yubanmeiqin9048/trading/issues/55#issuecomment-6907797890)。
 
 ## 许可证与验收边界
 

@@ -32,7 +32,7 @@ from storage.sqlite.backups import (
     validate_backup,
     validate_records,
 )
-from storage.sqlite.maintenance_guard import check_guard, clear_guard, sync_directory, write_guard
+from storage.sqlite.maintenance_guard import check_guard, clear_guard, write_guard
 from storage.sqlite.migrations.upgrade import read_identity, upgrade_database
 from storage.sqlite.repositories import SQLiteStorage
 
@@ -294,7 +294,6 @@ class MaintenanceService:
         write_guard(directory, operation, identity=identity, database_version=DATABASE_VERSION, pair=pair)
         for name in (DATABASE_FILE, "config.toml"):
             os.replace(stage / name, directory / name)
-            sync_directory(directory)
         for suffix in ("-wal", "-shm"):
             (directory / (DATABASE_FILE + suffix)).unlink(missing_ok=True)
         if any(file_identity(directory / name) != pair[name] for name in FILES):

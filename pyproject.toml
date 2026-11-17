@@ -18,8 +18,8 @@ dependencies = [
   "httpx>=0.28,<1",
   "eltdx==3.3.5",
   "baostock==0.9.4",
-  "tzdata>=2025.1; sys_platform == 'win32'",
-  "pywinauto==0.6.9; sys_platform == 'win32'",
+  "tzdata>=2025.1",
+  "pywinauto==0.6.9",
 ]
 
 [project.optional-dependencies]

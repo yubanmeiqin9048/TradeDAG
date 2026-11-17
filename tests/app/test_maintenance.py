@@ -326,9 +326,6 @@ def test_backup_staging_and_forensic_have_current_user_only_permissions(tmp_path
         directory / "config.toml",
         directory / "trading.sqlite3",
     ]
-    if os.name != "nt":
-        assert all(path.stat().st_mode & 0o077 == 0 for path in paths)
-        return
     powershell = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     script = r"""
 $ErrorActionPreference = 'Stop'
@@ -374,7 +371,5 @@ def test_corrupt_current_is_preserved_as_private_original_bytes(tmp_path: Path) 
         assert (preserved / "trading.sqlite3").read_bytes() == b"original corrupt bytes"
         assert json.loads((preserved / "forensic.json").read_text(encoding="utf-8"))["restorable"] is False
         assert source.differences[0].table == "unreadable_current"
-        if os.name != "nt":
-            assert preserved.stat().st_mode & 0o777 == 0o700
     finally:
         storage.close()

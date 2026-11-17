@@ -25,6 +25,7 @@ from contracts.terminal import (
 from terminal.config import XiadanConfig
 from terminal.xiadan.adapter import XiadanTerminal
 from terminal.xiadan.commands import CommandContext, CommandResponse
+from terminal.xiadan.queries import QueryError, orders, positions
 from terminal.xiadan.win32 import QueryIdentity
 from tests.fakes.scenario import ControlledClock
 
@@ -77,6 +78,24 @@ def terminal_fixture() -> tuple[XiadanTerminal, OfflineWindows, ControlledClock]
     """
     windows, clock = OfflineWindows(), ControlledClock()
     return XiadanTerminal(XiadanConfig(ACCOUNT), windows=windows, clock=clock), windows, clock
+
+
+def test_observed_windows_position_export_uses_explicit_trading_market() -> None:
+    text = "证券代码\t股票余额\t可用余额\t交易市场\t\r\n601086\t7400\t7300\t上海Ａ股\t"
+    result = positions(text)
+    assert result[0].security == Security(Exchange.SH, "601086", True)
+    assert (result[0].quantity, result[0].sellable_quantity) == (7400, 7300)
+    with pytest.raises(QueryError):
+        positions(text.replace("交易市场\t", "市场\t交易市场\t"))
+
+
+def test_observed_order_export_without_original_date_is_not_complete_evidence() -> None:
+    text = (
+        "委托时间\t证券代码\t操作\t备注\t委托数量\t成交数量\t委托价格\t成交均价\t撤消数量\t合同编号\t交易市场\t\r\n"
+        "14:50:26\t601086\t卖出\t全部撤单\t100\t0\t12.000\t0.000\t100\t000123\t上海Ａ股\t"
+    )
+    with pytest.raises(QueryError):
+        orders(text, ACCOUNT, DAY)
 
 
 def test_four_current_parts_return_all_external_facts_without_pending_orders() -> None:

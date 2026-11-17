@@ -325,7 +325,12 @@ class XiadanTerminal:
             with self._condition:
                 self._observed_at = None
                 self._query_available.clear()
-            return queries.failed_result(self.account_id, request, start, "终端账户身份或查询日期未确认。")
+            return queries.failed_result(
+                self.account_id,
+                request,
+                start,
+                "终端完整账户身份或查询日期未确认，须检查窗口是否提供完整资金账号和交易日期。",
+            )
         for kind in EvidenceKind:
             part_start = self._clock.now()
             complete, reason = True, ""

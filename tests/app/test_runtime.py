@@ -161,14 +161,28 @@ def test_config_failure_does_not_acquire_directory(tmp_path: Path) -> None:
     assert runtime.close(Deadline(monotonic() + 1))
 
 
-def test_core_worker_exit_does_not_release_lock_before_bottom_terminal_exit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("preparation_seconds", [0, 0.2])
+def test_core_worker_exit_does_not_release_lock_before_bottom_terminal_exit(
+    tmp_path: Path, preparation_seconds: float
+) -> None:
+    from time import sleep
+
     initialized_directory(tmp_path)
     scenario = Scenario()
     entered, release = Event(), Event()
     windows = OfflineWindows()
 
+    class Source(FixedCandidates):
+        def acquire(self, snapshot, trading_date):
+            # 显式覆盖准备耗时超过终端超时预算的情形，不能依赖 CI 机器速度。
+            sleep(preparation_seconds)
+            return super().acquire(snapshot, trading_date)
+
+    scenario.candidates = Source(scenario.candidates.batch)
+
     def send(command, call):
         call.before_send()
+        clock.started_at = monotonic()
         entered.set()
         assert release.wait(5)
         windows.commands.append(command)
@@ -177,13 +191,15 @@ def test_core_worker_exit_does_not_release_lock_before_bottom_terminal_exit(tmp_
     windows.send = send
 
     class Clock:
+        started_at: float | None = None
+
         def now(self):
             return scenario.clock.now()
 
         def monotonic(self):
-            return 100 + monotonic() - anchor
+            # 准备阶段不消耗人为缩短的预算，进入底层后才推进超时计时。
+            return 100 if self.started_at is None else 100 + monotonic() - self.started_at
 
-    anchor = monotonic()
     clock = Clock()
     terminal = XiadanTerminal(XiadanConfig("offline-account"), windows=windows, clock=clock)
 
@@ -211,7 +227,7 @@ def test_core_worker_exit_does_not_release_lock_before_bottom_terminal_exit(tmp_
     runtime.start()
     try:
         runtime.core.submit(OperationRequest("late", "pool-1"))
-        assert entered.wait(2)
+        assert entered.wait(10)
         assert not runtime.close(Deadline(clock.monotonic() + 0.15))
         assert "core-worker" not in runtime.status().unfinished
         assert "terminal-bottom" in runtime.status().unfinished

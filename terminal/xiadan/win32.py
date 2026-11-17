@@ -5,7 +5,6 @@ xiadan Windows 系统边界与离线传输合同；导入不访问窗口。
 import ctypes
 import importlib
 import re
-import sys
 import time
 import warnings
 from dataclasses import dataclass
@@ -74,8 +73,6 @@ class XiadanWindows:
 
     def window(self, context: CommandContext) -> Any:
         context.check()
-        if sys.platform != "win32":
-            raise QueryError("xiadan 仅支持 Windows。")
         from pywinauto import Application
 
         if self._window is not None and ctypes.windll.user32.IsWindow(self._window.handle):
@@ -105,8 +102,6 @@ class XiadanWindows:
         return controls[0]
 
     def send(self, command: str, context: CommandContext) -> str:
-        if sys.platform != "win32":
-            raise BeforeSendError("xiadan 仅支持 Windows，尚未发送。")
         from ctypes import wintypes
 
         context.check()
@@ -258,7 +253,7 @@ class XiadanWindows:
             if day:
                 dates.add(row_date(day[1]))
         if len(accounts) != 1 or len(dates) != 1:
-            raise QueryError("未找到唯一完整账户及明确交易日期，须核验窗口布局。")
+            raise QueryError("终端未提供唯一完整资金账号及明确交易日期，不能以脱敏尾号或本机日期替代。")
         return QueryIdentity(accounts.pop(), dates.pop())
 
     @staticmethod

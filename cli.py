@@ -50,9 +50,7 @@ def default_data_directory() -> Path:
     """
     先选本机目录再读取配置；不接受旧 TRADING_* 路径重定向。
     """
-    if sys.platform == "win32":
-        return Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local"))) / "LightweightTrading"
-    return Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share"))) / "lightweight-trading"
+    return Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local"))) / "LightweightTrading"
 
 
 def initialize(directory: Path) -> None:

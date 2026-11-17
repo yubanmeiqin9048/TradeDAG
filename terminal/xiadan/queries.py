@@ -37,7 +37,8 @@ def parse_table(text: str, required: tuple[str, ...]) -> list[dict[str, str]]:
     lines = text.strip("\r\n").splitlines()
     if not lines:
         raise QueryError("表格没有表头，不能视为空账户。")
-    headers = lines[0].split("\t")
+    # 当前 Windows 终端导出使用“交易市场”，旧协议夹具使用“市场”。
+    headers = ["市场" if name == "交易市场" else name for name in lines[0].split("\t")]
     trailing = headers[-1] == ""
     if trailing:
         headers.pop()
@@ -92,6 +93,9 @@ def security(row: dict[str, str]) -> Security:
         "SZ": Exchange.SZ,
         "SH": Exchange.SH,
         "BJ": Exchange.BJ,
+        "深圳Ａ股": Exchange.SZ,
+        "上海Ａ股": Exchange.SH,
+        "北京Ａ股": Exchange.BJ,
     }
     code = row["证券代码"]
     exchange = exchanges.get(row["市场"])

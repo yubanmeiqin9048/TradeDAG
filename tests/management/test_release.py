@@ -2,7 +2,6 @@
 发行 CLI 的资源定位合同；源码与安装入口共用 Web 包锚点。
 """
 
-import sys
 from importlib.resources import files
 from pathlib import Path
 
@@ -35,9 +34,6 @@ def test_directory_selection_precedes_configuration_and_cannot_redirect_the_site
     assert (selected / "trading.sqlite3").read_bytes() == before
 
 
-def test_platform_default_directory_uses_the_platform_location(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    variable, suffix = (
-        ("LOCALAPPDATA", "LightweightTrading") if sys.platform == "win32" else ("XDG_DATA_HOME", "lightweight-trading")
-    )
-    monkeypatch.setenv(variable, str(tmp_path))
-    assert default_data_directory() == tmp_path / suffix
+def test_default_directory_uses_local_app_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    assert default_data_directory() == tmp_path / "LightweightTrading"

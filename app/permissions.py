@@ -2,7 +2,6 @@
 包含账户数据或凭据的本地文件权限。
 """
 
-import sys
 from pathlib import Path
 
 
@@ -10,10 +9,6 @@ def restrict_to_current_user(path: Path) -> None:
     """
     将文件或目录的访问权限限制为当前运行用户，目录权限由新建子项继承。
     """
-    if sys.platform != "win32":
-        path.chmod(0o700 if path.is_dir() else 0o600)
-        return
-
     import ctypes
     from ctypes import wintypes
 

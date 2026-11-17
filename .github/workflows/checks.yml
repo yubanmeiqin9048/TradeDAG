@@ -4,11 +4,7 @@ on: [push, pull_request]
 
 jobs:
   verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     env:
       PYTHONUTF8: "1"
       PYTHONIOENCODING: utf-8
@@ -34,5 +30,5 @@ jobs:
       - run: python -m build --wheel --no-isolation
       - uses: actions/upload-artifact@v4
         with:
-          name: wheel-${{ matrix.os }}
+          name: wheel-windows
           path: dist/*.whl

@@ -20,7 +20,7 @@ web
 
 ## Operating Context
 
-仅监听 127.0.0.1，桌面优先、中文、浅色工具型管理界面。Windows 完整适配须实机验收；Linux 保证非终端模块可启动。
+仅支持 Windows，仅监听 127.0.0.1，桌面优先、中文、浅色工具型管理界面。完整适配须 Windows 实机验收。
 
 ## Capabilities and Constraints
 

@@ -2,6 +2,8 @@
 程序运行期间持有数据目录的操作系统锁，进程退出后锁自动释放。
 """
 
+import ctypes
+import msvcrt
 import os
 from pathlib import Path
 from typing import BinaryIO, Self
@@ -29,26 +31,16 @@ class DataDirectory:
             raise StorageUnavailable("数据目录必须与程序目录分离，请选择本机独立目录。")
         if str(self.path).startswith(("\\\\", "//")):
             raise StorageUnavailable("数据目录必须位于本机磁盘，不能使用网络共享。")
-        if os.name == "nt":
-            import ctypes
-
-            if ctypes.windll.kernel32.GetDriveTypeW(self.path.anchor) == 4:
-                raise StorageUnavailable("数据目录必须位于本机磁盘。")
+        if ctypes.windll.kernel32.GetDriveTypeW(self.path.anchor) == 4:
+            raise StorageUnavailable("数据目录必须位于本机磁盘。")
         self.path.mkdir(parents=True, exist_ok=True)
         file = (self.path / ".trading.lock").open("a+b")
         try:
-            if os.name == "nt":
-                import msvcrt
-
-                if file.seek(0, os.SEEK_END) == 0:
-                    file.write(b"\0")
-                    file.flush()
-                file.seek(0)
-                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if file.seek(0, os.SEEK_END) == 0:
+                file.write(b"\0")
+                file.flush()
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
             file.close()
             raise StorageUnavailable("数据目录已被其他程序占用或无法锁定，请关闭占用程序后重试。") from None
