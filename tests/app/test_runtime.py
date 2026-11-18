@@ -8,7 +8,7 @@ from time import monotonic
 
 import pytest
 
-from app.config import LocalConfiguration
+from app.config import LocalConfiguration, load_configuration
 from app.data_directory import DataDirectory
 from app.runtime import Runtime
 from contracts.common import Clock, Deadline
@@ -52,6 +52,23 @@ def test_constructor_does_not_open_resources_and_start_opens_one_core(tmp_path: 
     assert runtime.close(Deadline(monotonic() + 2))
     with DataDirectory(tmp_path):
         pass
+
+
+def test_first_start_initializes_directory_with_only_the_lock_file(tmp_path: Path) -> None:
+    directory = tmp_path / "new-data"
+    with DataDirectory(directory):
+        pass
+    scenario = Scenario()
+    runtime = Runtime(directory, assemble=isolated_assembly(scenario))
+    try:
+        runtime.start()
+        assert runtime.core.get_ledger().cash == 0
+        authorization = runtime.core.get_recovery().authorization
+        assert not authorization.buy.enabled and not authorization.sell.enabled
+        assert not scenario.terminal.sent
+        assert not load_configuration(directory).terminal.configured
+    finally:
+        assert runtime.close(Deadline(monotonic() + 2))
 
 
 def isolated_assembly(scenario: Scenario):
@@ -150,11 +167,11 @@ def test_close_deadline_keeps_storage_and_lock_until_real_source_exits(tmp_path:
         assert runtime.close(Deadline(monotonic() + 3))
 
 
-def test_config_failure_does_not_acquire_directory(tmp_path: Path) -> None:
+def test_invalid_configuration_releases_directory_lock(tmp_path: Path) -> None:
     initialized_directory(tmp_path)
     (tmp_path / "config.toml").write_text("token='secret'", encoding="utf-8")
     runtime = Runtime(tmp_path)
-    with pytest.raises(Exception, match="配置"):
+    with pytest.raises(ContractViolation, match="配置"):
         runtime.start()
     with DataDirectory(tmp_path):
         pass
