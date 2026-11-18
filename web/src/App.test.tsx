@@ -98,9 +98,9 @@ test("五入口页内导航保留全账户暂停和最后成功状态，局部�
   render(<App />);
   expect(await screen.findByRole("region", { name: "全账户暂停" })).toHaveTextContent("查询证据不完整");
   const { fireEvent } = await import("@testing-library/react");
-  for (const name of ["股池", "持仓", "委托与成交", "系统状态", "运行总览"]) {
+  for (const name of ["策略选股", "持仓", "委托与成交", "系统状态", "运行总览"]) {
     fireEvent.click(screen.getByRole("link", { name }));
-    expect(await screen.findByRole("heading", { name })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: name === "策略选股" ? "新建选股方案" : name })).toBeVisible();
     expect(screen.getByRole("region", { name: "全账户暂停" })).toBeVisible();
   }
   expect(screen.getByRole("link", { name: /股票 000001/ })).toHaveAttribute("href", "/orders?stock=000001");
@@ -117,9 +117,9 @@ test("配置未保存时页内导航和返回均可取消，键盘入口保持�
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const { fireEvent } = await import("@testing-library/react");
   render(<App />);
-  fireEvent.change(await screen.findByLabelText("股池名称"), { target: { value: "尚未保存" } });
+  fireEvent.change(await screen.findByLabelText("方案名称"), { target: { value: "尚未保存" } });
   const status = screen.getByRole("link", { name: "系统状态" }); status.focus(); expect(status).toHaveFocus(); fireEvent.click(status);
-  expect(screen.getByLabelText("股池名称")).toHaveValue("尚未保存"); expect(window.location.pathname).toBe("/pools");
+  expect(screen.getByLabelText("方案名称")).toHaveValue("尚未保存"); expect(window.location.pathname).toBe("/pools");
   confirm.mockReturnValue(true); fireEvent.click(status);
   expect(await screen.findByRole("heading", { name: "系统状态" })).toBeVisible(); confirm.mockRestore();
   window.history.replaceState({}, "", "/");

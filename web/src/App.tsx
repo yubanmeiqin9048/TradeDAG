@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowUpRight, CircleCheck, CircleHelp, LayoutDashboard, RefreshCw, Settings2, ShieldAlert } from "lucide-react";
+import { Activity, BriefcaseBusiness, ClipboardList, TrendingUp, ArrowUpRight, CircleCheck, CircleHelp, LayoutDashboard, RefreshCw, Settings2, ShieldAlert } from "lucide-react";
 import { api, type HoldingsView, type Overview, type SystemStatus, type TaskProgress } from "./api";
 import Pools from "./Pools";
 import Automation from "./Automation";
@@ -103,15 +103,15 @@ function Application() {
   }
 
 
-  return <div className="app-shell">
+  return <div className={`app-shell ${isPools ? "selection-shell" : ""}`}>
     <a className="skip-link" href="#main">跳至主要内容</a>
     <aside className="sidebar">
       <a href="/" className="brand"><Activity size={22} aria-hidden="true" /><span>本机交易管理</span></a>
       <nav aria-label="主导航">
         <a href="/" aria-current={!isStatus && !isPools && !isOrders && !isHoldings ? "page" : undefined}><LayoutDashboard size={18} aria-hidden="true" />运行总览</a>
-        <a href="/pools" aria-current={isPools ? "page" : undefined}><Activity size={18} aria-hidden="true" />股池</a>
-        <a href="/holdings" aria-current={isHoldings ? "page" : undefined}><Activity size={18} aria-hidden="true" />持仓</a>
-        <a href="/orders" aria-current={isOrders ? "page" : undefined}><Activity size={18} aria-hidden="true" />委托与成交</a>
+        <a href="/pools" aria-current={isPools ? "page" : undefined}><TrendingUp size={18} aria-hidden="true" />策略选股</a>
+        <a href="/holdings" aria-current={isHoldings ? "page" : undefined}><BriefcaseBusiness size={18} aria-hidden="true" />持仓</a>
+        <a href="/orders" aria-current={isOrders ? "page" : undefined}><ClipboardList size={18} aria-hidden="true" />委托与成交</a>
         <a href="/status" aria-current={isStatus ? "page" : undefined}><Settings2 size={18} aria-hidden="true" />系统状态</a>
       </nav>
       <div className="sidebar-footer"><span className="status-dot" />仅本机访问<small>单账户 · 单核心</small></div>
@@ -120,7 +120,7 @@ function Application() {
       {overview?.trading_pauses?.filter(pause => pause.scope === "account").map(pause => <section className="notice global-pause" aria-label="全账户暂停" key={pause.scope}><ShieldAlert size={22} aria-hidden="true" /><div><h2>全账户暂停新买卖</h2><p>{pause.message}</p><p>查询、查看记录及符合条件的撤单仍可用；核对通过后须明确恢复。</p><a href="/orders">处理委托与核对</a></div></section>)}
       {overviewResource.error && <p role="alert" className="error-banner">{overviewResource.error}</p>}
       {(!isHoldings && !isOrders && !isPools || overviewResource.error) && <Freshness lastSuccess={isStatus ? statusResource.lastSuccess : overviewResource.lastSuccess} error={isStatus ? statusResource.error : overviewResource.error} />}
-      {isHoldings ? <Holdings key={route} /> : isOrders ? <Orders key={route} /> : isPools ? <Pools key={route} /> : <>
+      {isHoldings ? <Holdings key={route} /> : isOrders ? <Orders key={route} /> : isPools ? <Pools key={route} automationBuy={overviewResource.error ? undefined : overview?.automation.buy} /> : <>
       <header className="page-header">
         <div><h1>{isStatus ? "系统状态" : "运行总览"}</h1><p>{isStatus ? "检查部署配置与能力准入，定位阻止操作的原因。" : "查看自动运行状态、待处理事项与最近任务。"}</p></div>
         <Button variant="outline" disabled={refreshing} onClick={() => void refresh()}><RefreshCw size={16} aria-hidden="true" />{refreshing ? "刷新中…" : "刷新状态"}</Button>
