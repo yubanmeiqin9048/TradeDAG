@@ -247,7 +247,9 @@ class Application:
         self._execution.release()
         return True
 
-    def save_pool(self, pool_id: str, configuration: PoolConfiguration) -> ConfigurationSnapshot:
+    def save_pool(
+        self, pool_id: str, configuration: PoolConfiguration, *, expected_version: int | None = None
+    ) -> ConfigurationSnapshot:
         """
         校验完成后短事务激活新版本；已接收任务保留原不可变快照。
         """
@@ -262,6 +264,8 @@ class Application:
                 previous = transaction.get_configuration(pool_id)
             except KeyError:
                 previous = None
+            if expected_version is not None and expected_version != (previous.version if previous else 0):
+                raise ContractViolation("股池配置已更新，请刷新后重新编辑。")
             snapshot = ConfigurationSnapshot(
                 str(uuid4()),
                 max((item.version for item in transaction.configurations()), default=0) + 1,
@@ -276,6 +280,7 @@ class Application:
                 (*previous.history, ConfigurationRevision(previous.version, previous.saved_at, previous.configuration))
                 if previous
                 else (),
+                self._pools.selection_identity(configuration),
             )
             transaction.put_configuration(snapshot)
             if transaction.commit() != CommitOutcome.COMMITTED:
@@ -494,6 +499,7 @@ class Application:
                 OperationAction.BUY,
                 OperationAction.PULL_CANDIDATES,
                 OperationAction.SCREEN_CANDIDATES,
+                OperationAction.PULL_AND_SCREEN,
                 OperationAction.SELL,
                 OperationAction.SELL_RESUME,
                 OperationAction.STATUS_CHECK,
@@ -600,6 +606,13 @@ class Application:
                     for pause in ledger.pauses
                 ):
                     raise ContractViolation("账户或证券暂停未解除，不能恢复卖出。")
+            if (
+                request.action == OperationAction.PULL_AND_SCREEN
+                and not missing
+                and self._pools is not None
+                and snapshot.selection is None
+            ):
+                snapshot = replace(snapshot, selection=self._pools.selection_identity(snapshot.configuration))
             context = RunContext(
                 request.request_id,
                 str(uuid4()),
@@ -789,10 +802,13 @@ class Application:
             )
         if task.request.action in (OperationAction.SELL, OperationAction.SELL_RESUME):
             return self._workflow.sell(task)
-        if task.request.action == OperationAction.PULL_CANDIDATES:
+        if task.request.action in (OperationAction.PULL_CANDIDATES, OperationAction.PULL_AND_SCREEN):
             if self._pools is None:
                 raise ContractViolation("股池能力未配置。")
-            return self._workflow.pull_candidates(task, self._pools)
+            pulled = self._workflow.pull_candidates(task, self._pools)
+            if task.request.action == OperationAction.PULL_CANDIDATES or pulled.status != TaskStatus.COMPLETED:
+                return pulled
+            return self._workflow.execute(pulled, screening_only=True)
         return self._workflow.execute(
             task,
             published=self._pools is not None or task.request.action == OperationAction.SCREEN_CANDIDATES,

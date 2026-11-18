@@ -71,6 +71,7 @@ class OperationAction(StrEnum):
     BUY = "buy"
     PULL_CANDIDATES = "pull_candidates"
     SCREEN_CANDIDATES = "screen_candidates"
+    PULL_AND_SCREEN = "pull_and_screen"
     SELL = "sell"
     SELL_RESUME = "sell_resume"
     STATUS_CHECK = "status_check"
@@ -347,7 +348,9 @@ class Core(Protocol):
         """
         ...
 
-    def save_pool(self, pool_id: str, configuration: PoolConfiguration) -> ConfigurationSnapshot:
+    def save_pool(
+        self, pool_id: str, configuration: PoolConfiguration, *, expected_version: int | None = None
+    ) -> ConfigurationSnapshot:
         """
         校验后原子激活新版本，失败保留当前配置及已接收任务快照。
         """

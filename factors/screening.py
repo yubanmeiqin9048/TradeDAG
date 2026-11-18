@@ -2,7 +2,7 @@
 汇总需求并复用统一行情只读输入，按配置顺序逐只逐项计算和隔离失败。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta, timezone
 from decimal import Decimal
 from math import isfinite
@@ -11,15 +11,19 @@ from typing import cast
 
 from contracts.common import Clock, RunContext, current_deadline
 from contracts.configuration import ConfigurationSnapshot, FactorConfiguration
+from contracts.errors import ContractViolation
 from contracts.factors import (
     CandidateScreening,
     FactorDefinition,
     FactorInputs,
     FactorRequirement,
     FactorResult,
+    FactorUnavailable,
     FactorValue,
     FactorVerdict,
     ScreeningResult,
+    SelectionDecision,
+    SelectionRun,
 )
 from contracts.market import (
     DailyBar,
@@ -32,7 +36,8 @@ from contracts.market import (
     ResultStatus,
     UnifiedMarket,
 )
-from contracts.pools import CandidateBatch
+from contracts.pools import BatchStatus, Candidate, CandidateBatch
+from factors import configured_plan
 from factors.registry import FactorRegistry
 
 _BEIJING = timezone(timedelta(hours=8))
@@ -168,121 +173,175 @@ class ScreeningService:
         """
         返回完整批次与全部启用项；淘汰优先于不可计算，无启用项全部通过。
         """
-        self._registry.validate(snapshot.factors)
-        prepared = tuple(
-            _requirement(self._registry.definitions[item.factor_id], item) for item in snapshot.factors if item.enabled
-        )
-        count = max((item.requirement.history_count for item in prepared), default=0)
-        fields = tuple(dict.fromkeys(field for item in prepared for field in item.requirement.fields))
         deadline = current_deadline(self._clock, self._timeout_seconds)
-        candidates = []
-        for candidate in batch.candidates:
+        config = snapshot.configuration
+        legacy = snapshot.selection is None
+        plan_id = config.selection_plan if config else configured_plan.PLAN_ID
+        if batch.status != BatchStatus.VALID:
+            reason = batch.reason or "候选批次尚不完整，不能执行方案。"
+            return ScreeningResult(
+                context,
+                tuple(
+                    CandidateScreening(stock.security, FactorVerdict.NOT_RUN, (), reason) for stock in batch.candidates
+                ),
+                (),
+                reason,
+            )
+        self._registry.validate(snapshot.factors)
+        if not legacy and self._registry.selection_identity(config) != snapshot.selection:
+            raise ContractViolation("接纳时的选股方案版本已不可用。")
+
+        enabled = tuple(item for item in snapshot.factors if item.enabled)
+        inputs = cast(UnifiedMarket, market)
+        histories: dict[HistoryRequest, HistoryResult | None] = {}
+        candidates = tuple(replace(stock, source_opening_change=None) for stock in batch.candidates)
+        measurements: dict[Candidate, list[FactorResult]] = {stock: [] for stock in candidates}
+        legacy_requirements = (
+            tuple(
+                _requirement(
+                    self._registry.definitions[item.factor_id],
+                    replace(item, parameters=tuple(configured_plan.parameters_for_metric(item).items())),
+                ).requirement
+                for item in enabled
+            )
+            if legacy
+            else ()
+        )
+
+        def measure(
+            stock: Candidate, step: str, factor_id: str, parameters: tuple[tuple[str, Decimal], ...]
+        ) -> FactorResult:
+            if stock not in measurements or not step.strip() or any(item.step == step for item in measurements[stock]):
+                raise _InputProblem("方案使用了无效证券或重复步骤。")
             history = None
-            if count:
-                try:
-                    request = HistoryRequest(
-                        candidate.security, context.trading_date, count, self._calendar_start, fields
-                    )
-                    history = cast(UnifiedMarket, market).history(request, deadline)
-                    if history.request != request:
-                        history = None
-                except Exception:  # noqa: BLE001 — 行情失败不影响开盘项及其他证券。
-                    history = None
             opening: OpeningResult | None = None
-            if any(item.requirement.opening for item in prepared):
-                try:
-                    opening = cast(UnifiedMarket, market).opening(
-                        OpeningRequest(candidate.security, context.trading_date), deadline
+            dates: tuple[date, ...] = ()
+            bars: tuple[DailyBar, ...] = ()
+            value = None
+            basis = ""
+            try:
+                definition = self._registry.definitions[factor_id]
+                if len(dict(parameters)) != len(parameters) or any(
+                    not isinstance(number, Decimal) or not number.is_finite() for _, number in parameters
+                ):
+                    raise _InputProblem("数值因子使用了非法参数。")
+                frozen = MappingProxyType(dict(parameters))
+                definition.validate_parameters(frozen)
+                prepared = _requirement(definition, FactorConfiguration(factor_id, True, parameters))
+                requirement = prepared.requirement
+                if prepared.problem:
+                    raise _InputProblem(prepared.problem)
+                if self._clock.now().astimezone(_BEIJING).date() != context.trading_date:
+                    raise _InputProblem("筛选已跨日，不能使用旧日期输入。")
+                if requirement.history_count:
+                    count = max((item.history_count for item in legacy_requirements), default=requirement.history_count)
+                    fields = (
+                        tuple(dict.fromkeys(field for item in legacy_requirements for field in item.fields))
+                        or requirement.fields
                     )
-                except Exception:  # noqa: BLE001 — 开盘失败不影响历史项及其他证券。
-                    opening = None
-            factors = []
-            for item in prepared:
-                requirement = item.requirement
-                dates = (
-                    history.expected_dates[-requirement.history_count :]
-                    if history and requirement.history_count
-                    else ()
-                )
-                bars = (
-                    tuple(bar for bar in history.bars if bar.trading_date in dates)
-                    if history and requirement.history_count
-                    else ()
-                )
-                factor_opening = opening if requirement.opening else None
+                    request = HistoryRequest(stock.security, context.trading_date, count, self._calendar_start, fields)
+                    if request not in histories:
+                        try:
+                            data = inputs.history(request, deadline)
+                            histories[request] = data if data.request == request else None
+                        except Exception:  # noqa: BLE001 — 当前输入不可取得，其他步骤仍可继续。
+                            histories[request] = None
+                    history = histories[request]
+                    if history:
+                        dates = history.expected_dates[-requirement.history_count :]
+                        bars = tuple(bar for bar in history.bars if bar.trading_date in dates)
+                    bars = _history(history, requirement, context)
+                change = None
                 if requirement.opening:
                     dates = (*dates, context.trading_date)
-                value = None
-                verdict = FactorVerdict.UNCOMPUTABLE
-                comparison = (
-                    "; ".join(f"{key}={number}" for key, number in item.configuration.parameters) or "无参数条件。"
-                )
-                reason = "输入不足。"
-                try:
-                    if item.problem:
-                        raise _InputProblem(item.problem)
-                    if self._clock.now().astimezone(_BEIJING).date() != context.trading_date:
-                        raise _InputProblem("筛选已跨日，不能使用旧日期输入。")
-                    bars = _history(history, requirement, context)
-                    change = None
-                    if requirement.opening:
-                        if (
-                            opening is None
-                            or opening.request != OpeningRequest(candidate.security, context.trading_date)
-                            or opening.status != ResultStatus.AVAILABLE
-                            or not opening.version
-                            or not isinstance(opening.percent, Decimal)
-                            or not opening.percent.is_finite()
-                            or not opening.opening.usable
-                            or not opening.preclose.usable
-                            or not opening.evidence
-                            or any(evidence.trading_date != context.trading_date for evidence in opening.evidence)
-                        ):
-                            raise _InputProblem("统一行情开盘输入缺失或无效。")
-                        change = opening.percent
-                    outcome = item.definition.evaluate(
-                        FactorInputs(candidate.security, context.trading_date, bars, change, factor_opening),
-                        MappingProxyType(dict(item.configuration.parameters)),
-                    )
+                    request_open = OpeningRequest(stock.security, context.trading_date)
+                    opening = inputs.opening(request_open, deadline)
                     if (
-                        not isinstance(outcome, FactorValue)
-                        or not isinstance(outcome.value, Decimal)
-                        or not outcome.value.is_finite()
-                        or type(outcome.passed) is not bool
-                        or not isinstance(outcome.condition, str)
-                        or not outcome.condition.strip()
-                        or not isinstance(outcome.reason, str)
-                        or not outcome.reason.strip()
+                        opening.request != request_open
+                        or opening.status != ResultStatus.AVAILABLE
+                        or not opening.version
+                        or not isinstance(opening.percent, Decimal)
+                        or not opening.percent.is_finite()
+                        or not opening.opening.usable
+                        or not opening.preclose.usable
+                        or not opening.evidence
+                        or any(item.trading_date != context.trading_date for item in opening.evidence)
                     ):
-                        raise _InputProblem("因子返回非法结果或非有限指标。")
-                    value, comparison, reason = outcome.value, outcome.condition, outcome.reason
-                    verdict = FactorVerdict.PASS if outcome.passed else FactorVerdict.REJECT
-                except _InputProblem as exc:
-                    reason = str(exc)
-                except Exception:  # noqa: BLE001 — 本地算法失败、参数写入或非法算术只影响本股票该项。
-                    reason = "因子计算异常，本股票该项不可计算。"
-                factors.append(
-                    FactorResult(
-                        item.configuration.factor_id,
-                        verdict,
-                        value,
-                        item.configuration.parameters,
-                        comparison,
-                        reason,
-                        (),
-                        dates,
-                        bars,
-                        factor_opening,
-                        history.calendar if history and requirement.history_count else None,
-                        history.issues if history and requirement.history_count else (),
-                    )
+                        raise _InputProblem("统一行情开盘输入缺失或无效。")
+                    change = opening.percent
+                outcome = definition.evaluate(
+                    FactorInputs(stock.security, context.trading_date, bars, change, opening), frozen
                 )
-            verdict = (
-                FactorVerdict.REJECT
-                if any(item.verdict == FactorVerdict.REJECT for item in factors)
-                else FactorVerdict.UNCOMPUTABLE
-                if any(item.verdict == FactorVerdict.UNCOMPUTABLE for item in factors)
-                else FactorVerdict.PASS
+                if (
+                    isinstance(outcome, FactorUnavailable)
+                    and isinstance(outcome.reason, str)
+                    and outcome.reason.strip()
+                ):
+                    raise _InputProblem(outcome.reason)
+                if (
+                    not isinstance(outcome, FactorValue)
+                    or not isinstance(outcome.value, Decimal)
+                    or not outcome.value.is_finite()
+                    or not isinstance(outcome.basis, str)
+                    or not outcome.basis.strip()
+                ):
+                    raise _InputProblem("因子返回非法结果或非有限指标。")
+                value, basis = outcome.value, outcome.basis
+                reason = "指标已计算，由方案决定如何使用。"
+            except _InputProblem as exc:
+                reason = str(exc)
+            except Exception:  # noqa: BLE001 — 本地回调及行情失败不能成为有效指标。
+                reason = "因子计算或行情请求异常，本股票该项不可计算。"
+            result = FactorResult(
+                factor_id,
+                FactorVerdict.PASS if value is not None else FactorVerdict.UNCOMPUTABLE,
+                value,
+                parameters,
+                basis or "未取得指标。",
+                reason,
+                (),
+                dates,
+                bars,
+                opening,
+                history.calendar if history else None,
+                history.issues if history else (),
+                step,
+                basis,
             )
-            candidates.append(CandidateScreening(candidate.security, verdict, tuple(factors)))
-        return ScreeningResult(context, tuple(candidates))
+            measurements[stock].append(result)
+            return result
+
+        run = SelectionRun(candidates, measure)
+        try:
+            decision = (
+                configured_plan.select(run, enabled, config.sort if config else "source", legacy=legacy)
+                if plan_id == configured_plan.PLAN_ID
+                else self._registry.plans[plan_id].select(run)
+            )
+            if not isinstance(decision, SelectionDecision):
+                raise _InputProblem("选股方案未返回完整决策。")
+            for stock, row in zip(candidates, decision.audit, strict=True):
+                if stock.security != row.security or any(
+                    not any(
+                        actual.step == entry.step
+                        and actual.factor_id == entry.factor_id
+                        and actual.value == entry.value
+                        and actual.history == entry.history
+                        and actual.opening == entry.opening
+                        for entry in row.factors
+                    )
+                    for actual in measurements[stock]
+                ):
+                    raise _InputProblem("选股方案审计未覆盖实际输入。")
+        except Exception:  # noqa: BLE001 — 可信方案异常及不完整结果不产生买入候选。
+            reason = "选股方案执行失败或审计不完整，本轮不交付买入候选。"
+            return ScreeningResult(
+                context,
+                tuple(
+                    CandidateScreening(stock.security, FactorVerdict.NOT_RUN, tuple(values), reason)
+                    for stock, values in measurements.items()
+                ),
+                (),
+                reason,
+            )
+        return ScreeningResult(context, decision.audit, None if legacy else decision.ordered, decision.blocked_reason)

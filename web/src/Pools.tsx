@@ -3,10 +3,10 @@ import { api, ApiError, type FactorConfiguration, type PoolConfiguration, type P
 import { changed, Freshness, scopeName, useResource } from "./ui-state";
 import { Button } from "./components/ui/button";
 import { CircleCheck, Database, RefreshCw } from "lucide-react";
-import { PlanDirectory, RuleSummary, StockWorkspace } from "./PoolWorkspace";
+import { PlanDirectory, RuleSummary, SelectionAudit, StockWorkspace } from "./PoolWorkspace";
 
 const taskStates: Record<string, string> = { queued: "等待执行", running: "执行中", waiting: "等待当天发布", completed: "已完成", blocked: "已阻止", failed: "失败", interrupted: "中断，待核对" };
-const fieldNames: Record<keyof PoolConfiguration, string> = { name: "方案名称", source: "外部策略", processing_order: "处理顺序", polling_enabled: "启用轮询", polling_start: "轮询开始", polling_end: "轮询结束", polling_interval_seconds: "轮询频率（秒）", sort: "候选排序", factors: "因子配置", buying: "预算配置", selling: "卖出规则" };
+const fieldNames: Record<keyof PoolConfiguration, string> = { name: "方案名称", source: "外部策略", processing_order: "处理顺序", polling_enabled: "启用轮询", polling_start: "轮询开始", polling_end: "轮询结束", polling_interval_seconds: "轮询频率（秒）", sort: "候选排序", factors: "因子配置", buying: "预算配置", selling: "卖出规则", selection_plan: "选股方案" };
 const blankConfiguration: PoolConfiguration = { name: "", source: "", processing_order: 1, polling_enabled: false, polling_start: "", polling_end: "", polling_interval_seconds: 30, sort: "source" };
 const time = (value: string | null) => value ? new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "—";
 
@@ -14,11 +14,12 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
   const resource = useResource<PoolListing>("/api/pools");
   const listing = resource.data;
   const lifecycle = useResource<OrderView>("/api/orders");
-  const chaining = useRef(false);
+  const activePool = useRef<string | null>(null);
   const [selected, setSelected] = useState<PoolDetail | null>(null);
   const [poolId, setPoolId] = useState<string>(() => crypto.randomUUID());
   const [draft, setDraft] = useState<PoolConfiguration>(blankConfiguration);
   const [baseline, setBaseline] = useState(JSON.stringify(blankConfiguration));
+  const [revision, setRevision] = useState(0);
   const [fields, setFields] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -27,7 +28,6 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
   const [directoryOpen, setDirectoryOpen] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const [pendingBuy, setPendingBuy] = useState<string | null>(null);
-  const [pendingScreen, setPendingScreen] = useState<string | null>(null);
   const [progress, setProgress] = useState<TaskProgress | null>(null);
   const dirty = JSON.stringify(draft) !== baseline;
 
@@ -36,11 +36,11 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
   function load(pool: PoolDetail | null) {
     const config = pool?.configuration ?? blankConfiguration;
     const id = pool?.pool_id ?? crypto.randomUUID();
-    setSelected(pool); setPoolId(id); setDraft(config); setBaseline(JSON.stringify(config));
+    activePool.current = id;
+    setSelected(pool); setPoolId(id); setDraft(config); setBaseline(JSON.stringify(config)); setRevision(pool?.version ?? 0);
     setFields([]); setError(""); setFeedback(""); setProgress(null);
     setTab(pool ? "candidates" : "configuration"); setDirectoryOpen(false);
     setPending(window.localStorage.getItem(`pending-pool-${id}`));
-    setPendingScreen(window.localStorage.getItem(`pending-screen-${id}`));
     setPendingBuy(window.localStorage.getItem(`pending-buy-${id}`));
     const operation = window.localStorage.getItem(`last-pool-operation-${id}`);
     if (operation) void queryProgress(operation, id);
@@ -70,8 +70,9 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
   async function save() {
     setBusy(true); setError(""); setFields([]);
     try {
-      const saved = await api<PoolDetail>(`/api/pools/${poolId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft) });
-      setSelected(saved); setDraft(saved.configuration); setBaseline(JSON.stringify(saved.configuration));
+      const saved = await api<PoolDetail>(`/api/pools/${poolId}`, { method: "PUT", headers: { "Content-Type": "application/json", "If-Match": String(revision) }, body: JSON.stringify(draft) });
+      if (activePool.current !== poolId) return;
+      setSelected(saved); setDraft(saved.configuration); setBaseline(JSON.stringify(saved.configuration)); setRevision(saved.version);
       setFeedback(`配置 v${saved.version} 已保存`); changed(); await refresh();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "保存失败，请重试。");
@@ -84,49 +85,35 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
   async function queryProgress(operationId: string, targetId = poolId) {
     try {
       const task = await api<TaskProgress>(`/api/operations/${operationId}`);
-      setProgress(task); window.localStorage.setItem(`last-pool-operation-${targetId}`, task.operation_id); changed();
+      window.localStorage.setItem(`last-pool-operation-${targetId}`, task.operation_id); changed();
+      if (activePool.current !== targetId) return;
+      setProgress(task);
       const next = await refresh();
-      if (next) setSelected(next.pools.find(pool => pool.pool_id === targetId) ?? null);
-      if (task.action === "pull_candidates" && task.status === "completed" && window.localStorage.getItem(`pull-screen-${targetId}`) && !chaining.current) {
-        chaining.current = true;
-        try {
-          const requestId = window.localStorage.getItem(`pending-screen-${targetId}`) ?? crypto.randomUUID();
-          window.localStorage.setItem(`pending-screen-${targetId}`, requestId); setPendingScreen(requestId);
-          const screened = await api<TaskProgress>("/api/operations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request_id: requestId, action: "screen_candidates", target_id: targetId }) });
-          window.localStorage.setItem(`last-pool-operation-${targetId}`, screened.operation_id);
-          window.localStorage.removeItem(`pull-screen-${targetId}`); window.localStorage.removeItem(`pending-screen-${targetId}`); setPendingScreen(null);
-          await queryProgress(screened.operation_id, targetId);
-        } finally { chaining.current = false; }
-      }
+      if (next && activePool.current === targetId) setSelected(next.pools.find(pool => pool.pool_id === targetId) ?? null);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "查询失败，请重试。"); }
   }
-  async function pull(combined = false) {
-    const originalOperation = window.localStorage.getItem(`last-pool-operation-${poolId}`);
-    if (combined && window.localStorage.getItem(`pull-screen-${poolId}`) && originalOperation && !pending) {
-      setBusy(true); try { await queryProgress(originalOperation); } finally { setBusy(false); } return;
-    }
-    if (combined) window.localStorage.setItem(`pull-screen-${poolId}`, "true");
+  async function pullAndScreen() {
     const requestId = pending ?? crypto.randomUUID();
     window.localStorage.setItem(`pending-pool-${poolId}`, requestId); setPending(requestId); setBusy(true); setError("");
     try {
-      const task = await api<TaskProgress>("/api/operations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request_id: requestId, action: "pull_candidates", target_id: poolId }) });
-      setProgress(task); window.localStorage.setItem(`last-pool-operation-${poolId}`, task.operation_id); setTab("candidates");
-      window.localStorage.removeItem(`pending-pool-${poolId}`); setPending(null);
+      const task = await api<TaskProgress>("/api/operations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request_id: requestId, action: "pull_and_screen", target_id: poolId }) });
+      window.localStorage.setItem(`last-pool-operation-${poolId}`, task.operation_id);
+      window.localStorage.removeItem(`pending-pool-${poolId}`);
+      if (activePool.current !== poolId) return;
+      setProgress(task); setTab("candidates"); setPending(null);
       await queryProgress(task.operation_id);
-    } catch { setError("请求结果待核实，请查询原拉取任务；保留原请求标识。"); }
+    } catch { setError("拉取并筛选结果待核实，请查询原请求。"); }
     finally { setBusy(false); }
   }
-  async function screenCandidates() {
-    const requestId = pendingScreen ?? crypto.randomUUID();
-    window.localStorage.setItem(`pending-screen-${poolId}`, requestId); setPendingScreen(requestId); setBusy(true); setError("");
+  async function refreshDraft() {
+    if (dirty && !window.confirm("刷新将载入当前配置，确定放弃未保存修改？")) return;
     try {
-      const task = await api<TaskProgress>("/api/operations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request_id: requestId, action: "screen_candidates", target_id: poolId }) });
-      window.localStorage.setItem(`last-pool-operation-${poolId}`, task.operation_id);
-      window.localStorage.removeItem(`pull-screen-${poolId}`);
-      window.localStorage.removeItem(`pending-screen-${poolId}`); setPendingScreen(null);
-      await queryProgress(task.operation_id);
-    } catch { setError("筛选请求结果待核实，请查询原筛选任务；保留原请求标识。"); }
-    finally { setBusy(false); }
+      const next = await refresh();
+      if (next && activePool.current === poolId) {
+        load(next.pools.find(pool => pool.pool_id === poolId) ?? null);
+        setTab(tab);
+      }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "刷新失败，请重试。"); }
   }
   async function buyCheck() {
     if (!pendingBuy && !window.confirm(`确认对选股方案「${selected?.configuration.name ?? poolId}」（${poolId}）执行一次买入检查？使用已保存配置 v${selected?.version ?? "—"}；通过约束后可能提交买入委托。终端未验收或暂停时阻止提交。`)) return;
@@ -155,14 +142,15 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
     {invalid(key) && <span className="field-error" id={`error-${key}`}>请检查{fieldNames[key]}。</span>}
   </div>;
   const currentScreening = selected?.screening && selected.screening.batch_id === selected.batch?.batch_id && selected.screening.configuration_version === selected.version && !selected.stale ? selected.screening : null;
-  const passedCount = currentScreening?.results.filter(result => result.status === "passed").length;
+  const passedCount = currentScreening?.ordered?.length ?? currentScreening?.results.filter(result => result.status === "passed").length;
+  const planId = draft.selection_plan ?? "configured";
   return <div className="pools-surface">
     <div className="selection-topbar"><button type="button" className="directory-toggle" aria-expanded={directoryOpen} aria-controls="plan-directory-container" onClick={() => setDirectoryOpen(!directoryOpen)}>选股方案目录</button><span>北京时间</span><time>{new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date())}</time></div>
     {!listing ? <div className="selection-loading" role="status">正在读取选股方案…{resource.error && <p role="alert">{resource.error}<Button variant="outline" onClick={() => void refresh()}>重试</Button></p>}</div> : <div className="selection-layout">
       <div id="plan-directory-container" className={directoryOpen ? "directory-container directory-open" : "directory-container"}><PlanDirectory listing={listing} selectedId={poolId} onChoose={choose} /></div>
       <div className="plan-workspace">
-      <header className="plan-heading"><div><h1>{selected?.configuration.name ?? "新建选股方案"}</h1><p>gushi / {listing.sources.find(source => source.key === (selected?.configuration.source ?? draft.source))?.name ?? selected?.configuration.source ?? "选择外部策略"}</p></div><div className="pool-actions"><Button variant="outline" onClick={() => setTab(tab === "configuration" ? "candidates" : "configuration")}>{tab === "configuration" ? "返回股票" : "编辑方案"}</Button><Button disabled={!selected || busy} onClick={() => void pull(true)}><RefreshCw size={16} aria-hidden="true" />{pending || window.localStorage.getItem(`pull-screen-${poolId}`) ? "查询原拉取并筛选" : "拉取并筛选"}</Button></div></header>
-      {(error || resource.error) && <div role="alert" className="error-banner">{error || resource.error}<Button variant="outline" onClick={() => void refresh().catch(reason => setError(reason.message))}>刷新方案</Button></div>}
+      <header className="plan-heading"><div><h1>{selected?.configuration.name ?? "新建选股方案"}</h1><p>gushi / {listing.sources.find(source => source.key === (selected?.configuration.source ?? draft.source))?.name ?? selected?.configuration.source ?? "选择外部策略"}</p></div><div className="pool-actions"><Button variant="outline" onClick={() => setTab(tab === "configuration" ? "candidates" : "configuration")}>{tab === "configuration" ? "返回股票" : "编辑方案"}</Button><Button disabled={!selected || busy || ["queued", "running"].includes(progress?.status ?? "")} onClick={() => void pullAndScreen()}><RefreshCw size={16} aria-hidden="true" />{pending ? "查询原拉取并筛选" : "拉取并筛选"}</Button></div></header>
+      {(error || resource.error) && <div role="alert" className="error-banner">{error || resource.error}<Button variant="outline" onClick={() => void refreshDraft()}>刷新配置</Button></div>}
       {dirty && <p className="pool-warning">有未保存修改；执行操作使用已保存配置 v{selected?.version ?? "—"}。</p>}
       {lifecycle.data?.pauses.filter(pause => pause.scope !== "account" && (!pause.scope.startsWith("sell:") || pause.scope.split(":")[1] === poolId)).map(pause => <p key={pause.scope} className="pool-warning"><a href={`/orders?${pause.scope.startsWith("stock:") ? `stock=${pause.scope.slice(6)}` : `pool=${poolId}&stock=${pause.scope.split(":")[2]}`}`}>{scopeName(pause.scope)}</a>：{pause.message}</p>)}
       <div className="pool-tabs" role="tablist" aria-label="方案详情"><button role="tab" aria-selected={tab === "candidates"} aria-controls="pool-candidates" id="candidates-tab" onClick={() => setTab("candidates")}>股票与任务</button><button role="tab" aria-selected={tab === "configuration"} aria-controls="pool-config" id="config-tab" onClick={() => setTab("configuration")}>方案配置</button><button role="tab" aria-selected={tab === "buying"} aria-controls="pool-buying" id="buying-tab" onClick={() => setTab("buying")}>预算与计划</button></div>
@@ -171,13 +159,14 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
           <div className="pool-form"><h3>来源与顺序</h3><div className="form-grid">{input("name")}
             <div className="form-field"><label htmlFor="pool-source">外部策略</label><select id="pool-source" value={draft.source} aria-invalid={invalid("source")} onChange={event => update("source", event.target.value)}><option value="">请选择外部策略</option>{listing.sources.map(source => <option key={source.key} value={source.key}>{source.name}</option>)}</select>{invalid("source") && <span className="field-error">请选择有效外部策略。</span>}</div>
             {input("processing_order", "number")}
-            <div className="form-field"><label htmlFor="pool-sort">候选排序</label><select id="pool-sort" value={draft.sort} onChange={event => update("sort", event.target.value)}><option value="source">来源顺序</option><option value="open_rise_asc">开盘涨幅升序</option><option value="open_rise_desc">开盘涨幅降序</option></select></div>
-          </div><p className="section-description">同值保留来源顺序；排序字段缺失时阻止该候选。开盘数值可预览，单位与昨收参考价语义待来源验收。</p>
+            <div className="form-field"><label htmlFor="pool-plan">选股方案</label><select id="pool-plan" aria-invalid={invalid("selection_plan")} value={planId} onChange={event => { const selection_plan = event.target.value; setDraft(previous => selection_plan === "configured" ? { ...previous, selection_plan } : { ...previous, selection_plan, factors: [], sort: "source" }); setFeedback(""); }}><option value="configured">按当前筛选配置</option>{planId !== "configured" && !listing.selection_plans?.some(plan => plan.plan_id === planId) && <option value={planId}>{planId}（不可用）</option>}{listing.selection_plans?.filter(plan => plan.plan_id !== "configured").map(plan => <option key={plan.plan_id} value={plan.plan_id}>{plan.name} · v{plan.version}</option>)}</select></div>
+            {planId === "configured" && <div className="form-field"><label htmlFor="pool-sort">候选排序</label><select id="pool-sort" value={draft.sort} onChange={event => update("sort", event.target.value)}><option value="source">来源顺序</option><option value="open_rise_asc">开盘涨幅升序</option><option value="open_rise_desc">开盘涨幅降序</option></select></div>}
+          </div>
           <h3>轮询安排</h3><label className="checkbox-field"><input type="checkbox" checked={draft.polling_enabled} onChange={event => update("polling_enabled", event.target.checked)} />启用轮询</label>
           <div className="form-grid">{input("polling_start", "time")}{input("polling_end", "time")}{input("polling_interval_seconds", "number")}</div>
-          <p className="section-description">北京时间。本页保存轮询安排，自动调度尚未开放；人工拉取可绕过时间安排，仍校验交易日和返回日期。</p></div>
-          <div className="pool-form factor-configuration"><h3>买入筛选因子</h3>
-            <p className="section-description">全部启用项按 AND 组合，依启用配置顺序全部计算；无启用项时不额外过滤。参数无默认值。成交额以万元填写，历史指标截至昨日；调整后变化不表示实际持有收益。</p>
+          <p className="section-description">北京时间。保存轮询安排不会开启自动买入。</p></div>
+          <div className="pool-form factor-configuration" hidden={planId !== "configured"}><h3>筛选条件</h3>
+            <p className="section-description">按保存的顺序筛选，已淘汰的股票跳过后续步骤。成交额以万元填写，历史指标截至昨日。</p>
             {listing.factor_failures?.map(failure => <p className="warning" key={failure.file}>{failure.file}：{failure.message}</p>)}
             {selected?.configuration_errors?.length ? <p role="alert" className="warning">已保存配置存在错误：{selected.configuration_errors.join("、")}。请修正后保存，当前方案不能买入。</p> : null}
             {(draft.factors ?? []).filter(factor => !(listing.factors ?? []).some(definition => definition.factor_id === factor.factor_id)).map(factor => <div className="factor-row" key={factor.factor_id}><span className="warning">{factor.factor_id}：因子不存在或加载失败。</span><Button type="button" variant="outline" onClick={() => update("factors", draft.factors?.filter(item => item !== factor))}>移除此项</Button></div>)}
@@ -219,18 +208,18 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
           <div className="save-bar"><Button type="submit" disabled={busy}>{busy ? "正在处理…" : "保存配置"}</Button><span role="status" className="positive">{feedback}</span></div>
         </form>
         {selected && <p className="section-description">{selected.effective_from}</p>}
-        {selected && selected.versions.length > 0 && <details className="configuration-history"><summary>配置版本记录</summary>{selected.versions.map(version => <div key={version.version}><strong>v{version.version}</strong> · {time(version.saved_at)}<pre>{JSON.stringify(version.configuration, null, 2)}</pre></div>)}</details>}
       </section>
       <section id="pool-buying" role="tabpanel" aria-labelledby="buying-tab" hidden={tab !== "buying"} className="section"><div className="section-heading"><h3>预算占用与买入计划</h3><Button disabled={!selected || busy} onClick={() => void buyCheck()}>{pendingBuy ? "查询原买入检查" : "立即买入检查"}</Button></div>{progress?.action === "buy_check" && <div className="task-detail" aria-live="polite"><strong>{taskStates[progress.status]} · 配置 v{progress.configuration_version}</strong><p>{progress.message}</p><p className="operation-id">请求标识：{progress.request_id}</p><Button variant="outline" onClick={() => void queryProgress(progress.operation_id)}>查询买入进度</Button></div>}{selected?.budget ? <dl className="batch-meta"><div><dt>配置本金预算</dt><dd>{selected.budget.configured_yuan ?? "—"} 元</dd></div><div><dt>持仓本金占用</dt><dd>{selected.budget.position_principal_yuan} 元</dd></div><div><dt>委托本金预占</dt><dd>{selected.budget.reserved_principal_yuan} 元</dd></div><div><dt>费用预占</dt><dd>{selected.budget.reserved_fee_yuan} 元</dd></div><div><dt>剩余本金额度</dt><dd>{selected.budget.remaining_yuan} 元</dd></div><div><dt>账户可用现金</dt><dd>{selected.account?.available_cash_yuan ?? "—"} 元</dd></div></dl> : <p>尚未保存完整预算配置。</p>}{selected?.account?.message && <p className="warning">{selected.account.message}</p>}{selected?.buy_plan && <><p className="section-description">{selected.buy_plan.message}</p><p className="section-description">{selected.buy_plan.trading_date} · 配置 v{selected.buy_plan.configuration_version} · 批次 {selected.buy_plan.batch_id} · 操作 {selected.buy_plan.operation_id}</p><div className="candidate-table-wrap"><table className="candidate-table"><thead><tr><th>证券</th><th>状态</th><th>分配金额</th><th>价格 / 数量</th><th>本金 / 费用</th><th>原因</th></tr></thead><tbody>{selected.buy_plan.items.map(item => <tr key={item.stock_code}><td>{item.stock_code}</td><td>{item.status === "reserved" ? "已预占" : "已跳过"}</td><td>{item.allocation_yuan ?? "—"}</td><td>{item.price_yuan ?? "—"} / {item.quantity ?? "—"}</td><td>{item.principal_yuan ?? "—"} / {item.fee_yuan ?? "—"}</td><td>{item.reason || "—"}</td></tr>)}</tbody></table></div></>}</section>
       <section id="pool-candidates" role="tabpanel" aria-labelledby="candidates-tab" hidden={tab !== "candidates"}>
         {selected ? <><RuleSummary pool={selected} listing={listing} /><StockWorkspace key={poolId} pool={selected} progress={progress} /></> : <p className="empty-state">先保存选股方案，再拉取当天候选。</p>}
-        <details className="plan-tasks" open={Boolean(progress || pending || pendingScreen)}><summary>任务与单步操作</summary>
-        <div className="pool-actions"><Button variant="outline" disabled={!selected || busy} onClick={() => void screenCandidates()}>{pendingScreen ? "查询原筛选任务" : "立即筛选候选"}</Button><Button variant="outline" disabled={!selected || busy} onClick={() => void pull()}>{pending ? "查询原拉取任务" : "立即拉取候选"}</Button></div>
+        <details className="plan-tasks" open={Boolean(progress || pending)}><summary>任务记录</summary>
         <section className="section"><h3>方案任务</h3>{progress && <div className="task-detail" aria-live="polite"><div><h3>{taskStates[progress.status]} · 配置 v{progress.configuration_version}</h3><Button variant="outline" onClick={() => void queryProgress(progress.operation_id)}>查询进度</Button></div><p>{progress.message}</p><p className="operation-id">请求标识：{progress.request_id}</p>{progress.configuration_snapshot && <details><summary>本轮配置快照</summary><pre>{JSON.stringify(progress.configuration_snapshot, null, 2)}</pre></details>}</div>}
-        <div className="task-list">{selected?.tasks.map(task => <button className="task-row" key={task.operation_id} onClick={() => void queryProgress(task.operation_id)}><span>{task.action === "buy_check" ? "买入检查" : task.action === "screen_candidates" ? "筛选候选" : "拉取候选"}<small>{time(task.created_at)} · 配置 v{task.configuration_version} · 请求日期 {task.requested_date ?? "—"}</small></span><span>{taskStates[task.status]}</span></button>)}</div>
+        {progress?.selection && <details><summary>本轮选股方案 · v{progress.selection.version}</summary><ul>{progress.selection.rules.map((rule, index) => <li key={index}>{rule}</li>)}</ul></details>}
+        {progress?.screening && <details><summary>本轮逐股审计</summary><SelectionAudit round={progress.screening} /></details>}
+        <div className="task-list">{selected?.tasks.map(task => <button className="task-row" key={task.operation_id} onClick={() => void queryProgress(task.operation_id)}><span>{({ buy_check: "买入检查", screen_candidates: "筛选候选", pull_candidates: "拉取候选", pull_and_screen: "拉取并筛选", pool_poll: "自动轮询", sell_check: "卖出检查" } as Record<string, string>)[task.action] ?? "任务"}<small>{time(task.created_at)} · 配置 v{task.configuration_version} · 请求日期 {task.requested_date ?? "—"}</small></span><span>{taskStates[task.status]}</span></button>)}</div>
         {!selected?.tasks.length && <p className="section-description">尚无任务。</p>}</section></details>
       </section>
-      {tab === "candidates" && <footer className="selection-buy-bar"><div className="buy-bar-summary"><p><CircleCheck size={19} aria-hidden="true" />{passedCount === undefined ? "因子结果待更新" : `因子通过 ${passedCount} 只`}<span> · 交易约束仍需检查</span></p><p><Database size={17} aria-hidden="true" />预算 {selected?.configuration.buying?.budget_yuan != null ? `¥${Number(selected.configuration.buying.budget_yuan).toLocaleString("zh-CN")}` : "未配置"}{selected?.configuration.buying?.allocation === "slots" ? ` · ${selected.configuration.buying.slots ?? "—"} 个槽位` : ""} · 全账户自动买入：{automationBuy === undefined ? "待查询" : automationBuy ? "开启" : "关闭"}</p></div><div className="buy-bar-action"><Button disabled={!selected || busy} onClick={() => void buyCheck()}>{pendingBuy ? "查询原买入检查" : "执行买入检查"}</Button><small>检查通过后可能提交委托</small></div></footer>}
+      {tab === "candidates" && <footer className="selection-buy-bar"><div className="buy-bar-summary"><p><CircleCheck size={19} aria-hidden="true" />{selected?.screening?.blocked_reason ? "本轮阻断" : passedCount === undefined ? "选股结果待更新" : `入选 ${passedCount} 只`}<span> · 交易约束仍需检查</span></p><p><Database size={17} aria-hidden="true" />预算 {selected?.configuration.buying?.budget_yuan != null ? `¥${Number(selected.configuration.buying.budget_yuan).toLocaleString("zh-CN")}` : "未配置"}{selected?.configuration.buying?.allocation === "slots" ? ` · ${selected.configuration.buying.slots ?? "—"} 个槽位` : ""} · 全账户自动买入：{automationBuy === undefined ? "待查询" : automationBuy ? "开启" : "关闭"}</p></div><div className="buy-bar-action"><Button disabled={!selected || busy} onClick={() => void buyCheck()}>{pendingBuy ? "查询原买入检查" : "执行买入检查"}</Button><small>检查通过后可能提交委托</small></div></footer>}
       <Freshness lastSuccess={resource.lastSuccess} error={resource.error} />
       </div>
     </div>}

@@ -32,7 +32,7 @@ from contracts.core import (
 )
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
 from contracts.execution_rules import BuyingInput, BuyingRules, BuyPlan, SellingRules
-from contracts.factors import FactorVerdict, Screening
+from contracts.factors import CandidateScreening, FactorVerdict, Screening, ScreeningResult
 from contracts.lifecycle import ExecutionMode, SendGate
 from contracts.management import BudgetView, PositionView, TimeRecoveryRequest
 from contracts.market import (
@@ -419,8 +419,11 @@ class Workflow:
         context = task.context
         day = context.trading_date
         if not self._market.is_trading_date(day) or self._clock.now().astimezone(BEIJING).date() != day:
+            blocked = replace(task, status=TaskStatus.BLOCKED, message="本次日期不是已确认交易日或请求已跨日。")
             return self._save(
-                replace(task, status=TaskStatus.BLOCKED, message="本次日期不是已确认交易日或请求已跨日。")
+                self._blocked_batch_audit(blocked)
+                if task.request.action == OperationAction.PULL_AND_SCREEN
+                else blocked
             )
         with self._storage.transaction() as transaction:
             previous = transaction.get_pool_day(context.pool_id, day)
@@ -444,9 +447,12 @@ class Workflow:
             or received.source_id != task.snapshot.source_id
             or received.trading_date != day
         ):
-            return self._save(
-                replace(task, status=TaskStatus.BLOCKED, message="来源返回后日期或批次身份不符，未发布结果。")
-            )
+            blocked = replace(task, status=TaskStatus.BLOCKED, message="来源返回后日期或批次身份不符，未发布结果。")
+            if task.request.action == OperationAction.PULL_AND_SCREEN:
+                blocked = self._blocked_batch_audit(
+                    replace(blocked, batch=received, context=replace(context, batch_id=received.batch_id))
+                )
+            return self._save(blocked)
         with self._storage.transaction() as transaction:
             record = pools.resolve(transaction.get_pool_day(context.pool_id, day), received)
             latest = record.latest
@@ -462,9 +468,28 @@ class Workflow:
                 message=latest.reason,
             )
             transaction.put_pool_day(record)
-            transaction.put_task(task)
+            if task.request.action == OperationAction.PULL_AND_SCREEN:
+                if latest.status == BatchStatus.VALID:
+                    transaction.put_task(replace(task, status=TaskStatus.QUEUED))
+                else:
+                    task = self._blocked_batch_audit(task)
+                    transaction.put_task(task)
+            else:
+                transaction.put_task(task)
             commit(transaction)
         return task
+
+    @staticmethod
+    def _blocked_batch_audit(task: TaskProgress) -> TaskProgress:
+        reason = task.message or "候选批次未确认，方案未执行。"
+        rows = (
+            tuple(
+                CandidateScreening(stock.security, FactorVerdict.NOT_RUN, (), reason) for stock in task.batch.candidates
+            )
+            if task.batch
+            else ()
+        )
+        return replace(task, screening=ScreeningResult(task.context, rows, (), reason))
 
     def execute(self, task: TaskProgress, *, published: bool = False, screening_only: bool = False) -> TaskProgress:
         """
@@ -478,7 +503,9 @@ class Workflow:
             or self._clock.now().astimezone(BEIJING).date() != task.context.trading_date
         ):
             return self._save(replace(task, status=TaskStatus.BLOCKED, message="筛选日期不是本次已确认交易日。"))
-        if published:
+        if task.request.action == OperationAction.PULL_AND_SCREEN and task.batch is not None:
+            batch = task.batch
+        elif published:
             with self._storage.transaction() as transaction:
                 day = transaction.get_pool_day(task.context.pool_id, task.context.trading_date)
             if day is None or day.batch is None or day.latest.status != BatchStatus.VALID:
@@ -500,7 +527,12 @@ class Workflow:
         context = replace(task.context, batch_id=batch.batch_id)
         try:
             inputs_market = InputMarket(self._market)
-            screened = self._screening.screen(context, batch, task.snapshot, inputs_market)
+            screening_snapshot = (
+                replace(task.snapshot, selection=None)
+                if task.request.action == OperationAction.SCREEN_CANDIDATES
+                else task.snapshot
+            )
+            screened = self._screening.screen(context, batch, screening_snapshot, inputs_market)
         except ContractViolation:
             return self._save(
                 replace(
@@ -513,10 +545,34 @@ class Workflow:
             )
         task = replace(task, context=context, batch=batch, screening=screened)
         enabled = tuple(item for item in task.snapshot.factors if item.enabled)
+        ordered = screened.ordered
         if (
             screened.context != context
             or tuple(item.security for item in screened.candidates) != tuple(item.security for item in batch.candidates)
-            or any(
+            or (
+                ordered is not None
+                and (
+                    len(set(ordered)) != len(ordered)
+                    or bool(screened.blocked_reason and ordered)
+                    or (
+                        not screened.blocked_reason
+                        and set(ordered)
+                        != {item.security for item in screened.candidates if item.verdict == FactorVerdict.PASS}
+                    )
+                    or any(
+                        not item.reason
+                        or not isinstance(item.verdict, FactorVerdict)
+                        or (
+                            item.score is not None
+                            and (not isinstance(item.score, Decimal) or not item.score.is_finite())
+                        )
+                        or (item.rank is not None and (type(item.rank) is not int or item.rank <= 0))
+                        for item in screened.candidates
+                    )
+                )
+            )
+            or ordered is None
+            and any(
                 tuple((factor.factor_id, factor.parameters) for factor in item.factors)
                 != tuple((factor.factor_id, factor.parameters) for factor in enabled)
                 or any(
@@ -542,15 +598,27 @@ class Workflow:
             )
         ):
             return self._save(replace(task, status=TaskStatus.BLOCKED, message="筛选轮身份、完整性或三态解释不一致。"))
+        if screened.blocked_reason:
+            return self._save(replace(task, status=TaskStatus.BLOCKED, message=screened.blocked_reason))
         if screening_only:
             if self._clock.now().astimezone(BEIJING).date() != context.trading_date or not self._market.is_trading_date(
                 context.trading_date
             ):
                 return self._save(replace(task, status=TaskStatus.BLOCKED, message="筛选返回后日期已失效。"))
-            return self._save(replace(task, status=TaskStatus.COMPLETED, message="完整批次筛选完成。"))
+            return self._save(
+                replace(
+                    task,
+                    status=TaskStatus.COMPLETED,
+                    message="完整批次筛选完成。" if ordered or ordered is None else "筛选完成，本轮无入选候选。",
+                )
+            )
         if not batch.candidates:
             return self._save(replace(task, status=TaskStatus.COMPLETED, message="有效空批次，无候选。"))
-        eligible = tuple(item.security for item in screened.candidates if item.verdict == FactorVerdict.PASS)
+        eligible = (
+            ordered
+            if ordered is not None
+            else tuple(item.security for item in screened.candidates if item.verdict == FactorVerdict.PASS)
+        )
         if not eligible:
             return self._save(replace(task, status=TaskStatus.COMPLETED, message="没有通过筛选的候选。"))
         try:
@@ -636,6 +704,7 @@ class Workflow:
                 original = next(item for item in items if item.security == order.plan.security)
                 if (
                     fresh_screened.context != context
+                    or (ordered is not None and fresh_screened != screened)
                     or tuple(item.security for item in fresh_screened.candidates)
                     != tuple(item.security for item in screened.candidates)
                     or any(
@@ -961,7 +1030,12 @@ class Workflow:
             reason = ""
             try:
                 config = task.snapshot.configuration
-                if config and config.sort != "source" or any(factor.opening is not None for factor in item.factors):
+                if task.screening.ordered is not None and security not in task.screening.ordered:
+                    values.append(BuyingInput(security, reason="不在方案交付的买入候选中。"))
+                    continue
+                if (task.screening.ordered is None and config and config.sort != "source") or any(
+                    factor.opening is not None for factor in item.factors
+                ):
                     opening = market.opening(
                         OpeningRequest(security, task.context.trading_date), current_deadline(self._clock)
                     )
