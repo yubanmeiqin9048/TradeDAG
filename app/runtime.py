@@ -6,13 +6,14 @@ from collections.abc import Callable
 from pathlib import Path
 from threading import Event, RLock, Thread
 
-from app.config import LocalConfiguration, load_configuration
+from app.config import LocalConfiguration
 from app.data_directory import DataDirectory
 from app.permissions import restrict_to_current_user
+from app.startup import prepare_directory
 from app.supervisor import Supervisor
 from contracts.common import Clock, Deadline
 from contracts.core import Core
-from contracts.errors import ContractViolation
+from contracts.errors import ContractViolation, StorageUnavailable
 from contracts.lifecycle import RuntimeStatus, RuntimeStorage, TriggerService
 from core.send_gate import SynchronizedSendGate
 
@@ -43,6 +44,7 @@ class Runtime:
         self._trigger: TriggerService | None = None
         self._core: Core | None = None
         self._storage: RuntimeStorage | None = None
+        self._configuration: LocalConfiguration | None = None
         self._lock_directory: DataDirectory | None = None
         self._supervisor = Supervisor(self._clock)
         self._gate = SynchronizedSendGate()
@@ -70,39 +72,42 @@ class Runtime:
             self._state, self._state == "running", self._supervisor.unfinished(), self._supervisor.errors()
         )
 
-    def start(self) -> None:
+    def start(self) -> LocalConfiguration:
         """
-        配置、锁、版本、依赖、恢复、核心、触发顺序启动；结构失败逆序尝试清理。
+        锁内判定目录并验证配置和数据库，恢复核心及调度后返回本次生效配置。
         """
         from storage.sqlite.repositories import SQLiteStorage
 
         with self._mutex:
             if self._state == "running":
-                return
+                assert self._configuration is not None
+                return self._configuration
             if self._state != "created":
                 raise ContractViolation("运行对象不可重新启动，请创建新实例。")
             self._state = "starting"
             try:
-                config = load_configuration(self._directory)
-                self._lock_directory = DataDirectory(config.directory)
+                self._lock_directory = DataDirectory(self._directory)
                 self._lock_directory.acquire()
+                config = prepare_directory(self._lock_directory)
                 restrict_to_current_user(config.directory)
                 restrict_to_current_user(config.directory / "config.toml")
-                if (config.directory / "maintenance.json").exists():
-                    raise ContractViolation("数据目录存在未完成维护标记，请先完成维护核查。")
                 self._storage = SQLiteStorage.open(config.directory)
                 self._core = self._assemble(config, self._storage, self._clock, self._gate, self._supervisor)
-                self._supervisor.start_services(Deadline(self._clock.monotonic() + config.operation_timeout_seconds))
                 self._core.prepare_recovery()
-                self._state = "running"
+                self._supervisor.start_services(Deadline(self._clock.monotonic() + config.operation_timeout_seconds))
                 self._supervisor.launch("core-worker", self._work)
                 if self._trigger_factory is not None:
                     self._trigger = self._trigger_factory(self._core, self._clock)
                     self._trigger.start()
-            except Exception:  # noqa: BLE001 — 生命周期边界必须尝试全部清理并脱敏，不丢失资源保护。
+                self._configuration = config
+                self._state = "running"
+                return config
+            except Exception as exc:  # noqa: BLE001 — 生命周期边界必须尝试全部清理并脱敏，不丢失资源保护。
                 self._state = "failed"
                 self._supervisor.error("启动")
                 self.close(Deadline(self._clock.monotonic() + 1))
+                if self._storage is None and isinstance(exc, (ContractViolation, StorageUnavailable)):
+                    raise ContractViolation(f"运行启动失败：{exc}") from None
                 raise ContractViolation("运行启动失败，请检查本机配置、版本和脱敏运行状态。") from None
 
     def _work(self) -> None:

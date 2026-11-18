@@ -60,6 +60,42 @@ def test_explicit_simulation_rejects_unisolated_transports_before_constructing_m
     assert runtime.close(Deadline(monotonic() + 2))
 
 
+def test_account_mismatch_preserves_database_before_starting_external_services(tmp_path: Path) -> None:
+    initialized_directory(tmp_path)
+    login_calls = []
+
+    class Bao(IsolatedBao):
+        def login(self):
+            login_calls.append("login")
+            return super().login()
+
+    transports = IsolatedTransports(
+        httpx.MockTransport(lambda request: httpx.Response(503)), TdxSDK(), Bao(), OfflineWindows()
+    )
+
+    def assembly(config, storage, clock, gate, supervisor):
+        return assemble_modules(config, storage, clock, gate, supervisor, isolated=transports)
+
+    runtime = Runtime(tmp_path, assemble=assembly)
+    runtime.start()
+    assert runtime.close(Deadline(monotonic() + 2))
+    login_calls.clear()
+    config = tmp_path / "config.toml"
+    config.write_text(
+        config.read_text(encoding="utf-8").replace("isolated-account", "different-account"), encoding="utf-8"
+    )
+    database = tmp_path / "trading.sqlite3"
+    previous = database.read_bytes()
+    rejected = Runtime(tmp_path, assemble=assembly)
+    try:
+        with pytest.raises(ContractViolation, match="启动"):
+            rejected.start()
+    finally:
+        assert rejected.close(Deadline(monotonic() + 2))
+    assert not login_calls
+    assert database.read_bytes() == previous
+
+
 def test_actual_query_works_with_failed_source_and_independent_simulated_record(tmp_path: Path) -> None:
     from acceptance.service import AcceptanceService
     from contracts.acceptance import (
