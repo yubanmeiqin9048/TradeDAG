@@ -1,5 +1,5 @@
 """
-停机 CLI 与重开存储的维护边界，全部使用隔离数据目录。
+启动和运行维护服务的文件保护边界，全部使用隔离数据目录。
 """
 
 import json
@@ -12,21 +12,20 @@ from pathlib import Path
 
 import pytest
 
-from app.data_directory import DataDirectory
 from app.permissions import restrict_to_current_user
-from cli import main
 from contracts.errors import StorageUnavailable
 from storage.config import DATABASE_VERSION
 from storage.sqlite.repositories import SQLiteStorage
+from tests.fakes.maintenance import create_backup, prepare_data, restore_backup
 
 
-def test_cli_backup_restore_keeps_configuration_and_requires_catch_up(tmp_path: Path) -> None:
-    directory, backup = tmp_path / "data", tmp_path / "backup"
-    assert main(["init", "--data-dir", str(directory)]) == 0
+def test_backup_restore_keeps_configuration_and_requires_catch_up(tmp_path: Path) -> None:
+    directory = tmp_path / "data"
+    prepare_data(directory)
     original = (directory / "config.toml").read_bytes()
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    backup = create_backup(directory)
     (directory / "config.toml").write_bytes(original.replace(b"8765", b"8766"))
-    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    restore_backup(directory, backup)
     storage = SQLiteStorage.open(directory)
     try:
         assert (directory / "config.toml").read_bytes() == original
@@ -40,9 +39,9 @@ def test_cli_backup_restore_keeps_configuration_and_requires_catch_up(tmp_path: 
 
 
 @pytest.mark.parametrize("version", [8, 9, 10])
-def test_explicit_new_format_migration_converts_records_and_preserves_original(tmp_path: Path, version: int) -> None:
+def test_startup_upgrade_converts_records_and_preserves_original(tmp_path: Path, version: int) -> None:
     directory = tmp_path / "data"
-    assert main(["init", "--data-dir", str(directory)]) == 0
+    prepare_data(directory)
     # 独立历史格式夹具来自 DB8/9 的九项配置与 DB10 的旧恢复映射。
     with closing(sqlite3.connect(directory / "trading.sqlite3")) as connection, connection:
         connection.execute("UPDATE database_identity SET database_version=?", (version,))
@@ -65,7 +64,7 @@ def test_explicit_new_format_migration_converts_records_and_preserves_original(t
     )
     with pytest.raises(StorageUnavailable):
         SQLiteStorage.open(directory)
-    assert main(["migrate", "--data-dir", str(directory)]) == 0
+    prepare_data(directory)
     storage = SQLiteStorage.open(directory)
     try:
         assert storage.get_recovery().sources == ()
@@ -77,43 +76,42 @@ def test_explicit_new_format_migration_converts_records_and_preserves_original(t
         storage.close()
 
 
-def test_permission_failure_precedes_backup_copy_and_restore_mutation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    directory, backup = tmp_path / "data", tmp_path / "backup"
-    assert main(["init", "--data-dir", str(directory)]) == 0
+def test_permission_failure_precedes_backup_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    directory = tmp_path / "data"
+    prepare_data(directory)
     original = (directory / "trading.sqlite3").read_bytes()
 
     def deny(path: Path) -> None:
-        if path == backup:
+        if path.name.startswith("backup-"):
             raise OSError("isolated-secret")
         restrict_to_current_user(path)
 
     monkeypatch.setattr("app.maintenance.restrict_to_current_user", deny)
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 1
-    assert not (backup / "config.toml").exists()
-    assert not (backup / "trading.sqlite3").exists()
+    with pytest.raises(StorageUnavailable, match="本机备份创建或校验失败") as failure:
+        create_backup(directory)
+    (backup,) = directory.glob("backup-*")
+    assert not list(backup.iterdir())
     assert (directory / "trading.sqlite3").read_bytes() == original
-    assert "isolated-secret" not in capsys.readouterr().err
+    assert "isolated-secret" not in str(failure.value)
 
 
 def test_forced_exit_between_database_and_configuration_keeps_guard_and_lock_boundary(tmp_path: Path) -> None:
-    directory, backup = tmp_path / "data", tmp_path / "backup"
-    assert main(["init", "--data-dir", str(directory)]) == 0
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    directory = tmp_path / "data"
+    prepare_data(directory)
+    backup = create_backup(directory)
     config_path = directory / "config.toml"
     config_path.write_bytes(config_path.read_bytes().replace(b"8765", b"8766"))
     script = """
 import os, sys
 from pathlib import Path
-from cli import main
+from tests.fakes.maintenance import restore_backup
 real = os.replace
 def replace(source, destination):
     real(source, destination)
     if Path(destination).name == 'trading.sqlite3':
         os._exit(23)
 os.replace = replace
-main(['restore', '--data-dir', sys.argv[1], '--backup', sys.argv[2]])
+restore_backup(Path(sys.argv[1]), Path(sys.argv[2]))
 """
     process = subprocess.run(
         [sys.executable, "-c", script, str(directory), str(backup)], timeout=10, capture_output=True, check=False
@@ -125,32 +123,17 @@ main(['restore', '--data-dir', sys.argv[1], '--backup', sys.argv[2]])
     assert b"8766" in config_path.read_bytes()
     with pytest.raises(StorageUnavailable, match="未完成"):
         SQLiteStorage.open(directory)
-    assert main(["init", "--data-dir", str(directory)]) == 1
-    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 0
-    assert b"8765" in config_path.read_bytes()
-    assert any(
-        path.read_bytes() == original_guard for path in directory.glob("maintenance-*/original-maintenance.json")
-    )
-
-
-def test_bad_backup_preserves_current_bytes_and_blocks_open_and_init(tmp_path: Path) -> None:
-    directory, backup = tmp_path / "data", tmp_path / "backup"
-    assert main(["init", "--data-dir", str(directory)]) == 0
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
-    original = (directory / "trading.sqlite3").read_bytes()
-    (backup / "trading.sqlite3").write_bytes(b"broken")
-    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 1
-    assert (directory / "trading.sqlite3").read_bytes() == original
     with pytest.raises(StorageUnavailable, match="未完成"):
-        SQLiteStorage.open(directory)
-    assert main(["init", "--data-dir", str(directory)]) == 1
+        prepare_data(directory)
+    assert (directory / "maintenance.json").read_bytes() == original_guard
+    assert b"8766" in config_path.read_bytes()
 
 
 @pytest.mark.parametrize("fault", ["format", "version", "extra", "missing", "hash", "size", "instance"])
 def test_exact_manifest_rejects_mismatches_without_covering_current(tmp_path: Path, fault: str) -> None:
-    directory, backup = tmp_path / "data", tmp_path / "backup"
-    assert main(["init", "--data-dir", str(directory)]) == 0
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    directory = tmp_path / "data"
+    prepare_data(directory)
+    backup = create_backup(directory)
     manifest_path = backup / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if fault == "format":
@@ -169,22 +152,10 @@ def test_exact_manifest_rejects_mismatches_without_covering_current(tmp_path: Pa
         )
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     original = (directory / "trading.sqlite3").read_bytes(), (directory / "config.toml").read_bytes()
-    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 1
+    with pytest.raises(StorageUnavailable):
+        restore_backup(directory, backup)
     assert ((directory / "trading.sqlite3").read_bytes(), (directory / "config.toml").read_bytes()) == original
-
-
-def test_second_process_maintenance_cannot_enter_held_runtime_directory(tmp_path: Path) -> None:
-    directory, backup = tmp_path / "data", tmp_path / "backup"
-    assert main(["init", "--data-dir", str(directory)]) == 0
-    with DataDirectory(directory):
-        process = subprocess.run(
-            [sys.executable, "-m", "cli", "backup", "--data-dir", str(directory), "--backup", str(backup)],
-            capture_output=True,
-            timeout=10,
-            check=False,
-        )
-        assert process.returncode == 1
-        assert not backup.exists()
+    assert not (directory / "maintenance.json").exists()
 
 
 def test_initialization_forced_exit_before_configuration_blocks_ordinary_open(tmp_path: Path) -> None:
@@ -192,14 +163,14 @@ def test_initialization_forced_exit_before_configuration_blocks_ordinary_open(tm
     script = """
 import os, sys
 from pathlib import Path
-from cli import main
+from main import main
 real = Path.open
 def opened(path, *args, **kwargs):
     if path.name == 'config.toml' and args and args[0] == 'x':
         os._exit(24)
     return real(path, *args, **kwargs)
 Path.open = opened
-main(['init', '--data-dir', sys.argv[1]])
+raise SystemExit(main(['--data-dir', sys.argv[1]]))
 """
     process = subprocess.run(
         [sys.executable, "-c", script, str(directory)], capture_output=True, timeout=10, check=False
@@ -208,7 +179,8 @@ main(['init', '--data-dir', sys.argv[1]])
     assert (directory / "trading.sqlite3").is_file()
     with pytest.raises(StorageUnavailable, match="未完成"):
         SQLiteStorage.open(directory)
-    assert main(["init", "--data-dir", str(directory)]) == 1
+    with pytest.raises(StorageUnavailable, match="未完成"):
+        prepare_data(directory)
 
 
 @pytest.mark.parametrize("fault", ["wrong_label", "nested_config", "extra_table", "task_nested"])
@@ -249,7 +221,8 @@ def test_migration_rejects_false_version_and_bad_nested_records_before_changes(t
             if fault == "extra_table":
                 connection.execute("CREATE TABLE scheduler_state(id INTEGER, payload TEXT)")
     original = (directory / "trading.sqlite3").read_bytes(), config_path.read_bytes()
-    assert main(["migrate", "--data-dir", str(directory)]) == 1
+    with pytest.raises(StorageUnavailable):
+        prepare_data(directory)
     assert ((directory / "trading.sqlite3").read_bytes(), config_path.read_bytes()) == original
     assert not list(directory.glob("maintenance-*"))
 
@@ -293,10 +266,10 @@ def test_db9_migration_converts_task_snapshot_and_keeps_bad_audit_side_and_raw_s
         config_path.read_text(encoding="utf-8").replace(
             f"database_version = {DATABASE_VERSION}", "database_version = 9"
         )
-        + configuration_text(),
+        + configuration_text().replace("isolated-account", scenario.terminal.account_id),
         encoding="utf-8",
     )
-    assert main(["migrate", "--data-dir", str(directory)]) == 0
+    prepare_data(directory)
     reopened = SQLiteStorage.open(directory)
     try:
         assert reopened.get_task("system-buy") == task
@@ -311,11 +284,11 @@ def test_db9_migration_converts_task_snapshot_and_keeps_bad_audit_side_and_raw_s
 
 
 def test_backup_staging_and_forensic_have_current_user_only_permissions(tmp_path: Path) -> None:
-    directory, backup = tmp_path / "data", tmp_path / "backup"
-    assert main(["init", "--data-dir", str(directory)]) == 0
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    directory = tmp_path / "data"
+    prepare_data(directory)
+    backup = create_backup(directory)
     (directory / "trading.sqlite3").write_bytes(b"forensic-private")
-    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    restore_backup(directory, backup)
     paths = [
         directory,
         *backup.rglob("*"),
@@ -359,11 +332,11 @@ $paths = ConvertFrom-Json $env:MAINTENANCE_PERMISSION_PATHS
 
 
 def test_corrupt_current_is_preserved_as_private_original_bytes(tmp_path: Path) -> None:
-    directory, backup = tmp_path / "data", tmp_path / "backup"
-    assert main(["init", "--data-dir", str(directory)]) == 0
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    directory = tmp_path / "data"
+    prepare_data(directory)
+    backup = create_backup(directory)
     (directory / "trading.sqlite3").write_bytes(b"original corrupt bytes")
-    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    restore_backup(directory, backup)
     storage = SQLiteStorage.open(directory)
     try:
         source = storage.get_recovery().sources[-1]

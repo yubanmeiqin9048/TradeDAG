@@ -23,13 +23,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.3", "ruff>=0.11", "ty>=0.0.1", "build>=1.2"]
-
-[project.scripts]
-trading = "cli:main"
+dev = ["pytest>=8.3", "ruff>=0.11", "ty>=0.0.1"]
 
 [tool.setuptools]
-py-modules = ["cli"]
+py-modules = []
 include-package-data = false
 
 [tool.setuptools.packages.find]

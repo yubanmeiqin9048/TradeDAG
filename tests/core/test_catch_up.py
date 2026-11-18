@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from cli import main
 from contracts.common import Side
 from contracts.core import OrderState, TaskStatus
 from contracts.execution_rules import BuyPlan
@@ -19,6 +18,7 @@ from storage.config import DATABASE_VERSION
 from storage.sqlite.repositories import SQLiteStorage
 from tests.app.test_configuration import configuration_text
 from tests.core.test_external_reconciliation import external_fill, external_scenario, request_for
+from tests.fakes.maintenance import create_backup, restore_backup
 
 
 def test_catch_up_uses_full_history_preserves_system_accounting_and_separate_resume(tmp_path: Path) -> None:
@@ -53,7 +53,7 @@ def test_catch_up_uses_full_history_preserves_system_accounting_and_separate_res
 
 def test_actual_cli_restore_partial_system_fill_requires_history_and_accounts_once(tmp_path: Path) -> None:
     scenario, storage, app = external_scenario(tmp_path)
-    directory, backup = tmp_path / "data", tmp_path / "backup"
+    directory = tmp_path / "data"
     system = scenario.terminal.result.fills[0]
     task = storage.get_task("system-buy")
     assert task is not None
@@ -90,7 +90,7 @@ def test_actual_cli_restore_partial_system_fill_requires_history_and_accounts_on
         connection.execute("UPDATE tasks SET payload=? WHERE request_id='system-buy'", (dump_task(prior),))
     config_path = directory / "config.toml"
     config_path.write_text(config_path.read_text(encoding="utf-8") + configuration_text(), encoding="utf-8")
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    backup = create_backup(directory)
     scenario.storage = storage = SQLiteStorage.open(directory)
     app = scenario.application()
     partial = replace(system, quantity=200, amount=Decimal(1980), fee=Decimal(2))
@@ -111,7 +111,7 @@ def test_actual_cli_restore_partial_system_fill_requires_history_and_accounts_on
     app.query("system-buy")
     assert app.get_ledger().holdings[0].quantity == 200
     storage.close()
-    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    restore_backup(directory, backup)
     scenario.storage = storage = SQLiteStorage.open(directory)
     app = scenario.application()
     source = app.get_recovery().sources[-1]
@@ -264,12 +264,11 @@ def test_cli_restore_preserves_partial_lots_sell_reservation_cancel_bad_audit_an
     storage.put_calendar_cache(calendar)
     assert storage.consume_baostock_quota(date(2026, 11, 16), requests=49999)
     ledger, recovery, saved = app.get_ledger(), app.get_recovery(), storage.get_task("sell")
-    directory, backup = tmp_path / "data", tmp_path / "backup"
+    directory = tmp_path / "data"
     config_path = directory / "config.toml"
     config_path.write_text(config_path.read_text(encoding="utf-8") + configuration_text(), encoding="utf-8")
     storage.close()
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
-    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    restore_backup(directory, create_backup(directory))
     reopened = SQLiteStorage.open(directory)
     try:
         restored = reopened.get_ledger()
@@ -416,12 +415,11 @@ def test_restore_catch_up_resume_preserve_time_scopes_and_time_recovery_keeps_sw
             )
         )
         assert transaction.commit() == CommitOutcome.COMMITTED
-    directory, backup = tmp_path / "data", tmp_path / "backup"
+    directory = tmp_path / "data"
     config = directory / "config.toml"
     config.write_text(config.read_text(encoding="utf-8") + configuration_text(), encoding="utf-8")
     storage.close()
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
-    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    restore_backup(directory, create_backup(directory))
     scenario.storage = storage = SQLiteStorage.open(directory)
     app = scenario.application()
     source = app.get_recovery().sources[-1]

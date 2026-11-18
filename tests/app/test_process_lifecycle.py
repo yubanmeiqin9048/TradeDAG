@@ -99,20 +99,24 @@ raise SystemExit(main(sys.argv[1:], assemble=isolated_assembly(Scenario())))
             assert deployment["mode"] == "simulation" and deployment["operation_timeout_seconds"] == 5
             assert deployment["source_credentials_configured"] and deployment["account_configured"]
             assert "isolated-secret" not in str(deployment) and "xiadan.exe" not in str(deployment)
-            assert client.get("/settings").status_code == 200
+            index = client.get("/settings")
+            assert index.status_code == 200
+            static = Path(__file__).resolve().parents[2] / "web" / "static"
+            assert index.content == (static / "index.html").read_bytes()
+            for asset in (static / "assets").iterdir():
+                assert client.get(f"/assets/{asset.name}").content == asset.read_bytes()
             live_backup = client.post("/api/settings/backups", headers={"origin": str(client.base_url)}).json()
             assert client.get("/api/settings/backups").json() == [live_backup]
-        for command in (["main.py", *args], ["-m", "cli", "backup", *args]):
-            rejected = subprocess.run(
-                [sys.executable, *command],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                env=env,
-                timeout=10,
-                check=False,
-            )
-            assert rejected.returncode == 1 and "占用" in rejected.stderr
+        rejected = subprocess.run(
+            [sys.executable, "main.py", *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            timeout=10,
+            check=False,
+        )
+        assert rejected.returncode == 1 and "占用" in rejected.stderr
         assert process.stdin is not None
         process.stdin.write("exit\n")
         process.stdin.flush()
@@ -121,16 +125,6 @@ raise SystemExit(main(sys.argv[1:], assemble=isolated_assembly(Scenario())))
         if process.poll() is None:
             process.kill()
         process.communicate(timeout=5)
-    backup = subprocess.run(
-        [sys.executable, "-m", "cli", "backup", *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        env=env,
-        timeout=10,
-        check=False,
-    )
-    assert backup.returncode == 0, backup.stderr
     assert config.read_bytes() == original_config
     storage = SQLiteStorage.open(tmp_path)
     try:

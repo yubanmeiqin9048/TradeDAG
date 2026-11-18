@@ -49,15 +49,15 @@ def test_source_and_terminal_unconfigured_still_allow_actual_management(tmp_path
 
     from app.assembly import IsolatedTransports, assemble_modules
     from app.runtime import Runtime
-    from cli import main
     from contracts.common import Deadline
     from management.api import create_app
     from tests.app.test_assembly import IsolatedBao
+    from tests.fakes.maintenance import prepare_data
     from tests.fakes.scenario import ControlledClock
     from tests.modules.market.test_history import TdxSDK
     from tests.modules.test_terminal import OfflineWindows
 
-    assert main(["init", "--data-dir", str(tmp_path)]) == 0
+    prepare_data(tmp_path)
     text = (tmp_path / "config.toml").read_text(encoding="utf-8")
     assert "configured = false" in text and "account_id =" not in text and 'token = ""' in text
     (tmp_path / "config.toml").write_text(text.replace('mode = "production"', 'mode = "simulation"'), encoding="utf-8")

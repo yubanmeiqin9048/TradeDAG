@@ -1,5 +1,5 @@
 """
-停机独占维护：秘密权限、预保护、跨文件标记及最终配对核验。
+运行备份、恢复与启动升级：秘密权限、跨文件标记及最终配对核验。
 """
 
 import json
@@ -104,41 +104,6 @@ class MaintenanceService:
     目录锁内的维护实现；不装配运行对象、SDK、调度或真实交易终端。
     """
 
-    def run(self, command: str, directory: Path, backup: Path | None) -> str:
-        """
-        同目录操作系统锁覆盖验证、保护、替换与清障；失败保留标记且错误脱敏。
-        """
-        directory = directory.resolve()
-        with DataDirectory(directory):
-            try:
-                protect_files(directory)
-                if command == "backup":
-                    check_guard(directory)
-                    destination = backup.resolve() if backup else directory / f"backup-{uuid4().hex}"
-                    if destination == directory or directory.is_relative_to(destination):
-                        raise StorageUnavailable("备份目标不能覆盖数据目录或其父目录。")
-                    private_directory(destination)
-                    create_backup(directory, destination)
-                    self._validate_configuration(destination)
-                    return "新格式停机备份完成。"
-                if command == "restore":
-                    if backup is None:
-                        raise ContractViolation("恢复必须明确选择备份目录。")
-                    return self._restore(directory, backup.absolute())
-                if command == "migrate":
-                    check_guard(directory)
-                    version, _ = read_identity(directory)
-                    if version == DATABASE_VERSION:
-                        self._validate_configuration(directory)
-                        return "当前已为最新新格式，无需迁移。"
-                    self._migrate(directory, version)
-                    return "新格式显式迁移完成。"
-                raise ContractViolation("未知停机维护命令。")
-            except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, SQLAlchemyError):
-                raise StorageUnavailable(
-                    "停机维护失败，原现场及维护标记已保留，请核查权限、备份和文件完整性。"
-                ) from None
-
     def upgrade_locked(self, locked: DataDirectory, account_id: str) -> None:
         """
         在调用方持有的目录锁内升级已核验的旧库，失败保留维护现场。
@@ -174,7 +139,7 @@ class MaintenanceService:
         """
         try:
             backup = backup_directory(directory, backup_id)
-            return self._restore(directory, backup, verify_before_guard=True)
+            return self._restore(directory, backup)
         except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, SQLAlchemyError):
             raise StorageUnavailable("本机备份恢复失败，当前现场及维护标记已保留。") from None
 
@@ -195,7 +160,6 @@ class MaintenanceService:
 
     @staticmethod
     def _validate_configuration(directory: Path) -> None:
-        # 存储也允许无连接信息的合同夹具；CLI 现场必须有完整分段配置。
         load_configuration(directory, environment={})
 
     def _preserve(self, directory: Path, destination: Path) -> bool:
@@ -239,17 +203,10 @@ class MaintenanceService:
         create_backup(directory, destination)
         return False
 
-    def _restore(self, directory: Path, backup: Path, *, verify_before_guard: bool = False) -> str:
-        if backup == directory:
-            raise StorageUnavailable("恢复源不能是当前数据目录。")
-        if backup.is_symlink():
-            raise StorageUnavailable("恢复源不能为符号链接，请明确选择私有本机备份。")
-        if backup.is_dir():
-            protect_files(backup)
-        manifest = None
-        if verify_before_guard:
-            manifest = validate_backup(backup)
-            self._validate_configuration(backup)
+    def _restore(self, directory: Path, backup: Path) -> str:
+        protect_files(backup)
+        manifest = validate_backup(backup)
+        self._validate_configuration(backup)
         root = directory / f"maintenance-{uuid4().hex}"
         private_directory(root)
         previous_guard = directory / "maintenance.json"
@@ -259,9 +216,6 @@ class MaintenanceService:
             with (root / "original-maintenance.json").open("r+b") as file:
                 os.fsync(file.fileno())
         write_guard(directory, "restore")
-        if manifest is None:
-            manifest = validate_backup(backup)
-            self._validate_configuration(backup)
         preserved, stage = root / "before-restore", root / "staging"
         unreadable = self._preserve(directory, preserved)
         private_directory(stage)
