@@ -255,6 +255,15 @@ def create_app(
 
         if re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", pool_id) is None:
             raise ContractViolation("股池标识非法。", fields=("pool_id",))
+        previous = next(
+            (item.configuration for item in core.get_management().pools if item.configuration.pool_id == pool_id), None
+        )
+        if previous and previous.configuration and previous.configuration.legacy_mapping_reason:
+            for index, item in enumerate(request.combinations or ()):
+                if "selection_plan" not in item.model_fields_set:
+                    raise ContractViolation(
+                        "请选择组合使用的选股方案。", fields=(f"combinations.{index}.selection_plan",)
+                    )
         core.save_pool(pool_id, pool_configuration(request), expected_version=expected_version)
         return pool(pool_id)
 

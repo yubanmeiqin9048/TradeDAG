@@ -59,6 +59,7 @@ def configuration(value: PoolConfiguration | None) -> dict[str, object] | None:
     if value is None:
         return None
     result = plain(value)
+    result.pop("legacy_mapping_reason", None)
     result["factors"] = [
         {
             "factor_id": item.factor_id,
@@ -292,6 +293,12 @@ def pool(value: PoolView, state: ManagementState, *, run: TaskProgress | None = 
                     "trade_block_reason": candidate.security.reason,
                 }
             )
+    legacy_mapping = None
+    if snapshot.configuration is not None and snapshot.configuration.legacy_mapping_reason:
+        legacy_mapping = {
+            "reason": snapshot.configuration.legacy_mapping_reason,
+            "configuration": configuration(snapshot.history[-1].configuration),
+        }
     return {
         "pool_id": snapshot.pool_id,
         "combination_id": snapshot.combination_id,
@@ -314,6 +321,7 @@ def pool(value: PoolView, state: ManagementState, *, run: TaskProgress | None = 
         "last_attempt": plain(day.latest.fetched_at) if day else None,
         "error_code": day.latest.status.value if day and day.latest.status.value != "valid" else None,
         "message": safe_text(day.latest.reason) if day else "尚未拉取本次候选。",
+        "legacy_mapping": legacy_mapping,
         "configuration_errors": [],
         "batch": {
             "batch_id": batch.batch_id,

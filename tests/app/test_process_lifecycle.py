@@ -157,7 +157,7 @@ def test_source_entry_refuses_incomplete_or_incompatible_directories_without_rew
     tmp_path: Path, capsys: pytest.CaptureFixture[str], fault: str, message: str
 ) -> None:
     if fault == "old-version":
-        tmp_path, _ = historical_directory(tmp_path, "11-53")
+        tmp_path, _ = historical_directory(tmp_path, "7")
     elif fault != "unrelated-file":
         initialized_directory(tmp_path)
     config = tmp_path / "config.toml"

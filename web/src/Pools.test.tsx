@@ -8,6 +8,46 @@ const pool = { pool_id: "auction", configuration, version: 2, saved_at: "2026-11
   effective_from: "后续轮次使用此版本；已接收的任务继续使用原版本。", batch: null,
   stale: false, last_success: null, last_attempt: null, error_code: null, message: "尚未拉取当天候选。", tasks: [], versions: [] };
 
+test("旧方案显示原规则，填写完整组合前不能确认保存", async () => {
+  const previous = { ...configuration, source: "gold_230", sort: "open_rise_asc", polling_start: "09:45", polling_end: "14:30",
+    polling_interval_seconds: 17, factors: [{ factor_id: "opening_change", enabled: true, parameters: { threshold: "3" } }] };
+  const unsettled = { ...pool, configuration: { ...previous, combinations: [] },
+    legacy_mapping: { reason: "旧开盘规则的缺失行情处置不同。", configuration: previous } };
+  let saved = unsettled;
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/orders") return { ok: true, json: async () => ({ orders: [], pauses: [], fills: [] }) };
+    if (init?.method === "PUT") {
+      const input = JSON.parse(init.body as string);
+      expect(input.combinations[0]).toMatchObject({ source: "gold_230", selection_plan: "configured", polling_enabled: true,
+        polling_start: "09:45", polling_end: "14:30", polling_interval_seconds: 17 });
+      saved = { ...pool, configuration: input, version: 3, legacy_mapping: null } as unknown as typeof unsettled;
+      return { ok: true, json: async () => saved };
+    }
+    if (url.startsWith("/api/pools/auction/combinations/")) return { ok: true, json: async () => saved };
+    return { ok: true, json: async () => ({ pools: [saved], sources: [{ key: "gold_230", name: "金股230" }] }) };
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<Pools />);
+  expect(await screen.findByText("旧开盘规则的缺失行情处置不同。")).toBeVisible();
+  expect(screen.getByText("gold_230")).toBeVisible();
+  expect(screen.getByText(/09:45–14:30 · 17 秒/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "拉取并筛选" })).toBeDisabled();
+  const save = screen.getByRole("button", { name: "确认并保存组合" });
+  expect(save).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "添加组合" }));
+  expect(screen.getByLabelText("选股方案")).toHaveValue("");
+  fireEvent.change(screen.getByLabelText("外部策略"), { target: { value: "gold_230" } });
+  fireEvent.change(screen.getByLabelText("选股方案"), { target: { value: "configured" } });
+  fireEvent.click(screen.getByLabelText("启用轮询"));
+  fireEvent.change(screen.getByLabelText("轮询开始"), { target: { value: "09:45" } });
+  fireEvent.change(screen.getByLabelText("轮询结束"), { target: { value: "14:30" } });
+  fireEvent.change(screen.getByLabelText("轮询频率（秒）"), { target: { value: "17" } });
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+  expect(await screen.findByText("配置 v3 已保存")).toBeVisible();
+  expect(screen.queryByText("旧配置待确认 · 轮询已暂停")).not.toBeInTheDocument();
+});
+
 test("左树只读取所选组合，停用组合仍显示历史任务", async () => {
   window.localStorage.clear();
   const alpha = { ...configuration, combination_id: "alpha", polling_enabled: false };

@@ -103,6 +103,7 @@ export interface Candidate {
 }
 export interface PoolDetail {
   configuration_errors?: string[]; screening?: ScreeningRound | null;
+  legacy_mapping?: { reason: string; configuration: PoolConfiguration } | null;
   pool_id: string; configuration: PoolConfiguration; version: number; saved_at: string;
   effective_from: string; stale: boolean; last_success: string | null;
   last_attempt: string | null; error_code: string | null; message: string;
