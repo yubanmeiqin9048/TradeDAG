@@ -96,6 +96,12 @@ raise SystemExit(main(sys.argv[1:], assemble=isolated_assembly(Scenario())))
                 port,
                 str(tmp_path),
             )
+            assert deployment["mode"] == "simulation" and deployment["operation_timeout_seconds"] == 5
+            assert deployment["source_credentials_configured"] and deployment["account_configured"]
+            assert "isolated-secret" not in str(deployment) and "xiadan.exe" not in str(deployment)
+            assert client.get("/settings").status_code == 200
+            live_backup = client.post("/api/settings/backups", headers={"origin": str(client.base_url)}).json()
+            assert client.get("/api/settings/backups").json() == [live_backup]
         for command in (["main.py", *args], ["-m", "cli", "backup", *args]):
             rejected = subprocess.run(
                 [sys.executable, *command],

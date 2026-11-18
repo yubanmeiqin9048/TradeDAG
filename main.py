@@ -50,13 +50,12 @@ def main(argv: Sequence[str] | None = None, *, assemble: Assembly | None = None)
         app = create_app(
             runtime.core,
             port=config.port,
+            maintenance=runtime,
             deployment={
-                "host": config.host,
-                "port": config.port,
+                **config.view(),
                 "data_dir": str(config.directory),
                 "workers": 1,
                 "schema_revision": str(DATABASE_VERSION),
-                "source_credentials_configured": bool(config.source.token),
             },
             static_root=Path(__file__).resolve().parent / "web" / "static",
         )

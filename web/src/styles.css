@@ -99,8 +99,9 @@ h3 { font-size: 14px; font-weight: 650; }
   .app-shell { display: block; }
   .sidebar { padding: 18px 20px 0; border-right: 0; border-bottom: 1px solid #dce1e7; }
   .brand { padding: 0; }
-  .sidebar nav { display: flex; margin-top: 18px; gap: 12px; }
-  .sidebar nav a { border-radius: 6px 6px 0 0; }
+  .sidebar nav { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 14px 0 10px; gap: 4px; }
+  .sidebar nav a { gap: 6px; padding: 9px 6px; font-size: 13px; white-space: nowrap; }
+  .sidebar nav a svg { flex: 0 0 16px; }
   .sidebar-footer { display: none; }
   main { padding: 28px 20px; }
   h1 { font-size: 24px; }
@@ -226,6 +227,22 @@ main:focus { outline: none; }
 .automation-scope { padding: 12px 0; border-bottom: 1px solid var(--border); }
 .automation-list > div { gap: 16px; }
 .automation-settings input[type="number"] { min-height: 38px; padding: 7px 10px; border: 1px solid #aeb8c4; border-radius: 5px; background: white; color: var(--foreground); font: inherit; }
+.settings-form, .backup-options { border: 0; padding: 0; min-width: 0; }
+.settings-form input[type="checkbox"], .restore-confirmation input[type="checkbox"], .backup-row input { accent-color: var(--primary); }
+.settings-form input[type="checkbox"], .restore-confirmation input[type="checkbox"] { margin-right: 6px; }
+.backup-options legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.backup-options small, .backup-row > span:last-child { color: #566375; }
+.backup-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 16px; cursor: pointer; }
+.backup-row + .backup-row { border-top: 1px solid var(--border); }
+.backup-row:has(:checked) { background: #e8f1f4; }
+.backup-row small { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+.restore-confirmation > p { margin: 6px 0 12px; max-width: 75ch; }
+.restore-confirmation > .form-actions { justify-content: flex-start; flex-wrap: wrap; margin: 12px 0 0; }
+.acceptance-details > div { margin-top: 16px; }
+@media (max-width: 640px) {
+  .backup-row { grid-template-columns: auto minmax(0, 1fr); }
+  .backup-row > span:last-child { grid-column: 2; }
+}
 .automation-scope h4 { font-weight: 650; }
 .automation-scope pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .time-recovery-fields { display: grid; gap: 12px; margin: 16px 0; }
