@@ -28,13 +28,14 @@ test("运行总览显示终端受阻和真实空态，并保留系统状态入�
   expect(await screen.findAllByText("已关闭")).toHaveLength(2);
 });
 
-test("系统状态页显示能力准入、配置校验及凭据配置状态", async () => {
+test("系统状态页显示能力准入和配置校验，部署配置在设置页", async () => {
   window.history.pushState({}, "", "/status");
   render(<App />);
   expect(await screen.findByRole("heading", { name: "系统状态" })).toBeVisible();
   expect(await screen.findByText("能力准入")).toBeVisible();
   expect(screen.getByText("校验通过")).toBeVisible();
-  expect(screen.getByText("未配置 · 凭据值不在页面显示")).toBeVisible();
+  expect(screen.getByRole("link", { name: "查看已生效的部署配置" })).toHaveAttribute("href", "/settings");
+  expect(screen.queryByText("监听地址")).not.toBeInTheDocument();
   expect(screen.getAllByText("未开放")).toHaveLength(3);
   window.history.pushState({}, "", "/");
 });

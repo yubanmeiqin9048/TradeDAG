@@ -4,6 +4,7 @@
 
 import json
 import os
+import re
 import shutil
 import sqlite3
 from dataclasses import replace
@@ -24,6 +25,7 @@ from contracts.storage import CommitOutcome
 from storage.config import DATABASE_FILE, DATABASE_VERSION
 from storage.sqlite.backups import (
     FILES,
+    BackupManifest,
     create_backup,
     file_identity,
     recovery_source,
@@ -35,6 +37,18 @@ from storage.sqlite.backups import (
 from storage.sqlite.maintenance_guard import check_guard, clear_guard, write_guard
 from storage.sqlite.migrations.upgrade import read_identity, upgrade_database
 from storage.sqlite.repositories import SQLiteStorage
+
+
+def backup_directory(directory: Path, backup_id: str) -> Path:
+    """
+    Web 仅按本机数据目录内的备份编号选择，不接受路径、链接或重解析点。
+    """
+    if re.fullmatch(r"backup-[0-9a-f]{32}", backup_id) is None:
+        raise ContractViolation("请选择列表中的备份。", fields=("backup_id",))
+    path = directory / backup_id
+    if path.resolve() != path or not path.is_dir():
+        raise ContractViolation("所选备份不在本机数据目录中。", fields=("backup_id",))
+    return path
 
 
 def private_directory(path: Path) -> None:
@@ -87,7 +101,7 @@ def _scheduler_facts(backup: SchedulerState, current: SchedulerState) -> Schedul
 
 class MaintenanceService:
     """
-    CLI 唯一停机维护实现；不装配运行对象、SDK、调度或真实交易终端。
+    目录锁内的维护实现；不装配运行对象、SDK、调度或真实交易终端。
     """
 
     def run(self, command: str, directory: Path, backup: Path | None) -> str:
@@ -119,6 +133,46 @@ class MaintenanceService:
                 raise StorageUnavailable(
                     "停机维护失败，原现场及维护标记已保留，请核查权限、备份和文件完整性。"
                 ) from None
+
+    def backup_running(self, directory: Path) -> tuple[str, BackupManifest]:
+        """
+        在调用方持有的运行目录锁内创建并重新校验备份；SQLite 安全复制已提交 WAL。
+        """
+        try:
+            check_guard(directory)
+            protect_files(directory)
+            destination = directory / f"backup-{uuid4().hex}"
+            private_directory(destination)
+            create_backup(directory, destination)
+            self._validate_configuration(destination)
+            return destination.name, validate_backup(destination)
+        except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, SQLAlchemyError):
+            raise StorageUnavailable("本机备份创建或校验失败。") from None
+
+    def restore_running(self, directory: Path, backup_id: str) -> str:
+        """
+        在调用方已关闭存储且仍持有目录锁时替换现场。
+        """
+        try:
+            backup = backup_directory(directory, backup_id)
+            return self._restore(directory, backup, verify_before_guard=True)
+        except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, SQLAlchemyError):
+            raise StorageUnavailable("本机备份恢复失败，当前现场及维护标记已保留。") from None
+
+    def list_backups(self, directory: Path) -> list[tuple[str, BackupManifest]]:
+        """
+        仅返回完整且通过校验的副本；忽略未完成或损坏的备份。
+        """
+        backups: list[tuple[str, BackupManifest]] = []
+        for path in directory.glob("backup-*"):
+            try:
+                backup = backup_directory(directory, path.name)
+                manifest = validate_backup(backup)
+                self._validate_configuration(backup)
+            except (ContractViolation, StorageUnavailable, OSError, RuntimeError):
+                continue
+            backups.append((path.name, manifest))
+        return sorted(backups, key=lambda item: item[1].created_at, reverse=True)
 
     @staticmethod
     def _validate_configuration(directory: Path) -> None:
@@ -166,13 +220,17 @@ class MaintenanceService:
         create_backup(directory, destination)
         return False
 
-    def _restore(self, directory: Path, backup: Path) -> str:
+    def _restore(self, directory: Path, backup: Path, *, verify_before_guard: bool = False) -> str:
         if backup == directory:
             raise StorageUnavailable("恢复源不能是当前数据目录。")
         if backup.is_symlink():
             raise StorageUnavailable("恢复源不能为符号链接，请明确选择私有本机备份。")
         if backup.is_dir():
             protect_files(backup)
+        manifest = None
+        if verify_before_guard:
+            manifest = validate_backup(backup)
+            self._validate_configuration(backup)
         root = directory / f"maintenance-{uuid4().hex}"
         private_directory(root)
         previous_guard = directory / "maintenance.json"
@@ -182,8 +240,9 @@ class MaintenanceService:
             with (root / "original-maintenance.json").open("r+b") as file:
                 os.fsync(file.fileno())
         write_guard(directory, "restore")
-        manifest = validate_backup(backup)
-        self._validate_configuration(backup)
+        if manifest is None:
+            manifest = validate_backup(backup)
+            self._validate_configuration(backup)
         preserved, stage = root / "before-restore", root / "staging"
         unreadable = self._preserve(directory, preserved)
         private_directory(stage)

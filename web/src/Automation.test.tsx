@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import Automation from "./Automation";
 
@@ -25,7 +25,7 @@ test("来源终端未验收时显示阻止原因，不能确认启用", async ()
   window.localStorage.clear();
   vi.stubGlobal("fetch", vi.fn(async (path: string) => ({ ok: true, json: async () => path.includes("preview") ? { side: "sell", enabled: false, preview_token: "pending", pools: [], pauses: [], blockers: ["终端查询关联尚未通过 Windows 实机验收"] } : { buy: false, sell: false, sell_interval_seconds: 5, order_tracking: true } })));
   render(<Automation />);
-  await screen.findByText(/当前保存间隔：5/);
+  await waitFor(() => expect(screen.getByRole("button", { name: "开启自动买入" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "开启自动卖出" }));
   expect(await screen.findByText("终端查询关联尚未通过 Windows 实机验收")).toBeVisible();
   fireEvent.click(screen.getByLabelText("我已核对上述股池和配置范围"));
@@ -41,7 +41,7 @@ test("自动设置超时后reload保留原作用范围并查询原请求", async
     return { ok: true, json: async () => path.includes("preview") ? { side: "buy", enabled: false, preview_token: "saved", blockers: [], pauses: [], pools: [{ pool_id: "a", version: 1, configuration: { name: "股池甲", buying: { budget_yuan: "10000" }, factors: [] }, positions: [] }] } : { buy: false, sell: false, sell_interval_seconds: 5, order_tracking: true } };
   }));
   const first = render(<Automation />);
-  await screen.findByText(/当前保存间隔：5/);
+  await waitFor(() => expect(screen.getByRole("button", { name: "开启自动买入" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "开启自动买入" }));
   fireEvent.click(await screen.findByLabelText("我已核对上述股池和配置范围"));
   fireEvent.click(screen.getByRole("button", { name: "确认开启自动买入" }));

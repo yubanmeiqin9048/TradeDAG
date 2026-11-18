@@ -24,6 +24,8 @@ export interface SystemStatus {
   deployment: {
     host: string; port: number; data_dir: string; workers: number;
     schema_revision: string; source_credentials_configured: boolean;
+    mode?: "production" | "simulation"; operation_timeout_seconds?: number;
+    account_configured?: boolean; implementations?: Record<string, string>;
   };
   terminal: { state: string; message: string; last_success?: string | null; available_cash_yuan?: string | null };
   market_data?: {
@@ -33,6 +35,12 @@ export interface SystemStatus {
     units: { price: string; volume: string; amount: string };
   };
   capabilities: Record<string, { available: boolean; message: string }>;
+}
+
+export interface BackupView {
+  backup_id: string;
+  database_version: number;
+  created_at: string;
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {

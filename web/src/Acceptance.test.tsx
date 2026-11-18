@@ -10,5 +10,9 @@ test("验收清单读取显示加载，实际错误可在原位置重试", async
   expect(await screen.findByRole("alert")).toHaveTextContent("验收证据暂不可读");
   offline = false;
   fireEvent.click(screen.getByRole("button", { name: "重试验收清单" }));
-  expect(await screen.findByText(/历史来源 · 专项记录待补充/)).toBeVisible();
+  const details = await screen.findByText("详细验收证据");
+  const source = screen.getByText(/历史来源 · 专项记录待补充/);
+  expect(source).not.toBeVisible();
+  fireEvent.click(details);
+  expect(source).toBeVisible();
 });
