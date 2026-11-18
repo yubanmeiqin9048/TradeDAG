@@ -186,6 +186,59 @@ def test_full_screening_is_projected_with_original_dates_units_and_evidence(tmp_
     storage.close()
 
 
+def test_default_pool_isolates_current_source_plan_and_opening_evidence(tmp_path: Path) -> None:
+    from factors.registry import FactorRegistry
+    from management.views import configuration
+    from pools.service import PoolService
+
+    scenario, storage = buying_scenario(tmp_path)
+    core = scenario.application(pools=PoolService(scenario.candidates, FactorRegistry()))
+    client = http_client(core)
+    path = "/api/pools/pool-1"
+    payload = configuration(scenario.snapshot.configuration)
+    assert payload is not None
+
+    def save_source(source_id: str, sort: str, version: int) -> None:
+        response = client.put(
+            path, headers={**ORIGIN, "If-Match": str(version)}, json={**payload, "source": source_id, "sort": sort}
+        )
+        assert response.status_code == 200, response.text
+
+    def run(action: str, request_id: str) -> str:
+        response = client.post(
+            "/api/operations", headers=ORIGIN, json={"request_id": request_id, "target_id": "pool-1", "action": action}
+        )
+        assert response.status_code == 202, response.text
+        operation_id = response.json()["operation_id"]
+        assert core.run_next() is not None
+        return operation_id
+
+    save_source("auction_long", "open_rise_desc", 1)
+    scenario.candidates.batch = replace(scenario.candidates.batch, source_id="auction_long")
+    run("pull_and_screen", "alpha-screen")
+    alpha_buy = run("buy_check", "alpha-buy")
+    alpha = client.get(path).json()
+    original = alpha["buy_plan"]
+    assert original["operation_id"] == alpha_buy and original["items"]
+    assert alpha["batch"]["candidates"][0]["open_price"]["value"] == 10.1
+    original_task = client.get(f"/api/operations/{alpha_buy}").json()
+    assert original_task["configuration_snapshot"]["source"] == "auction_long"
+
+    save_source("morning_star", "source", 2)
+    scenario.candidates.batch = replace(scenario.candidates.batch, source_id="morning_star", batch_id="beta-batch")
+    beta_screen = run("pull_and_screen", "beta-screen")
+    detail = client.get(path).json()
+    assert detail["batch"]["source"] == "morning_star"
+    assert detail["screening"]["operation_id"] == beta_screen
+    assert all(item["open_price"]["value"] is None for item in detail["batch"]["candidates"])
+    assert detail["buy_plan"] is None and detail["buy_plans"] == []
+    assert alpha_buy in {item["operation_id"] for item in detail["tasks"]}
+    assert client.get(f"/api/operations/{alpha_buy}").json() == original_task
+    save_source("auction_long", "open_rise_desc", 3)
+    assert client.get(path).json()["buy_plan"] == original
+    storage.close()
+
+
 @pytest.mark.parametrize("combination_id", [None, "alpha"])
 def test_actual_factor_threshold_change_marks_screening_stale(tmp_path: Path, combination_id: str | None) -> None:
     from contracts.configuration import CombinationConfiguration
