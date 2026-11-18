@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, StrictBool
 
 from contracts.errors import ContractViolation, StorageUnavailable
+from contracts.lifecycle import RuntimeStatus
 from storage.sqlite.backups import BackupManifest
 
 RESTORE_PATH = "/api/settings/backups/restore"
@@ -34,6 +35,12 @@ class RuntimeMaintenance(Protocol):
     def management_request(self) -> AbstractContextManager[bool]:
         """
         仅在正常运行时放行并跟踪使用核心的 HTTP 请求。
+        """
+        ...
+
+    def status(self) -> RuntimeStatus:
+        """
+        返回当前运行或恢复状态，不读取业务存储。
         """
         ...
 

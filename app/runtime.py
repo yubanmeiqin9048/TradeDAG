@@ -9,7 +9,7 @@ from threading import Condition, Event, RLock, Thread
 
 from app.config import LocalConfiguration
 from app.data_directory import DataDirectory
-from app.maintenance import MaintenanceService, backup_directory
+from app.maintenance import MaintenanceService
 from app.permissions import restrict_to_current_user
 from app.startup import prepare_directory
 from app.supervisor import Supervisor
@@ -101,8 +101,8 @@ class Runtime:
         """
         在运行目录锁内创建并校验已提交数据的备份。
         """
-        with self._mutex:
-            if self._state != "running" or self._lock_directory is None:
+        with self.management_request() as admitted:
+            if not admitted or self._lock_directory is None:
                 raise ContractViolation("运行核心未就绪，无法创建备份。")
             return MaintenanceService().backup_running(self._lock_directory.path)
 
@@ -110,8 +110,8 @@ class Runtime:
         """
         列出当前数据目录内经校验的备份。
         """
-        with self._mutex:
-            if self._state != "running" or self._lock_directory is None:
+        with self.management_request() as admitted:
+            if not admitted or self._lock_directory is None:
                 raise ContractViolation("运行核心未就绪，无法查找备份。")
             return MaintenanceService().list_backups(self._lock_directory.path)
 
@@ -122,7 +122,6 @@ class Runtime:
         with self._mutex:
             if self._state != "running" or self._lock_directory is None:
                 raise ContractViolation("运行核心未就绪，无法恢复备份。")
-            backup_directory(self._lock_directory.path, backup_id)
             self._state = "restoring"
             self._begin_cleanup(Deadline(self._clock.monotonic() + 5), backup_id)
         self._restore_finished.wait()

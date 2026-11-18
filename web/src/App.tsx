@@ -17,7 +17,7 @@ const taskStates: Record<TaskProgress["status"], string> = {
   failed: "执行失败", interrupted: "已中断，待核对", waiting: "等待当天发布",
 };
 const actionNames: Record<string, string> = {
-  status_check: "检查系统状态", pull_candidates: "拉取候选", screen_candidates: "筛选候选",
+  status_check: "检查系统状态", pull_candidates: "拉取候选", screen_candidates: "筛选候选", pull_and_screen: "拉取并筛选",
   buy_check: "买入检查", sell_check: "卖出检查", order_query: "查询委托证据", order_cancel: "撤销余量", order_retry: "买入重新尝试", sell_resume: "恢复卖出检查",
 };
 const capabilityNames: Record<string, string> = {

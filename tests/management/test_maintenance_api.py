@@ -13,10 +13,11 @@ from fastapi.testclient import TestClient
 from app.data_directory import DataDirectory
 from app.runtime import Runtime
 from contracts.common import Deadline
-from contracts.core import OperationRequest
 from contracts.errors import StorageUnavailable
 from contracts.management import AutomationChange
+from factors.registry import FactorRegistry
 from management.api import create_app
+from pools.service import PoolService
 from storage.config import DATABASE_FILE, DATABASE_VERSION
 from storage.sqlite.backups import validate_backup
 from storage.sqlite.repositories import SQLiteStorage
@@ -60,7 +61,8 @@ def test_confirmed_web_restore_waits_for_work_and_keeps_directory_lock(tmp_path:
             return super().acquire(snapshot, trading_date)
 
     scenario.candidates = SlowSource(scenario.candidates.batch)
-    runtime = Runtime(tmp_path, assemble=isolated_assembly(scenario))
+    pools = PoolService(scenario.candidates, FactorRegistry())
+    runtime = Runtime(tmp_path, assemble=isolated_assembly(scenario, pools=pools), clock=scenario.clock)
     runtime.start()
     try:
         with (
@@ -80,8 +82,8 @@ def test_confirmed_web_restore_waits_for_work_and_keeps_directory_lock(tmp_path:
                 ).status_code
                 == 200
             )
-            request = {"request_id": "in-flight", "action": "pull_candidates", "target_id": "pool-1"}
-            runtime.core.submit(OperationRequest("in-flight", "pool-1"))
+            request = {"request_id": "in-flight", "action": "pull_and_screen", "target_id": "pool-1"}
+            assert client.post("/api/operations", headers=ORIGIN, json=request).status_code == 202
             assert entered.wait(3)
             restored = executor.submit(
                 client.post, restore_path, headers=ORIGIN, json={"backup_id": backup["backup_id"], "confirmed": True}
@@ -104,7 +106,7 @@ def test_confirmed_web_restore_waits_for_work_and_keeps_directory_lock(tmp_path:
             with pytest.raises(StorageUnavailable):
                 DataDirectory(tmp_path).acquire()
     finally:
-        assert runtime.close(Deadline(monotonic() + 3))
+        assert runtime.close(Deadline(scenario.clock.monotonic() + 3))
     assert (tmp_path / DATABASE_FILE).is_file()
     reopened = Runtime(tmp_path, assemble=isolated_assembly(scenario))
     reopened.start()
@@ -122,8 +124,9 @@ def test_confirmed_web_restore_waits_for_work_and_keeps_directory_lock(tmp_path:
 
 
 def test_changed_backup_is_rejected_without_reopening_trading(tmp_path: Path) -> None:
-    scenario, storage = buying_scenario(tmp_path)
+    _, storage = buying_scenario(tmp_path)
     storage.close()
+    scenario = Scenario()
     directory = tmp_path / "data"
     config = directory / "config.toml"
     with config.open("a", encoding="utf-8") as file:

@@ -135,11 +135,15 @@ def create_app(
             return JSONResponse({"detail": "操作来源校验失败，请从本机管理页面重试。"}, status_code=403)
         if maintenance is not None and request.url.path.startswith("/api/") and request.url.path != RESTORE_PATH:
             with maintenance.management_request() as admitted:
-                response = (
-                    await call_next(request)
-                    if admitted
-                    else JSONResponse({"detail": "备份恢复已停止当前运行，请等待维护结果。"}, status_code=503)
-                )
+                if admitted:
+                    response = await call_next(request)
+                else:
+                    detail = {
+                        "restoring": "正在停止交易工作并恢复备份，请等待维护结果。",
+                        "restored": "备份已恢复，自动买卖已关闭。请退出程序并重新启动。",
+                        "restore_failed": "备份恢复失败，交易工作已停止。请在本机核查备份及维护现场。",
+                    }.get(maintenance.status().state, "运行核心已停止。")
+                    response = JSONResponse({"detail": detail}, status_code=503)
         else:
             response = await call_next(request)
         response.headers.update(

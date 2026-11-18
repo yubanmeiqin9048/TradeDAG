@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { DatabaseBackup, RotateCcw, Save } from "lucide-react";
-import { api, type AutomationView, type BackupView, type SystemStatus } from "./api";
+import { ApiError, api, type AutomationView, type BackupView, type SystemStatus } from "./api";
 import { Button } from "./components/ui/button";
 import { changed, Freshness, time, useResource } from "./ui-state";
 
@@ -21,6 +21,7 @@ export default function Settings({ status }: { status: ReturnType<typeof useReso
   const [restoreRequested, setRestoreRequested] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [saveFeedback, setSaveFeedback] = useState<{ error: boolean; message: string } | null>(null);
   const current = settings.data;
   const interval = draft?.interval ?? current?.sell_interval_seconds?.toString() ?? "";
   const tracking = draft?.tracking ?? current?.order_tracking ?? false;
@@ -31,15 +32,15 @@ export default function Settings({ status }: { status: ReturnType<typeof useReso
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBusy("save"); setNotice(""); setError("");
+    setBusy("save"); setSaveFeedback(null);
     try {
       const saved = await api<AutomationView>("/api/automation/settings", {
         method: "PUT", headers: jsonHeaders, body: JSON.stringify({ sell_interval_seconds: Number(interval), order_tracking: tracking }),
       });
       setDraft({ interval: String(saved.sell_interval_seconds), tracking: saved.order_tracking });
       await settings.refresh();
-      changed(); setNotice("运行设置已保存。");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "运行设置未保存。"); }
+      changed(); setSaveFeedback({ error: false, message: "运行设置已保存。" });
+    } catch (reason) { setSaveFeedback({ error: true, message: reason instanceof Error ? reason.message : "运行设置未保存。" }); }
     finally { setBusy(null); }
   }
 
@@ -61,7 +62,15 @@ export default function Settings({ status }: { status: ReturnType<typeof useReso
         method: "POST", headers: jsonHeaders, signal: AbortSignal.timeout(600_000), body: JSON.stringify({ backup_id: selected.backup_id, confirmed: true }),
       });
       setNotice(result.message);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "恢复结果无法确认，请检查本机运行状态。"); }
+    } catch (reason) {
+      if (reason instanceof ApiError) {
+        setError(reason.message);
+        if (reason.status === 422) {
+          setRestoreRequested(false); setBackupId(""); setConfirmed(false);
+          await backups.refresh();
+        }
+      } else setError("恢复结果无法确认。请检查本机运行状态，确认维护结束前不要再次恢复。");
+    }
     finally { setBusy(null); changed(); }
   }
 
@@ -75,6 +84,7 @@ export default function Settings({ status }: { status: ReturnType<typeof useReso
         <label><input name="trackOrders" type="checkbox" checked={tracking} onChange={event => setDraft({ interval, tracking: event.target.checked })} />独立跟踪已有委托</label>
         <Button type="submit" variant="outline"><Save size={16} aria-hidden="true" />{busy === "save" ? "保存中…" : "保存运行设置"}</Button>
       </fieldset></form>}
+      {saveFeedback && <p role={saveFeedback.error ? "alert" : "status"} className={saveFeedback.error ? "error-banner" : "section-description"}>{saveFeedback.message}</p>}
     </section>
     <section className="section" aria-labelledby="backups"><div className="section-heading"><h2 id="backups">备份与恢复</h2>
       <Button variant="outline" disabled={!!busy || restoreRequested || !backups.data || !!backups.error} onClick={() => void createBackup()}><DatabaseBackup size={16} aria-hidden="true" />{busy === "backup" ? "正在创建并校验…" : "创建备份"}</Button>
@@ -89,14 +99,14 @@ export default function Settings({ status }: { status: ReturnType<typeof useReso
           <span><strong>{time(backup.created_at)}</strong><small className="path-value">{backup.backup_id}</small></span><span>数据库 v{backup.database_version}</span>
         </label>)}</div>
       </fieldset>}
-      {selected && !restoreRequested && <div className="task-detail">
+      {selected && !restoreRequested && <div className="task-detail restore-confirmation">
         <h3>恢复 {time(selected.created_at)} 的备份</h3>
         <p>系统会停止交易工作，等待在途收尾并保存证据，再替换本机配置和数据库。恢复后须退出并重新启动程序，核对未决委托；自动买卖保持关闭。</p>
         <label><input type="checkbox" checked={confirmed} disabled={!!busy || !!backups.error} onChange={event => setConfirmed(event.target.checked)} />我确认恢复所选备份</label>
         <div className="form-actions"><Button disabled={!confirmed || !!busy || !!backups.error} onClick={() => void restore()}><RotateCcw size={16} aria-hidden="true" />确认恢复备份</Button><Button variant="outline" onClick={() => { setBackupId(""); setConfirmed(false); }}>取消</Button></div>
       </div>}
       {busy === "restore" && <p role="status" className="section-description">正在停止交易工作并恢复备份，请等待结果。</p>}
-      {notice && busy !== "save" && <p role="status" className="section-description path-value">{notice}</p>}
+      {notice && <p role="status" className="section-description path-value">{notice}</p>}
       {error && <p role="alert" className="error-banner">{error}</p>}
       {restoreRequested && !busy && <p className="section-description">维护完成后，退出当前程序并重新启动；再次启用自动买卖前须重新确认。</p>}
     </section>

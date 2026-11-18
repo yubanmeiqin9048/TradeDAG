@@ -86,11 +86,13 @@ test("系统状态区分日历缺日、来源失败和在线未验收并显示�
   window.history.pushState({}, "", "/");
 });
 
-test("五入口页内导航保留全账户暂停和最后成功状态，局部事项定位关联记录", async () => {
+test("六个入口页内导航保留全账户暂停和最后成功状态，局部事项定位关联记录", async () => {
   window.history.replaceState({}, "", "/");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => ({ ok: true, json: async () => {
     if (url === "/api/overview") return { automation: { buy: false, sell: false }, configuration_version: 4, recent_tasks: [], trading_pauses: [{ scope: "account", message: "查询证据不完整" }, { scope: "stock:000001", message: "结果未知" }] };
     if (url === "/api/pools") return { pools: [], sources: [] };
+    if (url === "/api/settings/backups") return [];
+    if (url === "/api/automation") return { buy: false, sell: false, sell_interval_seconds: 5, order_tracking: true };
     if (url === "/api/orders") return { orders: [], fills: [], pauses: [], terminal: { accepted: false, message: "待验收" } };
     if (url === "/api/orders") return { orders: [], fills: [], pauses: [], terminal: { accepted: false, message: "待验收" } };
     if (url === "/api/holdings") return { positions: [], account_positions: [], checks: [] };
@@ -99,7 +101,7 @@ test("五入口页内导航保留全账户暂停和最后成功状态，局部�
   render(<App />);
   expect(await screen.findByRole("region", { name: "全账户暂停" })).toHaveTextContent("查询证据不完整");
   const { fireEvent } = await import("@testing-library/react");
-  for (const name of ["策略选股", "持仓", "委托与成交", "系统状态", "运行总览"]) {
+  for (const name of ["策略选股", "持仓", "委托与成交", "系统状态", "设置", "运行总览"]) {
     fireEvent.click(screen.getByRole("link", { name }));
     expect(await screen.findByRole("heading", { name: name === "策略选股" ? "新建选股方案" : name })).toBeVisible();
     expect(screen.getByRole("region", { name: "全账户暂停" })).toBeVisible();
