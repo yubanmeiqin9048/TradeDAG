@@ -2,7 +2,8 @@
 候选、筛选、计划、发送与核算的事务编排；具体算法由注入合同实现。
 """
 
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
@@ -16,7 +17,7 @@ from contracts.acceptance import (
     ImplementationIdentity,
     IndependentAcceptance,
 )
-from contracts.common import Clock, Exchange, Security, Side, current_deadline
+from contracts.common import Clock, Exchange, Security, Side, current_deadline, operation_budget
 from contracts.configuration import ConfigurationSnapshot
 from contracts.core import (
     CancelAction,
@@ -77,9 +78,24 @@ from core.reconciliation import (
     validate_query,
 )
 from core.recovery import RecoveryService
+from core.selection_review import same_selection_basis
 from core.time_safety import TimeSafety
 
 BEIJING = timezone(timedelta(hours=8))
+
+
+@dataclass(frozen=True)
+class _SendReview:
+    still_current: Callable[[], bool]
+
+    def is_set(self) -> bool:
+        """
+        终端排队结束时再检查，读取失败按禁止发送处理。
+        """
+        try:
+            return not self.still_current()
+        except Exception:  # noqa: BLE001
+            return True
 
 
 def commit(transaction: Transaction) -> None:
@@ -242,9 +258,9 @@ class Workflow:
         return bool(
             trigger
             and trigger.epoch == state.epoch
-            and trigger.generation == authorization.generation
-            and authorization.enabled
-            and (task.context.pool_id, task.snapshot.version) in authorization.confirmed_pools
+            and task.snapshot.trading_enabled
+            and task.snapshot.authorization_generation
+            == authorization.generation_for(task.context.pool_id, task.snapshot.combination_id)
         )
 
     def poll_current(self, task: TaskProgress) -> bool:
@@ -259,7 +275,7 @@ class Workflow:
                 current = current.for_combination(task.snapshot.combination_id)
                 if current is None or current.polling_generation != task.snapshot.polling_generation:
                     return False
-            elif current != task.snapshot:
+            elif current.configuration is None or current.configuration.combinations is not None:
                 return False
             config = current.configuration
             state = transaction.get_scheduler()
@@ -499,7 +515,9 @@ class Workflow:
         )
         return replace(task, screening=ScreeningResult(task.context, rows, (), reason))
 
-    def execute(self, task: TaskProgress, *, published: bool = False, screening_only: bool = False) -> TaskProgress:
+    def execute(
+        self, task: TaskProgress, *, published: bool = False, screening_only: bool = False, pools: Pools | None = None
+    ) -> TaskProgress:
         """
         分阶段可靠保存，外部行情和终端调用期间不持有写事务。
         """
@@ -650,8 +668,17 @@ class Workflow:
             return self._save(replace(task, status=TaskStatus.BLOCKED, message="账户或买入计划依据不足。"))
         if tuple(item.security for item in items) != tuple(item.security for item in screened.candidates):
             return self._save(replace(task, status=TaskStatus.BLOCKED, message="计划解释未覆盖完整批次。"))
-        plans = tuple(sorted((item.plan for item in items if item.plan is not None), key=lambda plan: plan.plan_id))
-        if any(plan.context != context or plan.quantity <= 0 or not plan.limit_price.is_finite() for plan in plans):
+        planned = {item.security: item.plan for item in items if item.plan is not None}
+        plans = (
+            tuple(planned[security] for security in ordered if security in planned)
+            if ordered is not None
+            else tuple(sorted(planned.values(), key=lambda plan: plan.plan_id))
+        )
+        if (
+            len(plans) != len(planned)
+            or any(security != plan.security for security, plan in planned.items())
+            or any(plan.context != context or plan.quantity <= 0 or not plan.limit_price.is_finite() for plan in plans)
+        ):
             return self._save(replace(task, status=TaskStatus.BLOCKED, message="计划身份、数量或价格不满足同轮合同。"))
         if not plans:
             return self._save(replace(task, buy_items=items, status=TaskStatus.BLOCKED, message="完整批次无可买计划。"))
@@ -709,19 +736,34 @@ class Workflow:
             commit(transaction)
         for index, order in enumerate(orders):
             assert isinstance(order.plan, BuyPlan)
+            fresh_market = InputMarket(self._market, refresh=True)
             try:
-                fresh_market = InputMarket(self._market, refresh=True)
+                if ordered is not None and pools is not None:
+                    reviewed = pools.acquire(task.snapshot, context.trading_date)
+                    if (
+                        reviewed.status != BatchStatus.VALID
+                        or reviewed.pool_id != batch.pool_id
+                        or reviewed.source_id != batch.source_id
+                        or reviewed.trading_date != batch.trading_date
+                        or reviewed.candidates != batch.candidates
+                    ):
+                        return self._block_prepared(task, index, "同源整批候选无法确认，停止剩余计划。")
                 fresh_screened = self._screening.screen(context, batch, task.snapshot, fresh_market)
+            except Exception:  # noqa: BLE001
+                return self._block_prepared(task, index, "发送前无法重新确认整批选股依据，停止剩余计划。")
+            if ordered is not None and not same_selection_basis(screened, fresh_screened):
+                return self._block_prepared(task, index, "整批选股依据已变化，停止剩余计划。")
+            try:
                 fresh_account = self._account(context.trading_date, f"{order.order_id}:recheck")
                 fresh_inputs = self._inputs(task, fresh_market, self._storage.get_ledger(), planned=order.plan)
                 value = next(value for value in fresh_inputs if value.security == order.plan.security)
                 original = next(item for item in items if item.security == order.plan.security)
                 if (
                     fresh_screened.context != context
-                    or (ordered is not None and fresh_screened != screened)
                     or tuple(item.security for item in fresh_screened.candidates)
                     != tuple(item.security for item in screened.candidates)
-                    or any(
+                    or ordered is None
+                    and any(
                         item.verdict != FactorVerdict.PASS
                         for item in fresh_screened.candidates
                         if item.security == order.plan.security
@@ -732,7 +774,8 @@ class Workflow:
                         for item, new in zip(items, fresh_inputs, strict=True)
                         if item.opening is not None
                     )
-                    or original.opening != value.opening
+                    or ordered is None
+                    and original.opening != value.opening
                 ):
                     raise ContractViolation("发送前因子、开盘版本或规则已失效。")
                 plan = order.plan
@@ -834,7 +877,7 @@ class Workflow:
                         order.plan.quantity,
                         order.plan.limit_price,
                     ),
-                    call=TerminalCall(current_deadline(self._clock).expires_at, self._send_gate),
+                    call=TerminalCall(current_deadline(self._clock).expires_at, self._send_review(task, True)),
                 )
             # 已跨过可能发送事实提交点，异常不能证明安全未发送。
             except Exception:  # noqa: BLE001
@@ -861,6 +904,17 @@ class Workflow:
                 return task
         return task
 
+    def _send_review(self, task: TaskProgress, published: bool) -> _SendReview:
+        deadline = current_deadline(self._clock)
+
+        def current() -> bool:
+            if self._send_gate.is_set() or deadline.remaining(self._clock) <= 0:
+                return False
+            with operation_budget(deadline), self._storage.transaction() as transaction:
+                return self._current(transaction, task, published)
+
+        return _SendReview(current)
+
     def _current(self, transaction: Transaction, task: TaskProgress, published: bool) -> bool:
         current = transaction.get_configuration(task.context.pool_id)
         day = transaction.get_pool_day(
@@ -873,7 +927,9 @@ class Workflow:
         return (
             self._clock.now().astimezone(BEIJING).date() == task.context.trading_date
             and current_deadline(self._clock).remaining(self._clock) > 0
-            and current == task.snapshot
+            and (
+                current is not None if task.request.trigger == OperationTrigger.AUTOMATIC else current == task.snapshot
+            )
             and not transaction.get_scheduler().pauses
             and (
                 task.request.action != OperationAction.POOL_POLL

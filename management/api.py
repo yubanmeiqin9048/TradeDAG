@@ -379,21 +379,53 @@ def create_app(
     @app.get("/api/automation")
     def automation() -> dict[str, object]:
         state = core.get_management()
+        authority = state.recovery.authorization
+        scopes = []
+        for item in state.pools:
+            snapshot = item.configuration
+            config = snapshot.configuration
+            if config is None:
+                continue
+            for side, combo, source, plan, polling in [("sell", None, None, None, None)] + (
+                [("buy", None, config.source, config.selection_plan, config.polling_enabled)]
+                if config.combinations is None
+                else [
+                    ("buy", entry.combination_id, entry.source, entry.selection_plan, entry.polling_enabled)
+                    for entry in config.combinations
+                ]
+            ):
+                scopes.append(
+                    {
+                        "side": side,
+                        "pool_id": snapshot.pool_id,
+                        "combination_id": combo,
+                        "pool_name": config.name,
+                        "source": source,
+                        "selection_plan": plan,
+                        "polling_enabled": polling,
+                        "enabled": getattr(authority, side).generation_for(snapshot.pool_id, combo) is not None,
+                    }
+                )
         return {
-            "buy": state.recovery.authorization.buy.enabled,
-            "sell": state.recovery.authorization.sell.enabled,
+            "buy": authority.buy.enabled,
+            "sell": authority.sell.enabled,
+            "scopes": scopes,
             **views.plain(core.automation_settings()),
         }
 
     @app.get("/api/automation/preview/{side}")
-    def automation_preview(side: str) -> dict[str, object]:
+    def automation_preview(
+        side: str, pool_id: str | None = None, combination_id: str | None = None
+    ) -> dict[str, object]:
         if side not in ("buy", "sell"):
             raise HTTPException(404, "自动类型不存在。")
-        preview = core.automation_preview(side)
+        preview = core.automation_preview(side, pool_id, combination_id)
         state = core.get_management()
         return {
             "side": side,
             "enabled": preview.enabled,
+            "pool_id": preview.pool_id,
+            "combination_id": preview.combination_id,
             "preview_token": preview.preview_token,
             "blockers": list(preview.blockers),
             "pauses": views.pauses(state),
@@ -401,6 +433,7 @@ def create_app(
                 {
                     "pool_id": item.pool_id,
                     "version": item.version,
+                    "selection": views.plain(item.selection),
                     "configuration": views.configuration(item.configuration),
                     "positions": [
                         {"stock_code": position.security.code, "quantity": position.quantity}
@@ -422,6 +455,8 @@ def create_app(
                     request.enabled,
                     request.preview_token,
                     tuple(request.confirmed_pool_ids),
+                    request.pool_id,
+                    request.combination_id,
                 )
             )
         )

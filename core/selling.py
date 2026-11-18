@@ -378,7 +378,7 @@ def execute_sell(workflow: "Workflow", task: TaskProgress, selling: SellingRules
                     order.plan.quantity,
                     order.plan.limit_price,
                 ),
-                call=TerminalCall(deadline.expires_at, workflow._send_gate),
+                call=TerminalCall(deadline.expires_at, workflow._send_review(task, False)),
             )
         except Exception:  # noqa: BLE001
             evidence = SendEvidence(SendStatus.UNKNOWN, None, "卖出结果未知，保留份额预占。")

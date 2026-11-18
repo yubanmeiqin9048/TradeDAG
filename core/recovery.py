@@ -66,11 +66,13 @@ def prepare_recovery(storage: Storage, clock: Clock, account_id: str) -> Recover
                     state.authorization.buy,
                     enabled=False,
                     generation=state.authorization.buy.generation + 1,
+                    scopes=(),
                 ),
                 replace(
                     state.authorization.sell,
                     enabled=False,
                     generation=state.authorization.sell.generation + 1,
+                    scopes=(),
                 ),
             ),
         )

@@ -301,7 +301,9 @@ class Core(Protocol):
         """
         ...
 
-    def automation_preview(self, side: str) -> "AutomationPreview":
+    def automation_preview(
+        self, side: str, pool_id: str | None = None, combination_id: str | None = None
+    ) -> "AutomationPreview":
         """
         查询当前配置、持仓、代次及准入对应的确认范围与 blocker。
         """

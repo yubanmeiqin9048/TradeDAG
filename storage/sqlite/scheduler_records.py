@@ -42,6 +42,11 @@ def dump_scheduler(state: SchedulerState) -> str:
                         item.request.enabled,
                         item.request.preview_token,
                         list(item.request.confirmed_pool_ids),
+                        *(
+                            [{"pool_id": item.request.pool_id, "combination_id": item.request.combination_id}]
+                            if item.request.pool_id is not None
+                            else []
+                        ),
                     ]
                     if isinstance(item.request, AutomationChange)
                     else [
@@ -130,7 +135,22 @@ def load_scheduler(payload: str) -> SchedulerState:
     for item in value["audits"]:
         request = item[1]
         if item[0] == "automation":
-            command = AutomationChange(request[0], request[1], request[2], request[3], tuple(request[4]))
+            target = {}
+            if len(request) != 5 and (
+                len(request) != 6
+                or not isinstance(target := request[5], dict)
+                or set(target) != {"pool_id", "combination_id"}
+                or not isinstance(target["pool_id"], str)
+                or not target["pool_id"]
+                or target["combination_id"] is not None
+                and (
+                    request[1] != "buy"
+                    or not isinstance(target["combination_id"], str)
+                    or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", target["combination_id"])
+                )
+            ):
+                raise ValueError("授权审计范围无效。")
+            command = AutomationChange(request[0], request[1], request[2], request[3], tuple(request[4]), **target)
             if command.side not in ("buy", "sell") or type(command.enabled) is not bool:
                 raise ValueError("授权审计方向或开关无效。")
         elif item[0] == "time":

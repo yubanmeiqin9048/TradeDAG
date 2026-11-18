@@ -2,6 +2,36 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { expect, test, vi } from "vitest";
 import Automation from "./Automation";
 
+test("确认一个组合只发送该组合的授权请求，卖出仍按股池显示", async () => {
+  window.localStorage.clear();
+  const posts: Record<string, unknown>[] = [];
+  const scopes = [
+    { side: "buy", pool_id: "pool", combination_id: "a", pool_name: "甲股池", source: "策略甲", selection_plan: "方案甲", polling_enabled: true, enabled: false },
+    { side: "buy", pool_id: "pool", combination_id: "b", pool_name: "甲股池", source: "策略乙", selection_plan: "方案乙", polling_enabled: true, enabled: false },
+    { side: "sell", pool_id: "pool", combination_id: null, pool_name: "甲股池", source: null, enabled: false },
+  ];
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => ({ ok: true, json: async () => {
+    if (init?.method === "POST") { posts.push(JSON.parse(String(init.body))); return { status: "passed", message: "已授权甲组合" }; }
+    if (path.includes("preview")) {
+      expect(path).toBe("/api/automation/preview/buy?pool_id=pool&combination_id=a");
+      return { side: "buy", pool_id: "pool", combination_id: "a", preview_token: "alpha", blockers: [], pauses: [], pools: [{ pool_id: "pool", version: 2, configuration: { name: "甲股池", source: "策略甲", selection_plan: "方案甲" }, positions: [] }] };
+    }
+    return { buy: false, sell: false, scopes };
+  }})));
+  render(<Automation />);
+  fireEvent.click(await screen.findByRole("button", { name: "开启自动买入：甲股池 · 策略甲 · 方案甲" }));
+  const preview = await screen.findByRole("region", { name: "自动买入启用预览" });
+  expect(preview).toHaveTextContent("预算、槽位和持仓按股池共享");
+  expect(preview).not.toHaveTextContent("策略乙");
+  expect(screen.getAllByRole("button", { name: "开启自动卖出：甲股池" })).toHaveLength(1);
+  expect(posts).toHaveLength(0);
+  fireEvent.click(within(preview).getByLabelText("我已核对上述股池和配置范围"));
+  fireEvent.click(within(preview).getByRole("button", { name: "确认开启自动买入" }));
+  expect(await screen.findByText("已授权甲组合")).toBeVisible();
+  expect(posts).toHaveLength(1);
+  expect(posts[0]).toMatchObject({ side: "buy", enabled: true, pool_id: "pool", combination_id: "a", preview_token: "alpha" });
+});
+
 test("开启自动买入先预览实际范围并确认，关闭不撤单且独立于卖出", async () => {
   window.localStorage.clear();
   const sent: Record<string, unknown>[] = [];

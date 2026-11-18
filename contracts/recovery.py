@@ -32,6 +32,17 @@ class SideAuthorization:
     enabled: bool = False
     generation: int = 0
     confirmed_pools: tuple[tuple[str, int], ...] = ()
+    scopes: tuple[tuple[str, str | None, int], ...] = ()
+
+    def generation_for(self, pool_id: str, combination_id: str | None = None) -> int | None:
+        """
+        返回当前作用范围的授权代次；历史确认记录不授予权限。
+        """
+        if not self.enabled:
+            return None
+        return next(
+            (generation for pool, combo, generation in self.scopes if (pool, combo) == (pool_id, combination_id)), None
+        )
 
 
 @dataclass(frozen=True)
