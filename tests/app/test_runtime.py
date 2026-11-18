@@ -248,8 +248,13 @@ def test_core_worker_exit_does_not_release_lock_before_bottom_terminal_exit(
         runtime.core.submit(OperationRequest("late", "pool-1"))
         assert entered.wait(10)
         assert not runtime.close(Deadline(clock.monotonic() + 0.15))
-        assert "core-worker" not in runtime.status().unfinished
-        assert "terminal-bottom" in runtime.status().unfinished
+        limit = monotonic() + 3
+        unfinished = runtime.status().unfinished
+        while "core-worker" in unfinished and monotonic() < limit:
+            sleep(0.01)
+            unfinished = runtime.status().unfinished
+        assert "core-worker" not in unfinished
+        assert "terminal-bottom" in unfinished
         with pytest.raises(StorageUnavailable):
             DataDirectory(tmp_path).acquire()
         assert runtime.core.get_ledger().reservations

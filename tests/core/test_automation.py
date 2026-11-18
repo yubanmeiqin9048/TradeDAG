@@ -14,6 +14,39 @@ from contracts.storage import CommitOutcome
 from tests.core.test_buying import buying_scenario
 
 
+@pytest.mark.parametrize("side", ["buy", "sell"])
+def test_automatic_enable_requires_a_specific_scope(tmp_path: Path, side: str) -> None:
+    from contracts.errors import RequestConflict
+    from contracts.management import AutomationChange
+    from factors.registry import FactorRegistry
+    from pools.service import PoolService
+
+    scenario, storage = buying_scenario(tmp_path)
+    core = scenario.application(pools=PoolService(scenario.candidates, FactorRegistry()))
+    configuration = scenario.snapshot.configuration
+    assert configuration is not None
+    core.save_pool("pool-2", replace(configuration, source="auction_long"))
+    global_preview = core.automation_preview(side)
+    with pytest.raises(RequestConflict, match="股池"):
+        core.automation_change(
+            AutomationChange(
+                "all", side, True, global_preview.preview_token, tuple(item.pool_id for item in global_preview.pools)
+            )
+        )
+
+    for pool_id in ("pool-1", "pool-2"):
+        preview = core.automation_preview(side, pool_id)
+        assert not preview.enabled
+        result = core.automation_change(
+            AutomationChange(pool_id, side, True, preview.preview_token, (pool_id,), pool_id)
+        )
+        assert result.status == "passed"
+    assert core.automation_change(AutomationChange("off", side, False)).status == "passed"
+    assert not core.automation_preview(side, "pool-1").enabled
+    assert not core.automation_preview(side, "pool-2").enabled
+    storage.close()
+
+
 def test_core_persists_independent_settings_and_authorization_preview(tmp_path: Path) -> None:
     from contracts.management import AutomationChange, AutomationSettings
 
@@ -21,26 +54,21 @@ def test_core_persists_independent_settings_and_authorization_preview(tmp_path: 
     core = scenario.application()
     assert core.automation_settings() == AutomationSettings()
     assert core.save_automation_settings(AutomationSettings(8, False)) == AutomationSettings(8, False)
-    preview = core.automation_preview("buy")
+    preview = core.automation_preview("buy", "pool-1")
     assert preview.blockers == () and preview.enabled is False
-    result = core.automation_change(AutomationChange("enable-buy", "buy", True, preview.preview_token, ("pool-1",)))
+    request = AutomationChange("enable-buy", "buy", True, preview.preview_token, ("pool-1",), "pool-1")
+    result = core.automation_change(request)
     assert result.status == "passed"
     assert core.get_recovery().authorization.buy.enabled
     assert not core.get_recovery().authorization.sell.enabled
-    assert (
-        core.automation_change(AutomationChange("enable-buy", "buy", True, preview.preview_token, ("pool-1",)))
-        == result
-    )
+    assert core.automation_change(request) == result
     storage.close()
     from storage.sqlite.repositories import SQLiteStorage
 
     scenario.storage = SQLiteStorage.open(tmp_path / "data")
     reopened = scenario.application()
     assert reopened.automation_settings() == AutomationSettings(8, False)
-    assert (
-        reopened.automation_change(AutomationChange("enable-buy", "buy", True, preview.preview_token, ("pool-1",)))
-        == result
-    )
+    assert reopened.automation_change(request) == result
     scenario.storage.close()
 
 
@@ -115,9 +143,9 @@ def test_time_recovery_revalidates_full_persistent_calendar_and_preserves_other_
 
     scenario, storage = buying_scenario(tmp_path)
     authority = scenario.application()
-    preview = authority.automation_preview("buy")
+    preview = authority.automation_preview("buy", "pool-1")
     authority.automation_change(
-        AutomationChange("enabled-before-clock", "buy", True, preview.preview_token, ("pool-1",))
+        AutomationChange("enabled-before-clock", "buy", True, preview.preview_token, ("pool-1",), "pool-1")
     )
     from contracts.core import OperationAction, OperationTrigger
     from contracts.scheduler import ScheduledTrigger
@@ -205,8 +233,8 @@ def test_off_on_during_quote_fetch_never_revives_old_automatic_task(tmp_path: Pa
     scenario, storage = buying_scenario(tmp_path)
     core = scenario.application()
     core.save_automation_settings(AutomationSettings(5, False))
-    preview = core.automation_preview("buy")
-    core.automation_change(AutomationChange("on", "buy", True, preview.preview_token, ("pool-1",)))
+    preview = core.automation_preview("buy", "pool-1")
+    core.automation_change(AutomationChange("on", "buy", True, preview.preview_token, ("pool-1",), "pool-1"))
     scheduler = SchedulerService(core, scenario.clock)
     scheduler.rebuild()
     scenario.clock.current += timedelta(seconds=30)
@@ -226,8 +254,10 @@ def test_off_on_during_quote_fetch_never_revives_old_automatic_task(tmp_path: Pa
         assert entered.wait(5)
         try:
             core.automation_change(AutomationChange("off", "buy", False))
-            preview = core.automation_preview("buy")
-            core.automation_change(AutomationChange("on-again", "buy", True, preview.preview_token, ("pool-1",)))
+            preview = core.automation_preview("buy", "pool-1")
+            core.automation_change(
+                AutomationChange("on-again", "buy", True, preview.preview_token, ("pool-1",), "pool-1")
+            )
         finally:
             release.set()
         progress = running.result(timeout=5)

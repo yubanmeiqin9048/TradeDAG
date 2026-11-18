@@ -228,6 +228,8 @@ def pool(value: PoolView, state: ManagementState, *, run: TaskProgress | None = 
         )
     )
     evidence_tasks = (run,) if run is not None else related if snapshot.combination_id is None else ()
+    result_run = run or latest_screening
+    today = state.at.astimezone(timezone(timedelta(hours=8))).date()
     plans = [buy_plan(item) for item in related if item.buy_items]
     batch = day.batch if day else None
     budget = next((item for item in state.budgets if item.pool_id == snapshot.pool_id), None)
@@ -307,14 +309,17 @@ def pool(value: PoolView, state: ManagementState, *, run: TaskProgress | None = 
         "selection": plain(snapshot.selection),
         "saved_at": plain(snapshot.saved_at),
         "effective_from": "后续接收的轮次生效，原任务保留原快照。",
-        "stale": batch is not None
-        and (
-            batch.trading_date != state.at.astimezone(timezone(timedelta(hours=8))).date()
-            or run is not None
+        "stale": (
+            batch is not None
+            and batch.trading_date != today
+            or result_run is not None
             and (
-                run.snapshot.selection != snapshot.selection
-                or run.snapshot.source_id != snapshot.source_id
-                or run.snapshot.polling_generation != snapshot.polling_generation
+                result_run.context.trading_date != today
+                or result_run.snapshot.selection != snapshot.selection
+                or result_run.snapshot.source_id != snapshot.source_id
+                or result_run.snapshot.polling_generation != snapshot.polling_generation
+                or tuple(item for item in result_run.snapshot.factors if item.enabled)
+                != tuple(item for item in snapshot.factors if item.enabled)
             )
         ),
         "last_success": plain(batch.fetched_at) if batch else None,
