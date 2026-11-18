@@ -219,19 +219,25 @@ def pool(value: PoolView, state: ManagementState, *, run: TaskProgress | None = 
         for item in state.tasks
         if item.context.pool_id == snapshot.pool_id and item.snapshot.combination_id == snapshot.combination_id
     )
+    current_source_tasks = tuple(item for item in related if item.snapshot.source_id == snapshot.source_id)
+    batch = day.batch if day else None
+    latest_batch = day.latest if day else None
     latest_screening = (
         run
         if snapshot.combination_id is not None
         else next(
-            (item for item in reversed(related) if item.screening and item.snapshot.source_id == snapshot.source_id),
+            (item for item in reversed(current_source_tasks) if item.screening and item.batch in (batch, latest_batch)),
             None,
         )
     )
-    evidence_tasks = (run,) if run is not None else related if snapshot.combination_id is None else ()
+    evidence_tasks = (
+        (run,)
+        if run is not None
+        else tuple(item for item in current_source_tasks if batch is not None and item.batch == batch)
+    )
     result_run = run or latest_screening
     today = state.at.astimezone(timezone(timedelta(hours=8))).date()
-    plans = [buy_plan(item) for item in related if item.buy_items]
-    batch = day.batch if day else None
+    plans = [buy_plan(item) for item in current_source_tasks if item.buy_items]
     budget = next((item for item in state.budgets if item.pool_id == snapshot.pool_id), None)
     candidates = []
     if batch:
@@ -335,7 +341,9 @@ def pool(value: PoolView, state: ManagementState, *, run: TaskProgress | None = 
             "source": batch.source_id,
             "configuration_version": run.snapshot.version
             if run is not None
-            else next((item.snapshot.version for item in related if item.batch == batch), snapshot.version),
+            else next(
+                (item.snapshot.version for item in current_source_tasks if item.batch == batch), snapshot.version
+            ),
             "fetched_at": batch.fetched_at.isoformat(),
             "date_validation": "valid",
             "candidates": candidates,
