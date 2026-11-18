@@ -4,9 +4,38 @@
 
 import shutil
 import subprocess
+import sys
 import sysconfig
 from pathlib import Path
 from venv import EnvBuilder
+
+import pytest
+
+
+def test_retired_module_cannot_run() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "cli", "--help"],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode != 0
+
+
+@pytest.mark.parametrize("legacy", ["init", "serve", "backup", "restore", "migrate", "--config", "--host", "--port"])
+def test_source_entry_rejects_legacy_arguments_before_opening_data(tmp_path: Path, legacy: str) -> None:
+    directory = tmp_path / "isolated data"
+    result = subprocess.run(
+        [sys.executable, "-X", "utf8", "main.py", "--data-dir", str(directory), legacy, "argument-value"],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        encoding="utf-8",
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 2 and "参数非法" in result.stderr and "argument-value" not in result.stderr
+    assert not directory.exists()
 
 
 def test_source_launcher_checks_existing_venv_and_forwards_data_directory(tmp_path: Path) -> None:

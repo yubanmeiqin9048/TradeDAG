@@ -1,5 +1,5 @@
 """
-通过停机 CLI 和重开存储验证精确历史格式，夹具只修改隔离副本。
+通过启动升级、维护服务和重开存储验证精确历史格式，夹具只修改隔离副本。
 """
 
 import hashlib
@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from cli import main
 from contracts.core import OperationAction, OperationRequest, OperationTrigger
 from contracts.errors import StorageUnavailable
 from contracts.management import AutomationChange, AutomationSettings, CommandResult
@@ -24,6 +23,7 @@ from storage.sqlite.backups import validate_backup
 from storage.sqlite.repositories import SQLiteStorage
 from tests.app.test_configuration import configuration_text
 from tests.core.test_buying import buying_scenario
+from tests.fakes.maintenance import create_backup, prepare_data, restore_backup
 
 
 def historical_directory(tmp_path: Path, layout: str) -> tuple[Path, SchedulerState]:
@@ -105,9 +105,8 @@ def historical_directory(tmp_path: Path, layout: str) -> tuple[Path, SchedulerSt
 def test_exact_history_backup_migrate_restore_roundtrip(tmp_path: Path, layout: str) -> None:
     directory, scheduler = historical_directory(tmp_path, layout)
     original = (directory / "trading.sqlite3").read_bytes(), (directory / "config.toml").read_bytes()
-    backup = tmp_path / "backup"
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
-    assert main(["migrate", "--data-dir", str(directory)]) == 0
+    backup = create_backup(directory)
+    prepare_data(directory)
     storage = SQLiteStorage.open(directory)
     task, ledger = storage.get_task("old-task"), storage.get_ledger()
     with storage.transaction() as transaction:
@@ -116,7 +115,7 @@ def test_exact_history_backup_migrate_restore_roundtrip(tmp_path: Path, layout: 
     assert storage.get_recovery().authorization.sell.generation == 8
     storage.close()
     assert (backup / "config.toml").read_bytes() == original[1]
-    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    restore_backup(directory, backup)
     reopened = SQLiteStorage.open(directory)
     try:
         assert reopened.get_task("old-task") == task
@@ -155,10 +154,9 @@ def test_legacy_calendar_conflict_payload_survives_backup_migrate_restore(tmp_pa
             ),
         )
         connection.execute("INSERT INTO market_cache VALUES (?, ?, ?)", ("calendar_day", "2026-11-16", payload))
-    backup = tmp_path / "legacy-backup"
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
-    assert main(["migrate", "--data-dir", str(directory)]) == 0
-    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    backup = create_backup(directory)
+    prepare_data(directory)
+    restore_backup(directory, backup)
     storage = SQLiteStorage.open(directory)
     try:
         assert storage.read_market_cache().calendar_days[0].status == CalendarDayStatus.CONFLICT
@@ -247,16 +245,17 @@ def test_false_labels_and_nested_contracts_refuse_all_maintenance_before_mutatio
     original = (directory / "trading.sqlite3").read_bytes(), config.read_bytes()
     with pytest.raises(StorageUnavailable):
         SQLiteStorage.open(directory)
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(tmp_path / "bad-backup")]) == 1
-    assert main(["migrate", "--data-dir", str(directory)]) == 1
+    with pytest.raises(StorageUnavailable):
+        create_backup(directory)
+    with pytest.raises(StorageUnavailable):
+        prepare_data(directory)
     assert ((directory / "trading.sqlite3").read_bytes(), config.read_bytes()) == original
     assert not list(directory.glob("maintenance-*"))
 
 
 def test_restore_retains_newer_generations_time_pauses_and_append_only_scheduler_facts(tmp_path: Path) -> None:
     directory, prior = historical_directory(tmp_path, "current")
-    backup = tmp_path / "backup"
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    backup = create_backup(directory)
     storage = SQLiteStorage.open(directory)
     current = replace(
         prior,
@@ -279,7 +278,7 @@ def test_restore_retains_newer_generations_time_pauses_and_append_only_scheduler
         )
         assert transaction.commit() == CommitOutcome.COMMITTED
     storage.close()
-    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    restore_backup(directory, backup)
     reopened = SQLiteStorage.open(directory)
     try:
         with reopened.transaction() as transaction:
@@ -294,8 +293,7 @@ def test_restore_retains_newer_generations_time_pauses_and_append_only_scheduler
 @pytest.mark.parametrize("fault", ["both-v11", "neither-v11", "mixed-columns", "recovery-v1"])
 def test_false_backup_identity_refuses_restore_even_with_rehashed_manifest(tmp_path: Path, fault: str) -> None:
     directory, _ = historical_directory(tmp_path, "12")
-    backup = tmp_path / "backup"
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    backup = create_backup(directory)
     with closing(sqlite3.connect(backup / "trading.sqlite3")) as connection, connection:
         if fault in ("both-v11", "neither-v11"):
             connection.execute("UPDATE database_identity SET database_version=11")
@@ -322,24 +320,25 @@ def test_false_backup_identity_refuses_restore_even_with_rehashed_manifest(tmp_p
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(StorageUnavailable):
         validate_backup(backup)
+    prepare_data(directory)
     original = (directory / "trading.sqlite3").read_bytes(), (directory / "config.toml").read_bytes()
-    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 1
+    with pytest.raises(StorageUnavailable):
+        restore_backup(directory, backup)
     assert ((directory / "trading.sqlite3").read_bytes(), (directory / "config.toml").read_bytes()) == original
-    with pytest.raises(StorageUnavailable, match="未完成"):
-        SQLiteStorage.open(directory)
+    assert not (directory / "maintenance.json").exists()
 
 
 def test_restore_conflicting_scheduler_identity_keeps_current_pair_and_guard(tmp_path: Path) -> None:
     directory, _ = historical_directory(tmp_path, "12")
-    backup = tmp_path / "backup"
-    assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
+    backup = create_backup(directory)
     # 独立模拟同一实例不同分叉，普通交易事务不允许改写原审计。
     with closing(sqlite3.connect(directory / "trading.sqlite3")) as connection, connection:
         payload = json.loads(connection.execute("SELECT payload FROM scheduler").fetchone()[0])
         payload["audits"][0][3] = "分叉审计"
         connection.execute("UPDATE scheduler SET payload=?", (json.dumps(payload),))
     original = (directory / "trading.sqlite3").read_bytes(), (directory / "config.toml").read_bytes()
-    assert main(["restore", "--data-dir", str(directory), "--backup", str(backup)]) == 1
+    with pytest.raises(StorageUnavailable):
+        restore_backup(directory, backup)
     assert ((directory / "trading.sqlite3").read_bytes(), (directory / "config.toml").read_bytes()) == original
     with pytest.raises(StorageUnavailable, match="未完成"):
         SQLiteStorage.open(directory)
