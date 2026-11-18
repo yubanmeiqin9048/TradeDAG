@@ -26,6 +26,7 @@ from contracts.core import Core, OperationAction, OperationRequest
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
 from contracts.market_rules import Board
 from management import schemas, views
+from management.maintenance import RESTORE_PATH, RuntimeMaintenance, mount_maintenance
 from management.web import mount_web
 
 BEIJING = timezone(timedelta(hours=8))
@@ -99,13 +100,19 @@ def external_fill(request: schemas.ExternalFillAttribution) -> recovery_contract
 
 
 def create_app(
-    core: Core, *, port: int = 8765, deployment: dict[str, object] | None = None, static_root: Path | None = None
+    core: Core,
+    *,
+    port: int = 8765,
+    deployment: dict[str, object] | None = None,
+    static_root: Path | None = None,
+    maintenance: RuntimeMaintenance | None = None,
 ) -> FastAPI:
     """
     持有唯一已启动核心；生命周期由外层 CLI/runtime 管理，无反向装配导入。
 
     :param deployment: 外层提供的脱敏部署信息，不含配置秘密。
     :param static_root: 绝对静态资源位置；未提供时只开放 API。
+    :param maintenance: 源码运行进程持有目录锁的维护入口。
     :return: 仅允许准确本机 client/Host/Origin 的管理应用。
     """
     app = FastAPI(title="本机交易管理", docs_url=None, redoc_url=None)
@@ -129,7 +136,19 @@ def create_app(
             or request.headers.get("sec-fetch-site") in {"cross-site", "same-site"}
         ):
             return JSONResponse({"detail": "操作来源校验失败，请从本机管理页面重试。"}, status_code=403)
-        response = await call_next(request)
+        if maintenance is not None and request.url.path.startswith("/api/") and request.url.path != RESTORE_PATH:
+            with maintenance.management_request() as admitted:
+                if admitted:
+                    response = await call_next(request)
+                else:
+                    detail = {
+                        "restoring": "正在停止交易工作并恢复备份，请等待维护结果。",
+                        "restored": "备份已恢复，自动买卖已关闭。请退出程序并重新启动。",
+                        "restore_failed": "备份恢复失败，交易工作已停止。请在本机核查备份及维护现场。",
+                    }.get(maintenance.status().state, "运行核心已停止。")
+                    response = JSONResponse({"detail": detail}, status_code=503)
+        else:
+            response = await call_next(request)
         response.headers.update(
             {
                 "X-Content-Type-Options": "nosniff",
@@ -466,6 +485,8 @@ def create_app(
         core.acceptance_evidence(record)
         return {"status": "passed", "message": "验收登记已可靠保存；离线或缺适用范围的记录不开放生产交易。"}
 
+    if maintenance is not None:
+        mount_maintenance(app, maintenance)
     if static_root is not None:
         mount_web(app, static_root)
     return app
