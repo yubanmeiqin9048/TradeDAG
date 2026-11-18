@@ -55,7 +55,7 @@ from contracts.recovery import (
 from contracts.scheduler import ScheduledTrigger, ScheduleView
 from contracts.storage import CommitOutcome, Storage
 from contracts.terminal import LateEvidence, QueryResult
-from core.automation import AutomationService
+from core.automation import AutomationService, authorization_after_save
 from core.reconciliation import validate_query
 from core.recovery import prepare_recovery
 from core.time_safety import TimeSafety
@@ -204,11 +204,17 @@ class Application:
                         or not config.polling_start <= now.strftime("%H:%M") < config.polling_end
                     ):
                         continue
-                    if request.action == OperationAction.SELL and (
-                        not recovery.authorization.sell.enabled
-                        or recovery.authorization.sell.generation != trigger.generation
-                    ):
+                    side = (
+                        recovery.authorization.sell
+                        if request.action == OperationAction.SELL
+                        else recovery.authorization.buy
+                    )
+                    generation = side.generation_for(snapshot.pool_id, snapshot.combination_id)
+                    if request.action == OperationAction.SELL and generation != trigger.generation:
                         continue
+                    snapshot = replace(
+                        snapshot, trading_enabled=generation is not None, authorization_generation=generation or 0
+                    )
                 context = RunContext(
                     request.request_id,
                     str(uuid4()),
@@ -320,6 +326,11 @@ class Application:
                 combination_revisions=tuple(revisions),
             )
             transaction.put_configuration(snapshot)
+            if previous is not None:
+                recovery = transaction.get_recovery()
+                authorization = authorization_after_save(recovery.authorization, previous, snapshot)
+                if authorization != recovery.authorization:
+                    transaction.put_recovery(replace(recovery, authorization=authorization))
             if transaction.commit() != CommitOutcome.COMMITTED:
                 raise StorageUnavailable("股池配置提交失败或无法确认，请查询有效版本。")
             return snapshot
@@ -472,13 +483,15 @@ class Application:
         """
         return self._automation.settings()
 
-    def automation_preview(self, side: str) -> AutomationPreview:
+    def automation_preview(
+        self, side: str, pool_id: str | None = None, combination_id: str | None = None
+    ) -> AutomationPreview:
         """
         预览绑定当前配置、持仓、暂停与独立验收，读取不授权。
         """
         self._workflow.observe_calendar_conflicts()
         self._time_safety.check()
-        return self._automation.preview(side)
+        return self._automation.preview(side, pool_id, combination_id)
 
     def automation_change(self, request: AutomationChange) -> CommandResult:
         """
@@ -817,8 +830,8 @@ class Application:
             return self._workflow.execute(
                 task,
                 published=self._pools is not None,
-                screening_only=task.snapshot.combination_id is not None
-                or not self._workflow.automatic_current(task, Side.BUY),
+                screening_only=not self._workflow.automatic_current(task, Side.BUY),
+                pools=self._pools,
             )
         if task.request.action in (OperationAction.STATUS_CHECK, OperationAction.ORDER_QUERY):
             originals = tuple(
@@ -886,6 +899,7 @@ class Application:
             task,
             published=self._pools is not None or task.request.action == OperationAction.SCREEN_CANDIDATES,
             screening_only=task.request.action == OperationAction.SCREEN_CANDIDATES,
+            pools=self._pools,
         )
 
     def get_progress(self, request_id: str) -> TaskProgress | None:

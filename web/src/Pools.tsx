@@ -36,6 +36,7 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
   const dirty = JSON.stringify(draft) !== baseline;
   const targetKey = viewKey(poolId, combinationId);
   const noOperationTarget = !selected || selected.archived || (draft.combinations != null && combinationId === null);
+  const buyAuthority = combinationId ? selected?.automatic_buy_enabled : automationBuy;
 
   const refresh = useCallback(async () => { const [next] = await Promise.all([resource.refresh(), lifecycle.refresh()]); return next; }, [resource.refresh, lifecycle.refresh]);
 
@@ -284,7 +285,7 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
         <div className="task-list">{selected?.tasks.map(task => <button className="task-row" key={task.operation_id} onClick={() => void queryProgress(task.operation_id, poolId, combinationId, true)}><span>{({ buy_check: "买入检查", screen_candidates: "筛选候选", pull_candidates: "拉取候选", pull_and_screen: "拉取并筛选", pool_poll: "自动轮询", sell_check: "卖出检查" } as Record<string, string>)[task.action] ?? "任务"}<small>{time(task.created_at)} · 配置 v{task.configuration_version} · 请求日期 {task.requested_date ?? "—"}</small></span><span>{taskStates[task.status]}</span></button>)}</div>
         {!selected?.tasks.length && <p className="section-description">尚无任务。</p>}</section></details>
       </section>
-      {tab === "candidates" && <footer className="selection-buy-bar"><div className="buy-bar-summary"><p><CircleCheck size={19} aria-hidden="true" />{selected?.screening?.blocked_reason ? "本轮阻断" : passedCount === undefined ? "选股结果待更新" : `入选 ${passedCount} 只`}<span> · 交易约束仍需检查</span></p><p><Database size={17} aria-hidden="true" />预算 {selected?.configuration.buying?.budget_yuan != null ? `¥${Number(selected.configuration.buying.budget_yuan).toLocaleString("zh-CN")}` : "未配置"}{selected?.configuration.buying?.allocation === "slots" ? ` · ${selected.configuration.buying.slots ?? "—"} 个槽位` : ""} · 全账户自动买入：{automationBuy === undefined ? "待查询" : automationBuy ? "开启" : "关闭"}</p></div><div className="buy-bar-action"><Button disabled={!selected || busy} onClick={() => void buyCheck()}>{pendingBuy ? "查询原买入检查" : "执行买入检查"}</Button><small>检查通过后可能提交委托</small></div></footer>}
+      {tab === "candidates" && <footer className="selection-buy-bar"><div className="buy-bar-summary"><p><CircleCheck size={19} aria-hidden="true" />{selected?.screening?.blocked_reason ? "本轮阻断" : passedCount === undefined ? "选股结果待更新" : `入选 ${passedCount} 只`}<span> · 交易约束仍需检查</span></p><p><Database size={17} aria-hidden="true" />预算 {selected?.configuration.buying?.budget_yuan != null ? `¥${Number(selected.configuration.buying.budget_yuan).toLocaleString("zh-CN")}` : "未配置"}{selected?.configuration.buying?.allocation === "slots" ? ` · ${selected.configuration.buying.slots ?? "—"} 个槽位` : ""} · {combinationId ? "本组合" : "全账户"}自动买入：{buyAuthority === undefined ? "待查询" : buyAuthority ? "开启" : "关闭"}</p></div><div className="buy-bar-action"><Button disabled={noOperationTarget || busy} onClick={() => void buyCheck()}>{pendingBuy ? "查询原买入检查" : "执行买入检查"}</Button><small>检查通过后可能提交委托</small></div></footer>}
       <Freshness lastSuccess={resource.lastSuccess} error={resource.error} />
       </div>
     </div>}

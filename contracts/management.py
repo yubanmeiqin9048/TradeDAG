@@ -142,6 +142,8 @@ class AutomationChange:
     enabled: bool
     preview_token: str | None = None
     confirmed_pool_ids: tuple[str, ...] = ()
+    pool_id: str | None = None
+    combination_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -155,6 +157,8 @@ class AutomationPreview:
     preview_token: str
     blockers: tuple[str, ...]
     pools: tuple[ConfigurationSnapshot, ...]
+    pool_id: str | None = None
+    combination_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -191,7 +195,7 @@ class AutomationControl(Protocol):
         """
         ...
 
-    def preview(self, side: str) -> AutomationPreview:
+    def preview(self, side: str, pool_id: str | None = None, combination_id: str | None = None) -> AutomationPreview:
         """
         查询当前版本及份额范围。
         """

@@ -89,7 +89,7 @@ class SchedulerService:
                 )
                 polls.append(snapshot)
         self._plans = plans
-        sell_signature = (view.authorization.sell, view.state.settings.sell_interval_seconds, view.state.epoch)
+        sell_signature = (view.state.settings.sell_interval_seconds, time_identity)
         if sell_signature != self._sell_signature:
             self._sell_next = now + timedelta(seconds=view.state.settings.sell_interval_seconds)
             self._sell_signature = sell_signature
@@ -165,10 +165,11 @@ class SchedulerService:
                             item.pool_id,
                             scheduled,
                             item.version,
-                            view.authorization.sell.generation,
+                            generation,
                         )
                         for item in view.pools
                         if item.pool_id in view.holding_pool_ids
+                        and (generation := view.authorization.sell.generation_for(item.pool_id)) is not None
                     )
             if self._query_next and now >= self._query_next:
                 scheduled, self._query_next = self._query_next, now + timedelta(seconds=5)

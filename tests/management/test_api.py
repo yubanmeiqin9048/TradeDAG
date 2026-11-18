@@ -229,6 +229,29 @@ def test_combination_view_isolates_runs_and_retains_disabled_history(tmp_path: P
         }
         payload["combinations"] = [combo, {**combo, "combination_id": "b", "source": "morning_star"}]
         assert client.put("/api/pools/pool-1", headers={**ORIGIN, "If-Match": "1"}, json=payload).status_code == 200
+        alpha = client.get("/api/automation/preview/buy", params={"pool_id": "pool-1", "combination_id": "a"}).json()
+        assert [item["pool_id"] for item in alpha["pools"]] == ["pool-1"]
+        command = {
+            "request_id": "enable-a",
+            "side": "buy",
+            "enabled": True,
+            "preview_token": alpha["preview_token"],
+            "pool_id": "pool-1",
+            "combination_id": "a",
+            "confirmed_pool_ids": ["pool-1"],
+        }
+        assert (
+            client.post("/api/automation", headers=ORIGIN, json={**command, "combination_id": "b"}).status_code == 409
+        )
+        assert client.post("/api/automation", headers=ORIGIN, json=command).status_code == 200
+        assert client.get("/api/pools/pool-1/combinations/a").json()["automatic_buy_enabled"] is True
+        assert client.get("/api/pools/pool-1/combinations/b").json()["automatic_buy_enabled"] is False
+        scopes = client.get("/api/automation").json()["scopes"]
+        assert {(entry["side"], entry["combination_id"], entry["enabled"]) for entry in scopes} == {
+            ("buy", "a", True),
+            ("buy", "b", False),
+            ("sell", None, False),
+        }
 
         def submit(combination: str, request_id: str) -> dict:
             response = client.post(

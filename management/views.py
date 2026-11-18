@@ -401,6 +401,9 @@ def combination(
         else None
     )
     result = pool(PoolView(snapshot, day), state, run=run)
+    result["automatic_buy_enabled"] = (
+        not archived and state.recovery.authorization.buy.generation_for(pool_id, combination_id) is not None
+    )
     if archived:
         result["archived"] = True
         result["stale"] = True

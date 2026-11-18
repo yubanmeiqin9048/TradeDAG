@@ -7,6 +7,7 @@ from dataclasses import replace
 from hashlib import sha256
 
 from contracts.common import Clock
+from contracts.configuration import ConfigurationSnapshot
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
 from contracts.management import (
     AutomationChange,
@@ -15,8 +16,46 @@ from contracts.management import (
     CommandResult,
     TimeRecoveryRequest,
 )
+from contracts.recovery import AutomaticAuthorization
 from contracts.scheduler import SchedulerAudit
 from contracts.storage import CommitOutcome, Storage
+
+
+def authorization_after_save(
+    authorization: AutomaticAuthorization, previous: ConfigurationSnapshot, current: ConfigurationSnapshot
+) -> AutomaticAuthorization:
+    """
+    仅撤销实际规则、共享买入参数或卖出参数已变化的范围；配置本身从不授予权限。
+    """
+
+    def buying_basis(snapshot: ConfigurationSnapshot, combination_id: str | None) -> tuple | None:
+        target = snapshot.for_combination(combination_id) if combination_id is not None else snapshot
+        if target is None or (config := target.configuration) is None or config.combinations is not None:
+            return None
+        return (
+            target.source_id,
+            target.selection,
+            tuple(item for item in target.factors if item.enabled),
+            config.sort,
+            config.buying,
+            config.polling_enabled,
+        )
+
+    buy, sell = authorization.buy, authorization.sell
+    buy_scopes = tuple(
+        item
+        for item in buy.scopes
+        if item[0] != current.pool_id or buying_basis(previous, item[1]) == buying_basis(current, item[1])
+    )
+    if buy_scopes != buy.scopes:
+        buy = replace(buy, scopes=buy_scopes, enabled=bool(buy_scopes), generation=buy.generation + 1)
+    if (previous.configuration and previous.configuration.selling) != (
+        current.configuration and current.configuration.selling
+    ):
+        sell_scopes = tuple(item for item in sell.scopes if item[0] != current.pool_id)
+        if sell_scopes != sell.scopes:
+            sell = replace(sell, scopes=sell_scopes, enabled=bool(sell_scopes), generation=sell.generation + 1)
+    return AutomaticAuthorization(buy, sell)
 
 
 class AutomationService:
@@ -35,11 +74,11 @@ class AutomationService:
         with self._storage.transaction() as transaction:
             return transaction.get_scheduler().settings
 
-    def preview(self, side: str) -> AutomationPreview:
+    def preview(self, side: str, pool_id: str | None = None, combination_id: str | None = None) -> AutomationPreview:
         """
         不执行外部请求；生产必须有当前真实装配的独立验收。
         """
-        if side not in ("buy", "sell"):
+        if side not in ("buy", "sell") or combination_id is not None and (side != "buy" or not pool_id):
             raise ContractViolation("自动授权 side 必须为 buy 或 sell。")
         with self._storage.transaction() as transaction:
             recovery = transaction.get_recovery()
@@ -47,12 +86,17 @@ class AutomationService:
             ledger = transaction.get_ledger()
             authorization = getattr(recovery.authorization, side)
             snapshots = tuple(sorted(transaction.configurations(), key=lambda item: item.pool_id))
-            pools = tuple(
-                item
-                for item in snapshots
-                if item.configuration
-                and (side == "sell" or (item.configuration.combinations is None and item.configuration.polling_enabled))
-            )
+            pools = []
+            for item in snapshots:
+                if pool_id is not None and item.pool_id != pool_id:
+                    continue
+                target = item.for_combination(combination_id) if combination_id is not None else item
+                if (
+                    target is not None
+                    and (config := target.configuration)
+                    and (side == "sell" or (config.combinations is None and config.polling_enabled))
+                ):
+                    pools.append(target)
             blockers = []
             if not self._readiness():
                 blockers.append("终端或来源当前能力与独立现场验收未通过，不能开启自动交易。")
@@ -71,7 +115,8 @@ class AutomationService:
                 repr(
                     (
                         side,
-                        snapshots,
+                        pool_id,
+                        combination_id,
                         pools,
                         authorization,
                         scheduler.settings,
@@ -84,13 +129,23 @@ class AutomationService:
                     )
                 ).encode("utf-8")
             ).hexdigest()
-            return AutomationPreview(side, authorization.enabled, token, tuple(blockers), pools)
+            enabled = (
+                authorization.generation_for(pool_id, combination_id) is not None
+                if pool_id is not None
+                else any(authorization.generation_for(item.pool_id) is not None for item in pools)
+            )
+            return AutomationPreview(side, enabled, token, tuple(blockers), tuple(pools), pool_id, combination_id)
 
     def change(self, request: AutomationChange) -> CommandResult:
         """
         相同请求回原结果，关闭不撤单；关闭再开启分别推进代次。
         """
-        if request.side not in ("buy", "sell") or not request.request_id:
+        if (
+            request.side not in ("buy", "sell")
+            or not request.request_id
+            or request.combination_id is not None
+            and (request.side != "buy" or not request.pool_id)
+        ):
             raise ContractViolation("自动授权请求身份或方向无效。")
         with self._storage.transaction() as transaction:
             scheduler = transaction.get_scheduler()
@@ -99,8 +154,8 @@ class AutomationService:
                 if previous.request != request:
                     raise RequestConflict("该请求标识已有不同授权或时间核对依据。")
                 return previous.result
+            preview = self.preview(request.side, request.pool_id, request.combination_id)
             if request.enabled:
-                preview = self.preview(request.side)
                 if request.preview_token != preview.preview_token or sorted(request.confirmed_pool_ids) != sorted(
                     item.pool_id for item in preview.pools
                 ):
@@ -109,12 +164,22 @@ class AutomationService:
                     raise RequestConflict("；".join(preview.blockers))
             recovery = transaction.get_recovery()
             side = getattr(recovery.authorization, request.side)
-            pools = tuple((item.pool_id, item.version) for item in self.preview(request.side).pools)
+            keys = {(item.pool_id, item.combination_id) for item in preview.pools}
+            if request.pool_id is not None:
+                keys = {(request.pool_id, request.combination_id)}
+            elif not request.enabled:
+                keys = {(pool_id, combination_id) for pool_id, combination_id, _ in side.scopes}
+            scopes = tuple(item for item in side.scopes if item[:2] not in keys)
+            generation = side.generation + int(
+                request.enabled or scopes != side.scopes or side.enabled and not side.scopes
+            )
+            if request.enabled:
+                scopes += tuple((item.pool_id, item.combination_id, generation) for item in preview.pools)
             changed = replace(
                 side,
-                enabled=request.enabled,
-                generation=side.generation + int(side.enabled != request.enabled),
-                confirmed_pools=pools if request.enabled else side.confirmed_pools,
+                enabled=bool(scopes),
+                generation=generation,
+                scopes=scopes,
             )
             transaction.put_recovery(
                 replace(recovery, authorization=replace(recovery.authorization, **{request.side: changed}))

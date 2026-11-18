@@ -161,6 +161,8 @@ class AutomationChange(HttpModel):
     enabled: bool = Field(description="启用或关闭自动授权")
     preview_token: str | None = Field(default=None, description="启用所确认的当前预览标识")
     confirmed_pool_ids: list[str] = Field(default_factory=list, description="人工确认的完整股池范围")
+    pool_id: Identifier | None = Field(default=None, description="本次授权的股池标识")
+    combination_id: Identifier | None = Field(default=None, description="自动买入组合标识；卖出按股池不指定组合")
 
 
 class AutomationSettings(HttpModel):

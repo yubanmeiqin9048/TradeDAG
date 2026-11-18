@@ -102,6 +102,7 @@ export interface Candidate {
   sort_block_reason: string | null; trade_block_reason: string;
 }
 export interface PoolDetail {
+  automatic_buy_enabled?: boolean;
   configuration_errors?: string[]; screening?: ScreeningRound | null;
   pool_id: string; configuration: PoolConfiguration; version: number; saved_at: string;
   effective_from: string; stale: boolean; last_success: string | null;
@@ -166,11 +167,17 @@ export interface HoldingsView {
 
 export interface AutomationView {
   buy: boolean; sell: boolean; sell_interval_seconds: number; order_tracking: boolean;
+  scopes?: AutomationScope[];
+}
+export interface AutomationScope {
+  side: "buy" | "sell"; pool_id: string; combination_id: string | null; pool_name: string;
+  source: string | null; selection_plan: string | null; polling_enabled: boolean | null; enabled: boolean;
 }
 export interface AutomationPreview {
   side: "buy" | "sell"; enabled: boolean; preview_token: string; blockers: string[];
+  pool_id?: string | null; combination_id?: string | null;
   pauses: { scope: string; message: string }[];
-  pools: { pool_id: string; version: number; configuration: PoolConfiguration; positions: { stock_code: string; quantity: number }[] }[];
+  pools: { pool_id: string; version: number; configuration: PoolConfiguration; selection?: { version: string; rules: string[] } | null; positions: { stock_code: string; quantity: number }[] }[];
 }
 export interface AcceptanceView {
   sources: AcceptanceGroup[]; markets: AcceptanceGroup[]; terminals: AcceptanceGroup[];
