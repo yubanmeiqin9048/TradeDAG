@@ -372,7 +372,7 @@ class Application:
             pools = []
             for snapshot in snapshots:
                 explicit = snapshot.configuration is not None and snapshot.configuration.combinations is not None
-                day = None if explicit else transaction.get_pool_day(snapshot.pool_id, today)
+                day = None if explicit else transaction.get_pool_day(snapshot.pool_id, today, snapshot.source_id)
                 if day is None and not explicit:
                     historical = tuple(
                         task.batch
@@ -380,6 +380,7 @@ class Application:
                         if task.context.pool_id == snapshot.pool_id
                         and task.snapshot.combination_id is None
                         and task.batch
+                        and task.batch.source_id == snapshot.source_id
                         and task.batch.status.value == "valid"
                     )
                     if historical:
@@ -537,9 +538,10 @@ class Application:
         查询本次北京自然日，不回退到最近成功日期。
         """
         with self._storage.transaction() as transaction:
+            snapshot = transaction.get_configuration(pool_id)
             return PoolView(
-                transaction.get_configuration(pool_id),
-                transaction.get_pool_day(pool_id, self._clock.now().astimezone(BEIJING).date()),
+                snapshot,
+                transaction.get_pool_day(pool_id, self._clock.now().astimezone(BEIJING).date(), snapshot.source_id),
             )
 
     def submit(self, request: OperationRequest) -> TaskProgress:

@@ -191,12 +191,13 @@ def test_current_http_source_publishes_and_reuses_one_daily_batch(tmp_path: Path
     source.close()
 
 
-def test_failed_and_pending_refresh_keep_original_batch_and_source_switch_conflicts(tmp_path: Path) -> None:
+def test_failed_and_pending_refresh_keep_original_batch_and_source_switch_isolates_batches(tmp_path: Path) -> None:
     scenario = Scenario()
     replies = [
         httpx.Response(200, json=payload()),
         httpx.Response(404, json={"ok": False, "error": {"code": "no_data"}}),
         httpx.Response(500, text="来源不可用"),
+        httpx.Response(200, json=payload("morning_star", codes=("000002",))),
     ]
     source = PoolSource(
         SourceConfiguration("offline-token"), scenario.clock, transport=httpx.MockTransport(lambda _: replies.pop(0))
@@ -211,12 +212,24 @@ def test_failed_and_pending_refresh_keep_original_batch_and_source_switch_confli
         day = app.get_pool("pool-1").day
         assert day is not None and day.batch == first.batch and day.latest == result.batch
     app.save_pool("pool-1", replace(configuration(), source="morning_star"))
-    switched = pull(app, "switched")
-    assert switched.batch is not None and switched.batch.status == BatchStatus.CONFLICT
+    assert app.get_pool("pool-1").day is None
+    app.submit(OperationRequest("switched", "pool-1", OperationAction.PULL_AND_SCREEN))
+    switched = app.run_next()
+    assert switched is not None and switched.status == TaskStatus.COMPLETED
+    assert switched.batch is not None and switched.batch.source_id == "morning_star"
+    assert [item.security.code for item in switched.batch.candidates] == ["000002"]
+    assert switched.batch != first.batch and not scenario.terminal.sent
     day = app.get_pool("pool-1").day
-    assert day is not None and day.batch == first.batch
+    assert day is not None and day.batch == switched.batch
     source.close()
     storage.close()
+    reopened = SQLiteStorage.open(tmp_path / "data")
+    app = application(scenario, reopened)
+    assert app.get_progress("first") == first
+    app.save_pool("pool-1", configuration())
+    day = app.get_pool("pool-1").day
+    assert day is not None and day.batch == first.batch and day.latest.status == BatchStatus.FAILED
+    reopened.close()
 
 
 @pytest.mark.parametrize("case", ["order", "identity", "empty", "exchange", "same"])

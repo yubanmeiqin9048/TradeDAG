@@ -98,6 +98,8 @@ class AutomationService:
                 ):
                     pools.append(target)
             blockers = []
+            if pool_id is None:
+                blockers.append("开启自动授权须指定股池；多组合股池的自动买入还须指定组合。")
             if not self._readiness():
                 blockers.append("终端或来源当前能力与独立现场验收未通过，不能开启自动交易。")
             if not pools:
@@ -164,12 +166,8 @@ class AutomationService:
                     raise RequestConflict("；".join(preview.blockers))
             recovery = transaction.get_recovery()
             side = getattr(recovery.authorization, request.side)
-            keys = {(item.pool_id, item.combination_id) for item in preview.pools}
-            if request.pool_id is not None:
-                keys = {(request.pool_id, request.combination_id)}
-            elif not request.enabled:
-                keys = {(pool_id, combination_id) for pool_id, combination_id, _ in side.scopes}
-            scopes = tuple(item for item in side.scopes if item[:2] not in keys)
+            scope = (request.pool_id, request.combination_id)
+            scopes = tuple(item for item in side.scopes if request.pool_id is not None and item[:2] != scope)
             generation = side.generation + int(
                 request.enabled or scopes != side.scopes or side.enabled and not side.scopes
             )

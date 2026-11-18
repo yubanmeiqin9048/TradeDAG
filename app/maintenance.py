@@ -24,6 +24,7 @@ from contracts.scheduler import ScheduledTrigger, SchedulerAudit, SchedulerState
 from contracts.storage import CommitOutcome
 from storage.config import DATABASE_FILE, DATABASE_VERSION
 from storage.sqlite.backups import (
+    BACKUP_ID_PATTERN,
     FILES,
     BackupManifest,
     create_backup,
@@ -43,7 +44,7 @@ def backup_directory(directory: Path, backup_id: str) -> Path:
     """
     Web 仅按本机数据目录内的备份编号选择，不接受路径、链接或重解析点。
     """
-    if re.fullmatch(r"backup-[0-9a-f]{32}", backup_id) is None:
+    if re.fullmatch(BACKUP_ID_PATTERN, backup_id) is None:
         raise ContractViolation("请选择列表中的备份。", fields=("backup_id",))
     path = directory / backup_id
     if path.resolve() != path or not path.is_dir():

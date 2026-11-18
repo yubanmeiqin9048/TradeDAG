@@ -177,10 +177,15 @@ def test_cutover_observes_order_then_confirms_future_scopes_and_retains_possible
             limit = monotonic() + 4
             while monotonic() < limit:
                 view = client.get(f"{POOL}/combinations/legacy").json()
-                if view["selected_operation_id"] not in (None, prior):
-                    task = client.get(f"/api/operations/{view['selected_operation_id']}").json()
+                operation_id = view["selected_operation_id"]
+                if operation_id not in (None, prior):
+                    task = client.get(f"/api/operations/{operation_id}").json()
                     if task["status"] not in ("queued", "running"):
-                        return view
+                        response = client.get(f"{POOL}/combinations/legacy", params={"operation_id": operation_id})
+                        assert response.status_code == 200, response.text
+                        detail = response.json()
+                        assert detail["selected_operation_id"] == operation_id
+                        return detail
                 sleep(0.02)
             raise AssertionError("预期格点未完成隔离选股。")
 

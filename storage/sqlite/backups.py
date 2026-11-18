@@ -27,6 +27,7 @@ from storage.sqlite.records import load_task
 from storage.sqlite.recovery_records import load_recovery
 
 BACKUP_FORMAT = "local-trading-backup-v2"
+BACKUP_ID_PATTERN = r"backup-[0-9a-f]{32}"
 FILES = {CONFIGURATION_FILE, DATABASE_FILE}
 
 

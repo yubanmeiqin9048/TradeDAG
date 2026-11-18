@@ -134,9 +134,9 @@ def test_changed_backup_is_rejected_without_reopening_trading(tmp_path: Path) ->
     runtime = Runtime(directory, assemble=isolated_assembly(scenario), clock=scenario.clock)
     runtime.start()
     try:
-        preview = runtime.core.automation_preview("buy")
+        preview = runtime.core.automation_preview("buy", "pool-1")
         result = runtime.core.automation_change(
-            AutomationChange("buy-on", "buy", True, preview.preview_token, ("pool-1",))
+            AutomationChange("buy-on", "buy", True, preview.preview_token, ("pool-1",), "pool-1")
         )
         assert result.status == "passed", preview.blockers
         assert runtime.core.get_recovery().authorization.buy.enabled

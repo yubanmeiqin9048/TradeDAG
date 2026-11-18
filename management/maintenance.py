@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, StrictBool
 
 from contracts.errors import ContractViolation, StorageUnavailable
 from contracts.lifecycle import RuntimeStatus
-from storage.sqlite.backups import BackupManifest
+from storage.sqlite.backups import BACKUP_ID_PATTERN, BackupManifest
 
 RESTORE_PATH = "/api/settings/backups/restore"
 
@@ -66,7 +66,7 @@ class RestoreRequest(BaseModel):
     恢复请求必须包含备份选择及明确确认。
     """
 
-    backup_id: str = Field(pattern=r"^backup-[0-9a-f]{32}$", description="从已校验列表选择的备份编号")
+    backup_id: str = Field(pattern=rf"^{BACKUP_ID_PATTERN}$", description="从已校验列表选择的备份编号")
     confirmed: StrictBool = Field(description="确认停止交易工作并替换当前记录")
 
 

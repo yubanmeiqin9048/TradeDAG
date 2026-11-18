@@ -27,6 +27,9 @@ class BatchStatus(StrEnum):
 class Candidate:
     """
     证券与原始来源顺序；不携带可直接发送的指令。
+
+    source_opening_change 为外部选股来源附带的开盘涨幅百分数（2.5 表示 2.5%）；
+    None 表示未取得该值。仅用于展示或核验，不替代统一行情确认的开盘涨幅。
     """
 
     security: Security
@@ -66,7 +69,8 @@ class CandidateSource(Protocol):
 @dataclass(frozen=True)
 class PoolDay:
     """
-    每股池每日唯一完整批次与最近尝试分别保存，失败和冲突不得覆盖原批次。
+    每个股池、交易日和外部策略分别保存唯一完整批次与最近尝试；失败或冲突不覆盖原批次。
+    source_id 为 None 表示使用旧记录的无策略键，供保留历史证据。
     """
 
     pool_id: str

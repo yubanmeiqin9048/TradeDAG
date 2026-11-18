@@ -97,7 +97,7 @@ def test_http_configuration_triggers_same_core_and_keeps_independent_generation(
         ).status_code
         == 200
     )
-    preview = client.get("/api/automation/preview/buy").json()
+    preview = client.get("/api/automation/preview/buy", params={"pool_id": "pool-1"}).json()
     assert (
         client.post(
             "/api/automation",
@@ -108,6 +108,7 @@ def test_http_configuration_triggers_same_core_and_keeps_independent_generation(
                 "enabled": True,
                 "preview_token": preview["preview_token"],
                 "confirmed_pool_ids": ["pool-1"],
+                "pool_id": "pool-1",
             },
         ).status_code
         == 200
@@ -146,6 +147,56 @@ def test_future_poll_ticks_skip_missed_rounds_and_keep_original_operation(tmp_pa
     scenario.clock.seconds += 47
     scheduler.dispatch()
     assert len(core.get_management().tasks) == 1
+    storage.close()
+
+
+def test_default_pool_poll_audits_every_conflicting_candidate_as_not_run(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from contracts.core import TaskStatus
+    from contracts.factors import FactorVerdict
+    from contracts.management import AutomationSettings
+    from contracts.pools import BatchStatus
+    from factors.registry import FactorRegistry
+    from pools.service import PoolService
+    from scheduler.service import SchedulerService
+
+    scenario, storage = buying_scenario(tmp_path)
+    core = scenario.application(pools=PoolService(scenario.candidates, FactorRegistry()))
+    core.save_automation_settings(AutomationSettings(5, False))
+    scheduler = SchedulerService(core, scenario.clock)
+    scheduler.rebuild()
+
+    def dispatch() -> None:
+        scenario.clock.current += timedelta(seconds=30)
+        scenario.clock.seconds += 30
+        scheduler.dispatch()
+
+    dispatch()
+    original = core.run_next()
+    assert original is not None and original.status == TaskStatus.COMPLETED
+    scenario.candidates.batch = replace(
+        scenario.candidates.batch,
+        batch_id="changed-batch",
+        candidates=tuple(
+            replace(item, source_order=order)
+            for order, item in enumerate(reversed(scenario.candidates.batch.candidates))
+        ),
+    )
+    dispatch()
+    blocked = core.run_next()
+    assert blocked is not None and blocked.status == TaskStatus.BLOCKED
+    assert blocked.batch is not None and blocked.batch.status == BatchStatus.CONFLICT
+    audited = core.get_operation(blocked.context.operation_id)
+    assert audited is not None and audited.screening is not None
+    assert audited.screening.ordered == () and audited.screening.blocked_reason
+    assert [(row.security.code, row.verdict) for row in audited.screening.candidates] == [
+        ("000002", FactorVerdict.NOT_RUN),
+        ("000001", FactorVerdict.NOT_RUN),
+    ]
+    day = core.get_pool("pool-1").day
+    assert day is not None and day.batch == original.batch and day.latest == blocked.batch
+    assert not scenario.terminal.sent
     storage.close()
 
 
@@ -196,8 +247,9 @@ def test_poll_pause_does_not_stop_selling_or_existing_order_queries(tmp_path: Pa
         transaction.put_configuration(replace(scenario.snapshot, configuration=replace(config, polling_enabled=False)))
         transaction.commit()
     core = scenario.application()
-    preview = core.automation_preview("sell")
-    core.automation_change(AutomationChange("sell-on", "sell", True, preview.preview_token, ("pool-1", "pool-2")))
+    for pool_id in ("pool-1", "pool-2"):
+        preview = core.automation_preview("sell", pool_id)
+        core.automation_change(AutomationChange(pool_id, "sell", True, preview.preview_token, (pool_id,), pool_id))
     scheduler = SchedulerService(core, scenario.clock)
     scheduler.rebuild()
     scenario.clock.current += timedelta(seconds=5)

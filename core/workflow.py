@@ -50,7 +50,7 @@ from contracts.market import (
     UnifiedMarket,
 )
 from contracts.market_rules import MarketDecision, RuleInputProvider, RuleRequest, TradeRules, TradingAction
-from contracts.pools import BatchStatus, CandidateBatch, CandidateSource, PoolDay, Pools
+from contracts.pools import BatchStatus, CandidateSource, PoolDay, Pools
 from contracts.portfolio import Ledger, Portfolio, TradingPause
 from contracts.recovery import AccountQueryScope
 from contracts.storage import CommitOutcome, Storage, Transaction
@@ -440,26 +440,15 @@ class Workflow:
         """
         context = task.context
         day = context.trading_date
-        source_id = task.snapshot.source_id if task.snapshot.combination_id is not None else None
-        audit_batch = task.request.action == OperationAction.PULL_AND_SCREEN or source_id is not None
+        source_id = task.snapshot.source_id
+        audit_batch = (
+            task.request.action in (OperationAction.PULL_AND_SCREEN, OperationAction.POOL_POLL)
+            or task.snapshot.combination_id is not None
+        )
         if not self._market.is_trading_date(day) or self._clock.now().astimezone(BEIJING).date() != day:
             blocked = replace(task, status=TaskStatus.BLOCKED, message="本次日期不是已确认交易日或请求已跨日。")
             return self._save(self._blocked_batch_audit(blocked) if audit_batch else blocked)
-        with self._storage.transaction() as transaction:
-            previous = transaction.get_pool_day(context.pool_id, day, source_id)
-        if previous is not None and previous.batch is not None and previous.batch.source_id != task.snapshot.source_id:
-            received = CandidateBatch(
-                str(uuid4()),
-                context.pool_id,
-                task.snapshot.source_id,
-                day,
-                self._clock.now(),
-                (),
-                BatchStatus.CONFLICT,
-                "当天完整批次来自其他来源，保留原批次。",
-            )
-        else:
-            received = pools.acquire(task.snapshot, day)
+        received = pools.acquire(task.snapshot, day)
         if (
             not self._market.is_trading_date(day)
             or self._clock.now().astimezone(BEIJING).date() != day
@@ -471,7 +460,7 @@ class Workflow:
             if audit_batch:
                 blocked = self._blocked_batch_audit(
                     blocked
-                    if source_id is not None
+                    if task.snapshot.combination_id is not None
                     else replace(blocked, batch=received, context=replace(context, batch_id=received.batch_id))
                 )
             return self._save(blocked)
@@ -530,7 +519,8 @@ class Workflow:
         ):
             return self._save(replace(task, status=TaskStatus.BLOCKED, message="筛选日期不是本次已确认交易日。"))
         if task.batch is not None and (
-            task.request.action == OperationAction.PULL_AND_SCREEN or task.snapshot.combination_id is not None
+            task.request.action in (OperationAction.PULL_AND_SCREEN, OperationAction.POOL_POLL)
+            or task.snapshot.combination_id is not None
         ):
             batch = task.batch
         elif published:
@@ -538,7 +528,7 @@ class Workflow:
                 day = transaction.get_pool_day(
                     task.context.pool_id,
                     task.context.trading_date,
-                    task.snapshot.source_id if task.snapshot.combination_id is not None else None,
+                    task.snapshot.source_id,
                 )
             if day is None or day.batch is None or day.latest.status != BatchStatus.VALID:
                 return self._save(
@@ -732,7 +722,7 @@ class Workflow:
             transaction.put_ledger(ledger)
             transaction.put_task(task)
             if not published:
-                transaction.put_pool_day(PoolDay(context.pool_id, context.trading_date, batch, batch))
+                transaction.put_pool_day(PoolDay(context.pool_id, context.trading_date, batch, batch, batch.source_id))
             commit(transaction)
         for index, order in enumerate(orders):
             assert isinstance(order.plan, BuyPlan)
@@ -920,7 +910,7 @@ class Workflow:
         day = transaction.get_pool_day(
             task.context.pool_id,
             task.context.trading_date,
-            task.snapshot.source_id if task.snapshot.combination_id is not None else None,
+            task.snapshot.source_id,
         )
         if task.snapshot.combination_id is not None:
             current = current.for_combination(task.snapshot.combination_id)

@@ -186,6 +186,69 @@ def test_full_screening_is_projected_with_original_dates_units_and_evidence(tmp_
     storage.close()
 
 
+@pytest.mark.parametrize("combination_id", [None, "alpha"])
+def test_actual_factor_threshold_change_marks_screening_stale(tmp_path: Path, combination_id: str | None) -> None:
+    from contracts.configuration import CombinationConfiguration
+    from contracts.management import AutomationChange
+    from tests.modules.test_factors import factor, setup
+
+    core, storage, _, _ = setup(tmp_path, (factor("volume_ratio", period=2, threshold=2),))
+    snapshot = core.get_pool("pool-1").configuration
+    config = snapshot.configuration
+    assert config is not None
+    if combination_id:
+        core.save_pool(
+            "pool-1",
+            replace(
+                config,
+                combinations=(CombinationConfiguration(combination_id, config.source, True, "09:20", "09:35", 30),),
+            ),
+        )
+    client = http_client(core)
+    path = "/api/pools/pool-1"
+    if combination_id:
+        path += f"/combinations/{combination_id}"
+    accepted = client.post(
+        "/api/operations",
+        json={
+            "request_id": "screen-before-save",
+            "action": "pull_and_screen",
+            "target_id": "pool-1",
+            "combination_id": combination_id,
+        },
+        headers=ORIGIN,
+    )
+    assert accepted.status_code == 202, accepted.text
+    assert core.run_next() is not None
+    first = client.get(path).json()
+    assert first["screening"]["ordered"] and not first["stale"]
+    preview = core.automation_preview("buy", "pool-1", combination_id)
+    assert not preview.blockers
+    core.automation_change(
+        AutomationChange("on", "buy", True, preview.preview_token, ("pool-1",), "pool-1", combination_id)
+    )
+
+    config = core.get_pool("pool-1").configuration.configuration
+    assert config is not None
+    renamed = replace(
+        config,
+        name="仅改显示名",
+        polling_interval_seconds=60,
+        combinations=tuple(replace(item, polling_interval_seconds=60) for item in config.combinations)
+        if config.combinations is not None
+        else None,
+    )
+    core.save_pool("pool-1", renamed)
+    assert not client.get(path).json()["stale"]
+    assert core.automation_preview("buy", "pool-1", combination_id).enabled
+    core.save_pool("pool-1", replace(renamed, factors=(factor("volume_ratio", period=2, threshold=3),)))
+    detail = client.get(path).json()
+    assert detail["screening"] == first["screening"]
+    assert detail["stale"]
+    assert not core.automation_preview("buy", "pool-1", combination_id).enabled
+    storage.close()
+
+
 def test_combination_view_isolates_runs_and_retains_disabled_history(tmp_path: Path) -> None:
     from contextlib import closing
     from datetime import date
