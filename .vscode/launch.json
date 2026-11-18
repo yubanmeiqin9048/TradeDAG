@@ -1,0 +1,21 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "启动本机交易管理（独立目录）",
+            "type": "debugpy",
+            "request": "launch",
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+            "program": "${workspaceFolder}/main.py",
+            "args": ["--data-dir", "${input:tradingDebugDataDirectory}"],
+            "console": "integratedTerminal"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "tradingDebugDataDirectory",
+            "type": "promptString",
+            "description": "用于调试的独立本机数据目录（请输入绝对路径）"
+        }
+    ]
+}
