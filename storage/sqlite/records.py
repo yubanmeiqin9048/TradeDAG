@@ -11,6 +11,8 @@ from typing import Any
 from contracts.common import Exchange, RunContext, Security, Side
 from contracts.configuration import (
     BuyingConfiguration,
+    CombinationConfiguration,
+    CombinationRevision,
     ConfigurationRevision,
     ConfigurationSnapshot,
     FactorConfiguration,
@@ -127,17 +129,40 @@ def _configuration(value: ConfigurationSnapshot) -> list[object]:
             for item in value.history
         ],
         *(
-            [[value.selection.plan_id, value.selection.version, value.selection.rules, value.selection.code_digest]]
-            if value.selection
+            [_selection(value.selection)]
+            if value.selection or value.combination_id or value.combination_revisions
+            else []
+        ),
+        *(
+            [
+                [
+                    value.combination_id,
+                    value.polling_generation,
+                    [
+                        [item.combination_id, _selection(item.selection), item.polling_generation]
+                        for item in value.combination_revisions
+                    ],
+                ]
+            ]
+            if value.combination_id or value.combination_revisions
             else []
         ),
     ]
 
 
+def _selection(value: SelectionIdentity | None) -> list[object] | None:
+    return [value.plan_id, value.version, value.rules, value.code_digest] if value else None
+
+
+def _read_selection(value: Any) -> SelectionIdentity:
+    return SelectionIdentity(value[0], value[1], tuple(value[2]), value[3])
+
+
 def _read_configuration(value: Any) -> ConfigurationSnapshot:
-    if not isinstance(value, list) or len(value) not in (11, 12):
+    if not isinstance(value, list) or len(value) not in (11, 12, 13):
         raise ValueError("配置记录不是完整 DB10 格式。")
-    selection = value[11] if len(value) == 12 else None
+    selection = value[11] if len(value) >= 12 else None
+    combination_id, polling_generation, revisions = value[12] if len(value) == 13 else (None, 0, [])
     return ConfigurationSnapshot(
         value[0],
         value[1],
@@ -160,7 +185,10 @@ def _read_configuration(value: Any) -> ConfigurationSnapshot:
             )
             for item in value[10]
         ),
-        SelectionIdentity(selection[0], selection[1], tuple(selection[2]), selection[3]) if selection else None,
+        _read_selection(selection) if selection else None,
+        combination_id,
+        polling_generation,
+        tuple(CombinationRevision(item[0], _read_selection(item[1]), item[2]) for item in revisions),
     )
 
 
@@ -177,6 +205,24 @@ def _pool_configuration(value: PoolConfiguration) -> dict[str, object]:
         "polling_interval_seconds": value.polling_interval_seconds,
         "sort": value.sort,
         **({"selection_plan": value.selection_plan} if value.selection_plan != "configured" else {}),
+        **(
+            {
+                "combinations": [
+                    [
+                        item.combination_id,
+                        item.source,
+                        item.polling_enabled,
+                        item.polling_start,
+                        item.polling_end,
+                        item.polling_interval_seconds,
+                        item.selection_plan,
+                    ]
+                    for item in value.combinations
+                ]
+            }
+            if value.combinations is not None
+            else {}
+        ),
         "factors": [
             [item.factor_id, item.enabled, [[key, str(number)] for key, number in item.parameters]]
             for item in value.factors
@@ -248,6 +294,7 @@ def _read_pool_configuration(value: Any) -> PoolConfiguration:
         if selling
         else None,
         value.get("selection_plan", "configured"),
+        tuple(CombinationConfiguration(*item) for item in value["combinations"]) if "combinations" in value else None,
     )
 
 
@@ -598,6 +645,7 @@ def dump_pool_day(value: PoolDay) -> str:
             value.trading_date.isoformat(),
             _batch(value.batch) if value.batch else None,
             _batch(value.latest),
+            *([value.source_id] if value.source_id is not None else []),
         ],
         ensure_ascii=False,
     )
@@ -609,8 +657,19 @@ def load_pool_day(payload: str) -> PoolDay:
     """
     value = json.loads(payload)
     return PoolDay(
-        value[0], date.fromisoformat(value[1]), _read_batch(value[2]) if value[2] else None, _read_batch(value[3])
+        value[0],
+        date.fromisoformat(value[1]),
+        _read_batch(value[2]) if value[2] else None,
+        _read_batch(value[3]),
+        value[4] if len(value) == 5 else None,
     )
+
+
+def pool_day_key(pool_id: str, source_id: str | None) -> str:
+    """
+    在现有表中编码策略命名空间；无策略时保持旧数据库的主键。
+    """
+    return pool_id if source_id is None else json.dumps([pool_id, source_id], separators=(",", ":"))
 
 
 def _read_factor(value: Any) -> FactorResult:
@@ -945,6 +1004,7 @@ def dump_task(value: TaskProgress) -> str:
                 _security(value.request.security) if value.request.security else None,
                 value.request.resume_order_id,
                 value.request.target_id,
+                *([value.request.combination_id] if value.request.combination_id else []),
             ],
             _context(value.context),
             _configuration(value.snapshot),
@@ -1031,7 +1091,7 @@ def load_task(payload: str) -> TaskProgress:
     返回纯合同值，不向核心泄漏 ORM 或 JSON 数据。
     """
     value = json.loads(payload)
-    if not isinstance(value, list) or len(value) != 20 or not isinstance(value[0], list) or len(value[0]) != 7:
+    if not isinstance(value, list) or len(value) != 20 or not isinstance(value[0], list) or len(value[0]) not in (7, 8):
         raise ValueError("任务记录不是完整 DB10 格式。")
     send = value[8]
     return TaskProgress(
@@ -1043,6 +1103,7 @@ def load_task(payload: str) -> TaskProgress:
             _read_security(value[0][4]) if value[0][4] else None,
             value[0][5],
             value[0][6],
+            value[0][7] if len(value[0]) == 8 else None,
         ),
         _read_context(value[1]),
         _read_configuration(value[2]),

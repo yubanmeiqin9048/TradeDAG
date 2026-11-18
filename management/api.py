@@ -74,6 +74,9 @@ def pool_configuration(request: schemas.PoolConfiguration) -> config_contracts.P
         if selling
         else None,
         request.selection_plan,
+        tuple(config_contracts.CombinationConfiguration(**item.model_dump()) for item in request.combinations)
+        if request.combinations is not None
+        else None,
     )
 
 
@@ -236,6 +239,14 @@ def create_app(
         core.save_pool(pool_id, pool_configuration(request), expected_version=expected_version)
         return pool(pool_id)
 
+    @app.get("/api/pools/{pool_id}/combinations/{combination_id}")
+    def combination(pool_id: str, combination_id: str, operation_id: str | None = None) -> dict[str, object]:
+        state = core.get_management()
+        result = views.combination(state, pool_id, combination_id, operation_id)
+        if result is None:
+            raise HTTPException(404, "该股池组合或原运行不存在。")
+        return result
+
     @app.post("/api/operations", status_code=202, response_model=schemas.TaskProgress)
     def submit(request: schemas.OperationRequest) -> schemas.TaskProgress:
         if request.action == "pool_poll":
@@ -244,7 +255,13 @@ def create_app(
         action = actions.get(request.action) or OperationAction(request.action)
         return views.task(
             core.submit(
-                OperationRequest(request.request_id, request.target_id or "", action, target_id=request.target_id)
+                OperationRequest(
+                    request.request_id,
+                    request.target_id or "",
+                    action,
+                    target_id=request.target_id,
+                    combination_id=request.combination_id,
+                )
             ),
             include_screening=True,
         )

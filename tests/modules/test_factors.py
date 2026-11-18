@@ -307,6 +307,90 @@ def test_python_plan_scores_only_survivors_and_does_not_backfill(tmp_path: Path)
     reopened.close()
 
 
+def test_scheduled_plans_share_raw_batch_only_within_same_pool_and_strategy(tmp_path: Path) -> None:
+    from contextlib import closing
+
+    from contracts.configuration import CombinationConfiguration, ConfigurationSnapshot
+    from contracts.factors import CandidateScreening, SelectionDecision, SelectionPlan, SelectionRun
+    from contracts.management import AutomationSettings
+    from contracts.pools import CandidateBatch
+    from scheduler.service import SchedulerService
+
+    def reverse_order(run: SelectionRun) -> SelectionDecision:
+        ranked = tuple(reversed(run.candidates))
+        return SelectionDecision(
+            tuple(item.security for item in ranked),
+            tuple(
+                CandidateScreening(item.security, FactorVerdict.PASS, (), "入选。", rank=ranked.index(item) + 1)
+                for item in run.candidates
+            ),
+        )
+
+    registry = FactorRegistry(plans=(SelectionPlan("reverse", "2", "逆序方案", ("以来源逆序入选",), reverse_order),))
+    _, database, scenario, _ = setup(tmp_path, (), registry)
+    with closing(database) as storage:
+        first = scenario.candidates.batch.candidates[0]
+        second = replace(first, security=replace(first.security, code="600001"), source_order=1)
+        batch = replace(scenario.candidates.batch, candidates=(replace(first, source_order=0), second))
+        reads = 0
+
+        class NewBatchSource:
+            def acquire(self, snapshot: ConfigurationSnapshot, trading_date: date) -> CandidateBatch:
+                nonlocal reads
+                reads += 1
+                return replace(
+                    batch,
+                    batch_id=f"batch-{reads}",
+                    pool_id=snapshot.pool_id,
+                    source_id=snapshot.source_id,
+                    trading_date=trading_date,
+                    fetched_at=scenario.clock.now(),
+                )
+
+        source = NewBatchSource()
+        screening = ScreeningService(registry, scenario.clock, calendar_start=date(2026, 11, 1), timeout_seconds=10)
+        workflow = Workflow(
+            storage,
+            scenario.clock,
+            source,
+            screening,
+            FactorMarket(scenario),
+            scenario.rules,
+            scenario.buying,
+            scenario.portfolio,
+            scenario.terminal,
+            scenario.acceptance,
+            rule_inputs=scenario.rule_inputs,
+            mode=ExecutionMode.SIMULATION,
+            send_gate=scenario.send_gate,
+        )
+        app = Application(storage, scenario.clock, workflow, pools=PoolService(source, registry))
+        forward = CombinationConfiguration("forward", "auction_long", True, "10:00", "10:01", 30)
+        reverse = replace(forward, combination_id="reverse", selection_plan="reverse")
+        app.save_pool("pool-1", replace(configuration(), combinations=(forward, reverse)))
+        app.save_pool("pool-2", replace(configuration(), combinations=(reverse,)))
+        app.save_automation_settings(AutomationSettings(5, False))
+        scheduler = SchedulerService(app, scenario.clock)
+        scheduler.rebuild()
+        assert app.run_next() is None
+        scenario.clock.current += timedelta(seconds=30)
+        scenario.clock.seconds += 30
+        scheduler.dispatch()
+        regular, reversed_order, another_pool = app.run_next(), app.run_next(), app.run_next()
+        assert regular is not None and reversed_order is not None and another_pool is not None
+        assert (
+            regular.screening is not None
+            and reversed_order.screening is not None
+            and another_pool.screening is not None
+        )
+        assert regular.context.batch_id == reversed_order.context.batch_id == "batch-1"
+        assert another_pool.context.batch_id == "batch-3"
+        assert regular.screening.ordered == (first.security, second.security)
+        assert reversed_order.screening.ordered == another_pool.screening.ordered == (second.security, first.security)
+        assert len({item.context.operation_id for item in (regular, reversed_order, another_pool)}) == 3
+        assert not scenario.terminal.sent
+
+
 def test_volume_ratio_preserves_window_boundary_and_persistent_explanations(tmp_path: Path) -> None:
     app, storage, scenario, market = setup(tmp_path, (factor("volume_ratio", period=2, threshold=2),))
     task = screen(app)

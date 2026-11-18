@@ -73,6 +73,7 @@ class PoolDay:
     trading_date: date
     batch: CandidateBatch | None
     latest: CandidateBatch
+    source_id: str | None = None
 
 
 @dataclass(frozen=True)

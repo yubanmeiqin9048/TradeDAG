@@ -28,6 +28,7 @@ def dump_scheduler(state: SchedulerState) -> str:
                     item.configuration_version,
                     item.generation,
                     item.epoch,
+                    *([item.request.combination_id] if item.request.combination_id else []),
                 ]
                 for item in state.admissions
             ],
@@ -84,7 +85,13 @@ def load_scheduler(payload: str) -> SchedulerState:
         raise ValueError("时间暂停范围重复。")
     admissions = tuple(
         ScheduledTrigger(
-            OperationRequest(item[0], item[1], OperationAction(item[2]), OperationTrigger.AUTOMATIC),
+            OperationRequest(
+                item[0],
+                item[1],
+                OperationAction(item[2]),
+                OperationTrigger.AUTOMATIC,
+                combination_id=item[7] if len(item) == 8 else None,
+            ),
             datetime.fromisoformat(item[3]),
             item[4],
             item[5],

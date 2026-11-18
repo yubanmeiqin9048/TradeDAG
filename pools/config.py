@@ -43,12 +43,13 @@ def validate(configuration: PoolConfiguration, factors: FactorConfigurationValid
     """
     config = configuration
     _require(isinstance(config.name, str) and bool(config.name.strip()) and len(config.name) <= 80, "name")
-    _require(config.source in SOURCE_IDS, "source")
     _require(_integer(config.processing_order, 1, 9999), "processing_order")
-    _require(type(config.polling_enabled) is bool, "polling_enabled")
-    _require(_time(config.polling_start), "polling_start")
-    _require(_time(config.polling_end) and config.polling_end > config.polling_start, "polling_end")
-    _require(_integer(config.polling_interval_seconds, 1, 86400), "polling_interval_seconds")
+    if config.combinations is None:
+        _require(config.source in SOURCE_IDS, "source")
+        _require(type(config.polling_enabled) is bool, "polling_enabled")
+        _require(_time(config.polling_start), "polling_start")
+        _require(_time(config.polling_end) and config.polling_end > config.polling_start, "polling_end")
+        _require(_integer(config.polling_interval_seconds, 1, 86400), "polling_interval_seconds")
     _require(config.sort in ("source", "open_rise_asc", "open_rise_desc"), "sort")
     _require(isinstance(config.factors, tuple), "factors")
     seen: set[str] = set()

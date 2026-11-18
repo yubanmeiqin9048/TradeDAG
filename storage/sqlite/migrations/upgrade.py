@@ -25,6 +25,7 @@ from storage.sqlite.records import (
     load_ledger,
     load_pool_day,
     load_task,
+    pool_day_key,
 )
 from storage.sqlite.recovery_records import dump_recovery, load_recovery
 from storage.sqlite.scheduler_records import dump_scheduler, load_scheduler
@@ -80,7 +81,7 @@ RECOVERY_KEYS = {
 
 def _configuration_payload(value: Any, version: int) -> list[Any]:
     length = 9 if version in (8, 9) else 11
-    if not isinstance(value, list) or len(value) not in ({length, 12} if version == 12 else {length}):
+    if not isinstance(value, list) or len(value) not in ({length, 12, 13} if version == 12 else {length}):
         raise ValueError("配置记录与声明版本不匹配。")
     converted = value + [None, []] if length == 9 else value
     if json.loads(dump_configuration(load_configuration(json.dumps(converted)))) != converted:
@@ -94,7 +95,7 @@ def _task_payload(value: Any, version: int) -> list[Any]:
         not isinstance(value, list)
         or len(value) != (15 if old else 20)
         or not isinstance(value[0], list)
-        or len(value[0]) != (6 if old else 7)
+        or len(value[0]) not in ({6} if old else {7, 8} if version == 12 else {7})
     ):
         raise ValueError("任务或请求记录与声明版本不匹配。")
     value[2] = _configuration_payload(value[2], version)
@@ -186,8 +187,15 @@ def _validate_records(connection: sqlite3.Connection, version: int, *, scheduler
     for pool_id, trading_date, payload in connection.execute("SELECT pool_id,trading_date,payload FROM pool_days"):
         day = load_pool_day(payload)
         if (
-            day.pool_id != pool_id
+            pool_day_key(day.pool_id, day.source_id) != pool_id
             or day.trading_date.isoformat() != trading_date
+            or day.source_id is not None
+            and any(
+                batch is not None
+                and (batch.pool_id, batch.source_id, batch.trading_date)
+                != (day.pool_id, day.source_id, day.trading_date)
+                for batch in (day.batch, day.latest)
+            )
             or json.loads(dump_pool_day(day)) != json.loads(payload)
         ):
             raise ValueError

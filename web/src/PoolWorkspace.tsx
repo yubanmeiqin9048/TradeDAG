@@ -8,7 +8,7 @@ const states: Record<string, string> = { passed: "通过", rejected: "淘汰", u
 const taskStates: Record<string, string> = { queued: "等待执行", running: "执行中", waiting: "等待当天发布", completed: "已完成", blocked: "已阻止", failed: "失败", interrupted: "中断，待核对" };
 const sortNames: Record<string, string> = { source: "来源顺序", open_rise_asc: "开盘涨幅升序", open_rise_desc: "开盘涨幅降序" };
 
-export function PlanDirectory({ listing, selectedId, onChoose }: { listing: PoolListing; selectedId: string; onChoose: (pool: PoolDetail | null) => void }) {
+export function PlanDirectory({ listing, selectedId, selectedCombination, onChoose }: { listing: PoolListing; selectedId: string; selectedCombination?: string | null; onChoose: (pool: PoolDetail | null, combinationId?: string) => void }) {
   const [query, setQuery] = useState("");
   const sources = [...listing.sources, ...listing.pools.filter(pool => !listing.sources.some(source => source.key === pool.configuration.source)).map(pool => ({ key: pool.configuration.source, name: pool.configuration.source }))].filter((source, index, all) => all.findIndex(item => item.key === source.key) === index);
   const matches = listing.pools.filter(pool => pool.configuration.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
@@ -16,13 +16,16 @@ export function PlanDirectory({ listing, selectedId, onChoose }: { listing: Pool
     <div className="directory-heading"><h2>选股方案</h2><Button variant="outline" onClick={() => onChoose(null)}><Plus size={16} aria-hidden="true" />新建</Button></div>
     <label className="directory-search"><Search size={17} aria-hidden="true" /><input aria-label="搜索方案名称" placeholder="搜索方案名称" value={query} onChange={event => setQuery(event.target.value)} /></label>
     <div className="directory-provider"><Database size={18} aria-hidden="true" /><strong>gushi</strong><span>股池来源</span></div>
-    <div className="directory-groups">{sources.filter(source => !query.trim() || matches.some(pool => pool.configuration.source === source.key)).map(source => <details key={source.key} open className="directory-group">
+    <div className="directory-groups">{matches.filter(pool => pool.configuration.combinations != null).map(pool => <details key={pool.pool_id} open className="directory-group">
+      <summary><ChevronRight size={14} className="directory-chevron" aria-hidden="true" /><Folder size={17} aria-hidden="true" /><span>{pool.configuration.name}</span><small>股池</small></summary>
+      <div className="directory-plans">{pool.configuration.combinations?.map(combo => <button key={combo.combination_id} type="button" aria-pressed={selectedId === pool.pool_id && selectedCombination === combo.combination_id} onClick={() => onChoose(pool, combo.combination_id)}><span className="plan-dot" /><span>{listing.sources.find(source => source.key === combo.source)?.name ?? combo.source} · {listing.selection_plans?.find(plan => plan.plan_id === combo.selection_plan)?.name ?? (combo.selection_plan && combo.selection_plan !== "configured" ? combo.selection_plan : "表单方案")}{!combo.polling_enabled && <span className="combination-state">已停用</span>}</span></button>)}
+      {!pool.configuration.combinations?.length && <button type="button" aria-pressed={selectedId === pool.pool_id} onClick={() => onChoose(pool)}>股池详情</button>}</div>
+    </details>)}{sources.filter(source => matches.some(pool => pool.configuration.combinations == null && pool.configuration.source === source.key) || (!query.trim() && !listing.pools.some(pool => pool.configuration.combinations != null))).map(source => <details key={source.key} open className="directory-group">
       <summary><ChevronRight size={14} className="directory-chevron" aria-hidden="true" /><Folder size={17} aria-hidden="true" /><span>{source.name}</span><small>外部策略</small></summary>
-      <div className="directory-plans">{matches.filter(pool => pool.configuration.source === source.key).map(pool => <button key={pool.pool_id} type="button" aria-pressed={selectedId === pool.pool_id} onClick={() => onChoose(pool)}><span className="plan-dot" /><span>{pool.configuration.name}</span></button>)}
+      <div className="directory-plans">{matches.filter(pool => pool.configuration.combinations == null && pool.configuration.source === source.key).map(pool => <button key={pool.pool_id} type="button" aria-pressed={selectedId === pool.pool_id} onClick={() => onChoose(pool)}><span className="plan-dot" /><span>{pool.configuration.name}</span></button>)}
         {!listing.pools.some(pool => pool.configuration.source === source.key) && <p>尚无方案</p>}</div>
     </details>)}</div>
     {!matches.length && <p className="directory-empty">{query.trim() ? "没有匹配的方案。试试其他名称。" : "新建方案，配置选股规则。"}</p>}
-    <p className="directory-footnote">每个方案独立保存规则</p>
   </aside>;
 }
 
@@ -82,7 +85,7 @@ export function StockWorkspace({ pool, progress }: { pool: PoolDetail; progress:
   useEffect(() => { if (showDetail) inspector.current?.focus(); }, [showDetail, stockCode]);
   const candidates = [...(pool.batch?.candidates ?? [])].sort((a, b) => a.source_order - b.source_order);
   const screening = pool.screening?.batch_id === pool.batch?.batch_id ? pool.screening : null;
-  const current = Boolean(screening && screening.configuration_version === pool.version && !pool.stale);
+  const current = Boolean(screening && (pool.combination_id || screening.configuration_version === pool.version) && !pool.stale);
   const results = new Map(screening?.results.map(result => [result.stock_code, result]) ?? []);
   const visible = candidates.filter(candidate => filter === "all" || (results.get(candidate.stock_code)?.status ?? "pending") === filter);
   const stock = candidates.find(candidate => candidate.stock_code === stockCode);
@@ -127,8 +130,8 @@ export function StockWorkspace({ pool, progress }: { pool: PoolDetail; progress:
         </div>
       </aside>}
     </div>
-    <details className="batch-evidence"><summary>批次与筛选记录<ArrowRight size={14} aria-hidden="true" /></summary><p>{pool.message}</p><p>最近成功：{time(pool.last_success)} · 最近尝试：{time(pool.last_attempt)}</p>{pool.batch && <dl className="batch-meta"><div><dt>请求 / 返回日期</dt><dd>{pool.batch.requested_date} / {pool.batch.trading_date} · {pool.batch.date_validation === "valid" ? "日期校验通过" : "日期校验待核对"}</dd></div><div><dt>批次</dt><dd>{pool.batch.batch_id}</dd></div><div><dt>来源 / 获取时间</dt><dd>{pool.batch.source} · {time(pool.batch.fetched_at)}</dd></div><div><dt>批次配置</dt><dd>v{pool.batch.configuration_version}</dd></div></dl>}
-      {pool.screening && <div><p>筛选：{pool.screening.trading_date} · 配置 v{pool.screening.configuration_version} · {time(pool.screening.created_at)} · 批次 {pool.screening.batch_id}</p><SelectionAudit round={pool.screening} /></div>}
+    <details className="batch-evidence"><summary>批次与筛选记录<ArrowRight size={14} aria-hidden="true" /></summary>{!pool.combination_id && <p>{pool.message}</p>}<p>最近成功：{time(pool.last_success)} · 最近尝试：{time(pool.last_attempt)}</p>{pool.batch && <dl className="batch-meta"><div><dt>请求 / 返回日期</dt><dd>{pool.batch.requested_date} / {pool.batch.trading_date} · {pool.batch.date_validation === "valid" ? "日期校验通过" : "日期校验待核对"}</dd></div><div><dt>批次</dt><dd>{pool.batch.batch_id}</dd></div><div><dt>来源 / 获取时间</dt><dd>{pool.batch.source} · {time(pool.batch.fetched_at)}</dd></div><div><dt>批次配置</dt><dd>v{pool.batch.configuration_version}</dd></div></dl>}
+      {pool.screening && <div><p>筛选：{pool.screening.trading_date} · 配置 v{pool.screening.configuration_version} · {time(pool.screening.created_at)} · 批次 {pool.screening.batch_id}</p>{pool.screening.selection && <p>实际方案：{pool.screening.selection.plan_id} · v{pool.screening.selection.version}</p>}<SelectionAudit round={pool.screening} /></div>}
     </details>
   </>;
 }

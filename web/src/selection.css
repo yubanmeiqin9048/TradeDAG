@@ -49,6 +49,9 @@
 .directory-plans button:hover { background: #f0f6f8; }
 .directory-plans button[aria-pressed=true] { background: #e2f3f5; color: #103b4b; font-weight: 650; }
 .directory-plans button > span:last-child { overflow-wrap: anywhere; }
+.combination-state { display: block; color: #52627b; font-size: 12px; font-weight: 500; }
+.combination-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 12px; color: #52627b; }
+.combination-summary strong { color: var(--foreground); }
 .plan-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: #bdccd9; }
 .directory-plans button[aria-pressed=true] .plan-dot { background: #4c9ca6; }
 .directory-plans p, .directory-empty { font-size: 13px; color: #5c6c82; padding: 10px; }

@@ -154,6 +154,7 @@ class OperationRequest:
     security: Security | None = None
     resume_order_id: str | None = None
     target_id: str | None = None
+    combination_id: str | None = None
 
 
 @dataclass(frozen=True)

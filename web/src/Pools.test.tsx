@@ -8,6 +8,32 @@ const pool = { pool_id: "auction", configuration, version: 2, saved_at: "2026-11
   effective_from: "后续轮次使用此版本；已接收的任务继续使用原版本。", batch: null,
   stale: false, last_success: null, last_attempt: null, error_code: null, message: "尚未拉取当天候选。", tasks: [], versions: [] };
 
+test("左树只读取所选组合，停用组合仍显示历史任务", async () => {
+  window.localStorage.clear();
+  const alpha = { ...configuration, combination_id: "alpha", polling_enabled: false };
+  const beta = { ...configuration, combination_id: "beta", source: "morning_star" };
+  const endpoints: string[] = [];
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    expect(init?.method ?? "GET").toBe("GET");
+    if (url === "/api/orders") return { ok: true, json: async () => ({ orders: [], pauses: [], fills: [] }) };
+    if (url.startsWith("/api/pools/auction/combinations/")) {
+      endpoints.push(url);
+      const combo = url.endsWith("alpha") ? alpha : beta;
+      return { ok: true, json: async () => ({ ...pool, configuration: combo, combination_id: combo.combination_id,
+        message: combo === alpha ? "甲的历史运行" : "乙的运行", stale: combo === alpha }) };
+    }
+    return { ok: true, json: async () => ({ pools: [{ ...pool, configuration: { ...configuration, combinations: [beta, alpha] } }],
+      sources: [{ key: "auction_long", name: "竞价多头策略" }, { key: "morning_star", name: "早晨之星" }] }) };
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<Pools />);
+  expect(await screen.findByText("乙的运行")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /竞价多头策略.*已停用/ }));
+  expect(await screen.findByText("甲的历史运行")).toBeVisible();
+  expect(screen.queryByText("乙的运行")).not.toBeInTheDocument();
+  expect(endpoints).toEqual(expect.arrayContaining(["/api/pools/auction/combinations/beta", "/api/pools/auction/combinations/alpha"]));
+});
+
 test("股池显式保存，字段错误保留输入，成功显示版本及后续轮次生效", async () => {
   const fetcher = vi.fn(async (_url: string, init?: RequestInit) => {
     if (_url === "/api/orders") return { ok: true, json: async () => ({ orders: [], pauses: [], fills: [] }) };

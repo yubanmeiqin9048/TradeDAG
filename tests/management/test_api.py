@@ -186,6 +186,98 @@ def test_full_screening_is_projected_with_original_dates_units_and_evidence(tmp_
     storage.close()
 
 
+def test_combination_view_isolates_runs_and_retains_disabled_history(tmp_path: Path) -> None:
+    from contextlib import closing
+    from datetime import date
+
+    from contracts.common import Exchange, Security
+    from contracts.configuration import ConfigurationSnapshot
+    from contracts.pools import BatchStatus, Candidate, CandidateBatch
+    from management.views import configuration as project_configuration
+    from storage.sqlite.repositories import SQLiteStorage
+    from tests.fakes.scenario import Scenario
+    from tests.modules.test_pools import application, configuration
+
+    scenario = Scenario()
+
+    class StrategySource:
+        def acquire(self, snapshot: ConfigurationSnapshot, trading_date: date) -> CandidateBatch:
+            code = "000002" if snapshot.source_id == "morning_star" else "000003"
+            return CandidateBatch(
+                f"batch-{snapshot.source_id}",
+                snapshot.pool_id,
+                snapshot.source_id,
+                trading_date,
+                scenario.clock.now(),
+                (Candidate(Security(Exchange.SZ, code, True), 0), Candidate(scenario.security, 1)),
+                BatchStatus.VALID,
+            )
+
+    directory = tmp_path / "data"
+    with closing(SQLiteStorage.initialize(directory, scenario.snapshot, scenario.storage.get_ledger())) as storage:
+        core = application(scenario, storage, StrategySource())
+        client = http_client(core)
+        payload = project_configuration(configuration())
+        assert payload is not None
+        combo = {
+            "combination_id": "a",
+            "source": "auction_long",
+            "polling_enabled": True,
+            "polling_start": "09:50",
+            "polling_end": "10:20",
+            "polling_interval_seconds": 30,
+        }
+        payload["combinations"] = [combo, {**combo, "combination_id": "b", "source": "morning_star"}]
+        assert client.put("/api/pools/pool-1", headers={**ORIGIN, "If-Match": "1"}, json=payload).status_code == 200
+
+        def submit(combination: str, request_id: str) -> dict:
+            response = client.post(
+                "/api/operations",
+                headers=ORIGIN,
+                json={
+                    "request_id": request_id,
+                    "action": "pull_and_screen",
+                    "target_id": "pool-1",
+                    "combination_id": combination,
+                },
+            )
+            assert response.status_code == 202, response.text
+            return response.json()
+
+        first = submit("a", "a-1")
+        next_result = core.run_next()
+        assert next_result is not None and next_result.screening is not None
+        assert submit("a", "a-1")["operation_id"] == first["operation_id"]
+        other = submit("b", "b-1")
+        assert core.run_next() is not None
+        rerun = submit("a", "a-2")
+        assert core.run_next() is not None
+        assert rerun["operation_id"] != first["operation_id"]
+        assert client.get(f"/api/operations/{rerun['operation_id']}").json()["batch_id"] == "batch-auction_long"
+        assert client.get(f"/api/operations/{other['operation_id']}").json()["batch_id"] == "batch-morning_star"
+        combo["polling_enabled"] = False
+        assert client.put("/api/pools/pool-1", headers={**ORIGIN, "If-Match": "2"}, json=payload).status_code == 200
+        assert not scenario.terminal.sent
+
+    scenario.clock.current = scenario.clock.current.replace(day=17)
+    with closing(SQLiteStorage.open(directory)) as storage:
+        core = application(scenario, storage, StrategySource())
+        client = http_client(core)
+        first_path = "/api/pools/pool-1/combinations/a"
+        alpha = client.get(first_path).json()
+        beta = client.get("/api/pools/pool-1/combinations/b").json()
+        assert not alpha["configuration"]["polling_enabled"] and alpha["stale"]
+        assert [item["stock_code"] for item in alpha["batch"]["candidates"]] == ["000003", "000001"]
+        assert [item["stock_code"] for item in beta["batch"]["candidates"]] == ["000002", "000001"]
+        assert [item["operation_id"] for item in alpha["tasks"]] == [first["operation_id"], rerun["operation_id"]]
+        assert [item["operation_id"] for item in beta["tasks"]] == [other["operation_id"]]
+        assert (
+            client.get(first_path, params={"operation_id": first["operation_id"]}).json()["screening"]["operation_id"]
+            == first["operation_id"]
+        )
+        assert client.get(first_path, params={"operation_id": other["operation_id"]}).status_code == 404
+
+
 def test_buy_retry_requires_zero_fill_terminal_state_uses_current_budget_and_original_target(tmp_path: Path) -> None:
     from contracts.core import OperationRequest, OrderState, TaskStatus
     from contracts.terminal import OrderEvidence, OrderStatus, Side

@@ -54,6 +54,7 @@ from storage.sqlite.records import (
     load_ledger,
     load_pool_day,
     load_task,
+    pool_day_key,
 )
 from storage.sqlite.recovery_records import dump_recovery, load_recovery
 from storage.sqlite.scheduler_records import dump_scheduler, load_scheduler
@@ -206,7 +207,10 @@ def open_database(path: Path, *, maintenance: bool = False) -> Engine:
                     raise ValueError
             for record in session.scalars(select(PoolDayRecord)):
                 day = load_pool_day(record.payload)
-                if day.pool_id != record.pool_id or day.trading_date.isoformat() != record.trading_date:
+                if (
+                    pool_day_key(day.pool_id, day.source_id) != record.pool_id
+                    or day.trading_date.isoformat() != record.trading_date
+                ):
                     raise ValueError
             for record in session.scalars(select(AcceptanceEvidenceRecord)):
                 if load_acceptance(record.payload).evidence_id != record.evidence_id:

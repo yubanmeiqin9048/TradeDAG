@@ -70,17 +70,17 @@ class MemoryTransaction:
         validate_recovery_facts(state, self._recovery)
         self._recovery = state
 
-    def get_pool_day(self, pool_id: str, trading_date: date) -> PoolDay | None:
+    def get_pool_day(self, pool_id: str, trading_date: date, source_id: str | None = None) -> PoolDay | None:
         """
         返回暂存或原有的日期记录。
         """
-        return self._pool_days.get((pool_id, trading_date))
+        return self._pool_days.get((pool_id, trading_date, source_id))
 
     def put_pool_day(self, day: PoolDay) -> None:
         """
         暂存日期记录，退出未提交时丢弃。
         """
-        self._pool_days[(day.pool_id, day.trading_date)] = day
+        self._pool_days[(day.pool_id, day.trading_date, day.source_id)] = day
 
     def get_task(self, request_id: str) -> TaskProgress | None:
         """
@@ -176,7 +176,7 @@ class MemoryStorage:
     def __init__(self, configuration: ConfigurationSnapshot, ledger: Ledger) -> None:
         self._tasks: dict[str, TaskProgress] = {}
         self._configurations = {configuration.pool_id: configuration}
-        self._pool_days: dict[tuple[str, date], PoolDay] = {}
+        self._pool_days: dict[tuple[str, date, str | None], PoolDay] = {}
         self._ledger = ledger
         self._recovery = RecoveryState()
         self._scheduler = SchedulerState()
