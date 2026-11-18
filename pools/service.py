@@ -5,7 +5,12 @@
 from dataclasses import replace
 from datetime import date
 
-from contracts.configuration import ConfigurationSnapshot, FactorConfigurationValidator, PoolConfiguration
+from contracts.configuration import (
+    ConfigurationSnapshot,
+    FactorConfigurationValidator,
+    PoolConfiguration,
+    SelectionIdentity,
+)
 from contracts.pools import BatchStatus, CandidateBatch, CandidateSource, PoolDay
 from pools.config import validate
 
@@ -24,6 +29,13 @@ class PoolService:
         非法配置抛出 ContractViolation；不改变有效版本。
         """
         validate(configuration, self._factors)
+        self.selection_identity(configuration)
+
+    def selection_identity(self, configuration: PoolConfiguration | None) -> SelectionIdentity:
+        """
+        固定已注册方案版本及规则，不运行 Python 方案。
+        """
+        return self._factors.selection_identity(configuration)
 
     def acquire(self, snapshot: ConfigurationSnapshot, trading_date: date) -> CandidateBatch:
         """

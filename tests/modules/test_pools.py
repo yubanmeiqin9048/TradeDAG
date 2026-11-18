@@ -15,6 +15,7 @@ from contracts.configuration import (
     BuyingConfiguration,
     FactorConfiguration,
     PoolConfiguration,
+    SelectionIdentity,
     SellingConfiguration,
     TimedSell,
 )
@@ -36,6 +37,15 @@ class FactorValidator:
     """
     注入的因子定义合同替身，仅承认样例标识和显式阈值。
     """
+
+    @staticmethod
+    def selection_identity(configuration: PoolConfiguration | None) -> SelectionIdentity:
+        """
+        返回本测试使用的表单方案身份。
+        """
+        from factors.configured_plan import identity
+
+        return identity(configuration, "")
 
     def validate(self, factors: tuple[FactorConfiguration, ...]) -> None:
         """

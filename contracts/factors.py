@@ -1,5 +1,5 @@
 """
-完整三态筛选结果和通过统一行情准备只读输入的筛选合同。
+单股数值因子、Python 选股方案和逐股审计合同。
 """
 
 from collections.abc import Callable, Mapping
@@ -21,7 +21,7 @@ from contracts.market import (
     MarketIssue,
     OpeningResult,
 )
-from contracts.pools import CandidateBatch
+from contracts.pools import Candidate, CandidateBatch
 
 
 class FactorVerdict(StrEnum):
@@ -32,6 +32,7 @@ class FactorVerdict(StrEnum):
     PASS = "pass"
     REJECT = "reject"
     UNCOMPUTABLE = "uncomputable"
+    NOT_RUN = "not_run"
 
 
 @dataclass(frozen=True)
@@ -63,12 +64,19 @@ class FactorInputs:
 @dataclass(frozen=True)
 class FactorValue:
     """
-    数据充分时的有限指标、比较条件和判断；计算失败由筛选器隔离。
+    有限指标与数值含义；行情证据由输入适配器保留。
     """
 
     value: Decimal
-    condition: str
-    passed: bool
+    basis: str
+
+
+@dataclass(frozen=True)
+class FactorUnavailable:
+    """
+    单股指标不可计算及其原因，不代表正常淘汰。
+    """
+
     reason: str
 
 
@@ -82,7 +90,7 @@ class FactorDefinition:
     name: str
     validate_parameters: Callable[[Mapping[str, Decimal]], None]
     requirements: Callable[[Mapping[str, Decimal]], FactorRequirement]
-    evaluate: Callable[[FactorInputs, Mapping[str, Decimal]], FactorValue]
+    evaluate: Callable[[FactorInputs, Mapping[str, Decimal]], FactorValue | FactorUnavailable]
     parameters: tuple[tuple[str, str, str], ...] = ()
     custom: bool = False
 
@@ -107,6 +115,7 @@ class FactorCatalog:
 
     items: tuple[FactorCatalogItem, ...] = ()
     failures: tuple[tuple[str, str], ...] = ()
+    plans: tuple[tuple[str, str, str], ...] = ()
 
 
 class FactorCatalogReader(Protocol):
@@ -142,6 +151,8 @@ class FactorResult:
     opening: OpeningResult | None = None
     calendar: CalendarResult | None = None
     history_issues: tuple[MarketIssue, ...] = ()
+    step: str = ""
+    basis: str = ""
 
     @property
     def opening_version(self) -> str | None:
@@ -161,12 +172,15 @@ class FactorResult:
 @dataclass(frozen=True)
 class CandidateScreening:
     """
-    一只候选的全部启用项结果，顺序沿用配置，不短路。
+    单股最终处置、步骤证据，以及截取或后置剔除前的原排名。
     """
 
     security: Security
     verdict: FactorVerdict
     factors: tuple[FactorResult, ...]
+    reason: str = ""
+    score: Decimal | None = None
+    rank: int | None = None
 
 
 @dataclass(frozen=True)
@@ -177,6 +191,43 @@ class ScreeningResult:
 
     context: RunContext
     candidates: tuple[CandidateScreening, ...]
+    ordered: tuple[Security, ...] | None = None
+    blocked_reason: str = ""
+
+
+@dataclass(frozen=True)
+class SelectionRun:
+    """
+    方案按自己的步骤使用只读批次与单股测量；不提供行情客户端或下单能力。
+    """
+
+    candidates: tuple[Candidate, ...]
+    measure: Callable[[Candidate, str, str, tuple[tuple[str, Decimal], ...]], FactorResult]
+
+
+@dataclass(frozen=True)
+class SelectionDecision:
+    """
+    顺序由方案明确给出；审计须覆盖原批次。阻断时不得给出候选。
+    """
+
+    ordered: tuple[Security, ...]
+    audit: tuple[CandidateScreening, ...]
+    blocked_reason: str = ""
+
+
+@dataclass(frozen=True)
+class SelectionPlan:
+    """
+    可复用的普通 Python 方案；版本与规则随任务固定，回调仅取得只读输入。
+    """
+
+    plan_id: str
+    version: str
+    name: str
+    rules: tuple[str, ...]
+    select: Callable[[SelectionRun], SelectionDecision]
+    code_digest: str = ""
 
 
 class Screening(Protocol):

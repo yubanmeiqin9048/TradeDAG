@@ -48,29 +48,36 @@ class BuyingService:
         buying = config.buying
         items: dict[Security, BuyItem] = {}
         eligible: list[BuyingInput] = []
+        order = {security: index for index, security in enumerate(screening.ordered or ())}
         for result, value in zip(screening.candidates, inputs, strict=True):
             reason = value.reason
-            if result.verdict != FactorVerdict.PASS:
+            if (screening.ordered is not None and result.security not in order) or result.verdict != FactorVerdict.PASS:
                 reason = "因子筛选未通过。"
             elif not result.security.confirmed:
                 reason = "证券身份未确认。"
             elif result.security in capacity.blocked:
                 reason = "全账户已有持仓或未决预占，禁止重复买入。"
-            elif config.sort != "source" and (
-                value.opening is None
-                or value.opening.status != ResultStatus.AVAILABLE
-                or not value.opening.version
-                or not value.opening.opening.usable
-                or not value.opening.preclose.usable
-                or value.opening.percent is None
-                or not value.opening.percent.is_finite()
+            elif (
+                screening.ordered is None
+                and config.sort != "source"
+                and (
+                    value.opening is None
+                    or value.opening.status != ResultStatus.AVAILABLE
+                    or not value.opening.version
+                    or not value.opening.opening.usable
+                    or not value.opening.preclose.usable
+                    or value.opening.percent is None
+                    or not value.opening.percent.is_finite()
+                )
             ):
                 reason = "同版本开盘指标未确认，不能排序。"
             if reason:
                 items[result.security] = BuyItem(result.security, reason, opening=value.opening)
             else:
                 eligible.append(value)
-        if config.sort != "source":
+        if screening.ordered is not None:
+            eligible.sort(key=lambda value: order[value.security])
+        elif config.sort != "source":
             eligible.sort(
                 key=lambda value: (
                     value.opening.percent if value.opening and value.opening.percent is not None else Decimal(0)

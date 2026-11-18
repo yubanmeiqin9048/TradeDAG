@@ -195,6 +195,118 @@ def screen(app: Application, request_id: str = "screen") -> TaskProgress:
     return task
 
 
+@pytest.mark.parametrize("case", ["opening", "rejected", "empty", "pending", "failed", "conflict"])
+def test_pull_and_screen_distinguishes_blocked_and_empty_results(tmp_path: Path, case: str) -> None:
+    from contracts.pools import BatchStatus
+
+    app, storage, scenario, market = setup(
+        tmp_path,
+        (factor("yesterday_change", threshold=0 if case == "rejected" else 10), factor("opening_change", threshold=0)),
+    )
+    stock = replace(scenario.candidates.batch.candidates[0], source_opening_change=Decimal(-3))
+    batch_status = BatchStatus(case) if case in ("pending", "failed", "conflict") else BatchStatus.VALID
+    scenario.candidates.batch = replace(
+        scenario.candidates.batch, candidates=() if case == "empty" else (stock,), status=batch_status
+    )
+    market.opening_valid = False
+    app.submit(OperationRequest(case, "pool-1", OperationAction.PULL_AND_SCREEN))
+    result = app.run_next()
+    assert result is not None and result.screening is not None and result.batch is not None
+    assert result.screening.ordered == ()
+    assert bool(result.screening.blocked_reason) == (case not in ("rejected", "empty"))
+    if case == "opening":
+        assert result.batch.candidates[0].source_opening_change == Decimal(-3)
+        assert result.screening.candidates[0].factors[-1].verdict == FactorVerdict.UNCOMPUTABLE
+        assert result.screening.candidates[0].factors[-1].value is None
+    elif case == "rejected":
+        row = result.screening.candidates[0]
+        assert row.verdict == FactorVerdict.REJECT and row.factors[-1].verdict == FactorVerdict.NOT_RUN
+    elif case == "empty":
+        assert result.status == TaskStatus.COMPLETED and not result.screening.candidates
+    else:
+        assert result.screening.candidates[0].verdict == FactorVerdict.NOT_RUN
+    assert not scenario.terminal.sent
+    storage.close()
+
+
+def test_python_plan_scores_only_survivors_and_does_not_backfill(tmp_path: Path) -> None:
+    from contracts.factors import CandidateScreening, SelectionDecision, SelectionPlan, SelectionRun
+
+    def select(run: SelectionRun) -> SelectionDecision:
+        first, second, third, fourth = run.candidates
+        measurements = {
+            stock.security: run.measure(stock, "example", "yesterday_change", ()) for stock in run.candidates
+        }
+        survivors = tuple(stock for stock in run.candidates if measurements[stock.security].value == 10)
+        score = Decimal(len(survivors))
+        ranked = sorted(survivors, key=lambda stock: stock.source_order, reverse=True)
+        chosen = ranked[:2]
+        return SelectionDecision(
+            tuple(stock.security for stock in chosen if stock != third),
+            tuple(
+                CandidateScreening(
+                    stock.security,
+                    FactorVerdict.PASS if stock in chosen and stock != third else FactorVerdict.REJECT,
+                    (measurements[stock.security],),
+                    "已入选。" if stock == fourth else "测试方案明确剔除或未入选。",
+                    score if stock in ranked else None,
+                    ranked.index(stock) + 1 if stock in ranked else None,
+                )
+                for stock in (first, second, third, fourth)
+            ),
+        )
+
+    registry = FactorRegistry(
+        plans=(SelectionPlan("test-selection", "2", "测试方案", ("等分评分，同分逆序，截取后二次剔除",), select),)
+    )
+    app, storage, scenario, market = setup(tmp_path, (), registry)
+    app.save_pool("pool-1", replace(configuration(), selection_plan="test-selection"))
+    template = scenario.candidates.batch.candidates[0]
+    candidates = tuple(
+        replace(template, security=replace(template.security, code=f"60000{index}"), source_order=index)
+        for index in range(1, 5)
+    )
+    scenario.candidates.batch = replace(scenario.candidates.batch, candidates=candidates)
+    original = market.history
+
+    class PerStockMarket(FactorMarket):
+        def history(self, request: HistoryRequest, deadline: Deadline, *, refresh: bool = False) -> HistoryResult:
+            result = original(request, deadline, refresh=refresh)
+            if request.security == candidates[0].security:
+                bar = result.bars[-1]
+                return replace(
+                    result,
+                    bars=(
+                        replace(
+                            bar,
+                            fields=tuple(
+                                replace(item, value=Decimal(6)) if item.field == DailyField.CLOSE else item
+                                for item in bar.fields
+                            ),
+                        ),
+                    ),
+                )
+            return result
+
+    market.__class__ = PerStockMarket
+    app.submit(OperationRequest("python-plan", "pool-1", OperationAction.PULL_AND_SCREEN))
+    task = app.run_next()
+    assert task is not None and task.status == TaskStatus.COMPLETED and task.screening is not None
+    assert task.snapshot.selection is not None and task.snapshot.selection.version == "2"
+    assert task.screening.ordered == (candidates[3].security,)
+    assert [(row.rank, row.score) for row in task.screening.candidates] == [
+        (None, None),
+        (3, Decimal(3)),
+        (2, Decimal(3)),
+        (1, Decimal(3)),
+    ]
+    assert not scenario.terminal.sent
+    storage.close()
+    reopened = SQLiteStorage.open(tmp_path / "data")
+    assert reopened.get_task("python-plan") == task
+    reopened.close()
+
+
 def test_volume_ratio_preserves_window_boundary_and_persistent_explanations(tmp_path: Path) -> None:
     app, storage, scenario, market = setup(tmp_path, (factor("volume_ratio", period=2, threshold=2),))
     task = screen(app)
@@ -390,12 +502,12 @@ def local_file(directory: Path, key: str, evaluate: str, requirement: str = "Fac
     "callback",
     [
         "    return {'passed': True}",
-        "    return FactorValue(Decimal('NaN'), '指标', True, '非法样例')",
-        "    return FactorValue(Decimal('Infinity'), '指标', True, '非法样例')",
-        "    return FactorValue(Decimal(1), '指标', 1, '非法样例')",
+        "    return FactorValue(Decimal('NaN'), '指标')",
+        "    return FactorValue(Decimal('Infinity'), '指标')",
+        "    return FactorValue(Decimal(1), 1)",
         "    raise RuntimeError('内部秘密不可回显')",
-        "    parameters['threshold'] = Decimal(99)\n    return FactorValue(Decimal(1), '指标', True, '非法样例')",
-        "    inputs.trading_date = None\n    return FactorValue(Decimal(1), '指标', True, '非法样例')",
+        "    parameters['threshold'] = Decimal(99)\n    return FactorValue(Decimal(1), '指标')",
+        "    inputs.trading_date = None\n    return FactorValue(Decimal(1), '指标')",
     ],
 )
 def test_local_invalid_results_and_input_mutation_are_isolated(tmp_path: Path, callback: str) -> None:
@@ -440,7 +552,7 @@ def test_local_load_once_failure_and_duplicate_only_block_related_configuration(
         directory,
         "local",
         "    if inputs.security.code == '000001':\n        raise RuntimeError('内部错误')\n"
-        "    return FactorValue(Decimal(3), '指标 ≤ 阈值', True, '可信本地通过。')",
+        "    return FactorValue(Decimal(3), '可信本地算例。')",
     )
     registry = FactorRegistry(directory)
     path.write_text("raise RuntimeError('启动加载失败')", encoding="utf-8")
@@ -529,8 +641,7 @@ def test_history_input_is_frozen_and_failed_local_factor_keeps_following_factor(
     path = local_file(
         directory,
         "local",
-        "    inputs.history[0].fields[0].value = Decimal(99)\n"
-        "    return FactorValue(Decimal(1), '指标', True, '输入写入样例')",
+        "    inputs.history[0].fields[0].value = Decimal(99)\n    return FactorValue(Decimal(1), '输入写入样例')",
         "FactorRequirement(1, (DailyField.CLOSE, DailyField.TRADING))",
     )
     path.write_text("from contracts.market import DailyField\n" + path.read_text(encoding="utf-8"), encoding="utf-8")

@@ -70,9 +70,11 @@ SDK 基准固定为 **eltdx 3.3.5** 和 **BaoStock 0.9.4**。eltdx 主供、BaoS
 
 行情默认使用 eltdx 内置服务器列表，首次请求才连接，不在启动时测速。已有配置中的 `host`/`port` 仍会覆盖默认列表；`127.0.0.1:7709` 仅适用于本机确有行情服务的场景，使用内置列表时删除这两个字段并重启。双源、分页和排队共用本次总截止时间；BaoStock 的连接、发送和每次接收也受该截止限制，主源耗尽预算后不会重新为补源分配时间。
 
-七项因子为 `volume_ratio`、`cumulative_change`、`yesterday_change`、`opening_change`、`ma_deviation`、`average_amount`、`range_amplitude`。参数无隐含默认值；成交额参数单位万元、标准指标单位元。启用项按配置顺序全部计算：有淘汰则总体淘汰，否则有不可计算则总体不可计算，其余通过。无因子时仍执行交易检查。调整后的价格形态和累计变化不表示实际持有收益。
+七项因子为 `volume_ratio`、`cumulative_change`、`yesterday_change`、`opening_change`、`ma_deviation`、`average_amount`、`range_amplitude`。因子只计算单股数值；选股方案决定阈值、评分、同分顺序、截取及后置剔除。当前表单方案按保存的条件依次筛选，已淘汰项可跳过后续步骤，仍可能改变入选或顺序的未决数据阻断整轮。成交额条件以万元填写，指标单位元。调整后的价格形态和累计变化不表示实际持有收益。
 
-可信本地 Python 文件公开 `FACTOR: contracts.factors.FactorDefinition`，包含唯一标识、名称、`validate_parameters`、`requirements`、`evaluate` 和参数目录。输入为只读 `FactorInputs`，参数为 Decimal 映射，结果为有限 `FactorValue`；需求用 `FactorRequirement` 声明历史窗口、字段和开盘。仅启动加载；加载失败或重复标识阻止相关配置，单项计算失败继续其他项。只安装审核过的代码，同进程可信执行不提供沙箱或热加载。接口见 [合同](contracts/factors.py)。
+配置的本地因子目录下，每个可信 Python 文件可公开一个 `FACTOR: FactorDefinition` 或 `PLAN: SelectionPlan`。因子用 `FactorRequirement` 声明所需行情，从只读 `FactorInputs` 和 Decimal 参数计算 `FactorValue(value, basis)`，或返回 `FactorUnavailable(reason)`。选股方案声明标识、版本、规则和 `select(run)`；通过 `run.measure(candidate, step, factor_id, parameters)` 取得带证据的单股数值，计算参数只传指标需要的字段。方案返回 `SelectionDecision(ordered, audit, blocked_reason)`，审计按来源顺序覆盖原批次并保留已取的证据，阻断时不得交付买入候选。同一方案可被多个股池引用。文件只在启动时加载，修改规则应更新版本并重新保存配置；只安装审核过的代码。接口见 [选股合同](contracts/factors.py)。
+
+股池页「拉取并筛选」只生成有序买入候选与逐股审计。「买入检查」单独执行。相同请求标识查询原任务，主动重跑产生新的运行；任务进度可查原方案版本、规则和审核结果。保存当前股池配置需要带编辑时的 `If-Match` 修订号，新建使用 `0`；冲突后刷新当前配置。
 
 ## 核对、维护与单次切换
 

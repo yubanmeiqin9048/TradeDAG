@@ -2,6 +2,8 @@
 不携带凭据或具体客户端的不可变业务配置快照。
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -27,6 +29,12 @@ class FactorConfigurationValidator(Protocol):
     def validate(self, factors: tuple[FactorConfiguration, ...]) -> None:
         """
         校验全部引用定义和启用项参数，不执行因子计算。
+        """
+        ...
+
+    def selection_identity(self, configuration: PoolConfiguration | None) -> SelectionIdentity:
+        """
+        取得注册方案的版本与实际规则，不执行选股。
         """
         ...
 
@@ -88,6 +96,19 @@ class PoolConfiguration:
     factors: tuple[FactorConfiguration, ...] = ()
     buying: BuyingConfiguration | None = None
     selling: SellingConfiguration | None = None
+    selection_plan: str = "configured"
+
+
+@dataclass(frozen=True)
+class SelectionIdentity:
+    """
+    接纳时固定的选股方案版本及其可读规则；本地代码另固定文件内容摘要。
+    """
+
+    plan_id: str
+    version: str
+    rules: tuple[str, ...]
+    code_digest: str = ""
 
 
 @dataclass(frozen=True)
@@ -118,3 +139,4 @@ class ConfigurationSnapshot:
     configuration: PoolConfiguration | None = None
     saved_at: datetime | None = None
     history: tuple[ConfigurationRevision, ...] = ()
+    selection: SelectionIdentity | None = None

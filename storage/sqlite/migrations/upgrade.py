@@ -80,7 +80,7 @@ RECOVERY_KEYS = {
 
 def _configuration_payload(value: Any, version: int) -> list[Any]:
     length = 9 if version in (8, 9) else 11
-    if not isinstance(value, list) or len(value) != length:
+    if not isinstance(value, list) or len(value) not in ({length, 12} if version == 12 else {length}):
         raise ValueError("配置记录与声明版本不匹配。")
     converted = value + [None, []] if length == 9 else value
     if json.loads(dump_configuration(load_configuration(json.dumps(converted)))) != converted:

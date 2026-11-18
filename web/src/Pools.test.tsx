@@ -54,8 +54,7 @@ test("拉取使用稳定请求并展示候选缺失、过期数据和任务配�
   render(<Pools />);
   await screen.findByLabelText("方案名称");
   fireEvent.click(screen.getByRole("tab", { name: "股票与任务" }));
-  if (!screen.getByText("任务与单步操作").closest("details")?.open) fireEvent.click(screen.getByText("任务与单步操作"));
-  fireEvent.click(screen.getByRole("button", { name: "查询原拉取任务" }));
+  fireEvent.click(screen.getByRole("button", { name: "查询原拉取并筛选" }));
   expect(await screen.findByText("凯撒文化")).toBeVisible();
   expect(screen.getByText("数据过期：保留最近成功结果，仅供查看；不用于当前交易。")).toBeVisible();
   fireEvent.click(screen.getByText("批次与筛选记录"));
@@ -130,7 +129,7 @@ test("预算费用显式保存，买入检查保留稳定请求并显示预占�
 test("拉取并筛选直接执行同一股池，买入前确认作用池且配置离开可取消", async () => {
   window.localStorage.clear();
   const actions: unknown[] = [];
-  const task = { operation_id: "pull-direct", request_id: "r1", action: "pull_candidates", configuration_version: 2, status: "completed", message: "拉取完成" };
+  const task = { operation_id: "pull-direct", request_id: "r1", action: "pull_and_screen", configuration_version: 2, status: "completed", message: "筛选完成" };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/orders") return { ok: true, json: async () => ({ orders: [], pauses: [], fills: [] }) };
     if (url === "/api/operations") { const payload = JSON.parse(init!.body as string); actions.push(payload); return { ok: true, json: async () => ({ ...task, action: payload.action, request_id: payload.request_id, operation_id: payload.action === "screen_candidates" ? "screen-direct" : "pull-direct" }) }; }
@@ -144,40 +143,37 @@ test("拉取并筛选直接执行同一股池，买入前确认作用池且配�
   fireEvent.click(screen.getByRole("tab", { name: "股票与任务" }));
   fireEvent.click(screen.getByRole("button", { name: "拉取并筛选" }));
   expect(await screen.findByText("筛选完成")).toBeVisible();
-  expect(actions).toEqual([expect.objectContaining({ action: "pull_candidates", target_id: "auction" }), expect.objectContaining({ action: "screen_candidates", target_id: "auction" })]);
+  expect(actions).toEqual([expect.objectContaining({ action: "pull_and_screen", target_id: "auction" })]);
   expect(confirm).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("tab", { name: "预算与计划" }));
   fireEvent.click(screen.getByRole("button", { name: "立即买入检查" }));
   expect(confirm).toHaveBeenCalledWith(expect.stringContaining("竞价股池"));
-  expect(actions).toHaveLength(2); confirm.mockRestore();
+  expect(actions).toHaveLength(1); confirm.mockRestore();
 });
 
-test("拉取并筛选刷新后续接同一子请求，网络不明时不新建第二次筛选", async () => {
+test("拉取并筛选响应丢失时刷新后重试原请求", async () => {
   window.localStorage.clear();
-  let ready = false;
   const screens: string[] = [];
-  const pull = { operation_id: "p-reload", action: "pull_candidates", status: "running", configuration_version: 2, message: "拉取中" };
+  const task = { operation_id: "p-reload", action: "pull_and_screen", status: "completed", configuration_version: 2, message: "原筛选完成" };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/orders") return { ok: true, json: async () => ({ orders: [], fills: [], pauses: [] }) };
     if (url === "/api/operations") {
       const payload = JSON.parse(init!.body as string);
-      if (payload.action === "pull_candidates") return { ok: true, json: async () => ({ ...pull, request_id: payload.request_id }) };
+      expect(payload.action).toBe("pull_and_screen");
       screens.push(payload.request_id);
       if (screens.length === 1) throw new Error("超时");
-      return { ok: true, json: async () => ({ ...pull, operation_id: "s-reload", action: "screen_candidates", status: "completed", message: "原筛选完成" }) };
+      return { ok: true, json: async () => ({ ...task, request_id: payload.request_id }) };
     }
-    if (url === "/api/operations/p-reload") return { ok: true, json: async () => ({ ...pull, status: ready ? "completed" : "running" }) };
-    if (url === "/api/operations/s-reload") return { ok: true, json: async () => ({ ...pull, operation_id: "s-reload", action: "screen_candidates", status: "completed", message: "原筛选完成" }) };
+    if (url === "/api/operations/p-reload") return { ok: true, json: async () => task };
     return { ok: true, json: async () => ({ pools: [pool], sources: [] }) };
   }));
-  let mounted = render(<Pools />); await screen.findByLabelText("方案名称");
+  const mounted = render(<Pools />); await screen.findByLabelText("方案名称");
   fireEvent.click(screen.getByRole("tab", { name: "股票与任务" }));
   fireEvent.click(screen.getByRole("button", { name: "拉取并筛选" }));
-  await screen.findByText("拉取中"); mounted.unmount(); ready = true;
-  mounted = render(<Pools />); await screen.findByLabelText("方案名称");
   await screen.findByRole("alert"); mounted.unmount();
   render(<Pools />); await screen.findByLabelText("方案名称");
   fireEvent.click(screen.getByRole("tab", { name: "股票与任务" }));
+  fireEvent.click(screen.getByRole("button", { name: "查询原拉取并筛选" }));
   expect(await screen.findByText("原筛选完成")).toBeVisible();
   expect(screens).toHaveLength(2); expect(screens[0]).toBe(screens[1]);
 });

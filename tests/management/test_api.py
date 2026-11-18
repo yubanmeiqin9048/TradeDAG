@@ -121,21 +121,28 @@ def test_pool_validation_preserves_exact_fields_global_versions_and_original_sna
     client = http_client(core)
     payload = configuration(valid_configuration())
     assert payload is not None
-    saved = client.put("/api/pools/pool-1", json=payload, headers=ORIGIN)
+    saved = client.put("/api/pools/pool-1", json=payload, headers={**ORIGIN, "If-Match": "1"})
     assert saved.status_code == 200 and saved.json()["version"] == 2
     queued = client.post(
         "/api/operations", json={"request_id": "old", "action": "buy_check", "target_id": "pool-1"}, headers=ORIGIN
     ).json()
     bad = {**payload, "polling_end": "09:00"}
-    invalid = client.put("/api/pools/pool-1", json=bad, headers=ORIGIN)
+    invalid = client.put("/api/pools/pool-1", json=bad, headers={**ORIGIN, "If-Match": "2"})
     assert invalid.status_code == 422 and invalid.json()["fields"] == ["body.polling_end"]
     bad = {**payload, "factors": [{"factor_id": "volume_ratio", "enabled": True, "parameters": {"period": 2}}]}
-    invalid = client.put("/api/pools/pool-1", json=bad, headers=ORIGIN)
+    invalid = client.put("/api/pools/pool-1", json=bad, headers={**ORIGIN, "If-Match": "2"})
     assert invalid.status_code == 422 and "body.factors.0.parameters.threshold" in invalid.json()["fields"]
-    other = client.put("/api/pools/pool-2", json={**payload, "name": "另一个池"}, headers=ORIGIN).json()
+    other = client.put(
+        "/api/pools/pool-2", json={**payload, "name": "另一个池"}, headers={**ORIGIN, "If-Match": "0"}
+    ).json()
     assert other["version"] == 3
-    updated = client.put("/api/pools/pool-1", json={**payload, "name": "新版"}, headers=ORIGIN).json()
-    assert updated["version"] == 4 and [item["version"] for item in updated["versions"]] == [1, 2, 4]
+    updated = client.put(
+        "/api/pools/pool-1", json={**payload, "name": "新版"}, headers={**ORIGIN, "If-Match": "2"}
+    ).json()
+    stale = client.put("/api/pools/pool-1", json=payload, headers={**ORIGIN, "If-Match": "2"})
+    assert stale.status_code == 409 and "刷新" in stale.text
+    assert updated["version"] == 4 and "versions" not in updated
+    assert client.get("/api/pools/pool-1").json()["configuration"]["name"] == "新版"
     assert client.get("/api/overview").json()["configuration_version"] == 4
     assert (
         client.get(f"/api/operations/{queued['operation_id']}").json()["configuration_snapshot"]["name"]
@@ -146,8 +153,6 @@ def test_pool_validation_preserves_exact_fields_global_versions_and_original_sna
     reopened = SQLiteStorage.open(tmp_path / "data")
     old_task = reopened.get_task("old")
     assert old_task is not None and old_task.snapshot.version == 2
-    with reopened.transaction() as transaction:
-        assert [item.version for item in transaction.get_configuration("pool-1").history] == [1, 2]
     reopened.close()
 
 
@@ -159,12 +164,18 @@ def test_full_screening_is_projected_with_original_dates_units_and_evidence(tmp_
         (factor("volume_ratio", period=2, threshold=2), factor("average_amount", period=2, lower=25, upper=25)),
     )
     client = http_client(core)
-    for action in ("pull_candidates", "screen_candidates"):
-        accepted = client.post(
-            "/api/operations", json={"request_id": action, "action": action, "target_id": "pool-1"}, headers=ORIGIN
-        ).json()
-        core.run_next()
-        assert client.get(f"/api/operations/{accepted['operation_id']}").json()["status"] == "completed"
+    payload = {"request_id": "first", "action": "pull_and_screen", "target_id": "pool-1"}
+    accepted = client.post("/api/operations", json=payload, headers=ORIGIN)
+    assert accepted.status_code == 202
+    core.run_next()
+    first = client.get(f"/api/operations/{accepted.json()['operation_id']}").json()
+    assert first["status"] == "completed" and first["batch_id"]
+    assert client.post("/api/operations", json=payload, headers=ORIGIN).json() == first
+    rerun = client.post("/api/operations", json={**payload, "request_id": "second"}, headers=ORIGIN).json()
+    core.run_next()
+    second = client.get(f"/api/operations/{rerun['operation_id']}").json()
+    assert second["operation_id"] != first["operation_id"] and second["batch_id"] == first["batch_id"]
+    assert not client.get("/api/orders").json()["orders"]
     detail = client.get("/api/pools/pool-1").json()
     assert detail["screening"]["results"][0]["status"] == "passed"
     factors = detail["screening"]["results"][0]["factors"]
