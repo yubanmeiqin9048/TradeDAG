@@ -64,9 +64,9 @@ def historical_directory(tmp_path: Path, layout: str) -> tuple[Path, SchedulerSt
         )
         assert transaction.commit() == CommitOutcome.COMMITTED
     storage.close()
-    version = int(layout.split("-")[0])
-    scheduler = layout in ("11-53", "12")
-    recovery_v2 = layout in ("11-54", "12")
+    version = DATABASE_VERSION if layout == "current" else int(layout.split("-")[0])
+    scheduler = layout in ("11-53", "12", "current")
+    recovery_v2 = layout in ("11-54", "12", "current")
     directory = tmp_path / "data"
     with closing(sqlite3.connect(directory / "trading.sqlite3")) as connection, connection:
         connection.execute("UPDATE database_identity SET database_version=?", (version,))
@@ -254,7 +254,7 @@ def test_false_labels_and_nested_contracts_refuse_all_maintenance_before_mutatio
 
 
 def test_restore_retains_newer_generations_time_pauses_and_append_only_scheduler_facts(tmp_path: Path) -> None:
-    directory, prior = historical_directory(tmp_path, "12")
+    directory, prior = historical_directory(tmp_path, "current")
     backup = tmp_path / "backup"
     assert main(["backup", "--data-dir", str(directory), "--backup", str(backup)]) == 0
     storage = SQLiteStorage.open(directory)

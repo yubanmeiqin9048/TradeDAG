@@ -204,6 +204,7 @@ def _pool_configuration(value: PoolConfiguration) -> dict[str, object]:
         "polling_end": value.polling_end,
         "polling_interval_seconds": value.polling_interval_seconds,
         "sort": value.sort,
+        **({"legacy_mapping_reason": value.legacy_mapping_reason} if value.legacy_mapping_reason else {}),
         **({"selection_plan": value.selection_plan} if value.selection_plan != "configured" else {}),
         **(
             {
@@ -295,6 +296,7 @@ def _read_pool_configuration(value: Any) -> PoolConfiguration:
         else None,
         value.get("selection_plan", "configured"),
         tuple(CombinationConfiguration(*item) for item in value["combinations"]) if "combinations" in value else None,
+        value.get("legacy_mapping_reason", ""),
     )
 
 

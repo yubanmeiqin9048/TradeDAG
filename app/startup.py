@@ -1,5 +1,5 @@
 """
-数据目录锁内的首次初始化与本机配置读取。
+数据目录锁内的首次初始化、受支持升级与本机配置读取。
 """
 
 from datetime import UTC, datetime
@@ -9,23 +9,30 @@ from uuid import uuid4
 
 from app.config import IMPLEMENTATIONS, LocalConfiguration, load_configuration
 from app.data_directory import DataDirectory
+from app.maintenance import MaintenanceService
 from app.permissions import restrict_to_current_user
 from contracts.configuration import ConfigurationSnapshot, PoolConfiguration
 from contracts.portfolio import Ledger
-from storage.config import CONFIGURATION_FILE, DATABASE_FILE
+from storage.config import CONFIGURATION_FILE, DATABASE_FILE, DATABASE_VERSION
 from storage.sqlite.maintenance_guard import check_guard
+from storage.sqlite.migrations.upgrade import read_identity
 from storage.sqlite.repositories import SQLiteStorage
 
 
 def prepare_directory(locked: DataDirectory) -> LocalConfiguration:
     """
-    在调用方持有的目录锁内初始化全新现场；已有现场只读取，不补件或升级。
+    在调用方持有的目录锁内初始化全新现场或安全升级已识别的旧现场。
     """
     directory = locked.path
     check_guard(directory)
     if not any(item.name != DataDirectory.LOCK_FILE for item in directory.iterdir()):
         _initialize(directory)
-    return load_configuration(directory)
+        return load_configuration(directory)
+    config = load_configuration(directory)
+    version, _ = read_identity(directory)
+    if version != DATABASE_VERSION:
+        MaintenanceService().upgrade_locked(locked, config.terminal.account_id)
+    return config
 
 
 def _initialize(directory: Path) -> None:

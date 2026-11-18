@@ -113,6 +113,7 @@ class PoolConfiguration:
     selling: SellingConfiguration | None = None
     selection_plan: str = "configured"
     combinations: tuple[CombinationConfiguration, ...] | None = None
+    legacy_mapping_reason: str = ""
 
 
 @dataclass(frozen=True)
