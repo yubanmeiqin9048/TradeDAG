@@ -35,7 +35,7 @@ from storage.sqlite.backups import (
     validate_records,
 )
 from storage.sqlite.maintenance_guard import check_guard, clear_guard, write_guard
-from storage.sqlite.migrations.upgrade import read_identity, upgrade_database
+from storage.sqlite.migrations.upgrade import read_identity
 from storage.sqlite.repositories import SQLiteStorage
 
 
@@ -127,12 +127,31 @@ class MaintenanceService:
                     return self._restore(directory, backup.absolute())
                 if command == "migrate":
                     check_guard(directory)
-                    return self._migrate(directory)
+                    version, _ = read_identity(directory)
+                    if version == DATABASE_VERSION:
+                        self._validate_configuration(directory)
+                        return "当前已为最新新格式，无需迁移。"
+                    self._migrate(directory, version)
+                    return "新格式显式迁移完成。"
                 raise ContractViolation("未知停机维护命令。")
             except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, SQLAlchemyError):
                 raise StorageUnavailable(
                     "停机维护失败，原现场及维护标记已保留，请核查权限、备份和文件完整性。"
                 ) from None
+
+    def upgrade_locked(self, locked: DataDirectory, account_id: str) -> None:
+        """
+        在调用方持有的目录锁内升级已核验的旧库，失败保留维护现场。
+        """
+        try:
+            check_guard(locked.path)
+            version, _ = read_identity(locked.path, expected_account=account_id)
+            if version == DATABASE_VERSION:
+                return
+            protect_files(locked.path)
+            self._migrate(locked.path, version)
+        except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, SQLAlchemyError):
+            raise StorageUnavailable("本机升级未完成，请保留原现场、备份和维护标记供核查。") from None
 
     def backup_running(self, directory: Path) -> tuple[str, BackupManifest]:
         """
@@ -323,26 +342,18 @@ class MaintenanceService:
         self._install(directory, stage, "restore", source.recovery_id)
         return "新格式恢复完成；自动买卖均关闭，请完整补核后单独恢复范围。"
 
-    def _migrate(self, directory: Path) -> str:
-        version, _ = read_identity(directory)
-        if version == DATABASE_VERSION:
-            validate_records(directory)
-            self._validate_configuration(directory)
-            return "当前已为最新新格式，无需迁移。"
+    def _migrate(self, directory: Path, version: int) -> None:
         root = directory / f"maintenance-{uuid4().hex}"
         private_directory(root)
         preserved, stage = root / "before-migrate", root / "staging"
         private_directory(preserved)
         create_backup(directory, preserved)
+        validate_backup(preserved)
         self._validate_configuration(preserved)
         private_directory(stage)
         write_guard(directory, "migrate", original_version=version, preserved_id=str(preserved.relative_to(directory)))
-        for name in FILES:
-            shutil.copyfile(preserved / name, stage / name)
-        upgrade_database(stage)
-        validate_records(stage)
+        stage_backup(preserved, stage)
         self._install(directory, stage, "migrate", root.name)
-        return "新格式显式迁移完成。"
 
     def _install(self, directory: Path, stage: Path, operation: str, identity: str) -> None:
         protect_files(stage)

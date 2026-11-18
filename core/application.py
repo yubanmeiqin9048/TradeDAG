@@ -292,6 +292,13 @@ class Application:
                 previous = None
             if expected_version is not None and expected_version != (previous.version if previous else 0):
                 raise ContractViolation("股池配置已更新，请刷新后重新编辑。")
+            if (
+                previous is not None
+                and previous.configuration is not None
+                and previous.configuration.legacy_mapping_reason
+                and not configuration.combinations
+            ):
+                raise ContractViolation("请明确保存外部策略、选股方案和轮询组合。", fields=("combinations",))
             version = max((item.version for item in transaction.configurations()), default=0) + 1
             revisions = []
             for item in configuration.combinations or ():

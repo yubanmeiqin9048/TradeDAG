@@ -11,6 +11,7 @@ const blankConfiguration: PoolConfiguration = { name: "", source: "", processing
 const time = (value: string | null) => value ? new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "—";
 const viewKey = (poolId: string, combo: string | null) => combo === null ? poolId : `${poolId}/${combo}`;
 const comboPath = (poolId: string, combo: string, operation?: string) => `/api/pools/${encodeURIComponent(poolId)}/combinations/${encodeURIComponent(combo)}${operation ? `?operation_id=${encodeURIComponent(operation)}` : ""}`;
+const legacySortNames: Record<string, string> = { source: "来源顺序", open_rise_asc: "开盘涨幅升序", open_rise_desc: "开盘涨幅降序" };
 
 export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
   const resource = useResource<PoolListing>("/api/pools");
@@ -37,6 +38,9 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
   const targetKey = viewKey(poolId, combinationId);
   const noOperationTarget = !selected || selected.archived || (draft.combinations != null && combinationId === null);
   const buyAuthority = combinationId ? selected?.automatic_buy_enabled : automationBuy;
+  const legacyMapping = selected?.legacy_mapping;
+  const legacy = legacyMapping?.configuration;
+  const needsCombination = legacy && (!draft.combinations?.length || draft.combinations.some(combo => !combo.source || !combo.selection_plan || !combo.polling_start || !combo.polling_end || combo.polling_interval_seconds < 1));
 
   const refresh = useCallback(async () => { const [next] = await Promise.all([resource.refresh(), lifecycle.refresh()]); return next; }, [resource.refresh, lifecycle.refresh]);
 
@@ -49,7 +53,7 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
     setSelected(combo === null ? pool : null); setPoolId(id); setCombinationId(combo); setHistoryId(undefined);
     setDraft(config); setBaseline(JSON.stringify(config)); setRevision(pool?.version ?? 0);
     setFields([]); setError(""); setFeedback(""); setProgress(null);
-    setTab(pool ? "candidates" : "configuration"); setDirectoryOpen(false);
+    setTab(pool && !pool.legacy_mapping ? "candidates" : "configuration"); setDirectoryOpen(false);
     setPending(window.localStorage.getItem(`pending-pool-${key}`));
     setPendingBuy(window.localStorage.getItem(`pending-buy-${key}`));
     const operation = window.localStorage.getItem(`last-pool-operation-${key}`);
@@ -105,6 +109,7 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
         ?? saved.configuration.combinations?.[0]?.combination_id ?? null;
       if (combo !== combinationId) load(saved, combo ?? undefined);
       else if (combo === null) setSelected(saved);
+      if (legacy) setTab("configuration");
       setDraft(saved.configuration); setBaseline(JSON.stringify(saved.configuration)); setRevision(saved.version);
       setFeedback(`配置 v${saved.version} 已保存`); changed(); await refresh();
     } catch (reason) {
@@ -184,7 +189,7 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
   function addCombination() {
     const { source, polling_enabled, polling_start, polling_end, polling_interval_seconds, selection_plan } = draft;
     const existing = draft.combinations ?? (source ? [{ combination_id: crypto.randomUUID(), source, polling_enabled, polling_start, polling_end, polling_interval_seconds, selection_plan }] : []);
-    update("combinations", [...existing, { combination_id: crypto.randomUUID(), source: "", polling_enabled: false, polling_start: "", polling_end: "", polling_interval_seconds: 30, selection_plan: "configured" }]);
+    update("combinations", [...existing, { combination_id: crypto.randomUUID(), source: "", polling_enabled: false, polling_start: "", polling_end: "", polling_interval_seconds: legacy ? 0 : 30, selection_plan: legacy ? "" : "configured" }]);
   }
   const invalid = (key: string) => fields.includes(key);
   const input = (key: "name" | "processing_order" | "polling_start" | "polling_end" | "polling_interval_seconds", type = "text") => <div className="form-field">
@@ -203,6 +208,12 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
       <div className="plan-workspace">
       <header className="plan-heading"><div><h1>{selected?.configuration.name ?? (revision ? draft.name : "新建选股方案")}</h1><p>gushi / {listing.sources.find(source => source.key === (selected?.configuration.source ?? draft.source))?.name ?? selected?.configuration.source ?? "选择外部策略"}</p></div><div className="pool-actions"><Button variant="outline" onClick={() => setTab(tab === "configuration" ? "candidates" : "configuration")}>{tab === "configuration" ? "返回股票" : "编辑配置"}</Button><Button disabled={noOperationTarget || busy || ["queued", "running"].includes(progress?.status ?? "")} onClick={() => void pullAndScreen()}><RefreshCw size={16} aria-hidden="true" />{pending ? "查询原拉取并筛选" : "拉取并筛选"}</Button></div></header>
       {(error || resource.error) && <div role="alert" className="error-banner">{error || resource.error}<Button variant="outline" onClick={() => void refreshDraft()}>刷新配置</Button></div>}
+      {legacyMapping && legacy && <aside className="pool-warning" aria-label="旧配置待确认">
+        <strong>旧配置待确认 · 轮询已暂停</strong>
+        <p>{legacyMapping.reason}</p>
+        <dl className="batch-meta"><div><dt>旧外部策略 ID</dt><dd>{legacy.source}</dd></div><div><dt>旧候选排序</dt><dd>{legacySortNames[legacy.sort] ?? legacy.sort}</dd></div>{legacy.selection_plan && legacy.selection_plan !== "configured" && <div><dt>旧选股方案 ID</dt><dd>{legacy.selection_plan}</dd></div>}<div><dt>旧轮询</dt><dd>{legacy.polling_enabled ? "启用" : "停用"} · {legacy.polling_start}–{legacy.polling_end} · {legacy.polling_interval_seconds} 秒</dd></div></dl>
+        {legacy.factors?.length ? <ul>{legacy.factors.map(factor => <li key={factor.factor_id}>{listing.factors?.find(item => item.factor_id === factor.factor_id)?.name ?? factor.factor_id} · {factor.enabled ? "启用" : "停用"}{Object.entries(factor.parameters).map(([key, value]) => ` · ${key}：${value}`)}</li>)}</ul> : null}
+      </aside>}
       {dirty && <p className="pool-warning">有未保存修改；执行操作使用已保存配置 v{selected?.version ?? "—"}。</p>}
       {lifecycle.data?.pauses.filter(pause => pause.scope !== "account" && (!pause.scope.startsWith("sell:") || pause.scope.split(":")[1] === poolId)).map(pause => <p key={pause.scope} className="pool-warning"><a href={`/orders?${pause.scope.startsWith("stock:") ? `stock=${pause.scope.slice(6)}` : `pool=${poolId}&stock=${pause.scope.split(":")[2]}`}`}>{scopeName(pause.scope)}</a>：{pause.message}</p>)}
       <div className="pool-tabs" role="tablist" aria-label="方案详情"><button role="tab" aria-selected={tab === "candidates"} aria-controls="pool-candidates" id="candidates-tab" onClick={() => setTab("candidates")}>股票与任务</button><button role="tab" aria-selected={tab === "configuration"} aria-controls="pool-config" id="config-tab" onClick={() => setTab("configuration")}>方案配置</button><button role="tab" aria-selected={tab === "buying"} aria-controls="pool-buying" id="buying-tab" onClick={() => setTab("buying")}>预算与计划</button></div>
@@ -224,7 +235,7 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
               <label className="checkbox-field"><input type="checkbox" checked={combo.polling_enabled} onChange={event => updateCombination(id, { polling_enabled: event.target.checked })} />启用轮询</label>
               <div className="form-grid">
                 <label className="form-field">外部策略<select value={combo.source} aria-invalid={field("source")} onChange={event => updateCombination(id, { source: event.target.value })}><option value="">请选择外部策略</option>{listing.sources.map(source => <option key={source.key} value={source.key}>{source.name}</option>)}</select></label>
-                <label className="form-field">选股方案<select value={combo.selection_plan ?? "configured"} aria-invalid={field("selection_plan")} onChange={event => updateCombination(id, { selection_plan: event.target.value })}><option value="configured">按当前筛选配置</option>{combo.selection_plan && combo.selection_plan !== "configured" && !listing.selection_plans?.some(plan => plan.plan_id === combo.selection_plan) && <option value={combo.selection_plan}>{combo.selection_plan}（不可用）</option>}{listing.selection_plans?.filter(plan => plan.plan_id !== "configured").map(plan => <option key={plan.plan_id} value={plan.plan_id}>{plan.name} · v{plan.version}</option>)}</select></label>
+                <label className="form-field">选股方案<select value={combo.selection_plan ?? "configured"} aria-invalid={field("selection_plan")} onChange={event => updateCombination(id, { selection_plan: event.target.value })}>{legacy && <option value="">请选择选股方案</option>}<option value="configured">按当前筛选配置</option>{combo.selection_plan && combo.selection_plan !== "configured" && !listing.selection_plans?.some(plan => plan.plan_id === combo.selection_plan) && <option value={combo.selection_plan}>{combo.selection_plan}（不可用）</option>}{listing.selection_plans?.filter(plan => plan.plan_id !== "configured").map(plan => <option key={plan.plan_id} value={plan.plan_id}>{plan.name} · v{plan.version}</option>)}</select></label>
                 {(["polling_start", "polling_end", "polling_interval_seconds"] as const).map(name => <label className="form-field" key={name}>{fieldNames[name]}<input type={name === "polling_interval_seconds" ? "number" : "time"} value={combo[name]} aria-invalid={field(name)} onChange={event => updateCombination(id, name === "polling_interval_seconds" ? { [name]: Number(event.target.value) } : { [name]: event.target.value })} /></label>)}
               </div>
             </fieldset>;
@@ -271,7 +282,7 @@ export default function Pools({ automationBuy }: { automationBuy?: boolean }) {
             <div className="form-field"><label htmlFor="sell-timed-time">定时卖出提交时刻（北京）</label><input id="sell-timed-time" type="time" aria-invalid={invalid('selling.timed.submit_time')} value={draft.selling?.timed?.submit_time ?? ''} onChange={event => update('selling', { ...(draft.selling ?? {}), timed: { trading_days: draft.selling?.timed?.trading_days ?? 0, submit_time: event.target.value } })} /></div>
           </div><p className="section-description">成交日为第 0 日。定时可填 09:20（开盘竞价）、09:30（连续开始）、14:58（收盘竞价）或 09:15–15:00 之前的自定义时刻；到期后遇不可卖会等待，并按恢复时的阶段定价。集合竞价下浮未配置时等待。提交时刻不保证成交价。</p>{fields.some(field => field.startsWith('selling')) && <p role="alert" className="field-error">请检查卖出规则中标出的字段。</p>}</div>
           {fields.length > 0 && <div className="field-error" role="alert"><p>请修正以下字段；本次输入已保留：</p><ul>{fields.map(field => <li key={field}><button type="button" className="field-link" onClick={() => document.querySelector<HTMLElement>(`[aria-invalid=true]`)?.focus()}>{({ "buying.budget_yuan": "本金预算", "buying.allocation": "预算分配", "buying.slots": "槽位数", "buying.commission_rate": "佣金费率", "buying.minimum_commission_yuan": "最低佣金", "buying.transfer_rate": "过户费率", "buying.buy_slippage_pct": "买入滑点", "buying.fee_basis": "费用预估依据" } as Record<string, string>)[field] ?? fieldNames[field as keyof PoolConfiguration] ?? `因子或卖出规则：${field}`}</button></li>)}</ul></div>}
-          <div className="save-bar"><Button type="submit" disabled={busy}>{busy ? "正在处理…" : "保存配置"}</Button><span role="status" className="positive">{feedback}</span></div>
+          <div className="save-bar"><Button type="submit" disabled={busy || Boolean(needsCombination)}>{busy ? "正在处理…" : legacy ? "确认并保存组合" : "保存配置"}</Button><span role="status" className="positive">{feedback}</span></div>
         </form>
         {selected && <p className="section-description">{selected.effective_from}</p>}
       </section>

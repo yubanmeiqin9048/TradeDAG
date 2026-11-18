@@ -78,7 +78,7 @@ def initialize_database(
     check_guard(path)
     path.mkdir(parents=True, exist_ok=True)
     if any(item.name != ".trading.lock" for item in path.iterdir()):
-        raise StorageUnavailable(f"数据目录非空，不能覆盖已有配置或数据库。{REINITIALIZE}")
+        raise StorageUnavailable(f"数据目录非空，不能覆盖已有文件；只有新的空目录才能初始化。{REINITIALIZE}")
     instance_id = str(uuid4())
     write_guard(path, "initialize", database_version=DATABASE_VERSION, instance_id=instance_id)
     database = path / DATABASE_FILE
