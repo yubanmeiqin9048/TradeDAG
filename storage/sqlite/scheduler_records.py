@@ -3,6 +3,7 @@ DB11 独立调度记录的显式映射，保留原任务与坏成交证据的既
 """
 
 import json
+import re
 from datetime import date, datetime
 
 from contracts.core import OperationAction, OperationRequest, OperationTrigger
@@ -28,7 +29,7 @@ def dump_scheduler(state: SchedulerState) -> str:
                     item.configuration_version,
                     item.generation,
                     item.epoch,
-                    *([item.request.combination_id] if item.request.combination_id else []),
+                    *([{"combination_id": item.request.combination_id}] if item.request.combination_id else []),
                 ]
                 for item in state.admissions
             ],
@@ -61,6 +62,21 @@ def dump_scheduler(state: SchedulerState) -> str:
     )
 
 
+def _combination_id(item: list) -> str | None:
+    if len(item) == 7:
+        return None
+    if (
+        len(item) == 8
+        and item[2] == OperationAction.POOL_POLL
+        and isinstance(extension := item[7], dict)
+        and set(extension) == {"combination_id"}
+        and isinstance(value := extension["combination_id"], str)
+        and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", value)
+    ):
+        return value
+    raise ValueError("调度原轮次的组合身份无效。")
+
+
 def load_scheduler(payload: str) -> SchedulerState:
     """
     精确校验当前新格式，未知结构拒绝打开而不改写现场。
@@ -90,7 +106,7 @@ def load_scheduler(payload: str) -> SchedulerState:
                 item[1],
                 OperationAction(item[2]),
                 OperationTrigger.AUTOMATIC,
-                combination_id=item[7] if len(item) == 8 else None,
+                combination_id=_combination_id(item),
             ),
             datetime.fromisoformat(item[3]),
             item[4],
