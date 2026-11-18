@@ -2,12 +2,85 @@
 可控时钟经调度公共入口产生未来轮次，观察同一个核心的可靠任务。
 """
 
+from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 from tests.core.test_buying import buying_scenario
+
+
+def test_committed_combinations_poll_independently_and_reopen_on_future_ticks(tmp_path: Path) -> None:
+    from contracts.management import AutomationSettings
+    from management.views import configuration as project_configuration
+    from scheduler.service import SchedulerService
+    from storage.sqlite.repositories import SQLiteStorage
+    from tests.fakes.scenario import Scenario
+    from tests.management.test_api import ORIGIN, http_client
+    from tests.modules.test_pools import application, configuration
+
+    scenario = Scenario()
+    with closing(
+        SQLiteStorage.initialize(tmp_path / "data", scenario.snapshot, scenario.storage.get_ledger())
+    ) as storage:
+        core = application(scenario, storage)
+        core.save_automation_settings(AutomationSettings(5, False))
+        client = http_client(core)
+        payload = project_configuration(configuration())
+        assert payload is not None
+        payload["combinations"] = [
+            {
+                "combination_id": "a",
+                "source": "auction_long",
+                "polling_enabled": True,
+                "polling_start": "10:00",
+                "polling_end": "10:01",
+                "polling_interval_seconds": 15,
+            },
+            {
+                "combination_id": "b",
+                "source": "morning_star",
+                "polling_enabled": True,
+                "polling_start": "10:00",
+                "polling_end": "10:02",
+                "polling_interval_seconds": 30,
+            },
+        ]
+        scheduler = SchedulerService(core, scenario.clock)
+
+        def save(version: int) -> None:
+            result = client.put("/api/pools/pool-1", headers={**ORIGIN, "If-Match": str(version)}, json=payload)
+            assert result.status_code == 200, result.text
+            scheduler.rebuild()
+
+        def dispatch(seconds: int) -> list[str | None]:
+            scenario.clock.current += timedelta(seconds=seconds)
+            scenario.clock.seconds += seconds
+            count = len(core.get_management().tasks)
+            scheduler.dispatch()
+            return [item.snapshot.combination_id for item in core.get_management().tasks[count:]]
+
+        save(1)
+        assert dispatch(15) == ["a"]
+        combinations = payload["combinations"]
+        assert isinstance(combinations, list)
+        combinations[1]["polling_interval_seconds"] = 40
+        save(2)
+        assert dispatch(15) == ["a"]
+        combinations[1]["polling_interval_seconds"] = 30
+        save(3)
+        assert dispatch(0) == []
+        combinations[0]["polling_enabled"] = False
+        save(4)
+        assert dispatch(15) == []
+        combinations[0]["polling_enabled"] = True
+        save(5)
+        assert dispatch(0) == []
+        assert dispatch(15) == ["b"]
+        assert dispatch(30) == ["b"]
+        assert dispatch(30) == []
+        assert not scenario.terminal.sent
 
 
 def test_http_configuration_triggers_same_core_and_keeps_independent_generation(tmp_path: Path) -> None:

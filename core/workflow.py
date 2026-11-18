@@ -254,7 +254,14 @@ class Workflow:
         if self._time_safety is not None and not self._time_safety.check():
             return False
         with self._storage.transaction() as transaction:
-            config = task.snapshot.configuration
+            current = transaction.get_configuration(task.context.pool_id)
+            if task.snapshot.combination_id is not None:
+                current = current.for_combination(task.snapshot.combination_id)
+                if current is None or current.polling_generation != task.snapshot.polling_generation:
+                    return False
+            elif current != task.snapshot:
+                return False
+            config = current.configuration
             state = transaction.get_scheduler()
             trigger = next(
                 (item for item in state.admissions if item.request.request_id == task.request.request_id), None
@@ -265,7 +272,6 @@ class Workflow:
                 and trigger.epoch == state.epoch
                 and config
                 and config.polling_enabled
-                and transaction.get_configuration(task.context.pool_id) == task.snapshot
                 and now.date() == task.context.trading_date
                 and config.polling_start <= now.strftime("%H:%M") < config.polling_end
             )
@@ -418,15 +424,13 @@ class Workflow:
         """
         context = task.context
         day = context.trading_date
+        source_id = task.snapshot.source_id if task.snapshot.combination_id is not None else None
+        audit_batch = task.request.action == OperationAction.PULL_AND_SCREEN or source_id is not None
         if not self._market.is_trading_date(day) or self._clock.now().astimezone(BEIJING).date() != day:
             blocked = replace(task, status=TaskStatus.BLOCKED, message="本次日期不是已确认交易日或请求已跨日。")
-            return self._save(
-                self._blocked_batch_audit(blocked)
-                if task.request.action == OperationAction.PULL_AND_SCREEN
-                else blocked
-            )
+            return self._save(self._blocked_batch_audit(blocked) if audit_batch else blocked)
         with self._storage.transaction() as transaction:
-            previous = transaction.get_pool_day(context.pool_id, day)
+            previous = transaction.get_pool_day(context.pool_id, day, source_id)
         if previous is not None and previous.batch is not None and previous.batch.source_id != task.snapshot.source_id:
             received = CandidateBatch(
                 str(uuid4()),
@@ -448,13 +452,17 @@ class Workflow:
             or received.trading_date != day
         ):
             blocked = replace(task, status=TaskStatus.BLOCKED, message="来源返回后日期或批次身份不符，未发布结果。")
-            if task.request.action == OperationAction.PULL_AND_SCREEN:
+            if audit_batch:
                 blocked = self._blocked_batch_audit(
-                    replace(blocked, batch=received, context=replace(context, batch_id=received.batch_id))
+                    blocked
+                    if source_id is not None
+                    else replace(blocked, batch=received, context=replace(context, batch_id=received.batch_id))
                 )
             return self._save(blocked)
         with self._storage.transaction() as transaction:
-            record = pools.resolve(transaction.get_pool_day(context.pool_id, day), received)
+            record = replace(
+                pools.resolve(transaction.get_pool_day(context.pool_id, day, source_id), received), source_id=source_id
+            )
             latest = record.latest
             task = replace(
                 task,
@@ -468,7 +476,7 @@ class Workflow:
                 message=latest.reason,
             )
             transaction.put_pool_day(record)
-            if task.request.action == OperationAction.PULL_AND_SCREEN:
+            if audit_batch:
                 if latest.status == BatchStatus.VALID:
                     transaction.put_task(replace(task, status=TaskStatus.QUEUED))
                 else:
@@ -503,11 +511,17 @@ class Workflow:
             or self._clock.now().astimezone(BEIJING).date() != task.context.trading_date
         ):
             return self._save(replace(task, status=TaskStatus.BLOCKED, message="筛选日期不是本次已确认交易日。"))
-        if task.request.action == OperationAction.PULL_AND_SCREEN and task.batch is not None:
+        if task.batch is not None and (
+            task.request.action == OperationAction.PULL_AND_SCREEN or task.snapshot.combination_id is not None
+        ):
             batch = task.batch
         elif published:
             with self._storage.transaction() as transaction:
-                day = transaction.get_pool_day(task.context.pool_id, task.context.trading_date)
+                day = transaction.get_pool_day(
+                    task.context.pool_id,
+                    task.context.trading_date,
+                    task.snapshot.source_id if task.snapshot.combination_id is not None else None,
+                )
             if day is None or day.batch is None or day.latest.status != BatchStatus.VALID:
                 return self._save(
                     replace(task, status=TaskStatus.BLOCKED, message="当天有效完整批次不可用，请先拉取候选。")
@@ -849,7 +863,13 @@ class Workflow:
 
     def _current(self, transaction: Transaction, task: TaskProgress, published: bool) -> bool:
         current = transaction.get_configuration(task.context.pool_id)
-        day = transaction.get_pool_day(task.context.pool_id, task.context.trading_date)
+        day = transaction.get_pool_day(
+            task.context.pool_id,
+            task.context.trading_date,
+            task.snapshot.source_id if task.snapshot.combination_id is not None else None,
+        )
+        if task.snapshot.combination_id is not None:
+            current = current.for_combination(task.snapshot.combination_id)
         return (
             self._clock.now().astimezone(BEIJING).date() == task.context.trading_date
             and current_deadline(self._clock).remaining(self._clock) > 0
@@ -857,7 +877,8 @@ class Workflow:
             and not transaction.get_scheduler().pauses
             and (
                 task.request.action != OperationAction.POOL_POLL
-                or current.configuration is not None
+                or current is not None
+                and current.configuration is not None
                 and current.configuration.polling_enabled
                 and current.configuration.polling_start
                 <= self._clock.now().astimezone(BEIJING).strftime("%H:%M")

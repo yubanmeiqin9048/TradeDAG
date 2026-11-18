@@ -3,7 +3,7 @@
 """
 
 import re
-from dataclasses import fields, is_dataclass
+from dataclasses import fields, is_dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
@@ -13,7 +13,7 @@ from contracts.configuration import PoolConfiguration
 from contracts.core import OperationAction, TaskProgress, TaskStatus
 from contracts.management import ManagementState
 from contracts.market import OpeningResult
-from contracts.pools import PoolView
+from contracts.pools import BatchStatus, PoolDay, PoolView
 from contracts.recovery import ReconciliationAudit
 from management.schemas import TaskProgress as HttpTaskProgress
 
@@ -93,6 +93,7 @@ def task(value: TaskProgress, *, include_screening: bool = False) -> HttpTaskPro
             "configuration_version": value.snapshot.version,
             "configuration_snapshot": configuration(value.snapshot.configuration),
             "selection": plain(value.snapshot.selection),
+            "combination_id": value.snapshot.combination_id,
             "screening": screening(value) if include_screening else None,
             "requested_date": value.context.trading_date,
             "batch_id": value.context.batch_id,
@@ -170,6 +171,7 @@ def screening(value: TaskProgress | None, state: ManagementState | None = None) 
         "batch_id": value.context.batch_id,
         "trading_date": value.context.trading_date.isoformat(),
         "configuration_version": value.snapshot.version,
+        "selection": plain(value.snapshot.selection),
         "created_at": plain(value.created_at),
         "ordered": [item.code for item in value.screening.ordered] if value.screening.ordered is not None else None,
         "blocked_reason": safe_text(value.screening.blocked_reason),
@@ -206,15 +208,25 @@ def buy_plan(value: TaskProgress | None) -> dict[str, object] | None:
     }
 
 
-def pool(value: PoolView, state: ManagementState) -> dict[str, object]:
+def pool(value: PoolView, state: ManagementState, *, run: TaskProgress | None = None) -> dict[str, object]:
     """
     完整池详情，包括旧日仅展示的原批次及最新完整筛选解释。
     """
     snapshot, day = value.configuration, value.day
-    related = tuple(item for item in state.tasks if item.context.pool_id == snapshot.pool_id)
-    latest_screening = next(
-        (item for item in reversed(related) if item.screening and item.snapshot.source_id == snapshot.source_id), None
+    related = tuple(
+        item
+        for item in state.tasks
+        if item.context.pool_id == snapshot.pool_id and item.snapshot.combination_id == snapshot.combination_id
     )
+    latest_screening = (
+        run
+        if snapshot.combination_id is not None
+        else next(
+            (item for item in reversed(related) if item.screening and item.snapshot.source_id == snapshot.source_id),
+            None,
+        )
+    )
+    evidence_tasks = (run,) if run is not None else related if snapshot.combination_id is None else ()
     plans = [buy_plan(item) for item in related if item.buy_items]
     batch = day.batch if day else None
     budget = next((item for item in state.budgets if item.pool_id == snapshot.pool_id), None)
@@ -224,7 +236,7 @@ def pool(value: PoolView, state: ManagementState) -> dict[str, object]:
             opening = next(
                 (
                     factor.opening
-                    for saved in reversed(related)
+                    for saved in reversed(evidence_tasks)
                     if saved.screening
                     for stock in saved.screening.candidates
                     if stock.security == candidate.security
@@ -237,7 +249,7 @@ def pool(value: PoolView, state: ManagementState) -> dict[str, object]:
                 opening = next(
                     (
                         item.opening
-                        for saved in reversed(related)
+                        for saved in reversed(evidence_tasks)
                         for item in saved.buy_items
                         if item.security == candidate.security
                         and item.opening
@@ -282,12 +294,22 @@ def pool(value: PoolView, state: ManagementState) -> dict[str, object]:
             )
     return {
         "pool_id": snapshot.pool_id,
+        "combination_id": snapshot.combination_id,
         "configuration": configuration(snapshot.configuration),
         "version": snapshot.version,
         "selection": plain(snapshot.selection),
         "saved_at": plain(snapshot.saved_at),
         "effective_from": "后续接收的轮次生效，原任务保留原快照。",
-        "stale": batch is not None and batch.trading_date != state.at.astimezone(timezone(timedelta(hours=8))).date(),
+        "stale": batch is not None
+        and (
+            batch.trading_date != state.at.astimezone(timezone(timedelta(hours=8))).date()
+            or run is not None
+            and (
+                run.snapshot.selection != snapshot.selection
+                or run.snapshot.source_id != snapshot.source_id
+                or run.snapshot.polling_generation != snapshot.polling_generation
+            )
+        ),
         "last_success": plain(batch.fetched_at) if batch else None,
         "last_attempt": plain(day.latest.fetched_at) if day else None,
         "error_code": day.latest.status.value if day and day.latest.status.value != "valid" else None,
@@ -298,9 +320,9 @@ def pool(value: PoolView, state: ManagementState) -> dict[str, object]:
             "trading_date": batch.trading_date.isoformat(),
             "requested_date": batch.trading_date.isoformat(),
             "source": batch.source_id,
-            "configuration_version": next(
-                (item.snapshot.version for item in related if item.batch == batch), snapshot.version
-            ),
+            "configuration_version": run.snapshot.version
+            if run is not None
+            else next((item.snapshot.version for item in related if item.batch == batch), snapshot.version),
             "fetched_at": batch.fetched_at.isoformat(),
             "date_validation": "valid",
             "candidates": candidates,
@@ -309,6 +331,8 @@ def pool(value: PoolView, state: ManagementState) -> dict[str, object]:
         else None,
         "tasks": [task(item).model_dump(mode="json", exclude={"screening"}) for item in related],
         "screening": screening(latest_screening, state),
+        "selected_operation_id": run.context.operation_id if run else None,
+        "selected_run_status": run.status.value if run is not None else None,
         "budget": {
             "configured_yuan": str(budget.configured) if budget.configured is not None else None,
             "position_principal_yuan": str(budget.position_principal),
@@ -330,6 +354,57 @@ def pool(value: PoolView, state: ManagementState) -> dict[str, object]:
         "buy_plan": plans[-1] if plans else None,
         "buy_plans": plans,
     }
+
+
+def combination(
+    state: ManagementState, pool_id: str, combination_id: str, operation_id: str | None
+) -> dict[str, object] | None:
+    """
+    只读组合详情；指定运行必须属于该组合，未指定时选择该组合最近取得的结果。
+    """
+    parent = next((item.configuration for item in state.pools if item.configuration.pool_id == pool_id), None)
+    if parent is None:
+        return None
+    related = tuple(
+        item
+        for item in state.tasks
+        if item.context.pool_id == pool_id and item.snapshot.combination_id == combination_id
+    )
+    snapshot = parent.for_combination(combination_id)
+    archived = snapshot is None
+    if snapshot is None:
+        if not related or related[-1].snapshot.configuration is None:
+            return None
+        prior = related[-1].snapshot
+        snapshot = replace(prior, configuration=replace(related[-1].snapshot.configuration, polling_enabled=False))
+    run = next(
+        (
+            item
+            for item in reversed(related)
+            if (
+                item.context.operation_id == operation_id
+                if operation_id is not None
+                else item.request.action in (OperationAction.PULL_AND_SCREEN, OperationAction.POOL_POLL)
+                and (item.batch is not None or item.screening is not None)
+            )
+        ),
+        None,
+    )
+    if operation_id is not None and run is None:
+        return None
+    batch = run.batch if run else None
+    day = (
+        PoolDay(
+            pool_id, batch.trading_date, batch if batch.status == BatchStatus.VALID else None, batch, batch.source_id
+        )
+        if batch
+        else None
+    )
+    result = pool(PoolView(snapshot, day), state, run=run)
+    if archived:
+        result["archived"] = True
+        result["stale"] = True
+    return result
 
 
 def pool_listing(state: ManagementState) -> dict[str, object]:

@@ -5,6 +5,7 @@ export interface TaskProgress {
   configuration_version: number;
   configuration_snapshot?: PoolConfiguration | null;
   selection?: SelectionIdentity | null;
+  combination_id?: string | null;
   screening?: ScreeningRound | null;
   batch_id?: string | null;
   requested_date?: string | null;
@@ -78,6 +79,11 @@ export interface PoolConfiguration {
   buying?: BudgetConfiguration | null;
   selling?: SellConfiguration | null;
   selection_plan?: string;
+  combinations?: CombinationConfiguration[] | null;
+}
+export interface CombinationConfiguration {
+  combination_id: string; source: string; selection_plan?: string; polling_enabled: boolean;
+  polling_start: string; polling_end: string; polling_interval_seconds: number;
 }
 export interface SelectionIdentity { plan_id: string; version: string; rules: string[] }
 export interface BudgetConfiguration {
@@ -107,6 +113,10 @@ export interface PoolDetail {
   account?: { available_cash_yuan: string | null; unreserved_cash_yuan: string | null; message: string };
   buy_plan?: BuyPlan | null; buy_plans?: BuyPlan[];
   selection?: SelectionIdentity | null;
+  combination_id?: string | null;
+  selected_operation_id?: string | null;
+  selected_run_status?: string | null;
+  archived?: boolean;
 }
 export interface BuyPlan { operation_id: string; batch_id: string; screening_operation_id: string; trading_date: string; configuration_version: number; items: { stock_code: string; status: string; reason: string; allocation_yuan: string | null; quantity: number | null; price_yuan: string | null; principal_yuan: string | null; fee_yuan: string | null }[]; message: string; }
 export interface PoolListing { factors?: FactorDefinition[]; factor_failures?: { file: string; message: string }[]; pools: PoolDetail[]; sources: { key: string; name: string }[]; selection_plans?: { plan_id: string; version: string; name: string }[] }
@@ -124,6 +134,7 @@ export interface FactorExplanation {
 export interface ScreeningRound {
   operation_id: string; batch_id: string; trading_date: string; configuration_version: number;
   created_at: string; ordered?: string[] | null; blocked_reason?: string;
+  selection?: SelectionIdentity | null;
   results: { stock_code: string; status: string; reason?: string; score?: string | null; rank?: number | null; factors: FactorExplanation[] }[];
 }
 

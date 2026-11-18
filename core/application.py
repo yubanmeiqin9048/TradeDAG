@@ -11,7 +11,13 @@ from uuid import uuid4
 
 from contracts.acceptance import AcceptanceRecord, ImplementationIdentity
 from contracts.common import Clock, Deadline, RunContext, Side, operation_budget
-from contracts.configuration import ConfigurationRevision, ConfigurationSnapshot, PoolConfiguration
+from contracts.configuration import (
+    CombinationRevision,
+    ConfigurationRevision,
+    ConfigurationSnapshot,
+    PoolConfiguration,
+    configuration_for_combination,
+)
 from contracts.core import (
     OperationAction,
     OperationRequest,
@@ -153,7 +159,7 @@ class Application:
                 request = trigger.request
                 previous = transaction.get_task(request.request_id)
                 if previous:
-                    if (previous.request.action, previous.request.pool_id) != (request.action, request.pool_id):
+                    if previous.request != request:
                         raise RequestConflict("该请求已有不同股池或动作。")
                     tasks.append(previous)
                     continue
@@ -164,8 +170,12 @@ class Application:
                 ):
                     raise ContractViolation("仅接收可信调度轮询、卖出或原单跟踪。")
                 if request != OperationRequest(
-                    request.request_id, request.pool_id, request.action, OperationTrigger.AUTOMATIC
-                ):
+                    request.request_id,
+                    request.pool_id,
+                    request.action,
+                    OperationTrigger.AUTOMATIC,
+                    combination_id=request.combination_id,
+                ) or (request.combination_id is not None and request.action != OperationAction.POOL_POLL):
                     raise ContractViolation("调度请求不得附带人工目标或证券身份。")
                 now = self._clock.now().astimezone(BEIJING)
                 if trigger.epoch != scheduler.epoch or not 0 <= (now - trigger.scheduled_at).total_seconds() < 1:
@@ -176,8 +186,18 @@ class Application:
                     snapshot = ConfigurationSnapshot(str(uuid4()), 0, "", "", Decimal(0), (), 0, False)
                 else:
                     snapshot = transaction.get_configuration(request.pool_id)
+                    if snapshot.version != trigger.configuration_version or scheduler.pauses:
+                        continue
+                    if request.action == OperationAction.POOL_POLL:
+                        if request.combination_id is not None:
+                            combination = snapshot.for_combination(request.combination_id)
+                            if combination is None or trigger.generation != combination.polling_generation:
+                                continue
+                            snapshot = combination
+                        elif snapshot.configuration and snapshot.configuration.combinations is not None:
+                            continue
                     config = snapshot.configuration
-                    if config is None or snapshot.version != trigger.configuration_version or scheduler.pauses:
+                    if config is None:
                         continue
                     if request.action == OperationAction.POOL_POLL and (
                         not config.polling_enabled
@@ -266,9 +286,25 @@ class Application:
                 previous = None
             if expected_version is not None and expected_version != (previous.version if previous else 0):
                 raise ContractViolation("股池配置已更新，请刷新后重新编辑。")
+            version = max((item.version for item in transaction.configurations()), default=0) + 1
+            revisions = []
+            for item in configuration.combinations or ():
+                effective = configuration_for_combination(configuration, item)
+                selection = self._pools.selection_identity(effective)
+                prior = previous.for_combination(item.combination_id) if previous else None
+                generation = version
+                if (
+                    prior
+                    and prior.configuration
+                    and prior.source_id == item.source
+                    and prior.selection == selection
+                    and prior.configuration.polling_enabled == item.polling_enabled
+                ):
+                    generation = prior.polling_generation
+                revisions.append(CombinationRevision(item.combination_id, selection, generation))
             snapshot = ConfigurationSnapshot(
                 str(uuid4()),
-                max((item.version for item in transaction.configurations()), default=0) + 1,
+                version,
                 pool_id,
                 configuration.source,
                 configuration.buying.budget_yuan if configuration.buying else Decimal(0),
@@ -280,7 +316,8 @@ class Application:
                 (*previous.history, ConfigurationRevision(previous.version, previous.saved_at, previous.configuration))
                 if previous
                 else (),
-                self._pools.selection_identity(configuration),
+                self._pools.selection_identity(configuration) if configuration.combinations is None else None,
+                combination_revisions=tuple(revisions),
             )
             transaction.put_configuration(snapshot)
             if transaction.commit() != CommitOutcome.COMMITTED:
@@ -316,12 +353,14 @@ class Application:
             today = self._clock.now().astimezone(BEIJING).date()
             pools = []
             for snapshot in snapshots:
-                day = transaction.get_pool_day(snapshot.pool_id, today)
-                if day is None:
+                explicit = snapshot.configuration is not None and snapshot.configuration.combinations is not None
+                day = None if explicit else transaction.get_pool_day(snapshot.pool_id, today)
+                if day is None and not explicit:
                     historical = tuple(
                         task.batch
                         for task in tasks
                         if task.context.pool_id == snapshot.pool_id
+                        and task.snapshot.combination_id is None
                         and task.batch
                         and task.batch.status.value == "valid"
                     )
@@ -513,7 +552,12 @@ class Application:
                 if (
                     previous.request.action,
                     previous.request.target_id or previous.request.resume_order_id or previous.request.pool_id,
-                ) != (request.action, request.target_id or request.resume_order_id or request.pool_id):
+                    previous.request.combination_id,
+                ) != (
+                    request.action,
+                    request.target_id or request.resume_order_id or request.pool_id,
+                    request.combination_id,
+                ):
                     raise RequestConflict("请求标识已用于其他股池或动作，请使用新请求。")
                 return replace(previous, running=previous.request.request_id in self._running)
             target = request.target_id or request.resume_order_id or request.pool_id
@@ -558,6 +602,34 @@ class Application:
                 missing = request.action != OperationAction.STATUS_CHECK and not (
                     request.action == OperationAction.ORDER_QUERY and not request.target_id
                 )
+            if request.combination_id is not None and request.action not in (
+                OperationAction.PULL_AND_SCREEN,
+                OperationAction.BUY,
+            ):
+                raise ContractViolation("仅拉取并筛选或买入检查可指定组合。", fields=("combination_id",))
+            if (
+                snapshot.configuration
+                and snapshot.configuration.combinations is not None
+                and request.action
+                in (
+                    OperationAction.BUY,
+                    OperationAction.PULL_AND_SCREEN,
+                    OperationAction.ORDER_RETRY,
+                    OperationAction.PULL_CANDIDATES,
+                    OperationAction.SCREEN_CANDIDATES,
+                )
+            ):
+                combination_id = request.combination_id or (
+                    original_task.snapshot.combination_id
+                    if request.action == OperationAction.ORDER_RETRY and original_task
+                    else None
+                )
+                combination = snapshot.for_combination(combination_id) if combination_id is not None else None
+                if combination is None:
+                    raise ContractViolation("请选择该股池下仍保留的组合。", fields=("combination_id",))
+                snapshot = combination
+            elif request.combination_id is not None:
+                raise ContractViolation("该股池没有此组合。", fields=("combination_id",))
             if (
                 request.action
                 in (OperationAction.ORDER_CANCEL, OperationAction.ORDER_RETRY, OperationAction.SELL_RESUME)
@@ -745,7 +817,8 @@ class Application:
             return self._workflow.execute(
                 task,
                 published=self._pools is not None,
-                screening_only=not self._workflow.automatic_current(task, Side.BUY),
+                screening_only=task.snapshot.combination_id is not None
+                or not self._workflow.automatic_current(task, Side.BUY),
             )
         if task.request.action in (OperationAction.STATUS_CHECK, OperationAction.ORDER_QUERY):
             originals = tuple(

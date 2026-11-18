@@ -50,7 +50,8 @@ class AutomationService:
             pools = tuple(
                 item
                 for item in snapshots
-                if item.configuration and (side == "sell" or item.configuration.polling_enabled)
+                if item.configuration
+                and (side == "sell" or (item.configuration.combinations is None and item.configuration.polling_enabled))
             )
             blockers = []
             if not self._readiness():

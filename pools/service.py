@@ -2,6 +2,7 @@
 股池校验、候选取得与同日冲突决策；事务和日期准入由核心统一编排。
 """
 
+import re
 from dataclasses import replace
 from datetime import date
 
@@ -10,7 +11,9 @@ from contracts.configuration import (
     FactorConfigurationValidator,
     PoolConfiguration,
     SelectionIdentity,
+    configuration_for_combination,
 )
+from contracts.errors import ContractViolation
 from contracts.pools import BatchStatus, CandidateBatch, CandidateSource, PoolDay
 from pools.config import validate
 
@@ -29,7 +32,26 @@ class PoolService:
         非法配置抛出 ContractViolation；不改变有效版本。
         """
         validate(configuration, self._factors)
-        self.selection_identity(configuration)
+        if configuration.combinations is None:
+            self.selection_identity(configuration)
+            return
+        identifiers: set[str] = set()
+        pairs: set[tuple[str, str]] = set()
+        for index, item in enumerate(configuration.combinations):
+            prefix = f"combinations.{index}"
+            pair = (item.source, item.selection_plan)
+            if not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", item.combination_id) or item.combination_id in identifiers:
+                raise ContractViolation("组合标识无效或重复。", fields=(f"{prefix}.combination_id",))
+            if pair in pairs:
+                raise ContractViolation("同一外部策略和选股方案已经组合。", fields=(prefix,))
+            identifiers.add(item.combination_id)
+            pairs.add(pair)
+            effective = configuration_for_combination(configuration, item)
+            try:
+                validate(effective, self._factors)
+                self.selection_identity(effective)
+            except ContractViolation as exc:
+                raise ContractViolation(str(exc), fields=tuple(f"{prefix}.{field}" for field in exc.fields)) from exc
 
     def selection_identity(self, configuration: PoolConfiguration | None) -> SelectionIdentity:
         """
