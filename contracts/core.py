@@ -71,6 +71,7 @@ class OperationAction(StrEnum):
     BUY = "buy"
     PULL_CANDIDATES = "pull_candidates"
     SCREEN_CANDIDATES = "screen_candidates"
+    PULL_AND_SCREEN = "pull_and_screen"
     SELL = "sell"
     SELL_RESUME = "sell_resume"
     STATUS_CHECK = "status_check"
@@ -153,6 +154,7 @@ class OperationRequest:
     security: Security | None = None
     resume_order_id: str | None = None
     target_id: str | None = None
+    combination_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -299,7 +301,9 @@ class Core(Protocol):
         """
         ...
 
-    def automation_preview(self, side: str) -> "AutomationPreview":
+    def automation_preview(
+        self, side: str, pool_id: str | None = None, combination_id: str | None = None
+    ) -> "AutomationPreview":
         """
         查询当前配置、持仓、代次及准入对应的确认范围与 blocker。
         """
@@ -347,7 +351,9 @@ class Core(Protocol):
         """
         ...
 
-    def save_pool(self, pool_id: str, configuration: PoolConfiguration) -> ConfigurationSnapshot:
+    def save_pool(
+        self, pool_id: str, configuration: PoolConfiguration, *, expected_version: int | None = None
+    ) -> ConfigurationSnapshot:
         """
         校验后原子激活新版本，失败保留当前配置及已接收任务快照。
         """

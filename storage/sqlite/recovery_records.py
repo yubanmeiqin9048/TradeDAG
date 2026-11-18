@@ -186,7 +186,17 @@ def dump_recovery(value: RecoveryState) -> str:
             "recovery_version": 2,
             "account_id": value.account_id,
             "authorization": [
-                [item.enabled, item.generation, item.confirmed_pools]
+                [
+                    item.enabled,
+                    item.generation,
+                    [
+                        *item.confirmed_pools,
+                        *(
+                            (json.dumps((pool_id, combination_id), ensure_ascii=False), generation)
+                            for pool_id, combination_id, generation in item.scopes
+                        ),
+                    ],
+                ]
                 for item in (value.authorization.buy, value.authorization.sell)
             ],
             "boundary": [
@@ -264,10 +274,34 @@ def load_recovery(payload: str) -> RecoveryState:
     if value.get("recovery_version") != 2:
         raise ValueError("恢复记录不是完整 v2 格式，请显式迁移。")
     boundary = value["boundary"]
-    sides = tuple(
-        SideAuthorization(item[0], item[1], tuple((pair[0], pair[1]) for pair in item[2]))
-        for item in value["authorization"]
-    )
+    sides = []
+    if not isinstance(value["authorization"], list) or len(value["authorization"]) != 2:
+        raise ValueError("双侧授权字段不完整。")
+    for index, item in enumerate(value["authorization"]):
+        if not isinstance(item, list) or len(item) != 3:
+            raise ValueError("授权范围字段无效。")
+        previous = []
+        scopes = []
+        for key, generation in item[2]:
+            if not key.startswith("["):
+                previous.append((key, generation))
+                continue
+            scope = json.loads(key)
+            if (
+                not isinstance(scope, list)
+                or len(scope) != 2
+                or not isinstance(scope[0], str)
+                or not scope[0]
+                or scope[1] is not None
+                and (index == 1 or not isinstance(scope[1], str) or not scope[1])
+                or type(generation) is not int
+                or not 0 < generation <= item[1]
+                or not item[0]
+                or any(entry[:2] == tuple(scope) for entry in scopes)
+            ):
+                raise ValueError("授权范围身份或代次无效。")
+            scopes.append((scope[0], scope[1], generation))
+        sides.append(SideAuthorization(item[0], item[1], tuple(previous), tuple(scopes)))
     return RecoveryState(
         value["account_id"],
         AutomaticAuthorization(sides[0], sides[1]),

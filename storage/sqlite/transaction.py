@@ -38,6 +38,7 @@ from storage.sqlite.records import (
     load_ledger,
     load_pool_day,
     load_task,
+    pool_day_key,
 )
 from storage.sqlite.recovery_records import dump_recovery, load_recovery
 from storage.sqlite.scheduler_records import dump_scheduler, load_scheduler
@@ -137,12 +138,12 @@ class SQLiteTransaction:
                 return record
         return self._session.get(PoolDayRecord, (pool_id, trading_date.isoformat()))
 
-    def get_pool_day(self, pool_id: str, trading_date: date) -> PoolDay | None:
+    def get_pool_day(self, pool_id: str, trading_date: date, source_id: str | None = None) -> PoolDay | None:
         """
         查询指定日的原批次及最近尝试；不存在不回退。
         """
         self._check_active()
-        record = self._pool_day_record(pool_id, trading_date)
+        record = self._pool_day_record(pool_day_key(pool_id, source_id), trading_date)
         return load_pool_day(record.payload) if record else None
 
     def put_pool_day(self, day: PoolDay) -> None:
@@ -150,9 +151,10 @@ class SQLiteTransaction:
         暂存候选日期记录，随本次任务原子提交。
         """
         self._check_active()
-        record = self._pool_day_record(day.pool_id, day.trading_date)
+        key = pool_day_key(day.pool_id, day.source_id)
+        record = self._pool_day_record(key, day.trading_date)
         if record is None:
-            record = PoolDayRecord(pool_id=day.pool_id, trading_date=day.trading_date.isoformat())
+            record = PoolDayRecord(pool_id=key, trading_date=day.trading_date.isoformat())
             self._session.add(record)
         record.payload = dump_pool_day(day)
 

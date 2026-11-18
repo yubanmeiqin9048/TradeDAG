@@ -1,9 +1,10 @@
 """
-停机独占维护：秘密权限、预保护、跨文件标记及最终配对核验。
+运行备份、恢复与启动升级：秘密权限、跨文件标记及最终配对核验。
 """
 
 import json
 import os
+import re
 import shutil
 import sqlite3
 from dataclasses import replace
@@ -23,7 +24,9 @@ from contracts.scheduler import ScheduledTrigger, SchedulerAudit, SchedulerState
 from contracts.storage import CommitOutcome
 from storage.config import DATABASE_FILE, DATABASE_VERSION
 from storage.sqlite.backups import (
+    BACKUP_ID_PATTERN,
     FILES,
+    BackupManifest,
     create_backup,
     file_identity,
     recovery_source,
@@ -33,8 +36,20 @@ from storage.sqlite.backups import (
     validate_records,
 )
 from storage.sqlite.maintenance_guard import check_guard, clear_guard, write_guard
-from storage.sqlite.migrations.upgrade import read_identity, upgrade_database
+from storage.sqlite.migrations.upgrade import read_identity
 from storage.sqlite.repositories import SQLiteStorage
+
+
+def backup_directory(directory: Path, backup_id: str) -> Path:
+    """
+    Web 仅按本机数据目录内的备份编号选择，不接受路径、链接或重解析点。
+    """
+    if re.fullmatch(BACKUP_ID_PATTERN, backup_id) is None:
+        raise ContractViolation("请选择列表中的备份。", fields=("backup_id",))
+    path = directory / backup_id
+    if path.resolve() != path or not path.is_dir():
+        raise ContractViolation("所选备份不在本机数据目录中。", fields=("backup_id",))
+    return path
 
 
 def private_directory(path: Path) -> None:
@@ -87,42 +102,65 @@ def _scheduler_facts(backup: SchedulerState, current: SchedulerState) -> Schedul
 
 class MaintenanceService:
     """
-    CLI 唯一停机维护实现；不装配运行对象、SDK、调度或真实交易终端。
+    目录锁内的维护实现；不装配运行对象、SDK、调度或真实交易终端。
     """
 
-    def run(self, command: str, directory: Path, backup: Path | None) -> str:
+    def upgrade_locked(self, locked: DataDirectory, account_id: str) -> None:
         """
-        同目录操作系统锁覆盖验证、保护、替换与清障；失败保留标记且错误脱敏。
+        在调用方持有的目录锁内升级已核验的旧库，失败保留维护现场。
         """
-        directory = directory.resolve()
-        with DataDirectory(directory):
+        try:
+            check_guard(locked.path)
+            version, _ = read_identity(locked.path, expected_account=account_id)
+            if version == DATABASE_VERSION:
+                return
+            protect_files(locked.path)
+            self._migrate(locked.path, version)
+        except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, SQLAlchemyError):
+            raise StorageUnavailable("本机升级未完成，请保留原现场、备份和维护标记供核查。") from None
+
+    def backup_running(self, directory: Path) -> tuple[str, BackupManifest]:
+        """
+        在调用方持有的运行目录锁内创建并重新校验备份；SQLite 安全复制已提交 WAL。
+        """
+        try:
+            check_guard(directory)
+            protect_files(directory)
+            destination = directory / f"backup-{uuid4().hex}"
+            private_directory(destination)
+            create_backup(directory, destination)
+            self._validate_configuration(destination)
+            return destination.name, validate_backup(destination)
+        except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, SQLAlchemyError):
+            raise StorageUnavailable("本机备份创建或校验失败。") from None
+
+    def restore_running(self, directory: Path, backup_id: str) -> str:
+        """
+        在调用方已关闭存储且仍持有目录锁时替换现场。
+        """
+        try:
+            backup = backup_directory(directory, backup_id)
+            return self._restore(directory, backup)
+        except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, SQLAlchemyError):
+            raise StorageUnavailable("本机备份恢复失败，当前现场及维护标记已保留。") from None
+
+    def list_backups(self, directory: Path) -> list[tuple[str, BackupManifest]]:
+        """
+        仅返回完整且通过校验的副本；忽略未完成或损坏的备份。
+        """
+        backups: list[tuple[str, BackupManifest]] = []
+        for path in directory.glob("backup-*"):
             try:
-                protect_files(directory)
-                if command == "backup":
-                    check_guard(directory)
-                    destination = backup.resolve() if backup else directory / f"backup-{uuid4().hex}"
-                    if destination == directory or directory.is_relative_to(destination):
-                        raise StorageUnavailable("备份目标不能覆盖数据目录或其父目录。")
-                    private_directory(destination)
-                    create_backup(directory, destination)
-                    self._validate_configuration(destination)
-                    return "新格式停机备份完成。"
-                if command == "restore":
-                    if backup is None:
-                        raise ContractViolation("恢复必须明确选择备份目录。")
-                    return self._restore(directory, backup.absolute())
-                if command == "migrate":
-                    check_guard(directory)
-                    return self._migrate(directory)
-                raise ContractViolation("未知停机维护命令。")
-            except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, SQLAlchemyError):
-                raise StorageUnavailable(
-                    "停机维护失败，原现场及维护标记已保留，请核查权限、备份和文件完整性。"
-                ) from None
+                backup = backup_directory(directory, path.name)
+                manifest = validate_backup(backup)
+                self._validate_configuration(backup)
+            except (ContractViolation, StorageUnavailable, OSError, RuntimeError):
+                continue
+            backups.append((path.name, manifest))
+        return sorted(backups, key=lambda item: item[1].created_at, reverse=True)
 
     @staticmethod
     def _validate_configuration(directory: Path) -> None:
-        # 存储也允许无连接信息的合同夹具；CLI 现场必须有完整分段配置。
         load_configuration(directory, environment={})
 
     def _preserve(self, directory: Path, destination: Path) -> bool:
@@ -167,12 +205,9 @@ class MaintenanceService:
         return False
 
     def _restore(self, directory: Path, backup: Path) -> str:
-        if backup == directory:
-            raise StorageUnavailable("恢复源不能是当前数据目录。")
-        if backup.is_symlink():
-            raise StorageUnavailable("恢复源不能为符号链接，请明确选择私有本机备份。")
-        if backup.is_dir():
-            protect_files(backup)
+        protect_files(backup)
+        manifest = validate_backup(backup)
+        self._validate_configuration(backup)
         root = directory / f"maintenance-{uuid4().hex}"
         private_directory(root)
         previous_guard = directory / "maintenance.json"
@@ -182,8 +217,6 @@ class MaintenanceService:
             with (root / "original-maintenance.json").open("r+b") as file:
                 os.fsync(file.fileno())
         write_guard(directory, "restore")
-        manifest = validate_backup(backup)
-        self._validate_configuration(backup)
         preserved, stage = root / "before-restore", root / "staging"
         unreadable = self._preserve(directory, preserved)
         private_directory(stage)
@@ -264,26 +297,18 @@ class MaintenanceService:
         self._install(directory, stage, "restore", source.recovery_id)
         return "新格式恢复完成；自动买卖均关闭，请完整补核后单独恢复范围。"
 
-    def _migrate(self, directory: Path) -> str:
-        version, _ = read_identity(directory)
-        if version == DATABASE_VERSION:
-            validate_records(directory)
-            self._validate_configuration(directory)
-            return "当前已为最新新格式，无需迁移。"
+    def _migrate(self, directory: Path, version: int) -> None:
         root = directory / f"maintenance-{uuid4().hex}"
         private_directory(root)
         preserved, stage = root / "before-migrate", root / "staging"
         private_directory(preserved)
         create_backup(directory, preserved)
+        validate_backup(preserved)
         self._validate_configuration(preserved)
         private_directory(stage)
         write_guard(directory, "migrate", original_version=version, preserved_id=str(preserved.relative_to(directory)))
-        for name in FILES:
-            shutil.copyfile(preserved / name, stage / name)
-        upgrade_database(stage)
-        validate_records(stage)
+        stage_backup(preserved, stage)
         self._install(directory, stage, "migrate", root.name)
-        return "新格式显式迁移完成。"
 
     def _install(self, directory: Path, stage: Path, operation: str, identity: str) -> None:
         protect_files(stage)

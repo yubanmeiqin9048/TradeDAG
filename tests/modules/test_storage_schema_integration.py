@@ -1,5 +1,5 @@
 """
-验证当前 DB12 身份、筛选、恢复、卖出、行情缓存、调度与验收证据共存，普通打开不迁移。
+验证当前库身份、筛选、恢复、卖出、行情缓存、调度与验收证据共存，普通打开不迁移。
 """
 
 import json
@@ -39,7 +39,7 @@ def test_current_initialization_preserves_screening_and_acceptance_evidence_afte
             "SELECT format_id, configuration_version, database_version, instance_id FROM database_identity"
         ).fetchone()
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert DATABASE_VERSION == configuration["database_version"] == 12
+    assert DATABASE_VERSION == configuration["database_version"] == 13
     assert configuration["configuration_version"] == CONFIGURATION_VERSION
     assert identity == (FORMAT_ID, CONFIGURATION_VERSION, DATABASE_VERSION, configuration["instance_id"])
     assert tables == {

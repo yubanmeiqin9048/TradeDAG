@@ -5,8 +5,9 @@
 from collections.abc import Awaitable, Callable
 from datetime import timedelta, timezone
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
@@ -25,6 +26,7 @@ from contracts.core import Core, OperationAction, OperationRequest
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
 from contracts.market_rules import Board
 from management import schemas, views
+from management.maintenance import RESTORE_PATH, RuntimeMaintenance, mount_maintenance
 from management.web import mount_web
 
 BEIJING = timezone(timedelta(hours=8))
@@ -72,6 +74,10 @@ def pool_configuration(request: schemas.PoolConfiguration) -> config_contracts.P
         )
         if selling
         else None,
+        request.selection_plan,
+        tuple(config_contracts.CombinationConfiguration(**item.model_dump()) for item in request.combinations)
+        if request.combinations is not None
+        else None,
     )
 
 
@@ -94,13 +100,19 @@ def external_fill(request: schemas.ExternalFillAttribution) -> recovery_contract
 
 
 def create_app(
-    core: Core, *, port: int = 8765, deployment: dict[str, object] | None = None, static_root: Path | None = None
+    core: Core,
+    *,
+    port: int = 8765,
+    deployment: dict[str, object] | None = None,
+    static_root: Path | None = None,
+    maintenance: RuntimeMaintenance | None = None,
 ) -> FastAPI:
     """
     持有唯一已启动核心；生命周期由外层 CLI/runtime 管理，无反向装配导入。
 
     :param deployment: 外层提供的脱敏部署信息，不含配置秘密。
     :param static_root: 绝对静态资源位置；未提供时只开放 API。
+    :param maintenance: 源码运行进程持有目录锁的维护入口。
     :return: 仅允许准确本机 client/Host/Origin 的管理应用。
     """
     app = FastAPI(title="本机交易管理", docs_url=None, redoc_url=None)
@@ -124,7 +136,19 @@ def create_app(
             or request.headers.get("sec-fetch-site") in {"cross-site", "same-site"}
         ):
             return JSONResponse({"detail": "操作来源校验失败，请从本机管理页面重试。"}, status_code=403)
-        response = await call_next(request)
+        if maintenance is not None and request.url.path.startswith("/api/") and request.url.path != RESTORE_PATH:
+            with maintenance.management_request() as admitted:
+                if admitted:
+                    response = await call_next(request)
+                else:
+                    detail = {
+                        "restoring": "正在停止交易工作并恢复备份，请等待维护结果。",
+                        "restored": "备份已恢复，自动买卖已关闭。请退出程序并重新启动。",
+                        "restore_failed": "备份恢复失败，交易工作已停止。请在本机核查备份及维护现场。",
+                    }.get(maintenance.status().state, "运行核心已停止。")
+                    response = JSONResponse({"detail": detail}, status_code=503)
+        else:
+            response = await call_next(request)
         response.headers.update(
             {
                 "X-Content-Type-Options": "nosniff",
@@ -222,13 +246,34 @@ def create_app(
         return views.pool(found, state)
 
     @app.put("/api/pools/{pool_id}")
-    def save_pool(pool_id: str, request: schemas.PoolConfiguration) -> dict[str, object]:
+    def save_pool(
+        pool_id: str,
+        request: schemas.PoolConfiguration,
+        expected_version: Annotated[int, Header(alias="If-Match", ge=0, description="当前修订号，新建使用 0")],
+    ) -> dict[str, object]:
         import re
 
         if re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", pool_id) is None:
             raise ContractViolation("股池标识非法。", fields=("pool_id",))
-        core.save_pool(pool_id, pool_configuration(request))
+        previous = next(
+            (item.configuration for item in core.get_management().pools if item.configuration.pool_id == pool_id), None
+        )
+        if previous and previous.configuration and previous.configuration.legacy_mapping_reason:
+            for index, item in enumerate(request.combinations or ()):
+                if "selection_plan" not in item.model_fields_set:
+                    raise ContractViolation(
+                        "请选择组合使用的选股方案。", fields=(f"combinations.{index}.selection_plan",)
+                    )
+        core.save_pool(pool_id, pool_configuration(request), expected_version=expected_version)
         return pool(pool_id)
+
+    @app.get("/api/pools/{pool_id}/combinations/{combination_id}")
+    def combination(pool_id: str, combination_id: str, operation_id: str | None = None) -> dict[str, object]:
+        state = core.get_management()
+        result = views.combination(state, pool_id, combination_id, operation_id)
+        if result is None:
+            raise HTTPException(404, "该股池组合或原运行不存在。")
+        return result
 
     @app.post("/api/operations", status_code=202, response_model=schemas.TaskProgress)
     def submit(request: schemas.OperationRequest) -> schemas.TaskProgress:
@@ -238,8 +283,15 @@ def create_app(
         action = actions.get(request.action) or OperationAction(request.action)
         return views.task(
             core.submit(
-                OperationRequest(request.request_id, request.target_id or "", action, target_id=request.target_id)
-            )
+                OperationRequest(
+                    request.request_id,
+                    request.target_id or "",
+                    action,
+                    target_id=request.target_id,
+                    combination_id=request.combination_id,
+                )
+            ),
+            include_screening=True,
         )
 
     @app.get("/api/operations/{operation_id}", response_model=schemas.TaskProgress)
@@ -247,7 +299,7 @@ def create_app(
         found = core.get_operation(operation_id)
         if found is None:
             raise HTTPException(404, "任务不存在，请检查操作标识。")
-        return views.task(found)
+        return views.task(found, include_screening=True)
 
     @app.get("/api/orders")
     def orders() -> dict[str, object]:
@@ -327,21 +379,53 @@ def create_app(
     @app.get("/api/automation")
     def automation() -> dict[str, object]:
         state = core.get_management()
+        authority = state.recovery.authorization
+        scopes = []
+        for item in state.pools:
+            snapshot = item.configuration
+            config = snapshot.configuration
+            if config is None:
+                continue
+            for side, combo, source, plan, polling in [("sell", None, None, None, None)] + (
+                [("buy", None, config.source, config.selection_plan, config.polling_enabled)]
+                if config.combinations is None
+                else [
+                    ("buy", entry.combination_id, entry.source, entry.selection_plan, entry.polling_enabled)
+                    for entry in config.combinations
+                ]
+            ):
+                scopes.append(
+                    {
+                        "side": side,
+                        "pool_id": snapshot.pool_id,
+                        "combination_id": combo,
+                        "pool_name": config.name,
+                        "source": source,
+                        "selection_plan": plan,
+                        "polling_enabled": polling,
+                        "enabled": getattr(authority, side).generation_for(snapshot.pool_id, combo) is not None,
+                    }
+                )
         return {
-            "buy": state.recovery.authorization.buy.enabled,
-            "sell": state.recovery.authorization.sell.enabled,
+            "buy": authority.buy.enabled,
+            "sell": authority.sell.enabled,
+            "scopes": scopes,
             **views.plain(core.automation_settings()),
         }
 
     @app.get("/api/automation/preview/{side}")
-    def automation_preview(side: str) -> dict[str, object]:
+    def automation_preview(
+        side: str, pool_id: str | None = None, combination_id: str | None = None
+    ) -> dict[str, object]:
         if side not in ("buy", "sell"):
             raise HTTPException(404, "自动类型不存在。")
-        preview = core.automation_preview(side)
+        preview = core.automation_preview(side, pool_id, combination_id)
         state = core.get_management()
         return {
             "side": side,
             "enabled": preview.enabled,
+            "pool_id": preview.pool_id,
+            "combination_id": preview.combination_id,
             "preview_token": preview.preview_token,
             "blockers": list(preview.blockers),
             "pauses": views.pauses(state),
@@ -349,6 +433,7 @@ def create_app(
                 {
                     "pool_id": item.pool_id,
                     "version": item.version,
+                    "selection": views.plain(item.selection),
                     "configuration": views.configuration(item.configuration),
                     "positions": [
                         {"stock_code": position.security.code, "quantity": position.quantity}
@@ -370,6 +455,8 @@ def create_app(
                     request.enabled,
                     request.preview_token,
                     tuple(request.confirmed_pool_ids),
+                    request.pool_id,
+                    request.combination_id,
                 )
             )
         )
@@ -442,6 +529,8 @@ def create_app(
         core.acceptance_evidence(record)
         return {"status": "passed", "message": "验收登记已可靠保存；离线或缺适用范围的记录不开放生产交易。"}
 
+    if maintenance is not None:
+        mount_maintenance(app, maintenance)
     if static_root is not None:
         mount_web(app, static_root)
     return app

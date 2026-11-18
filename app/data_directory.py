@@ -17,6 +17,8 @@ class DataDirectory:
     锁文件保留在目录中，避免删除锁文件导致不同进程锁住不同文件。
     """
 
+    LOCK_FILE = ".trading.lock"
+
     def __init__(self, path: Path) -> None:
         self.path = path.resolve()
         self._file: BinaryIO | None = None
@@ -34,7 +36,7 @@ class DataDirectory:
         if ctypes.windll.kernel32.GetDriveTypeW(self.path.anchor) == 4:
             raise StorageUnavailable("数据目录必须位于本机磁盘。")
         self.path.mkdir(parents=True, exist_ok=True)
-        file = (self.path / ".trading.lock").open("a+b")
+        file = (self.path / self.LOCK_FILE).open("a+b")
         try:
             if file.seek(0, os.SEEK_END) == 0:
                 file.write(b"\0")

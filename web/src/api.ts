@@ -4,6 +4,9 @@ export interface TaskProgress {
   action: string;
   configuration_version: number;
   configuration_snapshot?: PoolConfiguration | null;
+  selection?: SelectionIdentity | null;
+  combination_id?: string | null;
+  screening?: ScreeningRound | null;
   batch_id?: string | null;
   requested_date?: string | null;
   target_id?: string | null;
@@ -24,6 +27,8 @@ export interface SystemStatus {
   deployment: {
     host: string; port: number; data_dir: string; workers: number;
     schema_revision: string; source_credentials_configured: boolean;
+    mode?: "production" | "simulation"; operation_timeout_seconds?: number;
+    account_configured?: boolean; implementations?: Record<string, string>;
   };
   terminal: { state: string; message: string; last_success?: string | null; available_cash_yuan?: string | null };
   market_data?: {
@@ -33,6 +38,12 @@ export interface SystemStatus {
     units: { price: string; volume: string; amount: string };
   };
   capabilities: Record<string, { available: boolean; message: string }>;
+}
+
+export interface BackupView {
+  backup_id: string;
+  database_version: number;
+  created_at: string;
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -67,7 +78,14 @@ export interface PoolConfiguration {
   polling_interval_seconds: number; sort: string; factors?: FactorConfiguration[];
   buying?: BudgetConfiguration | null;
   selling?: SellConfiguration | null;
+  selection_plan?: string;
+  combinations?: CombinationConfiguration[] | null;
 }
+export interface CombinationConfiguration {
+  combination_id: string; source: string; selection_plan?: string; polling_enabled: boolean;
+  polling_start: string; polling_end: string; polling_interval_seconds: number;
+}
+export interface SelectionIdentity { plan_id: string; version: string; rules: string[] }
 export interface BudgetConfiguration {
   budget_yuan?: string; allocation?: "equal_cash" | "slots"; slots?: number | null;
   commission_rate?: string; minimum_commission_yuan?: string; transfer_rate?: string;
@@ -84,7 +102,9 @@ export interface Candidate {
   sort_block_reason: string | null; trade_block_reason: string;
 }
 export interface PoolDetail {
+  automatic_buy_enabled?: boolean;
   configuration_errors?: string[]; screening?: ScreeningRound | null;
+  legacy_mapping?: { reason: string; configuration: PoolConfiguration } | null;
   pool_id: string; configuration: PoolConfiguration; version: number; saved_at: string;
   effective_from: string; stale: boolean; last_success: string | null;
   last_attempt: string | null; error_code: string | null; message: string;
@@ -94,10 +114,14 @@ export interface PoolDetail {
   budget?: { configured_yuan: string | null; position_principal_yuan: string; reserved_principal_yuan: string; reserved_fee_yuan: string; remaining_yuan: string; occupied_slots: number };
   account?: { available_cash_yuan: string | null; unreserved_cash_yuan: string | null; message: string };
   buy_plan?: BuyPlan | null; buy_plans?: BuyPlan[];
-  versions: { version: number; saved_at: string; configuration: PoolConfiguration }[];
+  selection?: SelectionIdentity | null;
+  combination_id?: string | null;
+  selected_operation_id?: string | null;
+  selected_run_status?: string | null;
+  archived?: boolean;
 }
 export interface BuyPlan { operation_id: string; batch_id: string; screening_operation_id: string; trading_date: string; configuration_version: number; items: { stock_code: string; status: string; reason: string; allocation_yuan: string | null; quantity: number | null; price_yuan: string | null; principal_yuan: string | null; fee_yuan: string | null }[]; message: string; }
-export interface PoolListing { factors?: FactorDefinition[]; factor_failures?: { file: string; message: string }[]; pools: PoolDetail[]; sources: { key: string; name: string }[] }
+export interface PoolListing { factors?: FactorDefinition[]; factor_failures?: { file: string; message: string }[]; pools: PoolDetail[]; sources: { key: string; name: string }[]; selection_plans?: { plan_id: string; version: string; name: string }[] }
 
 export interface FactorConfiguration { factor_id: string; enabled: boolean; parameters: Record<string, unknown> }
 export interface FactorDefinition {
@@ -107,10 +131,13 @@ export interface FactorDefinition {
 export interface FactorExplanation {
   factor_id: string; name: string; parameters: Record<string, unknown>; value: string | null;
   condition: string; status: string; reason: string; input_dates: string[]; sources: string[]; fetched_at: string[];
+  step?: string; basis?: string;
 }
 export interface ScreeningRound {
   operation_id: string; batch_id: string; trading_date: string; configuration_version: number;
-  created_at: string; results: { stock_code: string; status: string; factors: FactorExplanation[] }[];
+  created_at: string; ordered?: string[] | null; blocked_reason?: string;
+  selection?: SelectionIdentity | null;
+  results: { stock_code: string; status: string; reason?: string; score?: string | null; rank?: number | null; factors: FactorExplanation[] }[];
 }
 
 export interface OrderView {
@@ -141,11 +168,17 @@ export interface HoldingsView {
 
 export interface AutomationView {
   buy: boolean; sell: boolean; sell_interval_seconds: number; order_tracking: boolean;
+  scopes?: AutomationScope[];
+}
+export interface AutomationScope {
+  side: "buy" | "sell"; pool_id: string; combination_id: string | null; pool_name: string;
+  source: string | null; selection_plan: string | null; polling_enabled: boolean | null; enabled: boolean;
 }
 export interface AutomationPreview {
   side: "buy" | "sell"; enabled: boolean; preview_token: string; blockers: string[];
+  pool_id?: string | null; combination_id?: string | null;
   pauses: { scope: string; message: string }[];
-  pools: { pool_id: string; version: number; configuration: PoolConfiguration; positions: { stock_code: string; quantity: number }[] }[];
+  pools: { pool_id: string; version: number; configuration: PoolConfiguration; selection?: { version: string; rules: string[] } | null; positions: { stock_code: string; quantity: number }[] }[];
 }
 export interface AcceptanceView {
   sources: AcceptanceGroup[]; markets: AcceptanceGroup[]; terminals: AcceptanceGroup[];

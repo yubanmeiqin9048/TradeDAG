@@ -3,6 +3,7 @@ DB11 独立调度记录的显式映射，保留原任务与坏成交证据的既
 """
 
 import json
+import re
 from datetime import date, datetime
 
 from contracts.core import OperationAction, OperationRequest, OperationTrigger
@@ -28,6 +29,7 @@ def dump_scheduler(state: SchedulerState) -> str:
                     item.configuration_version,
                     item.generation,
                     item.epoch,
+                    *([{"combination_id": item.request.combination_id}] if item.request.combination_id else []),
                 ]
                 for item in state.admissions
             ],
@@ -40,6 +42,11 @@ def dump_scheduler(state: SchedulerState) -> str:
                         item.request.enabled,
                         item.request.preview_token,
                         list(item.request.confirmed_pool_ids),
+                        *(
+                            [{"pool_id": item.request.pool_id, "combination_id": item.request.combination_id}]
+                            if item.request.pool_id is not None
+                            else []
+                        ),
                     ]
                     if isinstance(item.request, AutomationChange)
                     else [
@@ -58,6 +65,21 @@ def dump_scheduler(state: SchedulerState) -> str:
         },
         ensure_ascii=False,
     )
+
+
+def _combination_id(item: list) -> str | None:
+    if len(item) == 7:
+        return None
+    if (
+        len(item) == 8
+        and item[2] == OperationAction.POOL_POLL
+        and isinstance(extension := item[7], dict)
+        and set(extension) == {"combination_id"}
+        and isinstance(value := extension["combination_id"], str)
+        and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", value)
+    ):
+        return value
+    raise ValueError("调度原轮次的组合身份无效。")
 
 
 def load_scheduler(payload: str) -> SchedulerState:
@@ -84,7 +106,13 @@ def load_scheduler(payload: str) -> SchedulerState:
         raise ValueError("时间暂停范围重复。")
     admissions = tuple(
         ScheduledTrigger(
-            OperationRequest(item[0], item[1], OperationAction(item[2]), OperationTrigger.AUTOMATIC),
+            OperationRequest(
+                item[0],
+                item[1],
+                OperationAction(item[2]),
+                OperationTrigger.AUTOMATIC,
+                combination_id=_combination_id(item),
+            ),
             datetime.fromisoformat(item[3]),
             item[4],
             item[5],
@@ -107,7 +135,22 @@ def load_scheduler(payload: str) -> SchedulerState:
     for item in value["audits"]:
         request = item[1]
         if item[0] == "automation":
-            command = AutomationChange(request[0], request[1], request[2], request[3], tuple(request[4]))
+            target = {}
+            if len(request) != 5 and (
+                len(request) != 6
+                or not isinstance(target := request[5], dict)
+                or set(target) != {"pool_id", "combination_id"}
+                or not isinstance(target["pool_id"], str)
+                or not target["pool_id"]
+                or target["combination_id"] is not None
+                and (
+                    request[1] != "buy"
+                    or not isinstance(target["combination_id"], str)
+                    or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", target["combination_id"])
+                )
+            ):
+                raise ValueError("授权审计范围无效。")
+            command = AutomationChange(request[0], request[1], request[2], request[3], tuple(request[4]), **target)
             if command.side not in ("buy", "sell") or type(command.enabled) is not bool:
                 raise ValueError("授权审计方向或开关无效。")
         elif item[0] == "time":

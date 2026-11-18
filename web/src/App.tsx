@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowUpRight, CircleCheck, CircleHelp, LayoutDashboard, RefreshCw, Settings2, ShieldAlert } from "lucide-react";
+import { Activity, BriefcaseBusiness, ClipboardList, TrendingUp, ArrowUpRight, CircleCheck, CircleHelp, LayoutDashboard, RefreshCw, Settings2, ShieldAlert, Stethoscope } from "lucide-react";
 import { api, type HoldingsView, type Overview, type SystemStatus, type TaskProgress } from "./api";
 import Pools from "./Pools";
 import Automation from "./Automation";
@@ -7,6 +7,7 @@ import Acceptance from "./Acceptance";
 import TimeRecovery from "./TimeRecovery";
 import Orders from "./Orders";
 import Holdings from "./Holdings";
+import Settings from "./Settings";
 import { Freshness, ResourceProvider, scopeName, useResource } from "./ui-state";
 import { useTaskProgress } from "./task-progress";
 import { Button } from "./components/ui/button";
@@ -16,7 +17,7 @@ const taskStates: Record<TaskProgress["status"], string> = {
   failed: "执行失败", interrupted: "已中断，待核对", waiting: "等待当天发布",
 };
 const actionNames: Record<string, string> = {
-  status_check: "检查系统状态", pull_candidates: "拉取候选", screen_candidates: "筛选候选",
+  status_check: "检查系统状态", pull_candidates: "拉取候选", screen_candidates: "筛选候选", pull_and_screen: "拉取并筛选",
   buy_check: "买入检查", sell_check: "卖出检查", order_query: "查询委托证据", order_cancel: "撤销余量", order_retry: "买入重新尝试", sell_resume: "恢复卖出检查",
 };
 const capabilityNames: Record<string, string> = {
@@ -39,6 +40,7 @@ function Application() {
   const isOrders = route.split("?")[0] === "/orders";
   const isPools = route.split("?")[0] === "/pools";
   const isStatus = route.split("?")[0] === "/status";
+  const isSettings = route.split("?")[0] === "/settings";
   const overviewResource = useResource<Overview>("/api/overview");
   const statusResource = useResource<SystemStatus>("/api/status");
   const overview = overviewResource.data;
@@ -66,7 +68,7 @@ function Application() {
     const navigate = (event: MouseEvent) => {
       const anchor = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
       if (event.defaultPrevented || !anchor || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || anchor.target || anchor.origin !== window.location.origin || anchor.hash) return;
-      if (!["/", "/pools", "/holdings", "/orders", "/status"].includes(anchor.pathname)) return;
+      if (!["/", "/pools", "/holdings", "/orders", "/status", "/settings"].includes(anchor.pathname)) return;
       if (!window.dispatchEvent(new Event("trading-before-navigate", { cancelable: true }))) { event.preventDefault(); return; }
       event.preventDefault(); window.history.pushState({}, "", anchor.href); setRoute(anchor.pathname + anchor.search);
       document.getElementById("main")?.focus();
@@ -103,26 +105,27 @@ function Application() {
   }
 
 
-  return <div className="app-shell">
+  return <div className={`app-shell ${isPools ? "selection-shell" : ""}`}>
     <a className="skip-link" href="#main">跳至主要内容</a>
     <aside className="sidebar">
       <a href="/" className="brand"><Activity size={22} aria-hidden="true" /><span>本机交易管理</span></a>
       <nav aria-label="主导航">
-        <a href="/" aria-current={!isStatus && !isPools && !isOrders && !isHoldings ? "page" : undefined}><LayoutDashboard size={18} aria-hidden="true" />运行总览</a>
-        <a href="/pools" aria-current={isPools ? "page" : undefined}><Activity size={18} aria-hidden="true" />股池</a>
-        <a href="/holdings" aria-current={isHoldings ? "page" : undefined}><Activity size={18} aria-hidden="true" />持仓</a>
-        <a href="/orders" aria-current={isOrders ? "page" : undefined}><Activity size={18} aria-hidden="true" />委托与成交</a>
-        <a href="/status" aria-current={isStatus ? "page" : undefined}><Settings2 size={18} aria-hidden="true" />系统状态</a>
+        <a href="/" aria-current={!isStatus && !isPools && !isOrders && !isHoldings && !isSettings ? "page" : undefined}><LayoutDashboard size={18} aria-hidden="true" />运行总览</a>
+        <a href="/pools" aria-current={isPools ? "page" : undefined}><TrendingUp size={18} aria-hidden="true" />策略选股</a>
+        <a href="/holdings" aria-current={isHoldings ? "page" : undefined}><BriefcaseBusiness size={18} aria-hidden="true" />持仓</a>
+        <a href="/orders" aria-current={isOrders ? "page" : undefined}><ClipboardList size={18} aria-hidden="true" />委托与成交</a>
+        <a href="/status" aria-current={isStatus ? "page" : undefined}><Stethoscope size={18} aria-hidden="true" />系统状态</a>
+        <a href="/settings" aria-current={isSettings ? "page" : undefined}><Settings2 size={18} aria-hidden="true" />设置</a>
       </nav>
       <div className="sidebar-footer"><span className="status-dot" />仅本机访问<small>单账户 · 单核心</small></div>
     </aside>
     <main id="main" tabIndex={-1}>
       {overview?.trading_pauses?.filter(pause => pause.scope === "account").map(pause => <section className="notice global-pause" aria-label="全账户暂停" key={pause.scope}><ShieldAlert size={22} aria-hidden="true" /><div><h2>全账户暂停新买卖</h2><p>{pause.message}</p><p>查询、查看记录及符合条件的撤单仍可用；核对通过后须明确恢复。</p><a href="/orders">处理委托与核对</a></div></section>)}
       {overviewResource.error && <p role="alert" className="error-banner">{overviewResource.error}</p>}
-      {(!isHoldings && !isOrders && !isPools || overviewResource.error) && <Freshness lastSuccess={isStatus ? statusResource.lastSuccess : overviewResource.lastSuccess} error={isStatus ? statusResource.error : overviewResource.error} />}
-      {isHoldings ? <Holdings key={route} /> : isOrders ? <Orders key={route} /> : isPools ? <Pools key={route} /> : <>
+      {(!isHoldings && !isOrders && !isPools && !isSettings || overviewResource.error) && <Freshness lastSuccess={isStatus ? statusResource.lastSuccess : overviewResource.lastSuccess} error={isStatus ? statusResource.error : overviewResource.error} />}
+      {isHoldings ? <Holdings key={route} /> : isOrders ? <Orders key={route} /> : isPools ? <Pools key={route} automationBuy={overviewResource.error ? undefined : overview?.automation.buy} /> : isSettings ? <Settings status={statusResource} /> : <>
       <header className="page-header">
-        <div><h1>{isStatus ? "系统状态" : "运行总览"}</h1><p>{isStatus ? "检查部署配置与能力准入，定位阻止操作的原因。" : "查看自动运行状态、待处理事项与最近任务。"}</p></div>
+        <div><h1>{isStatus ? "系统状态" : "运行总览"}</h1><p>{isStatus ? "查看连接诊断、能力准入与运行记录。" : "查看自动运行状态、待处理事项与最近任务。"}</p></div>
         <Button variant="outline" disabled={refreshing} onClick={() => void refresh()}><RefreshCw size={16} aria-hidden="true" />{refreshing ? "刷新中…" : "刷新状态"}</Button>
       </header>
       {(error || statusResource.error) && <div role="alert" className="error-banner"><ShieldAlert size={20} aria-hidden="true" /><div><strong>操作未完成</strong><p>{error || statusResource.error}</p></div><Button variant="outline" onClick={() => void refresh()}>重新连接</Button></div>}
@@ -147,7 +150,7 @@ function Application() {
           <Acceptance />
           <TimeRecovery scopes={(overview.trading_pauses ?? []).map(pause => pause.scope).filter(scope => scope === "clock" || scope === "calendar")} />
           <section className="section"><h2>脱敏运行记录</h2><p className="section-description">记录任务原因与配置版本；凭据及终端路径不在页面编辑。</p>{overview.recent_tasks.length ? <div className="task-list">{overview.recent_tasks.map(task => <button className="task-row" key={task.operation_id} onClick={() => void queryTask(task.operation_id)}><span><strong>{actionNames[task.action] ?? task.action}</strong><small>{task.message} · 配置 v{task.configuration_version}</small></span><span>{taskStates[task.status]}</span></button>)}</div> : <p>— 尚无运行记录</p>}<a href="/orders">查看委托核对与恢复审计</a>{selectedTask && <div className="task-detail"><h3>{taskStates[selectedTask.status]} · 配置 v{selectedTask.configuration_version}</h3><p>{selectedTask.message}</p>{selectedTask.configuration_snapshot && <details><summary>本轮配置快照</summary><pre>{JSON.stringify(selectedTask.configuration_snapshot, null, 2)}</pre></details>}</div>}</section>
-          <section className="section"><h2>配置与部署</h2><p className="section-description">环境变量优先于本机配置，业务配置由数据库管理。部署配置修改后需重启核心。</p><dl className="deployment-list"><div><dt>配置校验</dt><dd className={status.configuration.valid ? "positive" : "warning"}>{status.configuration.message}</dd></div><div><dt>监听地址</dt><dd>{status.deployment.host}:{status.deployment.port}</dd></div><div><dt>数据目录</dt><dd className="path-value">{status.deployment.data_dir}</dd></div><div><dt>业务配置版本</dt><dd>v{overview.configuration_version}</dd></div><div><dt>数据库版本</dt><dd>{status.deployment.schema_revision}</dd></div><div><dt>核心 worker</dt><dd>{status.deployment.workers}</dd></div><div><dt>来源凭据</dt><dd>{status.deployment.source_credentials_configured ? "已配置" : "未配置"} · 凭据值不在页面显示</dd></div></dl></section>
+          <section className="section"><h2>本机配置校验</h2><p className={status.configuration.valid ? "positive" : "warning"}>{status.configuration.message}</p><a href="/settings">查看已生效的部署配置</a></section>
         </> : <>
           <Automation />
           <section className="section"><h2>账户与来源</h2><div className="row-list"><div className="status-row"><strong>账户查询</strong><span className={`state ${accountResource.error || !accountResource.data?.account_positions.length ? "warning" : "neutral"}`}>{accountResource.error ? "查询失败，数据过期" : accountResource.data?.account_positions.length ? "已有账户持仓证据" : "— 尚无可靠账户快照"}</span><a href="/holdings">查看账户与股池持仓</a></div><div className="status-row"><strong>来源与终端</strong><span className="state warning">{status.market_data ? sourceStates[status.market_data.calendar.state] ?? status.market_data.calendar.state : "— 来源待查询"} · {status.capabilities.trading?.available ? "查看执行条件" : "交易受阻"}</span><a href="/status">查看连接、市场与数据验收</a></div></div></section>

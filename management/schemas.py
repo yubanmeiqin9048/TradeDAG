@@ -67,6 +67,20 @@ class SellConfiguration(HttpModel):
     auction_discount_pct: Money | None = Field(default=None, description="竞价折价，百分数，空值不授权竞价")
 
 
+class CombinationConfiguration(HttpModel):
+    """
+    组合使用池内稳定标识，保存不开放交易权限。
+    """
+
+    combination_id: Identifier = Field(description="股池内稳定组合标识")
+    source: str = Field(description="外部策略标识")
+    polling_enabled: bool = Field(description="是否参加该组合的候选轮询")
+    polling_start: str = Field(description="北京时间 HH:MM，包含开始")
+    polling_end: str = Field(description="北京时间 HH:MM，不包含结束")
+    polling_interval_seconds: int = Field(description="轮询间隔，单位秒")
+    selection_plan: Identifier = Field(default="configured", description="该组合使用的选股方案")
+
+
 class PoolConfiguration(HttpModel):
     """
     整体替换股池业务配置，非法值不激活新版本。
@@ -83,6 +97,10 @@ class PoolConfiguration(HttpModel):
     factors: list[FactorConfiguration] = Field(default_factory=list, description="有序因子配置，不短路计算")
     buying: BudgetConfiguration | None = Field(default=None, description="买入预算和费用，空值不授权买入")
     selling: SellConfiguration | None = Field(default=None, description="持仓卖出条件")
+    selection_plan: Identifier = Field(default="configured", description="当前组合使用的选股方案")
+    combinations: list[CombinationConfiguration] | None = Field(
+        default=None, description="已保存组合；空数组表示不启用任何组合，空值为旧单组合配置"
+    )
 
 
 class OperationRequest(HttpModel):
@@ -93,8 +111,7 @@ class OperationRequest(HttpModel):
     request_id: Identifier = Field(description="客户端先持久保存的防重请求标识")
     action: Literal[
         "status_check",
-        "pull_candidates",
-        "screen_candidates",
+        "pull_and_screen",
         "buy_check",
         "sell_check",
         "order_query",
@@ -104,6 +121,7 @@ class OperationRequest(HttpModel):
         "pool_poll",
     ] = Field(description="人工动作，内部名称由管理适配")
     target_id: str | None = Field(default=None, description="股池或原单标识，状态查询可为空")
+    combination_id: Identifier | None = Field(default=None, description="本次操作指定的池内组合")
 
 
 class TaskProgress(HttpModel):
@@ -119,6 +137,9 @@ class TaskProgress(HttpModel):
     automation_generation: int | None = Field(default=None, description="接收时自动授权代次")
     configuration_version: int = Field(description="任务固定的全局配置版本")
     configuration_snapshot: PoolConfiguration | None = Field(default=None, description="原业务快照，不含秘密或客户端")
+    selection: dict[str, object] | None = Field(default=None, description="原选股方案版本和规则")
+    combination_id: Identifier | None = Field(default=None, description="接纳时固定的池内组合")
+    screening: dict[str, object] | None = Field(default=None, description="本轮有序买入候选与逐股审计")
     requested_date: date | None = Field(default=None, description="请求对应北京自然日期")
     batch_id: str | None = Field(default=None, description="本任务实际关联的候选批次")
     status: Literal["queued", "running", "completed", "blocked", "failed", "interrupted", "waiting"] = Field(
@@ -140,6 +161,8 @@ class AutomationChange(HttpModel):
     enabled: bool = Field(description="启用或关闭自动授权")
     preview_token: str | None = Field(default=None, description="启用所确认的当前预览标识")
     confirmed_pool_ids: list[str] = Field(default_factory=list, description="人工确认的完整股池范围")
+    pool_id: Identifier | None = Field(default=None, description="本次授权的股池标识")
+    combination_id: Identifier | None = Field(default=None, description="自动买入组合标识；卖出按股池不指定组合")
 
 
 class AutomationSettings(HttpModel):

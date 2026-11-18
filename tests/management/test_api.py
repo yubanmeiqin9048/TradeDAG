@@ -49,15 +49,15 @@ def test_source_and_terminal_unconfigured_still_allow_actual_management(tmp_path
 
     from app.assembly import IsolatedTransports, assemble_modules
     from app.runtime import Runtime
-    from cli import main
     from contracts.common import Deadline
     from management.api import create_app
     from tests.app.test_assembly import IsolatedBao
+    from tests.fakes.maintenance import prepare_data
     from tests.fakes.scenario import ControlledClock
     from tests.modules.market.test_history import TdxSDK
     from tests.modules.test_terminal import OfflineWindows
 
-    assert main(["init", "--data-dir", str(tmp_path)]) == 0
+    prepare_data(tmp_path)
     text = (tmp_path / "config.toml").read_text(encoding="utf-8")
     assert "configured = false" in text and "account_id =" not in text and 'token = ""' in text
     (tmp_path / "config.toml").write_text(text.replace('mode = "production"', 'mode = "simulation"'), encoding="utf-8")
@@ -121,21 +121,28 @@ def test_pool_validation_preserves_exact_fields_global_versions_and_original_sna
     client = http_client(core)
     payload = configuration(valid_configuration())
     assert payload is not None
-    saved = client.put("/api/pools/pool-1", json=payload, headers=ORIGIN)
+    saved = client.put("/api/pools/pool-1", json=payload, headers={**ORIGIN, "If-Match": "1"})
     assert saved.status_code == 200 and saved.json()["version"] == 2
     queued = client.post(
         "/api/operations", json={"request_id": "old", "action": "buy_check", "target_id": "pool-1"}, headers=ORIGIN
     ).json()
     bad = {**payload, "polling_end": "09:00"}
-    invalid = client.put("/api/pools/pool-1", json=bad, headers=ORIGIN)
+    invalid = client.put("/api/pools/pool-1", json=bad, headers={**ORIGIN, "If-Match": "2"})
     assert invalid.status_code == 422 and invalid.json()["fields"] == ["body.polling_end"]
     bad = {**payload, "factors": [{"factor_id": "volume_ratio", "enabled": True, "parameters": {"period": 2}}]}
-    invalid = client.put("/api/pools/pool-1", json=bad, headers=ORIGIN)
+    invalid = client.put("/api/pools/pool-1", json=bad, headers={**ORIGIN, "If-Match": "2"})
     assert invalid.status_code == 422 and "body.factors.0.parameters.threshold" in invalid.json()["fields"]
-    other = client.put("/api/pools/pool-2", json={**payload, "name": "另一个池"}, headers=ORIGIN).json()
+    other = client.put(
+        "/api/pools/pool-2", json={**payload, "name": "另一个池"}, headers={**ORIGIN, "If-Match": "0"}
+    ).json()
     assert other["version"] == 3
-    updated = client.put("/api/pools/pool-1", json={**payload, "name": "新版"}, headers=ORIGIN).json()
-    assert updated["version"] == 4 and [item["version"] for item in updated["versions"]] == [1, 2, 4]
+    updated = client.put(
+        "/api/pools/pool-1", json={**payload, "name": "新版"}, headers={**ORIGIN, "If-Match": "2"}
+    ).json()
+    stale = client.put("/api/pools/pool-1", json=payload, headers={**ORIGIN, "If-Match": "2"})
+    assert stale.status_code == 409 and "刷新" in stale.text
+    assert updated["version"] == 4 and "versions" not in updated
+    assert client.get("/api/pools/pool-1").json()["configuration"]["name"] == "新版"
     assert client.get("/api/overview").json()["configuration_version"] == 4
     assert (
         client.get(f"/api/operations/{queued['operation_id']}").json()["configuration_snapshot"]["name"]
@@ -146,8 +153,6 @@ def test_pool_validation_preserves_exact_fields_global_versions_and_original_sna
     reopened = SQLiteStorage.open(tmp_path / "data")
     old_task = reopened.get_task("old")
     assert old_task is not None and old_task.snapshot.version == 2
-    with reopened.transaction() as transaction:
-        assert [item.version for item in transaction.get_configuration("pool-1").history] == [1, 2]
     reopened.close()
 
 
@@ -159,12 +164,18 @@ def test_full_screening_is_projected_with_original_dates_units_and_evidence(tmp_
         (factor("volume_ratio", period=2, threshold=2), factor("average_amount", period=2, lower=25, upper=25)),
     )
     client = http_client(core)
-    for action in ("pull_candidates", "screen_candidates"):
-        accepted = client.post(
-            "/api/operations", json={"request_id": action, "action": action, "target_id": "pool-1"}, headers=ORIGIN
-        ).json()
-        core.run_next()
-        assert client.get(f"/api/operations/{accepted['operation_id']}").json()["status"] == "completed"
+    payload = {"request_id": "first", "action": "pull_and_screen", "target_id": "pool-1"}
+    accepted = client.post("/api/operations", json=payload, headers=ORIGIN)
+    assert accepted.status_code == 202
+    core.run_next()
+    first = client.get(f"/api/operations/{accepted.json()['operation_id']}").json()
+    assert first["status"] == "completed" and first["batch_id"]
+    assert client.post("/api/operations", json=payload, headers=ORIGIN).json() == first
+    rerun = client.post("/api/operations", json={**payload, "request_id": "second"}, headers=ORIGIN).json()
+    core.run_next()
+    second = client.get(f"/api/operations/{rerun['operation_id']}").json()
+    assert second["operation_id"] != first["operation_id"] and second["batch_id"] == first["batch_id"]
+    assert not client.get("/api/orders").json()["orders"]
     detail = client.get("/api/pools/pool-1").json()
     assert detail["screening"]["results"][0]["status"] == "passed"
     factors = detail["screening"]["results"][0]["factors"]
@@ -173,6 +184,237 @@ def test_full_screening_is_projected_with_original_dates_units_and_evidence(tmp_
     assert factors[0]["evidence"]["history"] and factors[0]["evidence"]["calendar"]
     assert detail["batch"]["candidates"][0]["open_price"]["value"] is None
     storage.close()
+
+
+def test_default_pool_isolates_current_source_plan_and_opening_evidence(tmp_path: Path) -> None:
+    from factors.registry import FactorRegistry
+    from management.views import configuration
+    from pools.service import PoolService
+
+    scenario, storage = buying_scenario(tmp_path)
+    core = scenario.application(pools=PoolService(scenario.candidates, FactorRegistry()))
+    client = http_client(core)
+    path = "/api/pools/pool-1"
+    payload = configuration(scenario.snapshot.configuration)
+    assert payload is not None
+
+    def save_source(source_id: str, sort: str, version: int) -> None:
+        response = client.put(
+            path, headers={**ORIGIN, "If-Match": str(version)}, json={**payload, "source": source_id, "sort": sort}
+        )
+        assert response.status_code == 200, response.text
+
+    def run(action: str, request_id: str) -> str:
+        response = client.post(
+            "/api/operations", headers=ORIGIN, json={"request_id": request_id, "target_id": "pool-1", "action": action}
+        )
+        assert response.status_code == 202, response.text
+        operation_id = response.json()["operation_id"]
+        assert core.run_next() is not None
+        return operation_id
+
+    save_source("auction_long", "open_rise_desc", 1)
+    scenario.candidates.batch = replace(scenario.candidates.batch, source_id="auction_long")
+    run("pull_and_screen", "alpha-screen")
+    alpha_buy = run("buy_check", "alpha-buy")
+    alpha = client.get(path).json()
+    original = alpha["buy_plan"]
+    assert original["operation_id"] == alpha_buy and original["items"]
+    assert alpha["batch"]["candidates"][0]["open_price"]["value"] == 10.1
+    original_task = client.get(f"/api/operations/{alpha_buy}").json()
+    assert original_task["configuration_snapshot"]["source"] == "auction_long"
+
+    save_source("morning_star", "source", 2)
+    scenario.candidates.batch = replace(scenario.candidates.batch, source_id="morning_star", batch_id="beta-batch")
+    beta_screen = run("pull_and_screen", "beta-screen")
+    detail = client.get(path).json()
+    assert detail["batch"]["source"] == "morning_star"
+    assert detail["screening"]["operation_id"] == beta_screen
+    assert all(item["open_price"]["value"] is None for item in detail["batch"]["candidates"])
+    assert detail["buy_plan"] is None and detail["buy_plans"] == []
+    assert alpha_buy in {item["operation_id"] for item in detail["tasks"]}
+    assert client.get(f"/api/operations/{alpha_buy}").json() == original_task
+    save_source("auction_long", "open_rise_desc", 3)
+    assert client.get(path).json()["buy_plan"] == original
+    storage.close()
+
+
+@pytest.mark.parametrize("combination_id", [None, "alpha"])
+def test_actual_factor_threshold_change_marks_screening_stale(tmp_path: Path, combination_id: str | None) -> None:
+    from contracts.configuration import CombinationConfiguration
+    from contracts.management import AutomationChange
+    from tests.modules.test_factors import factor, setup
+
+    core, storage, _, _ = setup(tmp_path, (factor("volume_ratio", period=2, threshold=2),))
+    snapshot = core.get_pool("pool-1").configuration
+    config = snapshot.configuration
+    assert config is not None
+    if combination_id:
+        core.save_pool(
+            "pool-1",
+            replace(
+                config,
+                combinations=(CombinationConfiguration(combination_id, config.source, True, "09:20", "09:35", 30),),
+            ),
+        )
+    client = http_client(core)
+    path = "/api/pools/pool-1"
+    if combination_id:
+        path += f"/combinations/{combination_id}"
+    accepted = client.post(
+        "/api/operations",
+        json={
+            "request_id": "screen-before-save",
+            "action": "pull_and_screen",
+            "target_id": "pool-1",
+            "combination_id": combination_id,
+        },
+        headers=ORIGIN,
+    )
+    assert accepted.status_code == 202, accepted.text
+    assert core.run_next() is not None
+    first = client.get(path).json()
+    assert first["screening"]["ordered"] and not first["stale"]
+    preview = core.automation_preview("buy", "pool-1", combination_id)
+    assert not preview.blockers
+    core.automation_change(
+        AutomationChange("on", "buy", True, preview.preview_token, ("pool-1",), "pool-1", combination_id)
+    )
+
+    config = core.get_pool("pool-1").configuration.configuration
+    assert config is not None
+    renamed = replace(
+        config,
+        name="仅改显示名",
+        polling_interval_seconds=60,
+        combinations=tuple(replace(item, polling_interval_seconds=60) for item in config.combinations)
+        if config.combinations is not None
+        else None,
+    )
+    core.save_pool("pool-1", renamed)
+    assert not client.get(path).json()["stale"]
+    assert core.automation_preview("buy", "pool-1", combination_id).enabled
+    core.save_pool("pool-1", replace(renamed, factors=(factor("volume_ratio", period=2, threshold=3),)))
+    detail = client.get(path).json()
+    assert detail["screening"] == first["screening"]
+    assert detail["stale"]
+    assert not core.automation_preview("buy", "pool-1", combination_id).enabled
+    storage.close()
+
+
+def test_combination_view_isolates_runs_and_retains_disabled_history(tmp_path: Path) -> None:
+    from contextlib import closing
+    from datetime import date
+
+    from contracts.common import Exchange, Security
+    from contracts.configuration import ConfigurationSnapshot
+    from contracts.pools import BatchStatus, Candidate, CandidateBatch
+    from management.views import configuration as project_configuration
+    from storage.sqlite.repositories import SQLiteStorage
+    from tests.fakes.scenario import Scenario
+    from tests.modules.test_pools import application, configuration
+
+    scenario = Scenario()
+
+    class StrategySource:
+        def acquire(self, snapshot: ConfigurationSnapshot, trading_date: date) -> CandidateBatch:
+            code = "000002" if snapshot.source_id == "morning_star" else "000003"
+            return CandidateBatch(
+                f"batch-{snapshot.source_id}",
+                snapshot.pool_id,
+                snapshot.source_id,
+                trading_date,
+                scenario.clock.now(),
+                (Candidate(Security(Exchange.SZ, code, True), 0), Candidate(scenario.security, 1)),
+                BatchStatus.VALID,
+            )
+
+    directory = tmp_path / "data"
+    with closing(SQLiteStorage.initialize(directory, scenario.snapshot, scenario.storage.get_ledger())) as storage:
+        core = application(scenario, storage, StrategySource())
+        client = http_client(core)
+        payload = project_configuration(configuration())
+        assert payload is not None
+        combo = {
+            "combination_id": "a",
+            "source": "auction_long",
+            "polling_enabled": True,
+            "polling_start": "09:50",
+            "polling_end": "10:20",
+            "polling_interval_seconds": 30,
+        }
+        payload["combinations"] = [combo, {**combo, "combination_id": "b", "source": "morning_star"}]
+        assert client.put("/api/pools/pool-1", headers={**ORIGIN, "If-Match": "1"}, json=payload).status_code == 200
+        alpha = client.get("/api/automation/preview/buy", params={"pool_id": "pool-1", "combination_id": "a"}).json()
+        assert [item["pool_id"] for item in alpha["pools"]] == ["pool-1"]
+        command = {
+            "request_id": "enable-a",
+            "side": "buy",
+            "enabled": True,
+            "preview_token": alpha["preview_token"],
+            "pool_id": "pool-1",
+            "combination_id": "a",
+            "confirmed_pool_ids": ["pool-1"],
+        }
+        assert (
+            client.post("/api/automation", headers=ORIGIN, json={**command, "combination_id": "b"}).status_code == 409
+        )
+        assert client.post("/api/automation", headers=ORIGIN, json=command).status_code == 200
+        assert client.get("/api/pools/pool-1/combinations/a").json()["automatic_buy_enabled"] is True
+        assert client.get("/api/pools/pool-1/combinations/b").json()["automatic_buy_enabled"] is False
+        scopes = client.get("/api/automation").json()["scopes"]
+        assert {(entry["side"], entry["combination_id"], entry["enabled"]) for entry in scopes} == {
+            ("buy", "a", True),
+            ("buy", "b", False),
+            ("sell", None, False),
+        }
+
+        def submit(combination: str, request_id: str) -> dict:
+            response = client.post(
+                "/api/operations",
+                headers=ORIGIN,
+                json={
+                    "request_id": request_id,
+                    "action": "pull_and_screen",
+                    "target_id": "pool-1",
+                    "combination_id": combination,
+                },
+            )
+            assert response.status_code == 202, response.text
+            return response.json()
+
+        first = submit("a", "a-1")
+        next_result = core.run_next()
+        assert next_result is not None and next_result.screening is not None
+        assert submit("a", "a-1")["operation_id"] == first["operation_id"]
+        other = submit("b", "b-1")
+        assert core.run_next() is not None
+        rerun = submit("a", "a-2")
+        assert core.run_next() is not None
+        assert rerun["operation_id"] != first["operation_id"]
+        assert client.get(f"/api/operations/{rerun['operation_id']}").json()["batch_id"] == "batch-auction_long"
+        assert client.get(f"/api/operations/{other['operation_id']}").json()["batch_id"] == "batch-morning_star"
+        combo["polling_enabled"] = False
+        assert client.put("/api/pools/pool-1", headers={**ORIGIN, "If-Match": "2"}, json=payload).status_code == 200
+        assert not scenario.terminal.sent
+
+    scenario.clock.current = scenario.clock.current.replace(day=17)
+    with closing(SQLiteStorage.open(directory)) as storage:
+        core = application(scenario, storage, StrategySource())
+        client = http_client(core)
+        first_path = "/api/pools/pool-1/combinations/a"
+        alpha = client.get(first_path).json()
+        beta = client.get("/api/pools/pool-1/combinations/b").json()
+        assert not alpha["configuration"]["polling_enabled"] and alpha["stale"]
+        assert [item["stock_code"] for item in alpha["batch"]["candidates"]] == ["000003", "000001"]
+        assert [item["stock_code"] for item in beta["batch"]["candidates"]] == ["000002", "000001"]
+        assert [item["operation_id"] for item in alpha["tasks"]] == [first["operation_id"], rerun["operation_id"]]
+        assert [item["operation_id"] for item in beta["tasks"]] == [other["operation_id"]]
+        assert (
+            client.get(first_path, params={"operation_id": first["operation_id"]}).json()["screening"]["operation_id"]
+            == first["operation_id"]
+        )
+        assert client.get(first_path, params={"operation_id": other["operation_id"]}).status_code == 404
 
 
 def test_buy_retry_requires_zero_fill_terminal_state_uses_current_budget_and_original_target(tmp_path: Path) -> None:

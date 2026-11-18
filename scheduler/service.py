@@ -10,9 +10,10 @@ from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from contracts.common import Clock, Deadline
+from contracts.configuration import ConfigurationSnapshot
 from contracts.core import OperationAction, OperationRequest, OperationTrigger
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
-from contracts.scheduler import ScheduledTrigger, SchedulerCore
+from contracts.scheduler import ScheduledTrigger, SchedulerCore, ScheduleView
 from scheduler.config import SchedulerConfig
 
 BEIJING = timezone(timedelta(hours=8))
@@ -41,8 +42,7 @@ class SchedulerService:
         self._scheduler = BackgroundScheduler(
             timezone=BEIJING, daemon=False, executors={"default": ThreadPoolExecutor(1)}
         )
-        self._signature: object = None
-        self._plans: dict[str, datetime] = {}
+        self._plans: dict[tuple[str, str | None], tuple[object, datetime]] = {}
         self._sell_signature: object = None
         self._sell_next: datetime | None = None
         self._query_next: datetime | None = None
@@ -56,24 +56,47 @@ class SchedulerService:
         """
         with self._lock:
             view = self._core.schedule_view()
-            now = view.at.astimezone(BEIJING)
-            signature = (now.date(), view.pools, view.state.epoch)
-            if signature != self._signature:
-                self._plans = {
-                    item.pool_id: next_poll(
-                        now, item.configuration.polling_start, item.configuration.polling_interval_seconds
-                    )
-                    for item in view.pools
-                    if item.configuration and item.configuration.polling_enabled
-                }
-                self._signature = signature
-            sell_signature = (view.authorization.sell, view.state.settings.sell_interval_seconds, view.state.epoch)
-            if sell_signature != self._sell_signature:
-                self._sell_next = now + timedelta(seconds=view.state.settings.sell_interval_seconds)
-                self._sell_signature = sell_signature
-            if self._time_identity != (now.date(), view.state.epoch):
-                self._query_next = now + timedelta(seconds=5)
-                self._time_identity = (now.date(), view.state.epoch)
+            self._refresh(view, view.at.astimezone(BEIJING))
+
+    def _refresh(self, view: ScheduleView, now: datetime) -> list[ConfigurationSnapshot]:
+        polls = []
+        plans = {}
+        time_identity = (now.date(), view.state.epoch)
+        for pool in view.pools:
+            if pool.configuration is None:
+                continue
+            snapshots = (
+                (pool,)
+                if pool.configuration.combinations is None
+                else tuple(pool.for_combination(item.combination_id) for item in pool.configuration.combinations)
+            )
+            for snapshot in snapshots:
+                if snapshot is None or (config := snapshot.configuration) is None or not config.polling_enabled:
+                    continue
+                key = (snapshot.pool_id, snapshot.combination_id)
+                signature = (
+                    time_identity,
+                    snapshot.polling_generation if snapshot.combination_id else snapshot.version,
+                    config.polling_start,
+                    config.polling_end,
+                    config.polling_interval_seconds,
+                )
+                prior = self._plans.get(key)
+                plans[key] = (
+                    prior
+                    if prior and prior[0] == signature
+                    else (signature, next_poll(now, config.polling_start, config.polling_interval_seconds))
+                )
+                polls.append(snapshot)
+        self._plans = plans
+        sell_signature = (view.state.settings.sell_interval_seconds, time_identity)
+        if sell_signature != self._sell_signature:
+            self._sell_next = now + timedelta(seconds=view.state.settings.sell_interval_seconds)
+            self._sell_signature = sell_signature
+        if self._time_identity != time_identity:
+            self._query_next = now + timedelta(seconds=5)
+            self._time_identity = time_identity
+        return polls
 
     def dispatch(self) -> None:
         """
@@ -84,33 +107,40 @@ class SchedulerService:
                 return
             view = self._core.schedule_view()
             now = view.at.astimezone(BEIJING)
-            if self._signature != (now.date(), view.pools, view.state.epoch):
-                self.rebuild()
-                return
-            self.rebuild()
+            polls = self._refresh(view, now)
             triggers = []
 
             def trigger(
-                action: OperationAction, pool_id: str, scheduled: datetime, version: int, generation: int
+                action: OperationAction,
+                pool_id: str,
+                scheduled: datetime,
+                version: int,
+                generation: int,
+                combination_id: str | None = None,
             ) -> ScheduledTrigger:
-                identity = sha256(pool_id.encode("utf-8")).hexdigest()[:16]
+                identity = sha256(
+                    (pool_id if combination_id is None else f"{pool_id}/{combination_id}").encode("utf-8")
+                ).hexdigest()[:16]
                 request_id = (
                     f"{action.value}:{identity}:{version}:{generation}:{view.state.epoch}:{scheduled:%Y%m%d%H%M%S}"
                 )
                 return ScheduledTrigger(
-                    OperationRequest(request_id, pool_id, action, OperationTrigger.AUTOMATIC),
+                    OperationRequest(
+                        request_id, pool_id, action, OperationTrigger.AUTOMATIC, combination_id=combination_id
+                    ),
                     scheduled,
                     version,
                     generation,
                     view.state.epoch,
                 )
 
-            for snapshot in view.pools:
+            for snapshot in polls:
                 config = snapshot.configuration
-                scheduled = self._plans.get(snapshot.pool_id)
-                if config is None or scheduled is None or now < scheduled:
+                key = (snapshot.pool_id, snapshot.combination_id)
+                signature, scheduled = self._plans[key]
+                if config is None or now < scheduled:
                     continue
-                self._plans[snapshot.pool_id] = next_poll(now, config.polling_start, config.polling_interval_seconds)
+                self._plans[key] = (signature, next_poll(now, config.polling_start, config.polling_interval_seconds))
                 if now.strftime("%H:%M:%S") >= f"{config.polling_end}:00" or (now - scheduled).total_seconds() >= 1:
                     continue
                 triggers.append(
@@ -119,7 +149,8 @@ class SchedulerService:
                         snapshot.pool_id,
                         scheduled,
                         snapshot.version,
-                        view.authorization.buy.generation,
+                        snapshot.polling_generation if snapshot.combination_id else view.authorization.buy.generation,
+                        snapshot.combination_id,
                     )
                 )
             if self._sell_next and now >= self._sell_next:
@@ -134,10 +165,11 @@ class SchedulerService:
                             item.pool_id,
                             scheduled,
                             item.version,
-                            view.authorization.sell.generation,
+                            generation,
                         )
                         for item in view.pools
                         if item.pool_id in view.holding_pool_ids
+                        and (generation := view.authorization.sell.generation_for(item.pool_id)) is not None
                     )
             if self._query_next and now >= self._query_next:
                 scheduled, self._query_next = self._query_next, now + timedelta(seconds=5)

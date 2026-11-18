@@ -2,7 +2,9 @@
 不携带凭据或具体客户端的不可变业务配置快照。
 """
 
-from dataclasses import dataclass
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Protocol
@@ -27,6 +29,12 @@ class FactorConfigurationValidator(Protocol):
     def validate(self, factors: tuple[FactorConfiguration, ...]) -> None:
         """
         校验全部引用定义和启用项参数，不执行因子计算。
+        """
+        ...
+
+    def selection_identity(self, configuration: PoolConfiguration | None) -> SelectionIdentity:
+        """
+        取得注册方案的版本与实际规则，不执行选股。
         """
         ...
 
@@ -72,6 +80,21 @@ class SellingConfiguration:
 
 
 @dataclass(frozen=True)
+class CombinationConfiguration:
+    """
+    池内稳定标识、外部策略和选股方案；窗口为北京时间 [开始,结束)，间隔为秒。
+    """
+
+    combination_id: str
+    source: str
+    polling_enabled: bool
+    polling_start: str
+    polling_end: str
+    polling_interval_seconds: int
+    selection_plan: str = "configured"
+
+
+@dataclass(frozen=True)
 class PoolConfiguration:
     """
     管理字段对应的完整业务配置；轮询时间为北京 HH:MM，候选始终保留来源顺序。
@@ -88,6 +111,32 @@ class PoolConfiguration:
     factors: tuple[FactorConfiguration, ...] = ()
     buying: BuyingConfiguration | None = None
     selling: SellingConfiguration | None = None
+    selection_plan: str = "configured"
+    combinations: tuple[CombinationConfiguration, ...] | None = None
+    legacy_mapping_reason: str = ""
+
+
+@dataclass(frozen=True)
+class SelectionIdentity:
+    """
+    接纳时固定的选股方案版本及其可读规则；本地代码另固定文件内容摘要。
+    """
+
+    plan_id: str
+    version: str
+    rules: tuple[str, ...]
+    code_digest: str = ""
+
+
+@dataclass(frozen=True)
+class CombinationRevision:
+    """
+    当前组合的固定方案依据和轮询代次；轮询代次与发送授权代次相互独立。
+    """
+
+    combination_id: str
+    selection: SelectionIdentity
+    polling_generation: int
 
 
 @dataclass(frozen=True)
@@ -118,3 +167,52 @@ class ConfigurationSnapshot:
     configuration: PoolConfiguration | None = None
     saved_at: datetime | None = None
     history: tuple[ConfigurationRevision, ...] = ()
+    selection: SelectionIdentity | None = None
+    combination_id: str | None = None
+    polling_generation: int = 0
+    combination_revisions: tuple[CombinationRevision, ...] = ()
+
+    def for_combination(self, combination_id: str) -> ConfigurationSnapshot | None:
+        """
+        固定该组合的规则与共享池参数；停用组合仍可投影供历史查看。
+        """
+        if self.configuration is None:
+            return None
+        config = next(
+            (item for item in self.configuration.combinations or () if item.combination_id == combination_id), None
+        )
+        revision = next((item for item in self.combination_revisions if item.combination_id == combination_id), None)
+        if config is None or revision is None:
+            return None
+        effective = configuration_for_combination(self.configuration, config)
+        return replace(
+            self,
+            source_id=effective.source,
+            factors=effective.factors,
+            configuration=effective,
+            history=(),
+            selection=revision.selection,
+            combination_id=combination_id,
+            polling_generation=revision.polling_generation,
+            combination_revisions=(),
+            authorization_generation=0,
+            trading_enabled=False,
+        )
+
+
+def configuration_for_combination(pool: PoolConfiguration, combination: CombinationConfiguration) -> PoolConfiguration:
+    """
+    定制 Python 方案自带规则；表单方案复用股池中的筛选和排序，买卖参数始终按股池共享。
+    """
+    return replace(
+        pool,
+        source=combination.source,
+        polling_enabled=combination.polling_enabled,
+        polling_start=combination.polling_start,
+        polling_end=combination.polling_end,
+        polling_interval_seconds=combination.polling_interval_seconds,
+        selection_plan=combination.selection_plan,
+        sort=pool.sort if combination.selection_plan == "configured" else "source",
+        factors=pool.factors if combination.selection_plan == "configured" else (),
+        combinations=None,
+    )

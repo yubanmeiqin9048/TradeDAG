@@ -8,9 +8,10 @@ from time import monotonic
 
 import pytest
 
-from app.config import LocalConfiguration
+from app.config import LocalConfiguration, load_configuration
 from app.data_directory import DataDirectory
-from app.runtime import Runtime
+from app.runtime import Assembly, Runtime
+from app.supervisor import Supervisor
 from contracts.common import Clock, Deadline
 from contracts.core import Core, OperationAction, OperationRequest
 from contracts.errors import ContractViolation, StorageUnavailable
@@ -19,6 +20,7 @@ from contracts.terminal import TerminalCall
 from core.application import Application
 from core.send_gate import SynchronizedSendGate
 from core.workflow import Workflow
+from pools.service import PoolService
 from storage.sqlite.repositories import SQLiteStorage
 from terminal.config import XiadanConfig
 from terminal.xiadan.adapter import XiadanTerminal
@@ -54,9 +56,26 @@ def test_constructor_does_not_open_resources_and_start_opens_one_core(tmp_path: 
         pass
 
 
-def isolated_assembly(scenario: Scenario):
+def test_first_start_initializes_directory_with_only_the_lock_file(tmp_path: Path) -> None:
+    directory = tmp_path / "new-data"
+    with DataDirectory(directory):
+        pass
+    scenario = Scenario()
+    runtime = Runtime(directory, assemble=isolated_assembly(scenario))
+    try:
+        runtime.start()
+        assert runtime.core.get_ledger().cash == 0
+        authorization = runtime.core.get_recovery().authorization
+        assert not authorization.buy.enabled and not authorization.sell.enabled
+        assert not scenario.terminal.sent
+        assert not load_configuration(directory).terminal.configured
+    finally:
+        assert runtime.close(Deadline(monotonic() + 2))
+
+
+def isolated_assembly(scenario: Scenario, *, pools: PoolService | None = None) -> Assembly:
     def assemble(
-        config: LocalConfiguration, storage: Storage, clock: Clock, gate: SynchronizedSendGate, supervisor
+        config: LocalConfiguration, storage: Storage, clock: Clock, gate: SynchronizedSendGate, supervisor: Supervisor
     ) -> Core:
         workflow = Workflow(
             storage,
@@ -73,7 +92,7 @@ def isolated_assembly(scenario: Scenario):
             mode=config.mode,
             send_gate=gate,
         )
-        return Application(storage, clock, workflow, timeout_seconds=config.operation_timeout_seconds)
+        return Application(storage, clock, workflow, timeout_seconds=config.operation_timeout_seconds, pools=pools)
 
     return assemble
 
@@ -150,11 +169,11 @@ def test_close_deadline_keeps_storage_and_lock_until_real_source_exits(tmp_path:
         assert runtime.close(Deadline(monotonic() + 3))
 
 
-def test_config_failure_does_not_acquire_directory(tmp_path: Path) -> None:
+def test_invalid_configuration_releases_directory_lock(tmp_path: Path) -> None:
     initialized_directory(tmp_path)
     (tmp_path / "config.toml").write_text("token='secret'", encoding="utf-8")
     runtime = Runtime(tmp_path)
-    with pytest.raises(Exception, match="配置"):
+    with pytest.raises(ContractViolation, match="配置"):
         runtime.start()
     with DataDirectory(tmp_path):
         pass
@@ -229,8 +248,13 @@ def test_core_worker_exit_does_not_release_lock_before_bottom_terminal_exit(
         runtime.core.submit(OperationRequest("late", "pool-1"))
         assert entered.wait(10)
         assert not runtime.close(Deadline(clock.monotonic() + 0.15))
-        assert "core-worker" not in runtime.status().unfinished
-        assert "terminal-bottom" in runtime.status().unfinished
+        limit = monotonic() + 3
+        unfinished = runtime.status().unfinished
+        while "core-worker" in unfinished and monotonic() < limit:
+            sleep(0.01)
+            unfinished = runtime.status().unfinished
+        assert "core-worker" not in unfinished
+        assert "terminal-bottom" in unfinished
         with pytest.raises(StorageUnavailable):
             DataDirectory(tmp_path).acquire()
         assert runtime.core.get_ledger().reservations

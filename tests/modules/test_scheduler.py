@@ -2,12 +2,85 @@
 可控时钟经调度公共入口产生未来轮次，观察同一个核心的可靠任务。
 """
 
+from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 from tests.core.test_buying import buying_scenario
+
+
+def test_committed_combinations_poll_independently_and_reopen_on_future_ticks(tmp_path: Path) -> None:
+    from contracts.management import AutomationSettings
+    from management.views import configuration as project_configuration
+    from scheduler.service import SchedulerService
+    from storage.sqlite.repositories import SQLiteStorage
+    from tests.fakes.scenario import Scenario
+    from tests.management.test_api import ORIGIN, http_client
+    from tests.modules.test_pools import application, configuration
+
+    scenario = Scenario()
+    with closing(
+        SQLiteStorage.initialize(tmp_path / "data", scenario.snapshot, scenario.storage.get_ledger())
+    ) as storage:
+        core = application(scenario, storage)
+        core.save_automation_settings(AutomationSettings(5, False))
+        client = http_client(core)
+        payload = project_configuration(configuration())
+        assert payload is not None
+        payload["combinations"] = [
+            {
+                "combination_id": "a",
+                "source": "auction_long",
+                "polling_enabled": True,
+                "polling_start": "10:00",
+                "polling_end": "10:01",
+                "polling_interval_seconds": 15,
+            },
+            {
+                "combination_id": "b",
+                "source": "morning_star",
+                "polling_enabled": True,
+                "polling_start": "10:00",
+                "polling_end": "10:02",
+                "polling_interval_seconds": 30,
+            },
+        ]
+        scheduler = SchedulerService(core, scenario.clock)
+
+        def save(version: int) -> None:
+            result = client.put("/api/pools/pool-1", headers={**ORIGIN, "If-Match": str(version)}, json=payload)
+            assert result.status_code == 200, result.text
+            scheduler.rebuild()
+
+        def dispatch(seconds: int) -> list[str | None]:
+            scenario.clock.current += timedelta(seconds=seconds)
+            scenario.clock.seconds += seconds
+            count = len(core.get_management().tasks)
+            scheduler.dispatch()
+            return [item.snapshot.combination_id for item in core.get_management().tasks[count:]]
+
+        save(1)
+        assert dispatch(15) == ["a"]
+        combinations = payload["combinations"]
+        assert isinstance(combinations, list)
+        combinations[1]["polling_interval_seconds"] = 40
+        save(2)
+        assert dispatch(15) == ["a"]
+        combinations[1]["polling_interval_seconds"] = 30
+        save(3)
+        assert dispatch(0) == []
+        combinations[0]["polling_enabled"] = False
+        save(4)
+        assert dispatch(15) == []
+        combinations[0]["polling_enabled"] = True
+        save(5)
+        assert dispatch(0) == []
+        assert dispatch(15) == ["b"]
+        assert dispatch(30) == ["b"]
+        assert dispatch(30) == []
+        assert not scenario.terminal.sent
 
 
 def test_http_configuration_triggers_same_core_and_keeps_independent_generation(tmp_path: Path) -> None:
@@ -24,7 +97,7 @@ def test_http_configuration_triggers_same_core_and_keeps_independent_generation(
         ).status_code
         == 200
     )
-    preview = client.get("/api/automation/preview/buy").json()
+    preview = client.get("/api/automation/preview/buy", params={"pool_id": "pool-1"}).json()
     assert (
         client.post(
             "/api/automation",
@@ -35,6 +108,7 @@ def test_http_configuration_triggers_same_core_and_keeps_independent_generation(
                 "enabled": True,
                 "preview_token": preview["preview_token"],
                 "confirmed_pool_ids": ["pool-1"],
+                "pool_id": "pool-1",
             },
         ).status_code
         == 200
@@ -73,6 +147,56 @@ def test_future_poll_ticks_skip_missed_rounds_and_keep_original_operation(tmp_pa
     scenario.clock.seconds += 47
     scheduler.dispatch()
     assert len(core.get_management().tasks) == 1
+    storage.close()
+
+
+def test_default_pool_poll_audits_every_conflicting_candidate_as_not_run(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from contracts.core import TaskStatus
+    from contracts.factors import FactorVerdict
+    from contracts.management import AutomationSettings
+    from contracts.pools import BatchStatus
+    from factors.registry import FactorRegistry
+    from pools.service import PoolService
+    from scheduler.service import SchedulerService
+
+    scenario, storage = buying_scenario(tmp_path)
+    core = scenario.application(pools=PoolService(scenario.candidates, FactorRegistry()))
+    core.save_automation_settings(AutomationSettings(5, False))
+    scheduler = SchedulerService(core, scenario.clock)
+    scheduler.rebuild()
+
+    def dispatch() -> None:
+        scenario.clock.current += timedelta(seconds=30)
+        scenario.clock.seconds += 30
+        scheduler.dispatch()
+
+    dispatch()
+    original = core.run_next()
+    assert original is not None and original.status == TaskStatus.COMPLETED
+    scenario.candidates.batch = replace(
+        scenario.candidates.batch,
+        batch_id="changed-batch",
+        candidates=tuple(
+            replace(item, source_order=order)
+            for order, item in enumerate(reversed(scenario.candidates.batch.candidates))
+        ),
+    )
+    dispatch()
+    blocked = core.run_next()
+    assert blocked is not None and blocked.status == TaskStatus.BLOCKED
+    assert blocked.batch is not None and blocked.batch.status == BatchStatus.CONFLICT
+    audited = core.get_operation(blocked.context.operation_id)
+    assert audited is not None and audited.screening is not None
+    assert audited.screening.ordered == () and audited.screening.blocked_reason
+    assert [(row.security.code, row.verdict) for row in audited.screening.candidates] == [
+        ("000002", FactorVerdict.NOT_RUN),
+        ("000001", FactorVerdict.NOT_RUN),
+    ]
+    day = core.get_pool("pool-1").day
+    assert day is not None and day.batch == original.batch and day.latest == blocked.batch
+    assert not scenario.terminal.sent
     storage.close()
 
 
@@ -123,8 +247,9 @@ def test_poll_pause_does_not_stop_selling_or_existing_order_queries(tmp_path: Pa
         transaction.put_configuration(replace(scenario.snapshot, configuration=replace(config, polling_enabled=False)))
         transaction.commit()
     core = scenario.application()
-    preview = core.automation_preview("sell")
-    core.automation_change(AutomationChange("sell-on", "sell", True, preview.preview_token, ("pool-1", "pool-2")))
+    for pool_id in ("pool-1", "pool-2"):
+        preview = core.automation_preview("sell", pool_id)
+        core.automation_change(AutomationChange(pool_id, "sell", True, preview.preview_token, (pool_id,), pool_id))
     scheduler = SchedulerService(core, scenario.clock)
     scheduler.rebuild()
     scenario.clock.current += timedelta(seconds=5)

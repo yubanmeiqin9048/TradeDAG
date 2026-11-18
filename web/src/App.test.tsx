@@ -28,13 +28,14 @@ test("运行总览显示终端受阻和真实空态，并保留系统状态入�
   expect(await screen.findAllByText("已关闭")).toHaveLength(2);
 });
 
-test("系统状态页显示能力准入、配置校验及凭据配置状态", async () => {
+test("系统状态页显示能力准入和配置校验，部署配置在设置页", async () => {
   window.history.pushState({}, "", "/status");
   render(<App />);
   expect(await screen.findByRole("heading", { name: "系统状态" })).toBeVisible();
   expect(await screen.findByText("能力准入")).toBeVisible();
   expect(screen.getByText("校验通过")).toBeVisible();
-  expect(screen.getByText("未配置 · 凭据值不在页面显示")).toBeVisible();
+  expect(screen.getByRole("link", { name: "查看已生效的部署配置" })).toHaveAttribute("href", "/settings");
+  expect(screen.queryByText("监听地址")).not.toBeInTheDocument();
   expect(screen.getAllByText("未开放")).toHaveLength(3);
   window.history.pushState({}, "", "/");
 });
@@ -85,11 +86,13 @@ test("系统状态区分日历缺日、来源失败和在线未验收并显示�
   window.history.pushState({}, "", "/");
 });
 
-test("五入口页内导航保留全账户暂停和最后成功状态，局部事项定位关联记录", async () => {
+test("六个入口页内导航保留全账户暂停和最后成功状态，局部事项定位关联记录", async () => {
   window.history.replaceState({}, "", "/");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => ({ ok: true, json: async () => {
     if (url === "/api/overview") return { automation: { buy: false, sell: false }, configuration_version: 4, recent_tasks: [], trading_pauses: [{ scope: "account", message: "查询证据不完整" }, { scope: "stock:000001", message: "结果未知" }] };
     if (url === "/api/pools") return { pools: [], sources: [] };
+    if (url === "/api/settings/backups") return [];
+    if (url === "/api/automation") return { buy: false, sell: false, sell_interval_seconds: 5, order_tracking: true };
     if (url === "/api/orders") return { orders: [], fills: [], pauses: [], terminal: { accepted: false, message: "待验收" } };
     if (url === "/api/orders") return { orders: [], fills: [], pauses: [], terminal: { accepted: false, message: "待验收" } };
     if (url === "/api/holdings") return { positions: [], account_positions: [], checks: [] };
@@ -98,9 +101,9 @@ test("五入口页内导航保留全账户暂停和最后成功状态，局部�
   render(<App />);
   expect(await screen.findByRole("region", { name: "全账户暂停" })).toHaveTextContent("查询证据不完整");
   const { fireEvent } = await import("@testing-library/react");
-  for (const name of ["股池", "持仓", "委托与成交", "系统状态", "运行总览"]) {
+  for (const name of ["策略选股", "持仓", "委托与成交", "系统状态", "设置", "运行总览"]) {
     fireEvent.click(screen.getByRole("link", { name }));
-    expect(await screen.findByRole("heading", { name })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: name === "策略选股" ? "新建选股方案" : name })).toBeVisible();
     expect(screen.getByRole("region", { name: "全账户暂停" })).toBeVisible();
   }
   expect(screen.getByRole("link", { name: /股票 000001/ })).toHaveAttribute("href", "/orders?stock=000001");
@@ -117,9 +120,9 @@ test("配置未保存时页内导航和返回均可取消，键盘入口保持�
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const { fireEvent } = await import("@testing-library/react");
   render(<App />);
-  fireEvent.change(await screen.findByLabelText("股池名称"), { target: { value: "尚未保存" } });
+  fireEvent.change(await screen.findByLabelText("方案名称"), { target: { value: "尚未保存" } });
   const status = screen.getByRole("link", { name: "系统状态" }); status.focus(); expect(status).toHaveFocus(); fireEvent.click(status);
-  expect(screen.getByLabelText("股池名称")).toHaveValue("尚未保存"); expect(window.location.pathname).toBe("/pools");
+  expect(screen.getByLabelText("方案名称")).toHaveValue("尚未保存"); expect(window.location.pathname).toBe("/pools");
   confirm.mockReturnValue(true); fireEvent.click(status);
   expect(await screen.findByRole("heading", { name: "系统状态" })).toBeVisible(); confirm.mockRestore();
   window.history.replaceState({}, "", "/");

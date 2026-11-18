@@ -12,13 +12,14 @@ from pathlib import Path
 import pytest
 
 from contracts.common import Exchange, Security
-from contracts.configuration import BuyingConfiguration, PoolConfiguration
+from contracts.configuration import BuyingConfiguration, CombinationConfiguration, PoolConfiguration
 from contracts.core import OperationRequest, OperationTrigger, TaskStatus
 from contracts.errors import RequestConflict, StorageUnavailable
 from contracts.execution_rules import BuyPlan
+from contracts.factors import Screening
 from contracts.lifecycle import ExecutionMode
 from contracts.market import ResultStatus
-from contracts.pools import Candidate
+from contracts.pools import Candidate, Pools
 from contracts.portfolio import Holding, Ledger, Reservation
 from contracts.storage import CommitOutcome
 from contracts.terminal import AccountPosition, ExternalOrderReference, FillEvidence, OrderEvidence, Side
@@ -26,6 +27,8 @@ from core.application import Application
 from core.workflow import Workflow
 from execution_rules.buying import BuyingService
 from execution_rules.selling import SellingService
+from factors.registry import FactorRegistry
+from factors.screening import ScreeningService
 from portfolio.service import PortfolioService
 from storage.config import DATABASE_VERSION
 from storage.sqlite.repositories import SQLiteStorage
@@ -45,7 +48,7 @@ class BuyingScenario:
         self.snapshot = fixed.snapshot
         self.candidates = fixed.candidates
         self.market = fixed.market
-        self.screening = fixed.screening
+        self.screening: Screening = fixed.screening
         self.rules = fixed.rules
         self.rule_inputs = fixed.rule_inputs
         self.terminal = fixed.terminal
@@ -55,7 +58,7 @@ class BuyingScenario:
         self.portfolio = PortfolioService()
         self.storage: SQLiteStorage
 
-    def application(self) -> Application:
+    def application(self, *, pools: Pools | None = None) -> Application:
         """
         显式装配完整买入合同，无真实行情、账户、窗口或发送。
         """
@@ -75,7 +78,7 @@ class BuyingScenario:
             send_gate=self.send_gate,
             selling=SellingService(),
         )
-        return Application(self.storage, self.clock, workflow)
+        return Application(self.storage, self.clock, workflow, pools=pools)
 
 
 def buying_scenario(tmp_path: Path) -> tuple[BuyingScenario, SQLiteStorage]:
@@ -93,6 +96,271 @@ def buying_scenario(tmp_path: Path) -> tuple[BuyingScenario, SQLiteStorage]:
     storage = SQLiteStorage.initialize(tmp_path / "data", scenario.snapshot, Ledger(Decimal(10000)))
     scenario.storage = storage
     return scenario, storage
+
+
+def test_confirmed_combination_alone_sends_at_a_future_tick(tmp_path: Path) -> None:
+    from contracts.core import OperationAction
+    from contracts.management import AutomationChange, AutomationSettings
+    from pools.service import PoolService
+    from scheduler.service import SchedulerService
+
+    scenario, storage = buying_scenario(tmp_path)
+    app = scenario.application(pools=PoolService(scenario.candidates, FactorRegistry()))
+    config = scenario.snapshot.configuration
+    assert config is not None
+    combo = CombinationConfiguration("alpha", "auction_long", True, "10:00", "11:30", 10)
+    app.save_pool(
+        "pool-1", replace(config, combinations=(combo, replace(combo, combination_id="beta", source="morning_star")))
+    )
+    scenario.candidates.acquire = lambda snapshot, trading_date: replace(
+        scenario.candidates.batch, source_id=snapshot.source_id
+    )
+    app.save_automation_settings(AutomationSettings(5, False))
+    scheduler = SchedulerService(app, scenario.clock)
+    scheduler.rebuild()
+
+    def dispatch():
+        scenario.clock.current += timedelta(seconds=10)
+        scenario.clock.seconds += 10
+        scheduler.dispatch()
+        tasks = (app.run_next(), app.run_next())
+        assert all(item and item.request.action == OperationAction.POOL_POLL and item.screening for item in tasks)
+        return tasks
+
+    assert all(item and not item.orders for item in dispatch())
+    preview = app.automation_preview("buy", "pool-1", "alpha")
+    app.automation_change(
+        AutomationChange("alpha-on", "buy", True, preview.preview_token, ("pool-1",), "pool-1", "alpha")
+    )
+    alpha, beta = dispatch()
+    assert alpha is not None and alpha.snapshot.combination_id == "alpha" and alpha.orders
+    assert beta is not None and beta.snapshot.combination_id == "beta" and not beta.orders
+    assert [item.security.code for item in scenario.terminal.sent] == ["000001", "000002"]
+    storage.close()
+
+
+def test_combination_authorization_scope_survives_only_unrelated_configuration_edits(tmp_path: Path) -> None:
+    from contracts.configuration import SellingConfiguration
+    from contracts.management import AutomationChange
+    from pools.service import PoolService
+
+    scenario, storage = buying_scenario(tmp_path)
+    app = scenario.application(pools=PoolService(scenario.candidates, FactorRegistry()))
+    config = scenario.snapshot.configuration
+    assert config is not None and config.buying is not None
+    buying = config.buying
+    alpha = CombinationConfiguration("alpha", "auction_long", True, "10:00", "11:30", 10)
+    beta = replace(alpha, combination_id="beta", source="morning_star")
+    config = replace(config, combinations=(alpha, beta), selling=SellingConfiguration(take_profit_pct=Decimal(5)))
+    app.save_pool("pool-1", config)
+    for side, combo in (("buy", "alpha"), ("buy", "beta"), ("sell", None)):
+        preview = app.automation_preview(side, "pool-1", combo)
+        app.automation_change(
+            AutomationChange(f"on-{side}-{combo}", side, True, preview.preview_token, ("pool-1",), "pool-1", combo)
+        )
+    enabled = lambda: tuple(
+        app.automation_preview(side, "pool-1", combo).enabled
+        for side, combo in (("buy", "alpha"), ("buy", "beta"), ("sell", None))
+    )
+    config = replace(config, name="新显示名称", combinations=(replace(alpha, polling_interval_seconds=17), beta))
+    app.save_pool("pool-1", config)
+    assert enabled() == (True, True, True)
+    config = replace(config, selling=SellingConfiguration(take_profit_pct=Decimal(6)))
+    app.save_pool("pool-1", config)
+    assert enabled() == (True, True, False)
+    app.save_pool("pool-1", replace(config, combinations=(replace(alpha, source="gold_230"), beta)))
+    assert enabled() == (False, True, False)
+    app.save_pool("pool-1", config)
+    assert enabled() == (False, True, False)
+    app.save_pool("pool-1", replace(config, buying=replace(buying, budget_yuan=Decimal(9000))))
+    assert enabled() == (False, False, False)
+    app.prepare_recovery()
+    assert enabled() == (False, False, False)
+    storage.close()
+
+
+@pytest.mark.parametrize(
+    "edit", ["budget", "slots", "buy_execution", "disable", "window", "terminal_window", "cosmetic"]
+)
+def test_inflight_combination_send_checks_current_window_and_never_recovers_old_authority(
+    tmp_path: Path, edit: str
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from contracts.management import AutomationChange, AutomationSettings
+    from pools.service import PoolService
+    from scheduler.service import SchedulerService
+
+    scenario, storage = buying_scenario(tmp_path)
+    app = scenario.application(pools=PoolService(scenario.candidates, FactorRegistry()))
+    config = scenario.snapshot.configuration
+    assert config is not None and config.buying is not None
+    buying = replace(config.buying, allocation="slots", slots=2)
+    combo = CombinationConfiguration("alpha", "auction_long", True, "09:30", "11:30", 10)
+    config = replace(config, buying=buying, combinations=(combo,))
+    scenario.candidates.batch = replace(scenario.candidates.batch, source_id=combo.source)
+    app.save_pool("pool-1", config)
+    app.save_automation_settings(AutomationSettings(5, False))
+
+    def confirm(request_id: str) -> None:
+        preview = app.automation_preview("buy", "pool-1", "alpha")
+        app.automation_change(
+            AutomationChange(request_id, "buy", True, preview.preview_token, ("pool-1",), "pool-1", "alpha")
+        )
+
+    confirm("initial")
+    scheduler = SchedulerService(app, scenario.clock)
+    scheduler.rebuild()
+    scenario.clock.current += timedelta(seconds=10)
+    scenario.clock.seconds += 10
+    scheduler.dispatch()
+    entered, release = Event(), Event()
+    account = scenario.terminal.account
+    submit = scenario.terminal.submit
+
+    def blocked_account(trading_date, *, call=None):
+        entered.set()
+        assert release.wait(5)
+        return account(trading_date, call=call)
+
+    def queued_submit(request, *, call=None):
+        from contracts.terminal import SendEvidence, SendStatus
+
+        entered.set()
+        assert release.wait(5) and call and call.stop
+        if call.stop.is_set():
+            return SendEvidence(SendStatus.NOT_SENT, None, "隔离终端确认未发送。")
+        return submit(request, call=call)
+
+    if edit == "terminal_window":
+        scenario.terminal.submit = queued_submit
+    else:
+        scenario.terminal.account = blocked_account
+    with ThreadPoolExecutor(1) as executor:
+        running = executor.submit(app.run_next)
+        assert entered.wait(5)
+        try:
+            if edit in ("budget", "slots", "buy_execution", "disable"):
+                changed = {
+                    "budget": replace(config, buying=replace(buying, budget_yuan=Decimal(9000))),
+                    "slots": replace(config, buying=replace(buying, slots=3)),
+                    "buy_execution": replace(config, buying=replace(buying, buy_slippage_pct=Decimal(1))),
+                    "disable": replace(config, combinations=(replace(combo, polling_enabled=False),)),
+                }[edit]
+                app.save_pool("pool-1", changed)
+                assert not app.automation_preview("buy", "pool-1", "alpha").enabled
+                app.save_pool("pool-1", config)
+                confirm("fresh-authority")
+            elif edit in ("window", "terminal_window"):
+                app.save_pool("pool-1", replace(config, combinations=(replace(combo, polling_end="10:00"),)))
+            else:
+                app.save_pool(
+                    "pool-1",
+                    replace(config, name="新名称", combinations=(replace(combo, polling_interval_seconds=20),)),
+                )
+        finally:
+            release.set()
+        task = running.result(timeout=5)
+    assert task and task.screening and task.snapshot.configuration
+    assert task.snapshot.configuration.buying == buying
+    assert task.snapshot.configuration.polling_end == "11:30"
+    if edit == "cosmetic":
+        assert [item.security.code for item in scenario.terminal.sent] == ["000001", "000002"]
+    elif edit == "terminal_window":
+        assert task.orders[0].send_evidence and task.orders[0].send_evidence.status.value == "not_sent"
+        assert not scenario.terminal.sent
+    else:
+        assert task.status == TaskStatus.BLOCKED and not scenario.terminal.sent and not app.get_ledger().reservations
+    storage.close()
+
+
+@pytest.mark.parametrize("allocation", ["slots", "equal_cash"])
+def test_authorized_combinations_share_pool_capacity_and_sell_once_per_holding_pool(
+    tmp_path: Path, allocation: str
+) -> None:
+    from contracts.configuration import SellingConfiguration
+    from contracts.core import OperationAction
+    from contracts.management import AutomationChange, AutomationSettings
+    from pools.service import PoolService
+    from scheduler.service import SchedulerService
+
+    scenario, storage = buying_scenario(tmp_path)
+    app = scenario.application(pools=PoolService(scenario.candidates, FactorRegistry()))
+    config = scenario.snapshot.configuration
+    assert config is not None and config.buying is not None
+    alpha = CombinationConfiguration("alpha", "auction_long", True, "10:00", "11:30", 5)
+    beta = replace(alpha, combination_id="beta", source="morning_star")
+    app.save_pool(
+        "pool-1",
+        replace(
+            config,
+            combinations=(alpha, beta),
+            buying=replace(
+                config.buying,
+                budget_yuan=Decimal(10000),
+                allocation=allocation,
+                slots=2 if allocation == "slots" else None,
+            ),
+            selling=SellingConfiguration(take_profit_pct=Decimal(5)),
+        ),
+    )
+    holding = Holding("pool-1", scenario.security, 100, Decimal(1000), Decimal(1000))
+    with storage.transaction() as transaction:
+        transaction.put_ledger(replace(transaction.get_ledger(), holdings=(holding,)))
+        transaction.commit()
+    scenario.terminal.result = replace(
+        scenario.terminal.result, positions=(AccountPosition(scenario.security, 100, 100),)
+    )
+    held, second = scenario.candidates.batch.candidates
+    third = Candidate(Security(Exchange.SZ, "000003", True), 2)
+    scenario.candidates.acquire = lambda snapshot, trading_date: replace(
+        scenario.candidates.batch,
+        source_id=snapshot.source_id,
+        candidates=(held, second) if snapshot.source_id == alpha.source else (second, third),
+    )
+    for side, combo in (("buy", "alpha"), ("buy", "beta"), ("sell", None)):
+        preview = app.automation_preview(side, "pool-1", combo)
+        app.automation_change(
+            AutomationChange(f"on-{side}-{combo}", side, True, preview.preview_token, ("pool-1",), "pool-1", combo)
+        )
+    app.save_automation_settings(AutomationSettings(5, False))
+    scheduler = SchedulerService(app, scenario.clock)
+    scheduler.rebuild()
+    scenario.clock.current += timedelta(seconds=5)
+    scenario.clock.seconds += 5
+    scheduler.dispatch()
+    accepted = app.get_management().tasks
+    assert [item.request.action for item in accepted] == [
+        OperationAction.POOL_POLL,
+        OperationAction.POOL_POLL,
+        OperationAction.SELL,
+    ]
+    assert accepted[-1].context.pool_id == "pool-1" and accepted[-1].snapshot.combination_id is None
+    first, second_task = app.run_next(), app.run_next()
+    assert (
+        first
+        and second_task
+        and first.snapshot.combination_id == "alpha"
+        and second_task.snapshot.combination_id == "beta"
+    )
+    assert [item.security.code for item in scenario.terminal.sent] == ["000002"]
+    assert [(item.security.code, item.plan is not None) for item in first.buy_items] == [
+        ("000001", False),
+        ("000002", True),
+    ]
+    assert [(item.security.code, item.plan is not None) for item in second_task.buy_items] == [
+        ("000002", False),
+        ("000003", False),
+    ]
+    assert app.get_ledger().holdings == (holding,)
+    app.prepare_recovery()
+    assert not app.automation_preview("buy", "pool-1", "alpha").enabled
+    assert not app.automation_preview("buy", "pool-1", "beta").enabled
+    assert not app.automation_preview("sell", "pool-1").enabled
+    assert app.run_next() is None
+    assert len(app.get_ledger().reservations) == 1
+    storage.close()
 
 
 def test_full_batch_keeps_fixed_cash_allocation_and_atomic_order_identities(tmp_path: Path) -> None:
@@ -301,6 +569,102 @@ def test_unconfirmed_opening_has_no_candidate_price_fallback(tmp_path: Path) -> 
     assert scenario.terminal.sent == []
     assert len(progress.buy_items) == 2
     assert all(item.plan is None for item in progress.buy_items)
+    storage.close()
+
+
+def test_other_stock_revision_stops_the_old_selection_without_sending_later_orders(tmp_path: Path) -> None:
+    scenario, storage = buying_scenario(tmp_path)
+    registry = FactorRegistry()
+    config = scenario.snapshot.configuration
+    assert config is not None
+    config = replace(config, sort="open_rise_desc")
+    with storage.transaction() as transaction:
+        transaction.put_configuration(
+            replace(scenario.snapshot, configuration=config, selection=registry.selection_identity(config))
+        )
+        transaction.commit()
+    today = scenario.clock.now().date()
+    scenario.screening = ScreeningService(
+        registry, scenario.clock, calendar_start=today - timedelta(days=10), timeout_seconds=5
+    )
+    opening = scenario.market.opening
+    revisions = 0
+
+    def revised_opening(request, deadline, *, refresh=False):
+        nonlocal revisions
+        value = opening(request, deadline, refresh=refresh)
+        if refresh and request.security.code == "000002":
+            revisions += 1
+            if revisions == 1:
+                return replace(value, percent=Decimal(2), opening=replace(value.opening, value=Decimal("10.2")))
+        return value
+
+    scenario.market.opening = revised_opening
+    app = scenario.application()
+    app.submit(OperationRequest("old-selection", "pool-1"))
+    progress = app.run_next()
+    assert progress is not None and progress.status == TaskStatus.BLOCKED
+    assert progress.screening is not None and progress.screening.ordered is not None
+    assert [item.code for item in progress.screening.ordered] == ["000001", "000002"]
+    assert scenario.terminal.sent == []
+    assert not app.get_ledger().reservations
+    storage.close()
+
+
+@pytest.mark.parametrize("change_batch", [False, True])
+def test_manual_check_sends_only_the_ordered_selection_from_a_confirmed_batch(
+    tmp_path: Path, change_batch: bool
+) -> None:
+    from contracts.core import OperationAction
+    from contracts.factors import CandidateScreening, FactorVerdict, SelectionDecision, SelectionPlan, SelectionRun
+    from pools.service import PoolService
+
+    def select(run: SelectionRun) -> SelectionDecision:
+        first, second, third = run.candidates
+        return SelectionDecision(
+            (third.security, second.security),
+            (
+                CandidateScreening(first.security, FactorVerdict.REJECT, (), "后置剔除，不递补。", rank=1),
+                CandidateScreening(second.security, FactorVerdict.PASS, (), "入选。", rank=3),
+                CandidateScreening(third.security, FactorVerdict.PASS, (), "入选。", rank=2),
+            ),
+        )
+
+    registry = FactorRegistry(
+        plans=(SelectionPlan("test-order", "1", "顺序测试", ("按方案排序并仅交付两只。",), select),)
+    )
+    scenario, storage = buying_scenario(tmp_path)
+    today = scenario.clock.now().date()
+    scenario.screening = ScreeningService(
+        registry, scenario.clock, calendar_start=today - timedelta(days=10), timeout_seconds=5
+    )
+    app = scenario.application(pools=PoolService(scenario.candidates, registry))
+    config = scenario.snapshot.configuration
+    assert config is not None
+    combo = CombinationConfiguration("alpha", "auction_long", True, "10:00", "11:30", 10, "test-order")
+    first, second = scenario.candidates.batch.candidates
+    third = Candidate(Security(Exchange.SZ, "000003", True), 2)
+    scenario.candidates.batch = replace(
+        scenario.candidates.batch, source_id=combo.source, candidates=(first, second, third)
+    )
+    app.save_pool("pool-1", replace(config, sort="open_rise_desc", combinations=(combo,)))
+    app.submit(OperationRequest("observe", "pool-1", OperationAction.PULL_AND_SCREEN, combination_id="alpha"))
+    observed = app.run_next()
+    assert observed and observed.screening and observed.screening.ordered == (third.security, second.security)
+    assert not scenario.terminal.sent
+    if change_batch:
+        scenario.candidates.batch = replace(scenario.candidates.batch, candidates=(second, first, third))
+    app.submit(OperationRequest("manual-buy", "pool-1", OperationAction.BUY, combination_id="alpha"))
+    task = app.run_next()
+    assert (
+        task
+        and task.batch == observed.batch
+        and task.screening
+        and task.screening.ordered == observed.screening.ordered
+    )
+    assert [item.security.code for item in scenario.terminal.sent] == ([] if change_batch else ["000003", "000002"])
+    if change_batch:
+        assert task.status == TaskStatus.BLOCKED and not app.get_ledger().reservations
     storage.close()
 
 

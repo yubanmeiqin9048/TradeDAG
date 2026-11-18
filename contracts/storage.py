@@ -45,9 +45,9 @@ class Transaction(Protocol):
         """
         ...
 
-    def get_pool_day(self, pool_id: str, trading_date: date) -> PoolDay | None:
+    def get_pool_day(self, pool_id: str, trading_date: date, source_id: str | None = None) -> PoolDay | None:
         """
-        读取指定自然日的完整批次与最近尝试，无记录返回空值。
+        按池、日期和策略读取原批次与最近尝试；空策略读取旧记录，不跨策略回退。
         """
         ...
 

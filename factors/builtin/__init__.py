@@ -1,5 +1,5 @@
 """
-七项内置因子：保留有效昨收、逐日除权调整、阈值边界及金额单位。
+七项内置数值因子，保留有效昨收、逐日除权调整及金额单位。
 """
 
 from collections.abc import Mapping
@@ -15,22 +15,13 @@ _PERIOD = {"volume_ratio", "cumulative_change", "ma_deviation", "average_amount"
 
 
 def _validate(factor_id: str, parameters: Mapping[str, Decimal]) -> None:
-    expected = {"threshold"} if factor_id in _THRESHOLD else {"lower", "upper"}
-    if factor_id in _PERIOD:
-        expected.add("period")
+    expected = {"period"} if factor_id in _PERIOD else set()
     if set(parameters) != expected:
-        raise ContractViolation("因子参数缺失或包含未知参数，无隐含默认值。")
-    if "period" in parameters:
+        raise ContractViolation("因子参数缺失或包含未知参数。")
+    if factor_id in _PERIOD:
         period = parameters["period"]
         if period != period.to_integral_value() or not 1 <= period <= 10000:
             raise ContractViolation("period：必须为 1 至 10000 的整数交易日数。")
-    if factor_id == "volume_ratio" and parameters["threshold"] < 0:
-        raise ContractViolation("threshold：量比阈值不能为负。")
-    if "lower" in parameters:
-        if parameters["lower"] > parameters["upper"]:
-            raise ContractViolation("因子区间下限不能大于上限。")
-        if factor_id in {"average_amount", "range_amplitude"} and parameters["lower"] < 0:
-            raise ContractViolation("金额或振幅区间不能为负。")
 
 
 def _requirements(factor_id: str, parameters: Mapping[str, Decimal]) -> FactorRequirement:
@@ -91,19 +82,7 @@ def _evaluate(factor_id: str, inputs: FactorInputs, parameters: Mapping[str, Dec
         else:
             low = min(item[2] for item in adjusted)
             value = (max(item[1] for item in adjusted) - low) / low * 100
-    if "threshold" in parameters:
-        threshold = parameters["threshold"]
-        minimum = factor_id in {"volume_ratio", "cumulative_change"}
-        passed = value >= threshold if minimum else value <= threshold
-        unit = " 倍" if factor_id == "volume_ratio" else "%"
-        condition = f"指标 {'≥' if minimum else '≤'} {threshold}{unit}"
-    else:
-        lower, upper = parameters["lower"], parameters["upper"]
-        scale = Decimal(10000) if factor_id == "average_amount" else Decimal(1)
-        passed = lower * scale <= value <= upper * scale
-        unit = "万元" if factor_id == "average_amount" else "%"
-        condition = f"{lower} ≤ 指标 ≤ {upper} {unit}"
-    return FactorValue(value, condition, passed, "满足条件。" if passed else "数据充分，指标不满足配置条件。")
+    return FactorValue(value, "按已确认的统一行情输入计算。")
 
 
 def definitions() -> tuple[FactorDefinition, ...]:

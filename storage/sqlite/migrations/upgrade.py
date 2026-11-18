@@ -1,11 +1,12 @@
 """
-仅支持新框架 DB8→DB9→DB10→两类 DB11→DB12 的显式转换，不引用旧 Alembic 链。
+仅支持新框架 DB8、9、10、两类 DB11 和 DB12 升至 DB13，不引用旧 Alembic 链。
 """
 
 import json
 import sqlite3
 import tomllib
 from contextlib import closing
+from dataclasses import replace
 from datetime import date
 from decimal import InvalidOperation
 from pathlib import Path
@@ -13,9 +14,11 @@ from typing import Any
 
 from contracts.errors import StorageUnavailable
 from contracts.scheduler import SchedulerState
+from factors.registry import FactorRegistry
 from storage.config import CONFIGURATION_VERSION, DATABASE_FILE, DATABASE_VERSION, FORMAT_ID, REINITIALIZE
 from storage.sqlite.acceptance_records import dump_acceptance, load_acceptance
 from storage.sqlite.market_records import validate_market_cache
+from storage.sqlite.migrations.pool_mapping import map_legacy_pool
 from storage.sqlite.records import (
     dump_configuration,
     dump_ledger,
@@ -25,11 +28,12 @@ from storage.sqlite.records import (
     load_ledger,
     load_pool_day,
     load_task,
+    pool_day_key,
 )
 from storage.sqlite.recovery_records import dump_recovery, load_recovery
 from storage.sqlite.scheduler_records import dump_scheduler, load_scheduler
 
-SUPPORTED_VERSIONS = (8, 9, 10, 11, 12)
+SUPPORTED_VERSIONS = (8, 9, 10, 11, 12, DATABASE_VERSION)
 COMMON_TABLES = {
     "database_identity": {"id", "format_id", "database_version", "configuration_version", "instance_id"},
     "configurations": {"pool_id", "payload"},
@@ -50,6 +54,7 @@ VERSION_TABLES = {
     10: COMMON_TABLES | CACHE_TABLES,
     11: COMMON_TABLES | CACHE_TABLES,
     12: COMMON_TABLES | CACHE_TABLES | SCHEDULER_TABLES,
+    DATABASE_VERSION: COMMON_TABLES | CACHE_TABLES | SCHEDULER_TABLES,
 }
 PRIMARY_KEYS = {
     "database_identity": ("id",),
@@ -80,7 +85,7 @@ RECOVERY_KEYS = {
 
 def _configuration_payload(value: Any, version: int) -> list[Any]:
     length = 9 if version in (8, 9) else 11
-    if not isinstance(value, list) or len(value) != length:
+    if not isinstance(value, list) or len(value) not in ({length, 12, 13} if version >= 12 else {length}):
         raise ValueError("配置记录与声明版本不匹配。")
     converted = value + [None, []] if length == 9 else value
     if json.loads(dump_configuration(load_configuration(json.dumps(converted)))) != converted:
@@ -94,7 +99,7 @@ def _task_payload(value: Any, version: int) -> list[Any]:
         not isinstance(value, list)
         or len(value) != (15 if old else 20)
         or not isinstance(value[0], list)
-        or len(value[0]) != (6 if old else 7)
+        or len(value[0]) not in ({6} if old else {7, 8} if version >= 12 else {7})
     ):
         raise ValueError("任务或请求记录与声明版本不匹配。")
     value[2] = _configuration_payload(value[2], version)
@@ -124,6 +129,8 @@ def _recovery_payload(value: Any, version: int) -> dict[str, Any]:
                 not isinstance(pair, list)
                 or len(pair) != 2
                 or not isinstance(pair[0], str)
+                or version < DATABASE_VERSION
+                and pair[0].startswith("[")
                 or type(pair[1]) is not int
                 or pair[1] < 0
                 for pair in side[2]
@@ -153,8 +160,21 @@ def _validate_records(connection: sqlite3.Connection, version: int, *, scheduler
         raise ValueError
     for pool_id, payload in configurations:
         value = _configuration_payload(json.loads(payload), version)
-        if load_configuration(json.dumps(value)).pool_id != pool_id:
+        snapshot = load_configuration(json.dumps(value))
+        if snapshot.pool_id != pool_id:
             raise ValueError
+        if (
+            snapshot.configuration is not None
+            and snapshot.configuration.legacy_mapping_reason
+            and (
+                version != DATABASE_VERSION
+                or snapshot.configuration.combinations != ()
+                or snapshot.trading_enabled
+                or not snapshot.history
+                or snapshot.history[-1].configuration is None
+            )
+        ):
+            raise ValueError("待确认配置缺少原配置或含有可运行组合。")
     for request_id, operation_id, plan_id, order_id, payload in connection.execute(
         "SELECT request_id,operation_id,plan_id,order_id,payload FROM tasks"
     ):
@@ -181,13 +201,24 @@ def _validate_records(connection: sqlite3.Connection, version: int, *, scheduler
         if len(schedulers) != 1 or schedulers[0][0] != 1:
             raise ValueError
         payload = json.loads(schedulers[0][1])
+        if version < DATABASE_VERSION and any(len(item[1]) != 5 for item in payload["audits"]):
+            raise ValueError("旧库调度审计不能包含组合授权范围。")
+        if version < 12 and any(len(item) != 7 for item in payload["admissions"]):
+            raise ValueError("旧库调度轮次不能包含组合身份。")
         if json.loads(dump_scheduler(load_scheduler(json.dumps(payload)))) != payload:
             raise ValueError("调度暂停、轮次或审计嵌套字段不匹配。")
     for pool_id, trading_date, payload in connection.execute("SELECT pool_id,trading_date,payload FROM pool_days"):
         day = load_pool_day(payload)
         if (
-            day.pool_id != pool_id
+            pool_day_key(day.pool_id, day.source_id) != pool_id
             or day.trading_date.isoformat() != trading_date
+            or day.source_id is not None
+            and any(
+                batch is not None
+                and (batch.pool_id, batch.source_id, batch.trading_date)
+                != (day.pool_id, day.source_id, day.trading_date)
+                for batch in (day.batch, day.latest)
+            )
             or json.loads(dump_pool_day(day)) != json.loads(payload)
         ):
             raise ValueError
@@ -203,9 +234,9 @@ def _validate_records(connection: sqlite3.Connection, version: int, *, scheduler
                 raise ValueError
 
 
-def read_identity(directory: Path) -> tuple[int, str]:
+def read_identity(directory: Path, *, expected_account: str | None = None) -> tuple[int, str]:
     """
-    验证新格式精确版本、配置实例配对、表列及 SQLite 完整性；不修改现场。
+    验证精确版本、实例、表列与全部记录；如指定账户，已绑定的账户必须匹配。
     """
     try:
         config = tomllib.loads((directory / "config.toml").read_text(encoding="utf-8"))
@@ -265,10 +296,15 @@ def read_identity(directory: Path) -> tuple[int, str]:
                     if unique != {("request_id",), ("operation_id",), ("plan_id",), ("order_id",)}:
                         raise ValueError("任务防重唯一键合同不匹配。")
             _validate_records(connection, version, scheduler=scheduler)
+            if expected_account is not None:
+                raw = connection.execute("SELECT payload FROM recovery WHERE id=1").fetchone()[0]
+                account = json.loads(raw)["account_id"]
+                if account and account != expected_account:
+                    raise StorageUnavailable("本机终端和数据库账户身份不匹配，请保留现场并核对账户设置。")
         return version, config["instance_id"]
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, InvalidOperation, sqlite3.Error):
         raise StorageUnavailable(
-            f"新格式版本、表结构、完整性或配置实例不匹配；仅支持 DB8→9→10→两类11→12。{REINITIALIZE}"
+            f"新格式版本、表结构、完整性或配置实例不匹配；仅支持 DB8、9、10、两类 DB11、12 和 13。{REINITIALIZE}"
         ) from None
 
 
@@ -277,6 +313,8 @@ def upgrade_database(directory: Path) -> None:
     调用方须已停机独占、保护并备份；逐版本转换记录，缺失历史时间保留为空。
     """
     version, _ = read_identity(directory)
+    if version == DATABASE_VERSION:
+        return
     with closing(sqlite3.connect(directory / DATABASE_FILE)) as connection, connection:
         scheduler = (
             connection.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='scheduler'").fetchone()
@@ -310,6 +348,27 @@ def upgrade_database(directory: Path) -> None:
         if not scheduler:
             connection.execute("CREATE TABLE scheduler (id INTEGER NOT NULL PRIMARY KEY, payload TEXT NOT NULL)")
             connection.execute("INSERT INTO scheduler (id,payload) VALUES (1,?)", (dump_scheduler(SchedulerState()),))
+        payload = connection.execute("SELECT payload FROM recovery WHERE id=1").fetchone()[0]
+        recovery = load_recovery(payload)
+        authorization = replace(
+            recovery.authorization,
+            buy=replace(recovery.authorization.buy, enabled=False),
+            sell=replace(recovery.authorization.sell, enabled=False),
+        )
+        connection.execute(
+            "UPDATE recovery SET payload=? WHERE id=1", (dump_recovery(replace(recovery, authorization=authorization)),)
+        )
+        configs = tuple(
+            load_configuration(payload)
+            for (payload,) in connection.execute("SELECT payload FROM configurations ORDER BY pool_id")
+        )
+        latest_version = max(snapshot.version for snapshot in configs)
+        registry = FactorRegistry()
+        for index, prior in enumerate(configs, start=1):
+            snapshot = map_legacy_pool(prior, latest_version + index, registry)
+            connection.execute(
+                "UPDATE configurations SET payload=? WHERE pool_id=?", (dump_configuration(snapshot), snapshot.pool_id)
+            )
         connection.execute("UPDATE database_identity SET database_version=? WHERE id=1", (DATABASE_VERSION,))
     config_path = directory / "config.toml"
     text = config_path.read_text(encoding="utf-8")
