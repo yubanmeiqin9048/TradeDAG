@@ -4,6 +4,8 @@ export interface TaskProgress {
   action: string;
   configuration_version: number;
   configuration_snapshot?: PoolConfiguration | null;
+  selection?: SelectionIdentity | null;
+  screening?: ScreeningRound | null;
   batch_id?: string | null;
   requested_date?: string | null;
   target_id?: string | null;
@@ -75,7 +77,9 @@ export interface PoolConfiguration {
   polling_interval_seconds: number; sort: string; factors?: FactorConfiguration[];
   buying?: BudgetConfiguration | null;
   selling?: SellConfiguration | null;
+  selection_plan?: string;
 }
+export interface SelectionIdentity { plan_id: string; version: string; rules: string[] }
 export interface BudgetConfiguration {
   budget_yuan?: string; allocation?: "equal_cash" | "slots"; slots?: number | null;
   commission_rate?: string; minimum_commission_yuan?: string; transfer_rate?: string;
@@ -102,10 +106,10 @@ export interface PoolDetail {
   budget?: { configured_yuan: string | null; position_principal_yuan: string; reserved_principal_yuan: string; reserved_fee_yuan: string; remaining_yuan: string; occupied_slots: number };
   account?: { available_cash_yuan: string | null; unreserved_cash_yuan: string | null; message: string };
   buy_plan?: BuyPlan | null; buy_plans?: BuyPlan[];
-  versions: { version: number; saved_at: string; configuration: PoolConfiguration }[];
+  selection?: SelectionIdentity | null;
 }
 export interface BuyPlan { operation_id: string; batch_id: string; screening_operation_id: string; trading_date: string; configuration_version: number; items: { stock_code: string; status: string; reason: string; allocation_yuan: string | null; quantity: number | null; price_yuan: string | null; principal_yuan: string | null; fee_yuan: string | null }[]; message: string; }
-export interface PoolListing { factors?: FactorDefinition[]; factor_failures?: { file: string; message: string }[]; pools: PoolDetail[]; sources: { key: string; name: string }[] }
+export interface PoolListing { factors?: FactorDefinition[]; factor_failures?: { file: string; message: string }[]; pools: PoolDetail[]; sources: { key: string; name: string }[]; selection_plans?: { plan_id: string; version: string; name: string }[] }
 
 export interface FactorConfiguration { factor_id: string; enabled: boolean; parameters: Record<string, unknown> }
 export interface FactorDefinition {
@@ -115,10 +119,12 @@ export interface FactorDefinition {
 export interface FactorExplanation {
   factor_id: string; name: string; parameters: Record<string, unknown>; value: string | null;
   condition: string; status: string; reason: string; input_dates: string[]; sources: string[]; fetched_at: string[];
+  step?: string; basis?: string;
 }
 export interface ScreeningRound {
   operation_id: string; batch_id: string; trading_date: string; configuration_version: number;
-  created_at: string; results: { stock_code: string; status: string; factors: FactorExplanation[] }[];
+  created_at: string; ordered?: string[] | null; blocked_reason?: string;
+  results: { stock_code: string; status: string; reason?: string; score?: string | null; rank?: number | null; factors: FactorExplanation[] }[];
 }
 
 export interface OrderView {

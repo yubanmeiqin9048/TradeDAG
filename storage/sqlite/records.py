@@ -15,6 +15,7 @@ from contracts.configuration import (
     ConfigurationSnapshot,
     FactorConfiguration,
     PoolConfiguration,
+    SelectionIdentity,
     SellingConfiguration,
     TimedSell,
 )
@@ -125,12 +126,18 @@ def _configuration(value: ConfigurationSnapshot) -> list[object]:
             ]
             for item in value.history
         ],
+        *(
+            [[value.selection.plan_id, value.selection.version, value.selection.rules, value.selection.code_digest]]
+            if value.selection
+            else []
+        ),
     ]
 
 
 def _read_configuration(value: Any) -> ConfigurationSnapshot:
-    if not isinstance(value, list) or len(value) != 11:
+    if not isinstance(value, list) or len(value) not in (11, 12):
         raise ValueError("配置记录不是完整 DB10 格式。")
+    selection = value[11] if len(value) == 12 else None
     return ConfigurationSnapshot(
         value[0],
         value[1],
@@ -153,6 +160,7 @@ def _read_configuration(value: Any) -> ConfigurationSnapshot:
             )
             for item in value[10]
         ),
+        SelectionIdentity(selection[0], selection[1], tuple(selection[2]), selection[3]) if selection else None,
     )
 
 
@@ -168,6 +176,7 @@ def _pool_configuration(value: PoolConfiguration) -> dict[str, object]:
         "polling_end": value.polling_end,
         "polling_interval_seconds": value.polling_interval_seconds,
         "sort": value.sort,
+        **({"selection_plan": value.selection_plan} if value.selection_plan != "configured" else {}),
         "factors": [
             [item.factor_id, item.enabled, [[key, str(number)] for key, number in item.parameters]]
             for item in value.factors
@@ -238,6 +247,7 @@ def _read_pool_configuration(value: Any) -> PoolConfiguration:
         )
         if selling
         else None,
+        value.get("selection_plan", "configured"),
     )
 
 
@@ -288,7 +298,15 @@ def _batch(value: CandidateBatch) -> list[object]:
         value.source_id,
         value.trading_date.isoformat(),
         value.fetched_at.isoformat(),
-        [[_security(item.security), item.source_order, item.name] for item in value.candidates],
+        [
+            [
+                _security(item.security),
+                item.source_order,
+                item.name,
+                *([str(item.source_opening_change)] if item.source_opening_change is not None else []),
+            ]
+            for item in value.candidates
+        ],
         value.status.value,
         value.reason,
     ]
@@ -301,7 +319,10 @@ def _read_batch(value: Any) -> CandidateBatch:
         value[2],
         date.fromisoformat(value[3]),
         datetime.fromisoformat(value[4]),
-        tuple(Candidate(_read_security(item[0]), item[1], item[2]) for item in value[5]),
+        tuple(
+            Candidate(_read_security(item[0]), item[1], item[2], Decimal(item[3]) if len(item) > 3 else None)
+            for item in value[5]
+        ),
         BatchStatus(value[6]),
         value[7],
     )
@@ -321,6 +342,7 @@ def _factor(value: FactorResult) -> list[object]:
         _opening(value.opening) if value.opening else None,
         _calendar(value.calendar) if value.calendar else None,
         [_issue(item) for item in value.history_issues],
+        *([value.step, value.basis] if value.step or value.basis else []),
     ]
 
 
@@ -605,6 +627,8 @@ def _read_factor(value: Any) -> FactorResult:
         _read_opening(value[9]) if value[9] else None,
         _read_calendar(value[10]) if value[10] else None,
         tuple(_read_issue(item) for item in value[11]),
+        value[12] if len(value) > 12 else "",
+        value[13] if len(value) > 13 else "",
     )
 
 
@@ -612,9 +636,23 @@ def _screening(value: ScreeningResult) -> list[object]:
     return [
         _context(value.context),
         [
-            [_security(item.security), item.verdict.value, [_factor(factor) for factor in item.factors]]
+            [
+                _security(item.security),
+                item.verdict.value,
+                [_factor(factor) for factor in item.factors],
+                *(
+                    [item.reason, str(item.score) if item.score is not None else None, item.rank]
+                    if item.reason or item.score is not None or item.rank is not None
+                    else []
+                ),
+            ]
             for item in value.candidates
         ],
+        *(
+            [[_security(item) for item in value.ordered] if value.ordered is not None else None, value.blocked_reason]
+            if value.ordered is not None or value.blocked_reason
+            else []
+        ),
     ]
 
 
@@ -623,10 +661,17 @@ def _read_screening(value: Any) -> ScreeningResult:
         _read_context(value[0]),
         tuple(
             CandidateScreening(
-                _read_security(item[0]), FactorVerdict(item[1]), tuple(_read_factor(factor) for factor in item[2])
+                _read_security(item[0]),
+                FactorVerdict(item[1]),
+                tuple(_read_factor(factor) for factor in item[2]),
+                item[3] if len(item) > 3 else "",
+                Decimal(item[4]) if len(item) > 4 and item[4] is not None else None,
+                item[5] if len(item) > 5 else None,
             )
             for item in value[1]
         ),
+        tuple(_read_security(item) for item in value[2]) if len(value) > 2 and value[2] is not None else None,
+        value[3] if len(value) > 3 else "",
     )
 
 

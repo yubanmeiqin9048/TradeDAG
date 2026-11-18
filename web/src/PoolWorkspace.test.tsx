@@ -6,7 +6,7 @@ import { PlanDirectory, RuleSummary, StockWorkspace } from "./PoolWorkspace";
 const field = { value: 2.5, trading_date: "2026-11-17", source: "eltdx", fetched_at: "2026-11-17T01:31:00Z", validity: "valid", unit: "百分比", reference: "同日有效昨收参考价", message: "" };
 const pool: PoolDetail = {
   pool_id: "opening", configuration: { name: "开盘筛选", source: "auction", processing_order: 1, polling_enabled: false, polling_start: "", polling_end: "", polling_interval_seconds: 30, sort: "open_rise_desc", factors: [{ factor_id: "opening_change", enabled: true, parameters: { threshold: 4 } }] },
-  version: 2, saved_at: field.fetched_at, effective_from: "后续轮次生效", stale: false, last_success: field.fetched_at, last_attempt: field.fetched_at, error_code: null, message: "拉取完成", tasks: [], versions: [],
+  version: 2, saved_at: field.fetched_at, effective_from: "后续轮次生效", stale: false, last_success: field.fetched_at, last_attempt: field.fetched_at, error_code: null, message: "拉取完成", tasks: [],
   batch: { batch_id: "batch", trading_date: field.trading_date, requested_date: field.trading_date, source: "auction", configuration_version: 2, fetched_at: field.fetched_at, date_validation: "valid", candidates: [
     { stock_code: "600002", stock_name: "示例乙", source_order: 2, source: "auction", trading_date: field.trading_date, fetched_at: field.fetched_at, identity_validity: "valid", open_price: field, open_rise: field, sort_block_reason: null, trade_block_reason: "" },
     { stock_code: "600001", stock_name: "示例甲", source_order: 1, source: "auction", trading_date: field.trading_date, fetched_at: field.fetched_at, identity_validity: "valid", open_price: field, open_rise: field, sort_block_reason: null, trade_block_reason: "" },

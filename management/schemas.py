@@ -83,6 +83,7 @@ class PoolConfiguration(HttpModel):
     factors: list[FactorConfiguration] = Field(default_factory=list, description="有序因子配置，不短路计算")
     buying: BudgetConfiguration | None = Field(default=None, description="买入预算和费用，空值不授权买入")
     selling: SellConfiguration | None = Field(default=None, description="持仓卖出条件")
+    selection_plan: Identifier = Field(default="configured", description="当前组合使用的选股方案")
 
 
 class OperationRequest(HttpModel):
@@ -93,8 +94,7 @@ class OperationRequest(HttpModel):
     request_id: Identifier = Field(description="客户端先持久保存的防重请求标识")
     action: Literal[
         "status_check",
-        "pull_candidates",
-        "screen_candidates",
+        "pull_and_screen",
         "buy_check",
         "sell_check",
         "order_query",
@@ -119,6 +119,8 @@ class TaskProgress(HttpModel):
     automation_generation: int | None = Field(default=None, description="接收时自动授权代次")
     configuration_version: int = Field(description="任务固定的全局配置版本")
     configuration_snapshot: PoolConfiguration | None = Field(default=None, description="原业务快照，不含秘密或客户端")
+    selection: dict[str, object] | None = Field(default=None, description="原选股方案版本和规则")
+    screening: dict[str, object] | None = Field(default=None, description="本轮有序买入候选与逐股审计")
     requested_date: date | None = Field(default=None, description="请求对应北京自然日期")
     batch_id: str | None = Field(default=None, description="本任务实际关联的候选批次")
     status: Literal["queued", "running", "completed", "blocked", "failed", "interrupted", "waiting"] = Field(

@@ -4,11 +4,12 @@
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Protocol
 
 from contracts.common import Security
-from contracts.configuration import ConfigurationSnapshot, PoolConfiguration
+from contracts.configuration import ConfigurationSnapshot, PoolConfiguration, SelectionIdentity
 
 
 class BatchStatus(StrEnum):
@@ -31,6 +32,7 @@ class Candidate:
     security: Security
     source_order: int
     name: str = ""
+    source_opening_change: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,12 @@ class Pools(CandidateSource, Protocol):
     def validate(self, configuration: PoolConfiguration) -> None:
         """
         非法配置抛出 ContractViolation，不激活或修改已有快照。
+        """
+        ...
+
+    def selection_identity(self, configuration: PoolConfiguration | None) -> SelectionIdentity:
+        """
+        固定方案版本与规则。
         """
         ...
 

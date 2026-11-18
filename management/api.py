@@ -5,8 +5,9 @@
 from collections.abc import Awaitable, Callable
 from datetime import timedelta, timezone
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
@@ -73,6 +74,7 @@ def pool_configuration(request: schemas.PoolConfiguration) -> config_contracts.P
         )
         if selling
         else None,
+        request.selection_plan,
     )
 
 
@@ -237,12 +239,16 @@ def create_app(
         return views.pool(found, state)
 
     @app.put("/api/pools/{pool_id}")
-    def save_pool(pool_id: str, request: schemas.PoolConfiguration) -> dict[str, object]:
+    def save_pool(
+        pool_id: str,
+        request: schemas.PoolConfiguration,
+        expected_version: Annotated[int, Header(alias="If-Match", ge=0, description="当前修订号，新建使用 0")],
+    ) -> dict[str, object]:
         import re
 
         if re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", pool_id) is None:
             raise ContractViolation("股池标识非法。", fields=("pool_id",))
-        core.save_pool(pool_id, pool_configuration(request))
+        core.save_pool(pool_id, pool_configuration(request), expected_version=expected_version)
         return pool(pool_id)
 
     @app.post("/api/operations", status_code=202, response_model=schemas.TaskProgress)
@@ -254,7 +260,8 @@ def create_app(
         return views.task(
             core.submit(
                 OperationRequest(request.request_id, request.target_id or "", action, target_id=request.target_id)
-            )
+            ),
+            include_screening=True,
         )
 
     @app.get("/api/operations/{operation_id}", response_model=schemas.TaskProgress)
@@ -262,7 +269,7 @@ def create_app(
         found = core.get_operation(operation_id)
         if found is None:
             raise HTTPException(404, "任务不存在，请检查操作标识。")
-        return views.task(found)
+        return views.task(found, include_screening=True)
 
     @app.get("/api/orders")
     def orders() -> dict[str, object]:
