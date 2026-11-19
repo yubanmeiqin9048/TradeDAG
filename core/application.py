@@ -15,6 +15,7 @@ from contracts.configuration import (
     CombinationRevision,
     ConfigurationRevision,
     ConfigurationSnapshot,
+    FactorConfiguration,
     PoolConfiguration,
     configuration_for_combination,
 )
@@ -476,6 +477,14 @@ class Application:
             next((available for group, available, _ in summary if group == "terminal:xiadan"), False),
             time_pauses,
         )
+
+    def validate_factor_configuration(self, factor_id: str, parameters: tuple[tuple[str, Decimal], ...]) -> None:
+        """
+        仅校验目录中的因子与启用参数；不保存配置、不执行计算。
+        """
+        if self._catalog is None:
+            raise ContractViolation("因子目录不可用，无法校验预设参数。")
+        self._catalog.validate((FactorConfiguration(factor_id, True, parameters),))
 
     def acceptance_evidence(self, record: AcceptanceRecord) -> None:
         """

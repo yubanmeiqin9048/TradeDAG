@@ -14,10 +14,12 @@ from typing import NoReturn
 import uvicorn
 
 from app.assembly import SystemClock
+from app.local_settings import LocalSettingsStore
 from app.runtime import Assembly, Runtime
 from contracts.common import Deadline
 from contracts.errors import ContractViolation, StorageUnavailable
 from management.api import create_app
+from management.presets import FactorPresetStore
 from storage.config import DATABASE_VERSION
 
 
@@ -58,6 +60,8 @@ def main(argv: Sequence[str] | None = None, *, assemble: Assembly | None = None)
                 "schema_revision": str(DATABASE_VERSION),
             },
             static_root=Path(__file__).resolve().parent / "web" / "static",
+            presets=FactorPresetStore(config.directory / "factor-presets.json"),
+            local_settings=LocalSettingsStore(config.directory),
         )
         server = uvicorn.Server(uvicorn.Config(app, host=config.host, port=config.port, workers=1, access_log=False))
         if current_thread() is main_thread():

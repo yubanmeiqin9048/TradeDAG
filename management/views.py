@@ -11,7 +11,7 @@ from typing import Any
 
 from contracts.configuration import PoolConfiguration
 from contracts.core import OperationAction, TaskProgress, TaskStatus
-from contracts.management import ManagementState
+from contracts.management import FactorPreset, ManagementState
 from contracts.market import OpeningResult
 from contracts.pools import BatchStatus, PoolDay, PoolView
 from contracts.recovery import ReconciliationAudit
@@ -463,6 +463,56 @@ def pool_listing(state: ManagementState) -> dict[str, object]:
         "selection_plans": [
             {"plan_id": key, "version": version, "name": safe_text(name)} for key, version, name in state.catalog.plans
         ],
+    }
+
+
+def factor_preset(value: FactorPreset, state: ManagementState) -> dict[str, object]:
+    """
+    预设与当前股池配置完全一致时计入引用；应用动作仍由客户端写入配置。
+    """
+    usage = []
+    for item in state.pools:
+        config = item.configuration.configuration
+        if config is None:
+            continue
+        for factor in config.factors:
+            if (
+                factor.enabled
+                and factor.factor_id == value.factor_id
+                and dict(factor.parameters) == dict(value.parameters)
+            ):
+                usage.append(
+                    {
+                        "pool_id": item.configuration.pool_id,
+                        "pool_name": config.name,
+                        "combination_id": None,
+                    }
+                )
+                break
+    return {
+        "preset_id": value.preset_id,
+        "name": value.name,
+        "factor_id": value.factor_id,
+        "parameters": {key: str(number) for key, number in value.parameters},
+        "note": value.note,
+        "updated_at": plain(value.updated_at),
+        "usage": usage,
+    }
+
+
+def factor_library(
+    state: ManagementState, presets: tuple[FactorPreset, ...], preset_error: str = ""
+) -> dict[str, object]:
+    """
+    只读目录、预设和引用关系；预设文件损坏只影响本页提示，不阻断目录。
+    """
+    listing = pool_listing(state)
+    return {
+        "factors": listing["factors"],
+        "factor_failures": listing["factor_failures"],
+        "selection_plans": listing["selection_plans"],
+        "presets": [factor_preset(item, state) for item in presets],
+        "preset_error": preset_error,
     }
 
 

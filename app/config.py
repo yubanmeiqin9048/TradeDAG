@@ -81,6 +81,20 @@ def load_configuration(directory: Path, *, environment: Mapping[str, str] | None
 
     :raises ContractViolation: 旧别名、未知字段、非法值或实现组合；不回显输入值。
     """
+    resolved = directory.resolve()
+    try:
+        text = (resolved / "config.toml").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        raise ContractViolation("本机配置缺失或 TOML 无效，请在独立本机目录显式初始化。") from None
+    return parse_configuration(resolved, text, environment=environment)
+
+
+def parse_configuration(
+    directory: Path, text: str, *, environment: Mapping[str, str] | None = None
+) -> LocalConfiguration:
+    """
+    校验一段已读取的本机配置文本，不写文件；供设置页在替换前验证整份配置。
+    """
     environment = os.environ if environment is None else environment
     if any(key.startswith("TRADING_") for key in environment):
         raise ContractViolation("旧 TRADING_* 环境别名已取消，请使用分段本机配置。")
@@ -88,7 +102,7 @@ def load_configuration(directory: Path, *, environment: Mapping[str, str] | None
     if str(directory).startswith(("\\\\", "//")):
         raise ContractViolation("数据目录必须位于本机磁盘。")
     try:
-        raw = tomllib.loads((resolved / "config.toml").read_text(encoding="utf-8"))
+        raw = tomllib.loads(text)
     except (OSError, ValueError):
         raise ContractViolation("本机配置缺失或 TOML 无效，请在独立本机目录显式初始化。") from None
     if raw.keys() - {"program", *IMPLEMENTATIONS, *IDENTITY_FIELDS}:

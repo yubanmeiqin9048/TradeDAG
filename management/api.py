@@ -3,9 +3,11 @@
 """
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import timedelta, timezone
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Protocol
+from uuid import uuid4
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -27,9 +29,20 @@ from contracts.errors import ContractViolation, RequestConflict, StorageUnavaila
 from contracts.market_rules import Board
 from management import schemas, views
 from management.maintenance import RESTORE_PATH, RuntimeMaintenance, mount_maintenance
+from management.presets import FactorPresetStore
 from management.web import mount_web
 
 BEIJING = timezone(timedelta(hours=8))
+
+
+class LocalSettingsControl(Protocol):
+    """
+    本机配置的可编辑入口；由外层装配注入，管理模块不读取配置文件。
+    """
+
+    def status(self) -> dict[str, object]: ...
+
+    def save(self, update: commands.LocalSettingsUpdate) -> dict[str, object]: ...
 
 
 def pool_configuration(request: schemas.PoolConfiguration) -> config_contracts.PoolConfiguration:
@@ -81,6 +94,28 @@ def pool_configuration(request: schemas.PoolConfiguration) -> config_contracts.P
     )
 
 
+def local_settings_update(request: schemas.LocalSettingsRequest) -> commands.LocalSettingsUpdate:
+    """
+    把 HTTP 分段表单转为应用层本机配置更新；秘密只以值传递，不进入响应。
+    """
+    return commands.LocalSettingsUpdate(
+        api_key=request.source.api_key.get_secret_value() if request.source.api_key is not None else None,
+        source_timeout_seconds=request.source.timeout_seconds,
+        market_host=request.market.host,
+        market_port=request.market.port,
+        terminal_configured=request.terminal.configured,
+        terminal_account_id=(
+            request.terminal.account_id.get_secret_value() if request.terminal.account_id is not None else None
+        ),
+        terminal_path=request.terminal.path,
+        terminal_timeout_seconds=request.terminal.timeout_seconds,
+        factors_directory=request.factors.directory,
+        program_mode=request.program.mode,
+        operation_timeout_seconds=request.program.operation_timeout_seconds,
+        port=request.program.port,
+    )
+
+
 def external_fill(request: schemas.ExternalFillAttribution) -> recovery_contracts.ExternalFill:
     """
     保留准确原委托日、成交日、合同号和外部归属。
@@ -106,6 +141,8 @@ def create_app(
     deployment: dict[str, object] | None = None,
     static_root: Path | None = None,
     maintenance: RuntimeMaintenance | None = None,
+    presets: FactorPresetStore | None = None,
+    local_settings: LocalSettingsControl | None = None,
 ) -> FastAPI:
     """
     持有唯一已启动核心；生命周期由外层 CLI/runtime 管理，无反向装配导入。
@@ -113,6 +150,8 @@ def create_app(
     :param deployment: 外层提供的脱敏部署信息，不含配置秘密。
     :param static_root: 绝对静态资源位置；未提供时只开放 API。
     :param maintenance: 源码运行进程持有目录锁的维护入口。
+    :param presets: 本机因子预设库；未提供时只读目录仍可用，写入返回不可用。
+    :param local_settings: 本机配置设置；未提供时页面只显示不可用。
     :return: 仅允许准确本机 client/Host/Origin 的管理应用。
     """
     app = FastAPI(title="本机交易管理", docs_url=None, redoc_url=None)
@@ -232,6 +271,70 @@ def create_app(
                 "markets": {"available": market_available, "message": "四板块独立现场验收尚未完整满足。"},
             },
         }
+
+    def factor_library() -> dict[str, object]:
+        state = core.get_management()
+        if presets is None:
+            return views.factor_library(state, (), "因子预设存储尚未配置。")
+        try:
+            values = presets.read()
+        except StorageUnavailable as exc:
+            return views.factor_library(state, (), views.safe_text(str(exc)))
+        return views.factor_library(state, values)
+
+    @app.get("/api/factors")
+    def factors() -> dict[str, object]:
+        return factor_library()
+
+    @app.post("/api/factors/presets", status_code=201)
+    def create_factor_preset(request: schemas.FactorPresetRequest) -> dict[str, object]:
+        if presets is None:
+            raise ContractViolation("因子预设存储不可用。")
+        name = request.name.strip()
+        if not name:
+            raise ContractViolation("预设名称不能为空。", fields=("name",))
+        core.validate_factor_configuration(request.factor_id, tuple(request.parameters.items()))
+        presets.save(
+            commands.FactorPreset(
+                str(uuid4()),
+                name,
+                request.factor_id,
+                tuple(request.parameters.items()),
+                request.note.strip(),
+            )
+        )
+        return factor_library()
+
+    @app.put("/api/factors/presets/{preset_id}")
+    def update_factor_preset(preset_id: str, request: schemas.FactorPresetRequest) -> dict[str, object]:
+        if presets is None:
+            raise ContractViolation("因子预设存储不可用。")
+        existing = next((item for item in presets.read() if item.preset_id == preset_id), None)
+        if existing is None:
+            raise HTTPException(404, "预设不存在。")
+        name = request.name.strip()
+        if not name:
+            raise ContractViolation("预设名称不能为空。", fields=("name",))
+        core.validate_factor_configuration(request.factor_id, tuple(request.parameters.items()))
+        presets.save(
+            replace(
+                existing,
+                name=name,
+                factor_id=request.factor_id,
+                parameters=tuple(request.parameters.items()),
+                note=request.note.strip(),
+            )
+        )
+        return factor_library()
+
+    @app.delete("/api/factors/presets/{preset_id}")
+    def delete_factor_preset(preset_id: str) -> dict[str, object]:
+        if presets is None:
+            raise ContractViolation("因子预设存储不可用。")
+        if not any(item.preset_id == preset_id for item in presets.read()):
+            raise HTTPException(404, "预设不存在。")
+        presets.delete(preset_id)
+        return factor_library()
 
     @app.get("/api/pools")
     def pools() -> dict[str, object]:
@@ -467,6 +570,32 @@ def create_app(
             commands.AutomationSettings(request.sell_interval_seconds, request.order_tracking)
         )
         return automation()
+
+    @app.get("/api/settings/local")
+    def local_settings_view() -> dict[str, object]:
+        if local_settings is None:
+            return {
+                "available": False,
+                "restart_required": False,
+                "message": "本机设置存储不可用。",
+                "source": {"configured": False, "timeout_seconds": 5.0},
+                "market": {"host": None, "port": None},
+                "terminal": {"configured": False, "account_configured": False, "path": None, "timeout_seconds": 5.0},
+                "factors": {"directory": None},
+                "program": {
+                    "host": "127.0.0.1",
+                    "mode": "production",
+                    "operation_timeout_seconds": 5.0,
+                    "port": 8765,
+                },
+            }
+        return local_settings.status()
+
+    @app.put("/api/settings/local")
+    def save_local_settings(request: schemas.LocalSettingsRequest) -> dict[str, object]:
+        if local_settings is None:
+            raise ContractViolation("本机设置存储不可用。")
+        return local_settings.save(local_settings_update(request))
 
     @app.get("/api/acceptance")
     def acceptance() -> dict[str, object]:

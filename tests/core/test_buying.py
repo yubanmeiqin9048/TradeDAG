@@ -16,7 +16,7 @@ from contracts.configuration import BuyingConfiguration, CombinationConfiguratio
 from contracts.core import OperationRequest, OperationTrigger, TaskStatus
 from contracts.errors import RequestConflict, StorageUnavailable
 from contracts.execution_rules import BuyPlan
-from contracts.factors import Screening
+from contracts.factors import FactorCatalogReader, Screening
 from contracts.lifecycle import ExecutionMode
 from contracts.market import ResultStatus
 from contracts.pools import Candidate, Pools
@@ -58,7 +58,7 @@ class BuyingScenario:
         self.portfolio = PortfolioService()
         self.storage: SQLiteStorage
 
-    def application(self, *, pools: Pools | None = None) -> Application:
+    def application(self, *, pools: Pools | None = None, catalog: FactorCatalogReader | None = None) -> Application:
         """
         显式装配完整买入合同，无真实行情、账户、窗口或发送。
         """
@@ -78,7 +78,7 @@ class BuyingScenario:
             send_gate=self.send_gate,
             selling=SellingService(),
         )
-        return Application(self.storage, self.clock, workflow, pools=pools)
+        return Application(self.storage, self.clock, workflow, pools=pools, catalog=catalog)
 
 
 def buying_scenario(tmp_path: Path) -> tuple[BuyingScenario, SQLiteStorage]:
