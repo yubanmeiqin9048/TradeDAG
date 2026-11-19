@@ -119,11 +119,9 @@ export interface Candidate {
   source: string;
   trading_date: string;
   fetched_at: string;
-  identity_validity: string;
   open_price: OpeningField;
   open_rise: OpeningField;
   sort_block_reason: string | null;
-  trade_block_reason: string;
 }
 
 export interface OpeningField {
@@ -250,6 +248,38 @@ export interface Overview {
   trading_pauses: { scope: string; message: string }[];
 }
 
+export type TerminalState =
+  | "unconfigured"
+  | "stopped"
+  | "busy"
+  | "not_queried"
+  | "unavailable"
+  | "stale"
+  | "partial"
+  | "available";
+
+export interface TerminalFeatureStatus {
+  feature: string;
+  supported: boolean;
+  available: boolean;
+  reason: string;
+}
+
+/**
+ * 终端只读诊断：state 表达会话观测状态，query_available 仅聚合四类账户查询。
+ *
+ * last_success 保留历史成功时间；account_fresh 为 false 时 available_cash_yuan 不应展示。
+ */
+export interface TerminalStatus {
+  state: TerminalState;
+  message: string;
+  query_available: boolean;
+  features: TerminalFeatureStatus[];
+  last_success: string | null;
+  account_fresh: boolean;
+  available_cash_yuan: string | null;
+}
+
 export interface SystemStatus {
   configuration: { valid: boolean; message: string };
   deployment: {
@@ -264,16 +294,10 @@ export interface SystemStatus {
     account_configured?: boolean;
     implementations?: Record<string, string>;
   };
-  terminal: {
-    state: string;
-    message: string;
-    last_success?: string | null;
-    available_cash_yuan?: string | null;
-  };
+  terminal: TerminalStatus;
   market_data?: {
     calendar: DataSourceStatus;
     history: DataSourceStatus;
-    acceptance: { state: string; available: boolean; message: string };
     calendar_contract: string;
     units: { price: string; volume: string; amount: string };
   };
@@ -334,7 +358,7 @@ export interface OrdersView {
     backup_created_at: string;
     differences: { table: string; identity: string[]; evidence: Record<string, unknown> }[];
   }[];
-  terminal: { accepted: boolean; message: string };
+  terminal: TerminalStatus;
   pauses: { scope: string; message: string }[];
   orders: {
     side?: "buy" | "sell";
@@ -418,37 +442,6 @@ export interface AutomationPreview {
     configuration: PoolConfiguration;
     selection?: { version: string; rules: string[] } | null;
     positions: { stock_code: string; quantity: number }[];
-  }[];
-}
-
-export interface AcceptanceView {
-  sources: AcceptanceGroup[];
-  markets: AcceptanceGroup[];
-  terminals: AcceptanceGroup[];
-  evidence: {
-    evidence_id: string;
-    scope: string;
-    key: string;
-    item: string;
-    result: string;
-    verification: string;
-    verified_at: string;
-    version: string;
-    reference: string;
-    notes: string;
-  }[];
-}
-
-export interface AcceptanceGroup {
-  key: string;
-  name: string;
-  available: boolean;
-  items: {
-    item: string;
-    label: string;
-    state: string;
-    required_verification: string;
-    evidence: { reference: string; notes: string; version: string; verified_at: string } | null;
   }[];
 }
 

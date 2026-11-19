@@ -23,7 +23,6 @@ const moduleNames: Record<string, string> = {
   portfolio: "账本",
   execution_rules: "执行规则",
   terminal: "交易终端",
-  acceptance: "验收记录",
 };
 
 interface LocalDraft {

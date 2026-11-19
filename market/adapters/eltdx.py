@@ -219,7 +219,7 @@ class EltdxAdapter:
                         if number is not None and field == DailyField.VOLUME:
                             number *= Decimal(100)
                         fields.append(FieldValue(field, number, (replace(stamp, trading_date=trading_date),)))
-                    security = Security(Exchange(code[:2].upper()), code[2:], True)
+                    security = Security(Exchange(code[:2].upper()), code[2:])
                     bar = DailyBar(security, trading_date, tuple(fields))
                     if not validate_bar(bar):
                         raise ValueError("主来源日线数值非法")

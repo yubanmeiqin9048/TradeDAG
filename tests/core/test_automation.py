@@ -180,7 +180,6 @@ def test_time_recovery_revalidates_full_persistent_calendar_and_preserves_other_
         scenario.buying,
         scenario.portfolio,
         scenario.terminal,
-        scenario.acceptance,
         rule_inputs=scenario.rule_inputs,
         mode=ExecutionMode.SIMULATION,
         send_gate=scenario.send_gate,

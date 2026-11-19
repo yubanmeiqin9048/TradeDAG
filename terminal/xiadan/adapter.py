@@ -80,6 +80,9 @@ class XiadanTerminal:
         self._late: list[LateEvidence] = []
         self._observed_at: float | None = None
         self._query_available: set[TerminalFeature] = set()
+        self._query_reasons: dict[TerminalFeature, str] = {}
+        self._observation_failed = False
+        self._query_observed = False
 
     @property
     def account_id(self) -> str:
@@ -130,9 +133,12 @@ class XiadanTerminal:
             if identity.account_id != self.account_id or identity.trading_date != day:
                 with self._condition:
                     self._observed_at = None
+                    self._query_available.clear()
+                    self._observation_failed = True
                 raise BeforeSendError("账户身份或日期未确认，尚未发送。")
             with self._condition:
                 self._observed_at = self._clock.monotonic()
+                self._observation_failed = False
             if isinstance(request, CancelRequest):
                 context.check()
                 current = queries.orders(self._windows.table("当日委托", context), self.account_id, day)
@@ -279,33 +285,59 @@ class XiadanTerminal:
 
     def capabilities(self) -> TerminalCapabilities:
         """
-        只声明支持与会话可用性，构造和能力读取不访问真实窗口。
+        只读会话诊断，不探测窗口；五秒观测有效期不等于终端连接已断开。
         """
-        available = self._windows is not None and not self._stopping.is_set()
         with self._condition:
-            available = available and self._active is None and self._observed_at is not None
-            available = (
-                available and self._observed_at is not None and 0 <= self._clock.monotonic() - self._observed_at <= 5
-            )
             query_available = self._query_available.copy()
+            query_reasons = self._query_reasons.copy()
+            state = (
+                "unconfigured"
+                if self._windows is None
+                else "stopped"
+                if self._stopping.is_set()
+                else "busy"
+                if self._active is not None
+                else "unavailable"
+                if self._observation_failed
+                else "not_queried"
+                if self._observed_at is None
+                else "stale"
+                if not 0 <= self._clock.monotonic() - self._observed_at <= 5
+                else "partial"
+                if self._query_observed and len(query_available) < len(EvidenceKind)
+                else "available"
+            )
+        message = {
+            "unconfigured": "交易终端未启用或未配置路径，请在设置中配置并重启。",
+            "stopped": "终端会话已停止，请重新启动程序。",
+            "busy": "终端正在处理任务，请等待本次操作完成。",
+            "unavailable": "最近一次终端账户或日期校验失败，请检查登录、账户及弹窗后重新查询。",
+            "partial": "终端会话可用，但最近一次账户查询有部分证据不完整，请查看单项原因并重新查询。",
+            "not_queried": "本次启动后尚未查询终端；可发起只读账户查询确认状态。",
+            "stale": "最近终端观测已超过五秒，并不表示连接已断开；请重新查询取得当前证据。",
+            "available": "最近终端观测有效；发送与撤单仍按本次账户、日期和市场规则校验。",
+        }[state]
         features = tuple(
             FeatureAvailability(
                 feature,
                 feature != TerminalFeature.HISTORY,
-                available
+                state in ("available", "partial")
                 and (
                     feature in (TerminalFeature.BUY, TerminalFeature.SELL, TerminalFeature.CANCEL)
                     or feature in query_available
                 ),
                 "历史范围不支持。"
                 if feature == TerminalFeature.HISTORY
-                else "会话已停止。"
-                if not available
-                else "仍需本次身份与能力准入核验。",
+                else message
+                if state not in ("available", "partial")
+                else query_reasons.get(feature) or "最近一次查询未取得本项完整证据，请重新查询。"
+                if feature not in (TerminalFeature.BUY, TerminalFeature.SELL, TerminalFeature.CANCEL)
+                and feature not in query_available
+                else "最近观测有效，使用前仍须按本次操作复核。",
             )
             for feature in TerminalFeature
         )
-        return TerminalCapabilities("xiadan", "2023.03.30.0/contract-1", self.account_id, features)
+        return TerminalCapabilities("xiadan", "2023.03.30.0/contract-1", self.account_id, features, state, message)
 
     def _query(self, request: QueryRequest, context: CommandContext) -> QueryResult:
         day = request.trading_date
@@ -325,6 +357,8 @@ class XiadanTerminal:
             with self._condition:
                 self._observed_at = None
                 self._query_available.clear()
+                self._observation_failed = True
+                self._query_observed = True
             return queries.failed_result(
                 self.account_id,
                 request,
@@ -366,7 +400,10 @@ class XiadanTerminal:
         account = AccountSnapshot(self.account_id, day, start, end, cash, complete, reason)
         with self._condition:
             self._observed_at = mono
+            self._observation_failed = False
+            self._query_observed = True
             self._query_available = {TerminalFeature(part.kind.value) for part in coverage if part.complete}
+            self._query_reasons = {TerminalFeature(part.kind.value): part.reason for part in coverage if part.reason}
         return QueryResult(
             self.account_id,
             day,

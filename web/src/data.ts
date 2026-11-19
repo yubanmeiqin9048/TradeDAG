@@ -16,6 +16,12 @@ export function useResource<T>(path: string | null, options: { intervalMs?: numb
   const [loading, setLoading] = useState(path !== null);
   const [lastSuccess, setLastSuccess] = useState<Date | null>(null);
   const mounted = useRef(true);
+  const generation = useRef(0);
+  const currentPath = useRef(path);
+  if (currentPath.current !== path) {
+    currentPath.current = path;
+    generation.current += 1;
+  }
 
   useEffect(() => {
     mounted.current = true;
@@ -24,34 +30,51 @@ export function useResource<T>(path: string | null, options: { intervalMs?: numb
     };
   }, []);
 
+  const load = useCallback(
+    async (current: number): Promise<T | null> => {
+      if (!path) return null;
+      try {
+        const next = await api<T>(path);
+        if (!mounted.current || current !== generation.current) return null;
+        setData(next);
+        setError("");
+        setLastSuccess(new Date());
+        return next;
+      } catch (reason) {
+        if (mounted.current && current === generation.current) {
+          setError(reason instanceof Error ? reason.message : "读取失败，请重试。");
+        }
+        return null;
+      }
+    },
+    [path],
+  );
+
+  /**
+   * 同一资源每次请求都有代次；切换路径后旧响应不得覆盖新数据、错误或加载状态。
+   */
   const refresh = useCallback(async (): Promise<T | null> => {
     if (!path) return null;
+    const current = ++generation.current;
     try {
-      const next = await api<T>(path);
-      if (!mounted.current) return null;
-      setData(next);
-      setError("");
-      setLastSuccess(new Date());
-      return next;
-    } catch (reason) {
-      if (mounted.current) {
-        setError(reason instanceof Error ? reason.message : "读取失败，请重试。");
-      }
-      return null;
+      return await load(current);
+    } finally {
+      if (mounted.current && current === generation.current) setLoading(false);
     }
-  }, [path]);
+  }, [load, path]);
 
   useEffect(() => {
     if (!path) {
+      generation.current += 1;
+      setData(null);
+      setError("");
       setLoading(false);
       return;
     }
     setData(null);
     setError("");
     setLoading(true);
-    void refresh().finally(() => {
-      if (mounted.current) setLoading(false);
-    });
+    void refresh();
   }, [path, refresh]);
 
   useEffect(() => {

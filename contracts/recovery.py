@@ -58,7 +58,7 @@ class AutomaticAuthorization:
 @dataclass(frozen=True)
 class AccountQueryScope:
     """
-    当前已确认证券及板块供独立账户查询验收，不从代码猜测市场。
+    当前证券及板块用于账户查询，不从代码猜测市场。
     """
 
     security: Security

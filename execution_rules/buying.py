@@ -53,8 +53,6 @@ class BuyingService:
             reason = value.reason
             if (screening.ordered is not None and result.security not in order) or result.verdict != FactorVerdict.PASS:
                 reason = "因子筛选未通过。"
-            elif not result.security.confirmed:
-                reason = "证券身份未确认。"
             elif result.security in capacity.blocked:
                 reason = "全账户已有持仓或未决预占，禁止重复买入。"
             elif (

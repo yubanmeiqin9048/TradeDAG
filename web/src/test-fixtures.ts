@@ -52,11 +52,9 @@ export function candidate(code: string, name: string, index: number, rise = 3.82
     source: "auction_long",
     trading_date: TRADING_DATE,
     fetched_at: FETCHED_AT,
-    identity_validity: "valid",
     open_price: opening(10),
     open_rise: opening(rise),
     sort_block_reason: null,
-    trade_block_reason: "",
   };
 }
 

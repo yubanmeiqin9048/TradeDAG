@@ -243,7 +243,7 @@ class QueryResult:
 
 class TerminalFeature(StrEnum):
     """
-    支持能力与当前可用性分别表达，不包含实机验收结论。
+    支持能力与当前可用性分别表达，不构成实机交易资格。
     """
 
     BUY = "buy"
@@ -278,6 +278,9 @@ class TerminalCapabilities:
     adapter_version: str
     account_id: str
     features: tuple[FeatureAvailability, ...]
+    # 只读会话诊断；unknown 表示实现未提供细分原因，不代表已探测连接。
+    state: str = "unknown"
+    message: str = ""
 
 
 @dataclass(frozen=True)
@@ -339,7 +342,7 @@ class Terminal(Protocol):
 
     def capabilities(self) -> TerminalCapabilities:
         """
-        返回协议支持与当前可用性，不执行窗口探测或宣称验收通过。
+        返回协议支持与当前可用性，不执行窗口探测或宣称交易资格。
         """
         ...
 

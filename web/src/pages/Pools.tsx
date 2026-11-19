@@ -1,12 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, api, jsonHeaders, type FactorDefinition, type PoolConfiguration, type PoolDetail, type PoolListing } from "../api";
+import {
+  CombinationSelect,
+  combinationReady,
+  operationKey,
+  selectedCombinationId,
+  useCombinationDetail,
+  useCombinationSelection,
+} from "../combinations";
 import { useOperation, useResource } from "../data";
 import { factorLabel, money, parameterText, percent, time } from "../format";
 import { Link, navigate, queryValue, useLocation, withQuery } from "../router";
 import { Empty, ErrorBanner, Field, Icon, Loading, Notice, PageHeader, StatusMark } from "../ui";
 
 function poolStatus(pool: PoolDetail): { status: string; label: string } {
+  if (pool.archived) return { status: "waiting", label: "已归档" };
   if (pool.error_code) return { status: "failed", label: "失败" };
   if (pool.screening?.blocked_reason) return { status: "blocked", label: "阻断" };
   if (pool.stale) return { status: "uncomputable", label: "待复查" };
@@ -34,13 +43,18 @@ function blankBuying(): NonNullable<PoolConfiguration["buying"]> {
 export default function Pools() {
   const location = useLocation();
   const pools = useResource<PoolListing>("/api/pools");
-  const operation = useOperation(() => void pools.refresh());
   const listing = pools.data;
   const poolId = queryValue(location, "pool");
   const selected = useMemo(() => {
     if (!listing) return null;
     return listing.pools.find((item) => item.pool_id === poolId) ?? listing.pools[0] ?? null;
   }, [listing, poolId]);
+  const combination = useCombinationSelection(selected, location);
+  const combinationDetail = useCombinationDetail(selected, combination);
+  const operation = useOperation(() => {
+    void pools.refresh();
+    void combinationDetail.refresh();
+  });
 
   const [draft, setDraft] = useState<PoolConfiguration | null>(null);
   const [draftPoolId, setDraftPoolId] = useState<string | null>(null);
@@ -124,6 +138,13 @@ export default function Pools() {
     navigate(withQuery("/pools", { pool: next.pool_id }));
   }
 
+  function chooseCombination(next: string) {
+    if (!selected) return;
+    setError("");
+    setFeedback("");
+    navigate(withQuery("/pools", { pool: selected.pool_id, combination: next }));
+  }
+
   async function save() {
     if (!selected || !draft) return;
     setBusy(true);
@@ -139,6 +160,7 @@ export default function Pools() {
       setDraftPoolId(saved.pool_id);
       setFeedback(`配置 v${saved.version} 已保存；后续接收的轮次使用新配置，原任务保留原快照。`);
       await pools.refresh();
+      await combinationDetail.refresh();
     } catch (reason) {
       setError(
         reason instanceof ApiError && reason.status === 409
@@ -161,11 +183,12 @@ export default function Pools() {
   }
 
   async function runScreening() {
-    if (!selected) return;
-    await operation.start(`pool-${selected.pool_id}`, {
+    if (!selected || !combinationReady(combination, combinationDetail)) return;
+    const combinationId = selectedCombinationId(combination);
+    await operation.start(operationKey(selected.pool_id, combinationId), {
       action: "pull_and_screen",
       target_id: selected.pool_id,
-      combination_id: selected.combination_id ?? null,
+      combination_id: combinationId,
     });
   }
 
@@ -183,10 +206,18 @@ export default function Pools() {
     );
   }
 
-  const mark = selected ? poolStatus(selected) : { status: "idle", label: "—" };
+  const mark = combinationDetail.detail
+    ? poolStatus(combinationDetail.detail)
+    : {
+        status: combination.mode === "none" ? "waiting" : "idle",
+        label: combination.mode === "none" ? "无组合" : combinationDetail.error ? "读取失败" : "读取中",
+      };
   const buying = draft?.buying ?? null;
-  const combinations = draft?.combinations ?? null;
-  const screening = selected?.screening ?? null;
+  const combinations = draft?.combinations ?? selected?.configuration.combinations ?? null;
+  const screening = combinationDetail.detail?.screening ?? null;
+  const batch = combinationDetail.detail?.batch ?? null;
+  const combinationId = selectedCombinationId(combination);
+  const detailPending = combination.mode === "explicit" && combinationDetail.loading;
 
   return (
     <>
@@ -196,6 +227,7 @@ export default function Pools() {
           selected ? (
             <>
               {selected.configuration.name} · 配置 v{selected.version} · {selected.saved_at ? `保存于 ${time(selected.saved_at)}` : "尚未保存"}
+              {combination.mode === "explicit" && combination.selected ? ` · 组合 ${combination.selected.combination_id}` : ""}
             </>
           ) : (
             "选择股池"
@@ -203,15 +235,25 @@ export default function Pools() {
         }
         actions={
           <>
-            <button className="btn" onClick={() => void pools.refresh()} type="button">
+            <CombinationSelect selection={combination} sources={listing.sources} onChange={chooseCombination} />
+            <button
+              className="btn"
+              onClick={() => void Promise.all([pools.refresh(), combinationDetail.refresh()])}
+              type="button"
+            >
               <Icon name="refresh" size={14} />
               刷新
             </button>
-            <Link className="btn" href={withQuery("/screen", { pool: selected?.pool_id ?? null })}>
+            <Link className="btn" href={withQuery("/screen", { pool: selected?.pool_id ?? null, combination: combinationId })}>
               <Icon name="flow" size={14} />
               筛选流程
             </Link>
-            <button className="btn btn--primary" disabled={!selected || operation.busy} onClick={() => void runScreening()} type="button">
+            <button
+              className="btn btn--primary"
+              disabled={!selected || !combinationReady(combination, combinationDetail) || operation.busy}
+              onClick={() => void runScreening()}
+              type="button"
+            >
               <Icon name="play" size={14} />
               {operation.busy ? "正在执行…" : "开始本轮筛选"}
             </button>
@@ -222,6 +264,17 @@ export default function Pools() {
       {error ? <ErrorBanner message={error} /> : null}
       {feedback ? <Notice title="已保存">{feedback}</Notice> : null}
       {operation.error ? <ErrorBanner message={operation.error} /> : null}
+      {combination.mode === "none" ? (
+        <Notice tone="warn" title="未配置轮询组合">
+          当前股池显式保存了空组合列表，不能提交人工筛选；请先保存至少一个轮询组合。
+        </Notice>
+      ) : null}
+      {combinationDetail.error ? <ErrorBanner message={combinationDetail.error} onRetry={() => void combinationDetail.refresh()} /> : null}
+      {combinationDetail.archived ? (
+        <Notice tone="warn" title="组合已归档">
+          该组合已从当前配置移除，只能查看历史批次与筛选结果，不能继续发起筛选。
+        </Notice>
+      ) : null}
 
       <div className="report-grid report-grid--pools mt-3">
         <section className="sheet">
@@ -265,30 +318,34 @@ export default function Pools() {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusMark label={mark.label} status={mark.status} />
-                    <span className="mono text-[9px] text-muted">批次 {screening?.trading_date ?? selected?.batch?.trading_date ?? "尚未取得"}</span>
-                    <span className="mono text-[9px] text-muted">候选 {screening?.results.length ?? selected?.batch?.candidates.length ?? 0} 只</span>
+                    <span className="mono text-[9px] text-muted">批次 {screening?.trading_date ?? batch?.trading_date ?? "尚未取得"}</span>
+                    <span className="mono text-[9px] text-muted">候选 {screening?.results.length ?? batch?.candidates.length ?? 0} 只</span>
                     <span className="mono text-[9px] text-muted">有序 {screening?.ordered?.length ?? 0} 只</span>
                   </div>
                   <p className="mt-2 max-w-[90ch] text-[11px] text-muted">
-                    {selected?.message ||
-                      (screening
-                        ? `批次 ${screening.batch_id} 已发布；${screening.results.length} 只候选完成筛选，${screening.ordered?.length ?? 0} 只有序。`
-                        : "尚未取得候选；保存配置后可开始本轮筛选。")}
+                    {detailPending
+                      ? "正在读取所选组合的批次与筛选结果。"
+                      : combination.mode === "none"
+                        ? "当前股池显式设定了空组合列表，不能开始筛选。"
+                        : combinationDetail.detail?.message ||
+                          (screening
+                            ? `批次 ${screening.batch_id} 已发布；${screening.results.length} 只候选完成筛选，${screening.ordered?.length ?? 0} 只有序。`
+                            : "尚未取得候选；保存配置后可开始本轮筛选。")}
                   </p>
                 </div>
-                <Link className="btn btn--quiet" href={withQuery("/screen", { pool: selected?.pool_id ?? null })}>
+                <Link className="btn btn--quiet" href={withQuery("/screen", { pool: selected?.pool_id ?? null, combination: combinationId })}>
                   查看逐股审计
                   <Icon name="arrow" size={13} />
                 </Link>
               </div>
-              {selected?.screening?.blocked_reason ? (
+              {screening?.blocked_reason ? (
                 <div className="mt-3">
-                  <Notice tone="error" title="本轮阻断">{selected.screening.blocked_reason}</Notice>
+                  <Notice tone="error" title="本轮阻断">{screening.blocked_reason}</Notice>
                 </div>
               ) : null}
-              {selected?.configuration_errors && selected.configuration_errors.length > 0 ? (
+              {combinationDetail.detail?.configuration_errors && combinationDetail.detail.configuration_errors.length > 0 ? (
                 <div className="mt-3">
-                  <Notice tone="warn" title="配置提醒">{selected.configuration_errors.join("；")}</Notice>
+                  <Notice tone="warn" title="配置提醒">{combinationDetail.detail.configuration_errors.join("；")}</Notice>
                 </div>
               ) : null}
             </div>
@@ -346,9 +403,11 @@ export default function Pools() {
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rule px-4 py-2">
               <span className="text-[10px] text-muted">
-                {combinations && combinations.length > 0
-                  ? "本池使用轮询组合；因子仅对「按当前筛选配置」的组合生效。"
-                  : "单组合配置；因子按保存顺序执行。"}
+                {combination.mode === "explicit"
+                  ? "本池使用轮询组合；请在上方选择组合后运行，因子仅对「按当前筛选配置」的组合生效。"
+                  : combination.mode === "none"
+                    ? "当前配置显式保存了空组合列表；保存至少一个组合后才能筛选。"
+                    : "单组合配置；因子按保存顺序执行。"}
               </span>
               <div className="flex gap-2">
                 <button className="btn" disabled={!dirty || busy} onClick={() => void reset()} type="button">
@@ -558,7 +617,7 @@ export default function Pools() {
           <section className="sheet">
             <div className="sheet-heading">
               <h2>轮询组合</h2>
-              <span>{combinations ? `${combinations.length} 个组合` : "单组合"}</span>
+              <span>{combination.mode === "legacy" ? "单组合" : `${combinations?.length ?? 0} 个组合`}</span>
             </div>
             {combinations && combinations.length > 0 ? (
               <table className="data-table">
@@ -589,7 +648,9 @@ export default function Pools() {
               </table>
             ) : (
               <div className="px-4 py-3 text-[11px] text-muted">
-                单组合使用上方外部策略、轮询窗口与选股方案；保存后按处理顺序参与自动轮询。
+                {combination.mode === "none"
+                  ? "当前配置显式保存了空组合列表；不会退回单组合运行，请先保存至少一个组合。"
+                  : "单组合使用上方外部策略、轮询窗口与选股方案；保存后按处理顺序参与自动轮询。"}
               </div>
             )}
           </section>
@@ -614,7 +675,7 @@ export default function Pools() {
               <dt className="text-muted">账户可用</dt>
               <dd className="mono">{selected?.account?.available_cash_yuan ? money(selected.account.available_cash_yuan) : "—"}</dd>
               <dt className="text-muted">最近成功</dt>
-              <dd className="mono">{selected?.last_success ? time(selected.last_success) : "尚未成功"}</dd>
+              <dd className="mono">{combinationDetail.detail?.last_success ? time(combinationDetail.detail.last_success) : "尚未成功"}</dd>
             </dl>
           </section>
         </section>

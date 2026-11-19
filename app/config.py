@@ -25,8 +25,9 @@ IMPLEMENTATIONS = {
     "portfolio": "ledger",
     "execution_rules": "ordinary_a",
     "terminal": "xiadan",
-    "acceptance": "records",
 }
+# 旧版本写入了 [acceptance] 段；读取时保留兼容，但不再要求或使用该段。
+LEGACY_SECTIONS = {"acceptance"}
 IDENTITY_FIELDS = {"format", "configuration_version", "database_version", "instance_id"}
 
 
@@ -105,14 +106,16 @@ def parse_configuration(
         raw = tomllib.loads(text)
     except (OSError, ValueError):
         raise ContractViolation("本机配置缺失或 TOML 无效，请在独立本机目录显式初始化。") from None
-    if raw.keys() - {"program", *IMPLEMENTATIONS, *IDENTITY_FIELDS}:
+    if raw.keys() - {"program", *IMPLEMENTATIONS, *IDENTITY_FIELDS, *LEGACY_SECTIONS}:
         raise ContractViolation("本机配置存在未知或旧扁平字段，请使用分段配置。")
+    if any(not isinstance(raw.get(name), dict) for name in LEGACY_SECTIONS if name in raw):
+        raise ContractViolation("本机配置的旧分段字段无效，请使用分段配置。")
     program = _section(raw, "program", {"mode", "operation_timeout_seconds"}, {"host", "port"})
     source = _section(raw, "pools", {"implementation", "token", "timeout_seconds"})
     market = _section(raw, "market", {"implementation"}, {"host", "port"})
     terminal = _section(raw, "terminal", {"implementation", "timeout_seconds"}, {"configured", "account_id", "path"})
     factors = _section(raw, "factors", {"implementation"}, {"directory"})
-    for name in ("storage", "market_rules", "portfolio", "execution_rules", "acceptance"):
+    for name in ("storage", "market_rules", "portfolio", "execution_rules"):
         _section(raw, name, {"implementation"})
     try:
         mode = ExecutionMode(program["mode"])

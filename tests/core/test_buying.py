@@ -52,7 +52,6 @@ class BuyingScenario:
         self.rules = fixed.rules
         self.rule_inputs = fixed.rule_inputs
         self.terminal = fixed.terminal
-        self.acceptance = fixed.acceptance
         self.send_gate = fixed.send_gate
         self.buying = BuyingService()
         self.portfolio = PortfolioService()
@@ -72,7 +71,6 @@ class BuyingScenario:
             self.buying,
             self.portfolio,
             self.terminal,
-            self.acceptance,
             rule_inputs=self.rule_inputs,
             mode=ExecutionMode.SIMULATION,
             send_gate=self.send_gate,
@@ -493,31 +491,6 @@ def test_receipt_save_failure_preserves_possible_fact_and_prevents_second_send(t
         storage.close()
 
 
-def test_production_never_uses_simulated_acceptance_to_send(tmp_path: Path) -> None:
-    scenario, storage = buying_scenario(tmp_path)
-    workflow = Workflow(
-        storage,
-        scenario.clock,
-        scenario.candidates,
-        scenario.screening,
-        scenario.market,
-        scenario.rules,
-        scenario.buying,
-        scenario.portfolio,
-        scenario.terminal,
-        scenario.acceptance,
-        rule_inputs=scenario.rule_inputs,
-        mode=ExecutionMode.PRODUCTION,
-        send_gate=scenario.send_gate,
-    )
-    app = Application(storage, scenario.clock, workflow)
-    app.submit(OperationRequest("buy", "pool-1"))
-    progress = app.run_next()
-    assert progress is not None and progress.status == TaskStatus.BLOCKED
-    assert scenario.terminal.sent == []
-    storage.close()
-
-
 def test_opening_revision_after_plan_blocks_send_and_sort_keeps_source_order_for_ties(tmp_path: Path) -> None:
     scenario, storage = buying_scenario(tmp_path)
     config = scenario.snapshot.configuration
@@ -884,17 +857,17 @@ def test_a_later_candidate_still_sends_when_first_candidate_fails_fresh_rule_inp
     storage.close()
 
 
-def test_slow_acceptance_cannot_send_with_expired_account_or_quote(tmp_path: Path) -> None:
+def test_slow_capability_cannot_send_with_expired_account_or_quote(tmp_path: Path) -> None:
     scenario, storage = buying_scenario(tmp_path)
-    evaluate = scenario.acceptance.evaluate
+    capabilities = scenario.terminal.capabilities
 
-    def slow_acceptance(request):
-        decision = evaluate(request)
+    def slow_capabilities():
+        result = capabilities()
         scenario.clock.current += timedelta(seconds=6)
         scenario.clock.seconds += 6
-        return decision
+        return result
 
-    scenario.acceptance.evaluate = slow_acceptance
+    scenario.terminal.capabilities = slow_capabilities
     app = scenario.application()
     app.submit(OperationRequest("buy", "pool-1"))
     app.run_next()

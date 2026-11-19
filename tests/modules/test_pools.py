@@ -98,7 +98,6 @@ def application(scenario: Scenario, storage: SQLiteStorage, source: CandidateSou
         scenario.buying,
         scenario.portfolio,
         scenario.terminal,
-        scenario.acceptance,
         rule_inputs=scenario.rule_inputs,
         mode=ExecutionMode.SIMULATION,
         send_gate=scenario.send_gate,
@@ -174,7 +173,6 @@ def test_current_http_source_publishes_and_reuses_one_daily_batch(tmp_path: Path
     assert [item.security.code for item in first.batch.candidates] == ["000001", "600001"]
     assert [item.security.exchange.value for item in first.batch.candidates] == ["SZ", "SH"]
     assert [item.source_order for item in first.batch.candidates] == [1, 2]
-    assert all(not item.security.confirmed and item.security.reason for item in first.batch.candidates)
     repeated = pull(app, "pull-2")
     assert repeated.batch == first.batch
     assert requests[0].url.path == "/quant_api/v1/pools"
@@ -495,7 +493,6 @@ def test_all_existing_source_choices_use_the_original_http_protocol(tmp_path: Pa
     result = pull(app, "source-choice")
     assert result.batch is not None and result.batch.status == BatchStatus.VALID
     assert result.batch.candidates[0].security.exchange.value == "BJ"
-    assert not result.batch.candidates[0].security.confirmed
     source.close()
     storage.close()
 

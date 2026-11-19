@@ -142,7 +142,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len(scenario.terminal.sent), 1)
 
     def test_unconfirmed_or_stale_send_inputs_cannot_send(self) -> None:
-        cases = ("day", "market", "account", "rule", "acceptance", "configuration", "authorization")
+        cases = ("day", "market", "account", "rule", "configuration", "authorization")
         for case in cases:
             with self.subTest(case=case):
                 scenario = Scenario()
@@ -157,8 +157,6 @@ class WorkflowTests(unittest.TestCase):
                     scenario.terminal.account_complete = False
                 elif case == "rule":
                     scenario.rules.allowed = False
-                elif case == "acceptance":
-                    scenario.acceptance.allowed = False
                 application = scenario.application()
                 application.submit(OperationRequest("request-1", "pool-1"))
                 if case in ("configuration", "authorization"):
@@ -208,7 +206,7 @@ class WorkflowTests(unittest.TestCase):
                     self.assertEqual(scenario.terminal.sent, [])
 
     def test_invalid_batch_and_nonpassing_screening_do_not_send(self) -> None:
-        cases = ("empty", "pending", "failed", "conflict", "source", "pool", "security", "reject", "uncomputable")
+        cases = ("empty", "pending", "failed", "conflict", "source", "pool", "reject", "uncomputable")
         for case in cases:
             with self.subTest(case=case):
                 scenario = Scenario()
@@ -221,9 +219,6 @@ class WorkflowTests(unittest.TestCase):
                     scenario.candidates.batch = replace(batch, source_id="another-source")
                 elif case == "pool":
                     scenario.candidates.batch = replace(batch, pool_id="another-pool")
-                elif case == "security":
-                    candidate = replace(batch.candidates[0], security=replace(scenario.security, confirmed=False))
-                    scenario.candidates.batch = replace(batch, candidates=(candidate,))
                 else:
                     scenario.screening.verdict = FactorVerdict(case)
                 application = scenario.application()

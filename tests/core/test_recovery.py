@@ -14,9 +14,117 @@ from contracts.errors import RequestConflict, StorageUnavailable
 from contracts.recovery import ManualReconciliation, ReconciledFill
 from contracts.storage import CommitOutcome
 from contracts.terminal import AccountPosition, CancelRequest, HistoryCoverage, OrderStatus, SendStatus
+from core.application import Application
 from storage.sqlite.repositories import SQLiteStorage
-from tests.core.test_buying import buying_scenario
+from tests.core.test_buying import BuyingScenario, buying_scenario
 from tests.fakes.sqlite import CommitFaults
+
+
+def cross_day_unknown_manual(
+    tmp_path: Path,
+) -> tuple[BuyingScenario, SQLiteStorage, Application, ManualReconciliation]:
+    """
+    构造昨日未知原单与当日完整四类查询，人工申报 200 股撤单余量。
+    """
+    scenario, storage = buying_scenario(tmp_path)
+    scenario.candidates.batch = replace(scenario.candidates.batch, candidates=scenario.candidates.batch.candidates[:1])
+    scenario.terminal.receipt_status = SendStatus.UNKNOWN
+    app = scenario.application()
+    app.submit(OperationRequest("manual-cross-day", "pool-1"))
+    task = app.run_next()
+    assert task is not None
+    order = task.orders[0]
+    assert order.state == OrderState.UNKNOWN and order.send_evidence is not None
+    reference = order.send_evidence.reference
+    assert reference is not None
+    original_date = reference.order_date
+    scenario.clock.current += timedelta(days=1)
+    scenario.terminal.result = replace(
+        scenario.terminal.result, positions=(AccountPosition(scenario.security, 200, 0),)
+    )
+    request = ManualReconciliation(
+        "manual-cross-day",
+        order.order_id,
+        reference.contract_number,
+        original_date,
+        "cancelled",
+        200,
+        Decimal(1980),
+        Decimal(2),
+        "pool-1",
+        200,
+        "隔离跨日人工核对",
+        (ReconciledFill("real-1", original_date, 200, Decimal(1980), Decimal(2)),),
+    )
+    return scenario, storage, app, request
+
+
+@pytest.mark.parametrize(
+    "history_state",
+    [
+        "missing",
+        "unsupported",
+        "unknown",
+        "incomplete",
+        "requested",
+        "requested_end",
+        "covered_start",
+        "covered_end",
+    ],
+)
+def test_cross_day_manual_without_complete_history_keeps_order_and_reservation(
+    tmp_path: Path, history_state: str
+) -> None:
+    scenario, storage, app, request = cross_day_unknown_manual(tmp_path)
+    original_date = request.trading_date
+    today = scenario.clock.now().date()
+    history = {
+        "missing": None,
+        "unsupported": HistoryCoverage(original_date, today, None, None, False, "终端不支持历史"),
+        "unknown": HistoryCoverage(original_date, today, None, None, True, "历史覆盖未知"),
+        "incomplete": HistoryCoverage(original_date, today, original_date, today, False, "历史不完整"),
+        "requested": HistoryCoverage(today, today, original_date, today, True, "实际请求未覆盖原委托日"),
+        "requested_end": HistoryCoverage(original_date, original_date, original_date, today, True, "实际请求未到今日"),
+        "covered_start": HistoryCoverage(original_date, today, today, today, True, "实际覆盖未到原委托日"),
+        "covered_end": HistoryCoverage(original_date, today, original_date, original_date, True, "实际覆盖未到今日"),
+    }[history_state]
+    scenario.terminal.result = replace(scenario.terminal.result, history=history)
+    before = app.get_ledger()
+    audit = app.reconcile_manual(request)
+    assert audit.status == "failed"
+    ledger = app.get_ledger()
+    assert ledger.reservations == before.reservations and ledger.reservations
+    assert ledger.holdings == before.holdings and ledger.fills == before.fills
+    assert any(item.security == scenario.security for item in ledger.pauses)
+    saved = app.get_progress("manual-cross-day")
+    assert saved is not None
+    assert saved.orders[0].state == OrderState.UNKNOWN
+    assert saved.orders[0].status == TaskStatus.REVIEW_REQUIRED
+    assert saved.orders[0].order_evidence is None
+    assert app.get_recovery().unresolved_stocks == (scenario.security,)
+    assert app.reconcile_manual(request) == audit
+    storage.close()
+
+
+def test_cross_day_manual_with_complete_history_accounts_fill_and_releases(tmp_path: Path) -> None:
+    scenario, storage, app, request = cross_day_unknown_manual(tmp_path)
+    original_date = request.trading_date
+    today = scenario.clock.now().date()
+    scenario.terminal.result = replace(
+        scenario.terminal.result,
+        history=HistoryCoverage(original_date, today, original_date, today, True, "隔离完整历史"),
+    )
+    audit = app.reconcile_manual(request)
+    assert audit.status == "passed"
+    assert app.reconcile_manual(request) == audit
+    ledger = app.get_ledger()
+    assert ledger.reservations == () and ledger.fills[0].quantity == 200
+    assert ledger.holdings[0].quantity == 200 and ledger.holdings[0].principal == Decimal(1980)
+    saved = app.get_progress("manual-cross-day")
+    assert saved is not None
+    assert saved.orders[0].state == OrderState.CANCELLED_REMAINING
+    assert saved.orders[0].order_evidence is not None
+    storage.close()
 
 
 def test_explicit_recovery_interrupts_queued_and_preserves_unknown_across_empty_history(tmp_path: Path) -> None:

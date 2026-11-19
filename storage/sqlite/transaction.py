@@ -10,7 +10,6 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from contracts.acceptance import AcceptanceRecord
 from contracts.configuration import ConfigurationSnapshot
 from contracts.core import TaskProgress, validate_task_facts
 from contracts.errors import RequestConflict, StorageUnavailable
@@ -19,9 +18,7 @@ from contracts.portfolio import Ledger
 from contracts.recovery import RecoveryState, validate_recovery_facts
 from contracts.scheduler import SchedulerState
 from contracts.storage import CommitOutcome
-from storage.sqlite.acceptance_records import dump_acceptance, load_acceptance
 from storage.sqlite.models import (
-    AcceptanceEvidenceRecord,
     ConfigurationRecord,
     LedgerRecord,
     PoolDayRecord,
@@ -106,27 +103,6 @@ class SQLiteTransaction:
         assert record is not None
         validate_recovery_facts(state, load_recovery(record.payload))
         record.payload = dump_recovery(state)
-
-    def put_acceptance_record(self, evidence: AcceptanceRecord) -> None:
-        """
-        暂存不可变证据，重复一致幂等，同标识不同内容报冲突；不自行提交。
-        """
-        self._check_active()
-        record = next(
-            (
-                item
-                for item in self._session.new
-                if isinstance(item, AcceptanceEvidenceRecord) and item.evidence_id == evidence.evidence_id
-            ),
-            None,
-        )
-        if record is None:
-            record = self._session.get(AcceptanceEvidenceRecord, evidence.evidence_id)
-        if record is not None:
-            if load_acceptance(record.payload) != evidence:
-                raise RequestConflict("该验收证据标识已绑定其他内容，不能覆盖原记录。")
-            return
-        self._session.add(AcceptanceEvidenceRecord(evidence_id=evidence.evidence_id, payload=dump_acceptance(evidence)))
 
     def _pool_day_record(self, pool_id: str, trading_date: date) -> PoolDayRecord | None:
         for record in self._session.new:

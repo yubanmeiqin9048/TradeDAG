@@ -459,3 +459,43 @@ def test_capabilities_are_not_available_until_current_identity_is_observed() -> 
     assert terminal.query(DAY).complete
     clock.seconds += 5.001
     assert all(not feature.available for feature in terminal.capabilities().features)
+
+
+def test_session_diagnostics_distinguish_unconfigured_unqueried_failed_stale_and_stopped() -> None:
+    unconfigured = XiadanTerminal(XiadanConfig(ACCOUNT))
+    assert unconfigured.capabilities().state == "unconfigured"
+    terminal, windows, clock = terminal_fixture()
+    assert terminal.capabilities().state == "not_queried"
+    assert "尚未查询" in terminal.capabilities().message
+    assert terminal.query(DAY).complete
+    assert terminal.capabilities().state == "available"
+    clock.seconds += 5
+    assert terminal.capabilities().state == "available"
+    clock.seconds += 0.001
+    assert terminal.capabilities().state == "stale"
+    assert "并不表示连接已断开" in terminal.capabilities().message
+    assert terminal.query(DAY).complete
+    windows.identity_value = QueryIdentity("another-account", DAY)
+    assert not terminal.query(DAY).complete
+    assert terminal.capabilities().state == "unavailable"
+    assert terminal.close().closed
+    assert terminal.capabilities().state == "stopped"
+
+
+def test_partial_query_explains_missing_feature_without_claiming_stopped_session() -> None:
+    terminal, windows, _ = terminal_fixture()
+    windows.pages["资金股票"] = ""
+    assert not terminal.query(DAY).complete
+    capabilities = terminal.capabilities()
+    missing = next(item for item in capabilities.features if item.feature == TerminalFeature.POSITIONS)
+    assert capabilities.state == "partial"
+    assert not missing.available and "校验失败" in missing.reason
+    assert next(item for item in capabilities.features if item.feature == TerminalFeature.FUNDS).available
+
+
+def test_feature_diagnostics_preserve_missing_fee_reason() -> None:
+    terminal, windows, _ = terminal_fixture()
+    windows.pages["当日成交"] = FILLS.replace("手续费", "其他费用")
+    assert not terminal.query(DAY).complete
+    missing = next(item for item in terminal.capabilities().features if item.feature == TerminalFeature.FILLS)
+    assert not missing.available and "手续费" in missing.reason

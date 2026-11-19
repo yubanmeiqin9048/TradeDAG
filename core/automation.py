@@ -60,7 +60,7 @@ def authorization_after_save(
 
 class AutomationService:
     """
-    读取同一存储与当前验收视图；开启绑定完整配置、持仓、暂停和该侧代次。
+    读取同一存储与当前终端能力；开启绑定完整配置、持仓、暂停和该侧代次。
     """
 
     def __init__(self, storage: Storage, clock: Clock, readiness: Callable[[], bool]) -> None:
@@ -76,7 +76,7 @@ class AutomationService:
 
     def preview(self, side: str, pool_id: str | None = None, combination_id: str | None = None) -> AutomationPreview:
         """
-        不执行外部请求；生产必须有当前真实装配的独立验收。
+        不执行外部请求；生产必须有当前真实装配的终端能力。
         """
         if side not in ("buy", "sell") or combination_id is not None and (side != "buy" or not pool_id):
             raise ContractViolation("自动授权 side 必须为 buy 或 sell。")
@@ -101,7 +101,7 @@ class AutomationService:
             if pool_id is None:
                 blockers.append("开启自动授权须指定股池；多组合股池的自动买入还须指定组合。")
             if not self._readiness():
-                blockers.append("终端或来源当前能力与独立现场验收未通过，不能开启自动交易。")
+                blockers.append("终端当前买卖与账户查询能力未完整可用，请先查询终端状态，不能开启自动交易。")
             if not pools:
                 blockers.append("没有适用股池，请先保存配置。")
             if side == "buy" and any(not item.configuration or not item.configuration.buying for item in pools):

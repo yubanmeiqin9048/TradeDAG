@@ -11,7 +11,6 @@ from typing import cast
 
 import pytest
 
-from contracts.acceptance import AcceptanceAction
 from contracts.core import OperationRequest, TaskProgress
 from contracts.errors import ContractViolation, StorageUnavailable
 from contracts.storage import CommitOutcome
@@ -256,7 +255,7 @@ def test_late_query_and_cancel_receipts_survive_reopen(tmp_path: Path) -> None:
     reopened.close()
 
 
-def test_query_and_cancel_evaluate_their_own_acceptance_and_external_calls_have_no_write_transaction(
+def test_query_and_cancel_external_calls_have_no_write_transaction(
     tmp_path: Path,
 ) -> None:
     scenario, storage = buying_scenario(tmp_path)
@@ -269,14 +268,6 @@ def test_query_and_cancel_evaluate_their_own_acceptance_and_external_calls_have_
         capabilities(),
         features=tuple(replace(item, supported=True, available=True) for item in capabilities().features),
     )
-    actions = []
-    evaluate = scenario.acceptance.evaluate
-
-    def evaluated(request):
-        actions.append(request.action)
-        return evaluate(request)
-
-    scenario.acceptance.evaluate = evaluated
     query = scenario.terminal.query
 
     def independent_write():
@@ -298,12 +289,6 @@ def test_query_and_cancel_evaluate_their_own_acceptance_and_external_calls_have_
     scenario.terminal.cancel = cancelled
     app.query("query")
     app.cancel("query", task.orders[0].order_id, "cancel-1")
-    assert AcceptanceAction.QUERY in actions and AcceptanceAction.CANCEL in actions
-    scenario.acceptance.allowed = False
-    with pytest.raises(ContractViolation):
-        app.cancel("query", task.orders[1].order_id, "cancel-2")
-    scenario.terminal.query = lambda order_date, call=None: pytest.fail("验收拒绝后不能调用终端")
-    assert app.query("query").queries[-1].error
     storage.close()
 
 

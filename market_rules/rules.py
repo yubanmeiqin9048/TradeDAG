@@ -29,10 +29,10 @@ QUANTITIES = {
 
 def stock_board(security: Security) -> Board | None:
     """
-    同时核对已确认身份、六位 ASCII 代码与交易所，未知普通股票保持不适用。
+    同时核对六位 ASCII 代码与交易所，未知普通股票保持不适用。
     """
     code = security.code
-    if not security.confirmed or len(code) != 6 or not code.isascii() or not code.isdigit():
+    if len(code) != 6 or not code.isascii() or not code.isdigit():
         return None
     if security.exchange == Exchange.SH:
         if code.startswith("688"):

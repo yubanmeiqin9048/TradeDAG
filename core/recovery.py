@@ -29,6 +29,7 @@ from contracts.terminal import ExternalOrderReference, FillEvidence, OrderEviden
 from core.reconciliation import (
     account_prepared_orders,
     history_covers,
+    history_covers_request,
     observe_account,
     prepare_order,
     unresolved_order_securities,
@@ -165,7 +166,7 @@ class RecoveryService:
         clock: Clock,
         portfolio: Portfolio,
         account_id: str,
-        query: Callable[[AccountQueryScope, date], QueryObservation],
+        query: Callable[[date], QueryObservation],
     ) -> None:
         self._storage = storage
         self._clock = clock
@@ -234,12 +235,12 @@ class RecoveryService:
         self._persist(state, ledger)
         return audit
 
-    def query_account(self, scope: AccountQueryScope) -> RecoveryState:
+    def query_account(self, scope: AccountQueryScope | None = None) -> RecoveryState:
         """
-        观察当前完整账户与首次历史边界，数量匹配不会清除旧差异。
+        观察当前完整账户与首次历史边界；scope 仅为旧调用兼容，不再限制查询范围。
         """
         state = self._storage.get_recovery()
-        observation = self._query(scope, state.boundary.history_start if state.boundary else self._clock.now().date())
+        observation = self._query(state.boundary.history_start if state.boundary else self._clock.now().date())
         ledger = self._storage.get_ledger()
         if observation.result is None or observation.error:
             ledger = pause(ledger, None, "账户查询不可用，保留原观察与全账户暂停。", self._clock)
@@ -251,11 +252,7 @@ class RecoveryService:
             state = observe_account(state, ledger, observation.result, self._clock.now(), tasks=self._storage.tasks())
             for security in state.unresolved_stocks:
                 ledger = pause(ledger, security, "账户观察与已证明数量存在未核对差异。", self._clock)
-        state = replace(
-            state,
-            observations=(*state.observations, observation),
-            query_scopes=tuple(item for item in state.query_scopes if item.security != scope.security) + (scope,),
-        )
+        state = replace(state, observations=(*state.observations, observation))
         self._persist(state, ledger)
         return state
 
@@ -283,22 +280,9 @@ class RecoveryService:
             ):
                 raise ContractViolation("可信恢复来源、账户、差异确认或首次历史边界不足，不能补核。")
             tasks = self._storage.tasks()
-            scope = next(iter(state.query_scopes), None)
-            if scope is None:
-                scope = next(
-                    (
-                        AccountQueryScope(order.plan.security, order.board)
-                        for task in tasks
-                        for order in task.orders
-                        if order.board is not None
-                    ),
-                    None,
-                )
-            if scope is None:
-                raise ContractViolation("补核缺少已确认证券市场范围，请先查询账户。")
             start = min(source.history_start, state.boundary.history_start)
             today = self._clock.now().astimezone(BEIJING).date()
-            observation = self._query(scope, start)
+            observation = self._query(start)
             result = observation.result
             if (
                 result is None
@@ -523,22 +507,8 @@ class RecoveryService:
         observation: QueryObservation | None = None
         try:
             if security is None:
-                raise ContractViolation("证券尚无可靠账户观察，请先查询已确认市场范围。")
-            # 日常核对复用最近已确认的查询板块，不按代码猜测。
-            board = next(
-                (
-                    order.board
-                    for task in self._storage.tasks()
-                    for order in task.orders
-                    if order.plan.security == security and order.board is not None
-                ),
-                None,
-            )
-            if board is None:
-                board = next((item.board for item in state.query_scopes if item.security == security), None)
-            if board is None:
-                raise ContractViolation("证券查询缺少已确认板块。")
-            observation = self._query(AccountQueryScope(security, board), request.history_start)
+                raise ContractViolation("证券尚无可靠账户观察，请先查询账户。")
+            observation = self._query(request.history_start)
             result = observation.result
             if result is None or observation.error:
                 raise ContractViolation("外部核对所需当前账户查询不可用。")
@@ -661,6 +631,7 @@ class RecoveryService:
     def reconcile_manual(self, request: ManualReconciliation) -> ReconciliationAudit:
         """
         当前终端真实证据优先；人工只填不足，逐笔与核后归属共用普通查询核算事务。
+        跨日原单在写账前仍须实际历史覆盖，查询许可不替代历史证据。
         """
         previous = self._saved(request)
         if previous:
@@ -691,7 +662,6 @@ class RecoveryService:
                 not request.contract_no
                 or request.trading_date != original.plan.context.trading_date
                 or request.pool_id != original.plan.context.pool_id
-                or original.board is None
                 or known_reference is not None
                 and known_reference != reference
                 or request.final_status not in ("filled", "cancelled", "rejected")
@@ -749,7 +719,7 @@ class RecoveryService:
                 status,
                 original.plan.quantity - request.filled_quantity if status == OrderStatus.CANCELLED else 0,
             )
-            observation = self._query(AccountQueryScope(security, original.board), request.trading_date)
+            observation = self._query(request.trading_date)
             result = observation.result
             if result is None or observation.error:
                 raise ContractViolation("人工核对必须取得当前完整账户证据，查询失败不能替代核对。")
@@ -792,6 +762,10 @@ class RecoveryService:
                 orders=tuple(item for item in result.orders if item.reference != reference) + (evidence,),
                 fills=tuple(item for item in result.fills if item.reference != reference) + fills,
             )
+            if original.plan.context.trading_date < today and not history_covers_request(
+                result, observation.request, original.plan.context.trading_date, today
+            ):
+                raise ContractViolation("人工核对跨日原单缺少覆盖原委托日的完整历史，不能结案或释放预占。")
             with self._storage.transaction() as transaction:
                 ledger = transaction.get_ledger()
                 state = transaction.get_recovery()
@@ -810,7 +784,6 @@ class RecoveryService:
                         ledger,
                         self._account_id,
                         today,
-                        manual_history=item.order_id == original.order_id,
                     )
                     orders.append(updated)
                     prepared.append((updated, fresh))
@@ -887,26 +860,7 @@ class RecoveryService:
                 if security is None:
                     raise ContractViolation("恢复证券没有可靠观察。")
             tasks = self._storage.tasks()
-            order = next(
-                (
-                    order
-                    for task in tasks
-                    for order in task.orders
-                    if (security is None or order.plan.security == security) and order.board is not None
-                ),
-                None,
-            )
-            query_scope = (
-                AccountQueryScope(order.plan.security, order.board)
-                if order is not None and order.board is not None
-                else next((item for item in state.query_scopes if security is None or item.security == security), None)
-            )
-            if query_scope is None:
-                raise ContractViolation("恢复查询缺少已确认市场范围。")
-            observation = self._query(
-                query_scope,
-                state.boundary.history_start if state.boundary else self._clock.now().date(),
-            )
+            observation = self._query(state.boundary.history_start if state.boundary else self._clock.now().date())
             if observation.result is None or observation.error:
                 raise ContractViolation("恢复查询整体不可用。")
             state = observe_account(

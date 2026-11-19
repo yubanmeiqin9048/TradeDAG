@@ -3,6 +3,7 @@ import { useState } from "react";
 import { ApiError, api, jsonHeaders, type OrdersView } from "../api";
 import { useOperation, useResource } from "../data";
 import { money, number, orderStatusText, statusText, time } from "../format";
+import TerminalDiagnostics from "../TerminalDiagnostics";
 import { Empty, ErrorBanner, Field, Icon, Loading, Notice, PageHeader, StatusMark } from "../ui";
 
 interface ReconcileForm {
@@ -164,11 +165,13 @@ export default function Orders() {
               ))}
             </div>
           ) : null}
-          {!data.terminal.accepted ? (
-            <div className="mt-3">
-              <Notice tone="warn" title="交易能力尚未完整准入">{data.terminal.message}</Notice>
-            </div>
-          ) : null}
+          <div className="mt-3">
+            <TerminalDiagnostics
+              mode="compact"
+              onSettled={() => void orders.refresh()}
+              terminal={data.terminal}
+            />
+          </div>
 
           <div className="report-grid report-grid--audit mt-3">
             <section className="sheet min-w-0">

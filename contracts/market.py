@@ -201,14 +201,14 @@ class CalendarDay:
 @dataclass(frozen=True)
 class CalendarResult:
     """
-    上交所来源的共用 A 股日历；coverage 只含已确认日期，非三所独立验收。
+    上交所来源的共用 A 股日历；coverage 只含已确认日期，非三所独立验证。
     """
 
     request: CalendarRequest
     days: tuple[CalendarDay, ...]
     status: ResultStatus
     issues: tuple[MarketIssue, ...] = ()
-    calendar_basis: str = "上交所来源共用 A 股日历；实际市场适用性待独立验收"
+    calendar_basis: str = "上交所来源共用 A 股日历；实际市场适用性待独立验证"
 
     @property
     def coverage(self) -> tuple[date, ...]:

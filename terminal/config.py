@@ -1,5 +1,5 @@
 """
-xiadan 本机连接配置；业务授权与实机验收由装配和核心管理。
+xiadan 本机连接配置；自动授权与本次交易校验由装配和核心管理。
 """
 
 from dataclasses import dataclass

@@ -4,7 +4,6 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from datetime import timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Protocol
 from uuid import uuid4
@@ -16,23 +15,13 @@ from fastapi.responses import JSONResponse, Response
 from contracts import configuration as config_contracts
 from contracts import management as commands
 from contracts import recovery as recovery_contracts
-from contracts.acceptance import (
-    AcceptanceCapability,
-    AcceptanceRecord,
-    AcceptanceScope,
-    ImplementationIdentity,
-    Verification,
-)
-from contracts.common import Exchange, Side
+from contracts.common import Side
 from contracts.core import Core, OperationAction, OperationRequest
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
-from contracts.market_rules import Board
 from management import schemas, views
 from management.maintenance import RESTORE_PATH, RuntimeMaintenance, mount_maintenance
 from management.presets import FactorPresetStore
 from management.web import mount_web
-
-BEIJING = timezone(timedelta(hours=8))
 
 
 class LocalSettingsControl(Protocol):
@@ -241,26 +230,21 @@ def create_app(
     @app.get("/api/status")
     def status() -> dict[str, object]:
         state = core.get_management()
-        accepted = views.acceptance(state)
-        terminal_available = any(item.available for item in state.terminal.features)
-        market_available = all(item["available"] for item in views.plain(accepted["markets"]))
+        terminal = views.terminal_status(state)
+        terminal_available = terminal["query_available"]
+        data = views.market_data(state)
+        calendar = data["calendar"]
+        market_available = isinstance(calendar, dict) and calendar.get("state") == "valid"
         return {
             "configuration": {"valid": True, "message": "本机配置有效；未配置能力保持不可用。"},
             "deployment": deploy,
-            "market_data": views.market_data(state),
-            "terminal": {
-                "state": "available" if terminal_available else "unavailable",
-                "message": "当前查询能力可用。" if terminal_available else "终端未配置、未查询或当前不可用。",
-                "last_success": views.plain(state.account.completed_at) if state.account else None,
-                "available_cash_yuan": str(state.account.available_cash)
-                if state.account and state.account.available_cash is not None
-                else None,
-            },
+            "market_data": data,
+            "terminal": terminal,
             "capabilities": {
                 "management": {"available": True, "message": "管理核心可用。"},
                 "trading": {
-                    "available": terminal_available and market_available and not state.ledger.pauses,
-                    "message": "发送仍需逐次完整准入。",
+                    "available": terminal_available,
+                    "message": terminal["message"],
                 },
                 "sources": {
                     "available": bool(deploy["source_credentials_configured"]),
@@ -268,7 +252,12 @@ def create_app(
                     if deploy["source_credentials_configured"]
                     else "选股来源凭据尚未配置。",
                 },
-                "markets": {"available": market_available, "message": "四板块独立现场验收尚未完整满足。"},
+                "markets": {
+                    "available": market_available,
+                    "message": "交易日历已缓存，使用前仍按实际日期复核。"
+                    if market_available
+                    else "交易日历尚无有效缓存；筛选与交易检查会按需获取，页面刷新只读取缓存。",
+                },
             },
         }
 
@@ -596,67 +585,6 @@ def create_app(
         if local_settings is None:
             raise ContractViolation("本机设置存储不可用。")
         return local_settings.save(local_settings_update(request))
-
-    @app.get("/api/acceptance")
-    def acceptance() -> dict[str, object]:
-        return views.acceptance(core.get_management())
-
-    @app.post("/api/acceptance/evidence")
-    def evidence(request: schemas.AcceptanceRecord) -> dict[str, object]:
-        state = core.get_management()
-        at = request.verified_at or state.at
-        identity = (
-            ImplementationIdentity(
-                request.implementation.implementation_id,
-                request.implementation.version,
-                request.implementation.simulated,
-            )
-            if request.implementation
-            else ImplementationIdentity("未提供独立实现身份", request.version, True)
-        )
-        applicability = request.applicability
-        scope = (
-            AcceptanceScope(
-                Exchange(applicability.exchange),
-                Board(applicability.board),
-                applicability.start,
-                applicability.end,
-                applicability.date_basis,
-                applicability.rule_version,
-                applicability.account_id,
-            )
-            if applicability
-            else AcceptanceScope(
-                Exchange.SZ,
-                Board.MAIN,
-                at.astimezone(BEIJING).date(),
-                at.astimezone(BEIJING).date(),
-                "未提供独立适用范围",
-                "",
-                "",
-            )
-        )
-        verification = (
-            Verification(request.verification) if applicability and request.implementation else Verification.OFFLINE
-        )
-        record = AcceptanceRecord(
-            request.evidence_id,
-            request.scope,
-            request.key,
-            request.item,
-            request.result,
-            verification,
-            request.version,
-            views.safe_text(request.reference),
-            views.safe_text(request.notes),
-            at,
-            identity,
-            AcceptanceCapability(request.capability) if request.capability else AcceptanceCapability.QUERY,
-            scope,
-            reviewed_by=request.reviewed_by,
-        )
-        core.acceptance_evidence(record)
-        return {"status": "passed", "message": "验收登记已可靠保存；离线或缺适用范围的记录不开放生产交易。"}
 
     if maintenance is not None:
         mount_maintenance(app, maintenance)

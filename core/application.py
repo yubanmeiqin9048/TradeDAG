@@ -9,7 +9,6 @@ from decimal import Decimal
 from threading import Lock, RLock
 from uuid import uuid4
 
-from contracts.acceptance import AcceptanceRecord, ImplementationIdentity
 from contracts.common import Clock, Deadline, RunContext, Side, operation_budget
 from contracts.configuration import (
     CombinationRevision,
@@ -31,7 +30,6 @@ from contracts.core import (
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
 from contracts.factors import FactorCatalog, FactorCatalogReader
 from contracts.management import (
-    AcceptanceRecords,
     AutomationChange,
     AutomationControl,
     AutomationPreview,
@@ -79,10 +77,8 @@ class Application:
         pools: Pools | None = None,
         timeout_seconds: float = 5,
         catalog: FactorCatalogReader | None = None,
-        evidence: AcceptanceRecords | None = None,
         market_cache: MarketCacheReader | None = None,
         automation: AutomationControl | None = None,
-        identities: tuple[ImplementationIdentity, ...] = (),
     ) -> None:
         self._storage = storage
         self._clock = clock
@@ -96,11 +92,9 @@ class Application:
         self._deadlines: dict[str, Deadline] = {}
         self._timeout_seconds = timeout_seconds
         self._catalog = catalog
-        self._evidence = evidence
         self._market_cache = market_cache
         self._automation = automation or AutomationService(storage, clock, self._automation_ready)
         self._running: set[str] = set()
-        self._identities = identities
         self._time_safety = TimeSafety(storage, clock, workflow.verify_time_recovery)
         workflow.bind_time_safety(self._time_safety)
         workflow.bind_calendar_cache(market_cache)
@@ -109,17 +103,7 @@ class Application:
             self._automation.time_recovery = self._time_safety.recover
 
     def _automation_ready(self) -> bool:
-        if self._workflow.automation_ready():
-            return True
-        summary = (
-            self._evidence.public_availability(
-                self._identities, self._workflow.account_id, self._clock.now().astimezone(BEIJING)
-            )
-            if self._evidence
-            else ()
-        )
-        required = {"terminal:xiadan", "source:calendar", "source:quotes"}
-        return required <= {group for group, available, _ in summary if available} and self._workflow.terminal_ready()
+        return self._workflow.automation_ready() or self._workflow.terminal_ready()
 
     def schedule_view(self) -> ScheduleView:
         """
@@ -398,6 +382,9 @@ class Application:
             for item in observations
             if not item.error and item.result and item.result.account and item.result.complete
         )
+        last_account = max(
+            (item for item in accounts if item.complete), key=lambda item: item.completed_at, default=None
+        )
         account = max(accounts, key=lambda item: item.completed_at, default=None)
         if account is not None and (
             not account.complete or not 0 <= (self._clock.now() - account.completed_at).total_seconds() <= 5
@@ -450,13 +437,6 @@ class Application:
                         buy_reserve.fee if buy_reserve else Decimal(0),
                     )
                 )
-        summary = (
-            self._evidence.public_availability(
-                self._identities, self._workflow.account_id, self._clock.now().astimezone(BEIJING)
-            )
-            if self._evidence
-            else ()
-        )
         return ManagementState(
             self._clock.now(),
             max((item.version for item in snapshots), default=0),
@@ -469,13 +449,11 @@ class Application:
             tuple(orders),
             account,
             self._catalog.catalog() if self._catalog else FactorCatalog(),
-            self._evidence.records() if self._evidence else (),
             self._workflow.terminal_capabilities(),
             calendars,
             histories,
-            summary,
-            next((available for group, available, _ in summary if group == "terminal:xiadan"), False),
             time_pauses,
+            last_account,
         )
 
     def validate_factor_configuration(self, factor_id: str, parameters: tuple[tuple[str, Decimal], ...]) -> None:
@@ -485,14 +463,6 @@ class Application:
         if self._catalog is None:
             raise ContractViolation("因子目录不可用，无法校验预设参数。")
         self._catalog.validate((FactorConfiguration(factor_id, True, parameters),))
-
-    def acceptance_evidence(self, record: AcceptanceRecord) -> None:
-        """
-        只通过共享记录合同保存，独立准入仍由交易路径逐项判断。
-        """
-        if self._evidence is None:
-            raise ContractViolation("验收记录写能力未装配。")
-        self._evidence.save_record(record)
 
     def automation_settings(self) -> AutomationSettings:
         """
@@ -504,7 +474,7 @@ class Application:
         self, side: str, pool_id: str | None = None, combination_id: str | None = None
     ) -> AutomationPreview:
         """
-        预览绑定当前配置、持仓、暂停与独立验收，读取不授权。
+        预览绑定当前配置、持仓、暂停与终端能力，读取不授权。
         """
         self._workflow.observe_calendar_conflicts()
         self._time_safety.check()
@@ -872,14 +842,8 @@ class Application:
                     if not any(item.error for item in queries)
                     else "账户查询未完整完成，请查看原单记录和暂停原因。",
                 )
-            state = self._storage.get_recovery()
-            if not state.query_scopes:
-                return replace(
-                    task, status=TaskStatus.WAITING, message="缺少已确认的账户查询市场范围，尚未查询账户；管理仍可用。"
-                )
-            observed_count = len(state.observations)
-            for scope in state.query_scopes:
-                state = self._workflow.recovery().query_account(scope)
+            observed_count = len(self._storage.get_recovery().observations)
+            state = self._workflow.recovery().query_account()
             failed = any(item.error for item in state.observations[observed_count:])
             return replace(
                 task,
@@ -949,9 +913,9 @@ class Application:
         """
         return self._storage.get_recovery()
 
-    def query_account(self, scope: AccountQueryScope) -> RecoveryState:
+    def query_account(self, scope: AccountQueryScope | None = None) -> RecoveryState:
         """
-        经同一串行核心观察完整账户，固定外部首次边界。
+        经同一串行核心观察完整账户并固定外部首次边界；scope 仅为旧调用兼容。
         """
         with operation_budget(Deadline(self._clock.monotonic() + self._timeout_seconds)), self._execution:
             self._check_accepting()

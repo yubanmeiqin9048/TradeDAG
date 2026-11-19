@@ -151,7 +151,6 @@ def validate_external_fill(fill: FillEvidence, account_id: str, today: date) -> 
         fill.reference.account_id != account_id
         or not fill.reference.contract_number
         or not fill.fill_id
-        or not fill.security.confirmed
         or fill.side not in (Side.BUY, Side.SELL)
         or not fill.reference.order_date <= fill.fill_date <= today
         or type(fill.quantity) is not int
@@ -177,6 +176,21 @@ def history_covers(result: QueryResult, start: date, end: date) -> bool:
         and history.covered_end is not None
         and history.covered_start <= start
         and history.covered_end >= end
+    )
+
+
+def history_covers_request(result: QueryResult, request: QueryRequest, start: date, end: date) -> bool:
+    """
+    实际历史须覆盖目标日期，且实际请求范围满足查询声明的历史起止；当日四类完整不能替代。
+    """
+    history = result.history
+    return bool(
+        history is not None
+        and history_covers(result, start, end)
+        and request.history_start is not None
+        and request.history_end is not None
+        and history.requested_start <= request.history_start
+        and history.requested_end >= request.history_end
     )
 
 
@@ -421,11 +435,9 @@ def prepare_order(
     ledger: Ledger,
     account_id: str,
     trading_date: date,
-    *,
-    manual_history: bool = False,
 ) -> tuple[OrderProgress, tuple[FillEvidence, ...]]:
     """
-    按账户、原日及原文合同关联；manual_history 只用于人工已确认的目标原单，不改写终端覆盖。
+    按账户、原日及原文合同关联；跨日原单必须由实际历史覆盖，人工证据不能替代。
     """
     reference = order.reconciled_reference or (order.send_evidence.reference if order.send_evidence else None)
     unknown = replace(order, status=TaskStatus.REVIEW_REQUIRED, message="原单身份、明细或历史覆盖不足，保留预占。")
@@ -439,7 +451,7 @@ def prepare_order(
             unknown,
             state=OrderState.UNKNOWN if order.state in (OrderState.PENDING, OrderState.SUBMITTING) else order.state,
         ), ()
-    if reference.order_date < trading_date and not manual_history:
+    if reference.order_date < trading_date:
         history = result.history
         if (
             history is None

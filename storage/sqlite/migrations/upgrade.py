@@ -1,5 +1,5 @@
 """
-仅支持新框架 DB8、9、10、两类 DB11 和 DB12 升至 DB13，不引用旧 Alembic 链。
+仅支持新框架 DB8、9、10、两类 DB11、DB12 和 DB13 升至 DB14，不引用旧 Alembic 链。
 """
 
 import json
@@ -16,7 +16,6 @@ from contracts.errors import StorageUnavailable
 from contracts.scheduler import SchedulerState
 from factors.registry import FactorRegistry
 from storage.config import CONFIGURATION_VERSION, DATABASE_FILE, DATABASE_VERSION, FORMAT_ID, REINITIALIZE
-from storage.sqlite.acceptance_records import dump_acceptance, load_acceptance
 from storage.sqlite.market_records import validate_market_cache
 from storage.sqlite.migrations.pool_mapping import map_legacy_pool
 from storage.sqlite.records import (
@@ -33,7 +32,7 @@ from storage.sqlite.records import (
 from storage.sqlite.recovery_records import dump_recovery, load_recovery
 from storage.sqlite.scheduler_records import dump_scheduler, load_scheduler
 
-SUPPORTED_VERSIONS = (8, 9, 10, 11, 12, DATABASE_VERSION)
+SUPPORTED_VERSIONS = (8, 9, 10, 11, 12, 13, DATABASE_VERSION)
 COMMON_TABLES = {
     "database_identity": {"id", "format_id", "database_version", "configuration_version", "instance_id"},
     "configurations": {"pool_id", "payload"},
@@ -41,8 +40,9 @@ COMMON_TABLES = {
     "ledger": {"id", "payload"},
     "recovery": {"id", "payload"},
     "pool_days": {"pool_id", "trading_date", "payload"},
-    "acceptance_evidence": {"evidence_id", "payload"},
 }
+# DB13 及更早版本可能带有已删除的验收证据表；升级会移除该表，读取时允许存在或缺失。
+LEGACY_ACCEPTANCE_TABLE = {"acceptance_evidence": {"evidence_id", "payload"}}
 CACHE_TABLES = {
     "market_cache": {"kind", "cache_key", "payload"},
     "baostock_quota": {"day", "requests"},
@@ -54,6 +54,7 @@ VERSION_TABLES = {
     10: COMMON_TABLES | CACHE_TABLES,
     11: COMMON_TABLES | CACHE_TABLES,
     12: COMMON_TABLES | CACHE_TABLES | SCHEDULER_TABLES,
+    13: COMMON_TABLES | CACHE_TABLES | SCHEDULER_TABLES,
     DATABASE_VERSION: COMMON_TABLES | CACHE_TABLES | SCHEDULER_TABLES,
 }
 PRIMARY_KEYS = {
@@ -222,10 +223,15 @@ def _validate_records(connection: sqlite3.Connection, version: int, *, scheduler
             or json.loads(dump_pool_day(day)) != json.loads(payload)
         ):
             raise ValueError
-    for evidence_id, payload in connection.execute("SELECT evidence_id,payload FROM acceptance_evidence"):
-        evidence = load_acceptance(payload)
-        if evidence.evidence_id != evidence_id or json.loads(dump_acceptance(evidence)) != json.loads(payload):
-            raise ValueError
+    if (
+        version < DATABASE_VERSION
+        and connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='acceptance_evidence'"
+        ).fetchone()
+    ):
+        for evidence_id, payload in connection.execute("SELECT evidence_id,payload FROM acceptance_evidence"):
+            if not evidence_id or not payload:
+                raise ValueError
     if version >= 9:
         for kind, key, payload in connection.execute("SELECT kind,cache_key,payload FROM market_cache"):
             validate_market_cache(kind, key, payload)
@@ -265,11 +271,18 @@ def read_identity(directory: Path, *, expected_account: str | None = None) -> tu
             expected = VERSION_TABLES[version]
             if version == 11 and scheduler:
                 expected = expected | SCHEDULER_TABLES
-            if actual != set(expected):
+            if version < DATABASE_VERSION:
+                expected = expected | LEGACY_ACCEPTANCE_TABLE
+            if actual != set(expected) and not (
+                version < DATABASE_VERSION and actual == set(expected) - set(LEGACY_ACCEPTANCE_TABLE)
+            ):
                 raise ValueError
             for name in expected:
+                if name == "acceptance_evidence" and name not in actual:
+                    continue
                 columns = connection.execute(f'PRAGMA table_info("{name}")').fetchall()
-                if {row[1] for row in columns} != expected[name]:
+                columns_expected = expected[name]
+                if {row[1] for row in columns} != columns_expected:
                     raise ValueError
                 for _, column, column_type, required, default, primary in columns:
                     expected_type = (
@@ -304,7 +317,7 @@ def read_identity(directory: Path, *, expected_account: str | None = None) -> tu
         return version, config["instance_id"]
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, InvalidOperation, sqlite3.Error):
         raise StorageUnavailable(
-            f"新格式版本、表结构、完整性或配置实例不匹配；仅支持 DB8、9、10、两类 DB11、12 和 13。{REINITIALIZE}"
+            f"新格式版本、表结构、完整性或配置实例不匹配；仅支持 DB8、9、10、两类 DB11、12、13 和 14。{REINITIALIZE}"
         ) from None
 
 
@@ -369,6 +382,7 @@ def upgrade_database(directory: Path) -> None:
             connection.execute(
                 "UPDATE configurations SET payload=? WHERE pool_id=?", (dump_configuration(snapshot), snapshot.pool_id)
             )
+        connection.execute("DROP TABLE IF EXISTS acceptance_evidence")
         connection.execute("UPDATE database_identity SET database_version=? WHERE id=1", (DATABASE_VERSION,))
     config_path = directory / "config.toml"
     text = config_path.read_text(encoding="utf-8")

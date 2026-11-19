@@ -151,7 +151,6 @@ def test_rule_inputs_and_quote_cannot_be_reused_for_another_identity_or_date() -
     result = rules.evaluate_trade(replace(request, security=other))
     assert not result.allowed and not result.data_valid and not result.inputs_sufficient
     assert rules.phase(replace(SECURITY, exchange=Exchange.SH), request.at) is None
-    assert rules.phase(replace(SECURITY, confirmed=False), request.at) is None
 
 
 @pytest.mark.parametrize(

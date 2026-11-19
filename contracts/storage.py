@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Protocol
 if TYPE_CHECKING:
     from contracts.scheduler import SchedulerState
 
-from contracts.acceptance import AcceptanceRecord
 from contracts.configuration import ConfigurationSnapshot
 from contracts.core import TaskProgress
 from contracts.pools import PoolDay
@@ -156,47 +155,5 @@ class Storage(Protocol):
     def get_ledger(self) -> Ledger:
         """
         读取已提交账本。
-        """
-        ...
-
-
-class AcceptanceReader(Protocol):
-    """
-    独立验收读取能力，不要求行情和核心持有存储实现。
-    """
-
-    def acceptance_records(self) -> tuple[AcceptanceRecord, ...]:
-        """
-        返回已可靠提交的不可变验收记录。
-        """
-        ...
-
-
-class AcceptanceTransaction(Protocol):
-    """
-    显式验收工作单元，不扩展交易核心的最小事务需求。
-    """
-
-    def put_acceptance_record(self, record: AcceptanceRecord, /) -> None:
-        """
-        暂存不可变证据；相同 evidence_id 不同内容须冲突。
-        """
-        ...
-
-    def commit(self) -> CommitOutcome:
-        """
-        返回可靠提交结果，不确定不能当成功。
-        """
-        ...
-
-
-class AcceptanceStorage(AcceptanceReader, Protocol):
-    """
-    验收持久化的独立入口，复用存储事务可靠性。
-    """
-
-    def acceptance_transaction(self) -> AbstractContextManager[AcceptanceTransaction]:
-        """
-        退出未提交工作单元时回滚。
         """
         ...
