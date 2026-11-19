@@ -105,11 +105,10 @@ class CommandControl(Protocol):
 
 def validate_order(security: Security, side: Side, quantity: int, price: Decimal) -> None:
     """
-    只接受确认的普通股票身份、整数股数及有限正元限价。
+    只接受六位普通股票代码、整数股数及有限正元限价。
     """
     if (
-        not security.confirmed
-        or not re.fullmatch(r"[0-9]{6}", security.code)
+        not re.fullmatch(r"[0-9]{6}", security.code)
         or side not in (Side.BUY, Side.SELL)
         or type(quantity) is not int
         or quantity <= 0

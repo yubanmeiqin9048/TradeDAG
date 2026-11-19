@@ -20,7 +20,7 @@ python -m venv .venv
 
 数据目录须位于本机磁盘并与程序目录分离。部署配置从该目录的 `config.toml` 读取；监听地址只允许 `127.0.0.1`，端口范围 1024–65535，默认 8765。修改后重启，设置页可核对本次生效配置。
 
-初始化生成格式、DB13、配置版本和实例身份；保留文件顶层身份字段。其余字段按职责分段，下面是连接配置部分，直接编辑初始化文件对应段落：
+初始化生成格式、DB14、配置版本和实例身份；保留文件顶层身份字段。其余字段按职责分段，下面是连接配置部分，直接编辑初始化文件对应段落：
 
 ```toml
 [program]
@@ -54,8 +54,6 @@ configured = false
 timeout_seconds = 5
 # account_id = "在本机填写"
 # path = 'C:\交易终端\xiadan.exe'
-[acceptance]
-implementation = "records"
 ```
 
 真实终端配置需明确 `configured = true`、账户及绝对路径；这不替代现场准入。可信因子目录也须绝对路径。`simulation` 用于显式离线装配，模拟证据不能开放生产能力。未知字段和非法组合拒绝加载；凭据只保存在受当前用户权限保护的本机文件中，不进入业务快照或公开输出。
@@ -84,7 +82,7 @@ SDK 基准固定为 **eltdx 3.3.5** 和 **BaoStock 0.9.4**。eltdx 主供、BaoS
 
 在设置页创建经校验的备份；恢复须选择备份并明确确认。应用停止接收交易工作、完成收尾并关闭存储后才替换文件；恢复成功后需重新启动。Web 无法启动时保留现场，按停机切换指南处理。
 
-启动在数据目录锁内将通过校验的新格式 DB8、DB9、DB10、两种 DB11（仅调度扩展或仅恢复扩展）及 DB12 升级至 DB13。先将停机副本保存在 `maintenance-*/before-migrate`，校验备份后暂存转换，再校验安装后的记录，最后恢复交易核心。缺件、身份不符、维护中断及其他版本阻断启动并保留原现场；不会导入旧 backend 的 0001–0010 链或原地降级。备份包含 `config.toml`、`trading.sqlite3`、`manifest.json`，校验版本、实例、大小、SHA256 和记录合同；秘密不进入清单。
+启动在数据目录锁内将通过校验的新格式 DB8、DB9、DB10、两种 DB11（仅调度扩展或仅恢复扩展）、DB12 及 DB13 升级至 DB14。先将停机副本保存在 `maintenance-*/before-migrate`，校验备份后暂存转换，再校验安装后的记录，最后恢复交易核心。缺件、身份不符、维护中断及其他版本阻断启动并保留原现场；不会导入旧 backend 的 0001–0010 链或原地降级。备份包含 `config.toml`、`trading.sqlite3`、`manifest.json`，校验版本、实例、大小、SHA256 和记录合同；秘密不进入清单。
 
 旧池按可验证的外部策略 ID 转换。无启用因子且按来源排序的可等价规则保留各池独立配置与轮询；开盘排序或筛选条件等不能保证等价时，股池页保留旧值供对照，待明确保存策略、方案和轮询组合后运行。持仓、预占及原任务证据保留，旧自动买卖授权关闭。
 
@@ -96,9 +94,9 @@ SDK 基准固定为 **eltdx 3.3.5** 和 **BaoStock 0.9.4**。eltdx 主供、BaoS
 
 ```sh
 python -m pip install -e '.[dev]'
-ruff check acceptance app contracts core execution_rules factors management market market_rules pools portfolio scheduler storage terminal web/__init__.py main.py tests
-ruff format --check acceptance app contracts core execution_rules factors management market market_rules pools portfolio scheduler storage terminal web/__init__.py main.py tests
-ty check acceptance app contracts core execution_rules factors management market market_rules pools portfolio scheduler storage terminal web/__init__.py main.py tests
+ruff check app contracts core execution_rules factors management market market_rules pools portfolio scheduler storage terminal web/__init__.py main.py tests
+ruff format --check app contracts core execution_rules factors management market market_rules pools portfolio scheduler storage terminal web/__init__.py main.py tests
+ty check app contracts core execution_rules factors management market market_rules pools portfolio scheduler storage terminal web/__init__.py main.py tests
 python -m pytest -q
 npm --prefix web ci
 npm --prefix web run check
@@ -112,4 +110,4 @@ npm --prefix web run build
 
 源码保留 [eltdx 原许可证](third_party/eltdx-3.3.5-LICENSE.txt)：**ELTDX Non-Commercial Learning and Data Research License**。上游仅允许个人学习、数据接口与格式研究及非商业用途，明确禁止 production service、automated trading service、商业活动和获利再发行等用途；本项目没有声明获得其他授权，旧 rustdx MIT 不能替代该许可。部署用途须符合原文与适用第三方协议。
 
-本仓库离线验证覆盖启动、合同、故障恢复和源码资源。来源实际日期及开盘语义、逐市场规则、真实 Windows 查询、委托、撤单和恢复须分别现场验收；未通过能力保持关闭。
+本仓库离线验证覆盖启动、合同、故障恢复和源码资源。来源实际日期及开盘语义、逐市场规则、真实 Windows 查询、委托、撤单和恢复须分别现场验证；程序按终端当前能力与市场规则逐次校验。

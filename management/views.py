@@ -15,6 +15,7 @@ from contracts.management import FactorPreset, ManagementState
 from contracts.market import OpeningResult
 from contracts.pools import BatchStatus, PoolDay, PoolView
 from contracts.recovery import ReconciliationAudit
+from contracts.terminal import TerminalFeature
 from management.schemas import TaskProgress as HttpTaskProgress
 
 HTTP_ACTIONS = {
@@ -294,11 +295,9 @@ def pool(value: PoolView, state: ManagementState, *, run: TaskProgress | None = 
                     "source": batch.source_id,
                     "trading_date": batch.trading_date.isoformat(),
                     "fetched_at": batch.fetched_at.isoformat(),
-                    "identity_validity": "valid" if candidate.security.confirmed else "unconfirmed",
                     "open_price": opening_field(False),
                     "open_rise": opening_field(True),
                     "sort_block_reason": None if opening else "统一开盘证据未取得。",
-                    "trade_block_reason": candidate.security.reason,
                 }
             )
     legacy_mapping = None
@@ -590,7 +589,20 @@ def orders(state: ManagementState) -> dict[str, object]:
         for fill in item.fills
     ]
     return {
-        "terminal": {"accepted": state.terminal_accepted, "message": "交易准入仍须逐次验证独立适用证据。"},
+        "terminal": {
+            "accepted": all(
+                any(item.feature == feature and item.supported and item.available for item in state.terminal.features)
+                for feature in (
+                    TerminalFeature.BUY,
+                    TerminalFeature.SELL,
+                    TerminalFeature.FUNDS,
+                    TerminalFeature.POSITIONS,
+                    TerminalFeature.ORDERS,
+                    TerminalFeature.FILLS,
+                )
+            ),
+            "message": "交易能力按每次市场规则、报价与终端状态复核。",
+        },
         "pauses": pauses(state),
         "orders": values,
         "fills": fill_views,
@@ -667,50 +679,6 @@ def holdings(state: ManagementState) -> dict[str, object]:
     }
 
 
-def acceptance(state: ManagementState) -> dict[str, object]:
-    """
-    显示独立记录，缺适用上下文的离线登记永不开放四板块生产准入。
-    """
-    groups = {}
-    for scope, keys in (
-        ("source", ("pool", "calendar", "history", "quotes")),
-        ("market", ("main", "chinext", "star", "beijing")),
-        ("terminal", ("xiadan", "portable")),
-    ):
-        groups[scope] = [
-            {
-                "key": key,
-                "name": key,
-                "available": next(
-                    (available for group, available, _ in state.acceptance_summary if group == f"{scope}:{key}"), False
-                ),
-                "items": [
-                    {
-                        "item": item.item,
-                        "label": item.item,
-                        "state": item.result,
-                        "required_verification": "windows" if scope == "terminal" else "online",
-                        "evidence": {
-                            "reference": safe_text(item.reference),
-                            "notes": safe_text(item.notes),
-                            "version": item.version,
-                            "verified_at": item.verified_at.isoformat(),
-                        },
-                    }
-                    for item in state.acceptance
-                    if item.scope == scope and item.key == key
-                ],
-            }
-            for key in keys
-        ]
-    return {
-        "sources": groups["source"],
-        "markets": groups["market"],
-        "terminals": groups["terminal"],
-        "evidence": [plain(item) for item in state.acceptance],
-    }
-
-
 def market_data(state: ManagementState) -> dict[str, object]:
     """
     已保存缓存的真实覆盖、出处和原获取时间；无缓存明确不可用，读取不触发请求。
@@ -738,7 +706,7 @@ def market_data(state: ManagementState) -> dict[str, object]:
             if results and all(result.status.value == "available" for result in results)
             else "missing_dates"
             if results
-            else "source_failure"
+            else "empty"
         )
         if fetched is not None and not 0 <= (state.at - fetched).total_seconds() <= 86400 and not history:
             state_name = "stale"
@@ -755,21 +723,12 @@ def market_data(state: ManagementState) -> dict[str, object]:
             if issues
             else "已保存原始证据，使用前仍复核有效性。"
             if results
-            else "尚无已保存的有效覆盖；管理可用，交易依赖仍阻断。",
+            else "尚无已保存的有效覆盖。",
         }
 
-    available = all(
-        next((passed for group, passed, _ in state.acceptance_summary if group == f"source:{key}"), False)
-        for key in ("calendar", "history", "quotes")
-    )
     return {
         "calendar": source_status(False),
         "history": source_status(True),
-        "acceptance": {
-            "state": "passed" if available else "pending",
-            "available": available,
-            "message": "独立现场来源检查项覆盖已满足。" if available else "来源独立现场验收尚未完整满足。",
-        },
         "calendar_contract": "上交所来源的共用 A 股日历，实际市场适用范围须独立验证；缺日不能当休市。",
         "units": {"price": "元", "volume": "股", "amount": "元"},
     }

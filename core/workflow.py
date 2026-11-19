@@ -4,19 +4,10 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
 
-from contracts.acceptance import (
-    AcceptanceAction,
-    AcceptanceCapability,
-    AcceptanceRequest,
-    AcceptanceRequirement,
-    AcceptanceScope,
-    ImplementationIdentity,
-    IndependentAcceptance,
-)
 from contracts.common import Clock, Exchange, Security, Side, current_deadline, operation_budget
 from contracts.configuration import ConfigurationSnapshot
 from contracts.core import (
@@ -122,7 +113,6 @@ class Workflow:
         buying: BuyingRules,
         portfolio: Portfolio,
         terminal: Terminal,
-        acceptance: IndependentAcceptance,
         *,
         rule_inputs: RuleInputProvider,
         mode: ExecutionMode,
@@ -139,7 +129,6 @@ class Workflow:
         self._buying = buying
         self._portfolio = portfolio
         self._terminal = terminal
-        self._acceptance = acceptance
         self._rule_inputs = rule_inputs
         self._mode = mode
         self._send_gate = send_gate
@@ -175,7 +164,7 @@ class Workflow:
         """
         重新核验当前北京日期、实际阶段及全部已缓存日历覆盖，失败保持暂停。
         """
-        probe = Security(Exchange.SH, "600000", True)
+        probe = Security(Exchange.SH, "600000")
         rules = self._market_rules.evaluate_trade(
             RuleRequest(
                 probe,
@@ -379,7 +368,7 @@ class Workflow:
 
     def query_evidence(self, scope: AccountQueryScope, history_start: date) -> QueryObservation:
         """
-        事务外只读查询同一终端确认当前能力，独立验收通过后才消费；不发送委托。
+        事务外只读查询同一终端确认当前能力；不发送委托。
         """
         today = self._clock.now().astimezone(BEIJING).date()
         request = QueryRequest(today, history_start, today, str(uuid4()))
@@ -387,51 +376,24 @@ class Workflow:
         try:
             result = self._terminal.query(request, call=TerminalCall(current_deadline(self._clock).expires_at))
             capabilities = self._terminal.capabilities()
-            acceptance_scope = AcceptanceScope(
-                scope.security.exchange, scope.board, today, today, "原生日期", "", self.account_id
-            )
-            requirements = tuple(
-                AcceptanceRequirement(
-                    ImplementationIdentity(
-                        capabilities.adapter_id, capabilities.adapter_version, self._mode == ExecutionMode.SIMULATION
-                    ),
-                    AcceptanceCapability.QUERY,
-                    acceptance_scope,
-                    any(item.feature == feature and item.supported for item in capabilities.features),
-                    any(item.feature == feature and item.available for item in capabilities.features),
-                )
-                for feature in (
-                    TerminalFeature.FUNDS,
-                    TerminalFeature.POSITIONS,
-                    TerminalFeature.ORDERS,
-                    TerminalFeature.FILLS,
-                )
-                + ((TerminalFeature.HISTORY,) if history_start < today else ())
-            )
-            expected = AcceptanceRequest(
-                self.account_id, scope.security, today, AcceptanceAction.QUERY, self._clock.now(), requirements
-            )
-            decision = self._acceptance.evaluate(expected)
-            if (
-                capabilities.account_id != self.account_id
-                or decision.account_id != expected.account_id
-                or decision.security != expected.security
-                or decision.trading_date != today
-                or decision.action != expected.action
-                or not decision.allowed
-                or tuple(item.requirement for item in decision.checks) != requirements
-                or not all(item.accepted and item.supported and item.current_available for item in decision.checks)
-                or self._mode == ExecutionMode.PRODUCTION
-                and not decision.production_allowed
+            required = (
+                TerminalFeature.FUNDS,
+                TerminalFeature.POSITIONS,
+                TerminalFeature.ORDERS,
+                TerminalFeature.FILLS,
+            ) + ((TerminalFeature.HISTORY,) if history_start < today else ())
+            if capabilities.account_id != self.account_id or not all(
+                any(item.feature == feature and item.supported and item.available for item in capabilities.features)
+                for feature in required
             ):
-                raise ContractViolation("本次账户查询独立验收不足。")
+                raise ContractViolation("账户查询终端能力不完整或不可用。")
             error = (
                 ""
                 if validate_query(result, request, self.account_id, self._clock.now())
                 else "当前账户证据不完整或不新鲜。"
             )
         except Exception:  # noqa: BLE001
-            error = "独立账户查询失败或验收不足。"
+            error = "账户查询失败或终端能力不足。"
         return QueryObservation(request, self._clock.now(), result, error)
 
     def pull_candidates(self, task: TaskProgress, pools: Pools) -> TaskProgress:
@@ -778,7 +740,7 @@ class Workflow:
             # 单项外部能力异常不能被解释成安全的交易输入。
             except Exception:  # noqa: BLE001
                 task = self._block_prepared(
-                    task, index, "发送前日期、账户、因子、报价或独立验收复核失败。", remaining=False
+                    task, index, "发送前日期、账户、因子、报价或终端能力复核失败。", remaining=False
                 )
                 continue
             self.observe_calendar_conflicts()
@@ -1181,96 +1143,28 @@ class Workflow:
                 if planned and planned.security == security:
                     if not rules.allowed:
                         raise ContractViolation("固定计划不满足当前市场规则。")
-                    self._check_acceptance(task, rules, security, at)
+                    self._check_submit_capabilities(rules)
             # 缺失或失败的原生证据明确阻断，不能默认无 IPO/权息。
             except Exception:  # noqa: BLE001
-                reason = "行情、规则原生证据、暂停或独立验收不足。"
+                reason = "行情、规则原生证据、暂停或终端能力不足。"
             values.append(BuyingInput(security, quote, rules, opening, reason))
         return tuple(values)
 
-    def _check_acceptance(
-        self, task: TaskProgress, rules: MarketDecision, security: Security, at: datetime, side: Side = Side.BUY
-    ) -> None:
+    def _check_submit_capabilities(self, rules: MarketDecision, side: Side = Side.BUY) -> None:
+        """
+        提交前核对终端账户及提交、资金、持仓能力当前可用。
+        """
         capabilities = self._terminal.capabilities()
-        simulated = self._mode == ExecutionMode.SIMULATION
         if capabilities.account_id != self._terminal.account_id or rules.board is None:
-            raise ContractViolation("验收账户或板块身份不符。")
-        requirements = []
-        for dependency in rules.dependencies:
-            scope = AcceptanceScope(
-                security.exchange,
-                rules.board,
-                task.context.trading_date,
-                task.context.trading_date,
-                dependency.date_basis,
-                rules.rule_version,
-                self._terminal.account_id,
-            )
-            requirements.append(
-                AcceptanceRequirement(
-                    ImplementationIdentity(dependency.source_id, dependency.implementation_version, simulated),
-                    AcceptanceCapability.QUOTE,
-                    scope,
-                    True,
-                    rules.data_valid,
-                )
-            )
-        scope = AcceptanceScope(
-            security.exchange,
-            rules.board,
-            task.context.trading_date,
-            task.context.trading_date,
-            "原生日期",
-            rules.rule_version,
-            self._terminal.account_id,
-        )
-        requirements.append(
-            AcceptanceRequirement(
-                ImplementationIdentity(rules.implementation_id, rules.rule_version, simulated),
-                AcceptanceCapability.MARKET_RULES,
-                scope,
-                True,
-                rules.applicable,
-            )
-        )
-        for capability, feature in (
-            (AcceptanceCapability.SUBMIT, TerminalFeature.BUY if side == Side.BUY else TerminalFeature.SELL),
-            (AcceptanceCapability.QUERY, TerminalFeature.FUNDS),
-            (AcceptanceCapability.QUERY, TerminalFeature.POSITIONS),
+            raise ContractViolation("终端账户或规则板块不适用。")
+        for feature in (
+            TerminalFeature.BUY if side == Side.BUY else TerminalFeature.SELL,
+            TerminalFeature.FUNDS,
+            TerminalFeature.POSITIONS,
         ):
             availability = next((item for item in capabilities.features if item.feature == feature), None)
-            requirements.append(
-                AcceptanceRequirement(
-                    ImplementationIdentity(capabilities.adapter_id, capabilities.adapter_version, simulated),
-                    capability,
-                    scope,
-                    availability is not None and availability.supported,
-                    availability is not None and availability.available,
-                )
-            )
-        request = AcceptanceRequest(
-            self._terminal.account_id,
-            security,
-            task.context.trading_date,
-            AcceptanceAction.SUBMIT,
-            at,
-            tuple(requirements),
-            rules,
-        )
-        decision = self._acceptance.evaluate(request)
-        if (
-            decision.account_id != request.account_id
-            or decision.security != security
-            or decision.trading_date != request.trading_date
-            or decision.action != request.action
-            or decision.rules != rules
-            or not decision.allowed
-            or tuple(check.requirement for check in decision.checks) != request.requirements
-            or not all(check.accepted and check.supported and check.current_available for check in decision.checks)
-            or self._mode == ExecutionMode.PRODUCTION
-            and not decision.production_allowed
-        ):
-            raise ContractViolation("本次完整独立验收未通过。")
+            if availability is None or not availability.supported or not availability.available:
+                raise ContractViolation("终端提交、资金或持仓能力不可用。")
 
     def _order_task(self, task: TaskProgress, index: int, order: OrderProgress, status: TaskStatus) -> TaskProgress:
         orders = tuple(order if position == index else value for position, value in enumerate(task.orders))
@@ -1325,7 +1219,7 @@ class Workflow:
         result: QueryResult | None = None
         deadline = current_deadline(self._clock).expires_at
         try:
-            self.check_terminal_acceptance(task, AcceptanceAction.QUERY)
+            self.check_terminal_capabilities(task)
             result = self._terminal.query(request, call=TerminalCall(deadline))
         # 查询失败仍须保留观察和暂停，不从异常文本推断安全未发送。
         except Exception:  # noqa: BLE001
@@ -1412,87 +1306,25 @@ class Workflow:
             commit(transaction)
             return current
 
-    def check_terminal_acceptance(
-        self, task: TaskProgress, action: AcceptanceAction, rules: MarketDecision | None = None
-    ) -> None:
+    def check_terminal_capabilities(self, task: TaskProgress, *, cancel: bool = False) -> None:
         """
-        查询及撤单独立核验终端能力与验收，不借提交验收或模拟方式生产放行。
+        查询及撤单前核对终端账户与所需能力当前可用。
         """
         for order in task.orders:
-            security = order.plan.security
-            today = self._clock.now().astimezone(BEIJING).date()
             capabilities = self._terminal.capabilities()
             if capabilities.account_id != self._terminal.account_id:
-                raise ContractViolation("终端账户与验收绑定不一致。")
+                raise ContractViolation("终端账户与当前会话不一致。")
             if order.board is None:
-                raise ContractViolation("原委托缺少已确认板块，不能推测验收适用范围。")
-            scope = AcceptanceScope(
-                security.exchange,
-                order.board,
-                today,
-                today,
-                "原生日期",
-                rules.rule_version if rules else "",
-                self._terminal.account_id,
-            )
+                raise ContractViolation("原委托缺少已确认板块，不能继续。")
             features = (
                 (TerminalFeature.CANCEL,)
-                if action == AcceptanceAction.CANCEL
+                if cancel
                 else (TerminalFeature.FUNDS, TerminalFeature.POSITIONS, TerminalFeature.ORDERS, TerminalFeature.FILLS)
             )
-            requirements = []
             for feature in features:
-                available = next((item for item in capabilities.features if item.feature == feature), None)
-                requirements.append(
-                    AcceptanceRequirement(
-                        ImplementationIdentity(
-                            capabilities.adapter_id,
-                            capabilities.adapter_version,
-                            self._mode == ExecutionMode.SIMULATION,
-                        ),
-                        AcceptanceCapability.CANCEL
-                        if action == AcceptanceAction.CANCEL
-                        else AcceptanceCapability.QUERY,
-                        scope,
-                        available is not None and available.supported,
-                        available is not None and available.available,
-                    )
-                )
-            if rules is not None:
-                requirements.append(
-                    AcceptanceRequirement(
-                        ImplementationIdentity(
-                            rules.implementation_id, rules.rule_version, self._mode == ExecutionMode.SIMULATION
-                        ),
-                        AcceptanceCapability.MARKET_RULES,
-                        scope,
-                        rules.applicable,
-                        rules.allowed,
-                    )
-                )
-            request = AcceptanceRequest(
-                self._terminal.account_id,
-                security,
-                today,
-                action,
-                rules.evaluated_at if rules and rules.evaluated_at else self._clock.now(),
-                tuple(requirements),
-                rules,
-            )
-            decision = self._acceptance.evaluate(request)
-            if (
-                decision.account_id != request.account_id
-                or decision.security != security
-                or decision.trading_date != today
-                or decision.action != action
-                or decision.rules != rules
-                or not decision.allowed
-                or tuple(item.requirement for item in decision.checks) != request.requirements
-                or not all(item.accepted and item.supported and item.current_available for item in decision.checks)
-                or self._mode == ExecutionMode.PRODUCTION
-                and not decision.production_allowed
-            ):
-                raise ContractViolation("本次查询或撤单的独立验收不足。")
+                availability = next((item for item in capabilities.features if item.feature == feature), None)
+                if availability is None or not availability.supported or not availability.available:
+                    raise ContractViolation("终端查询或撤单能力不可用。")
 
     def cancel(self, task: TaskProgress, order_id: str, action_id: str) -> TaskProgress:
         """
@@ -1550,7 +1382,7 @@ class Workflow:
             or not rules.phase.can_cancel
         ):
             raise ContractViolation("当前市场阶段不允许撤单。")
-        self.check_terminal_acceptance(replace(task, orders=(order,)), AcceptanceAction.CANCEL, rules)
+        self.check_terminal_capabilities(replace(task, orders=(order,)), cancel=True)
         request = CancelRequest(
             action_id, reference, order.plan.security, order.side, order.plan.quantity, order.plan.limit_price
         )

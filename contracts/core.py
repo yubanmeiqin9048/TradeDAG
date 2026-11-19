@@ -28,7 +28,6 @@ from contracts.terminal import (
 )
 
 if TYPE_CHECKING:
-    from contracts.acceptance import AcceptanceRecord
     from contracts.management import (
         AutomationChange,
         AutomationPreview,
@@ -293,12 +292,6 @@ class Core(Protocol):
     def get_operation(self, operation_id: str) -> TaskProgress | None:
         """
         按可靠 operation_id 查询，与 request_id 明确区分。
-        """
-        ...
-
-    def acceptance_evidence(self, record: "AcceptanceRecord") -> None:
-        """
-        经注入证据能力保存，不因离线通过开放生产。
         """
         ...
 

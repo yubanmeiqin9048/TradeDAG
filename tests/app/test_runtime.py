@@ -87,7 +87,6 @@ def isolated_assembly(scenario: Scenario, *, pools: PoolService | None = None) -
             scenario.buying,
             scenario.portfolio,
             scenario.terminal,
-            scenario.acceptance,
             rule_inputs=scenario.rule_inputs,
             mode=config.mode,
             send_gate=gate,

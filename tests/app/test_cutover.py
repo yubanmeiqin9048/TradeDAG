@@ -74,7 +74,6 @@ def _runtime(directory: Path, scenario: Scenario) -> Generator[tuple[Runtime, Te
             BuyingService(),
             PortfolioService(),
             scenario.terminal,
-            scenario.acceptance,
             rule_inputs=scenario.rule_inputs,
             mode=config.mode,
             send_gate=gate,

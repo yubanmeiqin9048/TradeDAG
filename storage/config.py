@@ -4,7 +4,7 @@
 
 FORMAT_ID = "local-trading-sqlite"
 CONFIGURATION_VERSION = 1
-DATABASE_VERSION = 13
+DATABASE_VERSION = 14
 CONFIGURATION_FILE = "config.toml"
 DATABASE_FILE = "trading.sqlite3"
 REINITIALIZE = "请保留原目录并核对账户、文件和受支持版本；不能以重新初始化替代现场核对。"

@@ -90,16 +90,6 @@ class PoolDayRecord(Base):
     payload: Mapped[str] = mapped_column(Text)
 
 
-class AcceptanceEvidenceRecord(Base):
-    """
-    不可变独立验收证据，精确实现及适用范围保留在固定类型化映射中。
-    """
-
-    __tablename__ = "acceptance_evidence"
-    evidence_id: Mapped[str] = mapped_column(primary_key=True)
-    payload: Mapped[str] = mapped_column(Text)
-
-
 class MarketCacheRecord(Base):
     """
     独立行情缓存；类别与完整请求身份为键，实际覆盖及原证据保留在 payload。

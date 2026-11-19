@@ -84,13 +84,8 @@ class MarketService:
         self._field_conflicts = self.cache.field_conflicts
 
     def _identity(self, security: Security) -> None:
-        if (
-            not security.confirmed
-            or len(security.code) != 6
-            or not security.code.isascii()
-            or not security.code.isdigit()
-        ):
-            raise ValueError("行情请求证券身份未确认或代码非法")
+        if len(security.code) != 6 or not security.code.isascii() or not security.code.isdigit():
+            raise ValueError("行情请求证券代码非法")
 
     def _evidence_reason(
         self, evidence: tuple[QuoteEvidence, ...], security: Security, trading_date: date, *, fixed: bool = False
@@ -540,13 +535,8 @@ class MarketService:
         if request.window <= 0 or not request.fields:
             raise ValueError("历史窗口及所需字段不能为空")
         security = request.security
-        if (
-            not security.confirmed
-            or len(security.code) != 6
-            or not security.code.isascii()
-            or not security.code.isdigit()
-        ):
-            raise ValueError("历史请求证券身份未确认或代码非法")
+        if len(security.code) != 6 or not security.code.isascii() or not security.code.isdigit():
+            raise ValueError("历史请求证券代码非法")
         cutoff = min(self._today() - timedelta(days=1), request.as_of - timedelta(days=1), request.end or date.max)
         if request.calendar_start > cutoff:
             raise ValueError("历史日历证明下界晚于截止日期")

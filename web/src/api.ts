@@ -119,11 +119,9 @@ export interface Candidate {
   source: string;
   trading_date: string;
   fetched_at: string;
-  identity_validity: string;
   open_price: OpeningField;
   open_rise: OpeningField;
   sort_block_reason: string | null;
-  trade_block_reason: string;
 }
 
 export interface OpeningField {
@@ -273,7 +271,6 @@ export interface SystemStatus {
   market_data?: {
     calendar: DataSourceStatus;
     history: DataSourceStatus;
-    acceptance: { state: string; available: boolean; message: string };
     calendar_contract: string;
     units: { price: string; volume: string; amount: string };
   };
@@ -418,37 +415,6 @@ export interface AutomationPreview {
     configuration: PoolConfiguration;
     selection?: { version: string; rules: string[] } | null;
     positions: { stock_code: string; quantity: number }[];
-  }[];
-}
-
-export interface AcceptanceView {
-  sources: AcceptanceGroup[];
-  markets: AcceptanceGroup[];
-  terminals: AcceptanceGroup[];
-  evidence: {
-    evidence_id: string;
-    scope: string;
-    key: string;
-    item: string;
-    result: string;
-    verification: string;
-    verified_at: string;
-    version: string;
-    reference: string;
-    notes: string;
-  }[];
-}
-
-export interface AcceptanceGroup {
-  key: string;
-  name: string;
-  available: boolean;
-  items: {
-    item: string;
-    label: string;
-    state: string;
-    required_verification: string;
-    evidence: { reference: string; notes: string; version: string; verified_at: string } | null;
   }[];
 }
 

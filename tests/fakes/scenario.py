@@ -6,7 +6,6 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from contracts.acceptance import AcceptanceDecision, AcceptanceRequest, CapabilityDecision
 from contracts.common import Deadline, Exchange, RunContext, Security, Side
 from contracts.configuration import ConfigurationSnapshot, FactorConfiguration
 from contracts.errors import ContractViolation
@@ -504,47 +503,6 @@ class SimulatedTerminal:
         self.result = QueryResult(self.account_id, request.order_date, True, (order,), (fill,))
 
 
-class SimulatedAcceptance:
-    """
-    显式隔离样例准入，不能作为生产或实机验收结果。
-    """
-
-    allowed = True
-
-    def check(self, account_id: str, security: Security, trading_date: date) -> AcceptanceDecision:
-        """
-        返回仅限隔离样例的可控准入。
-        """
-        return AcceptanceDecision(account_id, security, trading_date, self.allowed, "仅离线样例")
-
-    def evaluate(self, request: AcceptanceRequest) -> AcceptanceDecision:
-        """
-        仅显式模拟装配放行，保留完整验收需求；绝不宣称生产通过。
-        """
-        checks = tuple(
-            CapabilityDecision(
-                item,
-                item.supported,
-                item.current_available,
-                self.allowed and item.implementation.simulated,
-                "offline-evidence",
-            )
-            for item in request.requirements
-        )
-        allowed = all(item.accepted and item.supported and item.current_available for item in checks)
-        return AcceptanceDecision(
-            request.account_id,
-            request.security,
-            request.trading_date,
-            allowed,
-            "仅离线样例",
-            False,
-            checks,
-            request.rules,
-            request.action,
-        )
-
-
 class Scenario:
     """
     显式装配可逐项替换的能力，无依赖 SDK、数据库或调度库。
@@ -581,7 +539,6 @@ class Scenario:
         self.buying = FixedBuyingRules()
         self.portfolio = FixedPortfolio()
         self.terminal = SimulatedTerminal(self.clock)
-        self.acceptance = SimulatedAcceptance()
         self.storage = MemoryStorage(self.snapshot, Ledger(Decimal(10000)))
 
     def application(self) -> Application:
@@ -598,7 +555,6 @@ class Scenario:
             self.buying,
             self.portfolio,
             self.terminal,
-            self.acceptance,
             rule_inputs=self.rule_inputs,
             mode=ExecutionMode.SIMULATION,
             send_gate=self.send_gate,

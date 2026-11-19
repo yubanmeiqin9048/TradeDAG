@@ -46,7 +46,6 @@ class ReplacementTests(unittest.TestCase):
                     scenario.buying,
                     scenario.portfolio,
                     terminal,
-                    scenario.acceptance,
                     rule_inputs=scenario.rule_inputs,
                     mode=ExecutionMode.SIMULATION,
                     send_gate=scenario.send_gate,

@@ -110,7 +110,6 @@ def test_pool_validation_preserves_exact_fields_global_versions_and_original_sna
             scenario.buying,
             PortfolioService(),
             scenario.terminal,
-            scenario.acceptance,
             rule_inputs=scenario.rule_inputs,
             mode=ExecutionMode.SIMULATION,
             send_gate=scenario.send_gate,
@@ -584,89 +583,6 @@ def test_audit_failure_is_persisted_idempotently_and_secrets_do_not_escape(tmp_p
         "/api/recovery/resume", json={"request_id": "bad-scope", "scope": "invalid-secret"}, headers=ORIGIN
     ).json()["fields"] == ["body.scope"]
     storage.close()
-
-
-def test_offline_evidence_survives_reopen_and_never_opens_any_market(tmp_path: Path) -> None:
-    from acceptance.service import AcceptanceService
-    from contracts.lifecycle import ExecutionMode
-    from core.application import Application
-    from core.workflow import Workflow
-    from storage.sqlite.repositories import SQLiteStorage
-
-    scenario, storage = buying_scenario(tmp_path)
-
-    def application():
-        workflow = Workflow(
-            scenario.storage,
-            scenario.clock,
-            scenario.candidates,
-            scenario.screening,
-            scenario.market,
-            scenario.rules,
-            scenario.buying,
-            scenario.portfolio,
-            scenario.terminal,
-            scenario.acceptance,
-            rule_inputs=scenario.rule_inputs,
-            mode=ExecutionMode.SIMULATION,
-            send_gate=scenario.send_gate,
-        )
-        return Application(
-            scenario.storage,
-            scenario.clock,
-            workflow,
-            evidence=AcceptanceService(scenario.storage, writer=scenario.storage),
-        )
-
-    client = http_client(application())
-    payload = {
-        "evidence_id": "offline",
-        "scope": "market",
-        "key": "main",
-        "item": "identity",
-        "result": "passed",
-        "verification": "offline",
-        "version": "v1",
-        "reference": "离线证据",
-        "notes": "仅用于离线验证",
-    }
-    assert client.post("/api/acceptance/evidence", json=payload, headers=ORIGIN).status_code == 200
-    storage.close()
-    scenario.storage = SQLiteStorage.open(tmp_path / "data")
-    client = http_client(application())
-    evidence = client.get("/api/acceptance").json()
-    assert evidence["evidence"][0]["evidence_id"] == "offline"
-    assert [item["available"] for item in evidence["markets"]] == [False, False, False, False]
-    assert client.get("/api/status").json()["capabilities"]["markets"]["available"] is False
-    assert (
-        client.post(
-            "/api/automation", json={"request_id": "enable", "side": "buy", "enabled": True}, headers=ORIGIN
-        ).status_code
-        == 409
-    )
-    assert (
-        client.post(
-            "/api/recovery/time",
-            json={
-                "request_id": "time",
-                "scope": "clock",
-                "confirmed_date": "2026-11-16",
-                "confirmed_phase": "morning",
-                "source": "独立确认",
-            },
-            headers=ORIGIN,
-        ).json()["status"]
-        == "failed"
-    )
-    assert (
-        client.post(
-            "/api/recovery/catch-up",
-            json={"request_id": "catch", "recovery_id": "missing", "confirmed_differences": [], "source": "独立确认"},
-            headers=ORIGIN,
-        ).json()["status"]
-        == "failed"
-    )
-    scenario.storage.close()
 
 
 def test_detached_wait_keeps_same_progress_and_never_sends_again(tmp_path: Path) -> None:

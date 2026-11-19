@@ -96,19 +96,10 @@ def test_account_mismatch_preserves_database_before_starting_external_services(t
     assert database.read_bytes() == previous
 
 
-def test_actual_query_works_with_failed_source_and_independent_simulated_record(tmp_path: Path) -> None:
-    from acceptance.service import AcceptanceService
-    from contracts.acceptance import (
-        AcceptanceCapability,
-        AcceptanceRecord,
-        AcceptanceScope,
-        ImplementationIdentity,
-        Verification,
-    )
+def test_actual_query_works_with_failed_source(tmp_path: Path) -> None:
     from contracts.common import Exchange, Security
     from contracts.market_rules import Board
     from contracts.recovery import AccountQueryScope
-    from storage.sqlite.repositories import SQLiteStorage
     from tests.fakes.scenario import ControlledClock
 
     initialized_directory(tmp_path)
@@ -117,27 +108,6 @@ def test_actual_query_works_with_failed_source_and_independent_simulated_record(
         config.read_text(encoding="utf-8").replace("isolated-account", "offline-account"), encoding="utf-8"
     )
     clock = ControlledClock()
-    storage = SQLiteStorage.open(tmp_path)
-    record = AcceptanceRecord(
-        "independent-query",
-        "terminal",
-        "query",
-        "当前查询",
-        "passed",
-        Verification.SIMULATED,
-        "2023.03.30.0/contract-1",
-        "isolated-independent-evidence",
-        "独立隔离查询记录",
-        clock.now(),
-        ImplementationIdentity("xiadan", "2023.03.30.0/contract-1", True),
-        AcceptanceCapability.QUERY,
-        AcceptanceScope(
-            Exchange.SZ, Board.MAIN, clock.now().date(), clock.now().date(), "原生日期", "", "offline-account"
-        ),
-        reviewed_by="independent-reviewer",
-    )
-    AcceptanceService(storage).record(record, storage)
-    storage.close()
 
     class UnavailableBao(IsolatedBao):
         def login(self):
@@ -154,8 +124,8 @@ def test_actual_query_works_with_failed_source_and_independent_simulated_record(
     runtime.start()
     try:
         assert runtime.status().management_available
-        state = runtime.core.query_account(AccountQueryScope(Security(Exchange.SZ, "000001", True), Board.MAIN))
-        assert "验收" in state.observations[-1].error
+        state = runtime.core.query_account(AccountQueryScope(Security(Exchange.SZ, "000001"), Board.MAIN))
+        assert state.observations[-1].error == ""
         assert state.observations[-1].result is not None and state.observations[-1].result.complete
         assert "isolated-secret" not in repr(runtime.status())
     finally:

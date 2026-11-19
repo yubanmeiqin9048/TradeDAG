@@ -39,8 +39,6 @@ implementation = "xiadan"
 account_id = "isolated-account"
 path = "{(Path.cwd() / "isolated" / "xiadan.exe").as_posix()}"
 timeout_seconds = 5
-[acceptance]
-implementation = "records"
 """
 
 
@@ -52,6 +50,16 @@ def test_segmented_configuration_keeps_secrets_out_of_public_state(tmp_path: Pat
     assert config.directory == tmp_path.resolve()
     assert "isolated-secret" not in repr(config)
     assert "isolated-secret" not in repr(config.view())
+
+
+def test_legacy_acceptance_section_is_ignored_without_reopening_it(tmp_path: Path) -> None:
+    (tmp_path / "config.toml").write_text(
+        configuration_text() + '\n[acceptance]\nimplementation = "records"\n', encoding="utf-8"
+    )
+    config = load_configuration(tmp_path, environment={})
+    implementations = config.view()["implementations"]
+    assert isinstance(implementations, dict)
+    assert "acceptance" not in implementations
 
 
 @pytest.mark.parametrize(

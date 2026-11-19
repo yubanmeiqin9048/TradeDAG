@@ -9,7 +9,6 @@ from decimal import Decimal
 from threading import Lock, RLock
 from uuid import uuid4
 
-from contracts.acceptance import AcceptanceRecord, ImplementationIdentity
 from contracts.common import Clock, Deadline, RunContext, Side, operation_budget
 from contracts.configuration import (
     CombinationRevision,
@@ -31,7 +30,6 @@ from contracts.core import (
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
 from contracts.factors import FactorCatalog, FactorCatalogReader
 from contracts.management import (
-    AcceptanceRecords,
     AutomationChange,
     AutomationControl,
     AutomationPreview,
@@ -79,10 +77,8 @@ class Application:
         pools: Pools | None = None,
         timeout_seconds: float = 5,
         catalog: FactorCatalogReader | None = None,
-        evidence: AcceptanceRecords | None = None,
         market_cache: MarketCacheReader | None = None,
         automation: AutomationControl | None = None,
-        identities: tuple[ImplementationIdentity, ...] = (),
     ) -> None:
         self._storage = storage
         self._clock = clock
@@ -96,11 +92,9 @@ class Application:
         self._deadlines: dict[str, Deadline] = {}
         self._timeout_seconds = timeout_seconds
         self._catalog = catalog
-        self._evidence = evidence
         self._market_cache = market_cache
         self._automation = automation or AutomationService(storage, clock, self._automation_ready)
         self._running: set[str] = set()
-        self._identities = identities
         self._time_safety = TimeSafety(storage, clock, workflow.verify_time_recovery)
         workflow.bind_time_safety(self._time_safety)
         workflow.bind_calendar_cache(market_cache)
@@ -109,17 +103,7 @@ class Application:
             self._automation.time_recovery = self._time_safety.recover
 
     def _automation_ready(self) -> bool:
-        if self._workflow.automation_ready():
-            return True
-        summary = (
-            self._evidence.public_availability(
-                self._identities, self._workflow.account_id, self._clock.now().astimezone(BEIJING)
-            )
-            if self._evidence
-            else ()
-        )
-        required = {"terminal:xiadan", "source:calendar", "source:quotes"}
-        return required <= {group for group, available, _ in summary if available} and self._workflow.terminal_ready()
+        return self._workflow.automation_ready() or self._workflow.terminal_ready()
 
     def schedule_view(self) -> ScheduleView:
         """
@@ -450,13 +434,6 @@ class Application:
                         buy_reserve.fee if buy_reserve else Decimal(0),
                     )
                 )
-        summary = (
-            self._evidence.public_availability(
-                self._identities, self._workflow.account_id, self._clock.now().astimezone(BEIJING)
-            )
-            if self._evidence
-            else ()
-        )
         return ManagementState(
             self._clock.now(),
             max((item.version for item in snapshots), default=0),
@@ -469,12 +446,9 @@ class Application:
             tuple(orders),
             account,
             self._catalog.catalog() if self._catalog else FactorCatalog(),
-            self._evidence.records() if self._evidence else (),
             self._workflow.terminal_capabilities(),
             calendars,
             histories,
-            summary,
-            next((available for group, available, _ in summary if group == "terminal:xiadan"), False),
             time_pauses,
         )
 
@@ -486,14 +460,6 @@ class Application:
             raise ContractViolation("因子目录不可用，无法校验预设参数。")
         self._catalog.validate((FactorConfiguration(factor_id, True, parameters),))
 
-    def acceptance_evidence(self, record: AcceptanceRecord) -> None:
-        """
-        只通过共享记录合同保存，独立准入仍由交易路径逐项判断。
-        """
-        if self._evidence is None:
-            raise ContractViolation("验收记录写能力未装配。")
-        self._evidence.save_record(record)
-
     def automation_settings(self) -> AutomationSettings:
         """
         查询可靠的独立原单跟踪及卖出频率。
@@ -504,7 +470,7 @@ class Application:
         self, side: str, pool_id: str | None = None, combination_id: str | None = None
     ) -> AutomationPreview:
         """
-        预览绑定当前配置、持仓、暂停与独立验收，读取不授权。
+        预览绑定当前配置、持仓、暂停与终端能力，读取不授权。
         """
         self._workflow.observe_calendar_conflicts()
         self._time_safety.check()

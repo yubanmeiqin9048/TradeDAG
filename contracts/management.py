@@ -7,7 +7,6 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Protocol
 
-from contracts.acceptance import AcceptanceRecord, ImplementationIdentity
 from contracts.common import Security
 from contracts.configuration import ConfigurationSnapshot
 from contracts.core import OrderProgress, TaskProgress
@@ -120,39 +119,10 @@ class ManagementState:
     orders: tuple[OrderView, ...]
     account: AccountSnapshot | None
     catalog: FactorCatalog
-    acceptance: tuple[AcceptanceRecord, ...]
     terminal: TerminalCapabilities
     calendars: tuple[CalendarResult, ...] = ()
     histories: tuple[HistoryResult, ...] = ()
-    acceptance_summary: tuple[tuple[str, bool, str], ...] = ()
-    terminal_accepted: bool = False
     time_pauses: tuple[tuple[str, str], ...] = ()
-
-
-class AcceptanceRecords(Protocol):
-    """
-    管理证据查询和可靠写入的共享能力；不执行现场验收。
-    """
-
-    def records(self) -> tuple[AcceptanceRecord, ...]:
-        """
-        返回已可靠保存的独立证据。
-        """
-        ...
-
-    def save_record(self, record: AcceptanceRecord) -> None:
-        """
-        校验并可靠保存，相同身份不同内容冲突。
-        """
-        ...
-
-    def public_availability(
-        self, identities: tuple[ImplementationIdentity, ...], account_id: str, at: datetime
-    ) -> tuple[tuple[str, bool, str], ...]:
-        """
-        由验收模块汇总实际装配版本、账户和当前日期的独立现场检查项。
-        """
-        ...
 
 
 @dataclass(frozen=True)

@@ -104,7 +104,7 @@ def security(row: dict[str, str]) -> Security:
     prefixes = {Exchange.SZ: ("00", "30"), Exchange.SH: ("60", "68"), Exchange.BJ: ("43", "83", "87", "92")}
     if not code.startswith(prefixes[exchange]):
         raise QueryError("终端证券代码与普通股票市场不一致。")
-    return Security(exchange, code, True)
+    return Security(exchange, code)
 
 
 def direction(value: str) -> Side:

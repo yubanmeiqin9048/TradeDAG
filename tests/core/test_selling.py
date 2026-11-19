@@ -651,21 +651,21 @@ def test_new_account_shortfall_pauses_security_and_preserves_original_lots(tmp_p
 
 
 @pytest.mark.parametrize("change", ["elapsed", "midnight", "rule_version"])
-def test_slow_acceptance_and_rule_change_block_before_send(tmp_path: Path, change: str) -> None:
+def test_slow_capability_or_rule_change_blocks_before_send(tmp_path: Path, change: str) -> None:
     scenario, storage = selling_scenario(tmp_path)
-    evaluate = scenario.acceptance.evaluate
-
-    def evaluated(request):
-        result = evaluate(request)
-        if change == "elapsed":
-            scenario.clock.current += timedelta(seconds=6)
-            scenario.clock.seconds += 6
-        elif change == "midnight":
-            scenario.clock.current += timedelta(days=1)
-        return result
-
     if change != "rule_version":
-        scenario.acceptance.evaluate = evaluated
+        capabilities = scenario.terminal.capabilities
+
+        def slow_capabilities():
+            result = capabilities()
+            if change == "elapsed":
+                scenario.clock.current += timedelta(seconds=6)
+                scenario.clock.seconds += 6
+            elif change == "midnight":
+                scenario.clock.current += timedelta(days=1)
+            return result
+
+        scenario.terminal.capabilities = slow_capabilities
     else:
         original = scenario.rules.evaluate_trade
         count = 0

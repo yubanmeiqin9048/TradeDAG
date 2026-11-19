@@ -166,7 +166,7 @@ export default function Orders() {
           ) : null}
           {!data.terminal.accepted ? (
             <div className="mt-3">
-              <Notice tone="warn" title="交易能力尚未完整准入">{data.terminal.message}</Notice>
+              <Notice tone="warn" title="交易能力尚未完整可用">{data.terminal.message}</Notice>
             </div>
           ) : null}
 

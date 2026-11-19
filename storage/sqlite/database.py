@@ -29,13 +29,11 @@ from storage.config import (
     FORMAT_ID,
     REINITIALIZE,
 )
-from storage.sqlite.acceptance_records import load_acceptance
 from storage.sqlite.maintenance_guard import check_guard, clear_guard, write_guard
 from storage.sqlite.market_records import validate_market_cache
 from storage.sqlite.migrations.upgrade import read_identity
 from storage.sqlite.migrations.v0001 import initialize
 from storage.sqlite.models import (
-    AcceptanceEvidenceRecord,
     BaoStockQuotaRecord,
     Base,
     ConfigurationRecord,
@@ -211,9 +209,6 @@ def open_database(path: Path, *, maintenance: bool = False) -> Engine:
                     pool_day_key(day.pool_id, day.source_id) != record.pool_id
                     or day.trading_date.isoformat() != record.trading_date
                 ):
-                    raise ValueError
-            for record in session.scalars(select(AcceptanceEvidenceRecord)):
-                if load_acceptance(record.payload).evidence_id != record.evidence_id:
                     raise ValueError
             for record in session.scalars(select(MarketCacheRecord)):
                 validate_market_cache(record.kind, record.cache_key, record.payload)

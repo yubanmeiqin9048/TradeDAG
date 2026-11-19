@@ -151,7 +151,6 @@ def validate_external_fill(fill: FillEvidence, account_id: str, today: date) -> 
         fill.reference.account_id != account_id
         or not fill.reference.contract_number
         or not fill.fill_id
-        or not fill.security.confirmed
         or fill.side not in (Side.BUY, Side.SELL)
         or not fill.reference.order_date <= fill.fill_date <= today
         or type(fill.quantity) is not int

@@ -8,12 +8,12 @@ from typing import Protocol
 
 from contracts.common import Deadline
 from contracts.market import BaoStockQuota, MarketCacheReader, MarketCacheWriter
-from contracts.storage import AcceptanceStorage, Storage
+from contracts.storage import Storage
 
 
-class RuntimeStorage(Storage, AcceptanceStorage, MarketCacheReader, MarketCacheWriter, BaoStockQuota, Protocol):
+class RuntimeStorage(Storage, MarketCacheReader, MarketCacheWriter, BaoStockQuota, Protocol):
     """
-    运行存储承接交易和独立验收；关闭只由运行层在全部使用者退出后调用。
+    运行存储承接交易、行情缓存与额度；关闭只由运行层在全部使用者退出后调用。
     """
 
     def close(self) -> None:

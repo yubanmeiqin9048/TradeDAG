@@ -25,7 +25,7 @@ class Board(StrEnum):
 
 class TradingAction(StrEnum):
     """
-    市场规则仅判断提交和撤单，查询与恢复由各自验收合同判断。
+    市场规则仅判断提交和撤单，查询与恢复由终端能力判断。
     """
 
     BUY = "buy"
@@ -102,7 +102,7 @@ class TradingPhase:
 @dataclass(frozen=True)
 class RuleDependency:
     """
-    规则实际消费的行情实现、SDK 版本和逐股日期推导路径，供验收精确匹配。
+    规则实际消费的行情实现、SDK 版本和逐股日期推导路径。
     """
 
     source_id: str

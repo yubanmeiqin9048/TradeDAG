@@ -9,10 +9,8 @@ from typing import Any
 
 import httpx
 
-from acceptance.service import AcceptanceService
 from app.config import LocalConfiguration
 from app.supervisor import Supervisor
-from contracts.acceptance import ImplementationIdentity
 from contracts.common import Clock, Deadline, Security
 from contracts.core import Core
 from contracts.errors import ContractViolation
@@ -59,7 +57,7 @@ class SystemClock:
 @dataclass(frozen=True)
 class IsolatedTransports:
     """
-    模拟装配只能使用显式隔离传输；不依据具体类型推定模式或独立验收。
+    模拟装配只能使用显式隔离传输；不依据具体类型推定模式。
     """
 
     pools: httpx.BaseTransport
@@ -77,7 +75,7 @@ class PendingRuleInputs:
 
     def get(self, security: Security, trading_date: date) -> RuleInputs:
         """
-        同证券同日仅有关联身份，输入充分性与独立验收继续阻断发送。
+        同证券同日仅有关联身份，输入充分性继续阻断发送。
         """
         return RuleInputs(security, trading_date, None, None)
 
@@ -141,7 +139,6 @@ def assemble_modules(
         calendar_start=date(1990, 12, 19),
         timeout_seconds=config.operation_timeout_seconds,
     )
-    acceptance = AcceptanceService(storage, writer=storage)
     workflow = Workflow(
         storage,
         clock,
@@ -152,7 +149,6 @@ def assemble_modules(
         BuyingService(),
         PortfolioService(),
         terminal,
-        acceptance,
         rule_inputs=(isolated.rule_inputs if isolated and isolated.rule_inputs else PendingRuleInputs()),
         mode=config.mode,
         send_gate=gate,
@@ -166,12 +162,5 @@ def assemble_modules(
         pools=PoolService(source, registry),
         timeout_seconds=config.operation_timeout_seconds,
         catalog=registry,
-        evidence=acceptance,
         market_cache=storage,
-        identities=(
-            ImplementationIdentity("eltdx", "3.3.5", isolated is not None),
-            ImplementationIdentity("baostock", "0.9.4", isolated is not None),
-            ImplementationIdentity("ordinary-a", "ordinary-a-2026-11-16", isolated is not None),
-            ImplementationIdentity("xiadan", "2023.03.30.0/contract-1", isolated is not None),
-        ),
     )

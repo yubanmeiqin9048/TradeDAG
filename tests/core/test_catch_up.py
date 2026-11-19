@@ -455,7 +455,6 @@ def test_restore_catch_up_resume_preserve_time_scopes_and_time_recovery_keeps_sw
         scenario.buying,
         scenario.portfolio,
         scenario.terminal,
-        scenario.acceptance,
         rule_inputs=scenario.rule_inputs,
         mode=ExecutionMode.SIMULATION,
         send_gate=scenario.send_gate,

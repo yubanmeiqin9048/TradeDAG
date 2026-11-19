@@ -1,5 +1,5 @@
 """
-卖出检查的事务与发送编排；复用共享查询、验收、发送闸门及委托核对。
+卖出检查的事务与发送编排；复用共享查询、终端能力、发送闸门及委托核对。
 """
 
 from dataclasses import replace
@@ -261,7 +261,7 @@ def execute_sell(workflow: "Workflow", task: TaskProgress, selling: SellingRules
                 or latest.triggers != order.plan.triggers
             ):
                 raise ContractViolation("发送前价格、条件或可卖份额变化，不能改价或缩量。")
-            workflow._check_acceptance(task, rules, order.plan.security, workflow._clock.now(), Side.SELL)
+            workflow._check_submit_capabilities(rules, Side.SELL)
             position = next((item for item in fresh_account.positions if item.security == order.plan.security), None)
             checked = workflow._market_rules.evaluate_trade(
                 RuleRequest(
@@ -288,7 +288,7 @@ def execute_sell(workflow: "Workflow", task: TaskProgress, selling: SellingRules
                 or checked.phase != rules.phase
                 or checked.board != rules.board
             ):
-                raise ContractViolation("验收后市场规则、边界或阶段变化，不能继续原卖出计划。")
+                raise ContractViolation("终端能力复核后市场规则、边界或阶段变化，不能继续原卖出计划。")
         except Exception:  # noqa: BLE001
             if not any(item.request == fresh_request for item in task.queries):
                 task = replace(
@@ -299,7 +299,7 @@ def execute_sell(workflow: "Workflow", task: TaskProgress, selling: SellingRules
                     ),
                 )
             task = workflow._block_prepared(
-                task, index, "发送前卖出价格、条件、账户或独立验收复核失败。", remaining=False
+                task, index, "发送前卖出价格、条件、账户或终端能力复核失败。", remaining=False
             )
             continue
         if workflow._time_safety is not None and not workflow._time_safety.check():

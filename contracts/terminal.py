@@ -243,7 +243,7 @@ class QueryResult:
 
 class TerminalFeature(StrEnum):
     """
-    支持能力与当前可用性分别表达，不包含实机验收结论。
+    支持能力与当前可用性分别表达，不构成实机交易资格。
     """
 
     BUY = "buy"
@@ -339,7 +339,7 @@ class Terminal(Protocol):
 
     def capabilities(self) -> TerminalCapabilities:
         """
-        返回协议支持与当前可用性，不执行窗口探测或宣称验收通过。
+        返回协议支持与当前可用性，不执行窗口探测或宣称交易资格。
         """
         ...
 

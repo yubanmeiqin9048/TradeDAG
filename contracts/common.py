@@ -33,12 +33,15 @@ class Side(StrEnum):
 @dataclass(frozen=True)
 class Security:
     """
-    保留前导零的证券身份；confirmed 表示已确认普通股票及市场身份。
+    保留前导零的证券身份。
+
+    confirmed 与 reason 仅保留在既有存储记录中；准入改由交易所和代码白名单核对，
+    不再依赖任何来源自报的身份标志。
     """
 
     exchange: Exchange
     code: str
-    confirmed: bool
+    confirmed: bool = True
     reason: str = ""
 
 

@@ -52,7 +52,6 @@ def test_typed_calendar_conflict_survives_normal_refresh_and_core_reopen(tmp_pat
             scenario.buying,
             scenario.portfolio,
             scenario.terminal,
-            scenario.acceptance,
             rule_inputs=scenario.rule_inputs,
             mode=ExecutionMode.SIMULATION,
             send_gate=scenario.send_gate,

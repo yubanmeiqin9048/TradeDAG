@@ -92,8 +92,7 @@ def _security(stock: _Stock) -> Security:
         exchange = Exchange.BJ
     else:
         raise ValueError
-    # 来源或代码映射均未证明普通股票身份，必须由后续市场证据确认。
-    return Security(exchange, stock.stock_code, False, "选股来源市场映射待核验，普通股票身份尚未确认。")
+    return Security(exchange, stock.stock_code)
 
 
 class PoolSource:
