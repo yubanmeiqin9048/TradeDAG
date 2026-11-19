@@ -1,14 +1,35 @@
-import { type AutomationView, type SystemStatus } from "../api";
+import { type AutomationView, type SystemStatus, type TerminalStatus } from "../api";
 import { useResource } from "../data";
 import { time } from "../format";
-import { ErrorBanner, Icon, Loading, Notice, PageHeader, StatusMark } from "../ui";
+import TerminalDiagnostics, { terminalStateView } from "../TerminalDiagnostics";
+import { ErrorBanner, Icon, Loading, PageHeader, StatusMark } from "../ui";
 
 const capabilityNames: Record<string, string> = {
   management: "本机管理",
-  trading: "交易终端",
+  trading: "终端账户查询",
   sources: "选股来源",
-  markets: "市场准入",
+  markets: "交易日历缓存",
 };
+
+function capabilityView(
+  key: string,
+  capability: { available: boolean; message: string },
+  terminal: TerminalStatus,
+  calendarState?: string,
+): { label: string; status: string } {
+  if (key === "trading") {
+    return terminal.query_available ? { label: "可查询", status: "passed" } : terminalStateView(terminal.state);
+  }
+  if (key === "markets") {
+    return capability.available
+      ? { label: "已缓存", status: "passed" }
+      : { label: sourceStates[calendarState ?? "empty"] ?? "缓存不可用", status: "waiting" };
+  }
+  if (key === "sources") {
+    return capability.available ? { label: "已配置", status: "passed" } : { label: "未配置", status: "waiting" };
+  }
+  return capability.available ? { label: "可用", status: "passed" } : { label: "不可用", status: "failed" };
+}
 
 const sourceStates: Record<string, string> = {
   valid: "数据有效",
@@ -28,7 +49,7 @@ export default function Status() {
     <>
       <PageHeader
         title="系统状态"
-        meta="连接诊断与能力准入；页面不刷新原证据时间"
+        meta="终端与数据源诊断；页面刷新只读取本机记录和缓存，不触发终端查询"
         actions={
           <button className="btn" onClick={() => void Promise.all([status.refresh(), automation.refresh()])} type="button">
             <Icon name="refresh" size={14} />
@@ -41,58 +62,44 @@ export default function Status() {
 
       {data ? (
         <>
-          {data.terminal.state !== "available" ? (
-            <Notice tone="warn" title="交易终端当前不可用">
-              {data.terminal.message} 缺少连接或能力时，相关发送与撤单会被阻止。
-            </Notice>
-          ) : null}
           <div className="mt-3 grid gap-3 xl:grid-cols-2">
             <section className="sheet">
               <div className="sheet-heading">
-                <h2>能力准入</h2>
+                <h2>本机组件</h2>
                 <span>4 项</span>
               </div>
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>能力</th>
+                    <th>组件</th>
                     <th>状态</th>
                     <th>说明</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {Object.entries(data.capabilities).map(([key, capability]) => (
-                    <tr key={key}>
-                      <td className="name">{capabilityNames[key] ?? key}</td>
-                      <td>
-                        <StatusMark label={capability.available ? "可用" : "未开放"} status={capability.available ? "passed" : "waiting"} />
-                      </td>
-                      <td className="text-[10px] text-muted">{capability.message}</td>
-                    </tr>
-                  ))}
+                  {Object.entries(data.capabilities).map(([key, capability]) => {
+                    const view = capabilityView(key, capability, data.terminal, data.market_data?.calendar.state);
+                    return (
+                      <tr key={key}>
+                        <td className="name">{capabilityNames[key] ?? key}</td>
+                        <td>
+                          <StatusMark label={view.label} status={view.status} />
+                        </td>
+                        <td className="max-w-[32ch] whitespace-normal! break-words text-[10px] text-muted">
+                          {capability.message}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
+              <div className="border-t border-rule px-4 py-2 text-[10px] text-muted">
+                交易日历行只反映本机缓存，不是交易准入；发送与撤单仍按每次操作校验。运行模式：
+                {data.deployment.mode === "simulation" ? "模拟" : "生产"}。
+              </div>
             </section>
 
-            <section className="sheet">
-              <div className="sheet-heading">
-                <h2>交易终端</h2>
-              </div>
-              <div className="px-4 py-3 text-[11px]">
-                <div className="flex items-center justify-between gap-2">
-                  <span>{data.terminal.message}</span>
-                  <StatusMark label={data.terminal.state === "available" ? "可用" : "待查询"} status={data.terminal.state === "available" ? "passed" : "waiting"} />
-                </div>
-                <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[10px]">
-                  <dt className="text-muted">最近成功</dt>
-                  <dd className="mono">{data.terminal.last_success ? time(data.terminal.last_success) : "尚未查询"}</dd>
-                  <dt className="text-muted">账户可用</dt>
-                  <dd className="mono">{data.terminal.available_cash_yuan ? `¥${data.terminal.available_cash_yuan}` : "—"}</dd>
-                  <dt className="text-muted">运行模式</dt>
-                  <dd>{data.deployment.mode === "simulation" ? "模拟" : "生产"}</dd>
-                </dl>
-              </div>
-            </section>
+            <TerminalDiagnostics terminal={data.terminal} onSettled={() => void status.refresh()} />
           </div>
 
           {data.market_data ? (

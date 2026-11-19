@@ -278,6 +278,9 @@ class TerminalCapabilities:
     adapter_version: str
     account_id: str
     features: tuple[FeatureAvailability, ...]
+    # 只读会话诊断；unknown 表示实现未提供细分原因，不代表已探测连接。
+    state: str = "unknown"
+    message: str = ""
 
 
 @dataclass(frozen=True)

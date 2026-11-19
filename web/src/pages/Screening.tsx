@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { type PoolListing, type ScreeningRound, type TaskProgress } from "../api";
+import {
+  CombinationSelect,
+  combinationReady,
+  operationKey,
+  selectedCombinationId,
+  useCombinationDetail,
+  useCombinationSelection,
+} from "../combinations";
 import { useOperation, useResource } from "../data";
 import { actionName, candidateName, factorDisplayName, parameterText, sortName, statusText, time } from "../format";
 import { Link, navigate, queryValue, useLocation, withQuery } from "../router";
@@ -22,11 +30,6 @@ export default function Screening() {
   const poolId = queryValue(location, "pool");
   const operationId = queryValue(location, "operation");
   const task = useResource<TaskProgress>(operationId ? `/api/operations/${encodeURIComponent(operationId)}` : null);
-  const operation = useOperation((settled) => {
-    void pools.refresh();
-    void overview.refresh();
-    navigate(withQuery("/screen", { pool: settled.target_id ?? poolId, operation: settled.operation_id }));
-  });
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
 
@@ -35,14 +38,45 @@ export default function Screening() {
     if (!listing) return null;
     return listing.pools.find((item) => item.pool_id === poolId) ?? listing.pools.find((item) => item.screening) ?? listing.pools[0] ?? null;
   }, [listing, poolId]);
+  const combination = useCombinationSelection(pool, location, { allowRemoved: Boolean(operationId) });
+  const combinationDetail = useCombinationDetail(pool, combination, { intervalMs: 20000, operationId });
+  const operation = useOperation((settled) => {
+    void pools.refresh();
+    void overview.refresh();
+    void combinationDetail.refresh();
+    navigate(
+      withQuery("/screen", {
+        pool: settled.target_id ?? poolId,
+        combination: settled.combination_id ?? null,
+        operation: settled.operation_id,
+      }),
+    );
+  });
 
-  const screening: ScreeningRound | null = operationId ? (task.data?.screening ?? null) : (pool?.screening ?? null);
+  const runtimePool = combinationDetail.detail;
+  const selectedCombination = selectedCombinationId(combination);
+  const currentTask = operationId && task.data?.operation_id === operationId ? task.data : null;
+  const operationCombination = currentTask?.combination_id ?? null;
+  const operationMatches =
+    !operationId ||
+    Boolean(
+      currentTask &&
+        currentTask.target_id === pool?.pool_id &&
+        operationCombination === selectedCombination &&
+        combination.mode !== "none",
+    );
+
+  const screening: ScreeningRound | null = operationId
+    ? operationMatches
+      ? (currentTask?.screening ?? null)
+      : null
+    : (runtimePool?.screening ?? null);
   const results = screening?.results ?? [];
   const ordered = screening?.ordered ?? [];
   const passed = results.filter((item) => item.status === "passed");
   const rejected = results.filter((item) => item.status === "rejected");
   const factorCount = new Set(results.flatMap((item) => item.factors.map((factor) => factor.factor_id))).size;
-  const batch = pool?.batch ?? null;
+  const batch = runtimePool?.batch ?? null;
   const stockCode = queryValue(location, "stock");
   const selected =
     results.find((item) => item.stock_code === stockCode) ??
@@ -51,20 +85,73 @@ export default function Screening() {
     results[0] ??
     null;
 
-  const recentRuns = (overview.data?.recent_tasks ?? []).filter((item) =>
-    ["pull_and_screen", "pool_poll"].includes(item.action),
-  );
-  const recordedSort = operationId ? task.data?.configuration_snapshot?.sort : pool?.configuration.sort;
-  const versionChanged = !operationId && Boolean(screening) && screening?.configuration_version !== pool?.version;
+  const recentRuns = (overview.data?.recent_tasks ?? []).filter((item) => {
+    if (!["pull_and_screen", "pool_poll"].includes(item.action)) return false;
+    if (item.target_id !== pool?.pool_id) return false;
+    if (combination.mode === "legacy") return item.combination_id == null;
+    if (combination.mode === "explicit") return item.combination_id === selectedCombination;
+    return false;
+  });
+  if (
+    operationMatches &&
+    currentTask &&
+    ["pull_and_screen", "pool_poll"].includes(currentTask.action) &&
+    !recentRuns.some((item) => item.operation_id === currentTask.operation_id)
+  ) {
+    recentRuns.unshift(currentTask);
+  }
+  const recordedSort =
+    operationId && operationMatches ? currentTask?.configuration_snapshot?.sort : runtimePool?.configuration.sort ?? pool?.configuration.sort;
+  const versionChanged = !operationId && Boolean(screening) && screening?.configuration_version !== runtimePool?.version;
   const sortKnown =
-    Boolean(recordedSort) && (operationId ? Boolean(task.data?.configuration_snapshot) : screening?.configuration_version === pool?.version);
+    Boolean(recordedSort) &&
+    (operationId ? Boolean(currentTask?.configuration_snapshot) : screening?.configuration_version === runtimePool?.version);
   const sortValue = sortKnown && recordedSort ? sortName(recordedSort) : "未记录";
   const sortNote = sortKnown ? (operationId ? "按运行快照" : "按当前股池配置") : versionChanged ? "配置已变更，旧规则未记录" : "本轮未记录排序规则";
 
   useEffect(() => {
     setFilter("all");
     setSearch("");
-  }, [screening?.operation_id]);
+  }, [screening?.operation_id, selectedCombination]);
+
+  useEffect(() => {
+    if (!operationId || !currentTask || !listing) return;
+    if (operationMatches) {
+      if (combination.mode === "explicit" && queryValue(location, "combination") !== selectedCombination) {
+        navigate(
+          withQuery("/screen", { pool: pool?.pool_id, combination: selectedCombination, operation: operationId }),
+          { replace: true },
+        );
+      }
+      return;
+    }
+    const operationPool = listing.pools.find((item) => item.pool_id === currentTask.target_id);
+    if (operationPool && operationCombination) {
+      navigate(
+        withQuery("/screen", { pool: operationPool.pool_id, combination: operationCombination, operation: operationId }),
+        { replace: true },
+      );
+      return;
+    }
+    if (operationPool && operationCombination === null && operationPool.configuration.combinations == null) {
+      navigate(
+        withQuery("/screen", { pool: operationPool.pool_id, operation: operationId }),
+        { replace: true },
+      );
+      return;
+    }
+    navigate(withQuery("/screen", { pool: pool?.pool_id ?? null, combination: selectedCombination }), { replace: true });
+  }, [
+    combination.mode,
+    currentTask,
+    listing,
+    location,
+    operationCombination,
+    operationId,
+    operationMatches,
+    pool?.pool_id,
+    selectedCombination,
+  ]);
 
   const filtered = results.filter((item) => {
     if (filter !== "all" && item.status !== filter) return false;
@@ -77,23 +164,33 @@ export default function Screening() {
   });
 
   function selectRun(value: string) {
-    if (!value) {
-      navigate(withQuery("/screen", { pool: pool?.pool_id ?? null }));
-      return;
-    }
-    navigate(withQuery("/screen", { pool: poolId, operation: value }));
+    navigate(
+      withQuery("/screen", {
+        pool: pool?.pool_id ?? null,
+        combination: selectedCombination,
+        operation: value || null,
+      }),
+    );
   }
 
   function selectStock(code: string) {
-    navigate(withQuery("/screen", { pool: poolId, operation: operationId, stock: code }));
+    navigate(
+      withQuery("/screen", {
+        pool: poolId,
+        combination: selectedCombination,
+        operation: operationId,
+        stock: code,
+      }),
+    );
   }
 
   async function start() {
-    if (!pool) return;
-    await operation.start(`pool-${pool.pool_id}`, {
+    if (!pool || !combinationReady(combination, combinationDetail)) return;
+    const targetCombinationId = selectedCombinationId(combination);
+    await operation.start(operationKey(pool.pool_id, targetCombinationId), {
       action: "pull_and_screen",
       target_id: pool.pool_id,
-      combination_id: pool.combination_id ?? null,
+      combination_id: targetCombinationId,
     });
   }
 
@@ -104,8 +201,9 @@ export default function Screening() {
         meta={
           screening ? (
             <>
-              {pool?.configuration.name ?? task.data?.target_id ?? "股池"} · 批次 {screening.batch_id} · {time(screening.created_at)} · 配置 v
-              {screening.configuration_version}
+              {pool?.configuration.name ?? currentTask?.target_id ?? "股池"}
+              {combination.mode === "explicit" && combination.selected ? ` · 组合 ${combination.selected.combination_id}` : ""} · 批次{" "}
+              {screening.batch_id} · {time(screening.created_at)} · 配置 v{screening.configuration_version}
             </>
           ) : (
             "选择一次运行，回放候选、因子、条件与排序"
@@ -113,11 +211,25 @@ export default function Screening() {
         }
         actions={
           <>
-            <button className="btn" onClick={() => void Promise.all([pools.refresh(), overview.refresh(), task.refresh()])} type="button">
+            <CombinationSelect
+              selection={combination}
+              sources={listing?.sources ?? []}
+              onChange={(next) => navigate(withQuery("/screen", { pool: pool?.pool_id ?? null, combination: next }))}
+            />
+            <button
+              className="btn"
+              onClick={() => void Promise.all([pools.refresh(), overview.refresh(), task.refresh(), combinationDetail.refresh()])}
+              type="button"
+            >
               <Icon name="refresh" size={14} />
               刷新
             </button>
-            <button className="btn btn--primary" disabled={!pool || operation.busy} onClick={() => void start()} type="button">
+            <button
+              className="btn btn--primary"
+              disabled={!pool || !combinationReady(combination, combinationDetail) || operation.busy}
+              onClick={() => void start()}
+              type="button"
+            >
               <Icon name="play" size={14} />
               {operation.busy ? "正在执行…" : "开始本轮筛选"}
             </button>
@@ -128,6 +240,17 @@ export default function Screening() {
       {pools.error ? <ErrorBanner message={pools.error} onRetry={() => void pools.refresh()} /> : null}
       {task.error ? <ErrorBanner message={task.error} onRetry={() => void task.refresh()} /> : null}
       {operation.error ? <ErrorBanner message={operation.error} /> : null}
+      {combination.mode === "none" ? (
+        <Notice tone="warn" title="未配置轮询组合">
+          当前股池显式保存了空组合列表，不能提交人工筛选；请先到股池页保存至少一个轮询组合。
+        </Notice>
+      ) : null}
+      {combinationDetail.error ? <ErrorBanner message={combinationDetail.error} onRetry={() => void combinationDetail.refresh()} /> : null}
+      {combinationDetail.archived ? (
+        <Notice tone="warn" title="组合已归档">
+          该组合已从当前配置移除，只能查看历史运行记录，不能继续发起筛选。
+        </Notice>
+      ) : null}
       {operation.task ? (
         <Notice
           tone={operation.task.status === "failed" || operation.task.status === "blocked" ? "error" : "info"}
@@ -157,7 +280,12 @@ export default function Screening() {
           </label>
           <label className="field">
             <span className="label">运行记录</span>
-            <select className="input" onChange={(event) => selectRun(event.target.value)} value={operationId ?? ""}>
+            <select
+              className="input"
+              disabled={combination.mode === "none"}
+              onChange={(event) => selectRun(event.target.value)}
+              value={operationId ?? ""}
+            >
               <option value="">最新一轮</option>
               {recentRuns.map((item) => (
                 <option key={item.operation_id} value={item.operation_id}>
@@ -167,7 +295,7 @@ export default function Screening() {
             </select>
           </label>
           <div className="flex items-center gap-2 pb-0.5">
-            <Link className="btn btn--quiet" href={withQuery("/", { pool: pool?.pool_id ?? null })}>
+            <Link className="btn btn--quiet" href={withQuery("/", { pool: pool?.pool_id ?? null, combination: selectedCombination })}>
               返回指标单
             </Link>
           </div>
@@ -265,7 +393,12 @@ export default function Screening() {
                         <td className="code">
                           <Link
                             className="text-ink no-underline hover:underline focus-visible:underline"
-                            href={withQuery("/screen", { pool: pool?.pool_id, operation: operationId, stock: row.stock_code })}
+                            href={withQuery("/screen", {
+                              pool: pool?.pool_id,
+                              combination: selectedCombination,
+                              operation: operationId,
+                              stock: row.stock_code,
+                            })}
                             onClick={(event) => event.stopPropagation()}
                           >
                             {row.stock_code}
@@ -384,7 +517,12 @@ export default function Screening() {
           <Empty
             action={
               pool ? (
-                <button className="btn btn--primary" disabled={operation.busy} onClick={() => void start()} type="button">
+                <button
+                  className="btn btn--primary"
+                  disabled={!combinationReady(combination, combinationDetail) || operation.busy}
+                  onClick={() => void start()}
+                  type="button"
+                >
                   {operation.busy ? "正在执行…" : "开始本轮筛选"}
                 </button>
               ) : null

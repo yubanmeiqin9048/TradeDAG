@@ -5,7 +5,7 @@
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
 from typing import Protocol
@@ -36,13 +36,13 @@ class Security:
     保留前导零的证券身份。
 
     confirmed 与 reason 仅保留在既有存储记录中；准入改由交易所和代码白名单核对，
-    不再依赖任何来源自报的身份标志。
+    不再依赖任何来源自报的身份标志。两者不参与比较、哈希或去重，旧记录与新身份同码相等。
     """
 
     exchange: Exchange
     code: str
-    confirmed: bool = True
-    reason: str = ""
+    confirmed: bool = field(default=True, compare=False)
+    reason: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)

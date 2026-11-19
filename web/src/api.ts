@@ -248,6 +248,38 @@ export interface Overview {
   trading_pauses: { scope: string; message: string }[];
 }
 
+export type TerminalState =
+  | "unconfigured"
+  | "stopped"
+  | "busy"
+  | "not_queried"
+  | "unavailable"
+  | "stale"
+  | "partial"
+  | "available";
+
+export interface TerminalFeatureStatus {
+  feature: string;
+  supported: boolean;
+  available: boolean;
+  reason: string;
+}
+
+/**
+ * 终端只读诊断：state 表达会话观测状态，query_available 仅聚合四类账户查询。
+ *
+ * last_success 保留历史成功时间；account_fresh 为 false 时 available_cash_yuan 不应展示。
+ */
+export interface TerminalStatus {
+  state: TerminalState;
+  message: string;
+  query_available: boolean;
+  features: TerminalFeatureStatus[];
+  last_success: string | null;
+  account_fresh: boolean;
+  available_cash_yuan: string | null;
+}
+
 export interface SystemStatus {
   configuration: { valid: boolean; message: string };
   deployment: {
@@ -262,12 +294,7 @@ export interface SystemStatus {
     account_configured?: boolean;
     implementations?: Record<string, string>;
   };
-  terminal: {
-    state: string;
-    message: string;
-    last_success?: string | null;
-    available_cash_yuan?: string | null;
-  };
+  terminal: TerminalStatus;
   market_data?: {
     calendar: DataSourceStatus;
     history: DataSourceStatus;
@@ -331,7 +358,7 @@ export interface OrdersView {
     backup_created_at: string;
     differences: { table: string; identity: string[]; evidence: Record<string, unknown> }[];
   }[];
-  terminal: { accepted: boolean; message: string };
+  terminal: TerminalStatus;
   pauses: { scope: string; message: string }[];
   orders: {
     side?: "buy" | "sell";

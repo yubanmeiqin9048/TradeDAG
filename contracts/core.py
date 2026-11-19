@@ -431,9 +431,9 @@ class Core(Protocol):
         """
         ...
 
-    def query_account(self, scope: "AccountQueryScope") -> "RecoveryState":
+    def query_account(self, scope: "AccountQueryScope | None" = None) -> "RecoveryState":
         """
-        按已确认市场范围查询账户，固定首次外部边界。
+        查询当前完整账户并固定首次外部边界；scope 仅为旧调用兼容。
         """
         ...
 

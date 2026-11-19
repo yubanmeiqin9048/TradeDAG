@@ -123,6 +123,8 @@ class ManagementState:
     calendars: tuple[CalendarResult, ...] = ()
     histories: tuple[HistoryResult, ...] = ()
     time_pauses: tuple[tuple[str, str], ...] = ()
+    # 最近完整账户证据仅供诊断；过期后不能替代 account 参与预算或交易。
+    last_account: AccountSnapshot | None = None
 
 
 @dataclass(frozen=True)

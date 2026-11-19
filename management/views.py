@@ -531,6 +531,49 @@ def audit(value: ReconciliationAudit) -> dict[str, object]:
     }
 
 
+def terminal_status(state: ManagementState) -> dict[str, object]:
+    """
+    分开表达会话诊断、四类查询能力和最近成功，不以六项聚合作为验收结论。
+    """
+    capabilities = state.terminal
+    query_available = all(
+        any(item.feature == feature and item.supported and item.available for item in capabilities.features)
+        for feature in (TerminalFeature.FUNDS, TerminalFeature.POSITIONS, TerminalFeature.ORDERS, TerminalFeature.FILLS)
+    )
+    state_name = capabilities.state
+    message = capabilities.message
+    if state_name == "unknown":
+        state_name = "available" if query_available else "unavailable"
+        message = (
+            "当前四类账户查询能力可用；发送与撤单仍按本次操作校验。"
+            if query_available
+            else "当前账户查询能力不完整，请查看各项状态；仍可尝试只读查询取得最新证据。"
+        )
+    elif state_name == "available" and not query_available:
+        state_name = "partial"
+        message = "最近终端观测有效，但账户查询证据不完整，请查看各项状态并重新查询。"
+    last_account = state.last_account or state.account
+    return {
+        "state": state_name,
+        "message": safe_text(message),
+        "query_available": query_available,
+        "features": [
+            {
+                "feature": item.feature.value,
+                "supported": item.supported,
+                "available": item.available,
+                "reason": safe_text(item.reason),
+            }
+            for item in capabilities.features
+        ],
+        "last_success": plain(last_account.completed_at) if last_account else None,
+        "account_fresh": state.account is not None,
+        "available_cash_yuan": str(state.account.available_cash)
+        if state.account and state.account.available_cash is not None
+        else None,
+    }
+
+
 def orders(state: ManagementState) -> dict[str, object]:
     """
     原单状态驱动现有按钮；撤单回显不视为余量确认，未知不会成为可重试拒绝。
@@ -589,20 +632,7 @@ def orders(state: ManagementState) -> dict[str, object]:
         for fill in item.fills
     ]
     return {
-        "terminal": {
-            "accepted": all(
-                any(item.feature == feature and item.supported and item.available for item in state.terminal.features)
-                for feature in (
-                    TerminalFeature.BUY,
-                    TerminalFeature.SELL,
-                    TerminalFeature.FUNDS,
-                    TerminalFeature.POSITIONS,
-                    TerminalFeature.ORDERS,
-                    TerminalFeature.FILLS,
-                )
-            ),
-            "message": "交易能力按每次市场规则、报价与终端状态复核。",
-        },
+        "terminal": terminal_status(state),
         "pauses": pauses(state),
         "orders": values,
         "fills": fill_views,

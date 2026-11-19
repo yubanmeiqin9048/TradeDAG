@@ -230,27 +230,21 @@ def create_app(
     @app.get("/api/status")
     def status() -> dict[str, object]:
         state = core.get_management()
-        terminal_available = any(item.available for item in state.terminal.features)
+        terminal = views.terminal_status(state)
+        terminal_available = terminal["query_available"]
         data = views.market_data(state)
         calendar = data["calendar"]
-        market_available = isinstance(calendar, dict) and calendar.get("state") in ("valid", "cached")
+        market_available = isinstance(calendar, dict) and calendar.get("state") == "valid"
         return {
             "configuration": {"valid": True, "message": "本机配置有效；未配置能力保持不可用。"},
             "deployment": deploy,
             "market_data": data,
-            "terminal": {
-                "state": "available" if terminal_available else "unavailable",
-                "message": "当前查询能力可用。" if terminal_available else "终端未配置、未查询或当前不可用。",
-                "last_success": views.plain(state.account.completed_at) if state.account else None,
-                "available_cash_yuan": str(state.account.available_cash)
-                if state.account and state.account.available_cash is not None
-                else None,
-            },
+            "terminal": terminal,
             "capabilities": {
                 "management": {"available": True, "message": "管理核心可用。"},
                 "trading": {
-                    "available": terminal_available and not state.ledger.pauses,
-                    "message": "发送仍按每次市场规则、报价与终端能力校验。",
+                    "available": terminal_available,
+                    "message": terminal["message"],
                 },
                 "sources": {
                     "available": bool(deploy["source_credentials_configured"]),
@@ -260,7 +254,9 @@ def create_app(
                 },
                 "markets": {
                     "available": market_available,
-                    "message": "交易日历已缓存。" if market_available else "交易日历尚未取得有效缓存。",
+                    "message": "交易日历已缓存，使用前仍按实际日期复核。"
+                    if market_available
+                    else "交易日历尚无有效缓存；筛选与交易检查会按需获取，页面刷新只读取缓存。",
                 },
             },
         }

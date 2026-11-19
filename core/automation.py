@@ -101,7 +101,7 @@ class AutomationService:
             if pool_id is None:
                 blockers.append("开启自动授权须指定股池；多组合股池的自动买入还须指定组合。")
             if not self._readiness():
-                blockers.append("终端或来源当前能力未完整可用，不能开启自动交易。")
+                blockers.append("终端当前买卖与账户查询能力未完整可用，请先查询终端状态，不能开启自动交易。")
             if not pools:
                 blockers.append("没有适用股池，请先保存配置。")
             if side == "buy" and any(not item.configuration or not item.configuration.buying for item in pools):

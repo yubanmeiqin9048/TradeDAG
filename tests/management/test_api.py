@@ -77,7 +77,7 @@ def test_source_and_terminal_unconfigured_still_allow_actual_management(tmp_path
         status = client.get("/api/status").json()
         assert status["capabilities"]["management"]["available"] is True
         assert status["capabilities"]["trading"]["available"] is False
-        assert status["terminal"]["state"] == "unavailable"
+        assert status["terminal"]["state"] == "unconfigured"
     finally:
         assert runtime.close(Deadline(110))
 

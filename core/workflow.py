@@ -43,7 +43,6 @@ from contracts.market import (
 from contracts.market_rules import MarketDecision, RuleInputProvider, RuleRequest, TradeRules, TradingAction
 from contracts.pools import BatchStatus, CandidateSource, PoolDay, Pools
 from contracts.portfolio import Ledger, Portfolio, TradingPause
-from contracts.recovery import AccountQueryScope
 from contracts.storage import CommitOutcome, Storage, Transaction
 from contracts.terminal import (
     AccountSnapshot,
@@ -298,7 +297,7 @@ class Workflow:
 
     def terminal_ready(self) -> bool:
         """
-        当前账户买卖、资金与查询能力独立于现场验收，不能自证生产放行。
+        自动授权预览所需的当前买卖与账户查询能力，发送时仍逐项复核。
         """
         features = self._terminal.capabilities().features
         return all(
@@ -366,34 +365,22 @@ class Workflow:
         """
         return RecoveryService(self._storage, self._clock, self._portfolio, self.account_id, self.query_evidence)
 
-    def query_evidence(self, scope: AccountQueryScope, history_start: date) -> QueryObservation:
+    def query_evidence(self, history_start: date) -> QueryObservation:
         """
-        事务外只读查询同一终端确认当前能力；不发送委托。
+        事务外只读查询同一终端；先查询再校验本次账户、四类覆盖及新鲜度，不发送委托。
         """
         today = self._clock.now().astimezone(BEIJING).date()
         request = QueryRequest(today, history_start, today, str(uuid4()))
         result: QueryResult | None = None
         try:
             result = self._terminal.query(request, call=TerminalCall(current_deadline(self._clock).expires_at))
-            capabilities = self._terminal.capabilities()
-            required = (
-                TerminalFeature.FUNDS,
-                TerminalFeature.POSITIONS,
-                TerminalFeature.ORDERS,
-                TerminalFeature.FILLS,
-            ) + ((TerminalFeature.HISTORY,) if history_start < today else ())
-            if capabilities.account_id != self.account_id or not all(
-                any(item.feature == feature and item.supported and item.available for item in capabilities.features)
-                for feature in required
-            ):
-                raise ContractViolation("账户查询终端能力不完整或不可用。")
             error = (
                 ""
                 if validate_query(result, request, self.account_id, self._clock.now())
                 else "当前账户证据不完整或不新鲜。"
             )
         except Exception:  # noqa: BLE001
-            error = "账户查询失败或终端能力不足。"
+            error = "账户查询失败。"
         return QueryObservation(request, self._clock.now(), result, error)
 
     def pull_candidates(self, task: TaskProgress, pools: Pools) -> TaskProgress:
@@ -1219,13 +1206,10 @@ class Workflow:
         result: QueryResult | None = None
         deadline = current_deadline(self._clock).expires_at
         try:
-            self.check_terminal_capabilities(task)
             result = self._terminal.query(request, call=TerminalCall(deadline))
         # 查询失败仍须保留观察和暂停，不从异常文本推断安全未发送。
         except Exception:  # noqa: BLE001
-            return self._failed_query(
-                task, QueryObservation(request, self._clock.now(), result, "独立查询失败或验收不足。")
-            )
+            return self._failed_query(task, QueryObservation(request, self._clock.now(), result, "当前账户查询失败。"))
         observation = QueryObservation(request, self._clock.now(), result)
         if not validate_query(result, request, self._terminal.account_id, self._clock.now()):
             return self._failed_query(task, replace(observation, error="当前账户四类证据不完整或不新鲜。"))
@@ -1306,25 +1290,19 @@ class Workflow:
             commit(transaction)
             return current
 
-    def check_terminal_capabilities(self, task: TaskProgress, *, cancel: bool = False) -> None:
+    def check_cancel_capabilities(self, task: TaskProgress) -> None:
         """
-        查询及撤单前核对终端账户与所需能力当前可用。
+        撤单前核对终端账户、原委托板块及撤单能力当前可用。
         """
+        capabilities = self._terminal.capabilities()
+        if capabilities.account_id != self._terminal.account_id:
+            raise ContractViolation("终端账户与当前会话不一致。")
         for order in task.orders:
-            capabilities = self._terminal.capabilities()
-            if capabilities.account_id != self._terminal.account_id:
-                raise ContractViolation("终端账户与当前会话不一致。")
             if order.board is None:
-                raise ContractViolation("原委托缺少已确认板块，不能继续。")
-            features = (
-                (TerminalFeature.CANCEL,)
-                if cancel
-                else (TerminalFeature.FUNDS, TerminalFeature.POSITIONS, TerminalFeature.ORDERS, TerminalFeature.FILLS)
-            )
-            for feature in features:
-                availability = next((item for item in capabilities.features if item.feature == feature), None)
-                if availability is None or not availability.supported or not availability.available:
-                    raise ContractViolation("终端查询或撤单能力不可用。")
+                raise ContractViolation("原委托缺少已确认板块，不能继续撤单。")
+        availability = next((item for item in capabilities.features if item.feature == TerminalFeature.CANCEL), None)
+        if availability is None or not availability.supported or not availability.available:
+            raise ContractViolation("终端撤单能力不可用。")
 
     def cancel(self, task: TaskProgress, order_id: str, action_id: str) -> TaskProgress:
         """
@@ -1382,7 +1360,7 @@ class Workflow:
             or not rules.phase.can_cancel
         ):
             raise ContractViolation("当前市场阶段不允许撤单。")
-        self.check_terminal_capabilities(replace(task, orders=(order,)), cancel=True)
+        self.check_cancel_capabilities(replace(task, orders=(order,)))
         request = CancelRequest(
             action_id, reference, order.plan.security, order.side, order.plan.quantity, order.plan.limit_price
         )

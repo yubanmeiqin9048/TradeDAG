@@ -382,6 +382,9 @@ class Application:
             for item in observations
             if not item.error and item.result and item.result.account and item.result.complete
         )
+        last_account = max(
+            (item for item in accounts if item.complete), key=lambda item: item.completed_at, default=None
+        )
         account = max(accounts, key=lambda item: item.completed_at, default=None)
         if account is not None and (
             not account.complete or not 0 <= (self._clock.now() - account.completed_at).total_seconds() <= 5
@@ -450,6 +453,7 @@ class Application:
             calendars,
             histories,
             time_pauses,
+            last_account,
         )
 
     def validate_factor_configuration(self, factor_id: str, parameters: tuple[tuple[str, Decimal], ...]) -> None:
@@ -838,14 +842,8 @@ class Application:
                     if not any(item.error for item in queries)
                     else "账户查询未完整完成，请查看原单记录和暂停原因。",
                 )
-            state = self._storage.get_recovery()
-            if not state.query_scopes:
-                return replace(
-                    task, status=TaskStatus.WAITING, message="缺少已确认的账户查询市场范围，尚未查询账户；管理仍可用。"
-                )
-            observed_count = len(state.observations)
-            for scope in state.query_scopes:
-                state = self._workflow.recovery().query_account(scope)
+            observed_count = len(self._storage.get_recovery().observations)
+            state = self._workflow.recovery().query_account()
             failed = any(item.error for item in state.observations[observed_count:])
             return replace(
                 task,
@@ -915,9 +913,9 @@ class Application:
         """
         return self._storage.get_recovery()
 
-    def query_account(self, scope: AccountQueryScope) -> RecoveryState:
+    def query_account(self, scope: AccountQueryScope | None = None) -> RecoveryState:
         """
-        经同一串行核心观察完整账户，固定外部首次边界。
+        经同一串行核心观察完整账户并固定外部首次边界；scope 仅为旧调用兼容。
         """
         with operation_budget(Deadline(self._clock.monotonic() + self._timeout_seconds)), self._execution:
             self._check_accepting()
