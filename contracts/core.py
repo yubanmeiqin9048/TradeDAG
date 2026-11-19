@@ -4,6 +4,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
@@ -280,6 +281,12 @@ class Core(Protocol):
     def get_management(self) -> "ManagementState":
         """
         返回已提交管理集合，不执行业务计算或外部请求。
+        """
+        ...
+
+    def validate_factor_configuration(self, factor_id: str, parameters: tuple[tuple[str, Decimal], ...]) -> None:
+        """
+        按当前注册目录校验单个启用因子参数；预设保存前调用，失败抛出 ContractViolation。
         """
         ...
 

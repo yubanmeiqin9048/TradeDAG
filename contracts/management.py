@@ -2,7 +2,7 @@
 核心只读管理集合与后续自动化接缝；不含 HTTP、实现对象或账户秘密。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Protocol
@@ -50,6 +50,40 @@ class PositionView:
     sellable_quantity: int
     reserved_quantity: int
     lots: tuple[tuple[HoldingLot, int | None], ...]
+
+
+@dataclass(frozen=True)
+class FactorPreset:
+    """
+    命名因子参数预设；仅作股池配置模板，应用时显式写入，不在运行时被引用。
+    """
+
+    preset_id: str
+    name: str
+    factor_id: str
+    parameters: tuple[tuple[str, Decimal], ...]
+    note: str = ""
+    updated_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class LocalSettingsUpdate:
+    """
+    设置页提交的本机配置显式值；秘密字段为 None 表示保留，空字符串表示允许时清除。
+    """
+
+    api_key: str | None = field(default=None, repr=False)
+    source_timeout_seconds: float = 15.0
+    market_host: str | None = None
+    market_port: int | None = None
+    terminal_configured: bool = False
+    terminal_account_id: str | None = field(default=None, repr=False)
+    terminal_path: str | None = None
+    terminal_timeout_seconds: float = 5.0
+    factors_directory: str | None = None
+    program_mode: str = "production"
+    operation_timeout_seconds: float = 5.0
+    port: int = 8765
 
 
 @dataclass(frozen=True)

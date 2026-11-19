@@ -10,7 +10,7 @@ from enum import StrEnum
 from typing import Protocol
 
 from contracts.common import RunContext, Security
-from contracts.configuration import ConfigurationSnapshot
+from contracts.configuration import ConfigurationSnapshot, FactorConfiguration
 from contracts.market import (
     CalendarResult,
     DailyBar,
@@ -126,6 +126,12 @@ class FactorCatalogReader(Protocol):
     def catalog(self) -> FactorCatalog:
         """
         返回无回调、无秘密的只读目录。
+        """
+        ...
+
+    def validate(self, factors: tuple[FactorConfiguration, ...]) -> None:
+        """
+        校验启用因子的存在性与参数；失败抛出中文 ContractViolation。
         """
         ...
 

@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 Identifier = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_.:-]+$")]
 Money = Annotated[Decimal, Field(allow_inf_nan=False)]
@@ -151,6 +151,17 @@ class TaskProgress(HttpModel):
     updated_at: datetime | None = Field(description="最近保存原任务的时间，读取不刷新")
 
 
+class FactorPresetRequest(HttpModel):
+    """
+    命名因子参数预设；应用时由客户端显式写入股池配置，不在运行时引用。
+    """
+
+    name: str = Field(min_length=1, max_length=40, description="预设名称")
+    factor_id: str = Field(min_length=1, max_length=128, description="已注册因子标识")
+    parameters: dict[str, Money] = Field(default_factory=dict, description="显式参数，不补业务默认值")
+    note: str = Field(default="", max_length=200, description="用途说明")
+
+
 class AutomationChange(HttpModel):
     """
     确认预览后的独立自动授权命令。
@@ -172,6 +183,65 @@ class AutomationSettings(HttpModel):
 
     sell_interval_seconds: int = Field(ge=1, le=86400, description="自动卖出检查间隔，单位秒")
     order_tracking: bool = Field(description="是否独立跟踪已有委托")
+
+
+class SourceSettingsUpdate(HttpModel):
+    """
+    API Key 为 None 表示保留，空字符串表示清除；超时按秒计。
+    """
+
+    api_key: SecretStr | None = Field(default=None, description="gushi.in API Key；留空保留原值")
+    timeout_seconds: float = Field(gt=0, le=3600, description="选股来源总超时，单位秒")
+
+
+class MarketSettingsUpdate(HttpModel):
+    """
+    主机和端口同时留空表示使用 eltdx 内置服务器列表。
+    """
+
+    host: str = Field(default="", max_length=255, description="行情服务器主机；留空使用默认列表")
+    port: int | None = Field(default=None, ge=1, le=65535, description="行情服务器端口")
+
+
+class TerminalSettingsUpdate(HttpModel):
+    """
+    启用时必须具备账户和绝对路径；账户留空表示保留已保存值。
+    """
+
+    configured: bool = Field(description="是否启用交易终端")
+    account_id: SecretStr | None = Field(default=None, description="终端账户；留空保留原值")
+    path: str = Field(default="", max_length=4096, description="xiadan.exe 绝对路径")
+    timeout_seconds: float = Field(gt=0, le=3600, description="终端调用总超时，单位秒")
+
+
+class FactorSettingsUpdate(HttpModel):
+    """
+    空目录表示不加载额外本地因子。
+    """
+
+    directory: str = Field(default="", max_length=4096, description="本地因子目录绝对路径")
+
+
+class ProgramSettingsUpdate(HttpModel):
+    """
+    运行模式、操作超时和本机监听端口；修改后须重启。
+    """
+
+    mode: Literal["production", "simulation"] = Field(description="生产或模拟运行模式")
+    operation_timeout_seconds: float = Field(gt=0, le=3600, description="单次操作总超时，单位秒")
+    port: int = Field(ge=1024, le=65535, description="本机 Web 监听端口")
+
+
+class LocalSettingsRequest(HttpModel):
+    """
+    设置页一次提交全部可编辑本机配置；分段保存仍由服务端原子完成。
+    """
+
+    source: SourceSettingsUpdate
+    market: MarketSettingsUpdate
+    terminal: TerminalSettingsUpdate
+    factors: FactorSettingsUpdate
+    program: ProgramSettingsUpdate
 
 
 class FillEvidence(HttpModel):
