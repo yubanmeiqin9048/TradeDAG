@@ -146,6 +146,12 @@ class Storage(Protocol):
         """
         ...
 
+    def get_operation(self, operation_id: str) -> TaskProgress | None:
+        """
+        按持久操作身份读取单个已提交任务，不加载其他任务证据。
+        """
+        ...
+
     def tasks(self) -> tuple[TaskProgress, ...]:
         """
         按可靠接收顺序返回任务，用于显式驱动单队列。

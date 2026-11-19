@@ -49,6 +49,8 @@ class SQLiteTransaction:
     def __init__(self, session: Session) -> None:
         self._session = session
         self._finished = False
+        self.outcome: CommitOutcome | None = None
+        self.written_tasks: dict[str, tuple[str, TaskProgress]] = {}
 
     def _check_active(self) -> None:
         if self._finished:
@@ -196,6 +198,7 @@ class SQLiteTransaction:
         record.plan_id = task.plan.plan_id if task.plan is not None else None
         record.order_id = task.order_id
         record.payload = dump_task(task)
+        self.written_tasks[task.request.request_id] = (record.payload, task)
 
     def get_configuration(self, pool_id: str) -> ConfigurationSnapshot:
         """
@@ -258,7 +261,8 @@ class SQLiteTransaction:
             self._session.flush()
             flushed = True
             self._session.commit()
-            return CommitOutcome.COMMITTED
+            self.outcome = CommitOutcome.COMMITTED
+            return self.outcome
         except SQLAlchemyError:
             uncommitted = not flushed
             try:
@@ -268,8 +272,10 @@ class SQLiteTransaction:
                 self._session.rollback()
             except (SQLAlchemyError, SQLiteError):
                 self._session.invalidate()
-                return CommitOutcome.UNKNOWN
-            return CommitOutcome.FAILED if uncommitted else CommitOutcome.UNKNOWN
+                self.outcome = CommitOutcome.UNKNOWN
+                return self.outcome
+            self.outcome = CommitOutcome.FAILED if uncommitted else CommitOutcome.UNKNOWN
+            return self.outcome
         finally:
             self._finished = True
 

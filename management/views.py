@@ -72,7 +72,7 @@ def configuration(value: PoolConfiguration | None) -> dict[str, object] | None:
     return result
 
 
-def task(value: TaskProgress, *, include_screening: bool = False) -> HttpTaskProgress:
+def task(value: TaskProgress, *, include_screening: bool = False, include_evidence: bool = False) -> HttpTaskProgress:
     """
     awaiting_fills 表示本次检查已完成；真正受托管执行才显示 running。
     """
@@ -96,7 +96,7 @@ def task(value: TaskProgress, *, include_screening: bool = False) -> HttpTaskPro
             "configuration_snapshot": configuration(value.snapshot.configuration),
             "selection": plain(value.snapshot.selection),
             "combination_id": value.snapshot.combination_id,
-            "screening": screening(value) if include_screening else None,
+            "screening": screening(value, include_evidence=include_evidence) if include_screening else None,
             "requested_date": value.context.trading_date,
             "batch_id": value.context.batch_id,
             "status": status,
@@ -125,9 +125,11 @@ def pauses(state: ManagementState) -> list[dict[str, str]]:
     ] + [{"scope": scope, "message": safe_text(message)} for scope, message in state.time_pauses]
 
 
-def screening(value: TaskProgress | None, state: ManagementState | None = None) -> dict[str, object] | None:
+def screening(
+    value: TaskProgress | None, state: ManagementState | None = None, *, include_evidence: bool = False
+) -> dict[str, object] | None:
     """
-    所有候选与所有因子顺序保留，摘要和完整原始证据共同提供。
+    保留全部候选与因子摘要；完整原始证据按需读取，避免轮询反复传送多年日历。
     """
     if value is None or value.screening is None:
         return None
@@ -155,7 +157,7 @@ def screening(value: TaskProgress | None, state: ManagementState | None = None) 
                     "input_dates": [item.isoformat() for item in factor.input_dates],
                     "sources": list(dict.fromkeys(item.source_id for item in evidence)),
                     "fetched_at": list(dict.fromkeys(item.fetched_at.isoformat() for item in evidence)),
-                    "evidence": plain(factor),
+                    **({"evidence": plain(factor)} if include_evidence else {}),
                 }
             )
         results.append(
