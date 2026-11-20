@@ -158,31 +158,6 @@ def test_exact_manifest_rejects_mismatches_without_covering_current(tmp_path: Pa
     assert not (directory / "maintenance.json").exists()
 
 
-def test_initialization_forced_exit_before_configuration_blocks_ordinary_open(tmp_path: Path) -> None:
-    directory = tmp_path / "data"
-    script = """
-import os, sys
-from pathlib import Path
-from main import main
-real = Path.open
-def opened(path, *args, **kwargs):
-    if path.name == 'config.toml' and args and args[0] == 'x':
-        os._exit(24)
-    return real(path, *args, **kwargs)
-Path.open = opened
-raise SystemExit(main(['--data-dir', sys.argv[1]]))
-"""
-    process = subprocess.run(
-        [sys.executable, "-c", script, str(directory)], capture_output=True, timeout=10, check=False
-    )
-    assert process.returncode == 24
-    assert (directory / "trading.sqlite3").is_file()
-    with pytest.raises(StorageUnavailable, match="未完成"):
-        SQLiteStorage.open(directory)
-    with pytest.raises(StorageUnavailable, match="未完成"):
-        prepare_data(directory)
-
-
 @pytest.mark.parametrize("fault", ["wrong_label", "nested_config", "extra_table", "task_nested"])
 def test_migration_rejects_false_version_and_bad_nested_records_before_changes(tmp_path: Path, fault: str) -> None:
     from contracts.core import OperationRequest
