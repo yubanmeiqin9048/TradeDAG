@@ -14,6 +14,7 @@ from app.permissions import restrict_to_current_user
 from contracts.common import Clock, Deadline
 from contracts.errors import StorageUnavailable
 from contracts.workbench import ConnectionState, ExternalServices
+from core.formulas import FormulaService
 from core.workflows import WorkflowService
 from storage.workbench import WorkbenchStore
 
@@ -52,6 +53,7 @@ class WorkbenchRuntime:
         self._gate = RLock()
         self.store: WorkbenchStore | None = None
         self.workflows: WorkflowService | None = None
+        self.formulas: FormulaService | None = None
 
     def start(self) -> None:
         """
@@ -66,6 +68,7 @@ class WorkbenchRuntime:
             self.store = WorkbenchStore.open(self.directory.path)
             restrict_to_current_user(self.directory.path)
             self.workflows = WorkflowService(self.store, self.clock)
+            self.formulas = FormulaService(self.store, self.clock)
             self.state = "running"
         except BaseException:
             self.close()
@@ -139,6 +142,7 @@ class WorkbenchRuntime:
             self.store.close()
             self.store = None
         self.workflows = None
+        self.formulas = None
         self.directory.close()
         self.state = "closed"
         return True

@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.workbench import WorkbenchRuntime
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
 from contracts.workbench import RevisionConflict, Workflow, WorkflowPage
+from management.formulas import formula_request_error, install_formula_routes
 
 
 class CreateWorkflow(BaseModel):
@@ -79,6 +80,8 @@ def create_app(runtime: WorkbenchRuntime, *, static_root: Path | None = None) ->
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+        if request.url.path == "/api/formulas" or request.url.path.startswith("/api/formulas/"):
+            return formula_request_error(exc)
         return JSONResponse(
             {
                 "detail": "请求字段无效，请检查名称、身份与修订。",
@@ -134,6 +137,8 @@ def create_app(runtime: WorkbenchRuntime, *, static_root: Path | None = None) ->
             return runtime.workflows.rename(workflow_id, request.name, request.expected_revision)
         except KeyError:
             raise HTTPException(404, "工作流不存在。") from None
+
+    install_formula_routes(app, runtime)
 
     if static_root is not None:
         root = static_root.resolve()

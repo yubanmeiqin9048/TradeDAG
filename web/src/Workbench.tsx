@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+import FormulaLibrary from "./FormulaLibrary";
+
 type Workflow = {
   workflow_id: string;
   name: string;
@@ -98,13 +100,14 @@ export default function Workbench() {
         <h1 className="text-xl font-semibold">交易工作流工作台</h1>
         <nav aria-label="主导航" className="mt-4 flex gap-4">
           <button onClick={() => setSection("workflows")}>工作流</button>
+          <button onClick={() => setSection("formulas")}>公式库</button>
           <button onClick={() => setSection("settings")}>设置与状态</button>
         </nav>
       </header>
       <main className="mx-auto max-w-6xl p-6">
         <p className="mb-5 text-sm text-muted">当前阶段支持工作流创建与命名，运行与交易能力将在后续阶段接入。</p>
         {error && <p role="alert" className="mb-4 text-red">{error}</p>}
-        {section === "settings" ? (
+        {section === "formulas" ? <FormulaLibrary /> : section === "settings" ? (
           <section className="sheet p-5">
             <h2 className="text-lg font-semibold">连接状态</h2>
             {!status && <p role="status">正在读取连接状态…</p>}
