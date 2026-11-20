@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from threading import Event, Lock, RLock, Thread
 
+from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_EXECUTED, EVENT_JOB_MISSED, JobExecutionEvent
 from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -49,6 +50,21 @@ class SchedulerService:
         self._cleanup: Thread | None = None
         self._shutdown_lock = Lock()
         self._time_identity: object = None
+        self._scheduler.add_listener(self._dispatch_finished, EVENT_JOB_EXECUTED | EVENT_JOB_ERROR | EVENT_JOB_MISSED)
+
+    def _schedule_dispatch(self) -> None:
+        self._scheduler.add_job(
+            self.dispatch,
+            "date",
+            run_date=datetime.now(BEIJING) + timedelta(seconds=self._config.dispatch_seconds),
+            misfire_grace_time=1,
+        )
+
+    def _dispatch_finished(self, event: JobExecutionEvent) -> None:
+        # 执行器释放本轮实例后才安排下一次，慢查询期间既不重叠也不积压格点。
+        with self._shutdown_lock:
+            if not self._stop.is_set() and self._scheduler.running:
+                self._schedule_dispatch()
 
     def rebuild(self) -> None:
         """
@@ -184,7 +200,7 @@ class SchedulerService:
 
     def start(self) -> None:
         """
-        恢复完成后构建未来计划，APScheduler 仅触发公共 dispatch。
+        恢复后构建未来计划；每轮完成后等待分派间隔，不补跑耗时期间的检查。
         """
         with self._lock:
             if self._scheduler.running:
@@ -192,14 +208,7 @@ class SchedulerService:
             if self._stop.is_set():
                 raise ContractViolation("调度已关闭，请创建新的运行对象。")
             self.rebuild()
-            self._scheduler.add_job(
-                self.dispatch,
-                "interval",
-                seconds=self._config.dispatch_seconds,
-                coalesce=True,
-                max_instances=1,
-                misfire_grace_time=1,
-            )
+            self._schedule_dispatch()
             self._scheduler.start()
 
     def close(self, deadline: Deadline) -> bool:

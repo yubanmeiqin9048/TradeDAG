@@ -4,6 +4,7 @@
 
 import tempfile
 import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
@@ -61,7 +62,11 @@ def application(scenario: Scenario, storage: SQLiteStorage) -> Application:
 class SQLiteWorkflowTests(unittest.TestCase):
     def test_reopening_keeps_task_snapshot_reservation_and_fill_idempotency(self) -> None:
         scenario = Scenario()
-        with tempfile.TemporaryDirectory() as temporary, DataDirectory(Path(temporary)) as directory:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            DataDirectory(Path(temporary)) as directory,
+            ExitStack() as resources,
+        ):
             storage = SQLiteStorage.initialize(directory.path, scenario.snapshot, Ledger(Decimal(10000)))
             request = OperationRequest("request-1", "pool-1")
             core = application(scenario, storage)
@@ -73,7 +78,7 @@ class SQLiteWorkflowTests(unittest.TestCase):
             storage.close()
 
             storage = SQLiteStorage.open(directory.path)
-            self.addCleanup(storage.close)
+            resources.callback(storage.close)
             rebuilt = application(scenario, storage)
             self.assertEqual(rebuilt.submit(request), pending)
             self.assertIsNone(rebuilt.run_next())
@@ -86,7 +91,7 @@ class SQLiteWorkflowTests(unittest.TestCase):
             storage.close()
 
             storage = SQLiteStorage.open(directory.path)
-            self.addCleanup(storage.close)
+            resources.callback(storage.close)
             rebuilt = application(scenario, storage)
             self.assertEqual(rebuilt.submit(request), completed)
             self.assertIsNone(rebuilt.run_next())

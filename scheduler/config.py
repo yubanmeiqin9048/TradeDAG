@@ -8,7 +8,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class SchedulerConfig:
     """
-    高频分派只观察格点，不创建新的业务队列；原单查询固定每五秒。
+    分派完成后至少等待指定秒数；只观察未来格点，原单查询固定每五秒。
     """
 
     dispatch_seconds: float = 0.1
