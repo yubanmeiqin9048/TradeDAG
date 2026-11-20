@@ -14,7 +14,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.workbench import WorkbenchRuntime
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
+from contracts.trading_units import AccountUnavailable
 from contracts.workbench import RevisionConflict, Workflow, WorkflowPage
+from management.trading_units import asset_routes, unit_routes
 
 
 class CreateWorkflow(BaseModel):
@@ -51,6 +53,10 @@ def create_app(runtime: WorkbenchRuntime, *, static_root: Path | None = None) ->
             runtime.close()
 
     app = FastAPI(title="交易工作流工作台", lifespan=lifespan, docs_url=None, redoc_url=None)
+
+    @app.exception_handler(AccountUnavailable)
+    async def account_unavailable(request: Request, exc: AccountUnavailable) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=503)
 
     @app.middleware("http")
     async def local_only(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
@@ -134,6 +140,9 @@ def create_app(runtime: WorkbenchRuntime, *, static_root: Path | None = None) ->
             return runtime.workflows.rename(workflow_id, request.name, request.expected_revision)
         except KeyError:
             raise HTTPException(404, "工作流不存在。") from None
+
+    app.include_router(unit_routes(runtime))
+    app.include_router(asset_routes(runtime))
 
     if static_root is not None:
         root = static_root.resolve()
