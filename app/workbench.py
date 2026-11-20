@@ -15,6 +15,7 @@ from contracts.common import Clock, Deadline
 from contracts.errors import StorageUnavailable
 from contracts.trading_units import AccountReader
 from contracts.workbench import ConnectionState, ExternalServices
+from core.formulas import FormulaService
 from core.trading_units import TradingUnitService
 from core.workflows import WorkflowService
 from storage.workbench import WorkbenchStore
@@ -55,6 +56,7 @@ class WorkbenchRuntime:
         self.store: WorkbenchStore | None = None
         self.workflows: WorkflowService | None = None
         self.trading_units: TradingUnitService | None = None
+        self.formulas: FormulaService | None = None
 
     def start(self) -> None:
         """
@@ -74,6 +76,7 @@ class WorkbenchRuntime:
                 self.clock,
                 self.services.terminal if isinstance(self.services.terminal, AccountReader) else None,
             )
+            self.formulas = FormulaService(self.store, self.clock)
             self.state = "running"
         except BaseException:
             self.close()
@@ -148,6 +151,7 @@ class WorkbenchRuntime:
             self.store = None
         self.workflows = None
         self.trading_units = None
+        self.formulas = None
         self.directory.close()
         self.state = "closed"
         return True

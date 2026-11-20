@@ -16,6 +16,7 @@ from app.workbench import WorkbenchRuntime
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
 from contracts.trading_units import AccountUnavailable
 from contracts.workbench import RevisionConflict, Workflow, WorkflowPage
+from management.formulas import formula_request_error, install_formula_routes
 from management.trading_units import asset_routes, unit_routes
 
 
@@ -85,6 +86,8 @@ def create_app(runtime: WorkbenchRuntime, *, static_root: Path | None = None) ->
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+        if request.url.path == "/api/formulas" or request.url.path.startswith("/api/formulas/"):
+            return formula_request_error(exc)
         return JSONResponse(
             {
                 "detail": "请求字段无效，请检查名称、身份与修订。",
@@ -143,6 +146,7 @@ def create_app(runtime: WorkbenchRuntime, *, static_root: Path | None = None) ->
 
     app.include_router(unit_routes(runtime))
     app.include_router(asset_routes(runtime))
+    install_formula_routes(app, runtime)
 
     if static_root is not None:
         root = static_root.resolve()
