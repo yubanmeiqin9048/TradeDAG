@@ -3,14 +3,8 @@ import { useEffect, useState } from "react";
 import FormulaLibrary from "./FormulaLibrary";
 import TradingUnits from "./TradingUnits";
 import UnitFeeSettings from "./UnitFeeSettings";
-
-type Workflow = {
-  workflow_id: string;
-  name: string;
-  revision: number;
-  paused: boolean;
-  submission_enabled: boolean;
-};
+import WorkflowEditor from "./WorkflowEditor";
+import type { Workflow } from "./workflow-graph";
 
 type WorkflowPage = { items: Workflow[]; total: number; updated_at: string };
 type Status = { connections: Record<string, { state: string; message: string }> };
@@ -32,7 +26,8 @@ export default function Workbench() {
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<Workflow>();
   const [name, setName] = useState("");
-  const [renamed, setRenamed] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const [selection, setSelection] = useState(0);
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -58,12 +53,20 @@ export default function Workbench() {
     }
   }, [section]);
 
+  function canLeave() { return !dirty || window.confirm("有未保存草稿，确定放弃后离开？"); }
+
   function select(workflow: Workflow) {
-    setSelected(workflow);
-    setRenamed(workflow.name);
+    if (!canLeave()) return;
+    setDirty(false); setSelected(workflow); setSelection((value) => value + 1);
+  }
+
+  function navigate(next: string) {
+    if (next === section || !canLeave()) return;
+    setDirty(false); setSection(next);
   }
 
   async function create() {
+    if (!canLeave()) return;
     setBusy(true);
     setError("");
     const command = pending?.name === name.trim() ? pending : { name: name.trim(), request_id: crypto.randomUUID() };
@@ -72,25 +75,10 @@ export default function Workbench() {
       const workflow = await request<Workflow>("/api/workflows", "POST", command);
       setPending(undefined);
       setName("");
-      select(workflow);
+      setDirty(false); setSelected(workflow); setSelection((value) => value + 1);
       await reload(0);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "创建失败，请用相同名称重试。");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function rename() {
-    if (!selected) return;
-    setBusy(true);
-    setError("");
-    try {
-      const workflow = await request<Workflow>(`/api/workflows/${selected.workflow_id}`, "PATCH", { name: renamed.trim(), expected_revision: selected.revision });
-      select(workflow);
-      await reload();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "保存失败，请重新加载。");
     } finally {
       setBusy(false);
     }
@@ -101,14 +89,14 @@ export default function Workbench() {
       <header className="border-b border-rule bg-panel p-5">
         <h1 className="text-xl font-semibold">交易工作流工作台</h1>
         <nav aria-label="主导航" className="mt-4 flex gap-4">
-          <button onClick={() => setSection("workflows")}>工作流</button>
-          <button onClick={() => setSection("formulas")}>公式库</button>
-          <button onClick={() => setSection("settings")}>设置与状态</button>
-          <button onClick={() => setSection("units")}>交易单元与持仓</button>
+          <button onClick={() => navigate("workflows")}>工作流</button>
+          <button onClick={() => navigate("formulas")}>公式库</button>
+          <button onClick={() => navigate("settings")}>设置与状态</button>
+          <button onClick={() => navigate("units")}>交易单元与持仓</button>
         </nav>
       </header>
-      <main className="mx-auto max-w-6xl p-6">
-        <p className="mb-5 text-sm text-muted">当前阶段支持工作流创建与命名，运行与交易能力将在后续阶段接入。</p>
+      <main className="mx-auto max-w-[1800px] p-6">
+        <p className="mb-5 text-sm text-muted">保存配置不会改变当前运行和提交授权。</p>
         {error && <p role="alert" className="mb-4 text-red">{error}</p>}
         {section === "units" ? <TradingUnits /> : section === "formulas" ? <FormulaLibrary /> : section === "settings" ? (
           <section className="sheet p-5">
@@ -126,16 +114,16 @@ export default function Workbench() {
               <label className="grid gap-1">工作流名称<input className="border border-rule p-2" value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required /></label>
               <button className="border border-rule px-4 py-2" disabled={busy || !name.trim()}>新建工作流</button>
             </form>
-            <div className="grid gap-5 md:grid-cols-[1fr_2fr]">
+            <div className="grid gap-5 lg:grid-cols-[230px_minmax(0,1fr)]">
               <section className="sheet p-4" aria-label="工作流列表">
                 <div className="mb-3 flex justify-between"><h2>工作流（{page?.total ?? "—"}）</h2><button disabled={busy} onClick={() => void reload()}>刷新列表</button></div>
                 {!page && !error && <p role="status">正在加载工作流…</p>}
                 {page?.total === 0 && <p>尚无工作流</p>}
-                {page?.items.map((workflow) => <button key={workflow.workflow_id} className="mb-2 block w-full border border-rule p-3 text-left" onClick={() => select(workflow)}>{workflow.name}</button>)}
+                {page?.items.map((workflow) => <button key={workflow.workflow_id} className="mb-2 block w-full border border-rule p-3 text-left" onClick={() => select(workflow)}>{workflow.name}{workflow.archived ? "（已归档）" : ""}</button>)}
                 {page && <><p className="my-3 text-xs text-muted">更新时间：{new Date(page.updated_at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}（北京时间）</p><button disabled={busy || offset === 0} onClick={() => void reload(Math.max(0, offset - limit))}>上一页</button><button className="ml-4" disabled={busy || offset + limit >= page.total} onClick={() => void reload(offset + limit)}>下一页</button></>}
               </section>
               <section className="sheet p-5" aria-label="工作流详情">
-                {selected ? <><h2 className="text-lg">{selected.name}</h2><p className="my-3">{selected.paused ? "暂停" : "运行"} · 提交授权{selected.submission_enabled ? "开启" : "关闭"}</p><p className="mb-3 text-sm text-muted">已保存修订 {selected.revision}</p><form onSubmit={(event) => { event.preventDefault(); void rename(); }}><label className="grid gap-1">重命名<input className="border border-rule p-2" value={renamed} onChange={(event) => setRenamed(event.target.value)} maxLength={100} required /></label><button className="mt-3 border border-rule px-4 py-2" disabled={busy || !renamed.trim()}>保存名称</button></form></> : <p>选择或新建一个工作流。</p>}
+                {selected ? <WorkflowEditor key={`${selected.workflow_id}:${selection}`} workflow={selected} onDirty={setDirty} onSaved={(workflow) => { setSelected(workflow); void reload(); }} /> : <p>选择或新建一个工作流。</p>}
               </section>
             </div>
           </>

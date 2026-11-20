@@ -56,6 +56,16 @@ class WorkflowRepository:
         ).fetchone()
         return Workflow.model_validate_json(row[0]) if row else None
 
+    def revision(self, workflow_id: UUID, revision: int) -> Workflow | None:
+        """
+        按身份读取不可变的历史修订；不存在返回 None。
+        """
+        row = self.connection.execute(
+            "SELECT payload FROM workflow_revisions WHERE workflow_id = ? AND revision = ?",
+            (str(workflow_id), revision),
+        ).fetchone()
+        return Workflow.model_validate_json(row[0]) if row else None
+
     def list(self, offset: int, limit: int) -> tuple[list[Workflow], int]:
         """
         按稳定身份分页，返回展示成员与全量数量。
