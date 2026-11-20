@@ -15,6 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.workbench import WorkbenchRuntime
 from contracts.errors import ContractViolation, RequestConflict, StorageUnavailable
 from contracts.workbench import RevisionConflict, Workflow, WorkflowPage
+from contracts.workflow_graph import GraphInvalid
+from management.workflow_graph import graph_request_issues, workflow_graph_router
 
 
 class CreateWorkflow(BaseModel):
@@ -83,6 +85,7 @@ def create_app(runtime: WorkbenchRuntime, *, static_root: Path | None = None) ->
             {
                 "detail": "请求字段无效，请检查名称、身份与修订。",
                 "fields": [".".join(str(part) for part in error["loc"]) for error in exc.errors()],
+                "issues": [issue.model_dump(mode="json") for issue in graph_request_issues(exc)],
             },
             status_code=422,
         )
@@ -90,7 +93,19 @@ def create_app(runtime: WorkbenchRuntime, *, static_root: Path | None = None) ->
     @app.exception_handler(RevisionConflict)
     async def revision_conflict(request: Request, exc: RevisionConflict) -> JSONResponse:
         return JSONResponse(
-            {"detail": str(exc), "expected_revision": exc.expected, "current_revision": exc.current}, status_code=409
+            {
+                "detail": str(exc),
+                "expected_revision": exc.expected,
+                "current_revision": exc.current,
+                "fields": exc.fields,
+            },
+            status_code=409,
+        )
+
+    @app.exception_handler(GraphInvalid)
+    async def invalid_graph(request: Request, exc: GraphInvalid) -> JSONResponse:
+        return JSONResponse(
+            {"detail": str(exc), "issues": [issue.model_dump(mode="json") for issue in exc.issues]}, status_code=422
         )
 
     @app.exception_handler(RequestConflict)
@@ -134,6 +149,8 @@ def create_app(runtime: WorkbenchRuntime, *, static_root: Path | None = None) ->
             return runtime.workflows.rename(workflow_id, request.name, request.expected_revision)
         except KeyError:
             raise HTTPException(404, "工作流不存在。") from None
+
+    app.include_router(workflow_graph_router(runtime))
 
     if static_root is not None:
         root = static_root.resolve()

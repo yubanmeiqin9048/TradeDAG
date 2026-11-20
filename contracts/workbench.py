@@ -11,6 +11,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from contracts.common import Deadline
+from contracts.workflow_graph import WorkflowGraph
 
 
 class ConnectionState(StrEnum):
@@ -150,10 +151,11 @@ class RevisionConflict(ValueError):
     整图保存所依据修订已改变，调用方须重新载入。
     """
 
-    def __init__(self, expected: int, current: int) -> None:
+    def __init__(self, expected: int, current: int, fields: tuple[str, ...] = ("expected_revision",)) -> None:
         super().__init__("工作流已被修改，请重新载入后保存。")
         self.expected = expected
         self.current = current
+        self.fields = fields
 
 
 class Workflow(BaseModel):
@@ -168,6 +170,9 @@ class Workflow(BaseModel):
     name: str = Field(description="用户命名")
     paused: bool = Field(default=True, description="是否暂停计算和未来触发")
     submission_enabled: bool = Field(default=False, description="是否允许提交新委托")
+    graph: WorkflowGraph = Field(default_factory=WorkflowGraph, description="当前整图修订的节点与连线")
+    archived: bool = Field(default=False, description="是否归档；归档仍保留身份和全部历史")
+    copied_from: WorkflowRevisionIdentity | None = Field(default=None, description="复制时的原工作流修订身份")
     created_at: AwareDatetime = Field(description="首次创建时刻，带时区")
     updated_at: AwareDatetime = Field(description="最近保存时刻，带时区")
 

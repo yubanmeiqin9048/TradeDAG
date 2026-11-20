@@ -45,3 +45,21 @@ it("新建暂停工作流后可命名，重新加载仍读取保存的状态", a
   await waitFor(() => expect(screen.getAllByText("尚未配置连接")).toHaveLength(3));
   expect(screen.getByText("账户状态未知；空库不表示账户为空。")).toBeInTheDocument();
 });
+
+it("离开画布或切换工作流须确认未保存草稿", async () => {
+  const workflows = [{ workflow_id: "a", name: "早盘", revision: 1, paused: true, submission_enabled: false, graph: { nodes: [], edges: [] } }, { workflow_id: "b", name: "午盘", revision: 1, paused: true, submission_enabled: false, graph: { nodes: [], edges: [] } }];
+  vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ items: workflows, total: 2, updated_at: "2026-11-20T01:00:00Z" })));
+  const confirm = vi.fn(() => false); vi.stubGlobal("confirm", confirm);
+  render(<Workbench />);
+  fireEvent.click(await screen.findByRole("button", { name: "早盘" }));
+  fireEvent.click(screen.getByRole("button", { name: "新增来源" }));
+  fireEvent.click(screen.getByRole("button", { name: "设置与状态" }));
+  expect(screen.getByText("未保存草稿")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "午盘" }));
+  expect(screen.getByRole("heading", { name: "早盘" })).toBeInTheDocument();
+  expect(confirm).toHaveBeenCalledTimes(2);
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "午盘" }));
+  expect(screen.getByRole("heading", { name: "午盘" })).toBeInTheDocument();
+  expect(screen.queryByText("未保存草稿")).not.toBeInTheDocument();
+});

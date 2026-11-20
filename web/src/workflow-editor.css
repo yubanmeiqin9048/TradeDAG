@@ -1,0 +1,25 @@
+.workflow-editor { min-width: 0; }
+.workflow-editor header { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+.workflow-editor h2, .workflow-editor h3 { font-weight: 600; }
+.workflow-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
+.workflow-editor button { border: 1px solid #cbd5e1; border-radius: .35rem; padding: .4rem .65rem; background: #fff; }
+.workflow-editor button:disabled { opacity: .45; }
+.workflow-editor button:focus-visible, .workflow-editor svg [role=button]:focus-visible { outline: 3px solid #2563eb; }
+.workflow-layout { display: grid; grid-template-columns: minmax(0, 1fr) 270px; border: 1px solid #cbd5e1; }
+.workflow-layout svg { width: 100%; background: #f8fafc; touch-action: none; align-self: start; }
+.workflow-layout aside { background: #fff; padding: 1rem; border-left: 1px solid #cbd5e1; }
+.workflow-editor label { display: grid; gap: .25rem; margin-bottom: .65rem; font-size: .875rem; }
+.workflow-editor input, .workflow-editor select, .workflow-editor textarea { width: 100%; padding: .4rem; border: 1px solid #cbd5e1; border-radius: .25rem; }
+.workflow-editor input[type=checkbox] { width: auto; justify-self: start; }
+.workflow-editor fieldset { min-width: 0; }
+.workflow-editor fieldset fieldset { padding: .5rem; margin-bottom: .75rem; border: 1px solid #cbd5e1; }
+.workflow-identity { overflow-wrap: anywhere; font-size: .7rem; color: #64748b; margin: .5rem 0; }
+.workflow-node { fill: #fff; stroke: #94a3b8; stroke-width: 2; cursor: move; }
+.workflow-node.selected { stroke: #2563eb; stroke-width: 3; }
+.workflow-edge { stroke: #64748b; stroke-width: 7; cursor: pointer; }
+.workflow-edge.selected { stroke: #2563eb; }
+.workflow-layout circle { fill: #2563eb; cursor: crosshair; }
+.workflow-layout text { font-size: 16px; pointer-events: none; }
+.workflow-help { color: #64748b; font-size: .8rem; margin-bottom: .75rem; }
+.workflow-editor [role=alert] { color: #b91c1c; margin: .5rem 0; }
+@media (max-width: 900px) { .workflow-layout { grid-template-columns: 1fr; } .workflow-layout aside { border-left: 0; border-top: 1px solid #cbd5e1; } }
