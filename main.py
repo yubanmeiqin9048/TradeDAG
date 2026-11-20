@@ -1,5 +1,5 @@
 """
-Windows 源码入口：在同一运行生命周期内恢复核心、开放本机 Web 并收尾。
+Windows 源码入口：新工作台在同一生命周期内持有新库、API 和静态托管。
 """
 
 import argparse
@@ -13,14 +13,10 @@ from typing import NoReturn
 
 import uvicorn
 
-from app.assembly import SystemClock
-from app.local_settings import LocalSettingsStore
-from app.runtime import Assembly, Runtime
+from app.workbench import WorkbenchRuntime
 from contracts.common import Deadline
 from contracts.errors import ContractViolation, StorageUnavailable
-from management.api import create_app
-from management.presets import FactorPresetStore
-from storage.config import DATABASE_VERSION
+from management.workbench import create_app
 
 
 class _Parser(argparse.ArgumentParser):
@@ -29,14 +25,14 @@ class _Parser(argparse.ArgumentParser):
         self.exit(2, "参数非法，请使用 --help 查看启动选项。\n")
 
 
-def main(argv: Sequence[str] | None = None, *, assemble: Assembly | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     """
-    从本机配置启动 Web；显式注入装配用于沿用离线测试边界。
+    从新格式独立目录启动 Web；未配置连接不构造真实服务或终端。
 
     :return: 正常关闭返回 0；启动失败返回 1；非法参数在读写数据前退出。
     """
     parser = _Parser(
-        description="启动本机交易管理", usage="python main.py [--data-dir 目录]", add_help=False, allow_abbrev=False
+        description="启动交易工作流工作台", usage="python main.py [--data-dir 目录]", add_help=False, allow_abbrev=False
     )
     parser._optionals.title = "选项"
     parser.add_argument("--help", "-h", action="help", help="显示启动选项并退出")
@@ -44,25 +40,13 @@ def main(argv: Sequence[str] | None = None, *, assemble: Assembly | None = None)
     args = parser.parse_args(argv)
     directory = args.data_dir
     if directory is None:
-        directory = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local"))) / "LightweightTrading"
-    clock = SystemClock()
-    runtime = Runtime(directory, clock=clock, assemble=assemble)
+        directory = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local"))) / "TradingWorkbench"
+    runtime = WorkbenchRuntime(directory)
     try:
-        config = runtime.start()
-        app = create_app(
-            runtime.core,
-            port=config.port,
-            maintenance=runtime,
-            deployment={
-                **config.view(),
-                "data_dir": str(config.directory),
-                "workers": 1,
-                "schema_revision": str(DATABASE_VERSION),
-            },
-            static_root=Path(__file__).resolve().parent / "web" / "static",
-            presets=FactorPresetStore(config.directory / "factor-presets.json"),
-            local_settings=LocalSettingsStore(config.directory),
-        )
+        runtime.start()
+        assert runtime.store is not None
+        config = runtime.store.configuration
+        app = create_app(runtime, static_root=Path(__file__).resolve().parent / "web" / "static")
         server = uvicorn.Server(uvicorn.Config(app, host=config.host, port=config.port, workers=1, access_log=False))
         if current_thread() is main_thread():
             previous = signal.signal(signal.SIGBREAK, signal.default_int_handler)
@@ -80,7 +64,7 @@ def main(argv: Sequence[str] | None = None, *, assemble: Assembly | None = None)
     except (OSError, ValueError):
         print("本机目录、配置或 Web 启动失败，请检查权限和端口。", file=sys.stderr)
     finally:
-        if not runtime.close(Deadline(clock.monotonic() + 5)):
+        if not runtime.close(Deadline(runtime.clock.monotonic() + 5)):
             print("关闭等待已到期，仍在收尾；完成前保留数据目录锁。", file=sys.stderr)
     return 1
 
