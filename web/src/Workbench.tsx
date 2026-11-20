@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import TradingUnits from "./TradingUnits";
+import UnitFeeSettings from "./UnitFeeSettings";
 
 type Workflow = {
   workflow_id: string;
@@ -99,12 +101,13 @@ export default function Workbench() {
         <nav aria-label="主导航" className="mt-4 flex gap-4">
           <button onClick={() => setSection("workflows")}>工作流</button>
           <button onClick={() => setSection("settings")}>设置与状态</button>
+          <button onClick={() => setSection("units")}>交易单元与持仓</button>
         </nav>
       </header>
       <main className="mx-auto max-w-6xl p-6">
         <p className="mb-5 text-sm text-muted">当前阶段支持工作流创建与命名，运行与交易能力将在后续阶段接入。</p>
         {error && <p role="alert" className="mb-4 text-red">{error}</p>}
-        {section === "settings" ? (
+        {section === "units" ? <TradingUnits /> : section === "settings" ? (
           <section className="sheet p-5">
             <h2 className="text-lg font-semibold">连接状态</h2>
             {!status && <p role="status">正在读取连接状态…</p>}
@@ -112,6 +115,7 @@ export default function Workbench() {
               <div key={key} className="my-4"><h3>{label}</h3><p className="text-sm text-muted">{status.connections[key]?.message ?? "状态未知"}</p></div>
             ))}
             <p>账户状态未知；空库不表示账户为空。</p>
+            <UnitFeeSettings />
           </section>
         ) : (
           <>
