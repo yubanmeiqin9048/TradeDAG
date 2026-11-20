@@ -63,3 +63,35 @@ Tushare 自己的说明称其从公开渠道采集并建立存储和数据治理
 [ts-st]: https://tushare.pro/document/2?doc_id=397
 [ts-service]: https://tushare.pro/document/2?doc_id=14
 [ts-client]: https://github.com/waditu/tushare/blob/ecae7f7a111ccbd527a720488fc5aee9ca451135/tushare/pro/client.py
+
+## 补充：无需自行维护年度表的日历候选（2026-11-20）
+
+**研究背景已更新：用户已否决在本程序内人工维护年度日历；本文前述年度公告派生方案仅保留原调查事实，不作为当前建议。** BaoStock 已退出本次选型；不新增人工验收或逐股日期证明门禁。本节只提供日历裁决输入，不替用户选择。Tushare 一行整合主线程同日核查的官方文档，本补充未重复查询或调用其接口；exchange_calendars 仅核查第一方发布、源码与测试，未安装包或连接行情账户。
+
+| 候选与版本／来源 | 覆盖 | 凭据 | 成本 | 未来日期 | 适用折衷 |
+| --- | --- | --- | --- | --- | --- |
+| exchange_calendars **4.13.3**，PyPI 2026-11-14 发布，GitHub 提交 `b4410e88c20c41b73527f063a49cb41a1112ffd0`。[ec-pypi] [ec-release] | XSHG 源码及测试的构造边界为 **1990-12-03～2026-12-31（含）**；没有内置 XSHE/SZSE 日历或别名，只有 `SSE → XSHG`。[ec-xshg] [ec-tests] [ec-registry] | 本地计算，无 token 或账户。源码使用包内节假日表。[ec-xshg] [ec-precomputed] | Apache-2.0 开源包，无接口订阅费；仍需跟随上游版本更新。[ec-project] [ec-readme] | **包含 2026 年 19 个工作日休市日期，不含 2027 年**；当前版本不能生成 2027 日历。[ec-xshg] [ec-precomputed] | 可讨论仅在已覆盖日期，以 XSHG 统一沪深的项目简化，**须用户裁决**；这不表示包提供了独立深市事实，也不证明历史沪深安排始终一致。 |
+| Tushare Pro `trade_cal`，官方在线文档（主线程 2026-11-20 核查，无固定文档版本）。[ts-calendar] | 可分别传 `exchange=SSE/SZSE`、`start_date/end_date`；返回 `exchange/cal_date/is_open/pretrade_date`。最早日期和完整率未确认。[ts-calendar] | 注册并取得 token；支持 HTTP 直接调用，可沿用项目 httpx，无需新增 SDK。[ts-access] | **需 2000 积分**；不承诺免费，具体取得积分的费用和权限政策以当时规则为准。[ts-calendar] [ts-permissions] | 文档未承诺未来年份覆盖范围或更新 SLA；不能据此宣称已支持 2027。[ts-calendar] | 能分别表达沪深交易所，代价是外部服务、凭据和积分权限；实际年份覆盖仍待选型后确认。 |
+
+### exchange_calendars 的边界、依赖与维护
+
+- **历史覆盖需区分代码边界与文字说明。** XSHG 明确重写 `bound_min() = 1990-12-03`，测试也断言该下界；休市表从 1991 年开始，父类依表中最大年份得出 `bound_max() = 2026-12-31`。同文件类 docstring 却仍写“1999–2026”，因此本节报告的是源码／测试的允许构造范围，不能把它当作交易所认证的历史完整率。默认实例也不会自动展开全部历史：起点是“当前日期前 20 年”和下界的较晚者，终点是“当前日期后 1 年”和上界的较早者；历史需求应明确传入范围。[ec-xshg] [ec-precomputed] [ec-tests] [ec-core]
+- **越界不是休市。** 显式构造范围早于下界或晚于上界，含 `end="2027-12-31"`，抛 `ValueError`；`is_session`／`sessions_in_range` 使用默认解析时，日期超出该实例的首末交易日会抛 `DateOutOfBounds`（`ValueError` 子类），不会返回“非交易日”。范围内的周末／节假日才由 `is_session` 返回 `False`；这里的查询边界是实例首末交易日，可能比类的允许构造边界更窄。未自行注册别名时，`get_calendar("XSHE")`／`get_calendar("SZSE")` 会抛 `InvalidCalendarName`。[ec-core] [ec-helpers] [ec-errors] [ec-registry]
+- **Python 声明兼容，依赖不算轻。** 4.13.3 要求 Python `>=3.10,<4`，明确列出 3.12／3.13／3.14，符合项目当前 `>=3.12` 的已列版本范围。运行时直接依赖是 `numpy>=1.26.4`、`pandas>=1.5.0`、`pyluach>=2.3.0`、`toolz>=1.0.0`、`tzdata>=2025.2`、`korean_lunar_calendar>=0.3.1`；相对本报告分支的项目显式依赖表，会引入五个当前未显式列出的非 tzdata 包，已有 tzdata 的最低要求从 2025.1 提高至 2025.2。这是元数据核对，未安装或验证 Windows 运行。另有上游 `[tool.uv]` 的 `pandas<3.1` 约束，但 PyPI `Requires-Dist` 未包含该上限，不能把上游开发环境约束当成所有安装器都会执行的包依赖。[ec-project] [ec-pypi]
+- **更新责任转移给上游社区，并未消失。** README 明说全部日历由用户贡献维护；XSHG 是包内硬编码休市表，没有运行时自动获取下一年公告的机制。2026 表由上游 PR #524 在 2026-01-07 合并，4.12 发布说明列出该更新；目前 4.13.3 仍止于 2026。使用方需要升级到包含新年度／临时修订的发行版；第一方资料未给 XSHG 的固定年度更新日或 SLA。无需本项目逐年录表，不等于现在已有 2027 覆盖。[ec-readme] [ec-xshg] [ec-update] [ec-release]
+
+[ec-pypi]: https://pypi.org/pypi/exchange-calendars/4.13.3/json
+[ec-release]: https://github.com/gerrymanoim/exchange_calendars/releases
+[ec-xshg]: https://github.com/gerrymanoim/exchange_calendars/blob/b4410e88c20c41b73527f063a49cb41a1112ffd0/exchange_calendars/exchange_calendar_xshg.py
+[ec-precomputed]: https://github.com/gerrymanoim/exchange_calendars/blob/b4410e88c20c41b73527f063a49cb41a1112ffd0/exchange_calendars/precomputed_exchange_calendar.py
+[ec-tests]: https://github.com/gerrymanoim/exchange_calendars/blob/b4410e88c20c41b73527f063a49cb41a1112ffd0/tests/test_xshg_calendar.py
+[ec-registry]: https://github.com/gerrymanoim/exchange_calendars/blob/b4410e88c20c41b73527f063a49cb41a1112ffd0/exchange_calendars/calendar_utils.py
+[ec-core]: https://github.com/gerrymanoim/exchange_calendars/blob/b4410e88c20c41b73527f063a49cb41a1112ffd0/exchange_calendars/exchange_calendar.py
+[ec-helpers]: https://github.com/gerrymanoim/exchange_calendars/blob/b4410e88c20c41b73527f063a49cb41a1112ffd0/exchange_calendars/calendar_helpers.py
+[ec-errors]: https://github.com/gerrymanoim/exchange_calendars/blob/b4410e88c20c41b73527f063a49cb41a1112ffd0/exchange_calendars/errors.py
+[ec-project]: https://github.com/gerrymanoim/exchange_calendars/blob/b4410e88c20c41b73527f063a49cb41a1112ffd0/pyproject.toml
+[ec-readme]: https://github.com/gerrymanoim/exchange_calendars/blob/b4410e88c20c41b73527f063a49cb41a1112ffd0/README.md
+[ec-update]: https://github.com/gerrymanoim/exchange_calendars/pull/524
+[ts-calendar]: https://tushare.pro/document/2?doc_id=26
+[ts-access]: https://tushare.pro/document/1?doc_id=40
+[ts-permissions]: https://tushare.pro/document/1?doc_id=290
