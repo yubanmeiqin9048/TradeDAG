@@ -387,11 +387,11 @@ def create_app(
         )
 
     @app.get("/api/operations/{operation_id}", response_model=schemas.TaskProgress)
-    def progress(operation_id: str) -> schemas.TaskProgress:
+    def progress(operation_id: str, include_evidence: bool = False) -> schemas.TaskProgress:
         found = core.get_operation(operation_id)
         if found is None:
             raise HTTPException(404, "任务不存在，请检查操作标识。")
-        return views.task(found, include_screening=True)
+        return views.task(found, include_screening=True, include_evidence=include_evidence)
 
     @app.get("/api/orders")
     def orders() -> dict[str, object]:

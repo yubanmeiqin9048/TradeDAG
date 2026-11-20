@@ -331,7 +331,7 @@ class Application:
         """
         使用持久 operation_id 检索，重开后仍可查原任务。
         """
-        found = next((task for task in self._storage.tasks() if task.context.operation_id == operation_id), None)
+        found = self._storage.get_operation(operation_id)
         return replace(found, running=found.request.request_id in self._running) if found else None
 
     def get_management(self) -> ManagementState:
@@ -404,6 +404,8 @@ class Application:
                 if factor.calendar
             ),
         )
+        # 同轮各因子共用冻结日历；诊断与持仓投影只遍历每份证据一次。
+        calendars = tuple({id(calendar): calendar for calendar in calendars}.values())
         budgets, positions = self._workflow.public_finances(ledger, snapshots, account, calendars, today)
         orders = []
         for task in tasks:

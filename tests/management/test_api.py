@@ -180,7 +180,12 @@ def test_full_screening_is_projected_with_original_dates_units_and_evidence(tmp_
     factors = detail["screening"]["results"][0]["factors"]
     assert [item["value"] for item in factors] == ["2", "250000"]
     assert factors[0]["input_dates"] == ["2026-11-10", "2026-11-11", "2026-11-12"]
-    assert factors[0]["evidence"]["history"] and factors[0]["evidence"]["calendar"]
+    assert all("evidence" not in item for item in factors)
+    assert first["screening"]["results"][0]["factors"] == factors
+    evidence = client.get(
+        f"/api/operations/{accepted.json()['operation_id']}", params={"include_evidence": True}
+    ).json()["screening"]["results"][0]["factors"][0]["evidence"]
+    assert evidence["history"] and evidence["calendar"]
     assert detail["batch"]["candidates"][0]["open_price"]["value"] is None
     storage.close()
 

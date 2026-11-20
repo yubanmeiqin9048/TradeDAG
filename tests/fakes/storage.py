@@ -216,6 +216,13 @@ class MemoryStorage:
         with self._lock:
             return self._tasks.get(request_id)
 
+    def get_operation(self, operation_id: str) -> TaskProgress | None:
+        """
+        返回操作身份对应的已提交任务，不存在时返回空值。
+        """
+        with self._lock:
+            return next((task for task in self._tasks.values() if task.context.operation_id == operation_id), None)
+
     def tasks(self) -> tuple[TaskProgress, ...]:
         """
         按可靠接收顺序返回已保存任务。
