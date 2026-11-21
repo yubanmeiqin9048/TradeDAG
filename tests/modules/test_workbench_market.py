@@ -1,0 +1,130 @@
+"""
+以原生 SDK 端点替身和离线 XSHG 验证工作台数据约定。
+"""
+
+from datetime import date, timedelta
+from decimal import Decimal
+from types import SimpleNamespace as Row
+from unittest.mock import Mock
+
+import pytest
+
+from contracts.workbench.common import Rejected
+from market.workbench.market import EltdxMarket
+from tests.modules.test_workbench_data import END, START, STOCK, Clock
+
+
+def record(**fields):
+    return Row(exchange="sz", code="000001", market_id=0, **fields)
+
+
+def test_xshg_actual_coverage_no_nearest_session_or_weekday_fallback():
+    market = EltdxMarket(Clock(), client=object())
+    assert market.trading_day(date(1990, 12, 2)) == "unknown"
+    assert market.trading_day(date(1990, 12, 3)) == "open"
+    assert market.trading_day(date(2026, 10, 1)) == "closed"
+    assert market.trading_day(date(2026, 11, 21)) == "closed"
+    assert market.trading_day(date(2026, 12, 31)) == "open"
+    assert market.trading_day(date(2027, 1, 1)) == "unknown"
+    assert market.held_days(date(2026, 11, 20), date(2026, 11, 23)) == 1
+    assert market.held_days(START.date(), START.date()) == 0
+    with pytest.raises(Rejected) as exc:
+        market.held_days(date(2026, 12, 30), date(2027, 1, 1))
+    assert exc.value.problem.code == "missing_input"
+
+
+def sdk():
+    client = Mock()
+    client.quotes.get_snapshots.return_value = [record(last_price=8.4, pre_close_price=8, open_price=8.08)]
+    bids = [Row(price=8.4, volume=1.125), Row(price=0, volume=0), Row(price=8.38, volume=1)]
+    client.quotes.get_depth.return_value = Row(records=[record(buy_levels=bids, sell_levels=[])])
+    client.limits.special.return_value = Row(
+        start_index=0, records=[record(limit_up_price=8.80000019, limit_down_price=7.2)], count=1
+    )
+    return client
+
+
+def test_quote_native_responses_have_separate_evidence_units_and_expire_after_five_seconds():
+    client = sdk()
+    clock = Clock()
+    market = EltdxMarket(clock, client=client)
+    first = market.quote(STOCK, END)
+    assert (first.last, first.open, first.previous_close, first.change_pct) == (Decimal("8.4"), Decimal("8.08"), 8, 5)
+    assert (first.upper_limit, first.lower_limit) == (Decimal("8.80"), Decimal("7.20"))
+    assert [(b.rank, b.shares) for b in first.bids] == [(1, Decimal("112.5")), (3, 100)]
+    assert first.asks == () and first.book_stamp and first.stamp != first.book_stamp
+    assert first.stamp.source_time is None and first.stamp.trading_date == START.date()
+    clock.at += timedelta(seconds=5)
+    assert market.quote(STOCK, END) == first
+    assert client.quotes.get_snapshots.call_count == 1
+    clock.at += timedelta(microseconds=1)
+    client.quotes.get_snapshots.return_value = [record(last_price=9, open_price=0, pre_close_price=0)]
+    second = market.quote(STOCK, END)
+    assert second.last == 9 and second.open == first.open and second.previous_close == 8
+    assert second.stamp != first.stamp and client.limits.special.call_count == 1
+    clock.at += timedelta(seconds=6)
+    client.quotes.get_snapshots.side_effect = OSError("private")
+    with pytest.raises(Rejected) as exc:
+        market.quote(STOCK, END)
+    assert exc.value.problem.code == "read_failed" and "private" not in str(exc.value)
+    assert client.quotes.get_snapshots.call_count == 4
+
+
+def test_auxiliary_facts_daily_metadata_and_five_second_per_stock_status():
+    client = sdk()
+    clock = Clock()
+    market = EltdxMarket(clock, client=client)
+    client.codes.list.return_value = [record(name=" *ST样本", category="a_share")]
+    client.quotes.legacy.return_value = [record(trading_status_raw=0x20)]
+    result = market.facts(STOCK, END)
+    assert (result.name, result.ordinary_a_share, result.st, result.suspended) == ("*ST样本", True, True, True)
+    clock.at += timedelta(seconds=5)
+    assert market.facts(STOCK, END) == result
+    clock.at += timedelta(microseconds=1)
+    client.quotes.legacy.return_value = []
+    assert market.facts(STOCK, END).suspended is None
+    assert client.codes.list.call_count == 1 and client.quotes.legacy.call_count == 2
+    clock.at += timedelta(days=3)
+    client.codes.list.return_value = []
+    client.quotes.legacy.return_value = [record(trading_status_raw=0)]
+    unknown = market.facts(STOCK, clock.at + timedelta(minutes=1))
+    assert (unknown.name, unknown.ordinary_a_share, unknown.st, unknown.suspended) == (None, None, None, False)
+
+
+def test_depth_and_limit_outages_do_not_invent_levels_or_block_last_price():
+    client = sdk()
+    market = EltdxMarket(Clock(), client=client)
+    client.quotes.get_depth.side_effect = OSError("private")
+    client.limits.special.side_effect = ConnectionError("private")
+    value = market.quote(STOCK, END)
+    assert value.last == Decimal("8.4") and value.upper_limit is value.lower_limit is None
+    assert value.book_stamp is None and value.bids == value.asks == ()
+    assert {p.field for p in market.quote_issues} == {"limits", "book"}
+    assert all("private" not in p.message for p in market.quote_issues)
+
+
+def test_market_pending_native_call_keeps_slot_across_endpoint_types():
+    from threading import Event
+
+    client = sdk()
+    market = EltdxMarket(Clock(), client=client)
+    release = Event()
+    entered = Event()
+
+    def delayed(_):
+        entered.set()
+        release.wait(2)
+        return [record(last_price=88, pre_close_price=8, open_price=8)]
+
+    client.quotes.get_snapshots.side_effect = delayed
+    cutoff = START + timedelta(milliseconds=120)
+    try:
+        for call in (market.quote, market.facts):
+            with pytest.raises(Rejected) as exc:
+                call(STOCK, cutoff)
+            assert exc.value.problem.code == "timeout"
+        assert entered.is_set() and not client.codes.list.called and not client.quotes.get_depth.called
+    finally:
+        release.set()
+    client.quotes.get_snapshots.side_effect = None
+    assert market.quote(STOCK, END).last == Decimal("8.4")
