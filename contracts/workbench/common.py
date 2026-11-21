@@ -1,0 +1,98 @@
+"""
+稳定身份和拒绝语义。字符串标识均不透明；金额用十进制元，价格元/股，委托数量为整股。
+所有 datetime 由生产者提供带时区的时点，不以本机时区解释。
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal
+
+
+@dataclass(frozen=True)
+class Security:
+    """
+    候选按市场和六位代码区分，不使用名称或来源作为身份。
+    """
+
+    market: Literal["SH", "SZ"]
+    code: str
+
+
+@dataclass(frozen=True)
+class PositionKey:
+    """
+    持仓沿用原单元归属；不同单元同股不可合并。
+    """
+
+    unit_id: str
+    security: Security
+
+
+type Subject = Security | PositionKey
+type Side = Literal["buy", "sell"]
+
+
+@dataclass(frozen=True)
+class Problem:
+    """
+    HTTP 错误正文亦是此对象；可定位引用冲突、图校验及单对象计算错误。原因须脱敏。
+    """
+
+    code: Literal[
+        "invalid",
+        "not_found",
+        "revision_conflict",
+        "reference_conflict",
+        "busy",
+        "paused",
+        "unauthorized",
+        "expired",
+        "timeout",
+        "read_failed",
+        "unsupported",
+        "missing_input",
+        "history_short",
+        "warmup_short",
+        "division_by_zero",
+        "overflow",
+        "insufficient_assets",
+        "insufficient_evidence",
+        "commit_unknown",
+        "format_mismatch",
+        "blocked",
+    ]
+    message: str
+    workflow_id: str | None = None
+    expected_revision_id: str | None = None
+    current_revision_id: str | None = None
+    node_id: str | None = None
+    edge_id: str | None = None
+    field: str | None = None
+    formula_id: str | None = None
+    output: str | None = None
+    subject: Subject | None = None
+    line: int | None = None
+    column: int | None = None
+    function: str | None = None
+    parameter: str | None = None
+
+
+class Rejected(Exception):
+    """
+    服务拒绝命令或不能提供查询事实；不以空集、零或布尔假替代失败。
+    """
+
+    def __init__(self, problem: Problem) -> None:
+        super().__init__(problem.message)
+        self.problem = problem
+
+
+@dataclass(frozen=True)
+class Page[T]:
+    """
+    对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+    """
+
+    items: tuple[T, ...]
+    total: int
+    refreshed_at: datetime

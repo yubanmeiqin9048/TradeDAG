@@ -1,0 +1,44 @@
+# 工作台模块合同
+
+适用于 [#116](https://github.com/yubanmeiqin9048/trading/issues/116) 的新格式。下表的实现目录是各票的独占落点（含本线仓储），**不是**要求先建空包。稳定类型在 `contracts.workbench` 相应子模块中导入；不以旧模块的同名对象代替。若须变更字段、类型、路由或事务职责，先协调生产方和全部消费方，同步修改共享定义、替身和合同测试。
+
+| 线 | 独占实现路径 | 共享定义及消费方 |
+| --- | --- | --- |
+| P02 数据 | `market/workbench/` | `contracts/workbench/data.py`：`Sources.strategies/candidates`、`MarketData.quote/history/facts/trading_day/held_days`，P03/P04/P05/P06 消费。`ready` 空名单即成功，`pending` 才等待，读取或校验失败抛 `Rejected`。不把证券资料作为候选入口。 |
+| P03 公式 | `factors/workbench/` | `contracts/workbench/formulas.py`：`Formulas.validate_use/snapshot/dependencies/evaluate`。实现定义/预设/快照及试算；用 P04 的 `References.references(tx, formula_id)` 检查当前保存图的全部引用。试算在事务外采集依赖，再交纯计算。 |
+| P04 工作流 | `scheduler/workbench/` | `contracts/workbench/workflows.py` 的 `Graph/Revision/Run/NodeResult/Member/WorkflowGate` 和 `contracts/workbench/runtime.py` 的 `WorkflowControl`。提供 `References`、`WorkflowGate` 两个独立读视图；调用 P02/P03/P05，收拢后交 P06。管理图、历史、触发防重和生命周期。 |
+| P05 账本 | `portfolio/workbench/` | `contracts/workbench/ledger.py`：`AccountSnapshot/Lot/Reservation/FeeRule/Ledger`；持仓上下文用 `formulas.PositionContext`。P04 读指定单元持仓，P06 读名额、费用和占用，写预占与账本。账户证据用 `execution.TradingTerminal.account`。 |
+| P06 执行 | `execution_rules/workbench/` | `contracts/workbench/execution.py`：`Intent/Batch/Plan/Order/Fill/OrderEvidence/Execution/TradingTerminal`。P04 调 `plan_batch`、`invalidate_unsent`；P06 拥有原单、对外适配、成交去重和核对，不能独立提交 P05 的变化。 |
+| P07 工作台 | `web/`（含静态产物） | [管理合同](../management/workbench_api.py) 的 `OPERATIONS` 与 `openapi_contract()`；按 `operationId`、请求/响应 schema、状态码与分页字段建请求替身，不依赖后端业务实现。 |
+| P08 集成 | `app/`、`management/`、`storage/` 的正式入口和维护；其余旧入口由 P08 统一退出 | [装配函数](../app/workbench.py) `assemble(uow, clock, sources, market, terminal, factory)`；[工厂及事务协议](../contracts/workbench/runtime.py)。各线 HTTP 处理器在本线独占目录的 `api.py`，P08 安装路由；表的创建函数由业务线提供，集成方在同一新库组织初始化。 |
+
+## 输入与身份
+
+- `contracts/workbench/common.py`：`Security(market, code)`（`SH`/`SZ`、六位字符串含前导零），`PositionKey(unit_id, security)`，结构化拒绝 `Rejected(Problem(...))`。业务 ID 为不可解析的不透明字符串；新轮/复制资源用新身份，命令重试不是新资源。客户端不以列表下标、名称、时间戳或券商代码推测本地身份。
+- 追溯键：`Workflow.workflow_id → Revision.revision_id → Run(trigger_id, run_id) → NodeResult(result_id, node_id) → Intent.intent_id → Batch.batch_id → Plan.plan_id → Order.order_id → Fill.fill_id / OrderEvidence.evidence_id`。每个箭头由子资源中保存的外键或来源列表表达。`FormulaSnapshot(snapshot_id, run_id, definition, use)` 保存完整内容；`Member.outputs` 以快照身份为键，`rank` 为所属排序节点从 1 开始的原名次。单元持仓/批次/预占分别用 `PositionKey`、`lot_id`、`reservation_id`，均不能以证券代码代替单元归属。
+- `datetime` 均带偏移，接口 ISO 8601；日程 `time` 为北京时间。`Stamp.received_at` 是成功接收时点，`source_time=None` 不补造。时钟固定为 `contracts.common.Clock.now/monotonic`：绝对业务截止向下传递；适配器以剩余预算约束排队、实际传输与重试。盘口/实时缓存等于 5 秒仍有效，来源等待截止不含等号。传输与时钟均由外部传入，不在导入或构造时探测服务。
+- 原始传输注入：gushi 以 `transport=` 接受 `httpx.BaseTransport`（测试用 `httpx.MockTransport`）；eltdx 以 `client=` 接受配置好的 SDK 客户端（测试替换其原生端点），不将 SDK 编码暴露给业务；xiadan 以 `control=` 接受命令/查询边界，可复用 `terminal.xiadan.win32.WindowControl`。业务线测试可直接替换 `Sources/MarketData/TradingTerminal`。P02 各服务实际在途最多一项，逻辑超时不释放仍在运行的原始调用。
+- 金额元，价格元/股，订单、成交和资产数量为整股；盘口/K 线量按股保留精度。`Decimal` 对外响应为十进制字符串；公式数值为双精度，公式量由股除以 100 得手，百分数 `5` 表示 5%，费率 `0.001` 表示千一。未读/未知不是零，不足证据不释放。
+
+## 同一工作单元的边界
+
+`storage.workbench.WorkbenchDatabase.initialize(path)` 只接受空目录；`open(path)` 只验证重开，不能互作回退。`workbench.json` 的 `format/store_id` 和 `workbench.sqlite3` 的 `application_id/user_version/workbench_identity.store_id` 必须配对。`BACKUP_FORMAT` 是维护方的新备份标识，不表示已有备份/恢复实现。不执行旧迁移，不删除部分初始化文件，不根据空库判断账户为空。
+
+| 谁开启短事务 | 在同一 `tx` 内完成 | 必须在事务外 |
+| --- | --- | --- |
+| P03 定义保存 / P04 整图保存 | `uow.write()` 在读取前取得写权限；前者 `References.references` + 校验 + 更新，后者检查 `expected_revision_id` + `Formulas.validate_use` + 整图新修订。冲突不写。 | 解析可预计算，但不能用事务外引用或版本检查代替事务内重验。 |
+| P04 接纳触发 / 控制 | 同触发身份去重、轮次/修订和 `Formulas.snapshot` 一致固定。暂停、关授权或归档与 `Execution.invalidate_unsent(tx, ...)` 同写；不使可能已发原单失效。 | 发布等待、行情和公式队列均消耗原期限，不持写锁。 |
+| P06 单账户规划 / 发送 | 串行规划；固定计划待确认不预占。实际发送前，在写事务重验 `WorkflowGate.require_submission`、期限和最新资源；同写稳定原单、`Ledger.reserve`、可能已发认知，**提交成功后**才调用 `TradingTerminal.send`。 | 行情、时段及账户证据先采集。提交结果不明先按稳定身份重开核对，不盲重试；终端超时不重发。 |
+| P06 接受成交或终结证据 | 同写成交唯一身份、累计原单进度、`Ledger.apply_fill`（含累计规则费用差额、单元现金/份额、批次及预占）。重复成交不再次调用记账。仅充分证据支持时 `Ledger.release_remainder`。任一步失败整笔回滚。 | 原单查询/撤单/补充证据获取；撤单请求、过期、收盘或日终均不等于终结。 |
+| P05 资产归属 | 按预览身份去重，用新取得账户事实和事务内最新资产/占用重验后一起归属。 | 预览/确认所需终端快照，不持事务等待。 |
+
+只允许最外层以 `with uow.write() as tx:` 提交。参与方不得调用 `commit/rollback/executescript`、另开连接或把连接交到其他线程。`uow.read()` 供短的一致快照；其他线的表只能经该线接口访问。生产实现不安装测试替身。
+
+## HTTP 合同的使用
+
+在项目虚拟环境中执行 `python -m management.workbench_api` 可输出完整 OpenAPI 3.1 JSON，不启动 HTTP 服务、不创建目录、不连接终端。路径前缀 `/api/workbench`；表单及视图见 [`workbench_forms.py`](../management/workbench_forms.py)。`tags` 指明实现方。静态动作路径优先于同级参数路径注册（例如 `/formulas/trial`）。
+
+- 列表 `offset` 从 0 开始、`limit` 默认 50；返回 `Page(items,total,refreshed_at)`。轮次列表最新在前；节点成员按完整已保存结果顺序分页。状态、空集及错误不由页长度推断。
+- 每个非 GET 操作带 `Idempotency-Key`。业务命令按操作和目标限定身份，重试同一键和相同内容返回原资源，不重分配/记账/发送；同键不同内容返回 409。查询型试算/校验可重算，不能产生轮次或交易。重复确认即使换键也不创建第二张原单。`PUT /formulas/{formula_id}` 创建或更新当前定义，路径身份必须与正文相符，导入文本走同一校验；无发布/升级动作。
+- 200 返回操作对应资源；404 身份不存在，409 修订、状态、授权、占用等业务冲突，422 不合法字段/证据，503 读取失败或提交未知。错误正文直接是 `Problem`，不是带 `detail` 的框架默认结构。修订冲突带预期/当前身份；引用/计算错误带位置。服务端负责这些拒绝；隐藏按钮不是授权验证。
+- 凭据只经专用更新/清除动作；成功和错误均不回显秘密。批量确认、费用补证、全市场候选、旧格式恢复均无入口。新维护动作只操作新格式隔离副本。P01 不注册上述真实业务路由，也不替换 Windows 入口。

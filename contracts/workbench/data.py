@@ -1,0 +1,155 @@
+"""
+P02 数据读取合同。deadline 为本次读取的绝对截止时点，排队或重试均不延长它。
+"""
+
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Literal, Protocol
+
+from .common import Security
+
+
+@dataclass(frozen=True)
+class Strategy:
+    """
+    gushi 可选择的一个外部策略。
+    """
+
+    strategy_id: str
+    name: str
+
+
+@dataclass(frozen=True)
+class SourceResult:
+    """
+    ready 加零成员才是成功空；pending 不交付成员；读取或校验失败抛 Rejected。
+    """
+
+    strategy_id: str
+    trading_date: date
+    status: Literal["ready", "pending"]
+    members: tuple[Security, ...]
+    received_at: datetime
+
+
+@dataclass(frozen=True)
+class InputSpec:
+    """
+    实际 K 线选择；window 为根数，递推时含显式固定的 W。
+    """
+
+    period: Literal["day", "1m", "5m", "15m", "30m", "60m"]
+    adjustment: Literal["none", "forward", "backward"]
+    include_in_progress: bool
+    window: int
+
+
+@dataclass(frozen=True)
+class Stamp:
+    """
+    固定输入身份和采集依据；无源时点不补造。received_at 是成功接收时点。
+    """
+
+    input_id: str
+    received_at: datetime
+    source_time: datetime | None
+    trading_date: date
+    source: str
+
+
+@dataclass(frozen=True)
+class BookLevel:
+    """
+    单个盘口档位（元/股、股），缺档不以相邻档替代。
+    """
+
+    rank: int
+    price: Decimal
+    shares: Decimal
+
+
+@dataclass(frozen=True)
+class Quote:
+    """
+    实际不复权报价；百分数字段 5 表示 5%。缺值不是零，分次读取单独保留依据。
+    """
+
+    security: Security
+    stamp: Stamp
+    last: Decimal | None
+    open: Decimal | None
+    previous_close: Decimal | None
+    change_pct: Decimal | None
+    upper_limit: Decimal | None
+    lower_limit: Decimal | None
+    bids: tuple[BookLevel, ...]
+    asks: tuple[BookLevel, ...]
+    book_stamp: Stamp | None
+
+
+@dataclass(frozen=True)
+class Bar:
+    """
+    实际 K 线；时间为所属区间，成交量单位股、成交额元，缺字段不补零。
+    """
+
+    start: datetime
+    end: datetime
+    complete: bool
+    open: Decimal | None
+    high: Decimal | None
+    low: Decimal | None
+    close: Decimal | None
+    volume_shares: Decimal | None
+    amount: Decimal | None
+    previous_close: Decimal | None
+
+
+@dataclass(frozen=True)
+class History:
+    """
+    按时间升序的固定窗口；不足与分页读取失败分别表达。
+    """
+
+    security: Security
+    spec: InputSpec
+    stamp: Stamp
+    bars: tuple[Bar, ...]
+
+
+@dataclass(frozen=True)
+class SecurityFacts:
+    """
+    当前辅助事实；None 为未知，不以空名单证明正常。
+    """
+
+    security: Security
+    stamp: Stamp
+    name: str | None
+    ordinary_a_share: bool | None
+    st: bool | None
+    suspended: bool | None
+
+
+class Sources(Protocol):
+    """
+    P02 提供 gushi 目录与一次读取；P04 持有轮次与等待窗口。
+    """
+
+    def strategies(self, deadline: datetime) -> tuple[Strategy, ...]: ...
+    def candidates(self, strategy_id: str, trading_date: date, deadline: datetime) -> SourceResult: ...
+
+
+class MarketData(Protocol):
+    """
+    P02 提供唯一 eltdx 行情及 XSHG 日历。held_days 不含买入日，含判定日。
+    """
+
+    def quote(self, security: Security, deadline: datetime) -> Quote: ...
+    def history(
+        self, security: Security, spec: InputSpec, as_of: datetime, deadline: datetime, *, refresh: bool = False
+    ) -> History: ...
+    def facts(self, security: Security, deadline: datetime) -> SecurityFacts: ...
+    def trading_day(self, day: date) -> Literal["open", "closed", "unknown"]: ...
+    def held_days(self, bought: date, as_of: date) -> int: ...
