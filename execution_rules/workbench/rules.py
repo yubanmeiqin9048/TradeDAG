@@ -1,0 +1,141 @@
+"""
+沪深普通股票限价单的适用阶段、限价和单笔数量。缺证据不估价，不拆单。
+"""
+
+from collections.abc import Callable
+from datetime import datetime, time, timedelta, timezone
+from decimal import Decimal
+
+from contracts.workbench.common import Problem, Rejected, Security
+from contracts.workbench.data import Quote, SecurityFacts, Stamp
+from contracts.workbench.workflows import TradeRule
+
+BEIJING = timezone(timedelta(hours=8))
+CENT = Decimal("0.01")
+
+
+def phase_end(now: datetime, rule: TradeRule) -> datetime:
+    """
+    返回本次允许提交的北京时间阶段结束时点（不含）；竞价与预提交仅限非盘口价。
+    """
+    local = now.astimezone(BEIJING)
+    fixed = rule.pricing.mode not in ("bid", "ask")
+    for start, end, allowed in (
+        (time(9, 15), time(9, 25), fixed and rule.opening_auction),
+        (time(9, 25), time(9, 30), fixed and rule.pre_submit),
+        (time(9, 30), time(11, 30), True),
+        (time(13), time(14, 57), True),
+        (time(14, 57), time(15), fixed and rule.closing_auction),
+    ):
+        if allowed and start <= local.time() < end:
+            return datetime.combine(local.date(), end, BEIJING)
+    raise Rejected(Problem("blocked", "不在本节点允许的新单提交时段"))
+
+
+def cancellable(now: datetime) -> bool:
+    """
+    只在当前允许撤单的交易时段执行，收盘、午休和竞价禁撤段不延后排队。
+    """
+    t = now.astimezone(BEIJING).time()
+    return time(9, 15) <= t < time(9, 20) or time(9, 30) <= t < time(11, 30) or time(13) <= t < time(14, 57)
+
+
+def quantity_rule(security: Security) -> tuple[int, int, int]:
+    """
+    返回普通股限价单的最低股数、增量及含端点单笔上限。
+    """
+    code = security.code
+    if len(code) == 6 and code.isascii() and code.isdigit():
+        if security.market == "SH" and code.startswith("688"):
+            return 200, 1, 100_000
+        if security.market == "SZ" and code.startswith(("300", "301")):
+            return 100, 100, 300_000
+        if (security.market == "SZ" and code.startswith(("000", "001", "002", "003"))) or (
+            security.market == "SH" and code.startswith(("600", "601", "603", "605"))
+        ):
+            return 100, 100, 1_000_000
+    raise Rejected(Problem("unsupported", "证券不属于支持的沪深普通股票"))
+
+
+def buy_quantity(budget: Decimal, price: Decimal, security: Security, fee: Callable[[Decimal], Decimal]) -> int:
+    """
+    二分求含费预算内最大整步数量；若超过单笔上限返回零，不截断拆单。
+    """
+    minimum, step, maximum = quantity_rule(security)
+    low, high = 0, int(max(Decimal(0), budget) // (price * step))
+    while low < high:
+        mid = (low + high + 1) // 2
+        amount = mid * step * price
+        if amount + fee(amount) <= budget:
+            low = mid
+        else:
+            high = mid - 1
+    n = low * step
+    return n if minimum <= n <= maximum else 0
+
+
+def sell_quantity(shares: int, account_balance: int, security: Security) -> bool:
+    """
+    全部可卖份额须合法，仅清空账户全部零股时可例外最低量和步长。
+    """
+    minimum, step, maximum = quantity_rule(security)
+    return 0 < shares <= maximum and (shares >= minimum and shares % step == 0 or shares == account_balance)
+
+
+def _valid(value: Decimal | None) -> bool:
+    return value is not None and value.is_finite() and value > 0 and value % CENT == 0
+
+
+def price_at(
+    security: Security, rule: TradeRule, quote: Quote, facts: SecurityFacts, now: datetime
+) -> tuple[Decimal, tuple[str, ...]]:
+    """
+    定价前核验身份、时效、状态和当日适用边界；不以昨收冒充实际开盘或推算涨跌停。
+    """
+
+    def current(stamp: Stamp, realtime: bool) -> bool:
+        age = (now - stamp.received_at).total_seconds()
+        return stamp.trading_date == now.astimezone(BEIJING).date() and age >= 0 and (not realtime or age <= 5)
+
+    if (
+        quote.security != security
+        or facts.security != security
+        or facts.ordinary_a_share is not True
+        or facts.suspended is not False
+        or facts.st is None
+        or not current(facts.stamp, True)
+        or not current(quote.stamp, False)
+    ):
+        raise Rejected(Problem("missing_input", "证券身份、交易状态或当日行情依据无效"))
+    pricing = rule.pricing
+    ids = [facts.stamp.input_id, quote.stamp.input_id]
+    if pricing.mode in ("ask", "bid"):
+        book = quote.asks if pricing.mode == "ask" else quote.bids
+        rank = pricing.rank if pricing.rank is not None else 1
+        matches = [item for item in book if item.rank == rank and item.shares > 0]
+        if (
+            rank not in range(1, 6)
+            or len(matches) != 1
+            or quote.book_stamp is None
+            or not current(quote.book_stamp, True)
+        ):
+            raise Rejected(Problem("missing_input", "指定盘口档位不存在或已过期"))
+        ids.append(quote.book_stamp.input_id)
+        price = matches[0].price
+    elif pricing.mode == "fixed":
+        price = pricing.price
+    else:
+        ref = getattr(quote, pricing.mode)
+        price = ref * (1 + pricing.offset_pct / 100) if _valid(ref) and pricing.offset_pct.is_finite() else None
+    lo, hi = quote.lower_limit, quote.upper_limit
+    if (
+        price is None
+        or not _valid(price)
+        or lo is None
+        or hi is None
+        or not _valid(lo)
+        or not _valid(hi)
+        or not lo <= price <= hi
+    ):
+        raise Rejected(Problem("invalid", "无有效的当日价格依据、价格步长或涨跌停边界"))
+    return price, tuple(ids)
