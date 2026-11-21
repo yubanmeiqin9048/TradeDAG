@@ -33,12 +33,14 @@ class Intent:
 class Batch:
     """
     一图一轮的全部成功交易路径，在收拢完成后一次进入账户规划。
+    plan_seconds 从计划生成时起算，不能延长意图传入的绝对截止时点。
     """
 
     batch_id: str
     workflow_id: str
     run_id: str
     intents: tuple[Intent, ...]
+    plan_seconds: int = 60
 
 
 @dataclass(frozen=True)

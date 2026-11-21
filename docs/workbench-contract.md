@@ -20,6 +20,10 @@
 - 原始传输注入：gushi 以 `transport=` 接受 `httpx.BaseTransport`（测试用 `httpx.MockTransport`）；eltdx 以 `client=` 接受配置好的 SDK 客户端（测试替换其原生端点），不将 SDK 编码暴露给业务；xiadan 以 `control=` 接受命令/查询边界，可复用 `terminal.xiadan.win32.WindowControl`。业务线测试可直接替换 `Sources/MarketData/TradingTerminal`。P02 各服务实际在途最多一项，逻辑超时不释放仍在运行的原始调用。
 - 金额元，价格元/股，订单、成交和资产数量为整股；盘口/K 线量按股保留精度。`Decimal` 对外响应为十进制字符串；公式数值为双精度，公式量由股除以 100 得手，百分数 `5` 表示 5%，费率 `0.001` 表示千一。未读/未知不是零，不足证据不释放。
 
+`Batch.plan_seconds` 默认 60 秒，从生成计划时起算，与该计划各意图的绝对 `deadline` 取最早；排队、确认或重试不重置期限。
+
+`Ledger.units/positions/reservations` 的空单元筛选表示账户内全部记录。`Ledger.available_cash/available_shares` 使用传入快照及同事务内全账户活动预占，返回本次还能用于新原单的元/股，不代替单元现金、名额和批次限制。只有 `AccountSnapshot.order_freezes` 中已匹配本地原单的冻结证据才可抵扣重复占用，至多抵扣该原单剩余预占；总额或数量矛盾须拒绝。默认空元组表示没有已匹配证据，不以汇总冻结猜测原单。
+
 ## 同一工作单元的边界
 
 `storage.workbench.WorkbenchDatabase.initialize(path)` 只接受空目录；`open(path)` 只验证重开，不能互作回退。`workbench.json` 的 `format/store_id` 和 `workbench.sqlite3` 的 `application_id/user_version/workbench_identity.store_id` 必须配对。`BACKUP_FORMAT` 是维护方的新备份标识，不表示已有备份/恢复实现。不执行旧迁移，不删除部分初始化文件，不根据空库判断账户为空。

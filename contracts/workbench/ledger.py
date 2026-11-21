@@ -95,6 +95,17 @@ class AccountHolding:
 
 
 @dataclass(frozen=True)
+class AccountFreeze:
+    """
+    终端证据已与本地原单身份明确匹配的冻结金额（元）或数量（股），不能从汇总冻结推断。
+    """
+
+    order_id: str
+    cash: Decimal
+    shares: int
+
+
+@dataclass(frozen=True)
 class AccountSnapshot:
     """
     已采集的账户可用资金和持仓；与本地原单预占交叉核对，不重复扣冻结。
@@ -105,6 +116,7 @@ class AccountSnapshot:
     available_cash: Decimal
     holdings: tuple[AccountHolding, ...]
     frozen_cash: Decimal
+    order_freezes: tuple[AccountFreeze, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -130,6 +142,8 @@ class Ledger(Protocol):
     def units(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]: ...
     def positions(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Position, ...]: ...
     def reservations(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Reservation, ...]: ...
+    def available_cash(self, tx: Connection, account: AccountSnapshot) -> Decimal: ...
+    def available_shares(self, tx: Connection, account: AccountSnapshot, security: Security) -> int: ...
     def context(self, tx: Connection, position: PositionKey, as_of: date, last: Decimal | None) -> PositionContext: ...
     def fee_rule(self, tx: Connection) -> FeeRule: ...
     def cumulative_fee(self, rule: FeeRule, side: Literal["buy", "sell"], amount: Decimal) -> Decimal: ...
