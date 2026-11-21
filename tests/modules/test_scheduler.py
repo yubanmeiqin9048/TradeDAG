@@ -11,6 +11,61 @@ import pytest
 from tests.core.test_buying import buying_scenario
 
 
+@pytest.mark.parametrize("fail", [False, True])
+def test_slow_dispatch_waits_for_completion_without_overlaps_and_resumes(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, fail: bool
+) -> None:
+    from threading import Event
+
+    from apscheduler.events import EVENT_JOB_MAX_INSTANCES, EVENT_JOB_SUBMITTED, JobSubmissionEvent
+
+    from contracts.common import Deadline
+    from contracts.core import TaskProgress
+    from contracts.scheduler import ScheduledTrigger, ScheduleView
+    from scheduler.service import SchedulerService
+
+    scenario, storage = buying_scenario(tmp_path)
+    core = scenario.application()
+    entered, release, resumed = Event(), Event(), Event()
+    submissions: list[int] = []
+
+    class SlowCore:
+        calls = 0
+
+        def schedule_view(self) -> ScheduleView:
+            self.calls += 1
+            if self.calls == 2:
+                entered.set()
+                assert release.wait(5)
+                if fail:
+                    raise RuntimeError("模拟分派读取失败")
+            elif self.calls >= 3:
+                resumed.set()
+            return core.schedule_view()
+
+        def submit_triggers(self, triggers: tuple[ScheduledTrigger, ...]) -> tuple[TaskProgress, ...]:
+            return core.submit_triggers(triggers)
+
+    def observe(event: JobSubmissionEvent) -> None:
+        submissions.append(event.code)
+
+    scheduler = SchedulerService(SlowCore(), scenario.clock)
+    scheduler._scheduler.add_listener(observe, EVENT_JOB_MAX_INSTANCES | EVENT_JOB_SUBMITTED)
+    try:
+        scheduler.start()
+        assert entered.wait(3)
+        assert not resumed.wait(0.35)
+        assert submissions == [EVENT_JOB_SUBMITTED]
+        release.set()
+        assert resumed.wait(3)
+    finally:
+        release.set()
+        assert scheduler.close(Deadline(scenario.clock.monotonic() + 3))
+        storage.close()
+    assert EVENT_JOB_MAX_INSTANCES not in submissions
+    assert "maximum number of running instances reached" not in caplog.text
+
+
 def test_committed_combinations_poll_independently_and_reopen_on_future_ticks(tmp_path: Path) -> None:
     from contracts.management import AutomationSettings
     from management.views import configuration as project_configuration

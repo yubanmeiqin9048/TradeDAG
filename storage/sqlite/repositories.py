@@ -1,5 +1,5 @@
 """
-无 ORM 的 SQLite 存储入口；每个操作结束释放连接，不启动线程或业务动作。
+SQLite 存储入口；业务读写结束释放连接，仅保留无写事务的版本观察连接，不启动线程或业务动作。
 """
 
 import json
@@ -7,22 +7,30 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date
+from hashlib import sha256
 from pathlib import Path
 from threading import RLock
 
 from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from contracts.configuration import ConfigurationSnapshot
 from contracts.core import TaskProgress
 from contracts.errors import StorageUnavailable
-from contracts.market import CalendarDayStatus, CalendarRequest, CalendarResult, HistoryResult, MarketCacheRecords
+from contracts.market import (
+    CalendarDayStatus,
+    CalendarRequest,
+    CalendarResult,
+    DailyBar,
+    HistoryResult,
+    MarketCacheRecords,
+)
 from contracts.portfolio import Ledger
 from contracts.recovery import RecoveryState
-from contracts.storage import Transaction
+from contracts.storage import CommitOutcome, Transaction
 from storage.sqlite.database import initialize_database, open_database
 from storage.sqlite.market_records import (
     calendar_key,
@@ -55,6 +63,12 @@ class SQLiteStorage:
         self._engine = open_database(path)
         self._lock = RLock()
         self._closed = False
+        self._task_cache: dict[str, tuple[bytes, TaskProgress]] = {}
+        self._market_cache: dict[tuple[str, str], tuple[str, CalendarResult | HistoryResult | DailyBar]] = {}
+        self._read_connection: Connection | None = None
+        self._read_version: int | None = None
+        self._tasks_snapshot: tuple[TaskProgress, ...] | None = None
+        self._market_snapshot: MarketCacheRecords | None = None
 
     @classmethod
     def _from_engine(cls, engine: Engine) -> "SQLiteStorage":
@@ -62,6 +76,12 @@ class SQLiteStorage:
         storage._engine = engine
         storage._lock = RLock()
         storage._closed = False
+        storage._task_cache = {}
+        storage._market_cache = {}
+        storage._read_connection = None
+        storage._read_version = None
+        storage._tasks_snapshot = None
+        storage._market_snapshot = None
         return storage
 
     @classmethod
@@ -86,6 +106,23 @@ class SQLiteStorage:
         if self._closed:
             raise StorageUnavailable("存储已关闭，请先重新打开数据库。")
 
+    def _refresh_read_version(self) -> None:
+        # 固定只读连接的 data_version 能识别其他连接提交，含提交回执丢失后的真实结果。
+        if self._read_connection is None:
+            self._read_connection = self._engine.connect()
+        version = self._read_connection.exec_driver_sql("PRAGMA data_version").scalar_one()
+        if version != self._read_version:
+            self._tasks_snapshot = None
+            self._market_snapshot = None
+            self._read_version = version
+
+    def _record_commit(self, *, market_changed: bool = False) -> None:
+        # 同一目录只有一个业务写入者；本次已知提交只失效它实际修改的缓存。
+        assert self._read_connection is not None
+        self._read_version = self._read_connection.exec_driver_sql("PRAGMA data_version").scalar_one()
+        if market_changed:
+            self._market_snapshot = None
+
     @contextmanager
     def transaction(self) -> Generator[Transaction]:
         """
@@ -93,12 +130,21 @@ class SQLiteStorage:
         """
         with self._lock:
             self._check_open()
+            self._refresh_read_version()
             with Session(self._engine, autoflush=False, expire_on_commit=False) as session:
                 transaction = SQLiteTransaction(session)
                 try:
                     yield transaction
                 finally:
                     transaction.rollback()
+                    if transaction.outcome == CommitOutcome.COMMITTED:
+                        self._record_commit()
+                        for request_id, (payload, task) in transaction.written_tasks.items():
+                            self._task_cache[request_id] = (sha256(payload.encode("utf-8")).digest(), task)
+                        if self._tasks_snapshot is not None and transaction.written_tasks:
+                            tasks = {task.request.request_id: task for task in self._tasks_snapshot}
+                            tasks.update({key: value[1] for key, value in transaction.written_tasks.items()})
+                            self._tasks_snapshot = tuple(tasks.values())
 
     def get_task(self, request_id: str) -> TaskProgress | None:
         """
@@ -108,26 +154,71 @@ class SQLiteStorage:
             self._check_open()
             with Session(self._engine) as session:
                 record = session.scalar(select(TaskRecord).where(TaskRecord.request_id == request_id))
-                return load_task(record.payload) if record is not None else None
+                return self._read_task(record) if record is not None else None
 
-    def read_market_cache(self) -> MarketCacheRecords:
+    def _read_task(self, record: TaskRecord) -> TaskProgress:
+        digest = sha256(record.payload.encode("utf-8")).digest()
+        cached = self._task_cache.get(record.request_id)
+        if cached is None or cached[0] != digest:
+            cached = (digest, load_task(record.payload))
+            self._task_cache[record.request_id] = cached
+        return cached[1]
+
+    def get_operation(self, operation_id: str) -> TaskProgress | None:
         """
-        读取独立提交的原行情证据，不通过任务记录恢复缓存。
+        通过唯一操作身份索引读取原任务，轮询不扫描其他任务的大型审计。
         """
         with self._lock:
             self._check_open()
             with Session(self._engine) as session:
-                records = tuple(session.scalars(select(MarketCacheRecord)))
-                return MarketCacheRecords(
-                    tuple(load_calendar(record.payload) for record in records if record.kind == "calendar"),
-                    tuple(load_calendar(record.payload).days[0] for record in records if record.kind == "calendar_day"),
-                    tuple(load_history(record.payload) for record in records if record.kind == "history"),
+                record = session.scalar(select(TaskRecord).where(TaskRecord.operation_id == operation_id))
+                return self._read_task(record) if record is not None else None
+
+    def _read_market_record(self, record: MarketCacheRecord) -> CalendarResult | HistoryResult | DailyBar:
+        key = (record.kind, record.cache_key)
+        cached = self._market_cache.get(key)
+        if cached is None or cached[0] != record.payload:
+            if record.kind in ("calendar", "calendar_day"):
+                value = load_calendar(record.payload)
+            elif record.kind == "history":
+                value = load_history(record.payload)
+            else:
+                value = _read_daily_bar(json.loads(record.payload))
+            cached = (record.payload, value)
+            self._market_cache[key] = cached
+        return cached[1]
+
+    def read_market_cache(self) -> MarketCacheRecords:
+        """
+        读取独立提交的原行情证据；相同记录复用冻结合同，变化后重新解析。
+        """
+        with self._lock:
+            self._check_open()
+            self._refresh_read_version()
+            if self._market_snapshot is not None:
+                return self._market_snapshot
+            with Session(self._engine) as session:
+                records = tuple(
+                    (record.kind, self._read_market_record(record))
+                    for record in session.scalars(select(MarketCacheRecord))
+                )
+                calendars = tuple(
+                    value for kind, value in records if kind == "calendar" and isinstance(value, CalendarResult)
+                )
+                days = tuple(
+                    value.days[0]
+                    for kind, value in records
+                    if kind == "calendar_day" and isinstance(value, CalendarResult)
+                )
+                self._market_snapshot = MarketCacheRecords(
+                    calendars,
+                    days,
+                    tuple(value for kind, value in records if kind == "history" and isinstance(value, HistoryResult)),
                     tuple(
-                        _read_daily_bar(json.loads(record.payload))
-                        for record in records
-                        if record.kind == "history_conflict"
+                        value for kind, value in records if kind == "history_conflict" and isinstance(value, DailyBar)
                     ),
                 )
+                return self._market_snapshot
 
     def put_calendar_cache(self, result: CalendarResult) -> None:
         """
@@ -135,6 +226,7 @@ class SQLiteStorage:
         """
         with self._lock:
             self._check_open()
+            self._refresh_read_version()
             try:
                 with Session(self._engine) as session:
                     session.merge(
@@ -158,6 +250,7 @@ class SQLiteStorage:
                             MarketCacheRecord(kind="calendar_day", cache_key=key, payload=dump_calendar(single))
                         )
                     session.commit()
+                    self._record_commit(market_changed=True)
             except SQLAlchemyError:
                 raise StorageUnavailable("行情缓存提交失败或无法确认，请检查存储后重试。") from None
 
@@ -167,6 +260,7 @@ class SQLiteStorage:
         """
         with self._lock:
             self._check_open()
+            self._refresh_read_version()
             try:
                 with Session(self._engine) as session:
                     for result in results:
@@ -191,6 +285,7 @@ class SQLiteStorage:
                                 )
                             )
                     session.commit()
+                    self._record_commit(market_changed=True)
             except SQLAlchemyError:
                 raise StorageUnavailable("显式完整日历核对未可靠保存。") from None
 
@@ -200,6 +295,7 @@ class SQLiteStorage:
         """
         with self._lock:
             self._check_open()
+            self._refresh_read_version()
             try:
                 with Session(self._engine) as session:
                     session.merge(
@@ -235,6 +331,7 @@ class SQLiteStorage:
                             )
                         )
                     session.commit()
+                    self._record_commit(market_changed=True)
             except SQLAlchemyError:
                 raise StorageUnavailable("历史缓存提交失败或无法确认，请检查存储后重试。") from None
 
@@ -246,6 +343,7 @@ class SQLiteStorage:
             raise ValueError("BaoStock 请求占用数量须在一至五万闭区间内。")
         with self._lock:
             self._check_open()
+            self._refresh_read_version()
             statement = insert(BaoStockQuotaRecord).values(day=day.isoformat(), requests=requests)
             statement = statement.on_conflict_do_update(
                 index_elements=[BaoStockQuotaRecord.day],
@@ -254,7 +352,9 @@ class SQLiteStorage:
             ).returning(BaoStockQuotaRecord.requests)
             try:
                 with self._engine.begin() as connection:
-                    return connection.execute(statement).scalar_one_or_none() is not None
+                    consumed = connection.execute(statement).scalar_one_or_none() is not None
+                self._record_commit()
+                return consumed
             except SQLAlchemyError:
                 raise StorageUnavailable("BaoStock 额度提交失败或无法确认，未放行来源请求。") from None
 
@@ -275,11 +375,15 @@ class SQLiteStorage:
         """
         with self._lock:
             self._check_open()
+            self._refresh_read_version()
+            if self._tasks_snapshot is not None:
+                return self._tasks_snapshot
             with Session(self._engine) as session:
-                return tuple(
-                    load_task(record.payload)
+                self._tasks_snapshot = tuple(
+                    self._read_task(record)
                     for record in session.scalars(select(TaskRecord).order_by(TaskRecord.sequence))
                 )
+                return self._tasks_snapshot
 
     def get_ledger(self) -> Ledger:
         """
@@ -298,5 +402,11 @@ class SQLiteStorage:
         """
         with self._lock:
             if not self._closed:
+                if self._read_connection is not None:
+                    self._read_connection.close()
                 self._engine.dispose()
+                self._task_cache.clear()
+                self._market_cache.clear()
+                self._tasks_snapshot = None
+                self._market_snapshot = None
                 self._closed = True

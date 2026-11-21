@@ -674,7 +674,14 @@ def pool_day_key(pool_id: str, source_id: str | None) -> str:
     return pool_id if source_id is None else json.dumps([pool_id, source_id], separators=(",", ":"))
 
 
-def _read_factor(value: Any) -> FactorResult:
+def _read_factor(value: Any, calendars: list[tuple[Any, CalendarResult]]) -> FactorResult:
+    calendar = None
+    if value[10]:
+        # 同轮因子常引用同一份多年日历，恢复时共用冻结证据，避免按股票及因子重复分配。
+        calendar = next((result for raw, result in calendars if raw == value[10]), None)
+        if calendar is None:
+            calendar = _read_calendar(value[10])
+            calendars.append((value[10], calendar))
     return FactorResult(
         value[0],
         FactorVerdict(value[1]),
@@ -686,7 +693,7 @@ def _read_factor(value: Any) -> FactorResult:
         tuple(date.fromisoformat(day) for day in value[7]),
         tuple(_read_daily_bar(bar) for bar in value[8]),
         _read_opening(value[9]) if value[9] else None,
-        _read_calendar(value[10]) if value[10] else None,
+        calendar,
         tuple(_read_issue(item) for item in value[11]),
         value[12] if len(value) > 12 else "",
         value[13] if len(value) > 13 else "",
@@ -718,13 +725,14 @@ def _screening(value: ScreeningResult) -> list[object]:
 
 
 def _read_screening(value: Any) -> ScreeningResult:
+    calendars: list[tuple[Any, CalendarResult]] = []
     return ScreeningResult(
         _read_context(value[0]),
         tuple(
             CandidateScreening(
                 _read_security(item[0]),
                 FactorVerdict(item[1]),
-                tuple(_read_factor(factor) for factor in item[2]),
+                tuple(_read_factor(factor, calendars) for factor in item[2]),
                 item[3] if len(item) > 3 else "",
                 Decimal(item[4]) if len(item) > 4 and item[4] is not None else None,
                 item[5] if len(item) > 5 else None,
