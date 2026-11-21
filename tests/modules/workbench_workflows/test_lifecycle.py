@@ -1,0 +1,205 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import time, timedelta
+from threading import Event
+from time import monotonic, sleep
+
+import pytest
+
+from contracts.workbench.common import Rejected, Security
+from contracts.workbench.data import SourceResult
+from contracts.workbench.workflows import Edge, Graph, Node, SetNode, SourceNode, Window
+from scheduler.workbench.service import WorkflowService
+from scheduler.workbench.store import SubmissionGate
+from storage.workbench import WorkbenchDatabase
+from tests.modules.workbench_workflows.test_service import _finished, _ready
+
+
+def _node(key, strategy, until=None):
+    return Node(key, 0, 0, True, SourceNode("source", strategy, until))
+
+
+def _wait(check):
+    end = monotonic() + 3
+    while monotonic() < end:
+        if check():
+            return
+        sleep(0.01)
+    pytest.fail("条件未在测试期限内满足")
+
+
+def test_pending_waits_per_round_without_blocking_another_graph(setup):
+    svc, _, sources, *_, clock = setup
+    now = clock.now()
+    calls = []
+
+    def read(s, d, deadline):
+        calls.append((s, clock.now(), deadline))
+        return SourceResult(s, d, "pending" if s == "wait" and clock.now() == now else "ready", (), clock.now())
+
+    sources.candidates.side_effect = read
+    wid, rev = _ready(svc, Graph((_node("n", "wait", time(9, 30)),), ()))
+    run = svc.trigger(wid, rev, "first", "manual")
+    _wait(lambda: len(calls) == 1)
+    other = svc.create("第二张图", "other")
+    r = svc.save(other.workflow_id, other.revision_id, Graph((_node("z", "once"),), ()), "s")
+    svc.control(other.workflow_id, "resume", "start")
+    assert (
+        _finished(svc, svc.trigger(other.workflow_id, r.revision_id, "another", "manual").run_id).status == "succeeded"
+    )
+    with pytest.raises(Rejected) as busy:
+        svc.trigger(wid, rev, "cannot_queue", "manual")
+    assert busy.value.problem.code == "busy"
+    clock.now.return_value = now + timedelta(seconds=9)
+    assert svc.get_run(run.run_id).status == "running"
+    clock.now.return_value = now + timedelta(seconds=10)
+    assert _finished(svc, run.run_id).status == "succeeded"
+    assert calls == [
+        ("wait", now, now + timedelta(minutes=3)),
+        ("once", now, now + timedelta(minutes=5)),
+        ("wait", now + timedelta(seconds=10), now + timedelta(minutes=3)),
+    ]
+    (result,) = svc.results(run.run_id).items
+    assert result.status == "succeeded" and result.total == 0
+
+
+def test_late_read_and_failed_join_never_deliver_partial_members(setup):
+    svc, _, sources, *_, clock = setup
+    now = clock.now()
+    seq = Event()
+    resume = Event()
+
+    def read(s, d, deadline):
+        if s == "late":
+            seq.set()
+            assert resume.wait(3)
+        return SourceResult(s, d, "ready", (Security("SZ", "000001"),), clock.now())
+
+    sources.candidates.side_effect = read
+    wid, rev = _ready(
+        svc,
+        Graph(
+            (_node("a", "a"), _node("b", "late", time(9, 30)), Node("c", 0, 0, True, SetNode("set", "union", None))),
+            (Edge("1", "a", "c"), Edge("2", "b", "c")),
+        ),
+    )
+    r = svc.trigger(wid, rev, "x", "manual")
+    assert seq.wait(2)
+    clock.now.return_value = now + timedelta(minutes=3)
+    resume.set()
+    assert _finished(svc, r.run_id).status == "partial"
+    assert [(s.status, s.total) for s in svc.results(r.run_id).items] == [
+        ("succeeded", 1),
+        ("timed_out", 0),
+        ("blocked", 0),
+    ]
+
+
+def test_archiving_interrupts_and_restore_cannot_revive_permissions(setup):
+    svc, db, sources, _, _, _, execution, clock = setup
+    entered = Event()
+    release = Event()
+
+    def read(s, d, deadline):
+        entered.set()
+        assert release.wait(3)
+        return SourceResult(s, d, "ready", (), clock.now())
+
+    sources.candidates.side_effect = read
+    wid, rev = _ready(svc, Graph((_node("a", "a"),), ()))
+    r = svc.trigger(wid, rev, "t", "manual")
+    assert entered.wait(2)
+    with db.read() as tx:
+        SubmissionGate().require_submission(tx, wid, r.run_id, clock.now())
+    svc.control(wid, "authorization", "off", False)
+    svc.control(wid, "authorization", "on2", True)
+    with db.read() as tx, pytest.raises(Rejected) as no:
+        SubmissionGate().require_submission(tx, wid, r.run_id, clock.now())
+    assert no.value.problem.code == "unauthorized"
+    svc.control(wid, "archive", "archive")
+    assert svc.get_run(r.run_id).status == "interrupted"
+    assert svc.results(r.run_id).items[0].status == "interrupted"
+    release.set()
+    w = svc.control(wid, "restore", "restore")
+    assert not w.archived and w.paused and not w.authorized
+    assert execution.invalidate_unsent.call_count == 2
+
+
+def test_restart_uses_same_database_and_skips_old_grid(setup):
+    svc, db, sources, market, formulas, ledger, execution, clock = setup
+    now = clock.now()
+    entered = Event()
+    release = Event()
+
+    def read(s, d, deadline):
+        entered.set()
+        assert release.wait(3)
+        return SourceResult(s, d, "ready", (), clock.now())
+
+    sources.candidates.side_effect = read
+    wid, rev = _ready(svc, Graph((_node("a", "a"),), (), (Window(time(9, 27), time(9, 28)),), 10))
+    svc.tick(now)
+    assert entered.wait(2)
+    svc.tick(now + timedelta(seconds=10))
+    assert svc.list_runs(wid).total == 1
+    reopened = WorkflowService(
+        WorkbenchDatabase.open(db.directory), sources, market, formulas, ledger, execution, clock
+    )
+    try:
+        clock.now.return_value = now + timedelta(seconds=30)
+        reopened.recover(now.date())
+        release.set()
+        reopened.tick(clock.now())
+        reopened.tick(clock.now() + timedelta(seconds=1))
+        (old,) = reopened.list_runs(wid).items
+        assert (
+            old.status == "interrupted"
+            and not reopened.get_workflow(wid).authorized
+            and not reopened.get_workflow(wid).paused
+        )
+        clock.now.return_value = now + timedelta(seconds=50)
+        reopened.tick(clock.now())
+        latest = reopened.list_runs(wid).items[0]
+        assert (
+            latest.revision_id == rev
+            and latest.run_id != old.run_id
+            and _finished(reopened, latest.run_id).status == "succeeded"
+        )
+        reopened.tick(now + timedelta(seconds=60))
+        assert reopened.list_runs(wid).total == 2
+    finally:
+        release.set()
+        reopened.close()
+
+
+def test_concurrent_revision_only_one_wins(setup):
+    svc, *_ = setup
+    w = svc.create("并发", "create")
+    graph = Graph((_node("a", "a"),), ())
+
+    def save(key):
+        try:
+            return svc.save(w.workflow_id, w.revision_id, graph, key).revision_id
+        except Rejected as exc:
+            return exc.problem.code
+
+    with ThreadPoolExecutor(2) as pool:
+        revisions = list(pool.map(save, ["1", "2"]))
+    assert sorted(revisions) == sorted([svc.get_workflow(w.workflow_id).revision_id, "revision_conflict"])
+
+
+def test_scheduled_admission_cannot_bypass_trade_day_or_window(setup):
+    svc, _, _, market, *_, clock = setup
+    now = clock.now()
+    wid, rev = _ready(svc, Graph((_node("a", "a"),), (), (Window(time(9, 27), time(9, 28)),), 10))
+    market.trading_day.return_value = "unknown"
+    with pytest.raises(Rejected) as unknown:
+        svc.trigger(wid, rev, "auto", "scheduled")
+    assert unknown.value.problem.code == "read_failed"
+    market.trading_day.return_value = "closed"
+    with pytest.raises(Rejected):
+        svc.trigger(wid, rev, "closed", "scheduled")
+    market.trading_day.return_value = "open"
+    clock.now.return_value = now + timedelta(minutes=1)
+    with pytest.raises(Rejected):
+        svc.trigger(wid, rev, "late", "scheduled")
+    assert svc.list_runs(wid).total == 0
