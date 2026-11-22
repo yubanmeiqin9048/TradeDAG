@@ -23,9 +23,6 @@ def mount_web(app: FastAPI, root: Path) -> None:
             raise HTTPException(404, "页面不存在。")
         if requested.is_file():
             return FileResponse(requested)
-        if (
-            path in {"", "status", "pools", "factors", "screen", "holdings", "orders", "settings"}
-            and (root / "index.html").is_file()
-        ):
+        if path == "" and (root / "index.html").is_file():
             return FileResponse(root / "index.html")
         raise HTTPException(404, "页面不存在或管理资源尚未构建。")

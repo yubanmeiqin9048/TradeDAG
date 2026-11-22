@@ -8,12 +8,13 @@ from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from sqlite3 import Connection
+from threading import Event, Thread
 from typing import Any
 
 import httpx
 from eltdx import TdxClient
 from eltdx.transport import SocketTransport
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -27,7 +28,9 @@ from execution_rules.workbench.store import initialize_schema as execution_schem
 from execution_rules.workbench.xiadan import FundsControl, WorkbenchWindows, WorkbenchXiadanTerminal
 from factors.workbench.api import create_router as formula_router
 from factors.workbench.service import FormulaService, initialize_tables
+from management.web import mount_web
 from management.workbench_admin import router as admin_router
+from management.workbench_http import contract_body, local_only
 from market.workbench.api import router as source_router
 from market.workbench.market import EltdxMarket
 from market.workbench.sources import BEIJING, GushiSources
@@ -126,7 +129,25 @@ def open_workbench(
         stack.callback(workflows.close)
         workflows.recover(clock.now().astimezone(BEIJING).date())
         execution.recover()
-        app = FastAPI()
+        stop = Event()
+
+        def run_periodically(action, seconds: float) -> None:
+            while not stop.wait(seconds):
+                try:
+                    action()
+                except Rejected:
+                    continue
+
+        def tick() -> None:
+            workflows.tick(clock.now())
+
+        for action, seconds in ((tick, 0.25), (execution.track_open, 5.0)):
+            worker = Thread(target=run_periodically, args=(action, seconds), name="workbench-" + action.__name__)
+            worker.start()
+            stack.callback(worker.join)
+            stack.callback(stop.set)
+        app = FastAPI(dependencies=[Depends(contract_body)], docs_url=None, redoc_url=None)
+        app.middleware("http")(local_only(port))
         for router in (
             admin_router(settings, Backups(db, settings), market, clock),
             source_router(sources, clock),
@@ -166,4 +187,5 @@ def open_workbench(
         async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
             return _problem(Problem("invalid", "请求字段不符合工作台合同"), 422)
 
+        mount_web(app, Path(__file__).resolve().parents[1] / "web" / "static")
         yield app

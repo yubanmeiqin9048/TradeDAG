@@ -1,0 +1,313 @@
+"""
+工作台离线主线。只在 HTTP、SDK 原生响应、窗口控件和时钟边界替换外部世界。
+"""
+
+from contextlib import contextmanager
+from decimal import Decimal
+from pathlib import Path
+from time import monotonic, sleep
+from types import SimpleNamespace as Row
+from unittest.mock import Mock
+from uuid import uuid4
+
+import httpx
+from fastapi.testclient import TestClient
+
+from app.host import open_workbench
+from tests.modules.test_workbench_data import payload
+from tests.modules.test_workbench_execution import Clock
+from tests.modules.test_workbench_xiadan import Control
+
+BASE = "http://127.0.0.1:9001"
+
+
+class Window(Control):
+    holdings = ""
+
+    def table(self, page, context):
+        result = super().table(page, context)
+        return result + self.holdings if page == "资金股票" else result
+
+    def send(self, command, context):
+        super().send(command, context)
+        return "委托编号：" + (command.split()[-1] if command.startswith("cancel ") else f"{len(self.commands):04d}")
+
+
+class Scene:
+    def __init__(self, path):
+        self.path = path
+        self.clock = Clock()
+        self.window = Window(self.clock)
+        self.auction_codes = ["000001", "000002", "000001"]
+        self.pending = set()
+        self.requests = []
+        self.sdk = Mock()
+
+        def record(code, **kw):
+            return Row(code=code[-6:], exchange="sz", market_id=0, **kw)
+
+        codes = ["000001", "000002"]
+        self.sdk.codes.list.return_value = [record(c, name="普通股", category="a_share") for c in codes]
+        self.sdk.quotes.legacy.side_effect = lambda symbols: [record(symbols[0], trading_status_raw=0)]
+        self.sdk.quotes.get_snapshots.side_effect = lambda symbols: [
+            record(symbols[0], last_price=9 + int(symbols[0][-1]), pre_close_price=10, open_price=10)
+        ]
+        self.sdk.quotes.get_depth.side_effect = lambda symbols: Row(
+            records=[record(symbols[0], buy_levels=[], sell_levels=[])]
+        )
+        self.sdk.limits.special.return_value = Row(
+            start_index=0, count=2, records=[record(c, limit_up_price=11, limit_down_price=9) for c in codes]
+        )
+        with self.open():
+            self.call("PUT", "connections/gushi/credential", {"secret": "offline"})
+            self.call("PUT", "connections/xiadan", {"endpoint": str(path.parent / "xiadan.exe")})
+            self.call("PUT", "connections/xiadan/credential", {"secret": "test"})
+
+    def source(self, request):
+        key = request.url.params["strategy"]
+        self.requests.append(key)
+        if key in self.pending:
+            return httpx.Response(404, json={"ok": False, "error": {"code": "no_data"}})
+        result = payload(self.auction_codes if key == "auction_long" else ["000002"])
+        result["data"]["strategy"]["key"] = key
+        return httpx.Response(200, json=result)
+
+    @contextmanager
+    def open(self, path=None):
+        with (
+            open_workbench(
+                path or self.path,
+                port=9001,
+                clock=self.clock,
+                transport=httpx.MockTransport(self.source),
+                client=self.sdk,
+                control=self.window,
+            ) as app,
+            TestClient(
+                app, base_url=BASE + "/api/workbench/", client=("127.0.0.1", 1122), headers={"Origin": BASE}
+            ) as http,
+        ):
+            self.http = http
+            yield self
+
+    def call(self, method, path, body=None):
+        response = self.http.request(
+            method, path, headers={"Idempotency-Key": uuid4().hex}, **({"json": body} if body is not None else {})
+        )
+        assert response.is_success, (method, path, response.text)
+        return response.json()
+
+    def setup_unit(self, name, cash, lots=()):
+        self.call(
+            "PUT",
+            "account/fee-rule",
+            {"commission_rate": "0.001", "minimum_commission": "5", "buy_tax_rate": "0", "sell_tax_rate": "0.001"},
+        )
+        unit = self.call("POST", "units", {"name": name, "max_holdings": 2, "allocation": "equal_batch"})["unit_id"]
+        account = self.call("GET", "account")
+        aid = self.call(
+            "POST",
+            "allocations",
+            {"unit_id": unit, "cash": cash, "account_snapshot_id": account["account_snapshot_id"], "lots": lots},
+        )["allocation_id"]
+        self.call("POST", f"allocations/{aid}/confirm")
+        return unit
+
+    def graph(self, nodes, edges):
+        w = self.call("POST", "workflows", {"name": "离线图"})
+        path = "workflows/" + w["workflow_id"]
+        graph = {
+            "nodes": [{"node_id": k, "x": 0, "y": 0, "enabled": True, "config": v} for k, v in nodes.items()],
+            "edges": [{"edge_id": str(i), "source_node_id": a, "target_node_id": b} for i, (a, b) in enumerate(edges)],
+        }
+        rev = self.call("POST", path + "/revisions", {"expected_revision_id": w["revision_id"], "graph": graph})
+        self.call("POST", path + "/resume")
+        self.call("PUT", path + "/authorization", {"authorized": True})
+        return w["workflow_id"], rev["revision_id"]
+
+    def run(self, w, rev, wait=True):
+        rid = self.call("POST", f"workflows/{w}/runs", {"revision_id": rev})["run_id"]
+        if wait:
+            end = monotonic() + 5
+            while (r := self.call("GET", f"runs/{rid}"))["status"] == "running" and monotonic() < end:
+                sleep(0.015)
+            assert r["status"] == "succeeded", (r, self.call("GET", f"runs/{rid}/results"))
+        return rid
+
+    def formula(self, text):
+        self.call(
+            "PUT",
+            "formulas/value",
+            {
+                "formula_id": "value",
+                "name": "测试值",
+                "text": "值:" + text + ";",
+                "parameters": [],
+                "outputs": [{"name": "值", "kind": "number"}],
+            },
+        )
+        return {
+            "formula_id": "value",
+            "output": "值",
+            "parameters": {},
+            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+        }
+
+
+def source(key, wait=None):
+    return {"kind": "source", "strategy_id": key, "wait_until": wait}
+
+
+def trade(unit=None, priority=0, confirmation="manual"):
+    rule = {"priority": priority, "confirmation": confirmation, "pricing": {"mode": "fixed", "price": "10"}}
+    return {"kind": "buy", "unit_id": unit, "rule": rule} if unit else {"kind": "sell", "rule": rule}
+
+
+def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
+    scene = Scene(tmp_path / "live")
+    with scene.open() as s:
+        unit = s.setup_unit("候选单元", 6000)
+        use = s.formula("当前最新价")
+        nodes = {
+            "a": source("auction_long"),
+            "b": source("morning_star"),
+            "union": {"kind": "set", "operation": "union", "primary_node_id": None},
+            "filter": {
+                "kind": "filter",
+                "conditions": [{"value": use, "operator": "ge", "threshold": 10}],
+                "combine": "all",
+            },
+            "sort": {
+                "kind": "sort",
+                "method": "single",
+                "terms": [{"use": use, "direction": "descending", "weight": 1}],
+            },
+            "take": {"kind": "take", "count": 1},
+            "manual": trade(unit),
+            "auto": trade(unit, 2, "auto"),
+        }
+        wid, rev = s.graph(
+            nodes,
+            [
+                ("a", "union"),
+                ("b", "union"),
+                ("union", "filter"),
+                ("filter", "sort"),
+                ("sort", "take"),
+                ("take", "manual"),
+                ("take", "auto"),
+            ],
+        )
+        rid = s.run(wid, rev)
+        states = {v["node_id"]: v for v in s.call("GET", f"runs/{rid}/results")["items"]}
+        ranked = s.call("GET", "results/" + states["sort"]["result_id"] + "/members")["items"]
+        assert [(v["subject"]["code"], v["rank"], v["score"]) for v in ranked] == [("000002", 1, 11), ("000001", 2, 10)]
+        assert set(ranked[0]["source_ids"]) == {"auction_long", "morning_star"}
+        (batch,) = s.call("GET", f"batches?run_id={rid}")["items"]
+        (plan,) = s.call("GET", "plans?batch_id=" + batch["batch_id"])["items"]
+        assert plan["main_node_id"] == "manual" and len(plan["intent_ids"]) == 2
+        assert (plan["status"], Decimal(plan["limit_price"]), plan["shares"], Decimal(plan["estimated_fee"])) == (
+            "pending",
+            10,
+            500,
+            5,
+        )
+        assert not s.window.commands
+        order = s.call("POST", "plans/" + plan["plan_id"] + "/confirm")
+        assert s.window.commands == ["buy 000002 10.00 500 -notip"] and order["plan_id"] == plan["plan_id"]
+
+
+def test_two_units_sell_partial_duplicate_and_late_fill(tmp_path: Path):
+    scene = Scene(tmp_path / "live")
+    with scene.open() as s:
+        s.window.holdings = "000001\tSZ\t500\t500\n"
+
+        def lot(n, amount, day):
+            return [
+                {"security": {"market": "SZ", "code": "000001"}, "shares": n, "amount": amount, "fee": 0, "bought": day}
+            ]
+
+        a = s.setup_unit("甲", 0, lot(300, 2400, "2026-11-18"))
+        b = s.setup_unit("乙", 0, lot(200, 2200, "2026-11-19"))
+        use = s.formula("持仓成本价+持有交易日数")
+        wid, rev = s.graph(
+            {
+                "positions": {"kind": "positions", "unit_ids": [a, b]},
+                "sort": {
+                    "kind": "sort",
+                    "method": "single",
+                    "terms": [{"use": use, "direction": "ascending", "weight": 1}],
+                },
+                "sell": trade(),
+            },
+            [("positions", "sort"), ("sort", "sell")],
+        )
+        rid = s.run(wid, rev)
+        state = next(v for v in s.call("GET", f"runs/{rid}/results")["items"] if v["node_id"] == "sort")
+        members = s.call("GET", "results/" + state["result_id"] + "/members")["items"]
+        assert [(v["subject"]["unit_id"], v["score"]) for v in members] == [(a, 10), (b, 12)]
+        plans = {v["position"]["unit_id"]: v for v in s.call("GET", "plans")["items"]}
+        assert (plans[a]["shares"], plans[b]["shares"]) == (300, 200)
+        order = s.call("POST", "plans/" + plans[a]["plan_id"] + "/confirm")
+        oid = "orders/" + order["order_id"]
+        assert s.window.commands == ["sell 000001 10.00 300 -notip"]
+        header = s.window.orders
+        row = "000001\tSZ\t卖出\t0001\t20261120\t300\t"
+        s.window.orders = header + row + "100\t10.00\t已报\t0\t1000\n"
+        s.window.fills += "000001\tSZ\t卖出\t0001\t20261120\t20261120\tf1\t100\t1000\n"
+        for _ in range(2):
+            assert s.call("POST", oid + "/query")["filled_shares"] == 100
+        assert Decimal(s.call("GET", "units/" + a)["cash"]) == 994
+        assert s.call("POST", oid + "/cancel")["cancel_state"] == "requested"
+        s.window.orders = header + row + "200\t10.00\t已撤\t100\t2000\n"
+        assert s.call("POST", oid + "/query")["reconciliation"] == "needs_evidence"
+        s.window.fills += "000001\tSZ\t卖出\t0001\t20261120\t20261120\tf2\t100\t1000\n"
+        final = s.call("POST", oid + "/query")
+        assert final["reconciliation"] == "reconciled" and Decimal(final["calculated_fee"]) == 7
+        assert s.call("GET", oid + "/fills")["total"] == 2
+        assert Decimal(s.call("GET", "units/" + a)["cash"]) == 1993
+        positions = {v["position"]["unit_id"]: v for v in s.call("GET", "positions")["items"]}
+        assert [
+            (positions[u]["shares"], positions[u]["reserved_shares"], Decimal(positions[u]["cost_price"]))
+            for u in (a, b)
+        ] == [(100, 0, 8), (200, 0, 11)]
+
+
+def test_waiting_graph_does_not_block_competing_plans_and_restart_only_queries_original(tmp_path: Path):
+    scene = Scene(tmp_path / "live")
+    with scene.open() as s:
+        unit = s.setup_unit("共享", 6000)
+        s.pending.add("morning_star")
+        waiting = s.graph({"src": source("morning_star", "10:04:00"), "buy": trade(unit)}, [("src", "buy")])
+        ready = s.graph(
+            {"a": source("auction_long"), "take": {"kind": "take", "count": 1}, "buy": trade(unit)},
+            [("a", "take"), ("take", "buy")],
+        )
+        wrun = s.run(*waiting, wait=False)
+        first = s.run(*ready)
+        s.auction_codes = ["000002"]
+        second = s.run(*ready)
+        plans = s.call("GET", "plans")["items"]
+        assert len(plans) == 2 and s.call("GET", f"runs/{wrun}")["status"] == "running"
+        order = s.call("POST", "plans/" + plans[0]["plan_id"] + "/confirm")
+        oid = order["order_id"]
+        refused = s.http.post("plans/" + plans[1]["plan_id"] + "/confirm", headers={"Idempotency-Key": "competing"})
+        assert refused.status_code == 409
+        assert len(s.window.commands) == 1
+        original = s.call("GET", f"reservations?order_id={oid}")["items"]
+        assert Decimal(original[0]["cash"]) == 5005
+        saved = s.call("POST", "backups")["backup_id"]
+        copy = tmp_path / "restored"
+        s.call("POST", f"backups/{saved}/restore", {"directory": str(copy)})
+        assert s.call("GET", f"runs/{wrun}")["status"] == "running"
+    for directory in [copy, scene.path]:
+        with scene.open(directory) as s:
+            assert s.call("GET", f"runs/{wrun}")["status"] == "interrupted"
+            for wid, _ in [waiting, ready]:
+                assert not s.call("GET", f"workflows/{wid}")["authorized"]
+            assert {r["run_id"] for r in s.call("GET", f"workflows/{ready[0]}/runs")["items"]} == {first, second}
+            assert s.call("GET", "plans/" + plans[1]["plan_id"])["status"] == "invalid"
+            assert s.call("GET", f"reservations?order_id={oid}")["items"] == original
+            assert s.call("GET", f"orders/{oid}/evidence")["total"] >= 2
+            assert s.call("GET", f"runs/{first}/results")["total"] == 3
+            assert len(s.window.commands) == 1
