@@ -198,6 +198,42 @@ def test_native_account_keeps_ineligible_holdings_visible(original, monkeypatch)
     assert {h.security.code for h in ledger.unassigned_assets().holdings} == {"689009", "510300"}
 
 
+def test_cancelled_remainder_uses_final_quantity_money_and_deduplicated_details(original):
+    from contracts.workbench.common import Rejected
+
+    scene, _, ledger, ex, order, unit = original
+    oid, now = order.order_id, scene.clock.now()
+    report = OrderEvidence("early", oid, "0007", now, now.date(), "历史累计", "accepted", 20, None, (), D(180))
+    ex.reconcile_order(oid, report)
+    ex.reconcile_order(oid, replace(report, evidence_id="gross", cumulative_shares=150, cumulative_amount=D(1400)))
+    ex.reconcile_order(
+        oid,
+        replace(
+            report,
+            evidence_id="end",
+            fact="remainder_cancelled",
+            cumulative_shares=150,
+            cancelled_shares=50,
+            cumulative_amount=None,
+        ),
+    )
+    first = Fill("F1", oid, "0007", now.date(), 50, D(440))
+    details = replace(report, evidence_id="one", cumulative_shares=None, cumulative_amount=None, fills=(first,))
+    partial = ex.reconcile_order(oid, details)
+    assert (partial.reconciliation, partial.filled_amount, partial.filled_shares) == ("needs_evidence", 440, 50)
+    assert ex.reconcile_order(oid, replace(details, evidence_id="repeat")) == partial
+    # 两笔分别可行，但合并后剩余 50 股不可能以买入限价 10 元成交 520 元。
+    with pytest.raises(Rejected):
+        ex.reconcile_order(oid, replace(details, evidence_id="bad", fills=(replace(first, fill_id="F2"),)))
+    assert ex.get_order(oid) == partial
+    with scene.db.read() as tx:
+        u = ledger.get_unit(tx, unit.unit_id)
+        assert (u.cash, u.reserved_cash, ledger.positions(tx, ())[0].shares) == (1560, 1500, 50)
+    last = replace(first, fill_id="F2", shares=100, amount=D(960))
+    complete = ex.reconcile_order(oid, replace(details, evidence_id="complete", fills=(first, last)))
+    assert (complete.reconciliation, complete.filled_amount, complete.filled_shares) == ("reconciled", 1400, 150)
+
+
 def test_late_detail_cannot_close_order_against_known_cumulative_money(original):
     from contracts.workbench.common import Rejected
 

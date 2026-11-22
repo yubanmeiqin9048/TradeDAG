@@ -170,10 +170,14 @@ def apply_evidence(
         for r in reports
         if r.cumulative_shares is not None and r.cumulative_amount is not None
     ]
-    if total == plan.shares or terminal and total == terminal[1]:
+    final_shares = terminal[1] if terminal else plan.shares
+    if total == final_shares:
         points.append((total, amount))
     previous_qty, previous_amount = 0, Decimal(0)
     for qty, gross in sorted(points):
+        # 只有最终股数处的累计金额覆盖全部逐笔；中途累计之后仍可能有新成交。
+        if qty == final_shares:
+            _check(_amount_matches(plan, qty - total, gross - amount), "去重逐笔与最终累计金额或限价不符")
         _check(
             _amount_matches(plan, qty - previous_qty, gross - previous_amount), "累计成交金额与其他凭证或完整明细不一致"
         )

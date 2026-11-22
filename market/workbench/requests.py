@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 from eltdx import TdxClient
 from eltdx.exceptions import ResponseTimeoutError, TransportError
+from eltdx.hosts import DEFAULT_HOSTS, resolve_hosts
 from eltdx.transport import SocketTransport
 
 from contracts.common import Clock
@@ -77,23 +78,51 @@ class Budget:
 _active_budget = ContextVar[Budget]("workbench_request_budget")
 
 
-class _BudgetSocket(SocketTransport):
+class _BudgetSocket:
+    """
+    通过 SDK 的 Transport 接口适配截止时间；地址解析与原生命令都在同一请求槽内。
+    """
+
     def __init__(self, server: str) -> None:
-        self.hosts = [server] if server else None
-        super().__init__(hosts=self.hosts, timeout=4, heartbeat_interval=None)
+        self._hosts = (server,) if server else DEFAULT_HOSTS
+        self._socket: SocketTransport | None = None
+        self._timeout = 0.0
+
+    def _for_request(self) -> SocketTransport:
+        budget = _active_budget.get()
+        if budget.remaining() >= 4 and self._timeout == 4 and self._socket is not None:
+            return self._socket
+        self.close()
+        endpoints = resolve_hosts(self._hosts)
+        # 仅交付数字地址：SDK 对数字地址不再做 DNS，创建引擎时使用解析后的剩余秒数。
+        addresses = [f"[{e.address}]:{e.port}" if ":" in e.address else f"{e.address}:{e.port}" for e in endpoints]
+        if not addresses:
+            raise ValueError("未解析到行情地址。")
+        self._timeout = min(4.0, budget.remaining())
+        self._socket = SocketTransport(hosts=addresses, timeout=self._timeout, heartbeat_interval=None)
+        return self._socket
 
     def execute(self, command: int, payload: dict[str, Any] | None = None) -> Any:
-        """
-        每条原生命令实际开始前重算预算，包括 SDK 内部资料请求。原生引擎超时只能在创建时指定。
-        """
-        remaining = _active_budget.get().remaining()
-        if remaining >= 4:
-            return super().execute(command, payload)
-        socket = SocketTransport(hosts=self.hosts, timeout=remaining, heartbeat_interval=None)
+        socket = self._for_request()
         try:
             return socket.execute(command, payload)
         finally:
-            socket.close()
+            if self._timeout < 4:
+                self.close()
+
+    def connect(self) -> None:
+        self._for_request().connect()
+
+    def close(self) -> None:
+        if self._socket is not None:
+            self._socket.close()
+            self._socket = None
+
+    def request(self, command: str) -> str:
+        return self._for_request().request(command)
+
+    def poll_push(self, timeout: float | None = 0.0, *, parse: bool = False) -> Any:
+        return self._socket.poll_push(timeout, parse=parse) if self._socket is not None else None
 
 
 def native_client(server: str) -> TdxClient:

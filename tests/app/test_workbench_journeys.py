@@ -13,6 +13,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app.host import open_workbench
@@ -280,6 +281,75 @@ def test_two_units_sell_partial_duplicate_and_late_fill(tmp_path: Path):
             (positions[u]["shares"], positions[u]["reserved_shares"], Decimal(positions[u]["cost_price"]))
             for u in (a, b)
         ] == [(100, 0, 8), (200, 0, 11)]
+
+
+@pytest.mark.parametrize("final_first", [True, False])
+@pytest.mark.parametrize(("side", "detail_amount"), [("卖出", 5000), ("卖出", 600), ("买入", 450)])
+def test_final_amount_constrains_partial_details_across_reports(tmp_path: Path, side, detail_amount, final_first):
+    scene = Scene(tmp_path / "live")
+    with scene.open() as s:
+        if side == "卖出":
+            s.window.holdings = "000001\tSZ\t200\t200\n"
+            lot = {
+                "security": {"market": "SZ", "code": "000001"},
+                "shares": 200,
+                "amount": 1800,
+                "fee": 0,
+                "bought": "2026-11-19",
+            }
+            unit = s.setup_unit("卖方", 0, [lot])
+            nodes = {"input": {"kind": "positions", "unit_ids": [unit]}, "trade": trade()}
+        else:
+            s.auction_codes = ["000001"]
+            unit = s.setup_unit("买方", 2005)
+            nodes = {"input": source("auction_long"), "trade": trade(unit)}
+        s.run(*s.graph(nodes, [("input", "trade")]))
+        (plan,) = s.call("GET", "plans")["items"]
+        assert plan["shares"] == 200 and Decimal(plan["limit_price"]) == 10
+        oid = s.call("POST", f"plans/{plan['plan_id']}/confirm")["order_id"]
+        path = f"orders/{oid}"
+        fill = {
+            "order_id": oid,
+            "external_order_id": "0001",
+            "trading_date": "2026-11-20",
+            "fill_id": "F1",
+            "shares": 50,
+            "amount": detail_amount,
+        }
+        detail = {
+            "order_id": oid,
+            "external_order_id": "0001",
+            "trading_date": "2026-11-20",
+            "evidence_id": "detail",
+            "observed_at": s.clock.now().isoformat(),
+            "source_reference": "逐笔凭证",
+            "fact": "accepted",
+            "cumulative_shares": None,
+            "cancelled_shares": None,
+            "fills": [fill],
+        }
+        final_row = f"000001\tSZ\t{side}\t0001\t20261120\t200\t200\t10\t已成\t0\t2000\n"
+
+        def state():
+            return (
+                s.call("GET", path),
+                s.call("GET", f"units/{unit}"),
+                [s.call("GET", key)["items"] for key in ("lots", "positions", "reservations", path + "/fills")],
+            )
+
+        if final_first:
+            s.window.orders += final_row
+            observed = s.call("POST", path + "/query")
+            assert (observed["reconciliation"], observed["filled_shares"]) == ("needs_evidence", 0)
+            action, body = "evidence", {"json": detail}
+        else:
+            assert s.call("POST", path + "/evidence", detail)["filled_shares"] == 50
+            s.window.orders += final_row
+            action, body = "query", {}
+        before = state()
+        response = s.http.post(f"{path}/{action}", headers={"Idempotency-Key": "conflict"}, **body)
+        assert response.status_code == 422 and response.json()["code"] == "invalid"
+        assert state() == before
 
 
 def test_waiting_graph_does_not_block_competing_plans_and_restart_only_queries_original(tmp_path: Path):

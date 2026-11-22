@@ -156,6 +156,62 @@ def test_native_socket_attempts_consume_remaining_deadline(monkeypatch):
         client.close()
 
 
+@pytest.mark.parametrize("dns_ms", [150, 30])
+def test_cold_hostname_spends_request_deadline_before_native_engine(monkeypatch, dns_ms):
+    import socket
+    from threading import Event
+    from uuid import uuid4
+
+    from eltdx.transport.native import native_module
+
+    from market.workbench.requests import RequestSlot, native_client
+
+    clock = Clock()
+    slot = RequestSlot(clock)
+    hostname = f"{uuid4().hex}.invalid"
+    entered, release = Event(), Event()
+    lookups = []
+
+    def lookup(host, port, **kwargs):
+        lookups.append(host)
+        entered.set()
+        if dns_ms == 150:
+            assert release.wait(3)
+        clock.at += timedelta(milliseconds=dns_ms)
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("127.0.0.1", port))]
+
+    engine = Mock()
+    engine.return_value.execute.return_value = ("security_count", 7)
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    monkeypatch.setattr(native_module(), "NativeEngine", engine)
+    client = native_client(hostname)
+
+    def read(budget):
+        return budget.read(lambda: client.codes.count("sz"))
+
+    try:
+        if dns_ms == 150:
+            for milliseconds in (100, 50):
+                with pytest.raises(Rejected) as exc:
+                    slot.run(START + timedelta(milliseconds=milliseconds), read)
+                assert exc.value.problem.code == "timeout" and entered.is_set()
+            assert lookups == [hostname]
+            release.set()
+            slot.drain()
+            engine.assert_not_called()
+            assert slot.run(END, read) == 7
+        else:
+            monkeypatch.setattr("market.workbench.requests.monotonic", clock.monotonic)
+            assert slot.run(START + timedelta(milliseconds=100), read) == 7
+            assert engine.call_args.kwargs["timeout"] == pytest.approx(0.070)
+        assert engine.call_count == 1 and engine.call_args.args == (["127.0.0.1:7709"],)
+        engine.return_value.execute.assert_called_once()
+    finally:
+        release.set()
+        slot.drain()
+        client.close()
+
+
 def test_ordinary_stock_absent_from_native_limits_has_no_inferred_price():
     client = sdk()
     client.limits.special.return_value = Row(start_index=0, records=[], count=0)
