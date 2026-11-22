@@ -135,6 +135,8 @@ class WorkbenchXiadanTerminal:
         """
         返回同一会话资金和持仓快照。明细冻结仅按已绑定原单与同日同证券方向价量匹配。
         """
+        if not self.account_id:
+            raise Rejected(Problem("read_failed", "未配置终端账户，未读取窗口"))
         origins = self._origins()
         day = self.clock.now().astimezone(BEIJING).date()
 

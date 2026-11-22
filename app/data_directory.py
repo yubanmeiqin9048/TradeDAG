@@ -36,7 +36,8 @@ class DataDirectory:
         if ctypes.windll.kernel32.GetDriveTypeW(self.path.anchor) == 4:
             raise StorageUnavailable("数据目录必须位于本机磁盘。")
         self.path.mkdir(parents=True, exist_ok=True)
-        file = (self.path / self.LOCK_FILE).open("a+b")
+        # 锁住目录的同级文件：未知现场不写入，空目录判定与初始化仍在同一把锁内。
+        file = self.path.with_name(f".{self.path.name}.workbench.lock").open("a+b")
         try:
             if file.seek(0, os.SEEK_END) == 0:
                 file.write(b"\0")

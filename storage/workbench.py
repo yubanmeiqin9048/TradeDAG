@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,7 +45,9 @@ class WorkbenchDatabase:
     store_id: UUID
 
     @classmethod
-    def initialize(cls, directory: Path) -> WorkbenchDatabase:
+    def initialize(
+        cls, directory: Path, schema: Callable[[sqlite3.Connection], None] | None = None
+    ) -> WorkbenchDatabase:
         """
         仅初始化不存在或为空的目录；初始化中断留下的部分文件亦不覆盖。
         """
@@ -61,6 +63,8 @@ class WorkbenchDatabase:
             connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             connection.execute("CREATE TABLE workbench_identity (store_id TEXT PRIMARY KEY NOT NULL)")
             connection.execute("INSERT INTO workbench_identity VALUES (?)", (str(store_id),))
+            if schema is not None:
+                schema(connection)
         with (directory / CONFIG_NAME).open("x", encoding="utf-8") as config:
             json.dump({"format": CONFIG_FORMAT, "store_id": str(store_id)}, config)
         return cls.open(directory)

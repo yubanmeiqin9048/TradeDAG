@@ -1,0 +1,156 @@
+"""
+本机工作台正式装配：一个时钟、一套传输与同一 SQLite 工作单元。
+"""
+
+import time
+from collections.abc import Generator
+from contextlib import ExitStack, contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from sqlite3 import Connection
+from typing import Any
+
+import httpx
+from eltdx import TdxClient
+from eltdx.transport import SocketTransport
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app.data_directory import DataDirectory
+from contracts.common import Clock
+from contracts.workbench.common import Problem, Rejected
+from execution_rules.workbench import WorkbenchExecution
+from execution_rules.workbench.api import router as execution_router
+from execution_rules.workbench.store import initialize_schema as execution_schema
+from execution_rules.workbench.xiadan import FundsControl, WorkbenchWindows, WorkbenchXiadanTerminal
+from factors.workbench.api import create_router as formula_router
+from factors.workbench.service import FormulaService, initialize_tables
+from market.workbench.api import router as source_router
+from market.workbench.market import EltdxMarket
+from market.workbench.sources import BEIJING, GushiSources
+from portfolio.workbench.api import router as ledger_router
+from portfolio.workbench.ledger import WorkbenchLedger
+from portfolio.workbench.storage import initialize_schema as ledger_schema
+from scheduler.workbench.api import router as workflow_router
+from scheduler.workbench.service import WorkflowService
+from scheduler.workbench.store import SubmissionGate, WorkflowReferences, create_tables
+from storage.workbench import WorkbenchDatabase
+
+
+class SystemClock:
+    """
+    生产时钟提供带时区墙钟与单调秒数。
+    """
+
+    def now(self) -> datetime:
+        """
+        读取 UTC 时点。
+        """
+        return datetime.now(UTC)
+
+    def monotonic(self) -> float:
+        """
+        读取单调秒数。
+        """
+        return time.monotonic()
+
+
+def _schema(tx: Connection) -> None:
+    initialize_tables(tx)
+    create_tables(tx)
+    ledger_schema(tx)
+    execution_schema(tx)
+
+
+def _problem(problem: Problem, status: int) -> JSONResponse:
+    return JSONResponse(jsonable_encoder(problem), status_code=status)
+
+
+@contextmanager
+def open_workbench(
+    directory: Path,
+    *,
+    port: int,
+    clock: Clock | None = None,
+    transport: httpx.BaseTransport | None = None,
+    client: Any = None,
+    control: FundsControl | None = None,
+) -> Generator[FastAPI]:
+    """
+    仅空目录初始化；在目录独占期间装配真实服务，测试可传入原生传输与时钟。
+    """
+    clock = clock or SystemClock()
+    with ExitStack() as stack:
+        directory = stack.enter_context(DataDirectory(directory)).path
+        db = (
+            WorkbenchDatabase.open(directory)
+            if any(directory.iterdir())
+            else WorkbenchDatabase.initialize(directory, _schema)
+        )
+        sources = GushiSources(clock, token="", transport=transport)
+        stack.callback(sources.close)
+        if client is None:
+            client = TdxClient(
+                transport=SocketTransport(timeout=4, heartbeat_interval=None),
+                probe_hosts=False,
+                heartbeat_interval=None,
+            )
+            stack.callback(client.close)
+        market = EltdxMarket(clock, client=client)
+        windows = control or WorkbenchWindows(Path())
+        stack.callback(windows.close)
+        terminal = WorkbenchXiadanTerminal(db, "", clock, control=windows)
+        refs = WorkflowReferences()
+        formulas = FormulaService(db, refs)
+
+        def unit_references(tx: Connection, unit_id: str) -> tuple[str, ...]:
+            return refs.unit_references(tx, unit_id) + execution.unit_references(tx, unit_id)
+
+        ledger = WorkbenchLedger(db, market, terminal, clock, unit_references=unit_references)
+        execution = WorkbenchExecution(db, SubmissionGate(), ledger, market, terminal, clock)
+        workflows = WorkflowService(db, sources, market, formulas, ledger, execution, clock)
+        stack.callback(workflows.close)
+        workflows.recover(clock.now().astimezone(BEIJING).date())
+        execution.recover()
+        app = FastAPI()
+        for router in (
+            source_router(sources, clock),
+            formula_router(formulas, market, ledger, clock),
+            workflow_router(workflows),
+            ledger_router(ledger),
+            execution_router(execution),
+        ):
+            app.include_router(router)
+
+        @app.exception_handler(Rejected)
+        async def rejected(request: Request, exc: Rejected) -> JSONResponse:
+            code = exc.problem.code
+            status = (
+                404
+                if code == "not_found"
+                else 503
+                if code in {"read_failed", "commit_unknown", "timeout"}
+                else 422
+                if code
+                in {
+                    "invalid",
+                    "unsupported",
+                    "insufficient_evidence",
+                    "format_mismatch",
+                    "missing_input",
+                    "warmup_short",
+                    "history_short",
+                    "division_by_zero",
+                    "overflow",
+                }
+                else 409
+            )
+            return _problem(exc.problem, status)
+
+        @app.exception_handler(RequestValidationError)
+        async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
+            return _problem(Problem("invalid", "请求字段不符合工作台合同"), 422)
+
+        yield app
