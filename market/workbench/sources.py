@@ -172,4 +172,12 @@ class GushiSources:
         """
         由装配在停止发起读取后关闭传输。
         """
+        self._slot.drain()
         self._transport.close()
+
+    @property
+    def observation(self) -> tuple[datetime, bool] | None:
+        """
+        返回最近完成的读取时间和结果，未读取时为未知。
+        """
+        return self._slot.observation

@@ -4,8 +4,10 @@
 
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.responses import FileResponse, Response
+
+from contracts.workbench.common import Problem, Rejected
 
 
 def mount_web(app: FastAPI, root: Path) -> None:
@@ -17,12 +19,12 @@ def mount_web(app: FastAPI, root: Path) -> None:
     @app.get("/{path:path}", include_in_schema=False)
     def frontend(path: str) -> Response:
         if path == "api" or path.startswith("api/"):
-            raise HTTPException(404, "接口不存在。")
+            raise Rejected(Problem("not_found", "接口不存在。"))
         requested = (root / path).resolve()
         if not requested.is_relative_to(root):
-            raise HTTPException(404, "页面不存在。")
+            raise Rejected(Problem("not_found", "页面不存在。"))
         if requested.is_file():
             return FileResponse(requested)
         if path == "" and (root / "index.html").is_file():
             return FileResponse(root / "index.html")
-        raise HTTPException(404, "页面不存在或管理资源尚未构建。")
+        raise Rejected(Problem("not_found", "页面不存在或管理资源尚未构建。"))

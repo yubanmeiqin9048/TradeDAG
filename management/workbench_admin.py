@@ -2,6 +2,8 @@
 工作台宿主管理接口。配置视图仅表示已保存，不将其解释成连通或账户证据。
 """
 
+from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Header, Query
@@ -25,7 +27,13 @@ from storage.workbench_settings import DEFAULTS, ConnectionId, Settings
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1)]
 
 
-def router(settings: Settings, backups: Backups, calendar: XshgCalendar, clock: Clock) -> APIRouter:
+def router(
+    settings: Settings,
+    backups: Backups,
+    calendar: XshgCalendar,
+    clock: Clock,
+    observation: Callable[[ConnectionId], tuple[datetime, bool] | None],
+) -> APIRouter:
     """
     挂载本机维护动作；恢复只发布独立副本，不改变运行实例。
     """
@@ -64,9 +72,23 @@ def router(settings: Settings, backups: Backups, calendar: XshgCalendar, clock: 
                 if limited
                 else "尚无可验证的连通证据"
             )
-            rows.append(
-                ServiceStatus(service=kind, state="limited" if limited else "unknown", checked_at=None, reason=reason)
-            )
+            evidence = observation(kind)
+            if evidence and not limited and (endpoint, secret) == settings.parameters(kind):
+                checked, ok = evidence
+                rows.append(
+                    ServiceStatus(
+                        service=kind,
+                        state="available" if ok else "failed",
+                        checked_at=checked,
+                        reason=None if ok else "最近读取失败",
+                    )
+                )
+            else:
+                rows.append(
+                    ServiceStatus(
+                        service=kind, state="limited" if limited else "unknown", checked_at=None, reason=reason
+                    )
+                )
         now = clock.now()
         rows.append(
             ServiceStatus(

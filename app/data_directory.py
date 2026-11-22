@@ -14,10 +14,8 @@ from contracts.errors import StorageUnavailable
 class DataDirectory:
     """
     构造不访问磁盘；装配在检查数据库前 acquire，关闭所有使用者后 close。
-    锁文件保留在目录中，避免删除锁文件导致不同进程锁住不同文件。
+    锁文件保留在同级目录中，避免删除锁文件导致不同进程锁住不同文件。
     """
-
-    LOCK_FILE = ".trading.lock"
 
     def __init__(self, path: Path) -> None:
         self.path = path.resolve()

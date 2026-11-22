@@ -21,12 +21,14 @@ DEFAULTS: dict[ConnectionId, str] = {"gushi": "https://www.gushi.in/quant_api/v1
 
 
 def _endpoint(kind: ConnectionId, value: str) -> bool:
-    if not value or any(ord(c) <= 32 for c in value) or any(c in value for c in "@?#"):
+    if not value or any(ord(c) < 32 for c in value) or any(c in value for c in "@?#"):
         return False
     if kind == "xiadan":
         return (
             Path(value).is_absolute() and not value.startswith(("\\\\", "//")) and Path(value).suffix.lower() == ".exe"
         )
+    if " " in value:
+        return False
     if kind == "eltdx":
         match = re.fullmatch(r"[a-zA-Z0-9.-]+:([0-9]{1,5})", value)
         return bool(match and 0 < int(match[1]) < 65536)
@@ -101,8 +103,8 @@ class Settings:
                 connection_id=kind, endpoint=entry["endpoint"], credential_configured=bool(entry["secret"])
             )
             updated["commands"][scope] = [salt, digest, result.model_dump()]
-            tmp = self.path.with_suffix(".tmp")
-            with tmp.open("w", encoding="utf-8") as stream:
+            tmp = self.path.with_name(f".{uuid4().hex}.tmp")
+            with tmp.open("x", encoding="utf-8") as stream:
                 json.dump(updated, stream, ensure_ascii=False)
                 stream.flush()
                 os.fsync(stream.fileno())

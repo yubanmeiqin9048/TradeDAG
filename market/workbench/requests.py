@@ -78,6 +78,14 @@ class RequestSlot:
     def __init__(self, clock: Clock) -> None:
         self.clock = clock
         self._slot = Lock()
+        self.observation: tuple[datetime, bool] | None = None
+
+    def drain(self) -> None:
+        """
+        宿主停止接收后等待实际传输退出，而非仅等待调用方超时。
+        """
+        with self._slot:
+            pass
 
     def run[T](self, deadline: datetime, operation: Callable[[Budget], T], *, seconds: float = 15) -> T:
         """
@@ -93,10 +101,13 @@ class RequestSlot:
                 budget.remaining()
                 value = operation(budget)
                 budget.remaining()
+                self.observation = (self.clock.now(), True)
                 done.set_result(value)
             except Rejected as exc:
+                self.observation = (self.clock.now(), False)
                 done.set_exception(exc)
             except Exception:  # noqa: BLE001 — 线程边界必须唤醒等待方，并屏蔽 SDK、传输及响应中的敏感信息。
+                self.observation = (self.clock.now(), False)
                 done.set_exception(Rejected(Problem("read_failed", "上游响应无法读取。")))
             finally:
                 self._slot.release()

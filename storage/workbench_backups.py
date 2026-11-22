@@ -41,6 +41,9 @@ class Backups:
         """
         if not re.fullmatch(r"[0-9a-f]{32}", identity) or not (folder := self.root / identity).is_dir():
             raise Rejected(Problem("not_found", "备份不存在"))
+        return self._verify(folder, identity)
+
+    def _verify(self, folder: Path, identity: str) -> Backup:
         result = Backup(backup_id=identity, store_id=str(self.db.store_id), format=BACKUP_FORMAT)
         try:
             if (
@@ -90,8 +93,9 @@ class Backups:
                     "sha256": {n: _digest(copy / n) for n in FILES},
                 }
                 (copy / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+                result = self._verify(copy, identity)
                 copy.rename(folder)
-            return self.verify(identity)
+            return result
 
     def list(self) -> tuple[Backup, ...]:
         """
@@ -130,12 +134,10 @@ class Backups:
                     raise Rejected(Problem("busy", "隔离恢复不覆盖非空目录"))
                 copy = Path(stage) / "verified"
                 copy.mkdir()
-                manifest = json.loads((self.root / identity / "manifest.json").read_text(encoding="utf-8"))
-                for name in FILES:
+                for name in (*FILES, "manifest.json"):
                     shutil.copyfile(self.root / identity / name, copy / name)
-                    if _digest(copy / name) != manifest["sha256"][name]:
-                        raise Rejected(Problem("format_mismatch", "复制期间备份内容发生变化"))
-                WorkbenchDatabase.open(copy)
+                self._verify(copy, identity)
+                (copy / "manifest.json").unlink()
                 target.rmdir()
                 copy.rename(target)
             with self.db.write() as tx:

@@ -27,6 +27,7 @@ function Connection({ initial }: { initial: ConnectionView }) {
         新凭据
         <input
           type="password"
+          disabled={view.connection_id === "eltdx"}
           autoComplete="new-password"
           value={secret}
           onChange={(e) => {
@@ -36,7 +37,7 @@ function Connection({ initial }: { initial: ConnectionView }) {
         />
       </label>
       <Action
-        disabled={!secret}
+        disabled={!secret || view.connection_id === "eltdx"}
         identity={String(attempt)}
         run={async (k) => {
           write("");
@@ -107,6 +108,7 @@ export function Settings() {
     <>
       <h1>设置</h1>
       <h2>本机连接</h2>
+      <p>位置与凭据保存后需重启才生效。gushi 使用 HTTPS 根地址和令牌，eltdx 使用主机:端口（无凭据），xiadan 使用本机程序绝对路径和账户标识。不要填写交易密码。</p>
       <Resource op="connections">
         {(rows) =>
           rows.length ? rows.map((c) => <Connection key={c.connection_id} initial={c} />) : <p>尚无连接配置</p>

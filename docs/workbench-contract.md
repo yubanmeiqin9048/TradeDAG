@@ -26,7 +26,7 @@
 
 ## 同一工作单元的边界
 
-`storage.workbench.WorkbenchDatabase.initialize(path)` 只接受空目录；`open(path)` 只验证重开，不能互作回退。`workbench.json` 的 `format/store_id` 和 `workbench.sqlite3` 的 `application_id/user_version/workbench_identity.store_id` 必须配对。`BACKUP_FORMAT` 是维护方的新备份标识，不表示已有备份/恢复实现。不执行旧迁移，不删除部分初始化文件，不根据空库判断账户为空。
+`storage.workbench.WorkbenchDatabase.initialize(path)` 只接受空目录；`open(path)` 只验证重开，不能互作回退。`workbench.json` 的 `format/store_id` 和 `workbench.sqlite3` 的 `application_id/user_version/workbench_identity.store_id` 必须配对。`storage.workbench_backups.Backups` 负责新格式一致副本、校验与隔离恢复；正式宿主 `app.host.open_workbench` 先独占目录，再经 `ProductionFactory` 装配。不执行旧迁移，不删除部分初始化文件，不根据空库判断账户为空。
 
 | 谁开启短事务 | 在同一 `tx` 内完成 | 必须在事务外 |
 | --- | --- | --- |
@@ -45,4 +45,4 @@
 - 列表 `offset` 从 0 开始、`limit` 默认 50；返回 `Page(items,total,refreshed_at)`。轮次列表最新在前；节点成员按完整已保存结果顺序分页。状态、空集及错误不由页长度推断。
 - 每个非 GET 操作带 `Idempotency-Key`。业务命令按操作和目标限定身份，重试同一键和相同内容返回原资源，不重分配/记账/发送；同键不同内容返回 409。查询型试算/校验可重算，不能产生轮次或交易。重复确认即使换键也不创建第二张原单。`PUT /formulas/{formula_id}` 创建或更新当前定义，路径身份必须与正文相符，导入文本走同一校验；无发布/升级动作。
 - 200 返回操作对应资源；404 身份不存在，409 修订、状态、授权、占用等业务冲突，422 不合法字段/证据，503 读取失败或提交未知。错误正文直接是 `Problem`，不是带 `detail` 的框架默认结构。修订冲突带预期/当前身份；引用/计算错误带位置。服务端负责这些拒绝；隐藏按钮不是授权验证。
-- 凭据只经专用更新/清除动作；成功和错误均不回显秘密。批量确认、费用补证、全市场候选、旧格式恢复均无入口。新维护动作只操作新格式隔离副本。P01 不注册上述真实业务路由，也不替换 Windows 入口。
+- 凭据只经专用更新/清除动作；成功和错误均不回显秘密。批量确认、费用补证、全市场候选、旧格式恢复均无入口。新维护动作只操作新格式隔离副本。正式 Windows 入口 `start-trading.cmd` 和 `main.py` 只安装上述新路由，恢复副本不切换运行目录。

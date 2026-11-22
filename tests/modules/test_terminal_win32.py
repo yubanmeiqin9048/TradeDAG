@@ -7,8 +7,8 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from app.host import SystemClock
 from contracts.terminal import TerminalCall
-from terminal.xiadan.adapter import SystemClock
 from terminal.xiadan.commands import CommandContext
 from terminal.xiadan.queries import QueryError
 from terminal.xiadan.win32 import XiadanWindows

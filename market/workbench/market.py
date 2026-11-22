@@ -221,3 +221,16 @@ class EltdxMarket(XshgCalendar):
             return result
 
         return self._slot.run(deadline, collect)
+
+    @property
+    def observation(self) -> tuple[datetime, bool] | None:
+        """
+        返回最近完成的读取时间和结果，未读取时为未知。
+        """
+        return self._slot.observation
+
+    def drain(self) -> None:
+        """
+        关闭 SDK 之前等候仍在执行的原生读取。
+        """
+        self._slot.drain()

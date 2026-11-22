@@ -2,7 +2,9 @@
 工作台离线主线。只在 HTTP、SDK 原生响应、窗口控件和时钟边界替换外部世界。
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from time import monotonic, sleep
@@ -14,6 +16,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app.host import open_workbench
+from storage.workbench import WorkbenchDatabase
 from tests.modules.test_workbench_data import payload
 from tests.modules.test_workbench_execution import Clock
 from tests.modules.test_workbench_xiadan import Control
@@ -155,7 +158,7 @@ class Scene:
 
 
 def source(key, wait=None):
-    return {"kind": "source", "strategy_id": key, "wait_until": wait}
+    return {"kind": "source", "strategy_id": key, "wait_until": wait, "poll_seconds": 1}
 
 
 def trade(unit=None, priority=0, confirmation="manual"):
@@ -212,6 +215,8 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
             500,
             5,
         )
+        observed = s.call("POST", "status/refresh")
+        assert all(v["state"] == "available" and v["checked_at"] for v in observed if v["service"] != "calendar")
         assert not s.window.commands
         order = s.call("POST", "plans/" + plan["plan_id"] + "/confirm")
         assert s.window.commands == ["buy 000002 10.00 500 -notip"] and order["plan_id"] == plan["plan_id"]
@@ -278,21 +283,51 @@ def test_waiting_graph_does_not_block_competing_plans_and_restart_only_queries_o
     with scene.open() as s:
         unit = s.setup_unit("共享", 6000)
         s.pending.add("morning_star")
-        waiting = s.graph({"src": source("morning_star", "10:04:00"), "buy": trade(unit)}, [("src", "buy")])
+        waiting = s.graph({"src": source("morning_star", "10:20:00"), "buy": trade(unit)}, [("src", "buy")])
         ready = s.graph(
             {"a": source("auction_long"), "take": {"kind": "take", "count": 1}, "buy": trade(unit)},
             [("a", "take"), ("take", "buy")],
         )
-        wrun = s.run(*waiting, wait=False)
+        expired = s.run(*waiting, wait=False)
+        s.clock.at += timedelta(seconds=301)
+        until = monotonic() + 5
+        while s.call("GET", f"runs/{expired}")["status"] == "running" and monotonic() < until:
+            sleep(0.02)
+        assert s.call("GET", f"runs/{expired}")["status"] == "timed_out"
+        assert not s.window.commands
+        observing = s.run(*waiting, wait=False)
         first = s.run(*ready)
-        s.auction_codes = ["000002"]
-        second = s.run(*ready)
+        assert s.call("GET", f"runs/{observing}")["status"] == "running"
+        s.pending.clear()
+        s.clock.at += timedelta(seconds=1)
+        end = monotonic() + 5
+        while s.call("GET", f"runs/{observing}")["status"] == "running" and monotonic() < end:
+            sleep(0.02)
         plans = s.call("GET", "plans")["items"]
-        assert len(plans) == 2 and s.call("GET", f"runs/{wrun}")["status"] == "running"
-        order = s.call("POST", "plans/" + plans[0]["plan_id"] + "/confirm")
+        assert len(plans) == 2
+        s.pending.add("morning_star")
+        wrun = s.run(*waiting, wait=False)
+
+        def confirm(plan):
+            return s.http.post("plans/" + plan["plan_id"] + "/confirm", headers={"Idempotency-Key": "race"})
+
+        # 在隔离库强制真实 SQLite 写入失败，只通过 API 与窗口记录观察回滚结果。
+        db = WorkbenchDatabase.open(s.path)
+        with db.write() as tx:
+            tx.execute(
+                "CREATE TRIGGER reject_reservation AFTER INSERT ON wb_reservation BEGIN SELECT RAISE(ABORT,'offline failure'); END"
+            )
+        failed = confirm(plans[0])
+        assert failed.status_code == 503 and failed.json()["code"] == "commit_unknown"
+        assert not s.window.commands and s.call("GET", "orders")["total"] == s.call("GET", "reservations")["total"] == 0
+        with db.write() as tx:
+            tx.execute("DROP TRIGGER reject_reservation")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(confirm, plans))
+        assert sorted(r.status_code for r in responses) == [200, 409]
+        order = next(r.json() for r in responses if r.is_success)
         oid = order["order_id"]
-        refused = s.http.post("plans/" + plans[1]["plan_id"] + "/confirm", headers={"Idempotency-Key": "competing"})
-        assert refused.status_code == 409
+        loser = next(p["plan_id"] for p in plans if p["plan_id"] != order["plan_id"])
         assert len(s.window.commands) == 1
         original = s.call("GET", f"reservations?order_id={oid}")["items"]
         assert Decimal(original[0]["cash"]) == 5005
@@ -300,13 +335,16 @@ def test_waiting_graph_does_not_block_competing_plans_and_restart_only_queries_o
         copy = tmp_path / "restored"
         s.call("POST", f"backups/{saved}/restore", {"directory": str(copy)})
         assert s.call("GET", f"runs/{wrun}")["status"] == "running"
+        s.call("POST", f"workflows/{ready[0]}/pause")
+        s.call("PUT", f"workflows/{ready[0]}/authorization", {"authorized": False})
+        assert s.call("GET", f"reservations?order_id={oid}")["items"] == original
     for directory in [copy, scene.path]:
         with scene.open(directory) as s:
             assert s.call("GET", f"runs/{wrun}")["status"] == "interrupted"
             for wid, _ in [waiting, ready]:
                 assert not s.call("GET", f"workflows/{wid}")["authorized"]
-            assert {r["run_id"] for r in s.call("GET", f"workflows/{ready[0]}/runs")["items"]} == {first, second}
-            assert s.call("GET", "plans/" + plans[1]["plan_id"])["status"] == "invalid"
+            assert {r["run_id"] for r in s.call("GET", f"workflows/{ready[0]}/runs")["items"]} == {first}
+            assert s.call("GET", "plans/" + loser)["status"] == "invalid"
             assert s.call("GET", f"reservations?order_id={oid}")["items"] == original
             assert s.call("GET", f"orders/{oid}/evidence")["total"] >= 2
             assert s.call("GET", f"runs/{first}/results")["total"] == 3

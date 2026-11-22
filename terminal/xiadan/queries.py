@@ -3,25 +3,17 @@ xiadan 表格转换及四类账户覆盖，不关联本地委托或进行业务�
 """
 
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from contracts.common import Exchange, Security, Side
 from contracts.terminal import (
     AccountPosition,
-    AccountSnapshot,
-    EvidenceKind,
     ExternalOrderReference,
     FillEvidence,
-    HistoryCoverage,
     OrderEvidence,
     OrderStatus,
-    QueryCoverage,
-    QueryRequest,
-    QueryResult,
 )
-
-SHANGHAI = timezone(timedelta(hours=8))
 
 
 class QueryError(ValueError):
@@ -228,36 +220,3 @@ def fills(text: str, account_id: str, day: date) -> tuple[FillEvidence, ...]:
             raise QueryError("成交表包含重复身份。")
         result.append(item)
     return tuple(result)
-
-
-def valid_time(start: datetime, end: datetime, now: datetime, day: date, elapsed: float) -> bool:
-    """
-    年龄及跨度使用五秒闭区间；带时区墙钟和单调耗时均须有效且不跨日。
-    """
-    return (
-        all(value.tzinfo is not None and value.utcoffset() is not None for value in (start, end, now))
-        and all(value.astimezone(SHANGHAI).date() == day for value in (start, end, now))
-        and timedelta(0) <= end - start <= timedelta(seconds=5)
-        and timedelta(0) <= now - start <= timedelta(seconds=5)
-        and 0 <= elapsed <= 5
-    )
-
-
-def failed_result(account_id: str, request: QueryRequest, now: datetime, reason: str) -> QueryResult:
-    """
-    失败保留各类失败覆盖，空集合不代表账户没有记录。
-    """
-    coverage = tuple(QueryCoverage(kind, request.trading_date, now, now, False, reason) for kind in EvidenceKind)
-    account = AccountSnapshot(account_id, request.trading_date, now, now, None, False, reason)
-    return QueryResult(account_id, request.trading_date, False, (), (), reason, account, (), coverage, history(request))
-
-
-def history(request: QueryRequest) -> HistoryCoverage | None:
-    """
-    当前 Windows 协议不支持历史，不能用当日覆盖充当历史范围。
-    """
-    if request.history_start is None or request.history_end is None:
-        return None
-    return HistoryCoverage(
-        request.history_start, request.history_end, None, None, False, "当前 xiadan 协议不支持历史范围。"
-    )

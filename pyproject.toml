@@ -10,14 +10,11 @@ requires-python = ">=3.12"
 license-files = ["third_party/*.txt"]
 dependencies = [
   "fastapi>=0.115,<1",
-  "pydantic>=2.10,<3",
+  "pydantic>=2.12,<3",
   "uvicorn>=0.34,<1",
-  "SQLAlchemy>=2.0,<3",
-  "alembic>=1.15,<2",
-  "APScheduler>=3.11,<4",
   "httpx>=0.28,<1",
   "eltdx==3.3.5",
-  "baostock==0.9.4",
+  "exchange-calendars==4.13.3",
   "tzdata>=2025.1",
   "pywinauto==0.6.9",
 ]
@@ -32,8 +29,8 @@ include-package-data = false
 [tool.setuptools.packages.find]
 where = ["."]
 include = [
-  "contracts", "contracts.*", "core", "core.*", "pools", "pools.*",
-  "factors", "factors.*", "market", "market.*", "market_rules", "market_rules.*",
+  "contracts", "contracts.*",
+  "factors", "factors.*", "market", "market.*",
   "portfolio", "portfolio.*", "execution_rules", "execution_rules.*",
   "terminal", "terminal.*", "storage", "storage.*",
   "scheduler", "scheduler.*", "management", "management.*", "app", "app.*", "web",
@@ -42,7 +39,6 @@ namespaces = false
 
 [tool.setuptools.package-data]
 web = ["static/*", "static/assets/*"]
-"storage.sqlite" = ["migrations/*.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

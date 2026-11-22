@@ -7,9 +7,9 @@ from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from sqlite3 import Connection
+from sqlite3 import Connection, DatabaseError
 from threading import Event, Thread
-from typing import Any
+from typing import Any, cast
 
 import httpx
 from eltdx import TdxClient
@@ -20,7 +20,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.data_directory import DataDirectory
+from app.workbench import ProductionFactory, assemble
 from contracts.common import Clock
+from contracts.errors import StorageUnavailable
 from contracts.workbench.common import Problem, Rejected
 from execution_rules.workbench import WorkbenchExecution
 from execution_rules.workbench.api import router as execution_router
@@ -30,6 +32,7 @@ from factors.workbench.api import create_router as formula_router
 from factors.workbench.service import FormulaService, initialize_tables
 from management.web import mount_web
 from management.workbench_admin import router as admin_router
+from management.workbench_api import openapi_contract
 from management.workbench_http import contract_body, local_only
 from market.workbench.api import router as source_router
 from market.workbench.market import EltdxMarket
@@ -39,10 +42,10 @@ from portfolio.workbench.ledger import WorkbenchLedger
 from portfolio.workbench.storage import initialize_schema as ledger_schema
 from scheduler.workbench.api import router as workflow_router
 from scheduler.workbench.service import WorkflowService
-from scheduler.workbench.store import SubmissionGate, WorkflowReferences, create_tables
+from scheduler.workbench.store import create_tables
 from storage.workbench import FormatError, WorkbenchDatabase
 from storage.workbench_backups import Backups
-from storage.workbench_settings import Settings
+from storage.workbench_settings import ConnectionId, Settings
 
 
 class SystemClock:
@@ -114,18 +117,19 @@ def open_workbench(
             )
             stack.callback(client.close)
         market = EltdxMarket(clock, client=client)
+        stack.callback(market.drain)
         windows = control or WorkbenchWindows(Path(path))
-        stack.callback(windows.close)
         terminal = WorkbenchXiadanTerminal(db, account if path else "", clock, control=windows)
-        refs = WorkflowReferences()
-        formulas = FormulaService(db, refs)
+        stack.callback(terminal.close)
 
-        def unit_references(tx: Connection, unit_id: str) -> tuple[str, ...]:
-            return refs.unit_references(tx, unit_id) + execution.unit_references(tx, unit_id)
+        def observation(kind: ConnectionId) -> tuple[datetime, bool] | None:
+            return {"eltdx": market, "gushi": sources, "xiadan": terminal}[kind].observation
 
-        ledger = WorkbenchLedger(db, market, terminal, clock, unit_references=unit_references)
-        execution = WorkbenchExecution(db, SubmissionGate(), ledger, market, terminal, clock)
-        workflows = WorkflowService(db, sources, market, formulas, ledger, execution, clock)
+        services = assemble(db, clock, sources, market, terminal, ProductionFactory())
+        workflows = cast(WorkflowService, services.workflows)
+        execution = cast(WorkbenchExecution, services.execution)
+        ledger = cast(WorkbenchLedger, services.ledger)
+        formulas = cast(FormulaService, services.formulas)
         stack.callback(workflows.close)
         workflows.recover(clock.now().astimezone(BEIJING).date())
         execution.recover()
@@ -147,9 +151,10 @@ def open_workbench(
             stack.callback(worker.join)
             stack.callback(stop.set)
         app = FastAPI(dependencies=[Depends(contract_body)], docs_url=None, redoc_url=None)
+        app.openapi = openapi_contract
         app.middleware("http")(local_only(port))
         for router in (
-            admin_router(settings, Backups(db, settings), market, clock),
+            admin_router(settings, Backups(db, settings), market, clock, observation),
             source_router(sources, clock),
             formula_router(formulas, market, ledger, clock),
             workflow_router(workflows),
@@ -182,6 +187,23 @@ def open_workbench(
                 else 409
             )
             return _problem(exc.problem, status)
+
+        @app.exception_handler(StorageUnavailable)
+        async def unavailable(request: Request, exc: StorageUnavailable) -> JSONResponse:
+            return _problem(Problem("busy", "隔离目录不能取得本机独占锁"), 409)
+
+        @app.exception_handler(DatabaseError)
+        async def database_error(request: Request, exc: DatabaseError) -> JSONResponse:
+            problem = (
+                Problem("read_failed", "数据库读取失败")
+                if request.method == "GET"
+                else Problem("commit_unknown", "数据库写入未确认，请按原身份重新核对")
+            )
+            return _problem(problem, 503)
+
+        @app.exception_handler(OSError)
+        async def filesystem_error(request: Request, exc: OSError) -> JSONResponse:
+            return _problem(Problem("read_failed", "本机文件操作未完成，请检查现场"), 503)
 
         @app.exception_handler(RequestValidationError)
         async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:

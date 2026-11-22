@@ -65,6 +65,7 @@ class WorkbenchXiadanTerminal:
     def __init__(self, uow: UnitOfWork, account_id: str, clock: Clock, *, control: FundsControl) -> None:
         self.uow, self.account_id, self.clock, self.control = uow, account_id, clock, control
         self._slot = Lock()
+        self.observation: tuple[datetime, bool] | None = None
         self._late_lock = Lock()
         self._late: dict[str, OrderEvidence] = {}
 
@@ -176,8 +177,10 @@ class WorkbenchXiadanTerminal:
         try:
             snapshot = self._call(deadline, read)
             self._binding(establish=True)
+            self.observation = (self.clock.now(), True)
             return snapshot
         except Exception as exc:
+            self.observation = (self.clock.now(), False)
             raise Rejected(Problem("read_failed", "终端资金、持仓、冻结或会话证据不完整")) from exc
 
     @staticmethod
@@ -340,3 +343,10 @@ class WorkbenchXiadanTerminal:
             return self._call(deadline, once)
         except BeforeSendError as exc:
             raise Rejected(Problem("unsupported", "撤单在发送点之前停止")) from exc
+
+    def close(self) -> None:
+        """
+        等候所有已跨入窗口线程的工作退出再释放控件引用；不退出用户终端。
+        """
+        with self._slot:
+            self.control.close()
