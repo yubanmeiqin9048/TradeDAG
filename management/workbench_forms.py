@@ -1,0 +1,207 @@
+"""
+工作台管理表单及专用视图。业务资源直接使用 contracts.workbench，连接秘密只可写不可读。
+"""
+
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+from contracts.workbench.common import Security, Subject
+from contracts.workbench.data import Stamp
+from contracts.workbench.formulas import Definition, FormulaUse
+from contracts.workbench.ledger import AccountHolding
+
+
+class Form(BaseModel):
+    """
+    管理调用拒绝未知字段，不让调用方把草稿或数量混入确认命令。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class Name(Form):
+    """
+    创建、复制或重命名资源所用的展示名称。
+    """
+
+    name: str = Field(min_length=1, description="展示名称")
+
+
+class Permission(Form):
+    """
+    单图显式切换真实提交许可。
+    """
+
+    authorized: bool = Field(description="是否允许从新轮次提交")
+
+
+class Trigger(Form):
+    """
+    手动运行明确显示的保存修订；修订已变更则拒绝。
+    """
+
+    revision_id: str = Field(description="界面展示的已保存修订，不接受草稿")
+
+
+class NodeType(Form):
+    """
+    节点目录；具体字段和取值见 Graph 中同 kind 的配置模式。
+    """
+
+    kind: str = Field(description="节点类型，对应 Node.config.kind")
+    name: str = Field(description="节点类型中文名")
+    input_types: tuple[str, ...] = Field(description="允许的集合类型")
+
+
+class Validation(Form):
+    """
+    校验通过的结果；不通过返回带定位的 Problem。
+    """
+
+    valid: Literal[True] = Field(description="整份输入合法，尚未保存或提交")
+
+
+class Preset(Form):
+    """
+    命名预设；应用时复制参数至节点。
+    """
+
+    preset_id: str = Field(description="稳定预设身份")
+    formula_id: str = Field(description="当前公式身份")
+    name: str = Field(description="预设名称")
+    parameters: dict[str, float] = Field(description="实际参数值，不引用节点")
+
+
+class Trial(Form):
+    """
+    当前编辑定义的单对象试算，不产生轮次或计划。
+    """
+
+    definition: Definition = Field(description="整份待试算的公式文本、参数和输出定义")
+    use: FormulaUse = Field(description="选定输出、参数、周期及窗口")
+    subject: Subject = Field(description="一只证券或指定单元的一份持仓")
+
+
+class TrialValue(Form):
+    """
+    试算使用的实际口径和采集依据。
+    """
+
+    value: float = Field(description="双精度计算值，信号只能为零或一")
+    use: FormulaUse = Field(description="本次实际输入规范及参数")
+    inputs: tuple[Stamp, ...] = Field(description="已固定输入的采集依据")
+
+
+class AllocateLot(Form):
+    """
+    已有持仓归属须提供可核对的原始批次依据。
+    """
+
+    security: Security = Field(description="证券身份")
+    shares: int = Field(gt=0, description="分配股数")
+    bought: date = Field(description="买入成交日")
+    amount: Decimal = Field(description="买入金额，元")
+    fee: Decimal = Field(description="已确定的批次买入费用，元")
+
+
+class Allocation(Form):
+    """
+    从最新可归属资产分配至指定单元；不使用快照覆盖单元余额。
+    """
+
+    unit_id: str = Field(description="目标单元")
+    account_snapshot_id: str = Field(description="用于预览的账户证据")
+    cash: Decimal = Field(ge=0, description="拟分配现金，元")
+    lots: tuple[AllocateLot, ...] = Field(description="拟归属的已有持仓批次")
+
+
+class AllocationView(Form):
+    """
+    预览身份只允许确认一次；确认须重验账户事实和预占。
+    """
+
+    allocation_id: str = Field(description="归属预览和确认的稳定身份")
+    allocation: Allocation = Field(description="固定预览内容")
+    status: Literal["preview", "confirmed"] = Field(description="预览或已确认")
+
+
+class Unassigned(Form):
+    """
+    尚未归属的资产及外部账户差异。
+    """
+
+    account_snapshot_id: str = Field(description="账户证据身份")
+    cash: Decimal = Field(description="未分配现金，元")
+    holdings: tuple[AccountHolding, ...] = Field(description="未分配持仓，股")
+    differences: tuple[str, ...] = Field(description="待核对差异，受影响交易不得继续")
+
+
+class ConnectionSettings(Form):
+    """
+    可返回的非秘密连接设置。地址不得内嵌凭据，更新不隐式清除凭据。
+    """
+
+    endpoint: str = Field(description="来源、行情地址或终端位置，不含秘密")
+
+
+class ConnectionView(ConnectionSettings):
+    """
+    连接视图只暴露凭据是否存在。
+    """
+
+    connection_id: Literal["gushi", "eltdx", "xiadan"] = Field(description="连接身份")
+    credential_configured: bool = Field(description="已配置凭据，不代表真实连接通过")
+
+
+class Credential(Form):
+    """
+    仅接收秘密；禁止回显、日志记录或随业务快照传递。
+    """
+
+    secret: SecretStr = Field(description="替换此连接的必要凭据", json_schema_extra={"writeOnly": True})
+
+
+class ServiceStatus(Form):
+    """
+    各服务分别展示最近证据，不以系统总门禁代替。
+    """
+
+    service: Literal["gushi", "eltdx", "xiadan", "calendar", "scheduler", "reconciliation"] = Field(
+        description="服务身份"
+    )
+    state: Literal["available", "limited", "failed", "unknown", "open", "closed"] = Field(
+        description="可用性或日历判定"
+    )
+    checked_at: datetime | None = Field(description="最近检查时间；未检查为空")
+    reason: str | None = Field(description="脱敏后的受限原因")
+
+
+class Backup(Form):
+    """
+    新格式备份引用，不直接向管理 API 提供任意源文件的文本。
+    """
+
+    backup_id: str = Field(description="已创建备份的身份")
+    store_id: str = Field(description="原配对库身份")
+    format: Literal["trading.workbench.backup/1"] = Field(description="备份格式标识")
+
+
+class RestoreTarget(Form):
+    """
+    恢复仅允许独立的新目录，不覆盖旧现场。
+    """
+
+    directory: str = Field(description="隔离恢复的目标空目录")
+
+
+class Restored(RestoreTarget):
+    """
+    已验证并恢复的隔离副本，不表示已切换运行现场。
+    """
+
+    restore_id: str = Field(description="本次隔离恢复的稳定身份")
+    backup_id: str = Field(description="源备份身份")
+    store_id: str = Field(description="已恢复库身份")

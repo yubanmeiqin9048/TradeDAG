@@ -14,10 +14,8 @@ from contracts.errors import StorageUnavailable
 class DataDirectory:
     """
     构造不访问磁盘；装配在检查数据库前 acquire，关闭所有使用者后 close。
-    锁文件保留在目录中，避免删除锁文件导致不同进程锁住不同文件。
+    锁文件保留在同级目录中，避免删除锁文件导致不同进程锁住不同文件。
     """
-
-    LOCK_FILE = ".trading.lock"
 
     def __init__(self, path: Path) -> None:
         self.path = path.resolve()
@@ -36,7 +34,8 @@ class DataDirectory:
         if ctypes.windll.kernel32.GetDriveTypeW(self.path.anchor) == 4:
             raise StorageUnavailable("数据目录必须位于本机磁盘。")
         self.path.mkdir(parents=True, exist_ok=True)
-        file = (self.path / self.LOCK_FILE).open("a+b")
+        # 锁住目录的同级文件：未知现场不写入，空目录判定与初始化仍在同一把锁内。
+        file = self.path.with_name(f".{self.path.name}.workbench.lock").open("a+b")
         try:
             if file.seek(0, os.SEEK_END) == 0:
                 file.write(b"\0")

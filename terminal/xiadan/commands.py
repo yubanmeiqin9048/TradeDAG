@@ -6,21 +6,16 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
 from threading import Lock
 from typing import Protocol
 
-from contracts.common import Clock, Security, Side
+from contracts.common import Clock
 from contracts.terminal import (
-    CancelRequest,
     ExternalOrderReference,
     SendEvidence,
     SendStatus,
-    SubmitRequest,
     TerminalCall,
 )
-from terminal.xiadan.queries import QueryError
-from terminal.xiadan.queries import security as table_security
 
 
 class BeforeSendError(RuntimeError):
@@ -101,52 +96,6 @@ class CommandControl(Protocol):
         单次发送并返回本次回显或独立证据，禁止内部重试。
         """
         ...
-
-
-def validate_order(security: Security, side: Side, quantity: int, price: Decimal) -> None:
-    """
-    只接受六位普通股票代码、整数股数及有限正元限价。
-    """
-    if (
-        not re.fullmatch(r"[0-9]{6}", security.code)
-        or side not in (Side.BUY, Side.SELL)
-        or type(quantity) is not int
-        or quantity <= 0
-        or not isinstance(price, Decimal)
-        or not price.is_finite()
-        or price <= 0
-        or price % Decimal("0.01")
-    ):
-        raise BeforeSendError("委托证券、方向、整数股数或元限价无效。")
-    try:
-        table_security({"证券代码": security.code, "市场": security.exchange.value})
-    except QueryError:
-        raise BeforeSendError("委托证券代码与普通股票市场不一致。") from None
-
-
-def submit_command(request: SubmitRequest, account_id: str, day: date) -> str:
-    """
-    按原请求精确生成命令，不改变数量、价格或证券代码。
-    """
-    validate_order(request.security, request.side, request.quantity, request.limit_price)
-    if request.account_id != account_id or request.order_date != day:
-        raise BeforeSendError("提交账户或原委托日与当前会话不一致。")
-    return f"{request.side.value} {request.security.code} {request.limit_price:.2f} {request.quantity} -notip"
-
-
-def cancel_command(request: CancelRequest, account_id: str, day: date) -> str:
-    """
-    当前 xiadan cancel -h 仅能精确处理当前原委托日，跨日禁止发送。
-    """
-    validate_order(request.security, request.side, request.quantity, request.limit_price)
-    ref = request.reference
-    if (
-        ref.account_id != account_id
-        or ref.order_date != day
-        or not re.fullmatch(r"[a-zA-Z0-9_-]+", ref.contract_number)
-    ):
-        raise BeforeSendError("撤单需要当前原委托日、绑定账户及完整原文合同号。")
-    return f"cancel -h {ref.contract_number}"
 
 
 def response_evidence(

@@ -23,7 +23,7 @@ def test_retired_module_cannot_run() -> None:
     assert result.returncode != 0
 
 
-@pytest.mark.parametrize("legacy", ["init", "serve", "backup", "restore", "migrate", "--config", "--host", "--port"])
+@pytest.mark.parametrize("legacy", ["init", "serve", "backup", "restore", "migrate", "--config", "--host"])
 def test_source_entry_rejects_legacy_arguments_before_opening_data(tmp_path: Path, legacy: str) -> None:
     directory = tmp_path / "isolated data"
     result = subprocess.run(

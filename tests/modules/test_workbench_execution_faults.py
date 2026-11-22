@@ -1,0 +1,133 @@
+"""
+隔离新库中注入驱动提交故障；只从服务结果、账本替身和终端发送观察后果。
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import timedelta
+from decimal import Decimal as D
+from pathlib import Path
+from sqlite3 import OperationalError
+from threading import Barrier
+
+import pytest
+
+from contracts.workbench.common import Rejected
+from contracts.workbench.execution import Batch, Fill, OrderEvidence
+from contracts.workbench.workflows import Pricing, TradeRule
+from execution_rules.workbench import WorkbenchExecution
+from tests.modules.test_workbench_execution import Scene
+
+
+class FaultyDriver:
+    def __init__(self, db, mode):
+        self.db, self.mode = db, mode
+
+    def read(self):
+        return self.db.read()
+
+    @contextmanager
+    def write(self):
+        mode, self.mode = self.mode, None
+        with self.db.write() as tx:
+            yield tx
+            if mode == "before":
+                raise OperationalError("模拟提交前中断")
+        if mode == "after":
+            raise OperationalError("模拟提交回执丢失")
+
+
+@pytest.mark.parametrize("mode", ["before", "after"])
+def test_unconfirmed_commit_never_calls_terminal(tmp_path: Path, mode):
+    s = Scene(tmp_path / "db")
+    (p,) = s.execution.plan_batch(Batch("b", "w", "r", (s.intent("600001", "n", 1),)))
+    ex = WorkbenchExecution(FaultyDriver(s.db, mode), s.gate, s.books, s.market, s.terminal, s.clock)
+    if mode == "before":
+        with pytest.raises(Rejected, match="事务未确认"):
+            ex.confirm_plan(p.plan_id)
+        assert s.execution.get_plan(p.plan_id).status == "pending"
+    else:
+        o = ex.confirm_plan(p.plan_id)
+        assert (o.send_state, o.reconciliation) == ("possibly_sent", "needs_evidence")
+        assert s.execution.confirm_plan(p.plan_id) == o
+    with s.db.read() as tx:
+        assert tx.execute("SELECT count(*) FROM ledger_events").fetchone() == (int(mode == "after"),)
+    assert not s.terminal.sent
+
+
+@pytest.mark.parametrize("mode", ["before", "after"])
+def test_unconfirmed_fill_commit_rereads_stable_evidence(tmp_path: Path, mode):
+    s = Scene(tmp_path / "db")
+    (p,) = s.execution.plan_batch(Batch("b", "w", "r", (s.intent("600001", "n", 1),)))
+    o = s.execution.confirm_plan(p.plan_id)
+    ex = WorkbenchExecution(FaultyDriver(s.db, mode), s.gate, s.books, s.market, s.terminal, s.clock)
+    now = s.clock.at
+    f = Fill("f", o.order_id, "007", now.date(), 100, D(990))
+    e = OrderEvidence("e", o.order_id, "007", now, now.date(), "原始券商明细", "accepted", 100, None, (f,))
+    if mode == "before":
+        with pytest.raises(Rejected) as err:
+            ex.reconcile_order(o.order_id, e)
+        assert err.value.problem.code == "commit_unknown"
+        assert s.execution.get_order(o.order_id).filled_shares == 0
+    else:
+        assert ex.reconcile_order(o.order_id, e).filled_shares == 100
+    assert s.execution.reconcile_order(o.order_id, e).filled_shares == 100
+
+
+@pytest.mark.parametrize(
+    ("pricing", "hour", "minute", "flags", "expected"),
+    [
+        (Pricing("bid", 5), 10, 30, {}, D(14)),
+        (Pricing("ask", 2), 10, 30, {}, D(11)),
+        (Pricing("ask", 6), 10, 30, {}, None),
+        (Pricing("ask", 1), 9, 27, {"pre_submit": True}, None),
+        (Pricing("fixed", price=D(10)), 9, 27, {}, None),
+        (Pricing("open"), 9, 27, {"pre_submit": True}, None),
+        (Pricing("previous_close", offset_pct=D(1)), 9, 27, {"pre_submit": True}, D("10.10")),
+        (Pricing("upper_limit"), 9, 15, {"opening_auction": True}, D(15)),
+        (Pricing("lower_limit"), 14, 57, {"closing_auction": True}, D(8)),
+        (Pricing("lower_limit"), 15, 0, {"closing_auction": True}, None),
+        (Pricing("fixed", price=D("10.001")), 10, 0, {}, None),
+        (Pricing("fixed", price=D(16)), 10, 0, {}, None),
+    ],
+)
+def test_price_and_phase_contract(tmp_path: Path, pricing, hour, minute, flags, expected):
+    s = Scene(tmp_path / "db")
+    s.clock.at = s.clock.at.replace(hour=hour, minute=minute, second=45)
+    rule = TradeRule(1, pricing, "auto", **flags)
+    batch = Batch("b", "w", "r", (s.intent("600001", "n", 1, rule),), 17)
+    plans = s.execution.plan_batch(batch)
+    if expected is None:
+        assert plans == () and not s.terminal.sent
+    else:
+        (p,) = plans
+        assert p.limit_price == expected and p.status == "submitted" and len(s.terminal.sent) == 1
+        assert p.deadline == s.clock.at + timedelta(seconds=17)
+
+
+def test_concurrent_confirmation_returns_the_same_precommitted_original(tmp_path: Path, monkeypatch):
+    s = Scene(tmp_path / "db")
+    (p,) = s.execution.plan_batch(Batch("b", "w", "r", (s.intent("600001", "n", 1),)))
+    rendezvous = Barrier(2, timeout=3)
+    snapshot = s.terminal.account
+
+    def account(deadline):
+        rendezvous.wait()
+        return snapshot(deadline)
+
+    monkeypatch.setattr(s.terminal, "account", account)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = tuple(workers.map(s.execution.confirm_plan, (p.plan_id, p.plan_id)))
+    assert len({o.order_id for o in results}) == 1
+    assert s.terminal.sent == [results[0].order_id]
+
+
+def test_does_not_replace_failed_first_target_or_rebalance(tmp_path: Path):
+    s = Scene(tmp_path / "db")
+    s.books.config = replace(s.books.config, max_holdings=2)
+    a = s.intent("600001", "a", 0, TradeRule(0, Pricing("open")))
+    b = s.intent("600002", "b", 1)
+    c = s.intent("600003", "c", 2)
+    (p,) = s.execution.plan_batch(Batch("b", "w", "r", (a, b, c)))
+    assert p.position == b.position and p.shares == 2900
