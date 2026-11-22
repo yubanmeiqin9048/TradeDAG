@@ -14,7 +14,7 @@ python -m venv .venv
 
 在浏览器中打开 <http://127.0.0.1:8765>。不指定目录时使用 `%LOCALAPPDATA%\TradingWorkbench`。可用 `--port` 选择未占用端口；不能指定非回环地址或启动多个 worker。已有 `web/static` 产物，无需启动 Node。调试或使用共享虚拟环境时，用其 `python.exe main.py --data-dir ... --port ...`，进入同一正式入口。退出使用 `Ctrl+C`，等待进程结束。不要删除目录同级的 `.目录名.workbench.lock`；锁随进程退出释放。
 
-只在新的本机空目录初始化。重开必须有配对的 `workbench.json` 和 `workbench.sqlite3`。不要混用不同实例的文件，不在旧库上升级，不加载旧 Python 选股代码。**已有账户或旧现场先读[停机与隔离恢复指南](docs/deployment/windows-acceptance.md)。**
+本次采用新格式空目录起步，重开使用配对的 `workbench.json` 和 `workbench.sqlite3`；旧配置、数据库及 Python 选股代码不做兼容迁移。
 
 ## 从设置到核对
 
