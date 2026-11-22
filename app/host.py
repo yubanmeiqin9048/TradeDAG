@@ -27,6 +27,7 @@ from execution_rules.workbench.store import initialize_schema as execution_schem
 from execution_rules.workbench.xiadan import FundsControl, WorkbenchWindows, WorkbenchXiadanTerminal
 from factors.workbench.api import create_router as formula_router
 from factors.workbench.service import FormulaService, initialize_tables
+from management.workbench_admin import router as admin_router
 from market.workbench.api import router as source_router
 from market.workbench.market import EltdxMarket
 from market.workbench.sources import BEIJING, GushiSources
@@ -36,7 +37,9 @@ from portfolio.workbench.storage import initialize_schema as ledger_schema
 from scheduler.workbench.api import router as workflow_router
 from scheduler.workbench.service import WorkflowService
 from scheduler.workbench.store import SubmissionGate, WorkflowReferences, create_tables
-from storage.workbench import WorkbenchDatabase
+from storage.workbench import FormatError, WorkbenchDatabase
+from storage.workbench_backups import Backups
+from storage.workbench_settings import Settings
 
 
 class SystemClock:
@@ -62,6 +65,9 @@ def _schema(tx: Connection) -> None:
     create_tables(tx)
     ledger_schema(tx)
     execution_schema(tx)
+    tx.execute(
+        "CREATE TABLE wb_restore(backup TEXT, command TEXT, destination TEXT NOT NULL, PRIMARY KEY(backup, command))"
+    )
 
 
 def _problem(problem: Problem, status: int) -> JSONResponse:
@@ -84,24 +90,30 @@ def open_workbench(
     clock = clock or SystemClock()
     with ExitStack() as stack:
         directory = stack.enter_context(DataDirectory(directory)).path
+        if (directory / "manifest.json").exists():
+            raise FormatError("备份不是运行现场，请先隔离恢复")
         db = (
             WorkbenchDatabase.open(directory)
             if any(directory.iterdir())
             else WorkbenchDatabase.initialize(directory, _schema)
         )
-        sources = GushiSources(clock, token="", transport=transport)
+        settings = Settings(db)
+        endpoint, token = settings.parameters("gushi")
+        server, _ = settings.parameters("eltdx")
+        path, account = settings.parameters("xiadan")
+        sources = GushiSources(clock, token=token, endpoint=endpoint, transport=transport)
         stack.callback(sources.close)
         if client is None:
             client = TdxClient(
-                transport=SocketTransport(timeout=4, heartbeat_interval=None),
+                transport=SocketTransport(hosts=[server] if server else None, timeout=4, heartbeat_interval=None),
                 probe_hosts=False,
                 heartbeat_interval=None,
             )
             stack.callback(client.close)
         market = EltdxMarket(clock, client=client)
-        windows = control or WorkbenchWindows(Path())
+        windows = control or WorkbenchWindows(Path(path))
         stack.callback(windows.close)
-        terminal = WorkbenchXiadanTerminal(db, "", clock, control=windows)
+        terminal = WorkbenchXiadanTerminal(db, account if path else "", clock, control=windows)
         refs = WorkflowReferences()
         formulas = FormulaService(db, refs)
 
@@ -116,6 +128,7 @@ def open_workbench(
         execution.recover()
         app = FastAPI()
         for router in (
+            admin_router(settings, Backups(db, settings), market, clock),
             source_router(sources, clock),
             formula_router(formulas, market, ledger, clock),
             workflow_router(workflows),
