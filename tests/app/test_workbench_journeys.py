@@ -216,7 +216,11 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
             5,
         )
         observed = s.call("POST", "status/refresh")
-        assert all(v["state"] == "available" and v["checked_at"] for v in observed if v["service"] != "calendar")
+        assert all(
+            v["state"] == "available" and v["checked_at"]
+            for v in observed
+            if v["service"] in {"gushi", "eltdx", "xiadan"}
+        )
         assert not s.window.commands
         order = s.call("POST", "plans/" + plan["plan_id"] + "/confirm")
         assert s.window.commands == ["buy 000002 10.00 500 -notip"] and order["plan_id"] == plan["plan_id"]

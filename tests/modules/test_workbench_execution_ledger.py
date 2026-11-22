@@ -68,5 +68,5 @@ def test_isolated_ledger_execution_commit_and_late_remainder(tmp_path: Path, mon
         complete = ledger.get_unit(tx, u.unit_id)
         assert (complete.cash, complete.reserved_cash) == (3002, 0)
         assert ledger.positions(tx, ())[0].shares == 300
-        assert {lot.fill_id: lot.remaining_fee for lot in ledger.lots(tx, ())} == {"a": D(5), "b": D(0)}
+        assert {lot.remaining_shares: lot.remaining_fee for lot in ledger.lots(tx, ())} == {100: D(5), 200: D(0)}
         assert ledger.reservations(tx, ())[0].status == "released"

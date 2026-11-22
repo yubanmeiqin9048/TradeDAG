@@ -120,7 +120,10 @@ class Backups:
             raise Rejected(Problem("busy", "目标必须是独立绝对路径"))
         with self.settings.lock:
             backup = self.verify(identity)
-            result = Restored(directory=str(target), backup_id=identity, store_id=backup.store_id)
+            restore_id = uuid5(self.db.store_id, f"restore/{identity}/{key}").hex
+            result = Restored(
+                directory=str(target), backup_id=identity, store_id=backup.store_id, restore_id=restore_id
+            )
             with self.db.read() as tx:
                 prior = tx.execute(
                     "SELECT destination FROM wb_restore WHERE backup=? AND command=?", (identity, key)
@@ -130,16 +133,44 @@ class Backups:
                     raise Rejected(Problem("busy", "同一恢复命令不能更换目录"))
                 return result
             with DataDirectory(target), TemporaryDirectory(dir=target.parent) as stage:
-                if any(target.iterdir()):
-                    raise Rejected(Problem("busy", "隔离恢复不覆盖非空目录"))
-                copy = Path(stage) / "verified"
-                copy.mkdir()
-                for name in (*FILES, "manifest.json"):
-                    shutil.copyfile(self.root / identity / name, copy / name)
-                self._verify(copy, identity)
-                (copy / "manifest.json").unlink()
-                target.rmdir()
-                copy.rename(target)
-            with self.db.write() as tx:
-                tx.execute("INSERT INTO wb_restore VALUES (?,?,?)", (identity, key, str(target)))
+                hashes = {name: _digest(self.root / identity / name) for name in FILES}
+                expected = json.dumps(hashes, sort_keys=True)
+                occupied = any(target.iterdir())
+                with self.db.write() as tx:
+                    tx.execute(
+                        "CREATE TABLE IF NOT EXISTS wb_restore_intent(id TEXT PRIMARY KEY, destination TEXT NOT NULL, hashes TEXT NOT NULL)"
+                    )
+                    intent = tx.execute(
+                        "SELECT destination,hashes FROM wb_restore_intent WHERE id=?", (restore_id,)
+                    ).fetchone()
+                    if intent and intent != (str(target), expected):
+                        raise Rejected(Problem("busy", "恢复意图已绑定其他目录或备份内容"))
+                    if not intent:
+                        if occupied:
+                            raise Rejected(Problem("busy", "隔离恢复不覆盖非空目录"))
+                        tx.execute("INSERT INTO wb_restore_intent VALUES (?,?,?)", (restore_id, str(target), expected))
+                marker = "restore.id"
+                if occupied:
+                    if (
+                        {p.name for p in target.iterdir()} != {*FILES, marker}
+                        or any(not p.is_file() or p.resolve() != p for p in target.iterdir())
+                        or (target / marker).read_bytes() != restore_id.encode("ascii")
+                        or any(_digest(target / n) != h for n, h in hashes.items())
+                    ):
+                        raise Rejected(Problem("busy", "目录不是本恢复意图发布的完整副本，不覆盖"))
+                else:
+                    copy = Path(stage) / "verified"
+                    copy.mkdir()
+                    for name in (*FILES, "manifest.json"):
+                        shutil.copyfile(self.root / identity / name, copy / name)
+                    self._verify(copy, identity)
+                    if any(_digest(copy / n) != h for n, h in hashes.items()):
+                        raise Rejected(Problem("format_mismatch", "备份内容在恢复时改变"))
+                    (copy / "manifest.json").unlink()
+                    (copy / marker).write_text(restore_id, encoding="utf-8")
+                    target.rmdir()
+                    copy.rename(target)
+                with self.db.write() as tx:
+                    tx.execute("INSERT INTO wb_restore VALUES (?,?,?)", (identity, key, str(target)))
+                    tx.execute("DELETE FROM wb_restore_intent WHERE id=?", (restore_id,))
             return result

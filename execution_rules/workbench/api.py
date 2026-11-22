@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 
 from contracts.workbench.common import Page, Problem, Rejected
-from contracts.workbench.execution import Batch, Fill, Order, OrderEvidence, Plan
+from contracts.workbench.execution import Batch, BookedFill, Fill, Order, OrderEvidence, Plan
 
 from .service import WorkbenchExecution
 from .store import BATCHES, EVIDENCE, FILLS, ORDERS, PLANS
@@ -106,7 +106,7 @@ def router(execution: WorkbenchExecution) -> APIRouter:
         return execution.cancel_order(order_id, key)
 
     @api.get("/orders/{order_id}/fills", operation_id="order_fills")
-    def order_fills(order_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Fill]:
+    def order_fills(order_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[BookedFill]:
         with execution.uow.read() as tx:
             ORDERS.get(tx, order_id)
             return page(FILLS.select(tx, order_id=order_id), offset, limit)

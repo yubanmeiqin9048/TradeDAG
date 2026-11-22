@@ -117,7 +117,10 @@ export function History({
                               {active && (
                                 <>
                                   <Facts value={active} />
-                                  {active.status === "succeeded" && active.total === 0 && <p>成功空集</p>}
+                                  {active.status === "succeeded" && active.total === 0 && <p>{active.rejected_total ? "条件不满足" : "成功空集"}</p>}
+                                  {!!active.rejected_total && <List title="未通过筛选的成员" op="rejected_members" ids={{ result_id: active.result_id }}>
+                                    {(items) => <Members items={items} />}
+                                  </List>}
                                   {active.snapshot_ids.map((id) => (
                                     <button key={id} onClick={() => setSnap(id)}>
                                       查看公式快照 {id}

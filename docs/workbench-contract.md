@@ -20,6 +20,8 @@
 - 原始传输注入：gushi 以 `transport=` 接受 `httpx.BaseTransport`（测试用 `httpx.MockTransport`）；eltdx 以 `client=` 接受配置好的 SDK 客户端（测试替换其原生端点），不将 SDK 编码暴露给业务；xiadan 以 `control=` 接受命令/查询边界，可复用 `terminal.xiadan.win32.WindowControl`。业务线测试可直接替换 `Sources/MarketData/TradingTerminal`。P02 各服务实际在途最多一项，逻辑超时不释放仍在运行的原始调用。
 - 金额元，价格元/股，订单、成交和资产数量为整股；盘口/K 线量按股保留精度。`Decimal` 对外响应为十进制字符串；公式数值为双精度，公式量由股除以 100 得手，百分数 `5` 表示 5%，费率 `0.001` 表示千一。未读/未知不是零，不足证据不释放。
 
+人工凭证 `OrderEvidence.fills[].fill_id` 填原始券商成交编号，不填本地身份；`order_fills` 返回 `BookedFill.fill_id`（与账本批次相连）及 `broker_fill_id`。同库已核验账户、同原单同日的重复成交只入账一次。券商累计金额可核实时填 `cumulative_amount`（元），未知留空；不可用限价乘数量代填。
+
 `Batch.plan_seconds` 默认 60 秒，从生成计划时起算，与该计划各意图的绝对 `deadline` 取最早；排队、确认或重试不重置期限。
 
 `Ledger.units/positions/reservations` 的空单元筛选表示账户内全部记录。`Ledger.available_cash/available_shares` 使用传入快照及同事务内全账户活动预占，返回本次还能用于新原单的元/股，不代替单元现金、名额和批次限制。只有 `AccountSnapshot.order_freezes` 中已匹配本地原单的冻结证据才可抵扣重复占用，至多抵扣该原单剩余预占；总额或数量矛盾须拒绝。默认空元组表示没有已匹配证据，不以汇总冻结猜测原单。
@@ -30,7 +32,7 @@
 
 | 谁开启短事务 | 在同一 `tx` 内完成 | 必须在事务外 |
 | --- | --- | --- |
-| P03 定义保存 / P04 整图保存 | `uow.write()` 在读取前取得写权限；前者 `References.references` + 校验 + 更新，后者检查 `expected_revision_id` + `Formulas.validate_use` + 整图新修订。冲突不写。 | 解析可预计算，但不能用事务外引用或版本检查代替事务内重验。 |
+| P03 定义保存 / P04 整图保存 | `uow.write()` 在读取前取得写权限；来源目录在事务外读取；存储事务仍重验回执及预期修订。前者 `References.references` + 校验 + 更新，后者检查 `expected_revision_id` + `Formulas.validate_use` + 整图新修订。冲突不写。 | 解析可预计算，但不能用事务外引用或版本检查代替事务内重验。 |
 | P04 接纳触发 / 控制 | 同触发身份去重、轮次/修订和 `Formulas.snapshot` 一致固定。暂停、关授权或归档与 `Execution.invalidate_unsent(tx, ...)` 同写；不使可能已发原单失效。 | 发布等待、行情和公式队列均消耗原期限，不持写锁。 |
 | P06 单账户规划 / 发送 | 串行规划；固定计划待确认不预占。实际发送前，在写事务重验 `WorkflowGate.require_submission`、期限和最新资源；同写稳定原单、`Ledger.reserve`、可能已发认知，**提交成功后**才调用 `TradingTerminal.send`。 | 行情、时段及账户证据先采集。提交结果不明先按稳定身份重开核对，不盲重试；终端超时不重发。 |
 | P06 接受成交或终结证据 | 同写成交唯一身份、累计原单进度、`Ledger.apply_fill`（含累计规则费用差额、单元现金/份额、批次及预占）。重复成交不再次调用记账。仅充分证据支持时 `Ledger.release_remainder`。任一步失败整笔回滚。 | 原单查询/撤单/补充证据获取；撤单请求、过期、收盘或日终均不等于终结。 |
@@ -42,7 +44,7 @@
 
 在项目虚拟环境中执行 `python -m management.workbench_api` 可输出完整 OpenAPI 3.1 JSON，不启动 HTTP 服务、不创建目录、不连接终端。路径前缀 `/api/workbench`；表单及视图见 [`workbench_forms.py`](../management/workbench_forms.py)。`tags` 指明实现方。静态动作路径优先于同级参数路径注册（例如 `/formulas/trial`）。
 
-- 列表 `offset` 从 0 开始、`limit` 默认 50；返回 `Page(items,total,refreshed_at)`。轮次列表最新在前；节点成员按完整已保存结果顺序分页。状态、空集及错误不由页长度推断。
+- 列表 `offset` 从 0 开始、`limit` 默认 50；返回 `Page(items,total,refreshed_at)`。轮次列表最新在前；节点成员按完整已保存结果顺序分页。状态、空集及错误不由页长度推断。筛选节点 `total` 只计通过者；`rejected_total` 及 `rejected_members` 分页保存未通过成员的输出、条件与原排名，不交给下游。
 - 每个非 GET 操作带 `Idempotency-Key`。业务命令按操作和目标限定身份，重试同一键和相同内容返回原资源，不重分配/记账/发送；同键不同内容返回 409。查询型试算/校验可重算，不能产生轮次或交易。重复确认即使换键也不创建第二张原单。`PUT /formulas/{formula_id}` 创建或更新当前定义，路径身份必须与正文相符，导入文本走同一校验；无发布/升级动作。
 - 200 返回操作对应资源；404 身份不存在，409 修订、状态、授权、占用等业务冲突，422 不合法字段/证据，503 读取失败或提交未知。错误正文直接是 `Problem`，不是带 `detail` 的框架默认结构。修订冲突带预期/当前身份；引用/计算错误带位置。服务端负责这些拒绝；隐藏按钮不是授权验证。
 - 凭据只经专用更新/清除动作；成功和错误均不回显秘密。批量确认、费用补证、全市场候选、旧格式恢复均无入口。新维护动作只操作新格式隔离副本。正式 Windows 入口 `start-trading.cmd` 和 `main.py` 只安装上述新路由，恢复副本不切换运行目录。

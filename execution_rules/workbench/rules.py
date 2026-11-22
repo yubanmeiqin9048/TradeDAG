@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 
-from contracts.workbench.common import Problem, Rejected, Security
+from contracts.workbench.common import Problem, Rejected, Security, market_for
 from contracts.workbench.data import Quote, SecurityFacts, Stamp
 from contracts.workbench.workflows import TradeRule
 
@@ -45,15 +45,12 @@ def quantity_rule(security: Security) -> tuple[int, int, int]:
     返回普通股限价单的最低股数、增量及含端点单笔上限。
     """
     code = security.code
-    if len(code) == 6 and code.isascii() and code.isdigit():
-        if security.market == "SH" and code.startswith("688"):
+    if market_for(code) == security.market:
+        if code.startswith("688"):
             return 200, 1, 100_000
-        if security.market == "SZ" and code.startswith(("300", "301")):
+        if code.startswith(("300", "301")):
             return 100, 100, 300_000
-        if (security.market == "SZ" and code.startswith(("000", "001", "002", "003"))) or (
-            security.market == "SH" and code.startswith(("600", "601", "603", "605"))
-        ):
-            return 100, 100, 1_000_000
+        return 100, 100, 1_000_000
     raise Rejected(Problem("unsupported", "证券不属于支持的沪深普通股票"))
 
 

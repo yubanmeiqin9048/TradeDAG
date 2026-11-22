@@ -4,12 +4,16 @@
 
 from collections.abc import Callable
 from concurrent.futures import Future
+from contextvars import ContextVar
 from datetime import datetime
 from threading import Lock, Thread
 from time import monotonic
+from typing import Any
 
 import httpx
+from eltdx import TdxClient
 from eltdx.exceptions import ResponseTimeoutError, TransportError
+from eltdx.transport import SocketTransport
 
 from contracts.common import Clock
 from contracts.workbench.common import Problem, Rejected
@@ -70,6 +74,35 @@ class Budget:
         raise AssertionError
 
 
+_active_budget = ContextVar[Budget]("workbench_request_budget")
+
+
+class _BudgetSocket(SocketTransport):
+    def __init__(self, server: str) -> None:
+        self.hosts = [server] if server else None
+        super().__init__(hosts=self.hosts, timeout=4, heartbeat_interval=None)
+
+    def execute(self, command: int, payload: dict[str, Any] | None = None) -> Any:
+        """
+        每条原生命令实际开始前重算预算，包括 SDK 内部资料请求。原生引擎超时只能在创建时指定。
+        """
+        remaining = _active_budget.get().remaining()
+        if remaining >= 4:
+            return super().execute(command, payload)
+        socket = SocketTransport(hosts=self.hosts, timeout=remaining, heartbeat_interval=None)
+        try:
+            return socket.execute(command, payload)
+        finally:
+            socket.close()
+
+
+def native_client(server: str) -> TdxClient:
+    """
+    创建按请求预算传输的行情客户端；不探测主机、不启动心跳。
+    """
+    return TdxClient(transport=_BudgetSocket(server), probe_hosts=False, heartbeat_interval=None)
+
+
 class RequestSlot:
     """
     仅给已取得槽的工作启动线程；未获准的调用不排入后台任务队列。
@@ -97,6 +130,7 @@ class RequestSlot:
         done: Future[T] = Future()
 
         def work() -> None:
+            token = _active_budget.set(budget)
             try:
                 budget.remaining()
                 value = operation(budget)
@@ -110,6 +144,7 @@ class RequestSlot:
                 self.observation = (self.clock.now(), False)
                 done.set_exception(Rejected(Problem("read_failed", "上游响应无法读取。")))
             finally:
+                _active_budget.reset(token)
                 self._slot.release()
 
         Thread(target=work, daemon=True).start()

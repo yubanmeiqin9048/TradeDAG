@@ -9,10 +9,10 @@ from typing import Any
 from uuid import uuid4
 
 from contracts.common import Clock
-from contracts.workbench.common import Problem, Rejected, Security
+from contracts.workbench.common import Problem, Rejected, Security, market_for
 from contracts.workbench.data import Stamp
 
-from .sources import BEIJING, market_for
+from .sources import BEIJING
 
 
 class Cache[K, V]:

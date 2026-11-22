@@ -69,7 +69,9 @@ def _test(c: Condition, value: float) -> bool:
             return c.upper is not None and c.threshold <= value <= c.upper
 
 
-def select(c: FilterNode, rows: tuple[Member, ...], snapshots: dict[str, FormulaSnapshot]) -> tuple[Member, ...]:
+def evaluate_conditions(
+    c: FilterNode, rows: tuple[Member, ...], snapshots: dict[str, FormulaSnapshot]
+) -> tuple[Member, ...]:
     """
     判断全部条件再合取或析取；不可计算不是条件为假。
     """
@@ -83,8 +85,7 @@ def select(c: FilterNode, rows: tuple[Member, ...], snapshots: dict[str, Formula
                 value = m.rank if item.value == "rank" else m.score
             assert value is not None
             checks.append(_test(item, value))
-        if (all if c.combine == "all" else any)(checks):
-            result.append(replace(m, conditions=tuple(checks)))
+        result.append(replace(m, conditions=tuple(checks)))
     return tuple(result)
 
 

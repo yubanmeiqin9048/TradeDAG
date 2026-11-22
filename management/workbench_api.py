@@ -12,7 +12,7 @@ from pydantic.json_schema import JsonSchemaMode
 
 from contracts.workbench.common import Page, Problem
 from contracts.workbench.data import Strategy
-from contracts.workbench.execution import Batch, Fill, Order, OrderEvidence, Plan
+from contracts.workbench.execution import Batch, BookedFill, Order, OrderEvidence, Plan
 from contracts.workbench.formulas import Definition, FormulaSnapshot, Reference
 from contracts.workbench.ledger import AccountSnapshot, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
 from contracts.workbench.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
@@ -65,6 +65,7 @@ OPERATIONS = (
     Operation("P04", "list_runs", "get", "/workflows/{workflow_id}/runs", Page[Run], paged=True),
     Operation("P04", "get_run", "get", "/runs/{run_id}", Run),
     Operation("P04", "node_results", "get", "/runs/{run_id}/results", Page[NodeResult], paged=True),
+    Operation("P04", "rejected_members", "get", "/results/{result_id}/rejected-members", Page[Member], paged=True),
     Operation("P04", "result_members", "get", "/results/{result_id}/members", Page[Member], paged=True),
     Operation("P03", "formula_snapshot", "get", "/snapshots/{snapshot_id}", FormulaSnapshot),
     Operation("P03", "list_formulas", "get", "/formulas", Page[Definition], paged=True),
@@ -116,7 +117,7 @@ OPERATIONS = (
     Operation("P06", "get_order", "get", "/orders/{order_id}", Order),
     Operation("P06", "query_order", "post", "/orders/{order_id}/query", Order),
     Operation("P06", "cancel_order", "post", "/orders/{order_id}/cancel", Order),
-    Operation("P06", "order_fills", "get", "/orders/{order_id}/fills", Page[Fill], paged=True),
+    Operation("P06", "order_fills", "get", "/orders/{order_id}/fills", Page[BookedFill], paged=True),
     Operation("P06", "order_evidence", "get", "/orders/{order_id}/evidence", Page[OrderEvidence], paged=True),
     Operation("P06", "reconcile_order", "post", "/orders/{order_id}/evidence", Order, OrderEvidence),
     Operation("P08", "connections", "get", "/connections", tuple[forms.ConnectionView, ...]),

@@ -14,7 +14,7 @@ from contracts.workbench.common import PositionKey, Problem, Rejected, Security,
 from contracts.workbench.data import History, InputSpec, Quote, Stamp
 from contracts.workbench.formulas import FormulaInputs, FormulaSnapshot, PositionContext
 from contracts.workbench.workflows import FilterNode, Member, SortNode
-from scheduler.workbench.collections import rank, select
+from scheduler.workbench.collections import evaluate_conditions, rank
 from scheduler.workbench.commands import WorkflowCommands
 from scheduler.workbench.graph import uses
 from scheduler.workbench.store import dump, identity
@@ -106,10 +106,10 @@ def calculate(
                 if dep.position_fields:
                     if not isinstance(sub, PositionKey):
                         raise Rejected(Problem("missing_input", "候选没有持仓上下文"))
-                    ck = (sub, q.last if q and needs_return else None)
+                    ck = (sub, q.last if q and needs_return else None, "held_days" in dep.position_fields)
                     if ck not in contexts:
                         with service.uow.read() as tx:
-                            contexts[ck] = service.ledger.context(tx, sub, day, ck[1])
+                            contexts[ck] = service.ledger.context(tx, sub, day, ck[1], need_held_days=ck[2])
                         evidence.add(Stamp(identity(), service.clock.now(), None, day, "ledger.context"))
                     p = contexts[ck]
                 fixed[snap.snapshot_id, sub] = FormulaInputs(sub, h, q, p)
@@ -147,5 +147,5 @@ def calculate(
             result.append(replace(m, outputs=outputs))
         check()
         if isinstance(config, FilterNode):
-            return select(config, tuple(result), snapshots)
+            return evaluate_conditions(config, tuple(result), snapshots)
         return rank(node_id, config, tuple(result), snapshots)

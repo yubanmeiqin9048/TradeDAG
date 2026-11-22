@@ -366,3 +366,72 @@ def test_management_router_serves_p05_contract_and_paginates_after_filter(desk):
         assert client.get(prefix + "/units/" + uid).json()["cash"] == "100.00"
         assert client.get(prefix + "/lots", params={"unit_id": uid}).json()["items"] == []
         assert client.get(prefix + "/account/unassigned").json()["cash"] == "9900.00"
+
+
+def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
+    from unittest.mock import Mock
+
+    from contracts.workbench.common import Problem
+    from contracts.workbench.data import InputSpec, Quote, Stamp
+    from contracts.workbench.formulas import Definition, FormulaUse, Output
+    from factors.workbench.api import trial_formula
+    from factors.workbench.service import FormulaService
+    from management.workbench_forms import Trial
+
+    ledger, db, facts = desk
+    uid = ledger.create_unit(CONFIG, "A").unit_id
+    allocate(ledger, uid, lots=(lot(100, date(2026, 11, 20), 1000, 0),))
+
+    def unknown(*args):
+        raise Rejected(Problem("missing_input", "日历未知"))
+
+    monkeypatch.setattr(facts, "held_days", unknown)
+    service = FormulaService(db, Mock())
+    market = Mock(spec=MarketData)
+    market.quote.return_value = Quote(
+        STOCK, Stamp("q", NOW, None, NOW.date(), "测试"), D(11), None, None, None, None, None, (), (), None
+    )
+    definition = Definition(
+        "f",
+        "持仓",
+        "成本:持仓成本价;收益:持仓收益率;日数:持有交易日数;",
+        (),
+        tuple(Output(k, "number") for k in ("成本", "收益", "日数")),
+    )
+
+    def trial(output):
+        use = FormulaUse("f", output, {}, InputSpec("day", "none", False, 1))
+        return trial_formula(
+            service, market, ledger, facts, Trial(definition=definition, use=use, subject=PositionKey(uid, STOCK))
+        ).value
+
+    assert trial("成本") == 10
+    market.quote.assert_not_called()
+    assert trial("收益") == 10
+    with pytest.raises(Rejected, match="日历未知"):
+        trial("日数")
+
+
+@pytest.mark.parametrize(
+    ("sec", "allowed"),
+    [
+        (Security("SH", "689009"), False),
+        (Security("SH", "510300"), False),
+        (Security("SZ", "200001"), False),
+        (Security("SH", "110001"), False),
+        (Security("SH", "688001"), True),
+        (Security("SZ", "300001"), True),
+    ],
+)
+def test_account_asset_not_necessarily_eligible_for_allocation(desk, sec, allowed):
+    ledger, _, facts = desk
+    facts.snapshot = replace(facts.snapshot, holdings=(AccountHolding(sec, 100, 100),))
+    assert ledger.unassigned_assets().holdings == facts.snapshot.holdings
+    uid = ledger.create_unit(CONFIG, "A").unit_id
+    item = lot(100, date(2026, 11, 20), 1000, 0).model_copy(update={"security": sec})
+    if allowed:
+        allocate(ledger, uid, lots=(item,))
+        assert not ledger.unassigned_assets().holdings
+    else:
+        with pytest.raises(Rejected):
+            allocate(ledger, uid, lots=(item,))

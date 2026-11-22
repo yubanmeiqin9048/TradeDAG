@@ -215,7 +215,7 @@ function Field({
             <Field
               key={k}
               s={p}
-              field={k}
+              field={model === "Fill-Input" && k === "fill_id" ? "broker_fill_id" : k}
               value={obj[k] ?? p.default ?? null}
               change={(v) => change({ ...obj, [k]: v })}
             />

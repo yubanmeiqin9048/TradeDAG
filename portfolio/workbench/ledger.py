@@ -13,14 +13,14 @@ from uuid import uuid4
 from pydantic import TypeAdapter
 
 from contracts.common import Clock
-from contracts.workbench.common import Problem, Rejected
+from contracts.workbench.common import Problem, Rejected, market_for
 from contracts.workbench.data import MarketData
 from contracts.workbench.execution import Plan, TradingTerminal
 from contracts.workbench.ledger import AccountHolding, AccountSnapshot, FeeRule, Reservation, Unit, UnitConfig
 from contracts.workbench.runtime import UnitOfWork
 from management.workbench_forms import Allocation, AllocationView, Unassigned
 
-from .book import BEIJING, ZERO, valid_security
+from .book import BEIJING, ZERO
 from .settlement import Settlement, check_rule
 
 
@@ -271,7 +271,7 @@ class WorkbenchLedger(Settlement):
         today = self.clock.now().astimezone(BEIJING).date()
         for lot in request.lots:
             if (
-                not valid_security(lot.security)
+                market_for(lot.security.code) != lot.security.market
                 or lot.amount <= 0
                 or lot.fee < 0
                 or lot.bought > today
@@ -408,7 +408,7 @@ class WorkbenchLedger(Settlement):
             return next(r for r in self.reservations(tx, (key,)) if r.order_id == order_id)
         if (
             not order_id
-            or not valid_security(pos.security)
+            or market_for(pos.security.code) != pos.security.market
             or plan.shares <= 0
             or not plan.limit_price.is_finite()
             or plan.limit_price <= 0

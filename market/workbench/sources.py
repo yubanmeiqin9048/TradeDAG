@@ -5,12 +5,11 @@ gushi 五个外部策略的原生目录及一次发布读取。轮次的轮询�
 import json
 import zlib
 from datetime import date, datetime, timedelta, timezone
-from typing import Literal
 
 import httpx
 
 from contracts.common import Clock
-from contracts.workbench.common import Problem, Rejected, Security
+from contracts.workbench.common import Problem, Rejected, Security, market_for
 from contracts.workbench.data import SourceResult, Strategy
 
 from .requests import Budget, RequestSlot
@@ -55,18 +54,6 @@ def _response_body(response: httpx.Response, budget: Budget) -> bytes:
         if decoder.eof and not decoder.unused_data and len(body) <= _MAX_RESPONSE:
             return body
     raise ValueError
-
-
-def market_for(code: str) -> Literal["SH", "SZ"] | None:
-    """
-    识别范围内的沪深普通 A 股，不把存托凭证或基金按股票单位换算。
-    """
-    if isinstance(code, str) and len(code) == 6 and code.isascii() and code.isdigit():
-        if code.startswith(("600", "601", "603", "605", "688")):
-            return "SH"
-        if code.startswith(("000", "001", "002", "003", "300", "301")):
-            return "SZ"
-    return None
 
 
 class GushiSources:

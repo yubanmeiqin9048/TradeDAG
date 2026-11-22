@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from sqlite3 import Connection
-from typing import Literal, Protocol
+from typing import Annotated, Literal, Protocol
+
+from pydantic import Field
 
 from .common import PositionKey, Side
 from .ledger import AccountSnapshot, FeeRule
@@ -88,15 +90,25 @@ class Order:
 @dataclass(frozen=True)
 class Fill:
     """
-    已确认的单笔成交；fill_id 为可去重的稳定身份，不从接收时间或行号生成。
+    成交证据的 fill_id 是凭证上的券商成交编号原文，保留前导零。
     """
 
-    fill_id: str
+    fill_id: Annotated[str, Field(description="券商成交编号原文，保留前导零")]
     order_id: str
     external_order_id: str
     trading_date: date
     shares: int
     amount: Decimal
+
+
+@dataclass(frozen=True)
+class BookedFill(Fill):
+    """
+    已入账成交：fill_id 为稳定本地身份；broker_fill_id 为原始券商编号，旧记录可能未保存。
+    """
+
+    fill_id: Annotated[str, Field(description="已入账成交的稳定本地身份")]
+    broker_fill_id: Annotated[str | None, Field(description="券商凭证上的成交编号原文")] = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +127,10 @@ class OrderEvidence:
     cumulative_shares: int | None
     cancelled_shares: int | None
     fills: tuple[Fill, ...]
+    # 有券商累计金额时按元核验，不用委托限价反推。
+    cumulative_amount: Annotated[
+        Decimal | None, Field(description="与累计股数对应的券商累计成交金额（元）；未知留空")
+    ] = None
 
 
 class Execution(Protocol):

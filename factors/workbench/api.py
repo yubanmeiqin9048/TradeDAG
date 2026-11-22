@@ -65,7 +65,13 @@ def trial_formula(
             raise Rejected(replace(where, code="expired", message="当前行情不在要求的有效期内"))
         if deps.position_fields and isinstance(subject, PositionKey):
             with service.uow.read() as tx:
-                position = ledger.context(tx, subject, as_of, current.last if current else None)
+                position = ledger.context(
+                    tx,
+                    subject,
+                    as_of,
+                    current.last if current else None,
+                    need_held_days="held_days" in deps.position_fields,
+                )
         result = service.evaluate(
             FormulaSnapshot("", "", trial.definition, use), FormulaInputs(subject, history, current, position)
         )

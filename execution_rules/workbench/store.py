@@ -7,7 +7,7 @@ from sqlite3 import Connection
 from pydantic import TypeAdapter
 
 from contracts.workbench.common import Problem, Rejected
-from contracts.workbench.execution import Batch, Fill, Order, OrderEvidence, Plan
+from contracts.workbench.execution import Batch, BookedFill, Order, OrderEvidence, Plan
 
 
 class Records[T]:
@@ -57,7 +57,7 @@ class Records[T]:
 BATCHES = Records("ex_batch", Batch)
 PLANS = Records("ex_plan", Plan)
 ORDERS = Records("ex_order", Order)
-FILLS = Records("ex_fill", Fill)
+FILLS = Records("ex_fill", BookedFill)
 EVIDENCE = Records("ex_evidence", OrderEvidence)
 
 

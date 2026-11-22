@@ -128,3 +128,37 @@ def test_market_pending_native_call_keeps_slot_across_endpoint_types():
         release.set()
     client.quotes.get_snapshots.side_effect = None
     assert market.quote(STOCK, END).last == Decimal("8.4")
+
+
+def test_native_socket_attempts_consume_remaining_deadline(monkeypatch):
+    from eltdx.transport import SocketTransport
+
+    from market.workbench.requests import native_client
+
+    clock = Clock()
+    timeouts = []
+
+    def offline(socket, command, payload=None):
+        timeouts.append(socket._timeout)
+        clock.at += timedelta(milliseconds=30)
+        raise OSError("模拟传输失败")
+
+    monkeypatch.setattr(SocketTransport, "execute", offline)
+    client = native_client("")
+    market = EltdxMarket(clock, client=client)
+    try:
+        with pytest.raises(Rejected):
+            market.facts(STOCK, START + timedelta(milliseconds=100))
+        assert len(timeouts) == 2
+        assert 0 < timeouts[0] <= 0.1 and 0 < timeouts[1] <= 0.07
+    finally:
+        market.drain()
+        client.close()
+
+
+def test_ordinary_stock_absent_from_native_limits_has_no_inferred_price():
+    client = sdk()
+    client.limits.special.return_value = Row(start_index=0, records=[], count=0)
+    q = EltdxMarket(Clock(), client=client).quote(STOCK, END)
+    assert q.last == Decimal("8.4") and q.upper_limit is q.lower_limit is None
+    client.helpers.daily_price_limits.assert_not_called()

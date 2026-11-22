@@ -82,7 +82,7 @@ class AccountPosition:
 @dataclass(frozen=True)
 class FillEvidence:
     """
-    逐笔成交证据；金额和实际费用为元，缺方向或费用只保留原证据，不允许核算。
+    逐笔成交证据；金额为元，方向须与原单一致。账本不依赖券商费用。
     """
 
     reference: ExternalOrderReference

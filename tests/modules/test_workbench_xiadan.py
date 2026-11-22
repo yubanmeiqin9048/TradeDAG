@@ -2,11 +2,18 @@
 用窗口控制替身验证工作台 xiadan 协议，不访问真实窗口或账户。
 """
 
+from dataclasses import replace
+from decimal import Decimal as D
 from pathlib import Path
 
-from contracts.workbench.execution import Batch
+import pytest
+
+from contracts.workbench.execution import Batch, Fill, OrderEvidence
+from contracts.workbench.ledger import FeeRule, UnitConfig
 from execution_rules.workbench import WorkbenchExecution
 from execution_rules.workbench.xiadan import WorkbenchXiadanTerminal
+from management.workbench_forms import Allocation
+from portfolio.workbench import WorkbenchLedger, initialize_schema
 from terminal.xiadan.commands import CommandContext
 from terminal.xiadan.win32 import QueryIdentity
 from tests.modules.test_workbench_execution import Clock, Scene
@@ -44,7 +51,8 @@ class Control:
         pass
 
 
-def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Path):
+@pytest.mark.parametrize("fee", [None, "--", "无效"])
+def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Path, fee):
     scene = Scene(tmp_path / "db")
     control = Control(scene.clock)
     terminal = WorkbenchXiadanTerminal(scene.db, "test", scene.clock, control=control)
@@ -55,6 +63,9 @@ def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Pa
     assert o.external_order_id == "0007" and o.acceptance == "unknown"
     control.orders += "600001\tSH\t买入\t0007\t20261120\t5900\t100\t10.00\t已报\t0\t995\n"
     control.fills += "600001\tSH\t买入\t0007\t20261120\t20261120\t0008\t100\t995\n"
+    if fee is not None:
+        header, row = control.fills.splitlines()
+        control.fills = f"{header}\t手续费\n{row}\t{fee}\n"
     o = ex.query_order(o.order_id)
     assert (o.acceptance, o.filled_shares, o.filled_amount, o.calculated_fee) == ("accepted", 100, 995, 5)
     cancelled = ex.cancel_order(o.order_id, "cancel")
@@ -76,3 +87,131 @@ def test_matching_contract_from_different_account_is_not_evidence(tmp_path: Path
     reopened = WorkbenchExecution(scene.db, scene.gate, scene.books, scene.market, rebound, scene.clock)
     observed = reopened.query_order(o.order_id)
     assert observed.reconciliation == "needs_evidence" and observed.termination == "unknown"
+
+
+@pytest.fixture
+def original(tmp_path):
+    scene = Scene(tmp_path / "db")
+    with scene.db.write() as tx:
+        initialize_schema(tx)
+    control = Control(scene.clock)
+    terminal = WorkbenchXiadanTerminal(scene.db, "test", scene.clock, control=control)
+    ledger = WorkbenchLedger(scene.db, scene.market, terminal, scene.clock)
+    ex = WorkbenchExecution(scene.db, scene.gate, ledger, scene.market, terminal, scene.clock)
+    unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"), "create")
+    ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(0)), "fees")
+    alloc = Allocation(
+        unit_id=unit.unit_id, account_snapshot_id=ledger.account_snapshot().account_snapshot_id, cash=D(2005), lots=()
+    )
+    ledger.confirm_allocation(ledger.preview_allocation(alloc, "preview").allocation_id, "confirm")
+    i = scene.intent("600001", "n", 1)
+    (p,) = ex.plan_batch(Batch("b", "w", "r", (replace(i, position=replace(i.position, unit_id=unit.unit_id)),)))
+    assert p.shares == 200
+    return scene, control, ledger, ex, ex.confirm_plan(p.plan_id), unit
+
+
+@pytest.mark.parametrize("manual_first", [True, False])
+def test_same_broker_fill_is_booked_once(original, manual_first):
+    scene, control, ledger, ex, order, unit = original
+    control.orders += "600001\tSH\t买入\t0007\t20261120\t200\t100\t10.00\t已报\t0\t995\n"
+    control.fills += "600001\tSH\t买入\t0007\t20261120\t20261120\tF1\t100\t995\n"
+    now = scene.clock.now()
+    oid = order.order_id
+    proof = OrderEvidence(
+        "manual",
+        oid,
+        "0007",
+        now,
+        now.date(),
+        "交割凭证",
+        "accepted",
+        100,
+        None,
+        (Fill("F1", oid, "0007", now.date(), 100, D(995)),),
+    )
+    if manual_first:
+        ex.reconcile_order(oid, proof)
+        result = ex.query_order(oid)
+    else:
+        ex.query_order(oid)
+        result = ex.reconcile_order(oid, proof)
+    assert (result.filled_shares, result.filled_amount, result.termination) == (100, 995, "open")
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from execution_rules.workbench.api import router
+
+    app = FastAPI()
+    app.include_router(router(ex))
+    with TestClient(app) as http:
+        response = http.get(f"/api/workbench/orders/{oid}/fills").json()
+    (booked,) = response["items"]
+    assert response["total"] == 1 and booked["broker_fill_id"] == "F1"
+    assert booked["fill_id"] != booked["broker_fill_id"]
+    with scene.db.read() as tx:
+        u = ledger.get_unit(tx, unit.unit_id)
+        assert (u.cash, u.reserved_cash, ledger.positions(tx, ())[0].shares) == (1005, 1000, 100)
+        assert ledger.lots(tx, ())[0].fill_id == booked["fill_id"]
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_inconsistent_partial_amount_preserves_cash_and_reservation(original, manual):
+    from contracts.workbench.common import Rejected
+
+    scene, control, ledger, ex, order, unit = original
+    oid, now = order.order_id, scene.clock.now()
+    if manual:
+        proof = OrderEvidence(
+            "manual",
+            oid,
+            "0007",
+            now,
+            now.date(),
+            "柜台",
+            "accepted",
+            100,
+            None,
+            (Fill("F1", oid, "0007", now.date(), 50, D(450)),),
+            cumulative_amount=D(400),
+        )
+        with pytest.raises(Rejected):
+            ex.reconcile_order(oid, proof)
+    else:
+        control.orders += "600001\tSH\t买入\t0007\t20261120\t200\t100\t10.00\t已报\t0\t400\n"
+        control.fills += "600001\tSH\t买入\t0007\t20261120\t20261120\tF1\t50\t450\n"
+        assert ex.query_order(oid).filled_shares == 0
+    with scene.db.read() as tx:
+        u = ledger.get_unit(tx, unit.unit_id)
+        assert (u.cash, u.reserved_cash, ledger.positions(tx, ())) == (2005, 2005, ())
+
+
+def test_native_account_keeps_ineligible_holdings_visible(original, monkeypatch):
+    _, control, ledger, *_ = original
+    table = control.table
+    monkeypatch.setattr(
+        control,
+        "table",
+        lambda page, ctx: (
+            table(page, ctx) + ("689009\tSH\t100\t100\n510300\tSH\t200\t200\n" if page == "资金股票" else "")
+        ),
+    )
+    assert {h.security.code for h in ledger.unassigned_assets().holdings} == {"689009", "510300"}
+
+
+def test_late_detail_cannot_close_order_against_known_cumulative_money(original):
+    from contracts.workbench.common import Rejected
+
+    scene, _, ledger, ex, order, unit = original
+    oid, now = order.order_id, scene.clock.now()
+    a = Fill("F1", oid, "0007", now.date(), 100, D(900))
+    cumulative = OrderEvidence(
+        "first", oid, "0007", now, now.date(), "柜台累计及首笔", "accepted", 200, None, (a,), D(1900)
+    )
+    assert ex.reconcile_order(oid, cumulative).filled_shares == 100
+    b = replace(a, fill_id="F2", amount=D(950))
+    later = replace(cumulative, evidence_id="last", cumulative_shares=None, cumulative_amount=None, fills=(b,))
+    with pytest.raises(Rejected):
+        ex.reconcile_order(oid, later)
+    with scene.db.read() as tx:
+        u = ledger.get_unit(tx, unit.unit_id)
+        assert (u.cash, u.reserved_cash, ledger.positions(tx, ())[0].shares) == (1100, 1000, 100)

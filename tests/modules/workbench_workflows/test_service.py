@@ -100,6 +100,17 @@ def test_complete_batch_and_historical_original_rank(setup):
         2,
         "3",
     )
+    filtered = next(n for n in service.results(run.run_id).items if n.node_id == "5")
+    assert (filtered.total, filtered.rejected_total) == (1, 1)
+    rejected = service.members(filtered.result_id, rejected=True)
+    assert (rejected.total, rejected.items[0].rank, rejected.items[0].score, rejected.items[0].conditions) == (
+        1,
+        1,
+        75,
+        (False,),
+    )
+    assert rejected.items[0].outputs and service.members(filtered.result_id, 1, 1, rejected=True).items == ()
+    assert service.members(filtered.result_id).items == (member,)
     (batch,) = execution.plan_batch.call_args.args
     assert batch.plan_seconds == 17 and batch.intents[0].deadline == run.deadline
     assert batch.intents[0].result_id == result.result_id
@@ -140,3 +151,36 @@ def test_nonfinite_draft_is_located_and_does_not_replace_revision(setup):
     assert err.value.problem.code == "invalid" and err.value.problem.node_id == "source"
     r = svc.save(w.workflow_id, w.revision_id, Graph((replace(n, x=1),), ()), "retry")
     assert svc.get_workflow(w.workflow_id).revision_id == r.revision_id
+
+
+@pytest.mark.parametrize("command", ["validate", "save"])
+def test_source_requires_known_catalog_entry_without_writer_lock(setup, command):
+    from contracts.workbench.common import Problem
+
+    service, db, sources, *_ = setup
+    workflow = service.create("目录", "create")
+    graph = Graph((Node("n", 0, 0, True, SourceNode("source", "unknown", None)),), ())
+
+    def run():
+        if command == "validate":
+            service.validate(workflow.workflow_id, graph)
+        else:
+            service.save(workflow.workflow_id, workflow.revision_id, graph, "save")
+
+    def empty(deadline):
+        with db.write():
+            return ()
+
+    sources.strategies.side_effect = empty
+    with pytest.raises(Rejected) as err:
+        run()
+    assert (err.value.problem.code, err.value.problem.node_id, err.value.problem.field) == (
+        "invalid",
+        "n",
+        "strategy_id",
+    )
+    sources.strategies.side_effect = Rejected(Problem("read_failed", "目录不可用"))
+    with pytest.raises(Rejected) as err:
+        run()
+    assert err.value.problem.code == "read_failed"
+    assert service.get_workflow(workflow.workflow_id).revision_id == workflow.revision_id

@@ -8,6 +8,18 @@ from datetime import datetime
 from typing import Literal
 
 
+def market_for(code: str) -> Literal["SH", "SZ"] | None:
+    """
+    识别范围内的沪深普通 A 股，不把存托凭证或基金按股票单位换算。
+    """
+    if isinstance(code, str) and len(code) == 6 and code.isascii() and code.isdigit():
+        if code.startswith(("600", "601", "603", "605", "688")):
+            return "SH"
+        if code.startswith(("000", "001", "002", "003", "300", "301")):
+            return "SZ"
+    return None
+
+
 @dataclass(frozen=True)
 class Security:
     """

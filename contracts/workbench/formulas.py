@@ -89,13 +89,13 @@ class FormulaSnapshot:
 @dataclass(frozen=True)
 class PositionContext:
     """
-    剩余份额的含费成本（元/股）、持有日数、当前收益率（百分数）。
+    剩余份额的含费成本（元/股）、持有日数、当前收益率（百分数）。未请求日数为空，不以零代替。
     """
 
     position: PositionKey
     cost_price: Decimal
     earliest_buy_date: date
-    held_days: int
+    held_days: int | None
     return_pct: Decimal | None
 
 

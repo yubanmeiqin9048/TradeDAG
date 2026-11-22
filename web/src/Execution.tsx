@@ -78,7 +78,7 @@ export function OrderDetail({ initial, changed }: { initial: Order; changed: () 
         {(rows) => <Rows items={rows} />}
       </List>
       <h3>提交可核验依据</h3>
-      <p>仅填写已有券商记录，不确定的股数留空，不以零替代。证据不足不会解除占用。</p>
+      <p>仅填写已有券商记录，逐笔成交填券商编号原文（含前导零），不填本地成交身份。未知的累计股数和金额留空。证据不足不会解除占用。</p>
       <Fields model="OrderEvidence-Input" value={evidence} change={edit} omit={["order_id", "evidence_id"]} />
       <Action
         disabled={!evidence.source_reference.trim() || !evidence.observed_at || !evidence.trading_date}

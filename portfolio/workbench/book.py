@@ -16,13 +16,6 @@ ZERO = Decimal(0)
 BEIJING = timezone(timedelta(hours=8))
 
 
-def valid_security(security: Security) -> bool:
-    """
-    只接受合同规定的市场和六位数字代码。
-    """
-    return security.market in ("SH", "SZ") and re.fullmatch(r"[0-9]{6}", security.code) is not None
-
-
 class Book:
     """
     账本事务读视图。所有金额在 Python 中按十进制汇总，批次按成交日、同日入账次序排列。
@@ -92,7 +85,9 @@ class Book:
             raise invalid
         holdings = {h.security: h for h in account.holdings}
         if len(holdings) != len(account.holdings) or any(
-            not valid_security(h.security) or not 0 <= h.sellable_shares <= h.shares for h in account.holdings
+            (h.security.market not in ("SH", "SZ") or re.fullmatch(r"[0-9]{6}", h.security.code) is None)
+            or not 0 <= h.sellable_shares <= h.shares
+            for h in account.holdings
         ):
             raise invalid
         reservations = {r.order_id: r for r in self.reservations(tx, ())}

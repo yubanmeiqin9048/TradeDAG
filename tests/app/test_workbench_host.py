@@ -50,3 +50,43 @@ def test_backup_restores_settings_and_unit_to_separate_store(tmp_path: Path) -> 
     with open_workbench(restored, port=9001) as app, client(app) as http:
         assert http.get("units").json()["items"] == [unit]
         assert http.get("connections").json()[0]["credential_configured"] is True
+
+
+def test_tracking_resumes_after_one_transient_sqlite_lock(tmp_path, monkeypatch):
+    import sqlite3
+    from threading import Event
+
+    from execution_rules.workbench import WorkbenchExecution
+
+    original = WorkbenchExecution.track_open
+    locked, resumed = Event(), Event()
+
+    def track(service):
+        # recover() 在启动时先核对一次；只让首个周期读取碰到真实 SQLite 错误码。
+        from threading import current_thread
+
+        if current_thread().name.startswith("workbench-"):
+            if not locked.is_set():
+                locked.set()
+                exc = sqlite3.OperationalError("database is locked")
+                exc.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                raise exc
+            resumed.set()
+        return original(service)
+
+    monkeypatch.setattr(WorkbenchExecution, "track_open", track)
+    with (
+        open_workbench(tmp_path, port=9001) as app,
+        TestClient(app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 3214)) as http,
+    ):
+        assert locked.wait(7)
+        from tests.modules.workbench_workflows.test_lifecycle import _wait
+
+        def state():
+            return next(
+                (s["state"] for s in http.get("/api/workbench/status").json() if s["service"] == "reconciliation"), None
+            )
+
+        _wait(lambda: state() == "limited")
+        assert resumed.wait(7)
+        _wait(lambda: state() == "available")

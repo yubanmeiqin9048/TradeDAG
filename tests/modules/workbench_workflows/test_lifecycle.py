@@ -203,3 +203,39 @@ def test_scheduled_admission_cannot_bypass_trade_day_or_window(setup):
     with pytest.raises(Rejected):
         svc.trigger(wid, rev, "late", "scheduled")
     assert svc.list_runs(wid).total == 0
+
+
+def test_batch_waits_for_trade_paths_not_unrelated_source(setup):
+    from types import SimpleNamespace
+
+    from contracts.workbench.workflows import BuyNode, Pricing, TradeRule
+
+    svc, _, sources, _, _, ledger, execution, clock = setup
+    now = clock.now()
+    ledger.units.return_value = (SimpleNamespace(unit_id="u", archived=False),)
+
+    def read(s, d, deadline):
+        pending = s == "observer" or s == "slow" and clock.now() == now
+        return SourceResult(
+            s, d, "pending" if pending else "ready", () if pending else (Security("SZ", "000001"),), clock.now()
+        )
+
+    sources.candidates.side_effect = read
+    buy = BuyNode("buy", "u", TradeRule(0, Pricing("ask", rank=1)))
+    nodes = (
+        _node("a", "fast"),
+        _node("b", "slow", time(9, 30)),
+        _node("c", "observer", time(9, 30)),
+        Node("x", 0, 0, True, buy),
+        Node("y", 0, 0, True, buy),
+    )
+    wid, rev = _ready(svc, Graph(nodes, (Edge("1", "a", "x"), Edge("2", "b", "y"))))
+    r = svc.trigger(wid, rev, "go", "manual")
+    _wait(lambda: any(n.node_id == "x" and n.status == "succeeded" for n in svc.results(r.run_id).items))
+    assert not execution.plan_batch.called
+    clock.now.return_value = now + timedelta(seconds=10)
+    _wait(lambda: execution.plan_batch.called)
+    assert {i.node_id for i in execution.plan_batch.call_args.args[0].intents} == {"x", "y"}
+    assert svc.get_run(r.run_id).status == "running"
+    clock.now.return_value = r.deadline
+    assert _finished(svc, r.run_id).status == "timed_out" and execution.plan_batch.call_count == 1

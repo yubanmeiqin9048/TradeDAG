@@ -150,7 +150,9 @@ class Settlement(Book):
             removed += amount + fee
         return removed
 
-    def context(self, tx: Connection, position: PositionKey, as_of: date, last: Decimal | None) -> PositionContext:
+    def context(
+        self, tx: Connection, position: PositionKey, as_of: date, last: Decimal | None, *, need_held_days: bool = True
+    ) -> PositionContext:
         """
         剩余含费成本和最早剩余批次对应的交易日数；无当前价时不伪造收益率。
         """
@@ -167,7 +169,7 @@ class Settlement(Book):
             position,
             cost,
             bought,
-            self.market.held_days(bought, as_of),
+            self.market.held_days(bought, as_of) if need_held_days else None,
             (last / cost - 1) * 100 if last is not None else None,
         )
 

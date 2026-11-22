@@ -101,6 +101,10 @@ def router(service: WorkflowService) -> APIRouter:
     def node_results(run_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[NodeResult]:
         return service.results(run_id, offset, limit)
 
+    @api.get("/results/{result_id}/rejected-members", operation_id="rejected_members")
+    def rejected_members(result_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Member]:
+        return service.members(result_id, offset, limit, rejected=True)
+
     @api.get("/results/{result_id}/members", operation_id="result_members")
     def result_members(result_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Member]:
         return service.members(result_id, offset, limit)

@@ -50,7 +50,9 @@ def _setup_positions(ledger, clock):
     ledger.positions.side_effect = lambda tx, ids: tuple(
         Position(PositionKey(i, SEC), 100 if i == "u1" else 200, 10, 0, Decimal(5)) for i in ids
     )
-    ledger.context.side_effect = lambda tx, p, d, last: PositionContext(p, Decimal(5), d, 0, last)
+    ledger.context.side_effect = lambda tx, p, d, last, *, need_held_days: PositionContext(
+        p, Decimal(5), d, 0 if need_held_days else None, last
+    )
 
 
 def test_set_position_identity_with_original_shares_and_live_deadlines(setup):

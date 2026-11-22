@@ -12,7 +12,7 @@ it("凭据失败不回显；新格式备份仅恢复到明确的隔离目录", a
         : p === "/backups" && m === "GET"
           ? page([backup])
           : p.endsWith("/restore")
-            ? { backup_id: "b1", store_id: "s1", directory: "C:/isolated" }
+            ? { restore_id: "restore-1", backup_id: "b1", store_id: "s1", directory: "C:/isolated" }
             : backup,
   );
   vi.spyOn(window, "confirm").mockReturnValue(true);

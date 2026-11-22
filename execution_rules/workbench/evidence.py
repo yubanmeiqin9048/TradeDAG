@@ -2,12 +2,15 @@
 同一原单的证据合并：区分已报告累计与逐笔可记账事实，迟到明细补足前不释放余量。
 """
 
+import json
 from dataclasses import replace
 from datetime import date, datetime
+from decimal import Decimal
 from sqlite3 import Connection, IntegrityError
+from uuid import NAMESPACE_URL, uuid5
 
 from contracts.workbench.common import Problem, Rejected
-from contracts.workbench.execution import Order, OrderEvidence
+from contracts.workbench.execution import BookedFill, Order, OrderEvidence, Plan
 from contracts.workbench.ledger import Ledger
 
 from .rules import BEIJING
@@ -17,6 +20,37 @@ from .store import EVIDENCE, FILLS, ORDERS, PLANS
 def _check(condition: bool, message: str) -> None:
     if not condition:
         raise Rejected(Problem("invalid", message))
+
+
+def _amount_matches(plan: Plan, shares: int, amount: Decimal) -> bool:
+    if not amount.is_finite() or shares < 0:
+        return False
+    if shares == 0:
+        return amount == 0
+    limit = shares * plan.limit_price
+    return amount > 0 and (amount <= limit if plan.side == "buy" else amount >= limit)
+
+
+def validate_amounts(plan: Plan, evidence: OrderEvidence) -> None:
+    """
+    校验同一份凭证的累计及明细。部分明细之外的差额也须能按本单限价成交。
+    """
+    unique = {f.fill_id: f for f in evidence.fills}
+    for f in evidence.fills:
+        _check(
+            type(f.shares) is int and f.shares > 0 and _amount_matches(plan, f.shares, f.amount),
+            "成交数量、金额或限价不符",
+        )
+    quantity = sum(f.shares for f in unique.values())
+    cumulative, amount = evidence.cumulative_shares, evidence.cumulative_amount
+    _check(cumulative is None or quantity <= cumulative, "本份逐笔证据超过其累计数量")
+    if amount is None:
+        return
+    _check(cumulative is not None and amount.is_finite(), "累计金额缺少有效累计股数或不是有限值")
+    assert cumulative is not None
+    remaining = cumulative - quantity
+    balance = amount - sum((f.amount for f in unique.values()), Decimal(0))
+    _check(_amount_matches(plan, remaining, balance), "逐笔成交与原单累计金额或限价不符")
 
 
 def apply_evidence(
@@ -32,7 +66,7 @@ def apply_evidence(
             "SELECT body FROM ex_command WHERE action='evidence' AND target=? AND key=?", (order_id, key)
         ).fetchone()
         if replay:
-            if replay[0] != body:
+            if EVIDENCE.adapter.validate_json(replay[0]) != e:
                 raise Rejected(Problem("blocked", "同一核对请求身份不能更换证据"))
             return order
         tx.execute("INSERT INTO ex_command VALUES ('evidence',?,?,?)", (order_id, key, body))
@@ -99,31 +133,51 @@ def apply_evidence(
             terminal[0] != "not_sent" or not any(r.fact == "terminal_received" or r.external_order_id for r in reports),
             "已接收的原单不能认定未发送",
         )
+    validate_amounts(plan, e)
     total, amount = order.filled_shares, order.filled_amount
     for f in e.fills:
         _check(
-            bool(f.fill_id.strip())
+            bool(f.fill_id)
+            and f.fill_id == f.fill_id.strip()
             and f.order_id == order_id
             and ext is not None
             and f.external_order_id == ext
             and f.trading_date == day,
             "成交身份、原单归属或交易日不符",
         )
-        _check(type(f.shares) is int and f.shares > 0 and f.amount.is_finite() and f.amount > 0, "成交数量或金额无效")
-        limit = plan.limit_price * f.shares
-        _check((f.amount <= limit if plan.side == "buy" else f.amount >= limit), "成交金额超出原单限价")
-        old = FILLS.find(tx, f.fill_id)
+        identity = uuid5(NAMESPACE_URL, json.dumps([order_id, day.isoformat(), f.fill_id])).hex
+        booked = BookedFill(identity, order_id, f.external_order_id, day, f.shares, f.amount, f.fill_id)
+        old = FILLS.find(tx, identity)
+        if old is None:
+            # 旧版人工凭证以券商原文为本地身份；只承认完全相同原单的既有记录。
+            legacy = FILLS.find(tx, f.fill_id)
+            if legacy and legacy.order_id == order_id and legacy.broker_fill_id is None:
+                old = legacy
         if old:
-            _check(old == f, "同一成交身份内容不一致")
+            _check(
+                replace(old, fill_id=identity, broker_fill_id=old.broker_fill_id or f.fill_id) == booked,
+                "同一成交身份内容不一致",
+            )
             continue
         total += f.shares
         _check(total <= plan.shares and (not terminal or total <= terminal[1]), "逐笔成交超过原单或已确认终结数量")
-        FILLS.put(tx, f.fill_id, f)
-        ledger.apply_fill(tx, plan, f, amount)
+        FILLS.put(tx, identity, booked)
+        ledger.apply_fill(tx, plan, booked, amount)
         amount += f.amount
-    if e.fills and cumulative is not None:
-        unique = {f.fill_id: f.shares for f in e.fills}
-        _check(sum(unique.values()) <= cumulative, "本份逐笔证据超过其累计数量")
+    # 只有完整明细才能作为一个累计点，部分明细不一定按成交先后到达。
+    points = [
+        (r.cumulative_shares, r.cumulative_amount)
+        for r in reports
+        if r.cumulative_shares is not None and r.cumulative_amount is not None
+    ]
+    if total == plan.shares or terminal and total == terminal[1]:
+        points.append((total, amount))
+    previous_qty, previous_amount = 0, Decimal(0)
+    for qty, gross in sorted(points):
+        _check(
+            _amount_matches(plan, qty - previous_qty, gross - previous_amount), "累计成交金额与其他凭证或完整明细不一致"
+        )
+        previous_qty, previous_amount = qty, gross
     result = replace(
         order,
         external_order_id=ext or order.external_order_id,

@@ -2,7 +2,6 @@
 新工作台 xiadan 适配器。仅复用窗口读写和表格协议，不复用旧交易生命周期。
 """
 
-import json
 import re
 from collections.abc import Callable
 from concurrent.futures import Future
@@ -22,6 +21,7 @@ from terminal.xiadan import queries
 from terminal.xiadan.commands import BeforeSendError, CommandContext, response_evidence
 from terminal.xiadan.win32 import QueryIdentity, WindowControl, XiadanWindows
 
+from .evidence import validate_amounts
 from .rules import BEIJING, cancellable, phase_end
 from .store import ORDERS, PLANS
 
@@ -274,13 +274,7 @@ class WorkbenchXiadanTerminal:
                     continue
                 if f.security != original.security or f.side != original.side:
                     raise queries.QueryError("成交与原单证券方向不一致")
-                identity = uuid5(NAMESPACE_URL, json.dumps([order.order_id, f.fill_date.isoformat(), f.fill_id])).hex
-                details.append(Fill(identity, order.order_id, ext, f.fill_date, f.quantity, f.amount))
-            total = sum(f.shares for f in details)
-            if total > original.filled_quantity or (
-                total == original.filled_quantity and sum(f.amount for f in details) != original.filled_amount
-            ):
-                raise queries.QueryError("成交明细与原单累计不一致")
+                details.append(Fill(f.fill_id, order.order_id, ext, f.fill_date, f.quantity, f.amount))
             fact: Fact = "unknown"
             if original.status in (OrderStatus.ACCEPTED, OrderStatus.PARTIALLY_FILLED):
                 fact = "accepted"
@@ -290,7 +284,7 @@ class WorkbenchXiadanTerminal:
                 fact = "filled"
             elif original.status == OrderStatus.CANCELLED:
                 fact = "remainder_cancelled"
-            return OrderEvidence(
+            proof = OrderEvidence(
                 uuid4().hex,
                 order.order_id,
                 ext,
@@ -301,7 +295,10 @@ class WorkbenchXiadanTerminal:
                 original.filled_quantity,
                 original.cancelled_quantity,
                 tuple(details),
+                original.filled_amount,
             )
+            validate_amounts(plan, proof)
+            return proof
 
         try:
             return self._call(deadline, read)

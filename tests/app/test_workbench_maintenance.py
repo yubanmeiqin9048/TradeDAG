@@ -55,3 +55,61 @@ def test_rejects_extra_command_fields_redacts_credentials_and_preserves_bad_back
             assert response.status_code == 422 and response.json()["code"] == "format_mismatch"
         assert not target.exists() and config.read_bytes() == b"unsupported copied config"
         assert http.get("formulas").json()["total"] == 4
+
+
+@pytest.mark.parametrize("fault", ["rename", "before_commit", "lost_receipt"])
+def test_restore_recovers_published_copy_without_overwrite(tmp_path, monkeypatch, fault):
+    from contextlib import contextmanager
+    from sqlite3 import OperationalError
+
+    from contracts.workbench.common import Rejected
+    from storage.workbench import WorkbenchDatabase
+    from storage.workbench_backups import Backups
+    from storage.workbench_settings import Settings
+
+    live, dest = tmp_path / "live", tmp_path / "dest"
+    with open_workbench(live, port=9001):
+        pass
+
+    def reopen():
+        db = WorkbenchDatabase.open(live)
+        return Backups(db, Settings(db))
+
+    backups = reopen()
+    bid = backups.create("backup").backup_id
+    rename, write = Path.rename, WorkbenchDatabase.write
+
+    def publish(path, target):
+        result = rename(path, target)
+        if target == dest and fault == "rename":
+            raise OSError("发布后中断")
+        return result
+
+    @contextmanager
+    def commit(db):
+        with write(db) as tx:
+            yield tx
+            if (dest / "workbench.json").exists() and fault == "before_commit":
+                raise OperationalError("回执提交前中断")
+        if (dest / "workbench.json").exists() and fault == "lost_receipt":
+            raise OperationalError("回执提交结果未知")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", publish)
+        patch.setattr(WorkbenchDatabase, "write", commit)
+        with pytest.raises((OSError, OperationalError)):
+            backups.restore(bid, str(dest), "restore")
+    before = {f.name: f.read_bytes() for f in dest.iterdir()}
+    backups = reopen()
+    with pytest.raises(Rejected):
+        backups.restore(bid, str(tmp_path / "other"), "restore")
+    if fault == "rename":
+        database = dest / "workbench.sqlite3"
+        database.write_bytes(b"unrelated")
+        with pytest.raises(Rejected):
+            backups.restore(bid, str(dest), "restore")
+        assert database.read_bytes() == b"unrelated"
+        database.write_bytes(before[database.name])
+    restored = backups.restore(bid, str(dest), "restore")
+    assert restored == reopen().restore(bid, str(dest), "restore") and restored.restore_id
+    assert before == {f.name: f.read_bytes() for f in dest.iterdir()}

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { History } from "./History";
 import { WorkflowEditor } from "./Workflow";
 import { at, page, transport } from "./test-transport";
 import type { Workflow, SaveGraph } from "./contract.generated";
@@ -137,4 +138,23 @@ it("保存期间继续编辑不会被较早完成的修订响应抹去", async (
   await screen.findByText("运行已保存修订 new");
   expect(screen.getByLabelText("截取数量")).toHaveValue(8);
   expect(screen.getByText(/已保存修订 new · 未保存草稿/)).toBeVisible();
+});
+
+it("条件全部不满足和真正空输入分开显示，未通过成员只在核对区展示", async () => {
+  const run = {workflow_id:"w", revision_id:"rev", run_id:"r", trigger_id:"t", started_at:at, ended_at:at, deadline:at, status:"succeeded"};
+  transport((_, p) => {
+    if (p.endsWith("/runs")) return page([run]);
+    if (p === "/runs/r") return run;
+    if (p.endsWith("/rev")) return {workflow_id:"w", revision_id:"rev", graph:{nodes:[],edges:[]}};
+    if (p.endsWith("/results")) return page([1,0].map(n => ({result_id:`n${n}`, node_id:`筛选${n}`, status:"succeeded", total:0, rejected_total:n, snapshot_ids:[], run_id:"r", deadline:at, problem:null, inputs:[]})));
+    if (p.endsWith("/rejected-members")) return page([{subject:{market:"SH",code:"600001"}, source_ids:[], outputs:{snap:5}, conditions:[false], score:20, rank:3, sort_node_id:"sort", shares:null}]);
+    return page([]);
+  });
+  render(<History workflow_id="w" version={0} />);
+  expect(await screen.findByText("条件不满足")).toBeVisible();
+  expect(await within(screen.getByRole("region", {name:"未通过筛选的成员"})).findByText("600001")).toBeVisible();
+  expect(within(screen.getByRole("region", {name:"已保存成员"})).queryByText("600001")).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name:/筛选0/}));
+  expect(await screen.findByText("成功空集")).toBeVisible();
+  expect(screen.queryByRole("region", {name:"未通过筛选的成员"})).toBeNull();
 });

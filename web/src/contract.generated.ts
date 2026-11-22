@@ -9,6 +9,7 @@ export type Allocation_Output = { unit_id: string; account_snapshot_id: string; 
 export type AllocationView = { allocation_id: string; allocation: Allocation_Output; status: "preview" | "confirmed" };
 export type Backup = { backup_id: string; store_id: string; format: "trading.workbench.backup/1" };
 export type Batch = { batch_id: string; workflow_id: string; run_id: string; intents: Array<Intent>; plan_seconds?: number };
+export type BookedFill = { fill_id: string; order_id: string; external_order_id: string; trading_date: string; shares: number; amount: string; broker_fill_id?: string | null };
 export type BuyNode_Input = { kind: "buy"; unit_id: string; rule: TradeRule_Input };
 export type BuyNode_Output = { kind: "buy"; unit_id: string; rule: TradeRule_Output };
 export type Condition = { value: FormulaUse | "score" | "rank"; operator: "eq" | "ne" | "gt" | "ge" | "lt" | "le" | "between"; threshold: number; upper?: number | null };
@@ -35,16 +36,16 @@ export type Node_Input = { node_id: string; x: number; y: number; enabled: boole
 export type Node_Output = { node_id: string; x: number; y: number; enabled: boolean; config: NodeConfig_Output };
 export type NodeConfig_Input = SourceNode | PositionsNode | FilterNode | SetNode | SortNode | TakeNode | BuyNode_Input | SellNode_Input;
 export type NodeConfig_Output = SourceNode | PositionsNode | FilterNode | SetNode | SortNode | TakeNode | BuyNode_Output | SellNode_Output;
-export type NodeResult = { result_id: string; run_id: string; node_id: string; status: "waiting" | "running" | "succeeded" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed"; total: number; deadline: string; inputs: Array<Stamp>; snapshot_ids: Array<string>; problem: Problem | null };
+export type NodeResult = { result_id: string; run_id: string; node_id: string; status: "waiting" | "running" | "succeeded" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed"; total: number; deadline: string; inputs: Array<Stamp>; snapshot_ids: Array<string>; problem: Problem | null; rejected_total?: number };
 export type NodeType = { kind: string; name: string; input_types: Array<string> };
 export type Order = { order_id: string; plan_id: string; external_order_id: string | null; send_state: "not_sent" | "possibly_sent" | "terminal_received"; acceptance: "unknown" | "accepted" | "rejected"; termination: "unknown" | "open" | "filled" | "remainder_cancelled" | "rejected" | "not_sent"; cancel_state: "none" | "requested" | "unknown" | "confirmed" | "rejected"; filled_shares: number; filled_amount: string; calculated_fee: string; reconciliation: "tracking" | "needs_evidence" | "reconciled" };
-export type OrderEvidence_Input = { evidence_id: string; order_id: string; external_order_id: string | null; observed_at: string; trading_date: string; source_reference: string; fact: "not_sent" | "terminal_received" | "accepted" | "rejected" | "filled" | "remainder_cancelled" | "unknown"; cumulative_shares: number | null; cancelled_shares: number | null; fills: Array<Fill_Input> };
-export type OrderEvidence_Output = { evidence_id: string; order_id: string; external_order_id: string | null; observed_at: string; trading_date: string; source_reference: string; fact: "not_sent" | "terminal_received" | "accepted" | "rejected" | "filled" | "remainder_cancelled" | "unknown"; cumulative_shares: number | null; cancelled_shares: number | null; fills: Array<Fill_Output> };
+export type OrderEvidence_Input = { evidence_id: string; order_id: string; external_order_id: string | null; observed_at: string; trading_date: string; source_reference: string; fact: "not_sent" | "terminal_received" | "accepted" | "rejected" | "filled" | "remainder_cancelled" | "unknown"; cumulative_shares: number | null; cancelled_shares: number | null; fills: Array<Fill_Input>; cumulative_amount?: number | string | null };
+export type OrderEvidence_Output = { evidence_id: string; order_id: string; external_order_id: string | null; observed_at: string; trading_date: string; source_reference: string; fact: "not_sent" | "terminal_received" | "accepted" | "rejected" | "filled" | "remainder_cancelled" | "unknown"; cumulative_shares: number | null; cancelled_shares: number | null; fills: Array<Fill_Output>; cumulative_amount?: string | null };
 export type Output = { name: string; kind: "number" | "signal" };
 export type Page_Backup_ = { items: Array<Backup>; total: number; refreshed_at: string };
 export type Page_Batch_ = { items: Array<Batch>; total: number; refreshed_at: string };
+export type Page_BookedFill_ = { items: Array<BookedFill>; total: number; refreshed_at: string };
 export type Page_Definition_ = { items: Array<Definition>; total: number; refreshed_at: string };
-export type Page_Fill_ = { items: Array<Fill_Output>; total: number; refreshed_at: string };
 export type Page_Lot_ = { items: Array<Lot>; total: number; refreshed_at: string };
 export type Page_Member_ = { items: Array<Member>; total: number; refreshed_at: string };
 export type Page_NodeResult_ = { items: Array<NodeResult>; total: number; refreshed_at: string };
@@ -73,7 +74,7 @@ export type Problem = { code: "invalid" | "not_found" | "revision_conflict" | "r
 export type Reference = { workflow_id: string; revision_id: string; node_id: string; context: "candidate" | "position"; use: FormulaUse };
 export type Reservation = { reservation_id: string; order_id: string; position: PositionKey_Output; cash: string; shares: number; status: "active" | "released" | "consumed" };
 export type RestoreTarget = { directory: string };
-export type Restored = { directory: string; backup_id: string; store_id: string };
+export type Restored = { directory: string; restore_id: string; backup_id: string; store_id: string };
 export type Revision = { workflow_id: string; revision_id: string; graph: Graph_Output };
 export type Run = { run_id: string; workflow_id: string; revision_id: string; trigger_id: string; started_at: string; deadline: string; ended_at: string | null; status: "running" | "succeeded" | "partial" | "failed" | "timed_out" | "interrupted" };
 export type SaveGraph = { expected_revision_id: string; graph: Graph_Input };
@@ -81,7 +82,7 @@ export type Security_Input = { market: "SH" | "SZ"; code: string };
 export type Security_Output = { market: "SH" | "SZ"; code: string };
 export type SellNode_Input = { kind: "sell"; rule: TradeRule_Input };
 export type SellNode_Output = { kind: "sell"; rule: TradeRule_Output };
-export type ServiceStatus = { service: "gushi" | "eltdx" | "xiadan" | "calendar"; state: "available" | "limited" | "failed" | "unknown" | "open" | "closed"; checked_at: string | null; reason: string | null };
+export type ServiceStatus = { service: "gushi" | "eltdx" | "xiadan" | "calendar" | "scheduler" | "reconciliation"; state: "available" | "limited" | "failed" | "unknown" | "open" | "closed"; checked_at: string | null; reason: string | null };
 export type SetNode = { kind: "set"; operation: "union" | "intersection" | "difference"; primary_node_id: string | null };
 export type Side = "buy" | "sell";
 export type SortNode = { kind: "sort"; method: "single" | "lexicographic" | "weighted"; terms: Array<SortTerm> };
@@ -123,6 +124,7 @@ export const operations = {
   list_runs: ["GET", "/api/workbench/workflows/{workflow_id}/runs"],
   get_run: ["GET", "/api/workbench/runs/{run_id}"],
   node_results: ["GET", "/api/workbench/runs/{run_id}/results"],
+  rejected_members: ["GET", "/api/workbench/results/{result_id}/rejected-members"],
   result_members: ["GET", "/api/workbench/results/{result_id}/members"],
   formula_snapshot: ["GET", "/api/workbench/snapshots/{snapshot_id}"],
   list_formulas: ["GET", "/api/workbench/formulas"],
@@ -192,6 +194,7 @@ export type Bodies = {
   list_runs: undefined;
   get_run: undefined;
   node_results: undefined;
+  rejected_members: undefined;
   result_members: undefined;
   formula_snapshot: undefined;
   list_formulas: undefined;
@@ -261,6 +264,7 @@ export type Results = {
   list_runs: Page_Run_;
   get_run: Run;
   node_results: Page_NodeResult_;
+  rejected_members: Page_Member_;
   result_members: Page_Member_;
   formula_snapshot: FormulaSnapshot;
   list_formulas: Page_Definition_;
@@ -296,7 +300,7 @@ export type Results = {
   get_order: Order;
   query_order: Order;
   cancel_order: Order;
-  order_fills: Page_Fill_;
+  order_fills: Page_BookedFill_;
   order_evidence: Page_OrderEvidence_;
   reconcile_order: Order;
   connections: Array<ConnectionView>;
@@ -1328,6 +1332,20 @@ export const formSchemas = {
           "$ref": "#/components/schemas/Fill-Input"
         },
         "type": "array"
+      },
+      "cumulative_amount": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
       }
     },
     "required": [

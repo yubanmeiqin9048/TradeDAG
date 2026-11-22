@@ -7,13 +7,11 @@ from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from sqlite3 import Connection, DatabaseError
-from threading import Event, Thread
-from typing import Any, cast
+from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, DatabaseError, OperationalError
+from threading import Event, Lock, Thread
+from typing import Any, Literal, cast
 
 import httpx
-from eltdx import TdxClient
-from eltdx.transport import SocketTransport
 from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -33,9 +31,11 @@ from factors.workbench.service import FormulaService, initialize_tables
 from management.web import mount_web
 from management.workbench_admin import router as admin_router
 from management.workbench_api import openapi_contract
+from management.workbench_forms import ServiceStatus
 from management.workbench_http import contract_body, local_only
 from market.workbench.api import router as source_router
 from market.workbench.market import EltdxMarket
+from market.workbench.requests import native_client
 from market.workbench.sources import BEIJING, GushiSources
 from portfolio.workbench.api import router as ledger_router
 from portfolio.workbench.ledger import WorkbenchLedger
@@ -110,11 +110,7 @@ def open_workbench(
         sources = GushiSources(clock, token=token, endpoint=endpoint, transport=transport)
         stack.callback(sources.close)
         if client is None:
-            client = TdxClient(
-                transport=SocketTransport(hosts=[server] if server else None, timeout=4, heartbeat_interval=None),
-                probe_hosts=False,
-                heartbeat_interval=None,
-            )
+            client = native_client(server)
             stack.callback(client.close)
         market = EltdxMarket(clock, client=client)
         stack.callback(market.drain)
@@ -135,18 +131,40 @@ def open_workbench(
         execution.recover()
         stop = Event()
 
-        def run_periodically(action, seconds: float) -> None:
+        type Worker = Literal["scheduler", "reconciliation"]
+        lock = Lock()
+        workers: dict[Worker, ServiceStatus] = {}
+
+        def worker_status() -> tuple[ServiceStatus, ...]:
+            with lock:
+                return tuple(workers.values())
+
+        def run_periodically(name: Worker, action, seconds: float) -> None:
             while not stop.wait(seconds):
+                state, reason = "available", None
                 try:
                     action()
                 except Rejected:
-                    continue
+                    state, reason = "limited", "本次动作被拒绝，下周期重新核对"
+                except OperationalError as exc:
+                    if (getattr(exc, "sqlite_errorcode", 0) & 255) in (SQLITE_BUSY, SQLITE_LOCKED):
+                        state, reason = "limited", "数据库暂时被锁，下周期读取最新状态"
+                    else:
+                        state, reason = "failed", "数据库异常，后台任务已停止，请检查现场"
+                except Exception:  # noqa: BLE001 — 后台边界公开故障并停止，不重试不明异常或回显账户信息。
+                    state, reason = "failed", "后台任务异常停止，请检查现场"
+                with lock:
+                    workers[name] = ServiceStatus(service=name, state=state, reason=reason, checked_at=clock.now())
+                if state == "failed":
+                    return
 
         def tick() -> None:
             workflows.tick(clock.now())
 
-        for action, seconds in ((tick, 0.25), (execution.track_open, 5.0)):
-            worker = Thread(target=run_periodically, args=(action, seconds), name="workbench-" + action.__name__)
+        for name, action, seconds in (("scheduler", tick, 0.25), ("reconciliation", execution.track_open, 5.0)):
+            with lock:
+                workers[name] = ServiceStatus(service=name, state="unknown", reason="尚未执行周期任务", checked_at=None)
+            worker = Thread(target=run_periodically, args=(name, action, seconds), name="workbench-" + name)
             worker.start()
             stack.callback(worker.join)
             stack.callback(stop.set)
@@ -154,7 +172,7 @@ def open_workbench(
         app.openapi = openapi_contract
         app.middleware("http")(local_only(port))
         for router in (
-            admin_router(settings, Backups(db, settings), market, clock, observation),
+            admin_router(settings, Backups(db, settings), market, clock, observation, worker_status),
             source_router(sources, clock),
             formula_router(formulas, market, ledger, clock),
             workflow_router(workflows),

@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from datetime import datetime, time
 from decimal import Decimal
 from sqlite3 import Connection
-from typing import Literal, Protocol
+from typing import Annotated, Literal, Protocol
+
+from pydantic import Field
 
 from .common import Problem, Subject
 from .data import Stamp
@@ -269,6 +271,7 @@ class NodeResult:
     inputs: tuple[Stamp, ...]
     snapshot_ids: tuple[str, ...]
     problem: Problem | None
+    rejected_total: Annotated[int, Field(description="未通过筛选的成员数，仅供分页核对，不属于输出集合")] = 0
 
 
 @dataclass(frozen=True)

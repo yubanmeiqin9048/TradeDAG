@@ -4,6 +4,7 @@
 
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import timedelta
 from sqlite3 import Connection
 from typing import Literal
 
@@ -14,7 +15,7 @@ from contracts.workbench.execution import Execution
 from contracts.workbench.formulas import Formulas
 from contracts.workbench.ledger import Ledger
 from contracts.workbench.runtime import UnitOfWork
-from contracts.workbench.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
+from contracts.workbench.workflows import Graph, Member, NodeResult, Revision, Run, SourceNode, Workflow
 from scheduler.workbench.graph import analyze, unit_ids, uses
 from scheduler.workbench.store import dump, identity, load, result_by_id, revision, run_by_id, workflow
 
@@ -80,10 +81,19 @@ class WorkflowCommands:
                 except Rejected as exc:
                     raise Rejected(replace(exc.problem, workflow_id=wid, node_id=n.node_id)) from exc
 
+    def _validate_sources(self, wid: str, graph: Graph) -> None:
+        nodes = [(n.node_id, n.config.strategy_id) for n in graph.nodes if isinstance(n.config, SourceNode)]
+        if nodes:
+            catalog = {s.strategy_id for s in self.sources.strategies(self.clock.now() + timedelta(seconds=5))}
+            for nid, strategy in nodes:
+                if strategy not in catalog:
+                    raise Rejected(Problem("invalid", "来源策略不在目录中", wid, node_id=nid, field="strategy_id"))
+
     def validate(self, wid: str, graph: Graph) -> None:
         """
         仅验证草稿，不改变当前修订。
         """
+        self._validate_sources(wid, graph)
         with self.uow.read() as tx:
             workflow(tx, wid)
             self._validate(tx, wid, graph)
@@ -123,6 +133,16 @@ class WorkflowCommands:
         """
         事务内检查预期修订、引用及完整图；保存不影响已开始的轮次。
         """
+
+        # 回执不依赖目录持续可用。新命令先在事务外取目录；写入时仍重验回执和预期修订。
+        with self.uow.read() as tx:
+            replay = tx.execute(
+                "SELECT 1 FROM wf_commands WHERE operation='save' AND target=? AND key=?", (wid, key)
+            ).fetchone()
+            if not replay:
+                _expected(workflow(tx, wid), expected_revision_id)
+        if not replay:
+            self._validate_sources(wid, graph)
 
         def apply(tx: Connection) -> Revision:
             w = workflow(tx, wid)
@@ -261,10 +281,20 @@ class WorkflowCommands:
             run_by_id(tx, rid)
             return self._page(tx, NodeResult, "wf_results WHERE run=?", (rid,), "rowid", offset, limit)
 
-    def members(self, result_id: str, offset: int = 0, limit: int = 50) -> Page[Member]:
+    def members(self, result_id: str, offset: int = 0, limit: int = 50, *, rejected: bool = False) -> Page[Member]:
         """
         按持久化结果原顺序分页，不重新抓取或计算。
         """
         with self.uow.read() as tx:
-            result_by_id(tx, result_id)
-            return self._page(tx, Member, "wf_members WHERE result=?", (result_id,), "ordinal", offset, limit)
+            state = result_by_id(tx, result_id)
+            # 同次发布先存输出，再存未通过的判断；两个分页集合各自保持原顺序。
+            comparison = ">=" if rejected else "<"
+            return self._page(
+                tx,
+                Member,
+                f"wf_members WHERE result=? AND ordinal {comparison} ?",
+                (result_id, state.total),
+                "ordinal",
+                offset,
+                limit,
+            )

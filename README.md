@@ -26,7 +26,7 @@ python -m venv .venv
 
 ## API 与开发
 
-正式路径前缀 `/api/workbench`。[模块和事务边界](docs/workbench-contract.md)列出业务归属；`python -m management.workbench_api` 输出 56 个路径、67 个操作的合同。写操作需同源 `Origin` 和非空 `Idempotency-Key`，失败直接返回 `Problem`。
+正式路径前缀 `/api/workbench`。[模块和事务边界](docs/workbench-contract.md)列出业务归属；`python -m management.workbench_api` 输出 57 个路径、68 个操作的合同。写操作需同源 `Origin` 和非空 `Idempotency-Key`，失败直接返回 `Problem`。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e '.[dev]'

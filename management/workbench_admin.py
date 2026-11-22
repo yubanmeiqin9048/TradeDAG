@@ -33,6 +33,7 @@ def router(
     calendar: XshgCalendar,
     clock: Clock,
     observation: Callable[[ConnectionId], tuple[datetime, bool] | None],
+    worker_status: Callable[[], tuple[ServiceStatus, ...]],
 ) -> APIRouter:
     """
     挂载本机维护动作；恢复只发布独立副本，不改变运行实例。
@@ -98,7 +99,7 @@ def router(
                 reason=None,
             )
         )
-        return tuple(rows)
+        return (*rows, *worker_status())
 
     @api.get("/backups", operation_id="list_backups")
     def list_backups(offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1)] = 50) -> Page[Backup]:

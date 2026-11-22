@@ -72,3 +72,23 @@ it("原单核对提交可追查证据；拒绝时保留待补证状态和预占"
     },
   });
 });
+
+it("人工逐笔使用券商成交编号原文，不使用本地成交身份", async () => {
+  const calls = transport(m => m === "GET" ? page([]) : order);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(<OrderDetail initial={{...order, external_order_id:"0007"}} changed={() => {}} />);
+  fireEvent.change(screen.getByLabelText("可核验来源"), {target:{value:"柜台凭证"}});
+  fireEvent.change(screen.getByLabelText("交易日"), {target:{value:"2026-11-20"}});
+  fireEvent.change(screen.getByLabelText("观测时间（含时区）"), {target:{value:"2026-11-20T10:00:00+08:00"}});
+  fireEvent.click(screen.getByText("添加逐笔成交"));
+  fireEvent.change(screen.getByLabelText("券商成交编号"), {target:{value:"000F1"}});
+  fireEvent.change(screen.getByLabelText("本地原单"), {target:{value:"o"}});
+  fireEvent.change(screen.getAllByLabelText("券商原单").at(-1)!, {target:{value:"0007"}});
+  fireEvent.change(screen.getAllByLabelText("交易日").at(-1)!, {target:{value:"2026-11-20"}});
+  fireEvent.change(screen.getByLabelText("数量（股）"), {target:{value:"100"}});
+  fireEvent.change(screen.getByLabelText("金额（元）"), {target:{value:"995"}});
+  fireEvent.click(screen.getByText("提交原单证据"));
+  await waitFor(() => expect(calls.find(c => c.method === "POST")?.body).toMatchObject({
+    fills:[{fill_id:"000F1", order_id:"o", external_order_id:"0007", trading_date:"2026-11-20", shares:100, amount:"995"}]
+  }));
+});

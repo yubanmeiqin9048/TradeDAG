@@ -58,7 +58,12 @@ class Round:
         cache: dict[tuple, float] = {}
         next_read: dict[str, datetime] = {}
         steps = analyze(self.graph)
-        remaining = list(steps)
+        trades = {s.node.node_id for s in steps if isinstance(s.node.config, (BuyNode, SellNode))}
+        required = trades.copy()
+        for step in reversed(steps):
+            if step.node.node_id in required:
+                required.update(step.parents)
+        remaining = sorted(steps, key=lambda s: s.node.node_id not in required)
         try:
             while remaining:
                 if self.stop.is_set():
@@ -80,6 +85,7 @@ class Round:
                     )
                     state = self.states[nid]
                     result: tuple[Member, ...] = ()
+                    rejected: tuple[Member, ...] = ()
                     if not step.node.enabled:
                         state = replace(state, status="disabled")
                     elif any(self.states[i].status != "succeeded" for i in step.parents):
@@ -105,7 +111,11 @@ class Round:
                                 continue
                             result = fetched
                             self._check(evidence)
-                            state = replace(state, status="succeeded", total=len(result))
+                            if isinstance(step.node.config, FilterNode):
+                                passes = all if step.node.config.combine == "all" else any
+                                rejected = tuple(m for m in result if not passes(m.conditions))
+                                result = tuple(m for m in result if passes(m.conditions))
+                            state = replace(state, status="succeeded", total=len(result), rejected_total=len(rejected))
                         except Rejected as exc:
                             p = replace(exc.problem, workflow_id=r.workflow_id, node_id=nid)
                             code = p.code
@@ -121,9 +131,13 @@ class Round:
                             state = replace(state, status=status, problem=p)
                             result = ()
                     state = replace(state, deadline=evidence.deadline, inputs=tuple(evidence.stamps.values()))
-                    self._publish(state, result)
+                    self._publish(state, result + rejected)
                     rows[nid] = result
                     remaining.remove(step)
+                    if nid in trades:
+                        trades.remove(nid)
+                        if not trades and svc.clock.now() < r.deadline:
+                            self._plan(steps, rows)
                     progress = True
                 if remaining and not progress:
                     soon = min([r.deadline] + [t for k, t in next_read.items() if self.states[k].status == "waiting"])
@@ -131,48 +145,6 @@ class Round:
             if svc.clock.now() >= r.deadline:
                 self._finish("timed_out")
                 return
-            intents = []
-            for step in steps:
-                n = step.node
-                cfg = n.config
-                state = self.states[n.node_id]
-                if not isinstance(cfg, (BuyNode, SellNode)) or state.status != "succeeded":
-                    continue
-                if svc.clock.now() >= state.deadline:
-                    self._publish(
-                        replace(
-                            state, status="expired", problem=Problem("expired", "收拢前结果已过期", node_id=n.node_id)
-                        ),
-                        (),
-                        keep=True,
-                    )
-                    continue
-                for sequence, m in enumerate(rows[n.node_id], 1):
-                    if isinstance(cfg, BuyNode) and isinstance(m.subject, Security):
-                        pos = PositionKey(cfg.unit_id, m.subject)
-                    elif isinstance(cfg, SellNode) and isinstance(m.subject, PositionKey):
-                        pos = m.subject
-                    else:
-                        raise TypeError("非法意图类型")
-                    intents.append(
-                        Intent(
-                            identity(), state.result_id, n.node_id, sequence, pos, cfg.kind, cfg.rule, state.deadline
-                        )
-                    )
-            if intents:
-                with svc.uow.read() as tx:
-                    permitted = tx.execute(
-                        "SELECT active AND permitted FROM wf_runs WHERE id=?", (r.run_id,)
-                    ).fetchone()[0]
-                if permitted and not self.stop.is_set():
-                    try:
-                        svc.execution.plan_batch(
-                            Batch(identity(), r.workflow_id, r.run_id, tuple(intents), self.graph.plan_seconds)
-                        )
-                    except Rejected as exc:
-                        # 排队期间控制事务可能已撤回许可，计算历史不因此变为失败。
-                        if exc.problem.code not in ("unauthorized", "paused"):
-                            raise
             if svc.clock.now() >= r.deadline:
                 self._finish("timed_out")
                 return
@@ -185,6 +157,45 @@ class Round:
         except Exception:
             self._finish("failed")
             raise
+
+    def _plan(self, steps: tuple[Step, ...], rows: dict[str, tuple[Member, ...]]) -> None:
+        svc, r = self.service, self.run
+        intents = []
+        for step in steps:
+            n = step.node
+            cfg = n.config
+            state = self.states[n.node_id]
+            if not isinstance(cfg, (BuyNode, SellNode)) or state.status != "succeeded":
+                continue
+            if svc.clock.now() >= state.deadline:
+                self._publish(
+                    replace(state, status="expired", problem=Problem("expired", "收拢前结果已过期", node_id=n.node_id)),
+                    (),
+                    keep=True,
+                )
+                continue
+            for sequence, m in enumerate(rows[n.node_id], 1):
+                if isinstance(cfg, BuyNode) and isinstance(m.subject, Security):
+                    pos = PositionKey(cfg.unit_id, m.subject)
+                elif isinstance(cfg, SellNode) and isinstance(m.subject, PositionKey):
+                    pos = m.subject
+                else:
+                    raise TypeError("非法意图类型")
+                intents.append(
+                    Intent(identity(), state.result_id, n.node_id, sequence, pos, cfg.kind, cfg.rule, state.deadline)
+                )
+        if intents:
+            with svc.uow.read() as tx:
+                permitted = tx.execute("SELECT active AND permitted FROM wf_runs WHERE id=?", (r.run_id,)).fetchone()[0]
+            if permitted and not self.stop.is_set():
+                try:
+                    svc.execution.plan_batch(
+                        Batch(identity(), r.workflow_id, r.run_id, tuple(intents), self.graph.plan_seconds)
+                    )
+                except Rejected as exc:
+                    # 排队期间控制事务可能已撤回许可，计算历史不因此变为失败。
+                    if exc.problem.code not in ("unauthorized", "paused"):
+                        raise
 
     def _finish(self, status) -> None:
         with self.service.uow.write() as tx:
@@ -200,6 +211,7 @@ class Round:
                     state,
                     status="expired",
                     total=0,
+                    rejected_total=0,
                     problem=Problem("expired", "交付时结果已过期", node_id=state.node_id),
                 )
                 rows = ()
