@@ -139,6 +139,8 @@ class OrderStatus(StrEnum):
 class OrderEvidence:
     """
     外部原单数量、限价和累计成交用于核对逐笔明细，full_fill 不是回显状态。
+
+    :param filled_amount: 券商累计成交金额（元）；终端未提供该列时为 None，不按均价乘股数补写。
     """
 
     reference: ExternalOrderReference
@@ -147,7 +149,7 @@ class OrderEvidence:
     quantity: int
     limit_price: Decimal
     filled_quantity: int
-    filled_amount: Decimal
+    filled_amount: Decimal | None
     full_fill: bool
     status: OrderStatus = OrderStatus.UNKNOWN
     cancelled_quantity: int = 0

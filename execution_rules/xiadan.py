@@ -35,22 +35,8 @@ class FundsControl(WindowControl, Protocol):
 
 class WorkbenchWindows(XiadanWindows):
     """
-    只识别带标签的冻结金额，未知窗口布局须提供经核验的控制适配器。
+    工作台沿用已验证的窗口读取；冻结金额由资金股票页金额控件直接读取。
     """
-
-    def frozen_cash(self, context: CommandContext) -> str:
-        """
-        从资金股票页取得明确且唯一的冻结金额文本。
-        """
-        page = self.navigate("资金股票", context)
-        matches = [
-            m[1]
-            for item in page.descendants()
-            if item.is_visible() and (m := re.fullmatch(r"冻结(?:金额|资金)[:：]\s*([\d.,]+)", item.window_text()))
-        ]
-        if len(matches) != 1:
-            raise queries.QueryError("未取得明确唯一的账户冻结金额")
-        return matches[0]
 
 
 type Fact = Literal["not_sent", "terminal_received", "accepted", "rejected", "filled", "remainder_cancelled", "unknown"]
@@ -106,9 +92,15 @@ class WorkbenchXiadanTerminal:
             raise
 
     def _identity(self, day: date, ctx: CommandContext) -> None:
+        """
+        核对完整资金账号与北京时间查询日。
+
+        当前 xiadan 版本不暴露独立的“交易日期”字段，账户证据按“当日委托/当日成交”
+        页语义归属到查询日；本地时间不能替代终端账号，脱敏尾号也不能绑定账户。
+        """
         ctx.check()
         if (
-            self.control.identity(ctx) != QueryIdentity(self.account_id, day)
+            self.control.identity(ctx) != QueryIdentity(self.account_id)
             or self.clock.now().astimezone(BEIJING).date() != day
         ):
             raise BeforeSendError("会话账户或交易日未确认")
@@ -156,18 +148,19 @@ class WorkbenchXiadanTerminal:
             self._identity(day, ctx)
             raw = self.control.table("当日委托", ctx)
             orders = queries.orders(raw, self.account_id, day)
+            rows = {row["合同编号"]: row for row in queries.parse_table(raw, ("合同编号",))}
             freezes = []
-            for row, o in zip(queries.parse_table(raw, ("合同编号",)), orders, strict=True):
+            for o in orders:
+                row = rows.get(o.reference.contract_number)
                 binding = origins.get((day, o.reference.contract_number))
-                if binding and self._matches(o, binding[1]):
-                    cash_part = (
-                        queries.number(row["冻结金额"]) if row.get("冻结金额") and o.side.value == "buy" else Decimal(0)
-                    )
-                    share_part = (
-                        queries.shares(row["冻结数量"]) if row.get("冻结数量") and o.side.value == "sell" else 0
-                    )
-                    if cash_part or share_part:
-                        freezes.append(AccountFreeze(binding[0], cash_part, share_part))
+                if row is None or binding is None or not self._matches(o, binding[1]):
+                    continue
+                cash_part = (
+                    queries.number(row["冻结金额"]) if row.get("冻结金额") and o.side.value == "buy" else Decimal(0)
+                )
+                share_part = queries.shares(row["冻结数量"]) if row.get("冻结数量") and o.side.value == "sell" else 0
+                if cash_part or share_part:
+                    freezes.append(AccountFreeze(binding[0], cash_part, share_part))
             self._identity(day, ctx)
             if sum(f.cash for f in freezes) > frozen:
                 raise queries.QueryError("逐单冻结超出账户汇总")
@@ -262,7 +255,7 @@ class WorkbenchXiadanTerminal:
             self._identity(day, ctx)
             rows = queries.orders(self.control.table("当日委托", ctx), self.account_id, day)
             self._identity(day, ctx)
-            fills = queries.fills(self.control.table("当日成交", ctx), self.account_id, day)
+            fills = queries.fills(self.control.table("当日成交", ctx), self.account_id, day, rows)
             self._identity(day, ctx)
             original = next((o for o in rows if o.reference.contract_number == ext), None)
             if not original or not self._matches(original, plan):
@@ -311,8 +304,9 @@ class WorkbenchXiadanTerminal:
         """
         plan, day = self._origin(order)
         ext = order.external_order_id
-        if not ext or not re.fullmatch(r"[a-zA-Z0-9_-]+", ext):
-            raise Rejected(Problem("unsupported", "缺有效合同号，不能撤单"))
+        # 已验证的 cancel -h 协议只接受数字合同号；其它格式不冒险发送。
+        if not ext or not re.fullmatch(r"[0-9]{1,32}", ext):
+            raise Rejected(Problem("unsupported", "缺有效数字合同号，不能撤单"))
 
         def once(ctx: CommandContext) -> OrderEvidence:
             self._identity(day, ctx)

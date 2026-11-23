@@ -62,16 +62,40 @@ def test_table_copies_directly_without_opening_context_menu() -> None:
     clipboard.CloseClipboard.assert_called_once()
 
 
-def test_identity_requires_full_account_and_explicit_terminal_date() -> None:
+def _account_controls(account: str) -> tuple[Mock, Mock]:
+    label = Mock(window_text=lambda: "资金帐户")
+    label.control_id.return_value = 1712
+    label.class_name.return_value = "Static"
+    combo = Mock(window_text=lambda: account)
+    combo.control_id.return_value = 1711
+    combo.class_name.return_value = "ComboBox"
+    parent = Mock()
+    parent.children.return_value = [label, combo]
+    label.parent.return_value = parent
+    return label, combo
+
+
+def test_identity_requires_full_account_from_label_sibling() -> None:
     windows = XiadanWindows(Path("offline-xiadan.exe"))
+    label, combo = _account_controls("00004567")
     window = Mock()
-    window.descendants.return_value = [
-        Mock(window_text=lambda: "资金账号：00004567"),
-        Mock(window_text=lambda: "交易日期：2026-11-16"),
-    ]
+    window.descendants.return_value = [label, combo]
     with patch.object(windows, "window", return_value=window):
         assert windows.identity(window_context()).account_id == "00004567"
-        assert windows.identity(window_context()).trading_date.isoformat() == "2026-11-16"
-        window.descendants.return_value = [Mock(window_text=lambda: "资金账号：****4567")]
-        with pytest.raises(QueryError):
-            windows.identity(window_context())
+
+
+def test_identity_rejects_masked_or_multiple_accounts() -> None:
+    windows = XiadanWindows(Path("offline-xiadan.exe"))
+    masked = Mock(window_text=lambda: "A2****6196")
+    masked.control_id.return_value = 1004
+    masked.class_name.return_value = "ComboBox"
+    window = Mock()
+    window.descendants.return_value = [masked]
+    with patch.object(windows, "window", return_value=window), pytest.raises(QueryError):
+        windows.identity(window_context())
+
+    first, first_combo = _account_controls("00004567")
+    second, second_combo = _account_controls("00005678")
+    window.descendants.return_value = [first, first_combo, second, second_combo]
+    with patch.object(windows, "window", return_value=window), pytest.raises(QueryError):
+        windows.identity(window_context())

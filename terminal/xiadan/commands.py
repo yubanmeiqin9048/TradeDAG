@@ -116,10 +116,21 @@ def response_evidence(
         ):
             return SendEvidence(raw.status, ref, "取得独立核验的券商动作证据，受理不等于成交或余量已撤。")
         return SendEvidence(SendStatus.UNKNOWN, None, "未取得可靠且身份一致的券商结果。")
-    contracts = set(re.findall(r"(?:合同编号|合同号|委托编号|委托号)\s*[:：=]?\s*([a-zA-Z0-9_-]+)", raw))
+    contracts = set(
+        re.findall(r"(?:合同编号|合同号|委托编号|委托号|entrust_no|contract_no)\s*[:：=]?\s*([a-zA-Z0-9_-]+)", raw)
+    )
     ref = ExternalOrderReference(account_id, day, next(iter(contracts))) if len(contracts) == 1 else None
+    failure = re.search(r"失败|不足|不允许|未知命令|超时|拒绝", raw)
     if expected is not None and ref is not None and ref != expected:
         return SendEvidence(SendStatus.UNKNOWN, None, "撤单回显合同号不一致，须独立查询核对。")
-    if ref is not None and not re.search(r"失败|不足|不允许|未知命令|超时|拒绝", raw):
+    if ref is not None and not failure:
         return SendEvidence(SendStatus.ECHO, ref, "回显合同号仅为关联线索，等待独立查询。")
+    # 撤单回显可能只有“撤单成功”而没有合同号；仍只算终端接收，须独立查询余量。
+    if (
+        expected is not None
+        and ref is None
+        and not failure
+        and re.search(r"成功提交|已成功|撤单成功|已撤|撤销成功", raw)
+    ):
+        return SendEvidence(SendStatus.ECHO, expected, "撤单成功回显不含合同号，仅表示终端接收，须独立查询。")
     return SendEvidence(SendStatus.UNKNOWN, ref, "命令可能已发送，结果尚未确认；须查询核对，不能自动重发。")

@@ -86,7 +86,11 @@ export function AccountPanel() {
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const account = useAsync<AccountSnapshot>(() => api.account.snapshot(), []);
-  const unassigned = useAsync<UnassignedAssets>(() => api.account.unassigned(), []);
+  // 账户读取会串行占用真实终端；先取得账户快照，再读取未分配资产，避免两个请求同时排队。
+  const unassigned = useAsync<UnassignedAssets | undefined>(
+    () => (account.data ? api.account.unassigned() : Promise.resolve(undefined)),
+    [account.data?.account_snapshot_id],
+  );
   const units = useAsync<Page<Unit>>(() => api.units.list({ limit: 100 }), []);
   const previewCommand = useCommand();
   const confirmCommand = useCommand();
@@ -160,7 +164,6 @@ export function AccountPanel() {
       setCash("");
       setLots([]);
       account.reload();
-      unassigned.reload();
       units.reload();
       toast.push({
         tone: "success",
@@ -186,7 +189,6 @@ export function AccountPanel() {
           icon="refresh"
           onClick={() => {
             account.reload();
-            unassigned.reload();
             units.reload();
           }}
           loading={account.refreshing}
@@ -200,10 +202,7 @@ export function AccountPanel() {
       ) : account.error && !account.data ? (
         <ErrorState
           error={account.error}
-          onRetry={() => {
-            account.reload();
-            unassigned.reload();
-          }}
+          onRetry={() => account.reload()}
         >
           <Button size="sm" onClick={() => go({ area: "settings" })}>
             连接设置
