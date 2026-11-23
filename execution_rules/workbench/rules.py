@@ -87,7 +87,7 @@ def price_at(
     security: Security, rule: TradeRule, quote: Quote, facts: SecurityFacts, now: datetime
 ) -> tuple[Decimal, tuple[str, ...]]:
     """
-    定价前核验身份、时效、状态和当日适用边界；不以昨收冒充实际开盘或推算涨跌停。
+    定价前核验身份、时效、状态和当日适用边界；不以昨收冒充实际开盘；涨跌停边界只用行情层给出的值，本层不另行推算。
     """
 
     def current(stamp: Stamp, realtime: bool) -> bool:

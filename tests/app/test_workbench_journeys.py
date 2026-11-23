@@ -51,7 +51,8 @@ class Scene:
             return Row(code=code[-6:], exchange="sz", market_id=0, **kw)
 
         codes = ["000001", "000002"]
-        self.sdk.codes.list.return_value = [record(c, name="普通股", category="a_share") for c in codes]
+        directory = [record(c, name="普通股", category="a_share") for c in codes]
+        self.sdk.codes.list.side_effect = lambda market, start=0, limit=1600: [] if start else directory
         self.sdk.quotes.legacy.side_effect = lambda symbols: [record(symbols[0], trading_status_raw=0)]
         self.sdk.quotes.get_snapshots.side_effect = lambda symbols: [
             record(symbols[0], last_price=9 + int(symbols[0][-1]), pre_close_price=10, open_price=10)

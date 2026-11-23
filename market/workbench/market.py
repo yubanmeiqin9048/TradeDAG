@@ -3,7 +3,7 @@
 """
 
 from datetime import date, datetime, time
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from eltdx.exceptions import EltdxError
@@ -43,6 +43,25 @@ def _levels(rows: Any) -> tuple[BookLevel, ...]:
 
 type Prices = tuple[Decimal | None, Decimal | None]
 
+_CENT = Decimal("0.01")
+
+
+def _cents(value: Decimal) -> Decimal:
+    return value.quantize(_CENT, ROUND_HALF_UP)
+
+
+def _derived(security: Security, name: str | None, ordinary: bool | None, previous: Decimal | None) -> Prices:
+    """
+    普通 A 股按交易所昨收参考价与板块幅度计算，ST 同板块幅度；新股、未股改或名称未知不推算。
+    原生特殊品种表逐行分页约需两分钟，经全表核对对沪深 A 股不提供额外信息，故不读取。
+    """
+    label = (name or "").strip().upper()
+    risk = label.startswith(("ST", "*ST"))
+    if previous is None or ordinary is not True or not label or (not risk and label.startswith(("N", "C", "S"))):
+        return None, None
+    ratio = Decimal(20 if security.code.startswith(("688", "300", "301")) else 10)
+    return _cents(previous * (100 + ratio) / 100), _cents(previous * (100 - ratio) / 100)
+
 
 class EltdxMarket(XshgCalendar):
     """
@@ -55,11 +74,10 @@ class EltdxMarket(XshgCalendar):
         self._slot = RequestSlot(clock)
         self.quote_issues: tuple[Problem, ...] = ()
         self._history = SeriesReader(client, clock)
-        self._metadata = Cache[tuple[Security, date], tuple[str | None, bool | None]]()
+        self._directory = Cache[tuple[str, date], dict[str, list[Any]]](capacity=4)
         self._facts = Cache[Security, SecurityFacts]()
         self._quotes = Cache[Security, Quote]()
         self._fixed = Cache[tuple[Security, date], Prices]()
-        self._limits = Cache[tuple[Security, date], Prices]()
 
     def history(
         self,
@@ -79,33 +97,38 @@ class EltdxMarket(XshgCalendar):
 
         return self._slot.run(deadline, collect)
 
-    def _security_info(self, security: Security, day: date, budget: Budget) -> tuple[str | None, bool | None]:
-        key = (security, day)
-        cached = self._metadata.get(key)
+    def _codes(self, market: str, day: date, budget: Budget) -> dict[str, list[Any]]:
+        """
+        证券表按市场整表读取、当日复用；读到空页才算完整，中途失败不留下残表。
+        """
+        key = (market, day)
+        cached = self._directory.get(key)
         if cached is not None:
             return cached
+        rows: dict[str, list[Any]] = {}
         offset = 0
         while offset <= 65535:
-            rows = budget.read(
-                lambda start=offset: self._client.codes.list(security.market.lower(), start=start, limit=1600)
-            )
-            if not isinstance(rows, (list, tuple)) or len(rows) > 1600:
+            page = budget.read(lambda start=offset: self._client.codes.list(market.lower(), start=start, limit=1600))
+            if not isinstance(page, (list, tuple)) or len(page) > 1600:
                 raise ValueError("证券表分页无效。")
-            matches = [r for r in rows if r.code == security.code]
-            if matches:
-                row = _one(matches, security)
-                name = row.name.strip() if row.name else None
-                category = getattr(row, "category", None)
-                result = (name or None, category == "a_share" if category and category != "unknown" else None)
+            if not page:
                 break
-            if not rows:
-                result = (None, None)
-                break
-            offset += len(rows)
+            for row in page:
+                rows.setdefault(row.code, []).append(row)
+            offset += len(page)
         else:
             raise ValueError("证券表超出可寻址范围。")
-        self._metadata.put(key, result)
-        return result
+        self._directory.put(key, rows)
+        return rows
+
+    def _security_info(self, security: Security, day: date, budget: Budget) -> tuple[str | None, bool | None]:
+        matches = self._codes(security.market, day, budget).get(security.code)
+        if not matches:
+            return None, None
+        row = _one(matches, security)
+        name = row.name.strip() if row.name else None
+        category = getattr(row, "category", None)
+        return name or None, category == "a_share" if category and category != "unknown" else None
 
     def facts(self, security: Security, deadline: datetime) -> SecurityFacts:
         """
@@ -136,34 +159,12 @@ class EltdxMarket(XshgCalendar):
 
         return self._slot.run(deadline, collect)
 
-    def _price_limits(self, security: Security, budget: Budget) -> Prices:
-        key = (security, self.clock.now().astimezone(BEIJING).date())
-        cached = self._limits.get(key)
-        if cached is not None:
-            return cached
-        start = 0
-        while start <= 65535:
-            page = budget.read(lambda offset=start: self._client.limits.special(start_index=offset))
-            if page.start_index != start or page.count != len(page.records):
-                raise ValueError("涨跌停分页不完整。")
-            matches = [r for r in page.records if (r.exchange, r.code) == (security.market.lower(), security.code)]
-            if matches:
-                row = _one(matches, security)
-                # 原生限制表为 float32，沪深普通股票的价格步长为一分。
-                result = tuple(
-                    p.quantize(Decimal("0.01")) if p else None
-                    for p in (number(row.limit_up_price, price=True), number(row.limit_down_price, price=True))
-                )
-                prices = (result[0], result[1])
-                break
-            if not page.count:
-                prices = (None, None)
-                break
-            start += page.count
-        else:
-            raise ValueError("涨跌停表超出可寻址范围。")
-        self._limits.put(key, prices)
-        return prices
+    def _price_limits(self, security: Security, previous: Decimal | None, budget: Budget) -> Prices:
+        """
+        名称与分类按日复用，计算本身不发起额外读取。
+        """
+        name, ordinary = self._security_info(security, self.clock.now().astimezone(BEIJING).date(), budget)
+        return _derived(security, name, ordinary, previous)
 
     def quote(self, security: Security, deadline: datetime) -> Quote:
         """
@@ -182,12 +183,6 @@ class EltdxMarket(XshgCalendar):
                 return cached
             issues: list[Problem] = []
             day = self.clock.now().astimezone(BEIJING).date()
-            try:
-                upper, lower = self._price_limits(security, budget)
-            except (Rejected, EltdxError, TypeError, ValueError, AttributeError, ArithmeticError):
-                budget.remaining()
-                upper, lower = None, None
-                issues.append(Problem("read_failed", "涨跌停参考表读取失败。", subject=security, field="limits"))
             raw = _one(budget.read(lambda: self._client.quotes.get_snapshots([code])), security)
             evidence = stamp(self.clock, getattr(raw, "source_time", None))
             key = (security, evidence.trading_date)
@@ -201,6 +196,12 @@ class EltdxMarket(XshgCalendar):
             previous = previous or reference
             last = number(getattr(raw, "last_price", None), price=True)
             pct = (last / previous - 1) * 100 if previous and last else None
+            try:
+                upper, lower = self._price_limits(security, previous, budget)
+            except (Rejected, EltdxError, TypeError, ValueError, AttributeError, ArithmeticError):
+                budget.remaining()
+                upper, lower = None, None
+                issues.append(Problem("read_failed", "涨跌停边界读取失败。", subject=security, field="limits"))
             try:
                 page = budget.read(lambda: self._client.quotes.get_depth([code]))
                 depth = _one(page.records, security)

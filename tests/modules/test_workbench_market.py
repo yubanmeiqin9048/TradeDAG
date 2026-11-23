@@ -5,7 +5,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace as Row
-from unittest.mock import Mock
+from unittest.mock import DEFAULT, Mock
 
 import pytest
 
@@ -38,9 +38,9 @@ def sdk():
     client.quotes.get_snapshots.return_value = [record(last_price=8.4, pre_close_price=8, open_price=8.08)]
     bids = [Row(price=8.4, volume=1.125), Row(price=0, volume=0), Row(price=8.38, volume=1)]
     client.quotes.get_depth.return_value = Row(records=[record(buy_levels=bids, sell_levels=[])])
-    client.limits.special.return_value = Row(
-        start_index=0, records=[record(limit_up_price=8.80000019, limit_down_price=7.2)], count=1
-    )
+    # 证券表只有第 0 页有数据，之后是空页；用例改 return_value 即可替换整表。
+    client.codes.list.return_value = [record(name="普通股", category="a_share")]
+    client.codes.list.side_effect = lambda market, start=0, limit=1600: [] if start else DEFAULT
     return client
 
 
@@ -61,7 +61,7 @@ def test_quote_native_responses_have_separate_evidence_units_and_expire_after_fi
     client.quotes.get_snapshots.return_value = [record(last_price=9, open_price=0, pre_close_price=0)]
     second = market.quote(STOCK, END)
     assert second.last == 9 and second.open == first.open and second.previous_close == 8
-    assert second.stamp != first.stamp and client.limits.special.call_count == 1
+    assert second.stamp != first.stamp and client.codes.list.call_count == 2
     clock.at += timedelta(seconds=6)
     client.quotes.get_snapshots.side_effect = OSError("private")
     with pytest.raises(Rejected) as exc:
@@ -83,7 +83,7 @@ def test_auxiliary_facts_daily_metadata_and_five_second_per_stock_status():
     clock.at += timedelta(microseconds=1)
     client.quotes.legacy.return_value = []
     assert market.facts(STOCK, END).suspended is None
-    assert client.codes.list.call_count == 1 and client.quotes.legacy.call_count == 2
+    assert client.codes.list.call_count == 2 and client.quotes.legacy.call_count == 2
     clock.at += timedelta(days=3)
     client.codes.list.return_value = []
     client.quotes.legacy.return_value = [record(trading_status_raw=0)]
@@ -95,12 +95,39 @@ def test_depth_and_limit_outages_do_not_invent_levels_or_block_last_price():
     client = sdk()
     market = EltdxMarket(Clock(), client=client)
     client.quotes.get_depth.side_effect = OSError("private")
-    client.limits.special.side_effect = ConnectionError("private")
+    client.codes.list.side_effect = ConnectionError("private")
     value = market.quote(STOCK, END)
     assert value.last == Decimal("8.4") and value.upper_limit is value.lower_limit is None
     assert value.book_stamp is None and value.bids == value.asks == ()
     assert {p.field for p in market.quote_issues} == {"limits", "book"}
     assert all("private" not in p.message for p in market.quote_issues)
+
+
+def test_security_directory_is_read_once_per_market_and_day_and_partial_reads_are_not_kept():
+    from contracts.workbench.common import Security
+
+    client = sdk()
+    clock = Clock()
+    other = Security("SZ", "000002")
+    client.codes.list.return_value = [
+        record(name="普通股", category="a_share"),
+        Row(exchange="sz", code="000002", market_id=0, name="另一股", category="a_share"),
+    ]
+    market = EltdxMarket(clock, client=client)
+    client.codes.list.side_effect = [DEFAULT, OSError("private"), OSError("private")]
+    assert market.quote(STOCK, END).upper_limit is None
+    clock.at += timedelta(seconds=6)
+    client.codes.list.side_effect = lambda market, start=0, limit=1600: [] if start else DEFAULT
+    assert market.quote(STOCK, END).upper_limit == Decimal("8.80")
+    calls = client.codes.list.call_count
+    client.quotes.get_snapshots.return_value = [
+        Row(exchange="sz", code="000002", market_id=0, last_price=8.4, pre_close_price=8, open_price=8.08)
+    ]
+    client.quotes.get_depth.return_value = Row(
+        records=[Row(exchange="sz", code="000002", market_id=0, buy_levels=[], sell_levels=[])]
+    )
+    assert market.quote(other, END).upper_limit == Decimal("8.80")
+    assert client.codes.list.call_count == calls
 
 
 def test_market_pending_native_call_keeps_slot_across_endpoint_types():
@@ -212,9 +239,41 @@ def test_cold_hostname_spends_request_deadline_before_native_engine(monkeypatch,
         client.close()
 
 
-def test_ordinary_stock_absent_from_native_limits_has_no_inferred_price():
+def test_pricing_limits_use_reference_close_and_board_ratio_without_native_table():
     client = sdk()
-    client.limits.special.return_value = Row(start_index=0, records=[], count=0)
-    q = EltdxMarket(Clock(), client=client).quote(STOCK, END)
-    assert q.last == Decimal("8.4") and q.upper_limit is q.lower_limit is None
+    clock = Clock()
+    market = EltdxMarket(clock, client=client)
+    q = market.quote(STOCK, END)
+    assert (q.upper_limit, q.lower_limit) == (Decimal("8.80"), Decimal("7.20")) and market.quote_issues == ()
+    clock.at += timedelta(seconds=6)
+    assert market.quote(STOCK, END).upper_limit == Decimal("8.80")
+    assert client.codes.list.call_count == 2
+    client.limits.special.assert_not_called()
     client.helpers.daily_price_limits.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("name", "code", "expected"),
+    [
+        ("普通股", "300001", (Decimal("9.60"), Decimal("6.40"))),
+        ("*ST样本", "000001", (Decimal("8.80"), Decimal("7.20"))),
+        ("N新股", "000001", (None, None)),
+        ("C新股", "300001", (None, None)),
+        ("S佳通", "000001", (None, None)),
+        ("", "000001", (None, None)),
+    ],
+)
+def test_board_ratio_and_new_or_unreformed_listings_are_not_inferred(name, code, expected):
+    from contracts.workbench.common import Security
+
+    client = sdk()
+    rows = [Row(exchange="sz", code=code, market_id=0, name=name, category="a_share")]
+    client.codes.list.return_value = rows
+    client.quotes.get_snapshots.return_value = [
+        Row(exchange="sz", code=code, market_id=0, last_price=8.4, pre_close_price=8, open_price=8.08)
+    ]
+    client.quotes.get_depth.return_value = Row(
+        records=[Row(exchange="sz", code=code, market_id=0, buy_levels=[], sell_levels=[])]
+    )
+    q = EltdxMarket(Clock(), client=client).quote(Security("SZ", code), END)
+    assert (q.upper_limit, q.lower_limit) == expected
