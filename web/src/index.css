@@ -1,8 +1,10 @@
 /*
  * 样式入口：Tailwind 4 + 设计主题。组件样式全部以 utility 写在组件中，
  * 共享外观集中在 src/lib/styles.ts；这里只放设计变量、主题映射和全局基础样式。
+ * 类名扫描限定在 web/src：自动检测会扫到仓库里的 Python 等文件，导致后端改动也改变前端产物。
  */
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+@source ".";
 
 /* 主题直接引用现有设计变量，避免两份色值；inline 让 utility 生成 var() 引用而不是常量。 */
 @theme inline {
