@@ -5,6 +5,7 @@ import {
   completionsFor,
   lineColumnAt,
   offsetAt,
+  referencedParameters,
   signatureAt,
 } from "./formulaLanguage";
 
@@ -36,6 +37,15 @@ describe("formula language", () => {
       ["未知", "unknown"],
       [";", "punctuation"],
     ]);
+  });
+
+  it("从文本推导参数：排除字段、关键字、函数和任意位置的声明", () => {
+    expect(
+      referencedParameters(
+        "DIF:EMA(C,SHORT)-EMA(C,LONG);DEA:EMA(DIF,signal);MACD:2*(DIF-DEA)+X AND NOT FOO(Y);X:=short;{N}",
+      ),
+    ).toEqual(["SHORT", "LONG", "signal", "Y"]);
+    expect(referencedParameters("A:MA(C,5);")).toEqual([]);
   });
 
   it("声明前的引用和不支持的函数按未知处理", () => {

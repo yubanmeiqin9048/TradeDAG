@@ -1,7 +1,9 @@
+import { useRef } from "react";
 import type { FormulaDefinition, FormulaOutput, FormulaParameter } from "../../api/types";
 import { FormulaEditor, type FormulaTextProblem } from "../../components/FormulaEditor";
-import { Button, Field, IconButton, Notice, Select, TextInput, cx } from "../../components/ui";
+import { Field, Notice, Select, TextInput, cx } from "../../components/ui";
 import { fieldClass, fieldHintClass, fieldLabelClass, sectionTitleClass } from "../../lib/styles";
+import { syncOutputs, syncParameters } from "./helpers";
 
 const numberValue = (raw: string): number => {
   const parsed = Number(raw);
@@ -12,6 +14,7 @@ const numberValue = (raw: string): number => {
 const PARAM_GRID =
   "grid grid-cols-[minmax(100px,1.2fr)_96px_90px_80px_80px_30px] items-center gap-2 " +
   "max-[1199px]:grid-cols-[minmax(80px,1fr)_86px_76px_68px_68px_28px] max-[1199px]:gap-1.5";
+// 参数行不再有删除按钮，末列留空以与输出组的列宽对齐。
 const OUTPUT_GRID =
   "grid grid-cols-[minmax(120px,1fr)_130px_30px] items-center gap-2 " +
   "max-[1199px]:grid-cols-[minmax(100px,1fr)_110px_28px] max-[1199px]:gap-1.5";
@@ -30,6 +33,21 @@ export function DefinitionTab({
   problem?: FormulaTextProblem | null;
 }) {
   const update = (patch: Partial<FormulaDefinition>) => onChange({ ...draft, ...patch });
+  // 参数设置缓存只在同一公式内复用，切换公式时清空，避免同名参数串用其他公式的设置。
+  const remembered = useRef({
+    formulaId: draft.formula_id,
+    settings: new Map<string, FormulaParameter>(),
+    outputs: new Map<string, FormulaOutput>(),
+  });
+  if (remembered.current.formulaId !== draft.formula_id) {
+    remembered.current = { formulaId: draft.formula_id, settings: new Map(), outputs: new Map() };
+  }
+  const updateText = (text: string) =>
+    update({
+      text,
+      parameters: syncParameters(text, draft.parameters, remembered.current.settings),
+      outputs: syncOutputs(text, draft.outputs, remembered.current.outputs),
+    });
 
   const updateParameter = (index: number, patch: Partial<FormulaParameter>) => {
     update({
@@ -73,7 +91,7 @@ export function DefinitionTab({
           <span className={fieldLabelClass}>公式文本</span>
           <FormulaEditor
             value={draft.text}
-            onChange={(text) => update({ text })}
+            onChange={updateText}
             parameters={draft.parameters.map((parameter) => parameter.name)}
             problem={problem}
             disabled={draft.archived}
@@ -87,29 +105,9 @@ export function DefinitionTab({
         <div className="mt-[18px]">
           <div className={sectionTitleClass}>
             <span>参数</span>
-            <Button
-              size="sm"
-              icon="plus"
-              onClick={() =>
-                update({
-                  parameters: [
-                    ...draft.parameters,
-                    {
-                      name: `P${draft.parameters.length + 1}`,
-                      kind: "integer",
-                      default: 1,
-                      minimum: 1,
-                      maximum: 1000,
-                    },
-                  ],
-                })
-              }
-            >
-              添加参数
-            </Button>
           </div>
           {draft.parameters.length === 0 ? (
-            <div className="text-meta text-muted">没有参数；公式文本可直接使用常量。</div>
+            <div className="text-meta text-muted">公式文本未引用参数；写入未声明的名称即自动成为参数。</div>
           ) : (
             <>
               <div className={cx(PARAM_GRID, GRID_HEAD)} aria-hidden="true">
@@ -118,18 +116,13 @@ export function DefinitionTab({
                 <span>默认</span>
                 <span>最小</span>
                 <span>最大</span>
-                <span />
               </div>
               {draft.parameters.map((parameter, index) => (
                 <div
                   className={cx(PARAM_GRID, GRID_INPUT, index > 0 && "mt-[5px]")}
-                  key={index}
+                  key={parameter.name.toUpperCase()}
                 >
-                  <TextInput
-                    value={parameter.name}
-                    aria-label={`参数 ${index + 1} 名称`}
-                    onChange={(event) => updateParameter(index, { name: event.currentTarget.value })}
-                  />
+                  <TextInput value={parameter.name} aria-label={`参数 ${index + 1} 名称`} readOnly />
                   <Select
                     value={parameter.kind}
                     aria-label={`参数 ${index + 1} 类型`}
@@ -169,47 +162,22 @@ export function DefinitionTab({
                       updateParameter(index, { maximum: numberValue(event.currentTarget.value) })
                     }
                   />
-                  <IconButton
-                    icon="trash"
-                    label={`删除参数 ${parameter.name || index + 1}`}
-                    size={14}
-                    tone="danger"
-                    onClick={() =>
-                      update({
-                        parameters: draft.parameters.filter((_, position) => position !== index),
-                      })
-                    }
-                  />
                 </div>
               ))}
             </>
           )}
           <div className={cx(fieldHintClass, "mt-1.5")}>
-            参数名区分大小写；默认值须落在最小值和最大值之间，名称不得重复。
+            参数随公式文本自动增删，名称大小写无关；默认值须落在最小值和最大值之间。
           </div>
         </div>
 
         <div className="mt-[18px]">
           <div className={sectionTitleClass}>
             <span>输出</span>
-            <Button
-              size="sm"
-              icon="plus"
-              onClick={() =>
-                update({
-                  outputs: [
-                    ...draft.outputs,
-                    { name: `输出${draft.outputs.length + 1}`, kind: "number" },
-                  ],
-                })
-              }
-            >
-              添加输出
-            </Button>
           </div>
           {draft.outputs.length === 0 ? (
             <Notice tone="warning" title="至少需要一个输出">
-              节点只能引用已声明的输出；保存和试算前请先声明输出名称与类型。
+              公式文本中形如 名称:表达式; 的语句即为输出；保存和试算前至少写一个。
             </Notice>
           ) : (
             <>
@@ -221,13 +189,9 @@ export function DefinitionTab({
               {draft.outputs.map((output, index) => (
                 <div
                   className={cx(OUTPUT_GRID, GRID_INPUT, index > 0 && "mt-[5px]")}
-                  key={index}
+                  key={output.name.toUpperCase()}
                 >
-                  <TextInput
-                    value={output.name}
-                    aria-label={`输出 ${index + 1} 名称`}
-                    onChange={(event) => updateOutput(index, { name: event.currentTarget.value })}
-                  />
+                  <TextInput value={output.name} aria-label={`输出 ${index + 1} 名称`} readOnly />
                   <Select
                     value={output.kind}
                     aria-label={`输出 ${index + 1} 类型`}
@@ -240,21 +204,12 @@ export function DefinitionTab({
                     <option value="number">数值</option>
                     <option value="signal">信号</option>
                   </Select>
-                  <IconButton
-                    icon="trash"
-                    label={`删除输出 ${output.name || index + 1}`}
-                    size={14}
-                    tone="danger"
-                    onClick={() =>
-                      update({ outputs: draft.outputs.filter((_, position) => position !== index) })
-                    }
-                  />
                 </div>
               ))}
             </>
           )}
           <div className={cx(fieldHintClass, "mt-1.5")}>
-            信号输出只取 0 或 1；筛选条件可直接引用数值输出或信号输出。
+            输出随公式文本中的 名称: 声明自动增删；信号输出只取 0 或 1；筛选条件可直接引用数值输出或信号输出。
           </div>
         </div>
 

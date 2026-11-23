@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import type { FormulaOutput, FormulaParameter } from "../../api/types";
 import {
   formatParameters,
   formatTrialValue,
   newFormulaDraft,
+  syncOutputs,
+  syncParameters,
   trialSubject,
 } from "./helpers";
 
@@ -13,6 +16,30 @@ describe("formula helpers", () => {
     expect(formula.parameters.map((item) => item.name)).toEqual(["FAST", "SLOW"]);
     expect(formula.outputs.map((item) => item.name)).toEqual(["快线", "慢线", "金叉"]);
     expect(formula.archived).toBe(false);
+  });
+
+  it("参数表跟随文本增删并恢复曾用设置", () => {
+    const fast: FormulaParameter = { name: "FAST", kind: "number", default: 3, minimum: 2, maximum: 9 };
+    const remembered = new Map<string, FormulaParameter>();
+    const added = syncParameters("A:MA(C,FAST)+MA(C,SLOW);", [fast], remembered);
+    expect(added).toEqual([
+      fast,
+      { name: "SLOW", kind: "integer", default: 1, minimum: 1, maximum: 10000 },
+    ]);
+    const removed = syncParameters("A:MA(C,SL);", added, remembered);
+    expect(removed.map((item) => item.name)).toEqual(["SL"]);
+    expect(syncParameters("A:MA(C,fast);", removed, remembered)).toEqual([fast]);
+  });
+
+  it("输出表跟随 名称: 声明，单表达式沿用唯一输出", () => {
+    const remembered = new Map<string, FormulaOutput>();
+    const signal: FormulaOutput = { name: "金叉", kind: "signal" };
+    expect(syncOutputs("DIF:C-O;X:=DIF;金叉:CROSS(DIF,0);", [signal], remembered)).toEqual([
+      { name: "DIF", kind: "number" },
+      signal,
+    ]);
+    expect(syncOutputs("C>O", [signal], remembered)).toEqual([signal]);
+    expect(syncOutputs("", [signal, { name: "DIF", kind: "number" }], remembered)).toEqual([]);
   });
 
   it("参数和数值展示保留业务口径", () => {

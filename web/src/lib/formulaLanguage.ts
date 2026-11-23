@@ -175,6 +175,36 @@ export function analyzeFormula(text: string, parameters: readonly string[] = [])
   return { tokens: tokens as FormulaToken[], declarations };
 }
 
+/**
+ * 推导公式文本引用的参数名：既不是关键字、函数名、字段，也未在文本任何位置声明为输出或中间变量的标识符。
+ * 函数调用位置的未知名称不算参数，由服务端报告不支持的函数。
+ *
+ * :param text: 公式原文
+ * :return: 按首次出现顺序去重（大小写无关）的参数名，保留首次出现时的写法
+ */
+export function referencedParameters(text: string): string[] {
+  const { tokens, declarations } = analyzeFormula(text);
+  const declared = new Set(declarations.map((declaration) => declaration.name.toUpperCase()));
+  const significant = tokens.filter((token) => token.kind !== "space" && token.kind !== "comment");
+  const seen = new Set<string>();
+  const names: string[] = [];
+  significant.forEach((token, index) => {
+    const upper = token.text.toUpperCase();
+    if (
+      token.kind !== "unknown" ||
+      !IDENT.test(token.text) ||
+      significant[index + 1]?.text === "(" ||
+      FUNCTION_MAP.has(upper) ||
+      declared.has(upper) ||
+      seen.has(upper)
+    )
+      return;
+    seen.add(upper);
+    names.push(token.text);
+  });
+  return names;
+}
+
 export type CompletionKind = "function" | "field" | "keyword" | "parameter" | "output" | "variable";
 
 export type Completion = {
