@@ -192,7 +192,9 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> float:
             v = getattr(inputs.current if node.op in CURRENT else inputs.position, field)
             if v is None or not math.isfinite(v):
                 raise Rejected(replace(where, field=field))
-            values = [float(v) for _ in range(width)]
+            # 行情合同用百分数，通达信 DYNAINFO(14) 用比例；持仓收益率仍用百分数。
+            value = float(v / 100) if node.op == "DYNAINFO(14)" else float(v)
+            values = [value for _ in range(width)]
         elif node.value is not None:
             values = [float(node.value) for _ in range(width)]
         else:

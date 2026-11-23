@@ -172,7 +172,7 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
     scene = Scene(tmp_path / "live")
     with scene.open() as s:
         unit = s.setup_unit("候选单元", 6000)
-        use = s.formula("当前最新价")
+        use = s.formula("DYNAINFO(7)")
         nodes = {
             "a": source("auction_long"),
             "b": source("morning_star"),

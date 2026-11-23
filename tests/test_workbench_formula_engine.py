@@ -5,10 +5,11 @@ from decimal import Decimal
 import pytest
 
 from contracts.workbench.common import Rejected, Security
-from contracts.workbench.data import Bar, History, InputSpec, Stamp
-from contracts.workbench.formulas import Definition, FormulaInputs, FormulaSnapshot, FormulaUse
+from contracts.workbench.data import Bar, History, InputSpec, Quote, Stamp
+from contracts.workbench.formulas import Definition, FormulaInputs, FormulaSnapshot, FormulaUse, Parameter
 from factors.workbench.engine import evaluate
 from factors.workbench.samples import SAMPLES
+from factors.workbench.validation import select
 
 SECURITY = Security("SZ", "000001")
 NOW = datetime(2026, 11, 20, 8, tzinfo=UTC)
@@ -83,6 +84,101 @@ def expression(text, count=3):
 
 
 @pytest.mark.parametrize(
+    ("code", "field", "expected"),
+    [(3, "previous_close", 10), (4, "open", 10.1), (7, "last", 10.5), (14, "change_pct", 0.05)],
+)
+def test_dynainfo_selects_current_quote_without_history(code, field, expected):
+    snap, inputs = expression(f"结果:dynainfo({code});")
+    quote = Quote(SECURITY, STAMP, None, None, None, None, None, None, (), (), None)
+    quote = replace(quote, **{field: Decimal(5) if code == 14 else Decimal(str(expected))})
+    deps = select(snap.definition, snap.use).deps
+    assert (deps.history_fields, deps.current_fields, deps.position_fields, deps.minimum_bars) == ((), (field,), (), 0)
+    assert evaluate(snap, replace(inputs, history=None, current=quote)) == expected
+
+
+@pytest.mark.parametrize(("pct", "expected"), [(Decimal(-5), -0.05), (Decimal(0), 0), (Decimal(5), 0.05)])
+def test_dynainfo_change_is_a_ratio(pct, expected):
+    snap, inputs = expression("结果:DYNAINFO(14);")
+    quote = Quote(SECURITY, STAMP, None, None, None, pct, None, None, (), (), None)
+    assert evaluate(snap, replace(inputs, history=None, current=quote)) == expected
+
+
+@pytest.mark.parametrize(("code", "field"), [(3, "previous_close"), (4, "open"), (7, "last"), (14, "change_pct")])
+@pytest.mark.parametrize("missing", [None, Decimal("NaN")])
+def test_dynainfo_missing_field_rejects_instead_of_falling_back(code, field, missing):
+    snap, inputs = expression(f"结果:IF(1,1,DYNAINFO({code}));")
+    quote = Quote(SECURITY, STAMP, Decimal(11), Decimal(10), Decimal(9), Decimal(20), None, None, (), (), None)
+    quote = replace(quote, **{field: missing})
+    with pytest.raises(Rejected) as caught:
+        evaluate(snap, replace(inputs, current=quote))
+    problem = caught.value.problem
+    assert (problem.code, problem.field, problem.function) == ("missing_input", field, f"DYNAINFO({code})")
+    assert (problem.subject, problem.formula_id, problem.output, problem.line, problem.column) == (
+        SECURITY,
+        "f",
+        "结果",
+        1,
+        11,
+    )
+
+
+def test_dynainfo_requires_quote_of_selected_security():
+    snap, inputs = expression("结果:DYNAINFO(7);")
+    other = Quote(Security("SH", "600000"), STAMP, Decimal(11), None, None, None, None, None, (), (), None)
+    for quote in (None, other):
+        with pytest.raises(Rejected) as caught:
+            evaluate(snap, replace(inputs, current=quote))
+        assert caught.value.problem.code == "missing_input"
+
+
+def test_dynainfo_parameter_fixes_dependency_for_each_use():
+    snap, inputs = expression("结果:DYNAINFO(N);")
+    definition = replace(snap.definition, parameters=(Parameter("N", "integer", 3, 1, 14),))
+    quote = Quote(SECURITY, STAMP, Decimal(12), None, Decimal(10), None, None, None, (), (), None)
+    for code, field, expected in [(3, "previous_close", 10), (7, "last", 12)]:
+        use = replace(snap.use, parameters={"N": code})
+        assert select(definition, use).deps.current_fields == (field,)
+        assert evaluate(replace(snap, definition=definition, use=use), replace(inputs, current=quote)) == expected
+    with pytest.raises(Rejected) as caught:
+        select(definition, replace(snap.use, parameters={"N": 5}))
+    assert caught.value.problem.code == "unsupported"
+
+
+@pytest.mark.parametrize(
+    ("value", "code"),
+    [
+        ("DYNAINFO()", "invalid"),
+        ("DYNAINFO(3,4)", "invalid"),
+        ("DYNAINFO(3.5)", "invalid"),
+        ("DYNAINFO(C)", "invalid"),
+        ("DYNAINFO(DYNAINFO(3))", "invalid"),
+        ("DYNAINFO(5)", "unsupported"),
+        ("MA(DYNAINFO(7),2)", "invalid"),
+        ("DYNAINFO(7)+C", "invalid"),
+    ],
+)
+def test_dynainfo_rejects_unsupported_codes_and_historical_use(value, code):
+    snap, _ = expression(f"结果:{value};")
+    with pytest.raises(Rejected) as caught:
+        select(snap.definition, snap.use)
+    assert caught.value.problem.code == code
+
+
+def test_dynainfo_combines_with_explicit_history_last_value():
+    snap, inputs = expression("结果:DYNAINFO(7)-LAST_VALUE(C);")
+    quote = Quote(SECURITY, STAMP, Decimal(13), None, None, None, None, None, (), (), None)
+    assert evaluate(snap, replace(inputs, current=quote)) == 1
+
+
+@pytest.mark.parametrize("name", ["当前最新价", "当日实际开盘价", "有效昨收", "当日涨跌幅"])
+def test_chinese_quote_names_are_no_longer_builtin(name):
+    snap, _ = expression(f"结果:{name};")
+    with pytest.raises(Rejected) as caught:
+        select(snap.definition, snap.use)
+    assert caught.value.problem.code == "unsupported"
+
+
+@pytest.mark.parametrize(
     ("text", "expected"),
     [
         ("{单位} 成交量:=VOL; 结果:成交量;", 1.25),
@@ -94,7 +190,7 @@ def expression(text, count=3):
         ("结果:IF(0,3,1/0);", None),
         ("结果:REF(C,3);", None),
         ("结果:EMA(C,2); 错误:=MA(C,0);", None),
-        ("结果:1; 错误:=REF(当前最新价,1);", None),
+        ("结果:1; 错误:=REF(DYNAINFO(7),1);", None),
         ("中间:=1; 中间+2", 3),
     ],
 )
@@ -186,7 +282,7 @@ def test_last_value_and_position_context_preserve_unit_identity():
 def test_unselected_outputs_need_no_market_or_position_read():
     from contracts.workbench.formulas import Output
 
-    snap, inputs = expression("结果:1;其他:持仓成本价+LAST_VALUE(C);")
+    snap, inputs = expression("结果:1;其他:持仓成本价+LAST_VALUE(C)+DYNAINFO(7);")
     definition = replace(snap.definition, outputs=(*snap.definition.outputs, Output("其他", "number")))
     assert evaluate(replace(snap, definition=definition), replace(inputs, history=None)) == 1
 

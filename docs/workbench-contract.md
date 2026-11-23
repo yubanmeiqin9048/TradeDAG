@@ -18,7 +18,11 @@
 - 追溯键：`Workflow.workflow_id → Revision.revision_id → Run(trigger_id, run_id) → NodeResult(result_id, node_id) → Intent.intent_id → Batch.batch_id → Plan.plan_id → Order.order_id → Fill.fill_id / OrderEvidence.evidence_id`。每个箭头由子资源中保存的外键或来源列表表达。`FormulaSnapshot(snapshot_id, run_id, definition, use)` 保存完整内容；`Member.outputs` 以快照身份为键，`rank` 为所属排序节点从 1 开始的原名次。单元持仓/批次/预占分别用 `PositionKey`、`lot_id`、`reservation_id`，均不能以证券代码代替单元归属。
 - `datetime` 均带偏移，接口 ISO 8601；日程 `time` 为北京时间。`Stamp.received_at` 是成功接收时点，`source_time=None` 不补造。时钟固定为 `contracts.common.Clock.now/monotonic`：绝对业务截止向下传递；适配器以剩余预算约束排队、实际传输与重试。盘口/实时缓存等于 5 秒仍有效，来源等待截止不含等号。传输与时钟均由外部传入，不在导入或构造时探测服务。
 - 原始传输注入：gushi 以 `transport=` 接受 `httpx.BaseTransport`（测试用 `httpx.MockTransport`）；eltdx 以 `client=` 接受配置好的 SDK 客户端（测试替换其原生端点），不将 SDK 编码暴露给业务；xiadan 以 `control=` 接受命令/查询边界，可复用 `terminal.xiadan.win32.WindowControl`。业务线测试可直接替换 `Sources/MarketData/TradingTerminal`。P02 各服务实际在途最多一项，逻辑超时不释放仍在运行的原始调用。
-- 金额元，价格元/股，订单、成交和资产数量为整股；盘口/K 线量按股保留精度。`Decimal` 对外响应为十进制字符串；公式数值为双精度，公式量由股除以 100 得手，百分数 `5` 表示 5%，费率 `0.001` 表示千一。未读/未知不是零，不足证据不释放。
+- 金额元，价格元/股，订单、成交和资产数量为整股；盘口/K 线量按股保留精度。`Decimal` 对外响应为十进制字符串；公式数值为双精度，公式量由股除以 100 得手，合同中的百分数及公式持仓收益率 `5` 表示 5%；公式 `DYNAINFO(14)` 使用通达信比例口径，`0.05` 表示 5%。费率 `0.001` 表示千一。未读/未知不是零，不足证据不释放。
+
+公式即时行情统一使用 `DYNAINFO(N)`，支持 `3` 有效昨收、`4` 当日实际开盘价、`7` 当前最新价、`14` 当日涨幅比例；编码须为固定整数或本次参数。与历史 K 线组合时仍先用 `LAST_VALUE` 取历史末值，不将即时快照广播成历史。`C/O/H/L/VOL/AMOUNT` 等序列写法及持仓扩展字段不变。
+
+这是[通达信原生写法](https://help.tdx.com.cn/gspt/docs/markdown/redword/functionlist.html)的受支持子集：缺失行情仍报告不可计算，不采用客户端 `DYNAINFO(4)` 开盘前补零或 `DYNAINFO(7)` 无现价时回退昨收的规则；`DYNAINFO(14)` 使用实际最新价相对有效昨收的变化，不另取早盘竞价匹配价。旧公式文本须将 `当前最新价`、`当日实际开盘价`、`有效昨收` 分别改为 `DYNAINFO(7)`、`DYNAINFO(4)`、`DYNAINFO(3)`，将 `当日涨跌幅` 改为 `(DYNAINFO(14)*100)` 以保持旧阈值单位和运算顺序。四个中文名称不再是内置字段，已存定义和历史快照不会自动改写。
 
 人工凭证 `OrderEvidence.fills[].fill_id` 填原始券商成交编号，不填本地身份；`order_fills` 返回 `BookedFill.fill_id`（与账本批次相连）及 `broker_fill_id`。同库已核验账户、同原单同日的重复成交只入账一次。券商累计金额可核实时填 `cumulative_amount`（元），未知留空；不可用限价乘数量代填。
 

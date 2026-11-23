@@ -27,7 +27,7 @@ HISTORY = {
     "V": "volume_shares",
     "AMOUNT": "amount",
 }
-CURRENT = {"当前最新价": "last", "当日实际开盘价": "open", "有效昨收": "previous_close", "当日涨跌幅": "change_pct"}
+CURRENT = {"DYNAINFO(3)": "previous_close", "DYNAINFO(4)": "open", "DYNAINFO(7)": "last", "DYNAINFO(14)": "change_pct"}
 POSITION = {"持仓成本价": "cost_price", "持仓收益率": "return_pct", "持有交易日数": "held_days"}
 ARITY = {
     "MA": 2,
@@ -44,9 +44,10 @@ ARITY = {
     "LAST_VALUE": 1,
     "SUM": 2,
     "COUNT": 2,
+    "DYNAINFO": 1,
 }
 PRIORITY = {"OR": 1, "AND": 2, ">": 3, "=": 3, "<>": 3, "<": 3, ">=": 3, "<=": 3, "+": 4, "-": 4, "*": 5, "/": 5}
-RESERVED = set(HISTORY) | set(CURRENT) | set(POSITION) | set(ARITY) | set(PRIORITY) | {"NOT"}
+RESERVED = set(HISTORY) | set(POSITION) | set(ARITY) | set(PRIORITY) | {"NOT"}
 
 
 @dataclass(frozen=True)
@@ -150,12 +151,21 @@ class _Parser:
             self.expect(")")
             if len(args) != ARITY[word]:
                 raise self.fail(token, f"{word} 需要 {ARITY[word]} 个参数")
-            node = Expr(token, word, tuple(args))
+            if word == "DYNAINFO":
+                code = args[0].value
+                if code is None or not float(code).is_integer():
+                    raise self.fail(token, "DYNAINFO 编码必须是固定整数或本次标量参数")
+                field = f"DYNAINFO({int(code)})"
+                if field not in CURRENT:
+                    raise self.fail(token, "DYNAINFO 仅支持编码 3、4、7、14", unsupported=True)
+                node = Expr(token, field)
+            else:
+                node = Expr(token, word, tuple(args))
         elif word in self.names:
             node = self.names[word]
         elif word in self.parameters:
             node = Expr(token, "constant", value=self.parameters[word])
-        elif word in HISTORY or word in CURRENT or word in POSITION:
+        elif word in HISTORY or word in POSITION:
             node = Expr(token, word)
         else:
             raise self.fail(token, "不支持的符号、语句或引用", unsupported=True)

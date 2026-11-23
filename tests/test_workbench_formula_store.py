@@ -164,7 +164,16 @@ def test_rollback_of_run_start_also_rolls_back_snapshot(library):
 
 @pytest.mark.parametrize(
     ("age", "output", "expected"),
-    [(5, "现值", 12), (5.001, "现值", "expired"), (60, "开盘", 10), (0, "持仓值", 25), (0, "失败", "read_failed")],
+    [
+        (5, "现值", 12),
+        (5.001, "现值", "expired"),
+        (60, "开盘", 10),
+        (60, "昨收", 10),
+        (5, "涨幅", 0.2),
+        (5.001, "涨幅", "expired"),
+        (0, "持仓值", 25),
+        (0, "失败", "read_failed"),
+    ],
 )
 def test_trial_collects_selected_evidence_and_locates_read_errors(library, age, output, expected):
     from datetime import UTC, datetime, timedelta
@@ -185,15 +194,17 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(library, age, 
     stamp = Stamp("q", now - timedelta(seconds=age), None, now.date(), "固定行情")
     clock, market, ledger = Mock(spec_set=Clock), Mock(spec_set=MarketData), Mock(spec_set=Ledger)
     clock.now.return_value = now
-    market.quote.return_value = Quote(sec, stamp, Decimal(12), Decimal(10), None, None, None, None, (), (), None)
+    market.quote.return_value = Quote(
+        sec, stamp, Decimal(12), Decimal(10), Decimal(10), Decimal(20), None, None, (), (), None
+    )
     market.history.side_effect = Rejected(Problem("read_failed", "来源读取失败"))
     ledger.context.return_value = PositionContext(key, Decimal(9), now.date(), 5, Decimal(25))
     definition = Definition(
         "trial",
         "试算",
-        "现值:当前最新价;\n开盘:当日实际开盘价;\n持仓值:持仓收益率;\n失败:IF(1,2,C);",
+        "现值:DYNAINFO(7);\n开盘:DYNAINFO(4);\n持仓值:持仓收益率;\n失败:IF(1,2,C);\n昨收:DYNAINFO(3);\n涨幅:DYNAINFO(14);",
         (),
-        tuple(Output(name, "number") for name in ("现值", "开盘", "持仓值", "失败")),
+        tuple(Output(name, "number") for name in ("现值", "开盘", "持仓值", "失败", "昨收", "涨幅")),
     )
     use = FormulaUse("trial", output, {}, InputSpec("day", "none", False, 1))
     subject = key if output == "持仓值" else sec

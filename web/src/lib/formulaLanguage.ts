@@ -1,5 +1,5 @@
 /**
- * 通达信风格公式的前端词法表，与 factors/workbench/language.py 的 TOKEN、HISTORY、CURRENT、
+ * 通达信风格公式的前端词法表，与 factors/workbench/language.py 的 TOKEN、HISTORY、
  * POSITION、ARITY 保持一致。只服务于编辑器高亮、补全和签名提示；校验、保存和试算仍以服务端
  * 公式引擎为准，前端不据此拒绝任何文本。
  */
@@ -11,7 +11,7 @@ export type FunctionSpec = {
   summary: string;
 };
 
-export type FieldGroup = "history" | "current" | "position";
+export type FieldGroup = "history" | "position";
 
 export type FieldSpec = {
   name: string;
@@ -33,6 +33,12 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
   { name: "ABS", params: ["X"], summary: "绝对值" },
   { name: "MAX", params: ["A", "B"], summary: "两者取大" },
   { name: "MIN", params: ["A", "B"], summary: "两者取小" },
+  {
+    name: "DYNAINFO",
+    params: ["N"],
+    summary:
+      "即时行情，N 为固定整数：3 昨收、4 当日开盘、7 现价、14 涨幅比例（0.05 表示 5%）；缺失数据不可计算",
+  },
   { name: "LAST_VALUE", params: ["X"], summary: "取序列最后一根的值" },
 ];
 
@@ -48,10 +54,6 @@ export const FIELDS: readonly FieldSpec[] = [
   { name: "V", group: "history", summary: "成交量（股）" },
   { name: "VOL", group: "history", summary: "成交量（股）" },
   { name: "AMOUNT", group: "history", summary: "成交额" },
-  { name: "当前最新价", group: "current", summary: "实时快照最新价" },
-  { name: "当日实际开盘价", group: "current", summary: "当日实际开盘价" },
-  { name: "有效昨收", group: "current", summary: "有效昨收价" },
-  { name: "当日涨跌幅", group: "current", summary: "相对有效昨收的涨跌幅" },
   { name: "持仓成本价", group: "position", summary: "持仓成本价，仅持仓上下文可用" },
   { name: "持仓收益率", group: "position", summary: "持仓收益率，仅持仓上下文可用" },
   { name: "持有交易日数", group: "position", summary: "不含买入日、含判定日，仅持仓上下文可用" },
@@ -65,7 +67,6 @@ export const KEYWORDS: readonly { name: string; summary: string }[] = [
 
 export const FIELD_GROUP_LABELS: Record<FieldGroup, string> = {
   history: "行情序列",
-  current: "当日快照",
   position: "持仓",
 };
 
