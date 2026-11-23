@@ -6,7 +6,7 @@ import pytest
 
 from contracts.workbench.common import Rejected, Security
 from contracts.workbench.data import Bar, History, InputSpec, Quote, Stamp
-from contracts.workbench.formulas import Definition, FormulaInputs, FormulaSnapshot, FormulaUse, Parameter
+from contracts.workbench.formulas import Definition, FormulaInputs, FormulaSnapshot, FormulaUse, Output, Parameter
 from factors.workbench.engine import evaluate
 from factors.workbench.samples import SAMPLES
 from factors.workbench.validation import select
@@ -14,6 +14,7 @@ from factors.workbench.validation import select
 SECURITY = Security("SZ", "000001")
 NOW = datetime(2026, 11, 20, 8, tzinfo=UTC)
 STAMP = Stamp("bars", NOW, None, NOW.date(), "固定输入")
+CATALOG = {d.formula_id: d for d in SAMPLES}
 
 
 def fixture(definition: Definition, output: str, count: int, close: int = 12, volume: int = 30000):
@@ -31,7 +32,7 @@ def fixture(definition: Definition, output: str, count: int, close: int = 12, vo
             starts[i] + timedelta(minutes=1),
             True,
             Decimal(10),
-            Decimal(12 if definition.name == "KDJ" or i == count - 1 else 11),
+            Decimal(12 if definition.formula_id == "builtin-kdj" or i == count - 1 else 11),
             Decimal(8),
             Decimal(price),
             Decimal(volume if i == count - 1 else 10000),
@@ -48,23 +49,30 @@ def fixture(definition: Definition, output: str, count: int, close: int = 12, vo
 
 @pytest.mark.parametrize(("output", "expected"), [("快线", 10.4), ("慢线", 10.1), ("金叉", 1)])
 def test_sample_cross_from_equal(output, expected):
-    snapshot, inputs = fixture(SAMPLES[0], output, 21)
+    definition = Definition(
+        "cross-test",
+        "均线交叉测试",
+        "快线:MA(C,5);\n慢线:MA(C,20);\n金叉:CROSS(快线,慢线);",
+        (),
+        (Output("快线", "number"), Output("慢线", "number"), Output("金叉", "signal")),
+    )
+    snapshot, inputs = fixture(definition, output, 21)
     value = evaluate(snapshot, inputs)
     if output == "金叉":
         assert value == expected
-        assert evaluate(*fixture(SAMPLES[0], output, 21, close=10)) == 0
+        assert evaluate(*fixture(definition, output, 21, close=10)) == 0
     else:
         assert value == pytest.approx(expected, abs=1e-12, rel=0)
 
 
-@pytest.mark.parametrize(("output", "expected"), [("DIF", 56 / 351), ("DEA", 56 / 1755), ("MACD", 448 / 1755)])
+@pytest.mark.parametrize(("output", "expected"), [("DIF", 56 / 351), ("DEA", 56 / 1755), ("柱值", 448 / 1755)])
 def test_macd_last_step_after_constant_seed(output, expected):
-    assert evaluate(*fixture(SAMPLES[1], output, 500)) == pytest.approx(expected, abs=1e-12, rel=0)
+    assert evaluate(*fixture(CATALOG["builtin-macd-cross"], output, 500)) == pytest.approx(expected, abs=1e-12, rel=0)
 
 
 @pytest.mark.parametrize(("output", "expected"), [("K", 175 / 3), ("D", 475 / 9), ("J", 625 / 9)])
 def test_kdj_selected_branch_and_seed(output, expected):
-    snapshot, inputs = fixture(SAMPLES[2], output, 500, close=11)
+    snapshot, inputs = fixture(CATALOG["builtin-kdj"], output, 500, close=11)
     assert evaluate(snapshot, inputs) == pytest.approx(expected, abs=1e-12, rel=0)
     assert inputs.history
     flat = tuple(replace(bar, high=Decimal(10), low=Decimal(10), close=Decimal(10)) for bar in inputs.history.bars)
@@ -73,7 +81,7 @@ def test_kdj_selected_branch_and_seed(output, expected):
 
 @pytest.mark.parametrize(("volume", "expected"), [(30000, 1), (20000, 0)])
 def test_breakout_excludes_last_bar(volume, expected):
-    assert evaluate(*fixture(SAMPLES[3], "放量突破", 21, volume=volume)) == expected
+    assert evaluate(*fixture(CATALOG["builtin-volume-breakout"], "放量突破", 21, volume=volume)) == expected
 
 
 def expression(text, count=3):
@@ -140,7 +148,7 @@ def test_dynainfo_parameter_fixes_dependency_for_each_use():
         assert select(definition, use).deps.current_fields == (field,)
         assert evaluate(replace(snap, definition=definition, use=use), replace(inputs, current=quote)) == expected
     with pytest.raises(Rejected) as caught:
-        select(definition, replace(snap.use, parameters={"N": 5}))
+        select(definition, replace(snap.use, parameters={"N": 6}))
     assert caught.value.problem.code == "unsupported"
 
 
@@ -152,7 +160,7 @@ def test_dynainfo_parameter_fixes_dependency_for_each_use():
         ("DYNAINFO(3.5)", "invalid"),
         ("DYNAINFO(C)", "invalid"),
         ("DYNAINFO(DYNAINFO(3))", "invalid"),
-        ("DYNAINFO(5)", "unsupported"),
+        ("DYNAINFO(6)", "unsupported"),
         ("MA(DYNAINFO(7),2)", "invalid"),
         ("DYNAINFO(7)+C", "invalid"),
     ],
@@ -168,6 +176,26 @@ def test_dynainfo_combines_with_explicit_history_last_value():
     snap, inputs = expression("结果:DYNAINFO(7)-LAST_VALUE(C);")
     quote = Quote(SECURITY, STAMP, Decimal(13), None, None, None, None, None, (), (), None)
     assert evaluate(snap, replace(inputs, current=quote)) == 1
+
+
+def test_const_fixes_last_value_and_preserves_missing_input():
+    snap, inputs = expression("结果:REF(CONST(C),1)+DYNAINFO(7);")
+    # REF 返回序列，当前快照仍不允许隐式广播。
+    with pytest.raises(Rejected):
+        select(snap.definition, snap.use)
+    snap, inputs = expression("结果:CONST(MA(C,3))+DYNAINFO(7);")
+    quote = Quote(SECURITY, STAMP, Decimal(13), None, None, None, None, None, (), (), None)
+    assert select(snap.definition, snap.use).deps.minimum_bars == 3
+    assert evaluate(snap, replace(inputs, current=quote)) == pytest.approx(13 + 32 / 3)
+    bars = (*inputs.history.bars[:-1], replace(inputs.history.bars[-1], close=None))
+    with pytest.raises(Rejected) as caught:
+        evaluate(snap, replace(inputs, current=quote, history=replace(inputs.history, bars=bars)))
+    assert caught.value.problem.code == "missing_input"
+    assert evaluate(*expression("结果:CONST(5);")) == 5
+    assert evaluate(*expression("结果:REF(CONST(C),1);")) == 12
+    assert evaluate(*expression("结果:C/CONST(C);")) == 1
+    with pytest.raises(Rejected):
+        evaluate(*expression("结果:CONST(DYNAINFO(7));"))
 
 
 @pytest.mark.parametrize("name", ["当前最新价", "当日实际开盘价", "有效昨收", "当日涨跌幅"])
@@ -300,7 +328,7 @@ def test_kdj_last_rsv_before_smoothing():
     from contracts.workbench.formulas import Output
 
     # 单独揭示中间量，原库样例不改名、不增加输出。
-    original = SAMPLES[2]
+    original = CATALOG["builtin-kdj"]
     draft = replace(original, text=original.text + "\n原始:RSV;", outputs=(*original.outputs, Output("原始", "number")))
     assert evaluate(*fixture(draft, "原始", 500, close=11)) == 75
 

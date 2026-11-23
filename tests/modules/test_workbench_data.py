@@ -148,22 +148,28 @@ def test_request_sent_before_cutoff_cannot_deliver_at_cutoff_or_start_another(so
 
 
 def test_gushi_logical_timeout_does_not_release_transport(source_factory):
+    clock = Clock()
     exit_call = Event()
     entered = Event()
     calls = []
+    deadline = START + timedelta(seconds=0.1)
 
     def send(request):
         calls.append(request)
+        # 实际传输已开始才触发调用者截止，保持传输未退出以检查槽的归属。
+        clock.at = deadline
         entered.set()
         exit_call.wait(2)
         return httpx.Response(200, json=payload())
 
-    source = source_factory(Clock(), token="private", transport=httpx.MockTransport(send))
+    source = source_factory(clock, token="private", transport=httpx.MockTransport(send))
     try:
-        for _ in range(2):
-            with pytest.raises(Rejected) as exc:
-                source.candidates("auction_long", START.date(), START + timedelta(seconds=0.1))
-            assert exc.value.problem.code == "timeout" and entered.is_set()
+        with pytest.raises(Rejected) as exc:
+            source.candidates("auction_long", START.date(), deadline)
+        assert exc.value.problem.code == "timeout" and entered.is_set()
+        other = source.candidates("morning_star", START.date(), deadline + timedelta(seconds=1))
+        assert other.status == "pending" and other.members == () and other.snapshot_id is None
+        assert other.next_check_at == deadline + timedelta(seconds=0.1)
         assert len(calls) == 1
     finally:
         exit_call.set()

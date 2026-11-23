@@ -52,7 +52,7 @@ class Market(MarketData):
             security, self.stamp("报价"), D(10), None, D(10), None, D(15), D(8), levels, levels, self.stamp("盘口")
         )
 
-    def facts(self, security: Security, deadline: datetime) -> SecurityFacts:
+    def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
         return SecurityFacts(security, self.stamp("状态"), "股票", True, False, False)
 
 

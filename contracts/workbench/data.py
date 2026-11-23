@@ -77,7 +77,8 @@ class BookLevel:
 @dataclass(frozen=True)
 class Quote:
     """
-    实际不复权报价；百分数字段 5 表示 5%。缺值不是零，分次读取单独保留依据。
+    实际不复权报价；百分数字段 5 表示 5%。high 为当日最高价（元），量额为当日累计股数、元。
+    缺值不是零，分次读取单独保留依据。
     """
 
     security: Security
@@ -91,6 +92,9 @@ class Quote:
     bids: tuple[BookLevel, ...]
     asks: tuple[BookLevel, ...]
     book_stamp: Stamp | None
+    high: Decimal | None = None
+    volume_shares: Decimal | None = None
+    amount: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -127,6 +131,7 @@ class History:
 class SecurityFacts:
     """
     当前辅助事实；None 为未知，不以空名单证明正常。
+    股本按需读取，单位股；finance_stamp 保留财务资料的独立采集依据。
     """
 
     security: Security
@@ -135,6 +140,9 @@ class SecurityFacts:
     ordinary_a_share: bool | None
     st: bool | None
     suspended: bool | None
+    circulating_shares: Decimal | None = None
+    total_shares: Decimal | None = None
+    finance_stamp: Stamp | None = None
 
 
 class Sources(Protocol):
@@ -155,6 +163,6 @@ class MarketData(Protocol):
     def history(
         self, security: Security, spec: InputSpec, as_of: datetime, deadline: datetime, *, refresh: bool = False
     ) -> History: ...
-    def facts(self, security: Security, deadline: datetime) -> SecurityFacts: ...
+    def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts: ...
     def trading_day(self, day: date) -> Literal["open", "closed", "unknown"]: ...
     def held_days(self, bought: date, as_of: date) -> int: ...

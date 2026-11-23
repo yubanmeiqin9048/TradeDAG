@@ -16,6 +16,7 @@ from contracts.workbench.formulas import Definition, FormulaInputs, FormulaSnaps
 from contracts.workbench.ledger import Ledger
 from management.workbench_forms import Preset, Trial, TrialValue, Validation
 
+from .language import FINANCIAL_FIELDS
 from .service import FormulaService
 from .validation import select, validate_definition
 
@@ -51,14 +52,25 @@ def trial_formula(
             raise Rejected(where)
         now = clock.now()
         deadline = now + timedelta(seconds=60)
+        facts = None
+        if deps.fact_fields:
+            facts = (
+                market.facts(sec, deadline, financial=True)
+                if set(deps.fact_fields) & FINANCIAL_FIELDS
+                else market.facts(sec, deadline)
+            )
         history = market.history(sec, use.inputs, now, deadline) if deps.minimum_bars else None
         current = market.quote(sec, deadline) if deps.current_fields else None
         position = None
         as_of = clock.now().astimezone(ZoneInfo("Asia/Shanghai")).date()
+        if facts and (
+            facts.stamp.trading_date != as_of or facts.finance_stamp and facts.finance_stamp.trading_date != as_of
+        ):
+            raise Rejected(replace(where, code="expired", message="证券资料已跨日"))
         if current and (
             current.stamp.trading_date != as_of
             or (
-                set(deps.current_fields) & {"last", "change_pct"}
+                set(deps.current_fields) & {"last", "change_pct", "high", "volume_shares", "amount"}
                 and clock.now() - current.stamp.received_at > timedelta(seconds=5)
             )
         ):
@@ -73,10 +85,13 @@ def trial_formula(
                     need_held_days="held_days" in deps.position_fields,
                 )
         result = service.evaluate(
-            FormulaSnapshot("", "", trial.definition, use), FormulaInputs(subject, history, current, position)
+            FormulaSnapshot("", "", trial.definition, use), FormulaInputs(subject, history, current, position, facts)
         )
         return TrialValue(
-            value=result, use=use, inputs=tuple(data.stamp for data in (history, current) if data is not None)
+            value=result,
+            use=use,
+            inputs=tuple(data.stamp for data in (history, current, facts) if data is not None)
+            + ((facts.finance_stamp,) if facts and facts.finance_stamp else ()),
         )
     except Rejected as exc:
         p = exc.problem

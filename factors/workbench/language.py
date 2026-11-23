@@ -13,7 +13,8 @@ from contracts.workbench.formulas import Definition
 
 IDENT = r"[^\W\d]\w*"
 NUMBER = r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
-TOKEN = re.compile(rf"\s+|\{{[^{{}}]*\}}|{NUMBER}|{IDENT}|:=|<>|>=|<=|.", re.DOTALL)
+STRING = r"'[^'\r\n]*'|\"[^\"\r\n]*\""
+TOKEN = re.compile(rf"\s+|\{{[^{{}}]*\}}|{STRING}|{NUMBER}|{IDENT}|:=|<>|>=|<=|.", re.DOTALL)
 HISTORY = {
     "C": "close",
     "CLOSE": "close",
@@ -27,7 +28,22 @@ HISTORY = {
     "V": "volume_shares",
     "AMOUNT": "amount",
 }
-CURRENT = {"DYNAINFO(3)": "previous_close", "DYNAINFO(4)": "open", "DYNAINFO(7)": "last", "DYNAINFO(14)": "change_pct"}
+CURRENT = {
+    "DYNAINFO(3)": "previous_close",
+    "DYNAINFO(4)": "open",
+    "DYNAINFO(5)": "high",
+    "DYNAINFO(7)": "last",
+    "DYNAINFO(8)": "volume_shares",
+    "DYNAINFO(10)": "amount",
+    "DYNAINFO(14)": "change_pct",
+    "DYNAINFO(26)": "upper_limit",
+}
+FACTS = {
+    "CAPITAL": "circulating_shares",
+    "TOTALCAPITAL": "total_shares",
+}
+FINANCIAL_FIELDS = set(FACTS.values())
+TEXT_FUNCTIONS = {"CODELIKE", "NAMELIKE", "NAMEINCLUDE"}
 POSITION = {"持仓成本价": "cost_price", "持仓收益率": "return_pct", "持有交易日数": "held_days"}
 ARITY = {
     "MA": 2,
@@ -42,12 +58,17 @@ ARITY = {
     "MIN": 2,
     "MAX": 2,
     "LAST_VALUE": 1,
+    "CONST": 1,
     "SUM": 2,
     "COUNT": 2,
     "DYNAINFO": 1,
+    "STD": 2,
+    "CODELIKE": 1,
+    "NAMELIKE": 1,
+    "NAMEINCLUDE": 1,
 }
 PRIORITY = {"OR": 1, "AND": 2, ">": 3, "=": 3, "<>": 3, "<": 3, ">=": 3, "<=": 3, "+": 4, "-": 4, "*": 5, "/": 5}
-RESERVED = set(HISTORY) | set(POSITION) | set(ARITY) | set(PRIORITY) | {"NOT"}
+RESERVED = set(HISTORY) | set(CURRENT) | set(FACTS) | set(POSITION) | set(ARITY) | set(PRIORITY) | {"NOT"}
 
 
 @dataclass(frozen=True)
@@ -79,7 +100,7 @@ def _tokens(text: str) -> list[Token]:
     for match in TOKEN.finditer(text):
         word = match[0]
         if not word.isspace() and not (word.startswith("{") and word.endswith("}")):
-            result.append(Token(word.upper(), line, column))
+            result.append(Token(word if re.fullmatch(STRING, word) else word.upper(), line, column))
         if "\n" in word:
             line += word.count("\n")
             column = len(word.rsplit("\n", 1)[1]) + 1
@@ -138,6 +159,13 @@ class _Parser:
         elif word == "(":
             node = self.expression()
             self.expect(")")
+        elif word in TEXT_FUNCTIONS and self.current.text == "(":
+            self.take()
+            literal = self.take()
+            if not re.fullmatch(STRING, literal.text) or not literal.text[1:-1].strip():
+                raise self.fail(literal, f"{word} 需要引号包围的非空文本")
+            self.expect(")")
+            node = Expr(token, f"{word}:{literal.text[1:-1]}")
         elif self.current.text == "(" and re.fullmatch(IDENT, word):
             if word not in ARITY:
                 raise self.fail(token, f"不支持函数 {word}", unsupported=True)
@@ -157,7 +185,7 @@ class _Parser:
                     raise self.fail(token, "DYNAINFO 编码必须是固定整数或本次标量参数")
                 field = f"DYNAINFO({int(code)})"
                 if field not in CURRENT:
-                    raise self.fail(token, "DYNAINFO 仅支持编码 3、4、7、14", unsupported=True)
+                    raise self.fail(token, "DYNAINFO 仅支持编码 3、4、5、7、8、10、14、26", unsupported=True)
                 node = Expr(token, field)
             else:
                 node = Expr(token, word, tuple(args))
@@ -165,7 +193,7 @@ class _Parser:
             node = self.names[word]
         elif word in self.parameters:
             node = Expr(token, "constant", value=self.parameters[word])
-        elif word in HISTORY or word in POSITION:
+        elif word in HISTORY or word in CURRENT or word in FACTS or word in POSITION:
             node = Expr(token, word)
         else:
             raise self.fail(token, "不支持的符号、语句或引用", unsupported=True)

@@ -2,6 +2,7 @@
 工作台 eltdx 单源适配器。调用方注入配置好的同步客户端，不启动连接或终端。
 """
 
+from dataclasses import replace
 from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -83,6 +84,7 @@ class EltdxMarket(XshgCalendar):
         self._history = SeriesReader(client, clock)
         self._directory = Cache[tuple[str, date], dict[str, list[Any]]](capacity=4)
         self._facts = Cache[Security, SecurityFacts]()
+        self._financial_facts = Cache[Security, SecurityFacts]()
         self._quotes = Cache[Security, Quote]()
         self._fixed = Cache[tuple[Security, date], Prices]()
 
@@ -137,15 +139,16 @@ class EltdxMarket(XshgCalendar):
         category = getattr(row, "category", None)
         return name or None, category == "a_share" if category and category != "unknown" else None
 
-    def facts(self, security: Security, deadline: datetime) -> SecurityFacts:
+    def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
         """
-        名称及分类当日复用，停牌位按单股读取；缺记录不能证明正常或非 ST。
+        名称及分类当日复用，停牌位按单股读取；financial 按需附加股本（股）。
+        财务事实当日缓存，缺记录或未知字段不补零；失败保留原有中文脱敏错误语义。
         """
         code = symbol(security)
 
         def collect(budget: Budget) -> SecurityFacts:
             cached = self._facts.get(security)
-            if cached and fresh(self.clock, cached.stamp):
+            if not financial and cached and fresh(self.clock, cached.stamp):
                 return cached
             day = self.clock.now().astimezone(BEIJING).date()
             name, ordinary = self._security_info(security, day, budget)
@@ -161,6 +164,23 @@ class EltdxMarket(XshgCalendar):
             result = SecurityFacts(
                 security, evidence, name, ordinary, st, bool(bits & 0x20) if bits is not None else None
             )
+            if financial:
+                prior = self._financial_facts.get(security)
+                if prior is None or prior.finance_stamp is None or prior.finance_stamp.trading_date != day:
+                    page = budget.read(lambda: self._client.corporate.finance_batch([code]))
+                    finance = _one(page.records, security)
+                    prior = replace(
+                        result,
+                        circulating_shares=number(finance.circulating_shares, price=True),
+                        total_shares=number(finance.total_shares, price=True),
+                        finance_stamp=stamp(self.clock),
+                    )
+                    if prior.finance_stamp is None or prior.finance_stamp.trading_date != day:
+                        raise Rejected(Problem("expired", "财务事实已跨日。"))
+                    self._financial_facts.put(security, prior)
+                result = replace(
+                    prior, stamp=result.stamp, name=name, ordinary_a_share=ordinary, st=st, suspended=result.suspended
+                )
             self._facts.put(security, result)
             return result
 
@@ -218,7 +238,23 @@ class EltdxMarket(XshgCalendar):
                 budget.remaining()
                 bids, asks, book = (), (), None
                 issues.append(Problem("read_failed", "五档盘口不可用。", subject=security, field="book"))
-            result = Quote(security, evidence, last, opening, previous, pct, upper, lower, bids, asks, book)
+            lots = number(getattr(raw, "total_hand", None))
+            result = Quote(
+                security,
+                evidence,
+                last,
+                opening,
+                previous,
+                pct,
+                upper,
+                lower,
+                bids,
+                asks,
+                book,
+                high=number(getattr(raw, "high_price", None), price=True),
+                volume_shares=lots * 100 if lots is not None else None,
+                amount=number(getattr(raw, "amount", None)),
+            )
             if not fresh(self.clock, evidence):
                 raise Rejected(Problem("expired", "本次读取的报价在盘口返回前已过期。", subject=security))
             self.quote_issues = tuple(issues)

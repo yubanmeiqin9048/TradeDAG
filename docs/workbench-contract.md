@@ -20,7 +20,7 @@
 - 原始传输注入：gushi 以 `transport=` 接受 `httpx.BaseTransport`（测试用 `httpx.MockTransport`）；eltdx 以 `client=` 接受配置好的 SDK 客户端（测试替换其原生端点），不将 SDK 编码暴露给业务；xiadan 以 `control=` 接受命令/查询边界，可复用 `terminal.xiadan.win32.WindowControl`。业务线测试可直接替换 `Sources/MarketData/TradingTerminal`。P02 各服务实际在途最多一项，逻辑超时不释放仍在运行的原始调用。
 - 金额元，价格元/股，订单、成交和资产数量为整股；盘口/K 线量按股保留精度。`Decimal` 对外响应为十进制字符串；公式数值为双精度，公式量由股除以 100 得手，合同中的百分数及公式持仓收益率 `5` 表示 5%；公式 `DYNAINFO(14)` 使用通达信比例口径，`0.05` 表示 5%。费率 `0.001` 表示千一。未读/未知不是零，不足证据不释放。
 
-公式即时行情统一使用 `DYNAINFO(N)`，支持 `3` 有效昨收、`4` 当日实际开盘价、`7` 当前最新价、`14` 当日涨幅比例；编码须为固定整数或本次参数。与历史 K 线组合时仍先用 `LAST_VALUE` 取历史末值，不将即时快照广播成历史。`C/O/H/L/VOL/AMOUNT` 等序列写法及持仓扩展字段不变。
+公式即时行情使用 `DYNAINFO(N)`，支持 `3` 有效昨收、`4` 当日实际开盘、`5` 当日最高价、`7` 当前最新价、`8` 当日成交量（手）、`10` 当日成交额（元）、`14` 涨幅比例、`26` 当日涨停价；编码须为固定整数或本次参数。与历史 K 线组合时仍先用 `LAST_VALUE` 取历史末值，不将即时快照广播成历史。`CAPITAL/TOTALCAPITAL` 是当前流通/总股本（手），作为本次窗口常量参与计算。`Dependencies.fact_fields` 只声明所选输出的名称或股本依赖，`FormulaInputs.facts` 固定输入并参与同轮缓存键；`MarketData.facts(financial=True)` 按需读取股本并保留独立时间戳。公式及默认参数统一内置于 `factors/workbench/samples.py`，由 `initialize_tables` 在初始化事务中写入，打开已有库不覆盖定义、预设或历史快照。
 
 这是[通达信原生写法](https://help.tdx.com.cn/gspt/docs/markdown/redword/functionlist.html)的受支持子集：缺失行情仍报告不可计算，不采用客户端 `DYNAINFO(4)` 开盘前补零或 `DYNAINFO(7)` 无现价时回退昨收的规则；`DYNAINFO(14)` 使用实际最新价相对有效昨收的变化，不另取早盘竞价匹配价。旧公式文本须将 `当前最新价`、`当日实际开盘价`、`有效昨收` 分别改为 `DYNAINFO(7)`、`DYNAINFO(4)`、`DYNAINFO(3)`，将 `当日涨跌幅` 改为 `(DYNAINFO(14)*100)` 以保持旧阈值单位和运算顺序。四个中文名称不再是内置字段，已存定义和历史快照不会自动改写。
 

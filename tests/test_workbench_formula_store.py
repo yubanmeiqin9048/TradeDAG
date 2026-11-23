@@ -10,6 +10,8 @@ from factors.workbench import FormulaService, initialize_tables
 from factors.workbench.samples import SAMPLES
 from storage.workbench import WorkbenchDatabase
 
+BREAKOUT = next(d for d in SAMPLES if d.formula_id == "builtin-volume-breakout")
+
 
 class ReferencesView:
     saved: tuple[Reference, ...] = ()
@@ -28,21 +30,26 @@ def library(tmp_path):
 
 
 def test_current_definition_cannot_break_saved_graph_or_change_old_run(library):
-    current = SAMPLES[0]
-    use = FormulaUse(current.formula_id, "金叉", {"FAST": 5, "SLOW": 20}, InputSpec("day", "none", False, 21))
+    current = BREAKOUT
+    use = FormulaUse(current.formula_id, "放量突破", {"N": 20, "MULT": 2}, InputSpec("day", "none", False, 21))
     library.references_view.saved = (Reference("graph", "revision", "node", "candidate", use),)
     with library.uow.write() as tx:
         library.validate_use(tx, use, "candidate")
         old = library.snapshot(tx, "first", use)
     with pytest.raises(Rejected) as caught:
-        library.save_formula(replace(current, text=current.text.replace("CROSS(快线,慢线)", "持仓成本价>0")), "bad")
+        library.save_formula(
+            replace(current, text=current.text.replace("V>REF(MA(V,N),1)*MULT AND C>REF(HHV(H,N),1)", "持仓成本价>0")),
+            "bad",
+        )
     assert (caught.value.problem.code, caught.value.problem.workflow_id, caught.value.problem.node_id) == (
         "reference_conflict",
         "graph",
         "node",
     )
     assert library.get_formula(use.formula_id) == current
-    changed = replace(current, text=current.text.replace("CROSS(快线,慢线)", "快线>慢线"))
+    changed = replace(
+        current, text=current.text.replace("V>REF(MA(V,N),1)*MULT AND C>REF(HHV(H,N),1)", "C>REF(HHV(H,N),1)")
+    )
     library.save_formula(changed, "good")
     with library.uow.write() as tx:
         new = library.snapshot(tx, "second", use)
@@ -55,18 +62,18 @@ def test_current_definition_cannot_break_saved_graph_or_change_old_run(library):
 def test_preset_edit_delete_and_retry_never_changes_copied_use(library):
     from management.workbench_forms import Preset
 
-    original = Preset(preset_id="p", formula_id="ma-cross", name="短线", parameters={"FAST": 2, "SLOW": 5})
+    original = Preset(preset_id="p", formula_id="builtin-volume-breakout", name="短线", parameters={"N": 5, "MULT": 2})
     copied = library.save_preset(original, "first").parameters.copy()
-    edited = original.model_copy(update={"parameters": {"FAST": 3, "SLOW": 5}})
+    edited = original.model_copy(update={"parameters": {"N": 5, "MULT": 3}})
     assert library.save_preset(edited, "second") == edited
     assert library.save_preset(original, "first") == original
     with pytest.raises(Rejected):
         library.save_preset(edited, "first")
-    assert library.presets("ma-cross") == (edited,)
-    assert library.delete_preset("ma-cross", "p", "remove") == edited
-    assert library.delete_preset("ma-cross", "p", "remove") == edited
-    assert library.presets("ma-cross") == ()
-    assert copied == {"FAST": 2, "SLOW": 5}
+    assert library.presets("builtin-volume-breakout") == (edited,)
+    assert library.delete_preset("builtin-volume-breakout", "p", "remove") == edited
+    assert library.delete_preset("builtin-volume-breakout", "p", "remove") == edited
+    assert library.presets("builtin-volume-breakout") == ()
+    assert copied == {"N": 5, "MULT": 2}
 
 
 def test_formula_routes_trial_draft_and_archive_keep_saved_use(library):
@@ -96,10 +103,10 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(library):
     client = TestClient(app)
     prefix = "/api/workbench/formulas"
     headers = {"Idempotency-Key": "once"}
-    assert client.get(prefix, params={"limit": 1}).json()["total"] == 4
-    draft = replace(SAMPLES[0], text="快线:0;慢线:0;金叉:1;")
+    assert client.get(prefix, params={"limit": 1}).json()["total"] == 23
+    draft = replace(BREAKOUT, text="放量突破:1;")
     body = TypeAdapter(Definition).dump_python(draft, mode="json")
-    use = FormulaUse(draft.formula_id, "金叉", {"FAST": 5, "SLOW": 20}, InputSpec("day", "none", False, 21))
+    use = FormulaUse(draft.formula_id, "放量突破", {"N": 20, "MULT": 2}, InputSpec("day", "none", False, 21))
     trial = {
         "definition": body,
         "use": TypeAdapter(FormulaUse).dump_python(use, mode="json"),
@@ -108,8 +115,8 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(library):
     reply = client.post(prefix + "/trial", json=trial, headers=headers)
     assert reply.status_code == 200, reply.text
     assert (reply.json()["value"], reply.json()["inputs"]) == (1, [])
-    assert client.get(prefix + "/ma-cross").json()["text"] == SAMPLES[0].text
-    assert client.post(prefix + "/ma-cross/archive", headers=headers).json()["archived"] is True
+    assert client.get(prefix + "/builtin-volume-breakout").json()["text"] == BREAKOUT.text
+    assert client.post(prefix + "/builtin-volume-breakout/archive", headers=headers).json()["archived"] is True
     with library.uow.read() as tx:
         library.validate_use(tx, use, "candidate")
 
@@ -127,8 +134,8 @@ def test_graph_and_definition_saves_have_one_writer_order(library):
                 for row in tx.execute("SELECT ref FROM saved_graph WHERE id=?", (formula_id,))
             )
 
-    current = SAMPLES[0]
-    use = FormulaUse(current.formula_id, "金叉", {"FAST": 5, "SLOW": 20}, InputSpec("day", "none", False, 21))
+    current = BREAKOUT
+    use = FormulaUse(current.formula_id, "放量突破", {"N": 20, "MULT": 2}, InputSpec("day", "none", False, 21))
     ref = Reference("graph", "r", "node", "candidate", use)
     service = FormulaService(library.uow, SavedGraph())
     started = Event()
@@ -136,7 +143,10 @@ def test_graph_and_definition_saves_have_one_writer_order(library):
     def competing_save():
         started.set()
         return service.save_formula(
-            replace(current, text=current.text.replace("CROSS(快线,慢线)", "持有交易日数>0")), "edit"
+            replace(
+                current, text=current.text.replace("V>REF(MA(V,N),1)*MULT AND C>REF(HHV(H,N),1)", "持有交易日数>0")
+            ),
+            "edit",
         )
 
     with ThreadPoolExecutor(max_workers=1) as executor:
@@ -153,7 +163,12 @@ def test_graph_and_definition_saves_have_one_writer_order(library):
 
 
 def test_rollback_of_run_start_also_rolls_back_snapshot(library):
-    use = FormulaUse("macd", "DEA", {"SHORT": 12, "LONG": 26, "SIGNAL": 9}, InputSpec("day", "none", False, 500))
+    use = FormulaUse(
+        "builtin-macd-cross",
+        "DEA",
+        {"SHORT": 12, "LONG": 26, "SIGNAL": 9, "WITHIN": 1},
+        InputSpec("day", "none", False, 500),
+    )
     with pytest.raises(RuntimeError), library.uow.write() as tx:
         snap = library.snapshot(tx, "interrupted", use)
         raise RuntimeError("轮次接纳失败")

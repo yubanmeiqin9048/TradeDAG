@@ -43,7 +43,7 @@ def test_real_socket_singleton_static_and_shutdown(tmp_path: Path) -> None:
             assert page.content == (ROOT / "web/static/index.html").read_bytes()
             for asset in (ROOT / "web/static/assets").iterdir():
                 assert http.get("/assets/" + asset.name).content == asset.read_bytes()
-            assert http.get("/api/workbench/formulas").json()["total"] == 4
+                assert http.get("/api/workbench/formulas").json()["total"] == 23
             assert http.get("/", headers={"Host": "elsewhere.invalid"}).status_code == 403
             assert (
                 http.post("/api/workbench/backups", headers={"Origin": "http://elsewhere.invalid"}).status_code == 403

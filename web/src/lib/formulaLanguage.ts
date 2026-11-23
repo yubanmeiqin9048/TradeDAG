@@ -11,7 +11,7 @@ export type FunctionSpec = {
   summary: string;
 };
 
-export type FieldGroup = "history" | "position";
+export type FieldGroup = "history" | "position" | "facts";
 
 export type FieldSpec = {
   name: string;
@@ -37,12 +37,19 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
     name: "DYNAINFO",
     params: ["N"],
     summary:
-      "即时行情，N 为固定整数：3 昨收、4 当日开盘、7 现价、14 涨幅比例（0.05 表示 5%）；缺失数据不可计算",
+      "即时行情，N 为固定整数：3 昨收、4 当日开盘、5 最高价、7 现价、8 总量（手）、10 总金额（元）、14 涨幅比例（0.05 表示 5%）、26 涨停价；缺失数据不可计算",
   },
   { name: "LAST_VALUE", params: ["X"], summary: "取序列最后一根的值" },
+  { name: "CONST", params: ["X"], summary: "将序列最后一根的值固定为本次窗口常量；缺失末值不向前寻找" },
+  { name: "STD", params: ["X", "N"], summary: "N 周期估算标准差（含当根），分母 N-1，N 至少为 2" },
+  { name: "CODELIKE", params: ["'前缀'"], summary: "证券代码以指定文本开头时为 1" },
+  { name: "NAMELIKE", params: ["'前缀'"], summary: "当前证券名称以指定文本开头时为 1" },
+  { name: "NAMEINCLUDE", params: ["'文本'"], summary: "当前证券名称包含指定文本时为 1" },
 ];
 
 export const FIELDS: readonly FieldSpec[] = [
+  { name: "CAPITAL", group: "facts", summary: "当前流通股本（手），不是逐日历史股本" },
+  { name: "TOTALCAPITAL", group: "facts", summary: "当前总股本（手），不是逐日历史股本" },
   { name: "C", group: "history", summary: "收盘价" },
   { name: "CLOSE", group: "history", summary: "收盘价" },
   { name: "O", group: "history", summary: "开盘价" },
@@ -51,8 +58,8 @@ export const FIELDS: readonly FieldSpec[] = [
   { name: "HIGH", group: "history", summary: "最高价" },
   { name: "L", group: "history", summary: "最低价" },
   { name: "LOW", group: "history", summary: "最低价" },
-  { name: "V", group: "history", summary: "成交量（股）" },
-  { name: "VOL", group: "history", summary: "成交量（股）" },
+  { name: "V", group: "history", summary: "成交量（手）" },
+  { name: "VOL", group: "history", summary: "成交量（手）" },
   { name: "AMOUNT", group: "history", summary: "成交额" },
   { name: "持仓成本价", group: "position", summary: "持仓成本价，仅持仓上下文可用" },
   { name: "持仓收益率", group: "position", summary: "持仓收益率，仅持仓上下文可用" },
@@ -68,6 +75,7 @@ export const KEYWORDS: readonly { name: string; summary: string }[] = [
 export const FIELD_GROUP_LABELS: Record<FieldGroup, string> = {
   history: "行情序列",
   position: "持仓",
+  facts: "证券资料",
 };
 
 const FUNCTION_MAP = new Map(FUNCTIONS.map((spec) => [spec.name, spec]));
@@ -78,7 +86,7 @@ const KEYWORD_SET = new Set(KEYWORDS.map((keyword) => keyword.name));
 const IDENT_SOURCE = String.raw`[\p{L}\p{M}_][\p{L}\p{M}\p{N}_]*`;
 const NUMBER_SOURCE = String.raw`(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?`;
 const TOKEN = new RegExp(
-  String.raw`\s+|\{[^{}]*\}|${NUMBER_SOURCE}|${IDENT_SOURCE}|:=|<>|>=|<=|.`,
+  String.raw`\s+|\{[^{}]*\}|'[^'\r\n]*'|"[^"\r\n]*"|${NUMBER_SOURCE}|${IDENT_SOURCE}|:=|<>|>=|<=|.`,
   "gsu",
 );
 const IDENT = new RegExp(`^${IDENT_SOURCE}$`, "u");
@@ -91,6 +99,7 @@ export type TokenKind =
   | "space"
   | "comment"
   | "number"
+  | "string"
   | "function"
   | "field"
   | "keyword"
@@ -126,6 +135,7 @@ function rawKind(word: string): TokenKind | "identifier" {
   if (/^\s/u.test(word)) return "space";
   if (word.length > 1 && word.startsWith("{") && word.endsWith("}")) return "comment";
   if (NUMBER.test(word)) return "number";
+  if (/^(?:'[^'\r\n]*'|"[^"\r\n]*")$/u.test(word)) return "string";
   if (IDENT.test(word)) return "identifier";
   if (OPERATORS.has(word)) return "operator";
   if (PUNCTUATION.has(word)) return "punctuation";

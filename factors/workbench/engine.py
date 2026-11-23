@@ -6,11 +6,12 @@ import math
 import operator
 from collections.abc import Callable, Sequence
 from dataclasses import replace
+from statistics import stdev
 
 from contracts.workbench.common import PositionKey, Problem, Rejected
 from contracts.workbench.formulas import FormulaInputs, FormulaSnapshot
 
-from .language import CURRENT, HISTORY, POSITION, Expr
+from .language import CURRENT, FACTS, HISTORY, POSITION, TEXT_FUNCTIONS, Expr
 from .validation import select
 
 type Cell = float | Problem
@@ -67,12 +68,12 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
                 (v for v in row if isinstance(v, Problem) and v.code == "missing_input"),
                 cond if isinstance(cond, Problem) else yes if cond else no,
             )
-        elif op == "LAST_VALUE":
+        elif op in {"LAST_VALUE", "CONST"}:
             value = first[-1]
         elif op == "REF":
             n = int(node.args[1].value or 0)
             value = first[i - n] if i >= n else warmup
-        elif op in {"MA", "SUM", "COUNT", "HHV", "LLV", "CROSS"}:
+        elif op in {"MA", "SUM", "COUNT", "HHV", "LLV", "CROSS", "STD"}:
             if op == "CROSS":
                 values = [*row, first[i - 1], args[1][i - 1]] if i else [warmup]
             else:
@@ -94,6 +95,8 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
                     value = sum(numbers)
                 elif op == "HHV":
                     value = max(numbers)
+                elif op == "STD":
+                    value = stdev(numbers)
                 else:
                     value = min(numbers)
         elif op in {"EMA", "SMA"}:
@@ -160,6 +163,8 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> float:
         raise Rejected(location)
     if plan.deps.position_fields and (inputs.position is None or inputs.position.position != inputs.subject):
         raise Rejected(location)
+    if plan.deps.fact_fields and (inputs.facts is None or inputs.facts.security != security):
+        raise Rejected(replace(location, field="facts"))
     if "return_pct" in plan.deps.position_fields and (inputs.current is None or inputs.current.last is None):
         raise Rejected(replace(location, field="last"))
     width = len(bars) or 1
@@ -187,13 +192,33 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> float:
                     if v is not None and math.isfinite(v)
                     else where
                 )
+        elif node.op in FACTS:
+            field = FACTS[node.op]
+            facts = inputs.facts
+            if facts is None:
+                raise Rejected(replace(where, field=field))
+            v = getattr(facts, field)
+            if v is None or not math.isfinite(v) or v <= 0:
+                raise Rejected(replace(where, field=field))
+            # CAPITAL/TOTALCAPITAL 与 VOL 均以手为单位，行情合同中的股本以股为单位。
+            values = [float(v / 100) for _ in range(width)]
+        elif node.op.partition(":")[0] in TEXT_FUNCTIONS:
+            function, _, text = node.op.partition(":")
+            if function == "CODELIKE":
+                matched = security.code.startswith(text)
+            else:
+                name = inputs.facts.name if inputs.facts else None
+                if not name:
+                    raise Rejected(replace(where, field="name"))
+                matched = text in name if function == "NAMEINCLUDE" else name.startswith(text)
+            values = [float(matched) for _ in range(width)]
         elif node.op in CURRENT or node.op in POSITION:
             field = (CURRENT | POSITION)[node.op]
             v = getattr(inputs.current if node.op in CURRENT else inputs.position, field)
             if v is None or not math.isfinite(v):
                 raise Rejected(replace(where, field=field))
-            # 行情合同用百分数，通达信 DYNAINFO(14) 用比例；持仓收益率仍用百分数。
-            value = float(v / 100) if node.op == "DYNAINFO(14)" else float(v)
+            # DYNAINFO(8) 用手，(14) 用比例；合同用股和百分数，持仓收益率仍用百分数。
+            value = float(v / 100) if node.op in {"DYNAINFO(8)", "DYNAINFO(14)"} else float(v)
             values = [value for _ in range(width)]
         elif node.value is not None:
             values = [float(node.value) for _ in range(width)]

@@ -11,9 +11,10 @@ from math import isfinite
 from threading import Condition
 
 from contracts.workbench.common import PositionKey, Problem, Rejected, Security, Subject
-from contracts.workbench.data import History, InputSpec, Quote, Stamp
+from contracts.workbench.data import History, InputSpec, Quote, SecurityFacts, Stamp
 from contracts.workbench.formulas import FormulaInputs, FormulaSnapshot, PositionContext
 from contracts.workbench.workflows import FilterNode, Member, SortNode
+from factors.workbench.language import FINANCIAL_FIELDS
 from scheduler.workbench.collections import evaluate_conditions, rank
 from scheduler.workbench.commands import WorkflowCommands
 from scheduler.workbench.graph import uses
@@ -81,6 +82,7 @@ def calculate(
     quotes: dict[Security, Quote] = {}
     history: dict[tuple[Security, InputSpec], History] = {}
     contexts: dict[tuple, PositionContext] = {}
+    facts: dict[tuple[Security, bool], SecurityFacts] = {}
     fixed: dict[tuple[str, Subject], FormulaInputs] = {}
     for snap in active:
         dep = service.formulas.dependencies(snap.definition, snap.use)
@@ -88,8 +90,21 @@ def calculate(
             check()
             sub = m.subject
             sec = sub.security if isinstance(sub, PositionKey) else sub
-            h = q = p = None
+            h = q = p = f = None
             try:
+                if dep.fact_fields:
+                    financial = bool(set(dep.fact_fields) & FINANCIAL_FIELDS)
+                    fk = (sec, financial)
+                    if fk not in facts:
+                        facts[fk] = (
+                            service.market.facts(sec, evidence.deadline, financial=True)
+                            if financial
+                            else service.market.facts(sec, evidence.deadline)
+                        )
+                    f = facts[fk]
+                    evidence.add(f.stamp)
+                    if f.finance_stamp:
+                        evidence.add(f.finance_stamp)
                 if dep.history_fields or dep.minimum_bars:
                     hk = (sec, snap.use.inputs)
                     if hk not in history:
@@ -101,7 +116,9 @@ def calculate(
                     if sec not in quotes:
                         quotes[sec] = service.market.quote(sec, evidence.deadline)
                     q = quotes[sec]
-                    live = needs_return or bool(set(dep.current_fields) & {"last", "change_pct"})
+                    live = needs_return or bool(
+                        set(dep.current_fields) & {"last", "change_pct", "high", "volume_shares", "amount"}
+                    )
                     evidence.add(q.stamp, ttl if live else None)
                 if dep.position_fields:
                     if not isinstance(sub, PositionKey):
@@ -112,7 +129,7 @@ def calculate(
                             contexts[ck] = service.ledger.context(tx, sub, day, ck[1], need_held_days=ck[2])
                         evidence.add(Stamp(identity(), service.clock.now(), None, day, "ledger.context"))
                     p = contexts[ck]
-                fixed[snap.snapshot_id, sub] = FormulaInputs(sub, h, q, p)
+                fixed[snap.snapshot_id, sub] = FormulaInputs(sub, h, q, p, f)
             except Rejected as exc:
                 raise Rejected(
                     replace(exc.problem, subject=sub, formula_id=snap.use.formula_id, output=snap.use.output)
@@ -130,6 +147,7 @@ def calculate(
                     i.history.stamp.input_id if i.history else None,
                     i.current.stamp.input_id if i.current else None,
                     i.position,
+                    i.facts,
                 )
                 if key not in cache:
                     try:

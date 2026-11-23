@@ -15,6 +15,13 @@ const kinds = (text: string, parameters: string[] = []) =>
     .map((token) => [token.text, token.kind]);
 
 describe("formula language", () => {
+  it("通达信股本和名称字符串不被误识别成参数", () => {
+    const text = "允许:NOT(NAMELIKE('ST') OR NAMEINCLUDE('退')) AND CODELIKE('00');换手:V/CAPITAL*100;波动:STD(C,N);";
+    expect(referencedParameters(text)).toEqual(["N"]);
+    expect(kinds(text, ["N"])).toContainEqual(["'ST'", "string"]);
+    expect(kinds(text, ["N"])).toContainEqual(["CAPITAL", "field"]);
+    expect(kinds(text, ["N"])).toContainEqual(["STD", "function"]);
+  });
   it("按服务端解析顺序分类记号", () => {
     expect(kinds("快线:MA(C,N);{注释}\nX:=快线>1 AND NOT 未知;", ["n"])).toEqual([
       ["快线", "output"],
@@ -67,7 +74,7 @@ describe("formula language", () => {
     const text = `X:${name};`;
     expect(kinds(text)).toContainEqual([name, "unknown"]);
     expect(referencedParameters(text)).toEqual([name]);
-    expect(completionsFor(analyzeFormula(text), [], { from: 0, prefix: name.slice(0, 2) })).toEqual([]);
+    expect(completionsFor(analyzeFormula(text), [], { from: 0, prefix: name.slice(0, 2) }).map((item) => item.label)).not.toContain(name);
   });
 
   it.each(["持仓成本价", "持仓收益率", "持有交易日数"])("%s 保留字段高亮和持仓补全", (name) => {
@@ -136,7 +143,7 @@ describe("formula language", () => {
     const call = "X:MAX(C,dynainfo(";
     const signature = signatureAt(analyzeFormula(call), call.length);
     expect(signature).toMatchObject({ spec: { name: "DYNAINFO", params: ["N"] }, argument: 0 });
-    for (const detail of ["3 昨收", "4 当日开盘", "7 现价", "14 涨幅比例", "0.05 表示 5%"]) {
+    for (const detail of ["3 昨收", "4 当日开盘", "5 最高价", "7 现价", "8 总量（手）", "10 总金额（元）", "14 涨幅比例", "0.05 表示 5%", "26 涨停价"]) {
       expect(completions[0]?.detail).toContain(detail);
       expect(signature?.spec.summary).toContain(detail);
     }

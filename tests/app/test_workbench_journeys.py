@@ -133,11 +133,21 @@ class Scene:
     def run(self, w, rev, wait=True):
         rid = self.call("POST", f"workflows/{w}/runs", {"revision_id": rev})["run_id"]
         if wait:
-            end = monotonic() + 5
-            while (r := self.call("GET", f"runs/{rid}"))["status"] == "running" and monotonic() < end:
-                sleep(0.015)
-            assert r["status"] == "succeeded", (r, self.call("GET", f"runs/{rid}/results"))
+            self.wait_run(rid)
         return rid
+
+    def wait_run(self, rid: str, expected_status: str = "succeeded") -> None:
+        """
+        等待后台轮次时按真实耗时推进模拟钟，使来源重试可达；其他步骤仍由场景显式控时。
+        """
+        previous = monotonic()
+        end = previous + 5
+        while (r := self.call("GET", f"runs/{rid}"))["status"] == "running" and monotonic() < end:
+            sleep(0.015)
+            current = monotonic()
+            self.clock.at += timedelta(seconds=current - previous)
+            previous = current
+        assert r["status"] == expected_status, (r, self.call("GET", f"runs/{rid}/results"))
 
     def formula(self, text):
         self.call(
@@ -365,19 +375,14 @@ def test_waiting_graph_does_not_block_competing_plans_and_restart_only_queries_o
         )
         expired = s.run(*waiting, wait=False)
         s.clock.at += timedelta(seconds=301)
-        until = monotonic() + 5
-        while s.call("GET", f"runs/{expired}")["status"] == "running" and monotonic() < until:
-            sleep(0.02)
-        assert s.call("GET", f"runs/{expired}")["status"] == "timed_out"
+        s.wait_run(expired, "timed_out")
         assert not s.window.commands
         observing = s.run(*waiting, wait=False)
         first = s.run(*ready)
         assert s.call("GET", f"runs/{observing}")["status"] == "running"
         s.pending.clear()
         s.clock.at += timedelta(seconds=10)
-        end = monotonic() + 5
-        while s.call("GET", f"runs/{observing}")["status"] == "running" and monotonic() < end:
-            sleep(0.02)
+        s.wait_run(observing)
         plans = s.call("GET", "plans")["items"]
         assert len(plans) == 2
         s.pending.add("half_past_ten")

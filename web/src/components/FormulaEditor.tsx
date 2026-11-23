@@ -48,6 +48,11 @@ const KIND_BADGES: Record<CompletionKind, string> = {
   variable: "变",
 };
 
+// 编辑区高度随行数伸缩（行高取 LINE_HEIGHT，上下内边距共 16px）；超过上限后在框内滚动。
+const MIN_ROWS = 3;
+const MAX_ROWS = 24;
+const VERTICAL_PADDING = 16;
+
 // 高亮层与输入层必须共享同一套排版：字体、12px 字号、20px 行高、8px 10px 内边距、pre 换行、4 字符 tab 与零字距。
 const CODE_LAYER =
   "absolute inset-0 m-0 border-0 px-[10px] py-2 font-code text-[12px] leading-[20px] tracking-[0] " +
@@ -57,6 +62,7 @@ const TOKEN_CLASS: Record<TokenKind, string> = {
   space: "",
   comment: "text-neutral-dot italic",
   number: "text-[#c2410c]",
+  string: "text-[#15803d]",
   function: "text-[#1d4ed8] font-semibold",
   field: "text-[#0e7490]",
   keyword: "text-[#7c3aed] font-semibold",
@@ -341,7 +347,7 @@ export function FormulaEditor({
   return (
     <div
       className={cx(
-        "grid grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(260px,auto)_auto] overflow-hidden",
+        "grid grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_auto] overflow-hidden",
         "rounded-md border border-line-strong bg-[#fbfcfe] font-code text-[12px] leading-[20px]",
         "focus-within:border-primary focus-within:shadow-[0_0_0_3px_rgba(37,99,235,0.12)]",
         disabled && "bg-panel-subtle opacity-80",
@@ -369,7 +375,12 @@ export function FormulaEditor({
           ))}
         </div>
       </div>
-      <div className="relative min-w-0">
+      <div
+        className="relative min-w-0"
+        style={{
+          height: Math.min(Math.max(lineCount, MIN_ROWS), MAX_ROWS) * LINE_HEIGHT + VERTICAL_PADDING,
+        }}
+      >
         <pre ref={preRef} className={cx(CODE_LAYER, "pointer-events-none overflow-hidden text-ink")} aria-hidden="true">
           {renderTokens(analysis.tokens, markers, errorToken)}
         </pre>

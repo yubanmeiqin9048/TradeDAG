@@ -9,9 +9,9 @@ from dataclasses import dataclass, replace
 from contracts.workbench.common import Problem, Rejected
 from contracts.workbench.formulas import Definition, Dependencies, FormulaUse
 
-from .language import CURRENT, HISTORY, IDENT, POSITION, RESERVED, Expr, _Parser
+from .language import CURRENT, FACTS, HISTORY, IDENT, POSITION, RESERVED, TEXT_FUNCTIONS, Expr, _Parser
 
-WINDOWS = {"REF", "MA", "SUM", "COUNT", "HHV", "LLV", "EMA", "SMA"}
+WINDOWS = {"REF", "MA", "SUM", "COUNT", "HHV", "LLV", "EMA", "SMA", "STD"}
 
 
 @dataclass(frozen=True)
@@ -65,8 +65,15 @@ def _compile(
         where = replace(problem, line=node.token.line, column=node.token.column, function=node.op, output=parser.output)
         if node.op in HISTORY:
             shape, bars = "series", 1
+        elif node.op in FACTS or node.op.partition(":")[0] in TEXT_FUNCTIONS:
+            # 通达信当前股本及名称/代码匹配在本次输入窗口中为常量，不代表逐日历史资料。
+            shape = "constant"
         elif node.op in CURRENT or node.op in POSITION:
             shape = "snapshot"
+        elif node.op == "CONST":
+            if "snapshot" in shapes:
+                raise Rejected(replace(where, message="当前标量不可广播为历史序列"))
+            shape = "constant"
         elif node.op in WINDOWS | {"CROSS", "LAST_VALUE"}:
             if "snapshot" in shapes:
                 raise Rejected(replace(where, message="当前标量不可广播为历史序列"))
@@ -82,6 +89,8 @@ def _compile(
                             where, message="周期必须是合法的固定整数或本次标量参数", parameter=node.args[1].token.text
                         )
                     )
+                if node.op == "STD" and n < 2:
+                    raise Rejected(replace(where, message="STD 估算标准差至少需要 2 个样本"))
                 if node.op == "SMA":
                     m = node.args[2].value
                     if m is None or not float(m).is_integer() or not 1 <= m <= n:
@@ -163,9 +172,18 @@ def select(definition: Definition, use: FormulaUse) -> Selection:
             ops.add(node.op)
             todo.extend(node.args)
     hist, cur, pos = ({fields[op] for op in ops if op in fields} for fields in (HISTORY, CURRENT, POSITION))
+    facts = {FACTS[op] for op in ops if op in FACTS}
+    if any(op.startswith(("NAMELIKE:", "NAMEINCLUDE:")) for op in ops):
+        facts.add("name")
     if "return_pct" in pos:
         cur.add("last")
-    deps = Dependencies(tuple(sorted(hist)), tuple(sorted(cur)), tuple(sorted(pos)), spec.window if recursive else bars)
+    deps = Dependencies(
+        tuple(sorted(hist)),
+        tuple(sorted(cur)),
+        tuple(sorted(pos)),
+        spec.window if recursive else bars,
+        tuple(sorted(facts)),
+    )
     return Selection(root, deps, bars)
 
 

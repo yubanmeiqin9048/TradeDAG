@@ -54,7 +54,7 @@ def test_rejects_extra_command_fields_redacts_credentials_and_preserves_bad_back
             )
             assert response.status_code == 422 and response.json()["code"] == "format_mismatch"
         assert not target.exists() and config.read_bytes() == b"unsupported copied config"
-        assert http.get("formulas").json()["total"] == 4
+        assert http.get("formulas").json()["total"] == 23
 
 
 @pytest.mark.parametrize("fault", ["rename", "before_commit", "lost_receipt"])

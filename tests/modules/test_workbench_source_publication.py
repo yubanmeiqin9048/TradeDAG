@@ -155,15 +155,57 @@ def test_short_consumer_timeout_preserves_shared_inflight_request_for_other_cons
         assert entered.wait(2)
         long = pool.submit(source.candidates, "auction_long", START.date(), END + timedelta(minutes=1))
         try:
+            # 明确到达短消费者的截止点，不依赖操作系统等待恰好耗尽真实预算。
+            clock.at = END + timedelta(seconds=0.1)
             with pytest.raises(Rejected) as expired:
                 short.result(timeout=2)
             assert expired.value.problem.code == "timeout"
+            assert not long.done() and len(calls) == 1
         finally:
             release.set()
         complete = long.result(timeout=2)
     assert complete.status == "ready" and len(calls) == 1
     cached = source.candidates("auction_long", START.date(), END + timedelta(minutes=1))
     assert cached.snapshot_id == complete.snapshot_id and len(calls) == 1
+
+
+def test_other_strategy_can_retry_while_first_waits_for_publication(setup):
+    clock, create = setup
+    clock.at = END
+    deadline = END + timedelta(minutes=1)
+    entered, release = Event(), Event()
+    calls = []
+
+    def send(request):
+        strategy = request.url.params["strategy"]
+        calls.append(strategy)
+        if strategy == "morning_star":
+            entered.set()
+            assert release.wait(3)
+            return httpx.Response(404, json={"ok": False, "error": {"code": "no_data"}})
+        return httpx.Response(200, json=payload(["000001"]))
+
+    source = create(send)
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(source.candidates, "morning_star", START.date(), deadline)
+        try:
+            assert entered.wait(2)
+            deferred = source.candidates("auction_long", START.date(), deadline)
+            assert deferred.status == "pending" and deferred.members == () and deferred.snapshot_id is None
+            assert deferred.deadline == deadline and deferred.next_check_at == END + timedelta(milliseconds=100)
+            assert calls == ["morning_star"]
+        finally:
+            release.set()
+        waiting = first.result(timeout=2)
+
+    assert waiting.status == "pending" and waiting.next_check_at == END + timedelta(seconds=10)
+    # 实际请求已退出，首个来源等待发布不应继续占槽；按返回的时刻推进消费者。
+    clock.at = deferred.next_check_at
+    complete = source.candidates("auction_long", START.date(), deadline)
+    assert complete.status == "ready" and complete.members == (Security("SZ", "000001"),)
+    assert complete.deadline == deadline and complete.snapshot_id
+    assert source.candidates("morning_star", START.date(), deadline) == waiting
+    assert calls == ["morning_star", "auction_long"]
 
 
 @pytest.mark.parametrize("change", ["token", "endpoint", "day", "strategy"])

@@ -9,7 +9,7 @@ from sqlite3 import Connection
 from typing import Literal, Protocol
 
 from .common import PositionKey, Subject
-from .data import History, InputSpec, Quote
+from .data import History, InputSpec, Quote, SecurityFacts
 
 
 @dataclass(frozen=True)
@@ -109,6 +109,7 @@ class FormulaInputs:
     history: History | None
     current: Quote | None
     position: PositionContext | None
+    facts: SecurityFacts | None = None
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,7 @@ class Dependencies:
     current_fields: tuple[str, ...]
     position_fields: tuple[str, ...]
     minimum_bars: int
+    fact_fields: tuple[str, ...] = ()
 
 
 class References(Protocol):

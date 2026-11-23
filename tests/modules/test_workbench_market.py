@@ -46,6 +46,46 @@ def sdk():
     return client
 
 
+def test_formula_quote_fields_keep_shares_and_yuan_units():
+    client = sdk()
+    client.quotes.get_snapshots.return_value = [
+        record(last_price=12, pre_close_price=10, open_price=10, high_price=15, total_hand=2000, amount=2400000)
+    ]
+    quote = EltdxMarket(Clock(), client=client).quote(STOCK, END)
+    assert (quote.high, quote.volume_shares, quote.amount) == (15, 200000, 2400000)
+
+
+def test_financial_facts_are_opt_in_cached_and_not_zero_filled():
+    client = sdk()
+    client.quotes.legacy.return_value = [record(trading_status_raw=0)]
+    client.corporate.finance_batch.return_value = Row(records=[record(circulating_shares=120000, total_shares=200000)])
+    clock = Clock()
+    market = EltdxMarket(clock, client=client)
+    assert market.facts(STOCK, END).circulating_shares is None
+    client.corporate.finance_batch.assert_not_called()
+    first = market.facts(STOCK, END, financial=True)
+    assert (first.circulating_shares, first.total_shares) == (120000, 200000)
+    assert market.facts(STOCK, END, financial=True).finance_stamp == first.finance_stamp
+    client.corporate.finance_batch.assert_called_once_with(["sz000001"])
+    clock.at += timedelta(days=3)
+    client.corporate.finance_batch.return_value = Row(records=[record(circulating_shares=0, total_shares=0)])
+    missing = market.facts(STOCK, clock.at + timedelta(minutes=1), financial=True)
+    assert missing.circulating_shares is missing.total_shares is None
+
+
+def test_financial_response_identity_and_failures_are_checked():
+    client = sdk()
+    client.quotes.legacy.return_value = [record(trading_status_raw=0)]
+    client.corporate.finance_batch.side_effect = OSError("credential-private")
+    with pytest.raises(Rejected) as caught:
+        EltdxMarket(Clock(), client=client).facts(STOCK, END, financial=True)
+    assert caught.value.problem.code == "read_failed" and "credential-private" not in str(caught.value)
+    client.corporate.finance_batch.side_effect = None
+    client.corporate.finance_batch.return_value = Row(records=[Row(code="600000", exchange="sh", market_id=1)])
+    with pytest.raises(Rejected):
+        EltdxMarket(Clock(), client=client).facts(STOCK, END, financial=True)
+
+
 def test_quote_native_responses_have_separate_evidence_units_and_expire_after_five_seconds():
     client = sdk()
     clock = Clock()

@@ -53,7 +53,7 @@ import { Icon } from "../components/Icon";
 import { confirmBodyClass, deckInspectorClass, fieldHintClass, inputClass, sideTitleClass } from "../lib/styles";
 import { Canvas } from "./workbench/Canvas";
 import { NodeInspector } from "./workbench/NodeInspector";
-import { Dock, type DockModel } from "./workbench/Dock";
+import { Dock, type DockModel, type OutputLabel } from "./workbench/Dock";
 import { NameDialog, SnapshotDialog } from "./workbench/Dialogs";
 import { EvidenceDialog } from "./workbench/EvidenceDialog";
 import { ScheduleEditor } from "./workbench/ScheduleEditor";
@@ -215,6 +215,36 @@ export function WorkbenchPage() {
     [results.data],
   );
   const selectedResult = route.node ? resultByNode.get(route.node) : undefined;
+  // 成员 outputs 以公式快照 ID 为键，且会携带上游节点的输出；快照不可变，按本轮全部快照 ID 读取一次即可。
+  const snapshotKey = useMemo(
+    () => [...new Set((results.data?.items ?? []).flatMap((result) => result.snapshot_ids))].sort().join(","),
+    [results.data],
+  );
+  const snapshots = useAsync(
+    () => Promise.all(snapshotKey ? snapshotKey.split(",").map((id) => api.runs.snapshot(id)) : []),
+    [snapshotKey],
+  );
+  const outputLabels = useMemo(
+    () =>
+      new Map<string, OutputLabel>(
+        (snapshots.data ?? []).map((snapshot) => {
+          const { definition, use } = snapshot;
+          const name = definition.outputs.length > 1 ? `${definition.name}.${use.output}` : definition.name;
+          const parameters = Object.entries(use.parameters)
+            .map(([key, value]) => `${key}=${value}`)
+            .join(", ");
+          return [
+            snapshot.snapshot_id,
+            {
+              name,
+              title: parameters ? `${definition.name}.${use.output}（${parameters}）` : `${definition.name}.${use.output}`,
+              signal: definition.outputs.find((output) => output.name === use.output)?.kind === "signal",
+            },
+          ];
+        }),
+      ),
+    [snapshots.data],
+  );
   const members = useAsync<Page<Member> | undefined>(() => {
     if (route.dock !== "members" || !selectedResult) return Promise.resolve(undefined);
     const params = { offset: route.offset, limit: 50 };
@@ -351,6 +381,22 @@ export function WorkbenchPage() {
     selectedOrder.reload,
     selectedPlan.reload,
   ]);
+
+  // 没有推送通道：轮次运行中每 2 秒刷新轮次、节点结果和成员；空闲时每 15 秒刷新，用来发现定时触发的新轮次。
+  // 页面隐藏时跳过，避免后台标签页持续请求。
+  const running = run.data?.status === "running";
+  useEffect(() => {
+    if (!selectedId) return;
+    const timer = window.setInterval(
+      () => {
+        if (document.hidden) return;
+        refreshEvidence();
+        if (running) setMembersVersion((value) => value + 1);
+      },
+      running ? 2000 : 15000,
+    );
+    return () => window.clearInterval(timer);
+  }, [selectedId, running, refreshEvidence]);
 
   const selectWorkflow = (workflowId: string) => {
     if (workflowId === route.workflow) return;
@@ -669,6 +715,7 @@ export function WorkbenchPage() {
     selectedPlan: selectedPlan.data ?? null,
     selectedOrder: selectedOrder.data ?? null,
     members: members.data,
+    outputLabels,
     membersOffset: route.offset,
     membersRejected: rejected,
     setMembersRejected: (value) => {
@@ -777,6 +824,11 @@ export function WorkbenchPage() {
                   className="min-w-0 flex-1 border-0 bg-transparent py-[9px] pr-1 pl-3 text-left text-inherit active:brightness-[0.97]"
                   aria-current={active ? "page" : undefined}
                   onClick={() => selectWorkflow(entry.workflow_id)}
+                  // 改名对话框读取当前选中的工作流，因此双击只对已选中的条目生效。
+                  onDoubleClick={() => {
+                    if (active && !entry.archived) setNameMode("rename");
+                  }}
+                  title={active && !entry.archived ? "双击重命名" : undefined}
                 >
                   <span className="flex min-w-0 items-center justify-between gap-2">
                     <strong className="min-w-0 truncate text-[12.5px] font-semibold" title={entry.name}>
@@ -802,7 +854,16 @@ export function WorkbenchPage() {
                     </span>
                   </span>
                 </button>
-                <div className="flex flex-none items-center pr-2.5 pl-1">
+                <div className="flex flex-none items-center gap-1 pr-2.5 pl-1">
+                  {active && !entry.archived ? (
+                    <IconButton
+                      icon="edit"
+                      label={`重命名 ${entry.name}`}
+                      size={14}
+                      disabled={workflowCommand.pending || !selectedWorkflow}
+                      onClick={() => setNameMode("rename")}
+                    />
+                  ) : null}
                   <Switch
                     checked={!entry.paused}
                     label={entry.paused ? `恢复 ${entry.name}` : `暂停 ${entry.name}`}

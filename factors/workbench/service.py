@@ -26,7 +26,7 @@ SNAPSHOT = TypeAdapter(FormulaSnapshot)
 
 def initialize_tables(tx: Connection) -> None:
     """
-    在新库的初始化事务内创建公式表，填入四个可编辑样例；不提交事务。
+    在新库的初始化事务内创建公式表，写入 SAMPLES 中全部可编辑公式；不提交事务。
     """
     tx.execute("CREATE TABLE formula_definition(id TEXT PRIMARY KEY, body BLOB NOT NULL)")
     tx.execute("CREATE TABLE formula_snapshot(id TEXT PRIMARY KEY, run_id TEXT NOT NULL, body BLOB NOT NULL)")
