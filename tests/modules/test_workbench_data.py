@@ -12,6 +12,7 @@ import pytest
 
 from contracts.workbench.common import Rejected, Security
 from market.workbench.sources import GushiSources
+from storage.workbench import WorkbenchDatabase
 
 BJ = timezone(timedelta(hours=8))
 START = datetime(2026, 11, 20, 9, 27, tzinfo=BJ)
@@ -43,8 +44,24 @@ def payload(codes=()):
     }
 
 
-def test_gushi_decodes_gzip_validates_and_orders_distinct_candidates():
+@pytest.fixture
+def source_factory(tmp_path):
+    db = WorkbenchDatabase.initialize(tmp_path / "db")
+    sources = []
+
+    def create(clock, **kwargs):
+        value = GushiSources(clock, db, **kwargs)
+        sources.append(value)
+        return value
+
+    yield create
+    for value in sources:
+        value.close()
+
+
+def test_gushi_decodes_gzip_validates_and_orders_distinct_candidates(source_factory):
     clock = Clock()
+    clock.at = END
 
     def send(request):
         assert request.url.path == "/quant_api/v1/pools"
@@ -53,13 +70,15 @@ def test_gushi_decodes_gzip_validates_and_orders_distinct_candidates():
         raw = json.dumps(payload(["000001", "688001", "000001"])).encode()
         return httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=httpx.ByteStream(gzip.compress(raw)))
 
-    source = GushiSources(clock, token="private", transport=httpx.MockTransport(send))
-    result = source.candidates("auction_long", START.date(), END)
-    assert (result.status, result.members, result.received_at) == ("ready", (Security("SH", "688001"), STOCK), START)
+    source = source_factory(clock, token="private", transport=httpx.MockTransport(send))
+    result = source.candidates("auction_long", START.date(), END + timedelta(minutes=1))
+    assert (result.status, result.members, result.received_at) == ("ready", (Security("SH", "688001"), STOCK), END)
+    assert result.snapshot_id
 
 
-def test_network_retry_spends_original_budget_then_poll_consumes_first_legal_empty():
+def test_network_and_pending_retry_at_source_interval_then_empty_after_publication_completes(source_factory):
     clock = Clock()
+    clock.at = END
     reads = []
 
     def send(request):
@@ -71,13 +90,17 @@ def test_network_retry_spends_original_budget_then_poll_consumes_first_legal_emp
             return httpx.Response(404, json={"ok": False, "error": {"code": "no_data"}})
         return httpx.Response(200, json=payload())
 
-    source = GushiSources(clock, token="private", transport=httpx.MockTransport(send))
-    assert source.candidates("auction_long", START.date(), END).status == "pending"
-    assert reads[1][1] <= 13
-    clock.at = START + timedelta(seconds=10)
-    ready = source.candidates("auction_long", START.date(), END)
+    source = source_factory(clock, token="private", transport=httpx.MockTransport(send))
+    deadline = END + timedelta(minutes=1)
+    failed = source.candidates("auction_long", START.date(), deadline)
+    assert failed.status == "pending" and failed.problem.code == "read_failed" and len(reads) == 1
+    clock.at = failed.next_check_at
+    pending = source.candidates("auction_long", START.date(), deadline)
+    assert pending.status == "pending" and pending.problem is None
+    clock.at = pending.next_check_at
+    ready = source.candidates("auction_long", START.date(), deadline)
     assert (ready.status, ready.members) == ("ready", ())
-    assert [at for at, _ in reads] == [START, START + timedelta(seconds=2), START + timedelta(seconds=10)]
+    assert [at for at, _ in reads] == [END, END + timedelta(seconds=12), END + timedelta(seconds=22)]
 
 
 @pytest.mark.parametrize(
@@ -91,7 +114,7 @@ def test_network_retry_spends_original_budget_then_poll_consumes_first_legal_emp
         {"stock_list": [{"stock_code": "689009", "stock_name": "存托"}], "stock_count": 1},
     ],
 )
-def test_gushi_invalid_is_not_pending_or_empty(change):
+def test_gushi_invalid_retries_with_reason_without_delivering_empty(change, source_factory):
     calls = []
 
     def send(request):
@@ -100,13 +123,13 @@ def test_gushi_invalid_is_not_pending_or_empty(change):
         raw["data"].update(change)
         return httpx.Response(200, json=raw)
 
-    source = GushiSources(Clock(), token="private", transport=httpx.MockTransport(send))
-    with pytest.raises(Rejected) as exc:
-        source.candidates("auction_long", START.date(), END)
-    assert exc.value.problem.code == "invalid" and len(calls) == 1
+    source = source_factory(Clock(), token="private", transport=httpx.MockTransport(send))
+    result = source.candidates("auction_long", START.date(), END)
+    assert result.status == "pending" and result.members == () and result.snapshot_id is None
+    assert result.problem.code == "invalid" and len(calls) == 1
 
 
-def test_request_sent_before_cutoff_cannot_deliver_at_cutoff_or_start_another():
+def test_request_sent_before_cutoff_cannot_deliver_at_cutoff_or_start_another(source_factory):
     clock = Clock()
     calls = []
 
@@ -115,7 +138,7 @@ def test_request_sent_before_cutoff_cannot_deliver_at_cutoff_or_start_another():
         clock.at = END
         return httpx.Response(200, json=payload())
 
-    source = GushiSources(clock, token="private", transport=httpx.MockTransport(send))
+    source = source_factory(clock, token="private", transport=httpx.MockTransport(send))
     clock.at = END - timedelta(seconds=1)
     for _ in range(2):
         with pytest.raises(Rejected) as exc:
@@ -124,7 +147,7 @@ def test_request_sent_before_cutoff_cannot_deliver_at_cutoff_or_start_another():
     assert len(calls) == 1
 
 
-def test_gushi_logical_timeout_does_not_release_transport():
+def test_gushi_logical_timeout_does_not_release_transport(source_factory):
     exit_call = Event()
     entered = Event()
     calls = []
@@ -135,7 +158,7 @@ def test_gushi_logical_timeout_does_not_release_transport():
         exit_call.wait(2)
         return httpx.Response(200, json=payload())
 
-    source = GushiSources(Clock(), token="private", transport=httpx.MockTransport(send))
+    source = source_factory(Clock(), token="private", transport=httpx.MockTransport(send))
     try:
         for _ in range(2):
             with pytest.raises(Rejected) as exc:
@@ -146,14 +169,14 @@ def test_gushi_logical_timeout_does_not_release_transport():
         exit_call.set()
 
 
-def test_strategy_route_paginates_catalog_without_sending_requests():
+def test_strategy_route_paginates_catalog_without_sending_requests(source_factory):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     from market.workbench.api import router
 
     clock = Clock()
-    sources = GushiSources(clock, token="", transport=httpx.MockTransport(lambda _: pytest.fail("目录不联网")))
+    sources = source_factory(clock, token="", transport=httpx.MockTransport(lambda _: pytest.fail("目录不联网")))
     app = FastAPI()
     app.include_router(router(sources, clock))
     with TestClient(app) as client:
@@ -165,7 +188,7 @@ def test_strategy_route_paginates_catalog_without_sending_requests():
 
 
 @pytest.mark.parametrize("kind,expected", [("network", "read_failed"), ("gzip", "invalid"), ("status", "read_failed")])
-def test_gushi_redacts_secrets_and_retries_only_network_errors(kind, expected, caplog):
+def test_gushi_redacts_secrets_and_defers_retry_to_source_interval(kind, expected, caplog, source_factory):
     calls = []
 
     def send(req):
@@ -176,20 +199,18 @@ def test_gushi_redacts_secrets_and_retries_only_network_errors(kind, expected, c
             return httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=httpx.ByteStream(b"corrupt"))
         return httpx.Response(403, content=b"credential-not-for-logs")
 
-    source = GushiSources(Clock(), token="credential-not-for-logs", transport=httpx.MockTransport(send))
-    with pytest.raises(Rejected) as exc:
-        source.candidates("auction_long", START.date(), END)
-    assert exc.value.problem.code == expected and len(calls) == (2 if kind == "network" else 1)
-    assert "credential-not-for-logs" not in str(exc.value) + caplog.text
+    source = source_factory(Clock(), token="credential-not-for-logs", transport=httpx.MockTransport(send))
+    result = source.candidates("auction_long", START.date(), END)
+    assert result.status == "pending" and result.problem.code == expected and len(calls) == 1
+    assert "credential-not-for-logs" not in str(result.problem) + caplog.text
 
 
-def test_incomplete_compression_footer_is_not_a_valid_empty_response():
+def test_incomplete_compression_footer_is_not_a_valid_empty_response(source_factory):
     compressed = gzip.compress(json.dumps(payload()).encode())[:-4]
 
     def send(_):
         return httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=httpx.ByteStream(compressed))
 
-    source = GushiSources(Clock(), token="private", transport=httpx.MockTransport(send))
-    with pytest.raises(Rejected) as exc:
-        source.candidates("auction_long", START.date(), END)
-    assert exc.value.problem.code == "invalid"
+    source = source_factory(Clock(), token="private", transport=httpx.MockTransport(send))
+    result = source.candidates("auction_long", START.date(), END)
+    assert result.status == "pending" and result.problem.code == "invalid"

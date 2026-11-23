@@ -18,13 +18,11 @@ from .formulas import FormulaUse
 @dataclass(frozen=True)
 class SourceNode:
     """
-    来源一次读取或限时等待（北京时间，截止不含等号）。
+    选择外部策略；发布、计批及轮询规则由来源模块管理。
     """
 
     kind: Literal["source"]
     strategy_id: str
-    wait_until: time | None
-    poll_seconds: int = 10
 
 
 @dataclass(frozen=True)

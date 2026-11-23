@@ -9,13 +9,32 @@ def test_revision_retry_and_conflict(setup):
     w = service.create("新流程", "k")
     assert w.paused and not w.authorized
     assert service.create("新流程", "k") == w
-    graph = Graph((Node("a", 0, 0, True, SourceNode("source", "first", None)),), ())
+    graph = Graph((Node("a", 0, 0, True, SourceNode("source", "first")),), ())
     r = service.save(w.workflow_id, w.revision_id, graph, "save")
     assert service.save(w.workflow_id, w.revision_id, graph, "save") == r
     with pytest.raises(Rejected) as conflict:
         service.save(w.workflow_id, w.revision_id, graph, "another")
     assert conflict.value.problem.current_revision_id == r.revision_id
     assert service.get_revision(w.workflow_id, w.revision_id).graph.nodes == ()
+
+
+def test_stored_source_revision_ignores_old_polling_fields_without_rewriting_history(setup):
+    import json
+
+    service, db, *_ = setup
+    wid, rid = _ready(service, Graph((Node("a", 0, 0, True, SourceNode("source", "first")),), ()))
+    with db.write() as tx:
+        old = json.loads(tx.execute("SELECT data FROM wf_revisions WHERE id=?", (rid,)).fetchone()[0])
+        old["graph"]["nodes"][0]["config"].update(wait_until="09:28:00", poll_seconds=1)
+        stored = json.dumps(old)
+        tx.execute("UPDATE wf_revisions SET data=? WHERE id=?", (stored, rid))
+
+    revision = service.get_revision(wid, rid)
+    assert revision.graph.nodes[0].config == SourceNode("source", "first")
+    run = service.trigger(wid, rid, "old-revision", "manual")
+    assert _finished(service, run.run_id).status == "succeeded"
+    with db.read() as tx:
+        assert tx.execute("SELECT data FROM wf_revisions WHERE id=?", (rid,)).fetchone()[0] == stored
 
 
 def _finished(service, rid):
@@ -62,7 +81,7 @@ def test_complete_batch_and_historical_original_rank(setup):
     now = clock.now()
     stocks = [Security("SZ", f"{i:06}") for i in (3, 1, 2)]
     sources.candidates.side_effect = lambda s, d, deadline: SourceResult(
-        s, d, "ready", tuple(stocks if s == "a" else stocks[1:]), now
+        s, d, "ready", tuple(stocks if s == "a" else stocks[1:]), now, snapshot_id="source-snapshot"
     )
     use = FormulaUse("f", "n", {}, InputSpec("day", "none", False, 1))
     const = FormulaUse("c", "n", {}, use.inputs)
@@ -73,8 +92,8 @@ def test_complete_batch_and_historical_original_rank(setup):
     formulas.evaluate.side_effect = lambda snap, i: 2 if snap.use == const else int(i.subject.code)
     ledger.units.return_value = (SimpleNamespace(unit_id="unit", archived=False),)
     cfg = [
-        SourceNode("source", "a", None),
-        SourceNode("source", "b", None),
+        SourceNode("source", "a"),
+        SourceNode("source", "b"),
         SetNode("set", "union", None),
         SortNode("sort", "weighted", (SortTerm(use, "ascending", 1), SortTerm(const, "descending", 1))),
         TakeNode("take", 2),
@@ -145,7 +164,7 @@ def test_nonfinite_draft_is_located_and_does_not_replace_revision(setup):
 
     svc, *_ = setup
     w = svc.create("图", "create")
-    n = Node("source", float("nan"), 0, True, SourceNode("source", "s", None))
+    n = Node("source", float("nan"), 0, True, SourceNode("source", "s"))
     with pytest.raises(Rejected) as err:
         svc.save(w.workflow_id, w.revision_id, Graph((n,), ()), "retry")
     assert err.value.problem.code == "invalid" and err.value.problem.node_id == "source"
@@ -159,7 +178,7 @@ def test_source_requires_known_catalog_entry_without_writer_lock(setup, command)
 
     service, db, sources, *_ = setup
     workflow = service.create("目录", "create")
-    graph = Graph((Node("n", 0, 0, True, SourceNode("source", "unknown", None)),), ())
+    graph = Graph((Node("n", 0, 0, True, SourceNode("source", "unknown")),), ())
 
     def run():
         if command == "validate":

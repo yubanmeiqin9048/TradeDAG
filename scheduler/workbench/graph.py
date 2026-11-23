@@ -124,8 +124,8 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
             if ins:
                 invalid("起点不能有输入", "edges", k)
             if isinstance(c, SourceNode):
-                if not c.strategy_id.strip() or c.poll_seconds <= 0 or (c.wait_until and c.wait_until.tzinfo):
-                    invalid("来源策略或轮询配置无效", "source", k)
+                if not c.strategy_id.strip():
+                    invalid("须选择来源策略", "source", k)
             else:
                 context = "position"
                 if not c.unit_ids or len(c.unit_ids) != len(set(c.unit_ids)) or any(not u.strip() for u in c.unit_ids):

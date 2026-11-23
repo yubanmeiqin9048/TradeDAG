@@ -122,14 +122,16 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(setup):
 def _filters():
     config = FilterNode("filter", (Condition(USE, "ge", 0),), "all")
     return Graph(
-        (_n("src", SourceNode("source", "s", None)), _n("first", config), _n("again", config)),
+        (_n("src", SourceNode("source", "s")), _n("first", config), _n("again", config)),
         (Edge("a", "src", "first"), Edge("b", "first", "again")),
     )
 
 
 def test_same_snapshot_and_fixed_inputs_reused_only_within_one_round(setup):
     svc, _, sources, _, formulas, _, _, clock = setup
-    sources.candidates.side_effect = lambda s, d, deadline: SourceResult(s, d, "ready", (SEC,), clock.now())
+    sources.candidates.side_effect = lambda s, d, deadline: SourceResult(
+        s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
+    )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
     formulas.evaluate.return_value = 1
@@ -145,7 +147,10 @@ def test_same_snapshot_and_fixed_inputs_reused_only_within_one_round(setup):
 def test_node_failure_does_not_publish_successful_prefix_and_records_evidence(setup):
     svc, _, sources, _, formulas, *_, clock = setup
     bad = Security("SZ", "000001")
-    sources.candidates.return_value = SourceResult("s", clock.now().date(), "ready", (SEC, bad), clock.now())
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "s", clock.now().date(), "ready", (SEC, bad), clock.now(), snapshot_id="source-snapshot"
+    )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
 
@@ -184,7 +189,9 @@ def test_snapshot_failure_rolls_back_entire_trigger(setup):
 def test_serial_formula_slot_and_original_queue_expiry(setup):
     svc, _, sources, market, formulas, *_, clock = setup
     now = clock.now()
-    sources.candidates.side_effect = lambda s, d, dl: SourceResult(s, d, "ready", (SEC,), now)
+    sources.candidates.side_effect = lambda s, d, dl: SourceResult(
+        s, d, "ready", (SEC,), now, snapshot_id="source-snapshot"
+    )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), ("last",), (), 0)
     entered = Event()
@@ -264,13 +271,16 @@ def test_ascending_weight_near_max_keeps_fraction_before_stable_tie_break(setup)
     svc, _, sources, _, formulas, *_, clock = setup
     a, b, c = (Security("SZ", f"{i:06}") for i in (1, 2, 3))
     vals = {a: 2, b: 1, c: -1e20}
-    sources.candidates.return_value = SourceResult("s", clock.now().date(), "ready", (a, b, c), clock.now())
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "s", clock.now().date(), "ready", (a, b, c), clock.now(), snapshot_id="source-snapshot"
+    )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
     formulas.evaluate.side_effect = lambda snap, i: vals[i.subject]
     graph = Graph(
         (
-            _n("source", SourceNode("source", "s", None)),
+            _n("source", SourceNode("source", "s")),
             _n("sort", SortNode("sort", "weighted", (SortTerm(USE, "ascending", 1),))),
         ),
         (Edge("e", "source", "sort"),),

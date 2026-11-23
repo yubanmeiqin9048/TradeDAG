@@ -7,7 +7,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal, Protocol
 
-from .common import Security
+from .common import Problem, Security
 
 
 @dataclass(frozen=True)
@@ -23,7 +23,8 @@ class Strategy:
 @dataclass(frozen=True)
 class SourceResult:
     """
-    ready 加零成员才是成功空；pending 不交付成员；读取或校验失败抛 Rejected。
+    ready 才交付完整快照，零成员是成功空；pending 提供下一检查时刻及截止，不交付部分名单。
+    received_at 保留来源实际观测时点；可重试错误在 problem 中说明，终止失败抛 Rejected。
     """
 
     strategy_id: str
@@ -31,6 +32,10 @@ class SourceResult:
     status: Literal["ready", "pending"]
     members: tuple[Security, ...]
     received_at: datetime
+    deadline: datetime | None = None
+    next_check_at: datetime | None = None
+    snapshot_id: str | None = None
+    problem: Problem | None = None
 
 
 @dataclass(frozen=True)
@@ -134,7 +139,7 @@ class SecurityFacts:
 
 class Sources(Protocol):
     """
-    P02 提供 gushi 目录与一次读取；P04 持有轮次与等待窗口。
+    P02 管理发布、共享进度及完整快照；P04 按返回的期限和下次检查时刻推进本轮。
     """
 
     def strategies(self, deadline: datetime) -> tuple[Strategy, ...]: ...

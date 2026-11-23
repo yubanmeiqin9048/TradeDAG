@@ -2616,7 +2616,7 @@ export interface components {
         };
         /**
          * SourceNode
-         * @description 来源一次读取或限时等待（北京时间，截止不含等号）。
+         * @description 选择外部策略；发布、计批及轮询规则由来源模块管理。
          */
         SourceNode: {
             /**
@@ -2626,13 +2626,6 @@ export interface components {
             kind: "source";
             /** Strategy Id */
             strategy_id: string;
-            /** Wait Until */
-            wait_until: string | null;
-            /**
-             * Poll Seconds
-             * @default 10
-             */
-            poll_seconds: number;
         };
         /**
          * Stamp

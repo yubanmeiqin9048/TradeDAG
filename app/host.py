@@ -107,7 +107,7 @@ def open_workbench(
         endpoint, token = settings.parameters("gushi")
         server, _ = settings.parameters("eltdx")
         path, account = settings.parameters("xiadan")
-        sources = GushiSources(clock, token=token, endpoint=endpoint, transport=transport)
+        sources = GushiSources(clock, db, token=token, endpoint=endpoint, transport=transport)
         stack.callback(sources.close)
         if client is None:
             client = native_client(server)

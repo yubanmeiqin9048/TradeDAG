@@ -6,7 +6,7 @@ function node(nodeId: string, config: GraphNode["config"], x = 0): GraphNode {
   return { node_id: nodeId, x, y: 0, enabled: true, config };
 }
 
-const SOURCE = node("source", { kind: "source", strategy_id: "s", wait_until: null, poll_seconds: 10 });
+const SOURCE = node("source", { kind: "source", strategy_id: "s" });
 const POSITIONS = node("positions", { kind: "positions", unit_ids: ["u"] });
 const FILTER_A = node("filter-a", {
   kind: "filter",

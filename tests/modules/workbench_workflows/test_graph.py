@@ -25,7 +25,7 @@ from contracts.workbench.workflows import (
 )
 from scheduler.workbench.graph import analyze
 
-SRC = SourceNode("source", "s", None)
+SRC = SourceNode("source", "s")
 POS = PositionsNode("positions", ("unit",))
 RULE = TradeRule(1, Pricing("ask", rank=1))
 VALUE = FormulaUse("f", "out", {}, InputSpec("day", "none", False, 1))

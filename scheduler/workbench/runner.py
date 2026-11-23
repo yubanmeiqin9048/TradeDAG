@@ -2,12 +2,12 @@
 单轮推进：只消费本轮已完整持久化的节点集合，等待发布不占公式计算位置。
 """
 
-from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from threading import Event
 
 from contracts.workbench.common import PositionKey, Problem, Rejected, Security
-from contracts.workbench.data import Stamp
+from contracts.workbench.data import SourceResult, Stamp
 from contracts.workbench.execution import Batch, Intent
 from contracts.workbench.formulas import FormulaSnapshot
 from contracts.workbench.workflows import (
@@ -47,6 +47,7 @@ class Round:
     snapshots: dict[str, FormulaSnapshot]
     states: dict[str, NodeResult]
     stop: Event
+    source_deadlines: dict[str, datetime] = field(default_factory=dict)
 
     def drive(self) -> None:
         """
@@ -105,9 +106,18 @@ class Round:
                                 (),
                             )
                             fetched = self._execute(step, rows, cache, evidence)
-                            if isinstance(fetched, datetime):
-                                next_read[nid] = fetched
-                                self._publish(replace(state, status="waiting"), ())
+                            if isinstance(fetched, SourceResult):
+                                assert fetched.next_check_at is not None
+                                next_read[nid] = fetched.next_check_at
+                                self._publish(
+                                    replace(
+                                        state,
+                                        status="waiting",
+                                        deadline=self.source_deadlines[nid],
+                                        problem=fetched.problem,
+                                    ),
+                                    (),
+                                )
                                 continue
                             result = fetched
                             self._check(evidence)
@@ -115,7 +125,9 @@ class Round:
                                 passes = all if step.node.config.combine == "all" else any
                                 rejected = tuple(m for m in result if not passes(m.conditions))
                                 result = tuple(m for m in result if passes(m.conditions))
-                            state = replace(state, status="succeeded", total=len(result), rejected_total=len(rejected))
+                            state = replace(
+                                state, status="succeeded", total=len(result), rejected_total=len(rejected), problem=None
+                            )
                         except Rejected as exc:
                             p = replace(exc.problem, workflow_id=r.workflow_id, node_id=nid)
                             code = p.code
@@ -227,25 +239,30 @@ class Round:
 
     def _execute(
         self, s: Step, rows: dict[str, tuple[Member, ...]], cache: dict[tuple, float], e: Evidence
-    ) -> tuple[Member, ...] | datetime:
+    ) -> tuple[Member, ...] | SourceResult:
         svc = self.service
         c = s.node.config
         now = svc.clock.now()
         day = self.run.started_at.astimezone(BEIJING).date()
         if isinstance(c, SourceNode):
-            cutoff = min(e.deadline, datetime.combine(day, c.wait_until, BEIJING)) if c.wait_until else e.deadline
+            cutoff = min(e.deadline, self.source_deadlines.get(s.node.node_id, e.deadline))
             if now >= cutoff:
                 raise Rejected(Problem("timeout", "已到来源等待截止时间"))
             data = svc.sources.candidates(c.strategy_id, day, cutoff)
+            cutoff = min(cutoff, data.deadline or cutoff)
             if svc.clock.now() >= cutoff or data.received_at >= cutoff:
                 raise Rejected(Problem("timeout", "来源响应晚于本轮等待窗口"))
             if data.strategy_id != c.strategy_id or data.trading_date != day:
                 raise Rejected(Problem("invalid", "来源策略或日期不符"))
             if data.status == "pending":
-                if not c.wait_until:
-                    raise Rejected(Problem("read_failed", "当日名单尚未发布"))
-                return min(cutoff, svc.clock.now() + timedelta(seconds=c.poll_seconds))
-            e.add(Stamp(identity(), data.received_at, None, day, c.strategy_id))
+                if data.members or data.next_check_at is None:
+                    raise Rejected(Problem("invalid", "来源等待结果缺少下次检查时刻或错误交付部分名单"))
+                self.source_deadlines[s.node.node_id] = cutoff
+                # 响应交接期间检查时刻可能已到，下一次循环直接重查，截止仍沿用原值。
+                return replace(data, next_check_at=min(cutoff, data.next_check_at))
+            if not data.snapshot_id:
+                raise Rejected(Problem("invalid", "完整来源名单缺少快照身份"))
+            e.add(Stamp(data.snapshot_id, data.received_at, None, day, c.strategy_id))
             return tuple(
                 Member(sec, (c.strategy_id,), {}, (), None, None, None, None)
                 for sec in sorted(set(data.members), key=order_key)

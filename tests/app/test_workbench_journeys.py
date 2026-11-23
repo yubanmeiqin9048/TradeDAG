@@ -159,8 +159,8 @@ class Scene:
         }
 
 
-def source(key, wait=None):
-    return {"kind": "source", "strategy_id": key, "wait_until": wait, "poll_seconds": 1}
+def source(key):
+    return {"kind": "source", "strategy_id": key}
 
 
 def trade(unit=None, priority=0, confirmation="manual"):
@@ -358,7 +358,7 @@ def test_waiting_graph_does_not_block_competing_plans_and_restart_only_queries_o
     with scene.open() as s:
         unit = s.setup_unit("共享", 6000)
         s.pending.add("morning_star")
-        waiting = s.graph({"src": source("morning_star", "10:20:00"), "buy": trade(unit)}, [("src", "buy")])
+        waiting = s.graph({"src": source("morning_star"), "buy": trade(unit)}, [("src", "buy")])
         ready = s.graph(
             {"a": source("auction_long"), "take": {"kind": "take", "count": 1}, "buy": trade(unit)},
             [("a", "take"), ("take", "buy")],
@@ -374,14 +374,15 @@ def test_waiting_graph_does_not_block_competing_plans_and_restart_only_queries_o
         first = s.run(*ready)
         assert s.call("GET", f"runs/{observing}")["status"] == "running"
         s.pending.clear()
-        s.clock.at += timedelta(seconds=1)
+        s.clock.at += timedelta(seconds=10)
         end = monotonic() + 5
         while s.call("GET", f"runs/{observing}")["status"] == "running" and monotonic() < end:
             sleep(0.02)
         plans = s.call("GET", "plans")["items"]
         assert len(plans) == 2
-        s.pending.add("morning_star")
-        wrun = s.run(*waiting, wait=False)
+        s.pending.add("half_past_ten")
+        restart_wait = s.graph({"src": source("half_past_ten")}, [])
+        wrun = s.run(*restart_wait, wait=False)
 
         def confirm(plan):
             return s.http.post("plans/" + plan["plan_id"] + "/confirm", headers={"Idempotency-Key": "race"})
@@ -406,6 +407,11 @@ def test_waiting_graph_does_not_block_competing_plans_and_restart_only_queries_o
         assert len(s.window.commands) == 1
         original = s.call("GET", f"reservations?order_id={oid}")["items"]
         assert Decimal(original[0]["cash"]) == 5005
+        with WorkbenchDatabase.open(scene.path).read() as tx:
+            publications = tx.execute(
+                "SELECT * FROM source_publications ORDER BY context,trading_date,strategy"
+            ).fetchall()
+        assert publications
         saved = s.call("POST", "backups")["backup_id"]
         copy = tmp_path / "restored"
         s.call("POST", f"backups/{saved}/restore", {"directory": str(copy)})
@@ -415,6 +421,11 @@ def test_waiting_graph_does_not_block_competing_plans_and_restart_only_queries_o
         assert s.call("GET", f"reservations?order_id={oid}")["items"] == original
     for directory in [copy, scene.path]:
         with scene.open(directory) as s:
+            with WorkbenchDatabase.open(directory).read() as tx:
+                assert (
+                    tx.execute("SELECT * FROM source_publications ORDER BY context,trading_date,strategy").fetchall()
+                    == publications
+                )
             assert s.call("GET", f"runs/{wrun}")["status"] == "interrupted"
             for wid, _ in [waiting, ready]:
                 assert not s.call("GET", f"workflows/{wid}")["authorized"]

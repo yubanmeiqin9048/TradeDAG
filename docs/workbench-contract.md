@@ -4,7 +4,7 @@
 
 | 线 | 独占实现路径 | 共享定义及消费方 |
 | --- | --- | --- |
-| P02 数据 | `market/workbench/` | `contracts/workbench/data.py`：`Sources.strategies/candidates`、`MarketData.quote/history/facts/trading_day/held_days`，P03/P04/P05/P06 消费。`ready` 空名单即成功，`pending` 才等待，读取或校验失败抛 `Rejected`。不把证券资料作为候选入口。 |
+| P02 数据 | `market/workbench/` | `contracts/workbench/data.py`：`Sources.strategies/candidates`、`MarketData.quote/history/facts/trading_day/held_days`，P03/P04/P05/P06 消费。来源管理发布进度与完整快照；`ready` 才交付完整名单（允许为空），`pending` 返回截止、下次检查时间和可重试错误，终止失败抛 `Rejected`。不把证券资料作为候选入口。 |
 | P03 公式 | `factors/workbench/` | `contracts/workbench/formulas.py`：`Formulas.validate_use/snapshot/dependencies/evaluate`。实现定义/预设/快照及试算；用 P04 的 `References.references(tx, formula_id)` 检查当前保存图的全部引用。试算在事务外采集依赖，再交纯计算。 |
 | P04 工作流 | `scheduler/workbench/` | `contracts/workbench/workflows.py` 的 `Graph/Revision/Run/NodeResult/Member/WorkflowGate` 和 `contracts/workbench/runtime.py` 的 `WorkflowControl`。提供 `References`、`WorkflowGate` 两个独立读视图；调用 P02/P03/P05，收拢后交 P06。管理图、历史、触发防重和生命周期。 |
 | P05 账本 | `portfolio/workbench/` | `contracts/workbench/ledger.py`：`AccountSnapshot/Lot/Reservation/FeeRule/Ledger`；持仓上下文用 `formulas.PositionContext`。P04 读指定单元持仓，P06 读名额、费用和占用，写预占与账本。账户证据用 `execution.TradingTerminal.account`。 |
@@ -25,6 +25,14 @@
 `Batch.plan_seconds` 默认 60 秒，从生成计划时起算，与该计划各意图的绝对 `deadline` 取最早；排队、确认或重试不重置期限。
 
 `Ledger.units/positions/reservations` 的空单元筛选表示账户内全部记录。`Ledger.available_cash/available_shares` 使用传入快照及同事务内全账户活动预占，返回本次还能用于新原单的元/股，不代替单元现金、名额和批次限制。只有 `AccountSnapshot.order_freezes` 中已匹配本地原单的冻结证据才可抵扣重复占用，至多抵扣该原单剩余预占；总额或数量矛盾须拒绝。默认空元组表示没有已匹配证据，不以汇总冻结猜测原单。
+
+## 来源发布与本轮消费
+
+- 来源节点只选择 `strategy_id`。P02 为 `auction_alpha` 和 `auction_long` 管理北京时间 `[09:27,09:30)` 发布时段、10 秒轮询、两组首次观测和 5 秒单次请求超时；其他策略一次合法响应即可完成。发布中按证券身份累积，重复响应、已有证券更新和空响应不增加批数；不检查开盘价。
+- 来源进度与完成快照保存在同一新库 `source_publications` 中，供同日同来源、策略及规则的多图和重启后新轮使用；连接和凭据仅参与摘要。已有新格式库幂等添加此表，备份恢复随 SQLite 携带记录。新来源节点不再保存等待截止和轮询字段，旧修订原文不改写。
+- 有效完整快照直接交付，部分进度继续获取。发布截止后的迟到响应不并入进度；未完成的旧轮失败，不自动改做发布后读取。发布后新获取没有完整快照时重新读取，合法空名单也完成。空响应、待发布、校验或网络错误按来源间隔重试，并保留有效进度和明确原因。
+- P04 按 `SourceResult.deadline/next_check_at` 等待，有效截止取来源与整轮的较早者。完成时将 `snapshot_id` 写入本轮 `Stamp.input_id`，保留原始观测时点并重新生成本轮结果、公式计算和交易批次；来源等待截止不缩短已完成下游的整轮期限。一个消费者暂停或超时不清空共享进度、不释放实际在途槽、不取消其他消费者所需结果。
+- 采集由需求发起，不增加常驻采集服务；来源完整性与公式、交易就绪分别判断。详见 [P02 来源契约](https://github.com/yubanmeiqin9048/trading/issues/146)及 [#108 工作流边界](https://github.com/yubanmeiqin9048/trading/issues/108#issuecomment-7094615500)。
 
 ## 同一工作单元的边界
 

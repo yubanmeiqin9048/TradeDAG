@@ -158,7 +158,7 @@ export function defaultRule() {
 export function newNodeConfig(kind: NodeConfig["kind"], units: Unit[]): NodeConfig {
   switch (kind) {
     case "source":
-      return { kind: "source", strategy_id: "", wait_until: null, poll_seconds: 10 };
+      return { kind: "source", strategy_id: "" };
     case "positions":
       return { kind: "positions", unit_ids: [] };
     case "filter":

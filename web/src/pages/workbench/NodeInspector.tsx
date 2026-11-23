@@ -147,25 +147,8 @@ export function NodeInspector({
                 ? "只在所选外部策略的候选目录内读取；不把证券资料当作候选入口。"
                 : "策略目录未读取或为空；可以先填写已知策略 ID，运行时会再次校验。"}
             </div>
-            <div className={formGridClass}>
-              <Field label="等待至（北京时间）" hint="留空表示一次读取">
-                <TextInput
-                  type="time"
-                  value={config.wait_until ?? ""}
-                  onChange={(event) =>
-                    onConfig({ ...config, wait_until: event.currentTarget.value || null })
-                  }
-                />
-              </Field>
-              <Field label="轮询间隔（秒）">
-                <TextInput
-                  type="number"
-                  min={1}
-                  step="1"
-                  value={config.poll_seconds}
-                  onChange={(event) => onConfig({ ...config, poll_seconds: Number(event.currentTarget.value) })}
-                />
-              </Field>
+            <div className={fieldHintClass}>
+              来源按自己的发布规则获取完整名单；当天进度可供多个工作流共享。等待仍受本轮运行时限约束。
             </div>
           </div>
         );

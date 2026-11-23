@@ -8984,7 +8984,7 @@
         "type": "object"
       },
       "SourceNode": {
-        "description": "来源一次读取或限时等待（北京时间，截止不含等号）。",
+        "description": "选择外部策略；发布、计批及轮询规则由来源模块管理。",
         "properties": {
           "kind": {
             "const": "source",
@@ -8994,29 +8994,11 @@
           "strategy_id": {
             "title": "Strategy Id",
             "type": "string"
-          },
-          "wait_until": {
-            "anyOf": [
-              {
-                "format": "time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Wait Until"
-          },
-          "poll_seconds": {
-            "default": 10,
-            "title": "Poll Seconds",
-            "type": "integer"
           }
         },
         "required": [
           "kind",
-          "strategy_id",
-          "wait_until"
+          "strategy_id"
         ],
         "title": "SourceNode",
         "type": "object"
