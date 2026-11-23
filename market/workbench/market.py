@@ -69,15 +69,13 @@ class EltdxMarket(XshgCalendar):
         deadline: datetime,
         *,
         refresh: bool = False,
-        previous_close: bool = False,
     ) -> History:
         """
         读取实际窗口；refresh 强制重新固定全部所需记录，不改变已交付输入。
         """
 
         def collect(budget: Budget) -> History:
-            history = self._history.collect(security, spec, as_of, refresh, budget)
-            return self._history.with_references(history, budget) if previous_close else history
+            return self._history.collect(security, spec, as_of, refresh, budget)
 
         return self._slot.run(deadline, collect)
 

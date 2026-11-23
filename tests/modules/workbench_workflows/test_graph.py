@@ -55,6 +55,7 @@ KEEP = TakeNode("take", 1)
         ),
         ((SRC, SortNode("sort", "weighted", (SortTerm(VALUE, "ascending", 0),))), ((0, 1),), "1", None),
         ((SRC, SortNode("sort", "weighted", (SortTerm(VALUE, "ascending", -1),))), ((0, 1),), "1", None),
+        ((SRC, TakeNode("take", -1)), ((0, 1),), "1", None),
     ],
 )
 def test_graph_rejects_invalid_configuration_at_its_origin(configs, connections, node, edge):
@@ -65,6 +66,14 @@ def test_graph_rejects_invalid_configuration_at_its_origin(configs, connections,
     with pytest.raises(Rejected) as caught:
         analyze(g)
     assert (caught.value.problem.node_id, caught.value.problem.edge_id) == (node, edge) and caught.value.problem.field
+
+
+def test_take_zero_is_a_valid_empty_selection():
+    g = Graph(
+        (Node("0", 0, 0, True, SRC), Node("1", 0, 0, True, TakeNode("take", 0))),
+        (Edge("e0", "0", "1"),),
+    )
+    analyze(g)
 
 
 @pytest.mark.parametrize(

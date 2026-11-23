@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -34,6 +36,28 @@ def test_two_owners_share_one_commit_or_rollback(tmp_path: Path) -> None:
     with WorkbenchDatabase.open(tmp_path).read() as view:
         assert view.execute("SELECT * FROM fills").fetchall() == [("F1",)]
         assert view.execute("SELECT * FROM ledger").fetchall() == [(100,)]
+
+
+def test_crash_inside_write_leaves_journal_that_reopen_rolls_back(tmp_path: Path) -> None:
+    database = WorkbenchDatabase.initialize(tmp_path)
+    with database.write() as tx:
+        tx.execute("CREATE TABLE fills (id TEXT PRIMARY KEY)")
+    # 缩小页缓存迫使事务中途把脏页写入主库，使残留日志成为必须回滚的 hot journal。
+    crash = (
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "from storage.workbench import WorkbenchDatabase\n"
+        "with WorkbenchDatabase.open(Path(sys.argv[1])).write() as tx:\n"
+        "    tx.execute('PRAGMA cache_size=1')\n"
+        "    for n in range(500):\n"
+        "        tx.execute('INSERT INTO fills VALUES (?)', (str(n) + 'x' * 4000,))\n"
+        "    os._exit(0)\n"
+    )
+    root = Path(__file__).resolve().parents[2]
+    subprocess.run([sys.executable, "-c", crash, str(tmp_path)], cwd=root, check=True)
+    assert (tmp_path / f"{DATABASE_NAME}-journal").exists()
+    with WorkbenchDatabase.open(tmp_path).read() as view:
+        assert view.execute("SELECT * FROM fills").fetchall() == []
 
 
 def test_replaced_database_is_refused_even_by_an_open_handle(tmp_path: Path) -> None:

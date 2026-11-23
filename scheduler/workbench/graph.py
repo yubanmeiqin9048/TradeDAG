@@ -169,8 +169,9 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
                 ranked = True
                 scored = c.method != "lexicographic"
             elif isinstance(c, TakeNode):
-                if c.count <= 0:
-                    invalid("截取数量须为正", "count", k)
+                # 0 表示成功的空集；负数会让切片静默丢弃末尾成员，必须拒绝。
+                if c.count < 0:
+                    invalid("截取数量不能为负", "count", k)
             elif isinstance(c, (BuyNode, SellNode)):
                 if (
                     isinstance(c, BuyNode)

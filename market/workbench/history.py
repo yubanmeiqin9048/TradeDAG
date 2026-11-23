@@ -2,11 +2,8 @@
 按请求时点从 eltdx 原生分页读取实际 K 线；仅按已知交易时段判定完成，不依赖日历覆盖。
 """
 
-from dataclasses import replace
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
 from typing import Any
-from uuid import uuid4
 
 from contracts.common import Clock
 from contracts.workbench.common import Problem, Rejected, Security
@@ -79,51 +76,6 @@ class SeriesReader:
         self._clock = clock
         self._ranges = Cache[tuple[Security, InputSpec, date, int, bool], History](32)
         self._latest = Cache[tuple[Security, InputSpec], tuple[datetime, History]](32)
-
-        self._referenced = Cache[str, History](16)
-
-    def with_references(self, history: History, budget: Budget) -> History:
-        """
-        仅显式要求时按日期补原生有效昨收；不把不复权参考价拼进复权窗口。
-        """
-        if history.spec.adjustment != "none":
-            raise Rejected(Problem("unsupported", "复权序列不拼入实际有效昨收。"))
-        cached = self._referenced.get(history.stamp.input_id)
-        if cached is not None:
-            return cached
-        security = history.security
-        rows = history.bars
-        code = symbol(security)
-        refs: dict[date, Decimal | None] = {}
-        today = self._clock.now().astimezone(BEIJING).date()
-        for row in rows:
-            day = row.start.date()
-            if day in refs:
-                continue
-            if day == today:
-                response = budget.read(lambda: self._client.quotes.get_snapshots([code]))
-                if len(response) > 1:
-                    raise ValueError("当日参考价响应重复。")
-                if response:
-                    check_identity(response[0], security)
-                refs[day] = number(getattr(response[0], "pre_close_price", None), price=True) if response else None
-            else:
-                page = budget.read(lambda d=day: self._client.trades.history(code, d, start=0, count=1))
-                check_identity(page, security)
-                if page.trading_date != day:
-                    raise ValueError("历史有效昨收日期不符。")
-                price = number(getattr(page, "price_base_raw_f32", None), price=True)
-                refs[day] = price.quantize(Decimal("0.001")) if price else None
-        if not rows[-1].complete and not fresh(self._clock, history.stamp):
-            raise Rejected(Problem("expired", "进行中 K 线在读取昨收时已过期。", subject=security))
-        result = replace(
-            history,
-            stamp=replace(history.stamp, input_id=uuid4().hex),
-            bars=tuple(replace(row, previous_close=refs[row.start.date()]) for row in rows),
-        )
-        if len(rows) <= 4096:
-            self._referenced.put(history.stamp.input_id, result)
-        return result
 
     def collect(self, security: Security, spec: InputSpec, as_of: datetime, refresh: bool, budget: Budget) -> History:
         """
