@@ -661,8 +661,8 @@ export function NodeInspector({
         ) : null}
       </div>
       <div className="insp-foot insp-foot-note">
-        <Button size="sm" onClick={onRevert} disabled={!dirty}>
-          撤销改动
+        <Button size="sm" onClick={onRevert} disabled={!dirty} title="整张草稿回到已保存修订">
+          放弃全部改动
         </Button>
         <span className="field-hint">保存修订在画布工具条</span>
       </div>

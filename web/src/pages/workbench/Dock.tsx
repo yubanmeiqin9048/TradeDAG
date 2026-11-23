@@ -34,6 +34,7 @@ import {
   subjectText,
 } from "../../lib/format";
 import {
+  canCancelOrder,
   filledText,
   nodeKindLabel,
   nodeTitle,
@@ -73,6 +74,9 @@ export type DockModel = {
   onMembersOffset: (offset: number) => void;
   fills: Page<BookedFill> | undefined;
   evidence: Page<OrderEvidence> | undefined;
+  /** 成交、核对证据首次读取中；用于区分“加载中”与“确实为空” */
+  fillsLoading: boolean;
+  evidenceLoading: boolean;
   now: Date;
   strategies: Strategy[];
   units: Unit[];
@@ -513,6 +517,7 @@ function FillsTable({ model }: { model: DockModel }) {
   if (!selectedOrder) {
     return <EmptyState icon="execution" title="先选择一张原单" description="在「原单」页选中订单，再查看逐笔成交。" />;
   }
+  if (!fills && model.fillsLoading) return <TableSkeleton rows={4} columns={5} />;
   if (!fills || fills.items.length === 0) {
     return (
       <EmptyState
@@ -567,7 +572,9 @@ function EvidenceTable({ model }: { model: DockModel }) {
           追加核对
         </Button>
       </div>
-      {!evidence || evidence.items.length === 0 ? (
+      {!evidence && model.evidenceLoading ? (
+        <TableSkeleton rows={4} columns={6} />
+      ) : !evidence || evidence.items.length === 0 ? (
         <EmptyState
           icon="shield"
           title="还没有核对证据"
@@ -693,9 +700,11 @@ function OrderDetail({ model }: { model: DockModel }) {
         <Button onClick={model.onQueryOrder} loading={orderPending} disabled={orderPending}>
           查询原单
         </Button>
-        <Button variant="danger" onClick={model.onCancelOrder} disabled={orderPending}>
-          申请撤单
-        </Button>
+        {canCancelOrder(selectedOrder) ? (
+          <Button variant="danger" onClick={model.onCancelOrder} disabled={orderPending}>
+            申请撤单
+          </Button>
+        ) : null}
       </div>
       <div className="notice-actions">
         <Button onClick={model.onShowFills}>查看成交</Button>
@@ -863,11 +872,12 @@ export function Dock({ model }: { model: DockModel }) {
           <IconButton icon="refresh" label="刷新轮次证据" size={14} onClick={model.onRefresh} />
         </div>
       </div>
+      {/* 某项证据读取失败只在顶部提示，已读取的运行线与表格继续可用。 */}
       {model.loadError ? (
-        <div className="dock-pad">
+        <div className="dock-pad dock-error">
           <ErrorState error={model.loadError} onRetry={model.onReload} />
         </div>
-      ) : (
+      ) : null}
       <div className="dock-body">
         <div className="dock-main">{main()}</div>
         {tab === "plans" ? (
@@ -882,7 +892,6 @@ export function Dock({ model }: { model: DockModel }) {
           <DockSummary model={model} />
         )}
       </div>
-      )}
     </section>
   );
 }

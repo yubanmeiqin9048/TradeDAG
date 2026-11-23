@@ -22,6 +22,7 @@ import type {
 } from "../api/types";
 import { go, useRoute } from "../lib/route";
 import { useUnsavedGuard } from "../lib/guard";
+import { useHotkeys } from "../lib/hotkeys";
 import { useAsync, useCommand, useNow } from "../lib/useAsync";
 import {
   errorMessage,
@@ -125,6 +126,8 @@ export function WorkbenchPage() {
   const [cancelOrderOpen, setCancelOrderOpen] = useState(false);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
   const [pendingWorkflow, setPendingWorkflow] = useState<string | null>(null);
+  // 丢弃整张草稿前的确认：revert 回到已保存修订，reload 在修订冲突后重新载入服务端修订。
+  const [discardDraft, setDiscardDraft] = useState<"revert" | "reload" | null>(null);
   const [rejected, setRejected] = useState(false);
   const [ordersScope, setOrdersScope] = useState<"batch" | "all">("batch");
   const [membersVersion, setMembersVersion] = useState(0);
@@ -280,7 +283,13 @@ export function WorkbenchPage() {
     return () => window.removeEventListener("beforeunload", handler);
   }, [dirty]);
 
-  useUnsavedGuard(dirty, "当前修订有未保存修改；离开会丢失草稿。");
+  useUnsavedGuard(dirty, "当前修订有未保存修改；离开会丢失草稿。", ["workflow"]);
+
+  // 校验或保存的问题只针对提交时的草稿；草稿一改动就失效，避免画布红标指向旧结果。
+  useEffect(() => {
+    saveCommand.clear();
+    validateCommand.clear();
+  }, [draft, saveCommand.clear, validateCommand.clear]);
 
   useEffect(() => {
     if (!selectedEdge) return;
@@ -288,6 +297,8 @@ export function WorkbenchPage() {
       const target = event.target;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
       if (target instanceof HTMLElement && target.isContentEditable) return;
+      // 对话框打开时按键属于对话框，不删除背后选中的连线。
+      if (document.querySelector("dialog[open]")) return;
       if (event.key !== "Delete" && event.key !== "Backspace") return;
       if (!draft) return;
       event.preventDefault();
@@ -430,6 +441,18 @@ export function WorkbenchPage() {
       runs.reload();
     }
   };
+
+  useHotkeys({
+    save: () => {
+      if (!draft || !dirty || saveCommand.pending) return false;
+      void saveRevision();
+    },
+    escape: () => {
+      if (selectedEdge) setSelectedEdge(null);
+      else if (inspOpen) setInspOpen(false);
+      else return false;
+    },
+  });
 
   const validateGraph = async () => {
     const current = workflow.data;
@@ -634,6 +657,8 @@ export function WorkbenchPage() {
     onMembersReload: () => setMembersVersion((value) => value + 1),
     fills: fills.data,
     evidence: evidence.data,
+    fillsLoading: fills.status === "loading",
+    evidenceLoading: evidence.status === "loading",
     now,
     strategies: strategies.data?.items ?? [],
     units: units.data?.items ?? [],
@@ -801,14 +826,7 @@ export function WorkbenchPage() {
           <div className="canvas-notice">
             <ErrorState error={saveCommand.error ?? validateCommand.error}>
               {saveProblem?.code === "revision_conflict" ? (
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    setDirty(false);
-                    workflow.reload();
-                    revision.reload();
-                  }}
-                >
+                <Button size="sm" onClick={() => (dirty ? setDiscardDraft("reload") : (workflow.reload(), revision.reload()))}>
                   重新载入修订
                 </Button>
               ) : null}
@@ -906,12 +924,7 @@ export function WorkbenchPage() {
           problem={nodeProblem}
           onConfig={(config) => updateNode(selectedNode.node_id, config)}
           onDelete={() => setDeleteNodeId(selectedNode.node_id)}
-          onRevert={() => {
-            if (revision.data) {
-              setDraft(revision.data.graph);
-              setDirty(false);
-            }
-          }}
+          onRevert={() => setDiscardDraft("revert")}
           onOpenMembers={() => {
             go({ node: selectedNode.node_id, dock: "members", offset: 0 });
             setRejected(false);
@@ -1274,7 +1287,10 @@ export function WorkbenchPage() {
           setPendingWorkflow(null);
           setDirty(false);
           if (next) {
-            go({ area: "workflows", workflow: next, run: undefined, node: undefined, dock: undefined, offset: 0 });
+            go(
+              { area: "workflows", workflow: next, run: undefined, node: undefined, dock: undefined, offset: 0 },
+              { force: true },
+            );
             setInspOpen(false);
           }
         }}
@@ -1283,6 +1299,32 @@ export function WorkbenchPage() {
           <div>当前图有未保存改动。</div>
         </div>
       </ConfirmDialog>
+
+      <ConfirmDialog
+        open={discardDraft !== null}
+        title={discardDraft === "reload" ? "重新载入服务端修订？" : "放弃全部改动？"}
+        description={
+          discardDraft === "reload"
+            ? "服务端修订已被更新；重新载入会丢弃当前草稿中的所有节点、连线和位置改动。"
+            : "整张草稿会回到已保存修订，所有节点、连线和位置改动都会丢弃。"
+        }
+        confirmLabel={discardDraft === "reload" ? "放弃并重新载入" : "放弃全部改动"}
+        tone="danger"
+        onCancel={() => setDiscardDraft(null)}
+        onConfirm={() => {
+          const action = discardDraft;
+          setDiscardDraft(null);
+          if (action === "reload") {
+            setDirty(false);
+            saveCommand.clear();
+            workflow.reload();
+            revision.reload();
+          } else if (revision.data) {
+            setDraft(revision.data.graph);
+            setDirty(false);
+          }
+        }}
+      />
     </div>
   );
 }

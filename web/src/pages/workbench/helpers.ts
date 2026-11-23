@@ -288,6 +288,32 @@ export function orderTone(order: Order): Tone {
   return "neutral";
 }
 
+/**
+ * 原单是否还可以申请撤单：未申请过、已发出且尚未终结。执行页与运行台坞共用。
+ */
+export function canCancelOrder(order: Order): boolean {
+  return (
+    order.cancel_state === "none" &&
+    order.send_state !== "not_sent" &&
+    order.acceptance !== "rejected" &&
+    order.termination !== "filled" &&
+    order.termination !== "rejected" &&
+    order.termination !== "remainder_cancelled" &&
+    order.termination !== "not_sent"
+  );
+}
+
+/**
+ * 原单单项状态（发送、受理、终结、撤单）的标签色调；未知与可能已发送统一按未知处理。
+ */
+export function orderStateTone(value: string): Tone {
+  if (value === "rejected") return "danger";
+  if (value === "unknown" || value === "possibly_sent") return "unknown";
+  if (value === "filled" || value === "accepted" || value === "terminal_received" || value === "cancelled") return "success";
+  if (value === "requested") return "warning";
+  return "neutral";
+}
+
 export function reconciliationTone(value: Order["reconciliation"]): Tone {
   return value === "reconciled" ? "success" : value === "needs_evidence" ? "warning" : "info";
 }

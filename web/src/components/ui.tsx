@@ -8,6 +8,7 @@ import {
   useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
@@ -201,14 +202,34 @@ export function Tabs({
   label: string;
   className?: string;
 }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const enabled = items.filter((item) => !item.disabled);
+  // 只有当前标签进入 Tab 序列；当前值不可用时退回第一个可用标签。
+  const focusId = enabled.some((item) => item.id === value) ? value : enabled[0]?.id;
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const index = enabled.findIndex((item) => item.id === value);
+    let next: TabItem | undefined;
+    if (event.key === "ArrowRight") next = enabled[(index + 1) % enabled.length];
+    else if (event.key === "ArrowLeft") next = enabled[(index - 1 + enabled.length) % enabled.length];
+    else if (event.key === "Home") next = enabled[0];
+    else if (event.key === "End") next = enabled[enabled.length - 1];
+    if (!next) return;
+    event.preventDefault();
+    onChange(next.id);
+    listRef.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(next.id)}"]`)?.focus();
+  };
+
   return (
-    <div className={cx("tabs", className)} role="tablist" aria-label={label}>
+    <div ref={listRef} className={cx("tabs", className)} role="tablist" aria-label={label} onKeyDown={handleKeyDown}>
       {items.map((item) => (
         <button
           key={item.id}
           type="button"
           role="tab"
+          data-tab-id={item.id}
           aria-selected={item.id === value}
+          tabIndex={item.id === focusId ? 0 : -1}
           className={cx("tab", item.id === value && "is-active")}
           onClick={() => onChange(item.id)}
           disabled={item.disabled}
@@ -319,8 +340,10 @@ export function Pagination({
   onChange: (offset: number) => void;
   disabled?: boolean;
 }) {
-  const start = total === 0 ? 0 : offset + 1;
-  const end = Math.min(offset + limit, total);
+  // 起点收敛到最后一条之内，避免偏移落在总数之后时出现「101–5」这类倒挂文案。
+  const first = Math.min(offset, Math.max(total - 1, 0));
+  const start = total === 0 ? 0 : first + 1;
+  const end = Math.min(first + limit, total);
   return (
     <div className="pagination">
       <span className="pagination-text">
@@ -342,7 +365,7 @@ export function TableSkeleton({ rows = 5, columns = 6 }: { rows?: number; column
   return (
     <div className="skeleton-table" aria-label="正在加载" role="status">
       {Array.from({ length: rows }, (_, row) => (
-        <div className="skeleton-row" key={row}>
+        <div className="skeleton-row" key={row} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
           {Array.from({ length: columns }, (_, column) => (
             <span className="skeleton" key={column} style={{ width: `${50 + ((row + column) % 4) * 12}%` }} />
           ))}
@@ -486,14 +509,29 @@ export function Dialog({
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
+  const wasOpen = useRef(false);
+  const triggerRef = useRef<HTMLElement | null>(null);
+  // 在提交前记下触发元素；子元素的 autoFocus 会在副作用之前抢走焦点。
+  if (open && !wasOpen.current) {
+    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+  wasOpen.current = open;
 
   useEffect(() => {
     if (!open) return;
     const dialog = ref.current;
     if (!dialog) return;
+    const trigger = triggerRef.current;
     if (!dialog.open) dialog.showModal();
+    // 原生 showModal 会聚焦首个可聚焦元素（右上角关闭）；改为显式标记、首个表单控件或主操作。
+    const initial =
+      dialog.querySelector<HTMLElement>("[data-autofocus]:not(:disabled)") ??
+      dialog.querySelector<HTMLElement>(".dialog-body :is(input, select, textarea):not(:disabled)") ??
+      dialog.querySelector<HTMLElement>(".dialog-foot .btn-primary:not(:disabled)");
+    initial?.focus();
     return () => {
       if (dialog.open) dialog.close();
+      if (trigger?.isConnected) trigger.focus();
     };
   }, [open]);
 
@@ -579,7 +617,8 @@ export function ConfirmDialog({
       dismissible={!pending}
       footer={
         <>
-          <Button onClick={onCancel} disabled={pending}>
+          {/* 危险操作默认聚焦取消，避免回车直接执行；普通确认默认聚焦主操作。 */}
+          <Button onClick={onCancel} disabled={pending} data-autofocus={tone === "danger" || undefined}>
             {cancelLabel}
           </Button>
           <Button
@@ -587,6 +626,7 @@ export function ConfirmDialog({
             onClick={onConfirm}
             loading={pending}
             disabled={blocked}
+            data-autofocus={tone !== "danger" || undefined}
           >
             {confirmLabel}
           </Button>
@@ -600,7 +640,7 @@ export function ConfirmDialog({
             id={inputId}
             value={typed}
             onChange={(event) => setTyped(event.currentTarget.value)}
-            autoFocus
+            data-autofocus
             disabled={pending}
           />
         </Field>

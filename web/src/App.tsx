@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { AREAS, areaLabel, go, useRoute } from "./lib/route";
 import { useAsync, useNow } from "./lib/useAsync";
 import { formatClock, formatDate, formatWeekday, sessionLabel } from "./lib/format";
 import { api } from "./api/client";
 import type { ServiceName, ServiceStatus } from "./api/types";
-import { useUnsavedState } from "./lib/guard";
+import { usePendingNavigation } from "./lib/guard";
 import {
   SERVICE_LABELS,
   SERVICE_ORDER,
@@ -51,17 +51,8 @@ function Page({ area }: { area: string }) {
 export default function App() {
   const route = useRoute();
   const now = useNow(1000);
-  const guard = useUnsavedState();
-  const [pendingNav, setPendingNav] = useState<{ run: () => void } | null>(null);
+  const pendingNav = usePendingNavigation();
   const status = useAsync(() => api.admin.status(), []);
-
-  const navigate = (action: () => void) => {
-    if (guard.dirty) {
-      setPendingNav({ run: action });
-      return;
-    }
-    action();
-  };
 
   useEffect(() => {
     const timer = window.setInterval(() => status.reload(), 30_000);
@@ -100,7 +91,7 @@ export default function App() {
                   type="button"
                   className="service"
                   title={serviceTitle(entry)}
-                  onClick={() => navigate(() => go({ area: "status" }))}
+                  onClick={() => go({ area: "status" })}
                 >
                   <span className="service-name">
                     <StateDot tone={entry ? SERVICE_TONES[entry.state] : "unknown"} />
@@ -118,7 +109,7 @@ export default function App() {
               onClick={() => status.reload()}
               disabled={status.status === "loading" && !status.data}
             />
-            <IconButton icon="settings" label="连接与设置" onClick={() => navigate(() => go({ area: "settings" }))} />
+            <IconButton icon="settings" label="连接与设置" onClick={() => go({ area: "settings" })} />
           </div>
         </header>
 
@@ -131,7 +122,7 @@ export default function App() {
                 aria-label={area.label}
                 aria-current={route.area === area.id ? "page" : undefined}
                 className={`rail-item${route.area === area.id ? " active" : ""}`}
-                onClick={() => navigate(() => go({ area: area.id }))}
+                onClick={() => go({ area: area.id })}
               >
                 <Icon name={AREA_ICONS[area.id]} />
                 <span>{area.label}</span>
@@ -178,15 +169,11 @@ export default function App() {
       <ConfirmDialog
         open={pendingNav !== null}
         title="离开当前页面？"
-        description={guard.message || "当前页面有未保存修改；离开会丢失。"}
+        description={pendingNav?.message || "当前页面有未保存修改；离开会丢失。"}
         confirmLabel="放弃并离开"
         tone="danger"
-        onConfirm={() => {
-          const action = pendingNav?.run;
-          setPendingNav(null);
-          action?.();
-        }}
-        onCancel={() => setPendingNav(null)}
+        onConfirm={() => pendingNav?.confirm()}
+        onCancel={() => pendingNav?.cancel()}
       />
     </ToastProvider>
   );

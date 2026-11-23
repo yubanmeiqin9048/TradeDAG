@@ -1,5 +1,6 @@
 import type { FormulaDefinition, FormulaOutput, FormulaParameter } from "../../api/types";
-import { Button, Field, IconButton, Notice, Select, TextArea, TextInput } from "../../components/ui";
+import { FormulaEditor, type FormulaTextProblem } from "../../components/FormulaEditor";
+import { Button, Field, IconButton, Notice, Select, TextInput } from "../../components/ui";
 
 const numberValue = (raw: string): number => {
   const parsed = Number(raw);
@@ -9,9 +10,12 @@ const numberValue = (raw: string): number => {
 export function DefinitionTab({
   draft,
   onChange,
+  problem,
 }: {
   draft: FormulaDefinition;
   onChange: (next: FormulaDefinition) => void;
+  /** 最近一次校验或保存返回的公式文本问题，带行列时在编辑器中定位 */
+  problem?: FormulaTextProblem | null;
 }) {
   const update = (patch: Partial<FormulaDefinition>) => onChange({ ...draft, ...patch });
 
@@ -48,18 +52,20 @@ export function DefinitionTab({
           />
         </Field>
 
-        <div className="formula-block">
-          <Field
-            label="公式文本"
-            hint="每个输出一行，形如 名称:表达式;；中间变量使用 := 赋值。保存、校验和试算都以服务端公式引擎为准。"
-          >
-            <TextArea
-              className="formula-textarea"
-              value={draft.text}
-              spellCheck={false}
-              onChange={(event) => update({ text: event.currentTarget.value })}
-            />
-          </Field>
+        {/* 编辑器内含补全列表，不放进 Field 的 label 中，避免点击候选时触发 label 激活。 */}
+        <div className="formula-block field">
+          <span className="field-label">公式文本</span>
+          <FormulaEditor
+            value={draft.text}
+            onChange={(text) => update({ text })}
+            parameters={draft.parameters.map((parameter) => parameter.name)}
+            problem={problem}
+            disabled={draft.archived}
+            ariaLabel="公式文本"
+          />
+          <span className="field-hint">
+            每个输出一行，形如 名称:表达式;；中间变量使用 := 赋值，{"{…}"} 为注释。保存、校验和试算都以服务端公式引擎为准。
+          </span>
         </div>
 
         <div className="formula-block">

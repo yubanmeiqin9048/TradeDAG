@@ -27,7 +27,7 @@ import {
   sideText,
 } from "../../lib/format";
 import type { AsyncResult } from "../../lib/useAsync";
-import { orderSummary, orderTone, reconciliationTone } from "../workbench/helpers";
+import { canCancelOrder, orderSummary, orderTone, reconciliationTone } from "../workbench/helpers";
 
 export function OrderDetail({
   order,
@@ -81,14 +81,7 @@ export function OrderDetail({
   const orderFills = fills.data?.items.filter((fill) => fill.order_id === order.order_id) ?? [];
   const orderEvidence =
     evidence.data?.items.filter((item) => item.order_id === order.order_id) ?? [];
-  const canCancel =
-    order.cancel_state === "none" &&
-    order.send_state !== "not_sent" &&
-    order.acceptance !== "rejected" &&
-    order.termination !== "filled" &&
-    order.termination !== "rejected" &&
-    order.termination !== "remainder_cancelled" &&
-    order.termination !== "not_sent";
+  const canCancel = canCancelOrder(order);
 
   return (
     <div className="exec-detail-body">

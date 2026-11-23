@@ -28,6 +28,7 @@ export function PlanDetail({
   onClose,
   onRequestConfirm,
   onOpenOrder,
+  openOrderPending = false,
   pending,
   commandError,
   onClearError,
@@ -40,6 +41,8 @@ export function PlanDetail({
   onClose: () => void;
   onRequestConfirm: () => void;
   onOpenOrder: () => void;
+  /** 正在按计划查找原单 */
+  openOrderPending?: boolean;
   pending: boolean;
   commandError: unknown;
   onClearError: () => void;
@@ -136,7 +139,7 @@ export function PlanDetail({
           </Button>
         ) : null}
         {submitted ? (
-          <Button icon="arrowRight" onClick={onOpenOrder}>
+          <Button icon="arrowRight" onClick={onOpenOrder} loading={openOrderPending}>
             查看原单
           </Button>
         ) : null}

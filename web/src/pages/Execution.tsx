@@ -17,6 +17,7 @@ import {
   TERMINATION_LABELS,
 } from "../api/types";
 import { go, href, useRoute } from "../lib/route";
+import { useHotkeys } from "../lib/hotkeys";
 import { useAsync, useCommand } from "../lib/useAsync";
 import {
   errorMessage,
@@ -47,6 +48,7 @@ import {
 } from "../components/ui";
 import { EvidenceDialog } from "./workbench/EvidenceDialog";
 import {
+  orderStateTone,
   planText,
   planTone,
   reconciliationTone,
@@ -181,12 +183,20 @@ export function ExecutionPage() {
 
   const closeDetail = () => go({ plan: undefined, order: undefined });
 
+  useHotkeys({
+    escape: () => {
+      if (!route.plan && !route.order) return false;
+      closeDetail();
+    },
+  });
+
   const confirmPlan = async () => {
     const plan = selectedPlanValue;
     if (!plan) return;
     const result = await planCommand.run(() => api.execution.confirmPlan(plan.plan_id));
-    setConfirmPlanOpen(false);
+    // 失败时保留对话框，错误在对话框内展示，与运行台同名操作一致。
     if (result.ok) {
+      setConfirmPlanOpen(false);
       setVersion((value) => value + 1);
       go({ tab: "orders", order: result.value.order_id, plan: undefined });
       toast.push({
@@ -211,8 +221,8 @@ export function ExecutionPage() {
     const order = selectedOrderValue;
     if (!order) return;
     const result = await cancelCommand.run(() => api.execution.cancelOrder(order.order_id));
-    setCancelOpen(false);
     if (result.ok) {
+      setCancelOpen(false);
       setVersion((value) => value + 1);
       toast.push({
         tone: "warning",
@@ -335,14 +345,15 @@ export function ExecutionPage() {
                                 <td className="table-actions">
                                   <Button
                                     size="sm"
-                                    onClick={() =>
+                                    onClick={() => {
+                                      setPlansOffset(0);
                                       go({
                                         tab: "plans",
                                         batch: batch.batch_id,
                                         plan: undefined,
                                         order: undefined,
-                                      })
-                                    }
+                                      });
+                                    }}
                                   >
                                     查看计划
                                   </Button>
@@ -403,7 +414,19 @@ export function ExecutionPage() {
                     <option value="invalid">已失效</option>
                   </Select>
                 </Field>
-                <Field label="单元">
+                <Field
+                  label="单元"
+                  error={
+                    units.error && !units.data ? (
+                      <>
+                        单元读取失败，暂不能按单元筛选{" "}
+                        <button type="button" className="link-btn" onClick={units.reload}>
+                          重试
+                        </button>
+                      </>
+                    ) : undefined
+                  }
+                >
                   <Select
                     value={planUnit}
                     onChange={(event) => {
@@ -539,7 +562,19 @@ export function ExecutionPage() {
                     <option value="reconciled">已核对</option>
                   </Select>
                 </Field>
-                <Field label="单元">
+                <Field
+                  label="单元"
+                  error={
+                    units.error && !units.data ? (
+                      <>
+                        单元读取失败，暂不能按单元筛选{" "}
+                        <button type="button" className="link-btn" onClick={units.reload}>
+                          重试
+                        </button>
+                      </>
+                    ) : undefined
+                  }
+                >
                   <Select
                     value={orderUnit}
                     onChange={(event) => {
@@ -619,17 +654,25 @@ export function ExecutionPage() {
                                     </span>
                                   )}
                                 </td>
-                                <td className="exec-state-text">
-                                  {SEND_STATE_LABELS[order.send_state]}
+                                <td>
+                                  <StatusPill tone={orderStateTone(order.send_state)}>
+                                    {SEND_STATE_LABELS[order.send_state]}
+                                  </StatusPill>
                                 </td>
-                                <td className="exec-state-text">
-                                  {ACCEPTANCE_LABELS[order.acceptance]}
+                                <td>
+                                  <StatusPill tone={orderStateTone(order.acceptance)}>
+                                    {ACCEPTANCE_LABELS[order.acceptance]}
+                                  </StatusPill>
                                 </td>
-                                <td className="exec-state-text">
-                                  {TERMINATION_LABELS[order.termination]}
+                                <td>
+                                  <StatusPill tone={orderStateTone(order.termination)}>
+                                    {TERMINATION_LABELS[order.termination]}
+                                  </StatusPill>
                                 </td>
-                                <td className="exec-state-text">
-                                  {CANCEL_LABELS[order.cancel_state]}
+                                <td>
+                                  <StatusPill tone={orderStateTone(order.cancel_state)}>
+                                    {CANCEL_LABELS[order.cancel_state]}
+                                  </StatusPill>
                                 </td>
                                 <td className="num">{formatShares(order.filled_shares)}</td>
                                 <td>
@@ -693,6 +736,7 @@ export function ExecutionPage() {
                 onClose={closeDetail}
                 onRequestConfirm={() => setConfirmPlanOpen(true)}
                 onOpenOrder={openPlanOrder}
+                openOrderPending={findOrderCommand.pending}
                 pending={planCommand.pending}
                 commandError={planCommand.error}
                 onClearError={planCommand.clear}
@@ -722,12 +766,15 @@ export function ExecutionPage() {
         pending={planCommand.pending}
         onConfirm={confirmPlan}
         onCancel={() => {
-          if (!planCommand.pending) setConfirmPlanOpen(false);
+          if (planCommand.pending) return;
+          setConfirmPlanOpen(false);
+          planCommand.clear();
         }}
       >
         <Notice tone="warning" title="确认后不接受改价、缩量或改主节点">
           服务端会重新校验现金、名额和截止时点；发送结果未知时预占继续保留，必须查询或核对后再判断。
         </Notice>
+        {planCommand.error ? <ErrorState error={planCommand.error} /> : null}
       </ConfirmDialog>
 
       <ConfirmDialog
@@ -743,12 +790,15 @@ export function ExecutionPage() {
         pending={cancelCommand.pending}
         onConfirm={cancelOrder}
         onCancel={() => {
-          if (!cancelCommand.pending) setCancelOpen(false);
+          if (cancelCommand.pending) return;
+          setCancelOpen(false);
+          cancelCommand.clear();
         }}
       >
         <Notice tone="warning" title="申请撤单不等于已撤">
           撤单请求不会立即释放现金或股数预占；只有确认撤销或成交证据入账后，余量才会释放。
         </Notice>
+        {cancelCommand.error ? <ErrorState error={cancelCommand.error} /> : null}
       </ConfirmDialog>
 
       <EvidenceDialog

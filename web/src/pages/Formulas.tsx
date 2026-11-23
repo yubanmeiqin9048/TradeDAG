@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api/client";
+import { ProblemError, api } from "../api/client";
+import type { FormulaTextProblem } from "../components/FormulaEditor";
 import type {
   FormulaDefinition,
   FormulaPreset,
@@ -8,6 +9,7 @@ import type {
 } from "../api/types";
 import { go, useRoute } from "../lib/route";
 import { useUnsavedGuard } from "../lib/guard";
+import { useHotkeys } from "../lib/hotkeys";
 import { useAsync, useCommand } from "../lib/useAsync";
 import { errorMessage, formatDateTime, shortId } from "../lib/format";
 import {
@@ -113,7 +115,7 @@ export function FormulasPage() {
     return () => window.removeEventListener("beforeunload", handler);
   }, [dirty]);
 
-  useUnsavedGuard(dirty, "当前公式有未保存修改；离开会丢失修改。");
+  useUnsavedGuard(dirty, "当前公式有未保存修改；离开会丢失修改。", ["formula"]);
 
   const searchText = search.trim().toLowerCase();
   const filtered = useMemo(() => {
@@ -125,6 +127,14 @@ export function FormulasPage() {
         formula.formula_id.toLowerCase().includes(searchText),
     );
   }, [list.data, searchText]);
+
+  // 校验或保存失败且服务端给出行列时，交给编辑器定位；引用值随错误对象变化，编辑器据此只定位一次。
+  const textProblem = useMemo<FormulaTextProblem | null>(() => {
+    const error = save.error ?? validate.error;
+    if (!(error instanceof ProblemError) || !error.problem.line) return null;
+    const { message, line, column } = error.problem;
+    return { message, line, column };
+  }, [save.error, validate.error]);
 
   const canValidate = Boolean(
     draft && !draft.archived && draft.name.trim() && draft.text.trim(),
@@ -146,6 +156,13 @@ export function FormulasPage() {
     list.reload();
   };
 
+  useHotkeys({
+    save: () => {
+      if (!canSave || save.pending) return false;
+      void saveDraft();
+    },
+  });
+
   const validateDraft = async () => {
     if (!draft) return;
     const result = await validate.run(() => api.formulas.validate(draft));
@@ -162,7 +179,8 @@ export function FormulasPage() {
   const applySelect = (id: string) => {
     setPendingAction(null);
     loadedRef.current = null;
-    go({ formula: id });
+    // 有未保存修改时已由本页确认框确认，不再经路由守卫重复询问。
+    go({ formula: id }, { force: true });
   };
 
   const requestSelect = (id: string) => {
@@ -184,7 +202,7 @@ export function FormulasPage() {
     save.clear();
     validate.clear();
     archive.clear();
-    go({ formula: next.formula_id });
+    go({ formula: next.formula_id }, { force: true });
   };
 
   const requestCreate = () => {
@@ -272,7 +290,8 @@ export function FormulasPage() {
               onChange={(event) => setSearch(event.currentTarget.value)}
             />
           </div>
-          {list.error ? (
+          {/* 尚无数据时由下方 ErrorState 呈现；已有数据时只用一行提示刷新失败。 */}
+          {list.error && list.data ? (
             <button className="formula-list-error" type="button" onClick={list.reload}>
               列表刷新失败 · 点击重试
             </button>
@@ -456,6 +475,7 @@ export function FormulasPage() {
                 {tab === "definition" ? (
                   <DefinitionTab
                     draft={draft}
+                    problem={textProblem}
                     onChange={(next) => {
                       setDraft(next);
                       setDirty(true);
