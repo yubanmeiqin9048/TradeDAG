@@ -83,7 +83,9 @@ def evaluate_conditions(
                 value = m.outputs[snapshots[dump(item.value)].snapshot_id]
             else:
                 value = m.rank if item.value == "rank" else m.score
-            assert value is not None
+            # analyze 已保证 rank/score 在本路径可用；为空属于不变量破坏，不能以 -O 下消失的 assert 守护。
+            if value is None:
+                raise RuntimeError("筛选条件引用的排名或评分不可用")
             checks.append(_test(item, value))
         result.append(replace(m, conditions=tuple(checks)))
     return tuple(result)

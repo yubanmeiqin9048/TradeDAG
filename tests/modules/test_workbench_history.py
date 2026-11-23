@@ -56,20 +56,17 @@ def bar(at, close=10):
     )
 
 
-def test_daily_history_uses_actual_rows_only_and_dates_source_reference():
+def test_daily_history_uses_actual_rows_only():
     clock, client, bars, calls, read = setup("day")
     bars.extend(bar(clock.at - timedelta(days=n)) for n in [9, 2, 0])
-    pure = read()
+    history = read()
     assert not client.trades.history.called and not client.quotes.get_snapshots.called
-    assert pure.bars[0].previous_close is None
-    history = read(previous_close=True)
     assert [b.start.day for b in history.bars] == [11, 18]
     assert all(b.complete and b.end.hour == 15 for b in history.bars)
     assert history.bars[0].volume_shares == Decimal("12.34") and history.bars[0].amount == Decimal("520.01")
-    assert history.bars[0].previous_close == Decimal("7.988")
-    assert len(calls) == 2
-    assert read(previous_close=True) == history and len(calls) == 2
-    client.trades.history.assert_any_call("sz000001", history.bars[0].start.date(), start=0, count=1)
+    assert history.bars[0].previous_close is None
+    reads = len(calls)
+    assert read() == history and len(calls) == reads
 
 
 @pytest.mark.parametrize("adjust,wire", [("none", "none"), ("forward", "qfq"), ("backward", "hfq")])

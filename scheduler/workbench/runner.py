@@ -145,9 +145,6 @@ class Round:
             if svc.clock.now() >= r.deadline:
                 self._finish("timed_out")
                 return
-            if svc.clock.now() >= r.deadline:
-                self._finish("timed_out")
-                return
             statuses = {s.status for s in self.states.values()}
             self._finish(
                 "succeeded" if statuses == {"succeeded"} else "partial" if "succeeded" in statuses else "failed"

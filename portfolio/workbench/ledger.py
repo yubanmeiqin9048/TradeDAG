@@ -342,7 +342,9 @@ class WorkbenchLedger(Settlement):
             view = self._allocation(tx, allocation_id)
             if view.status == "confirmed":
                 return view
-            assert fresh is not None
+            # 事务外已按 preview 取得快照；此处为空说明状态在两次读取间被改写，不能以 -O 下消失的 assert 守护。
+            if fresh is None:
+                raise RuntimeError("分配状态在确认期间变化，缺少账户快照")
             self._observe(tx, *fresh)
             request = view.allocation
             self._check_allocation(tx, fresh[0], request)
