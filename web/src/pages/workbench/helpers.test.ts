@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FormulaDefinition, Graph, GraphNode, NodeType } from "../../api/types";
-import { connectIssue, topoOrder } from "./helpers";
+import { connectIssue, normalizeTime, scheduleMode, topoOrder } from "./helpers";
 
 function node(nodeId: string, config: GraphNode["config"], x = 0): GraphNode {
   return { node_id: nodeId, x, y: 0, enabled: true, config };
@@ -93,5 +93,19 @@ describe("formula helper fixtures", () => {
       archived: false,
     };
     expect(definition.outputs[0]?.kind).toBe("number");
+  });
+});
+
+describe("schedule helpers", () => {
+  it("按间隔优先判定触发方式", () => {
+    expect(scheduleMode({ interval_seconds: null, daily_times: [] })).toBe("manual");
+    expect(scheduleMode({ interval_seconds: 0, daily_times: [] })).toBe("interval");
+    expect(scheduleMode({ interval_seconds: null, daily_times: ["09:30:00"] })).toBe("daily");
+  });
+
+  it("补齐秒并拒绝空值", () => {
+    expect(normalizeTime("09:30")).toBe("09:30:00");
+    expect(normalizeTime("14:59:59")).toBe("14:59:59");
+    expect(normalizeTime("")).toBeNull();
   });
 });

@@ -21,6 +21,20 @@ export function nodeKindLabel(kind: NodeConfig["kind"]): string {
   return NODE_KIND_LABELS[kind];
 }
 
+export type ScheduleMode = "manual" | "interval" | "daily";
+
+// 有间隔即为固定间隔（含编辑中的非法值，交由服务端校验）；否则有每日时刻即为每日时刻。
+export function scheduleMode(graph: Pick<Graph, "interval_seconds" | "daily_times">): ScheduleMode {
+  if (graph.interval_seconds !== null) return "interval";
+  return graph.daily_times.length ? "daily" : "manual";
+}
+
+// time 输入在秒为 0 时可能省略秒；统一为服务端的 HH:MM:SS，空值或格式不符返回 null。
+export function normalizeTime(value: string): string | null {
+  const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value);
+  return match ? `${match[1]}:${match[2]}:${match[3] ?? "00"}` : null;
+}
+
 export function topoOrder(graph: Graph): GraphNode[] {
   const byId = new Map(graph.nodes.map((node) => [node.node_id, node]));
   const indegree = new Map(graph.nodes.map((node) => [node.node_id, 0]));

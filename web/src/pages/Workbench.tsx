@@ -56,6 +56,7 @@ import { NodeInspector } from "./workbench/NodeInspector";
 import { Dock, type DockModel } from "./workbench/Dock";
 import { NameDialog, SnapshotDialog } from "./workbench/Dialogs";
 import { EvidenceDialog } from "./workbench/EvidenceDialog";
+import { ScheduleEditor } from "./workbench/ScheduleEditor";
 import {
   connectIssue,
   graphBounds,
@@ -384,6 +385,12 @@ export function WorkbenchPage() {
       ...draft,
       nodes: draft.nodes.map((node) => (node.node_id === nodeId ? { ...node, config } : node)),
     });
+    setDirty(true);
+  };
+
+  const updateSchedule = (patch: Partial<Pick<Graph, "windows" | "interval_seconds" | "daily_times">>) => {
+    if (!draft) return;
+    setDraft({ ...draft, ...patch });
     setDirty(true);
   };
 
@@ -1031,6 +1038,14 @@ export function WorkbenchPage() {
                     更多操作
                   </Button>
                 </div>
+                {draft ? (
+                  <ScheduleEditor
+                    graph={draft}
+                    disabled={selectedWorkflow.archived}
+                    problem={problem}
+                    onChange={updateSchedule}
+                  />
+                ) : null}
                 {selectedWorkflow.archived ? (
                   <Notice tone="muted" title="已归档">
                     历史与修订仍保留；恢复后被暂停的工作流不会自动运行。
