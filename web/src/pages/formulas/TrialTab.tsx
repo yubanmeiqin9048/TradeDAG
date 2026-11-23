@@ -12,28 +12,35 @@ import {
   StatusPill,
   TableWrap,
   TextInput,
+  cx,
 } from "../../components/ui";
+import { fieldClass, fieldHintClass, fieldLabelClass, formGridClass, sectionTitleClass, tableClass } from "../../lib/styles";
 import { formatDateTime } from "../../lib/format";
 import { formatParameters, formatTrialValue } from "./helpers";
 import type { TrialController } from "./useTrial";
+
+// 采集戳记表沿用通用表格，但行高与左右内边距更紧凑。
+const STAMP_TABLE = cx(tableClass, "[&_th]:px-2 [&_td]:px-2 [&_td]:h-8 [&_td]:text-micro");
 
 function TrialResult({ draft, value }: { draft: FormulaDefinition; value: TrialValue }) {
   const output = draft.outputs.find((entry) => entry.name === value.use.output);
   const signal = output?.kind === "signal";
   return (
     <div>
-      <div className="trial-value-card">
-        <div className="trial-value-label">输出 · {value.use.output}</div>
-        <div className="trial-value">{formatTrialValue(value.value)}</div>
-        <div className="trial-value-foot">
+      <div className="rounded-md border border-line bg-panel-subtle p-4">
+        <div className="text-micro text-muted">输出 · {value.use.output}</div>
+        <div className="mt-1 font-num text-[32px] leading-[1.15] font-semibold tracking-[-0.01em] [overflow-wrap:anywhere]">
+          {formatTrialValue(value.value)}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           <StatusPill tone={signal ? (value.value === 1 ? "success" : "neutral") : "info"}>
             {signal ? (value.value === 1 ? "信号成立" : "信号不成立") : "数值结果"}
           </StatusPill>
-          <span className="small muted">单对象试算，不代表整轮结果</span>
+          <span className="text-meta text-muted">单对象试算，不代表整轮结果</span>
         </div>
       </div>
 
-      <div className="trial-kv">
+      <div className="mt-4">
         <Kv
           items={[
             ["周期", PERIOD_LABELS[value.use.inputs.period]],
@@ -45,13 +52,13 @@ function TrialResult({ draft, value }: { draft: FormulaDefinition; value: TrialV
         />
       </div>
 
-      <div className="trial-stamps">
-        <div className="section-title">采集依据</div>
+      <div className="mt-[18px]">
+        <div className={sectionTitleClass}>采集依据</div>
         {value.inputs.length === 0 ? (
-          <div className="small muted">本次试算没有返回采集戳记。</div>
+          <div className="text-meta text-muted">本次试算没有返回采集戳记。</div>
         ) : (
-          <TableWrap>
-            <table className="table">
+          <TableWrap className="rounded-md border border-line">
+            <table className={STAMP_TABLE}>
               <thead>
                 <tr>
                   <th>输入</th>
@@ -65,7 +72,7 @@ function TrialResult({ draft, value }: { draft: FormulaDefinition; value: TrialV
                 {value.inputs.map((stamp) => (
                   <tr key={stamp.input_id}>
                     <td>
-                      <code>{stamp.input_id}</code>
+                      <code className="font-code">{stamp.input_id}</code>
                     </td>
                     <td>{formatDateTime(stamp.received_at)}</td>
                     <td>{stamp.source_time ?? "—"}</td>
@@ -79,7 +86,7 @@ function TrialResult({ draft, value }: { draft: FormulaDefinition; value: TrialV
         )}
       </div>
 
-      <div className="field-hint trial-result-hint">
+      <div className={cx(fieldHintClass, "mt-2.5")}>
         结果对应上一次试算使用的定义、参数与标的；修改口径或公式后请重新试算。
       </div>
     </div>
@@ -99,9 +106,14 @@ export function TrialTab({ draft, trial }: { draft: FormulaDefinition; trial: Tr
           : null;
 
   return (
-    <div className="trial-layout">
-      <div className="trial-form">
-        <div className="section-title">试算口径</div>
+    <div className="grid grid-cols-[330px_minmax(0,1fr)] items-start gap-5 max-[1199px]:grid-cols-1">
+      <div
+        className={cx(
+          "flex min-w-0 flex-col gap-2.5 border-r border-line pr-[18px]",
+          "max-[1199px]:border-r-0 max-[1199px]:border-b max-[1199px]:pb-4 max-[1199px]:pr-0",
+        )}
+      >
+        <div className={sectionTitleClass}>试算口径</div>
 
         <Field label="选定输出" hint="输出必须已在定义中声明；信号输出为 0 或 1。">
           <Select
@@ -118,7 +130,7 @@ export function TrialTab({ draft, trial }: { draft: FormulaDefinition; trial: Tr
           </Select>
         </Field>
 
-        <div className="form-grid">
+        <div className={formGridClass}>
           <Field label="标的">
             <Select
               value={trial.subjectMode}
@@ -141,7 +153,7 @@ export function TrialTab({ draft, trial }: { draft: FormulaDefinition; trial: Tr
           </Field>
         </div>
 
-        <div className="form-grid">
+        <div className={formGridClass}>
           <Field label="代码" hint="六位证券代码">
             <TextInput
               value={trial.code}
@@ -189,7 +201,7 @@ export function TrialTab({ draft, trial }: { draft: FormulaDefinition; trial: Tr
           </Notice>
         ) : null}
 
-        <div className="form-grid">
+        <div className={formGridClass}>
           <Field label="周期">
             <Select
               value={trial.spec.period}
@@ -226,7 +238,7 @@ export function TrialTab({ draft, trial }: { draft: FormulaDefinition; trial: Tr
           </Field>
         </div>
 
-        <div className="form-grid">
+        <div className={formGridClass}>
           <Field label="窗口（根）" hint="窗口须覆盖参数回看长度">
             <TextInput
               type="number"
@@ -242,8 +254,8 @@ export function TrialTab({ draft, trial }: { draft: FormulaDefinition; trial: Tr
               }
             />
           </Field>
-          <div className="field">
-            <span className="field-label">进行中 K 线</span>
+          <div className={fieldClass}>
+            <span className={fieldLabelClass}>进行中 K 线</span>
             <Checkbox
               label="包含当前未收盘 K 线"
               checked={trial.spec.include_in_progress}
@@ -256,8 +268,8 @@ export function TrialTab({ draft, trial }: { draft: FormulaDefinition; trial: Tr
 
         {draft.parameters.length > 0 ? (
           <div>
-            <div className="section-title">参数</div>
-            <div className="form-grid">
+            <div className={sectionTitleClass}>参数</div>
+            <div className={formGridClass}>
               {draft.parameters.map((parameter) => (
                 <Field
                   key={parameter.name}
@@ -292,11 +304,11 @@ export function TrialTab({ draft, trial }: { draft: FormulaDefinition; trial: Tr
         >
           试算一次
         </Button>
-        {blockedHint ? <div className="field-hint">{blockedHint}</div> : null}
-        <div className="field-hint">试算不产生轮次、计划或原单，也不写入账户账本。</div>
+        {blockedHint ? <div className={fieldHintClass}>{blockedHint}</div> : null}
+        <div className={fieldHintClass}>试算不产生轮次、计划或原单，也不写入账户账本。</div>
       </div>
 
-      <div className="trial-result">
+      <div className="min-w-0">
         {trial.command.error ? (
           <ErrorState error={trial.command.error}>
             <Button size="sm" onClick={trial.command.clear}>

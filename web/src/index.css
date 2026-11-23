@@ -1,0 +1,185 @@
+/*
+ * 样式入口：Tailwind 4 + 设计主题。组件样式全部以 utility 写在组件中，
+ * 共享外观集中在 src/lib/styles.ts；这里只放设计变量、主题映射和全局基础样式。
+ */
+@import "tailwindcss";
+
+/* 主题直接引用现有设计变量，避免两份色值；inline 让 utility 生成 var() 引用而不是常量。 */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel-subtle: var(--panel-subtle);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-muted-strong: var(--muted-strong);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-line-soft: var(--line-soft);
+  --color-hover: var(--hover-bg);
+  --color-neutral-dot: var(--neutral-dot);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+  --color-success: var(--success);
+  --color-success-bg: var(--success-bg);
+  --color-success-border: var(--success-border);
+  --color-warning: var(--warning);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-border: var(--warning-border);
+  --color-danger: var(--danger);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-border: var(--danger-border);
+  --color-danger-border-strong: var(--danger-border-strong);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+  --color-info-border: var(--info-border);
+  --color-violet: var(--violet);
+  --color-teal: var(--teal);
+
+  --font-ui: var(--font-ui);
+  --font-num: var(--font-num);
+  --font-code: var(--font-code);
+
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius);
+  --radius-lg: var(--radius-lg);
+
+  --shadow-overlay: var(--shadow-overlay);
+}
+
+/* 全局基础样式：设计变量、正文排版、焦点、滚动条。preflight 之后生效。 */
+@layer base {
+  :root {
+    color-scheme: light;
+    --bg: #f4f5f7;
+    --panel: #ffffff;
+    --panel-subtle: #f9fafb;
+    --ink: #1f2937;
+    --ink-2: #344054;
+    --muted: #667085;
+    --muted-strong: #5f6b7a;
+    --line: #e4e7ec;
+    --line-strong: #d0d5dd;
+    --line-soft: #f0f2f5;
+    --hover-bg: #f2f4f7;
+    --neutral-dot: #98a2b3;
+    --primary: #2563eb;
+    --primary-hover: #1d4ed8;
+    --primary-soft: #eff4ff;
+    --success: #067647;
+    --success-bg: #ecfdf3;
+    --success-border: #abefc6;
+    --warning: #b54708;
+    --warning-bg: #fffaeb;
+    --warning-border: #fedf89;
+    --danger: #b42318;
+    --danger-bg: #fef3f2;
+    --danger-border: #fecdca;
+    --danger-border-strong: #fda29b;
+    --info: #175cd3;
+    --info-bg: #eff8ff;
+    --info-border: #b2ddff;
+    --violet: #7f56d9;
+    --teal: #0e9384;
+    --radius-sm: 4px;
+    --radius: 6px;
+    --radius-lg: 8px;
+    --shadow-overlay: 0 12px 32px rgba(16, 24, 40, 0.16), 0 2px 6px rgba(16, 24, 40, 0.08);
+    --font-ui: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-num: Bahnschrift, "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    --font-code: "Cascadia Mono", Consolas, ui-monospace, "Courier New", monospace;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font: 13px/1.45 var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* preflight 把 svg 设为 block，图标在文字中会换行；恢复为行内。 */
+  svg {
+    display: inline;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  code {
+    font-family: var(--font-code);
+  }
+
+  a {
+    color: var(--primary);
+    text-decoration: none;
+  }
+
+  a:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  ::selection {
+    background: #dbe7ff;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #c9cfd8 transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: #c9cfd8;
+    border: 3px solid transparent;
+    background-clip: content-box;
+    border-radius: 999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background: #aeb7c4;
+    background-clip: content-box;
+  }
+}
+
+/* 桌面密度字号：10.5px 为元数据下限，13px 为正文。 */
+@theme {
+  --animate-shimmer: shimmer 1.4s ease infinite;
+
+  @keyframes shimmer {
+    0% {
+      background-position: 100% 0;
+    }
+    100% {
+      background-position: 0 0;
+    }
+  }
+
+  --text-micro: 10.5px;
+  --text-micro--line-height: 1.4;
+  --text-meta: 11px;
+  --text-meta--line-height: 1.45;
+  --text-body: 12px;
+  --text-body--line-height: 1.5;
+  --text-base: 13px;
+  --text-base--line-height: 1.45;
+}

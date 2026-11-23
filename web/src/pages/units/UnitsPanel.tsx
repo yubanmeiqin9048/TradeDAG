@@ -33,6 +33,18 @@ import {
   useToast,
 } from "../../components/ui";
 import {
+  layoutTwoClass,
+  panelActionsClass,
+  panelClass,
+  panelHeadClass,
+  tableClass,
+  formStackClass,
+  formGridClass,
+  summaryCellClass,
+  summaryLabelClass,
+  summaryValueClass,
+} from "../../lib/styles";
+import {
   ALLOCATION_MODE_LABELS,
   RESERVATION_STATUS_LABELS,
   unitAvailableCash,
@@ -40,6 +52,9 @@ import {
 } from "./helpers";
 
 type DetailTab = "positions" | "lots" | "reservations" | "config";
+
+// 汇总格沿用旧 .summary-cell：浅底、细边框、标签 10px、数值 17px 等宽数字。
+const SUMMARY_VALUE_CLASS = cx(summaryValueClass, "text-[17px]");
 
 export function UnitsPanel() {
   const route = useRoute();
@@ -167,15 +182,22 @@ export function UnitsPanel() {
 
   return (
     <div>
-      <div className="layout-two">
-        <aside className="panel formula-list unit-list">
-          <div className="formula-list-head">
-            <div className="panel-title">
+      <div className={layoutTwoClass}>
+        <aside
+          className={cx(
+            panelClass,
+            "sticky top-0 flex h-[calc(100vh-240px)] flex-col self-start overflow-hidden max-[1199px]:static max-[1199px]:h-auto",
+          )}
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-line px-3.5 py-3">
+            <div className="[&_h2]:text-base [&_h2]:font-semibold [&_p]:mt-0.5 [&_p]:text-micro [&_p]:text-muted">
               <h2>交易单元</h2>
               <p>现金与预占分别表达</p>
             </div>
-            <div className="unit-list-actions">
-              <span className="formula-list-count">{units.data?.items.length ?? 0}</span>
+            <div className="flex items-center gap-1">
+              <span className="inline-flex h-5 min-w-[22px] items-center justify-center rounded-full border border-line bg-panel-subtle px-1.5 font-num text-micro text-muted">
+                {units.data?.items.length ?? 0}
+              </span>
               <IconButton
                 icon="plus"
                 label="新建交易单元"
@@ -185,16 +207,20 @@ export function UnitsPanel() {
             </div>
           </div>
           {units.error ? (
-            <button className="formula-list-error" type="button" onClick={units.reload}>
+            <button
+              className="block w-full cursor-pointer border-0 border-b border-warning-border bg-warning-bg px-3 py-[7px] text-left text-micro text-warning"
+              type="button"
+              onClick={units.reload}
+            >
               列表刷新失败 · 点击重试
             </button>
           ) : null}
-          <div className="formula-rows">
+          <div className="flex flex-1 flex-col gap-0.5 overflow-auto p-1.5">
             {units.status === "loading" && !units.data ? (
-              <div className="formula-loading">载入交易单元…</div>
+              <div className="px-2.5 py-3 text-meta text-muted">载入交易单元…</div>
             ) : null}
             {units.status === "error" && !units.data ? (
-              <div className="formula-list-state">
+              <div className="p-2.5">
                 <ErrorState error={units.error} onRetry={units.reload} />
               </div>
             ) : null}
@@ -203,23 +229,29 @@ export function UnitsPanel() {
                 key={unit.unit_id}
                 type="button"
                 className={cx(
-                  "formula-row unit-row",
-                  unit.unit_id === selectedId && "is-active",
+                  "flex w-full cursor-pointer flex-col gap-[3px] rounded-md border border-transparent bg-transparent px-[9px] py-2 text-left",
+                  "hover:bg-panel-subtle active:brightness-[0.97]",
+                  unit.unit_id === selectedId && "border-primary bg-primary-soft hover:bg-primary-soft",
                 )}
                 onClick={() => requestSelect(unit.unit_id)}
               >
-                <span className="formula-row-top">
-                  <span className="formula-row-name">{unit.config.name}</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="min-w-0 flex-1 truncate text-body font-semibold text-ink">
+                    {unit.config.name}
+                  </span>
                   {unit.unit_id === selectedId ? (
-                    <span className="formula-current" aria-hidden="true" />
+                    <span
+                      className="inline-block size-[5px] flex-none rounded-full bg-primary"
+                      aria-hidden="true"
+                    />
                   ) : null}
                   {unit.archived ? <StatusPill tone="muted">已归档</StatusPill> : null}
                 </span>
-                <span className="formula-row-meta">
+                <span className="flex items-center gap-2 text-micro text-muted">
                   <span>现金 {formatMoney(unit.cash)}</span>
                   <span>可用 {formatMoney(unitAvailableCash(unit))}</span>
                 </span>
-                <span className="formula-row-meta">
+                <span className="flex items-center gap-2 text-micro text-muted">
                   <span>
                     名额 {unit.occupied_slots}/{unit.config.max_holdings}
                   </span>
@@ -229,19 +261,19 @@ export function UnitsPanel() {
               </button>
             ))}
             {units.data && units.data.items.length === 0 ? (
-              <div className="formula-loading">还没有交易单元。</div>
+              <div className="px-2.5 py-3 text-meta text-muted">还没有交易单元。</div>
             ) : null}
           </div>
-          <div className="formula-list-foot">
+          <div className="border-t border-line px-3.5 py-2 text-micro text-muted">
             {units.data
               ? `共 ${units.data.total} 个${units.data.total > units.data.items.length ? ` · 显示前 ${units.data.items.length} 个` : ""}`
               : "—"}
           </div>
         </aside>
 
-        <section className="panel unit-detail">
+        <section className={panelClass}>
           {!selectedUnit ? (
-            <div className="unit-detail-empty">
+            <div className="px-6 py-12">
               {units.status === "loading" ? (
                 <EmptyState icon="ledger" title="正在载入交易单元" description="读取本机单元现金、名额与预占。" />
               ) : units.status === "error" ? (
@@ -261,19 +293,24 @@ export function UnitsPanel() {
             </div>
           ) : (
             <>
-              <div className="panel-head unit-detail-head">
-                <div className="panel-title">
-                  <h2>
+              <div
+                className={cx(
+                  panelHeadClass,
+                  "items-center max-[1199px]:flex-col max-[1199px]:items-start max-[1199px]:gap-2",
+                )}
+              >
+                <div>
+                  <h2 className="flex flex-wrap items-center gap-[7px] text-[15px] font-semibold">
                     {selectedUnit.config.name}
                     {selectedUnit.archived ? <StatusPill tone="muted">已归档</StatusPill> : null}
                     {selectedUnit.blockers.length > 0 ? <StatusPill tone="danger">有阻断</StatusPill> : null}
                   </h2>
-                  <p>
+                  <p className="mt-0.5 flex flex-wrap items-center gap-1 text-micro text-muted">
                     <IdText value={selectedUnit.unit_id} length={12} label="单元 ID" /> ·{" "}
                     {ALLOCATION_MODE_LABELS[selectedUnit.config.allocation]}
                   </p>
                 </div>
-                <div className="panel-actions">
+                <div className={panelActionsClass}>
                   <IconButton
                     icon="refresh"
                     label="刷新交易单元"
@@ -283,31 +320,36 @@ export function UnitsPanel() {
                 </div>
               </div>
 
-              <div className="unit-summary-wrap">
-                <div className="summary-grid unit-summary">
-                  <div className="summary-cell">
-                    <span>单元现金</span>
-                    <b>{formatMoney(selectedUnit.cash)}</b>
+              <div className={cx(formStackClass, "border-b border-line px-3.5 py-3")}>
+                <div className="grid grid-cols-4 gap-2 max-[1199px]:grid-cols-2">
+                  <div className={summaryCellClass}>
+                    <span className={summaryLabelClass}>单元现金</span>
+                    <b className={SUMMARY_VALUE_CLASS}>{formatMoney(selectedUnit.cash)}</b>
                   </div>
-                  <div className="summary-cell">
-                    <span>原单预占现金</span>
-                    <b>{formatMoney(selectedUnit.reserved_cash)}</b>
+                  <div className={summaryCellClass}>
+                    <span className={summaryLabelClass}>原单预占现金</span>
+                    <b className={SUMMARY_VALUE_CLASS}>{formatMoney(selectedUnit.reserved_cash)}</b>
                   </div>
-                  <div className="summary-cell">
-                    <span>可用现金</span>
-                    <b className={availableCash < 0 ? "danger" : undefined}>{formatMoney(availableCash)}</b>
+                  <div className={summaryCellClass}>
+                    <span className={summaryLabelClass}>可用现金</span>
+                    <b className={cx(SUMMARY_VALUE_CLASS, availableCash < 0 && "text-danger")}>
+                      {formatMoney(availableCash)}
+                    </b>
                   </div>
-                  <div className="summary-cell">
-                    <span>名额（不同证券）</span>
-                    <b>
+                  <div className={summaryCellClass}>
+                    <span className={summaryLabelClass}>名额（不同证券）</span>
+                    <b className={SUMMARY_VALUE_CLASS}>
                       {selectedUnit.occupied_slots}
-                      <small> / {selectedUnit.config.max_holdings}</small>
+                      <small className="text-micro font-normal text-muted">
+                        {" "}
+                        / {selectedUnit.config.max_holdings}
+                      </small>
                     </b>
                   </div>
                 </div>
                 {selectedUnit.blockers.length > 0 ? (
                   <Notice tone="danger" title="单元存在阻断">
-                    <ul className="unit-blockers">
+                    <ul className="m-0 ml-4 list-disc p-0">
                       {selectedUnit.blockers.map((blocker) => (
                         <li key={blocker}>{blocker}</li>
                       ))}
@@ -326,9 +368,10 @@ export function UnitsPanel() {
                 value={detailTab}
                 onChange={(id) => setDetailTab(id as DetailTab)}
                 label="交易单元明细"
+                className="px-3.5"
               />
 
-              <div className="unit-detail-body">
+              <div className="min-h-[220px] min-w-0 p-3.5">
                 {detailTab === "positions" ? (
                   <PositionsList key={selectedId} unitId={selectedId ?? ""} />
                 ) : null}
@@ -339,18 +382,20 @@ export function UnitsPanel() {
                   <ReservationsList key={selectedId} unitId={selectedId ?? ""} />
                 ) : null}
                 {detailTab === "config" ? (
-                  <div className="unit-config">
+                  <div>
                     {!config ? (
-                      <div className="formula-loading">载入配置…</div>
+                      <div className="px-2.5 py-3 text-meta text-muted">载入配置…</div>
                     ) : (
                       <>
                         {selectedUnit.archived ? (
-                          <Notice tone="muted" title="单元已归档" icon="lock">
-                            归档单元不再参与新计划；已有持仓、批次与预占仍可核对。当前没有取消归档接口。
-                          </Notice>
+                          <div className="mb-3.5">
+                            <Notice tone="muted" title="单元已归档" icon="lock">
+                              归档单元不再参与新计划；已有持仓、批次与预占仍可核对。当前没有取消归档接口。
+                            </Notice>
+                          </div>
                         ) : null}
-                        <fieldset className="plain-fieldset" disabled={selectedUnit.archived}>
-                          <div className="form-grid">
+                        <fieldset className="m-0 min-w-0 border-0 p-0" disabled={selectedUnit.archived}>
+                          <div className={formGridClass}>
                                                         <Field label="名称" hint="用于工作流节点和计划展示。">
                               <TextInput
                                 value={config.name}
@@ -397,16 +442,18 @@ export function UnitsPanel() {
                         </fieldset>
 
                         {save.error ? (
-                          <div className="formula-errors">
-                            <ErrorState error={save.error}>
-                              <Button size="sm" onClick={save.clear}>
-                                关闭
-                              </Button>
-                            </ErrorState>
+                          <div className="mb-3 flex flex-col gap-2">
+                            <div className="mb-3.5">
+                              <ErrorState error={save.error}>
+                                <Button size="sm" onClick={save.clear}>
+                                  关闭
+                                </Button>
+                              </ErrorState>
+                            </div>
                           </div>
                         ) : null}
 
-                        <div className="unit-config-actions">
+                        <div className="mt-3.5 flex flex-wrap items-center gap-2">
                           <Button
                             variant="primary"
                             icon="save"
@@ -433,7 +480,7 @@ export function UnitsPanel() {
                             </Button>
                           ) : null}
                         </div>
-                        <div className="field-hint">
+                        <div className="text-micro text-muted">
                           归档不会删除已有持仓或证据；有持仓、活动预占或计划时服务端会拒绝归档。
                         </div>
                       </>
@@ -473,7 +520,7 @@ export function UnitsPanel() {
           </>
         }
       >
-        <div className="form-stack">
+        <div className={formStackClass}>
           <Field label="名称" hint="名称用于工作流节点、计划与准入检查。">
             <TextInput
               value={createConfig.name}
@@ -483,7 +530,7 @@ export function UnitsPanel() {
               }
             />
           </Field>
-          <div className="form-grid">
+          <div className={formGridClass}>
             <Field label="最大持仓数" hint="名额按不同证券计。">
               <TextInput
                 type="number"
@@ -584,7 +631,7 @@ function PositionsList({ unitId }: { unitId: string }) {
   return (
     <div>
       <TableWrap>
-        <table className="table">
+        <table className={tableClass}>
           <thead>
             <tr>
               <th>证券</th>
@@ -599,7 +646,7 @@ function PositionsList({ unitId }: { unitId: string }) {
               <tr key={`${position.position.security.market}:${position.position.security.code}`}>
                 <td>
                   <b>{position.position.security.code}</b>{" "}
-                  <span className="muted">
+                  <span className="text-muted">
                     {position.position.security.market === "SH" ? "沪" : "深"}
                   </span>
                 </td>
@@ -649,7 +696,7 @@ function LotsList({ unitId }: { unitId: string }) {
   return (
     <div>
       <TableWrap>
-        <table className="table">
+        <table className={tableClass}>
           <thead>
             <tr>
               <th>批次</th>
@@ -665,11 +712,11 @@ function LotsList({ unitId }: { unitId: string }) {
             {lots.data.items.map((lot) => (
               <tr key={lot.lot_id}>
                 <td>
-                  <code title={lot.lot_id}>{shortId(lot.lot_id, 10)}</code>
+                  <code title={lot.lot_id} className="font-code">{shortId(lot.lot_id, 10)}</code>
                 </td>
                 <td>
                   <b>{lot.position.security.code}</b>{" "}
-                  <span className="muted">{lot.position.security.market === "SH" ? "沪" : "深"}</span>
+                  <span className="text-muted">{lot.position.security.market === "SH" ? "沪" : "深"}</span>
                 </td>
                 <td>{lot.trading_date}</td>
                 <td className="num">{formatShares(lot.remaining_shares)}</td>
@@ -677,9 +724,9 @@ function LotsList({ unitId }: { unitId: string }) {
                 <td className="num">{formatMoney(lot.remaining_fee)}</td>
                 <td>
                   {lot.fill_id ? (
-                    <code title={lot.fill_id}>{shortId(lot.fill_id, 10)}</code>
+                    <code title={lot.fill_id} className="font-code">{shortId(lot.fill_id, 10)}</code>
                   ) : (
-                    <span className="muted">导入/历史</span>
+                    <span className="text-muted">导入/历史</span>
                   )}
                 </td>
               </tr>
@@ -724,7 +771,7 @@ function ReservationsList({ unitId }: { unitId: string }) {
   return (
     <div>
       <TableWrap>
-        <table className="table">
+        <table className={tableClass}>
           <thead>
             <tr>
               <th>原单</th>
@@ -738,11 +785,11 @@ function ReservationsList({ unitId }: { unitId: string }) {
             {reservations.data.items.map((reservation) => (
               <tr key={reservation.reservation_id}>
                 <td>
-                  <code title={reservation.order_id}>{shortId(reservation.order_id, 10)}</code>
+                  <code title={reservation.order_id} className="font-code">{shortId(reservation.order_id, 10)}</code>
                 </td>
                 <td>
                   <b>{reservation.position.security.code}</b>{" "}
-                  <span className="muted">
+                  <span className="text-muted">
                     {reservation.position.security.market === "SH" ? "沪" : "深"}
                   </span>
                 </td>

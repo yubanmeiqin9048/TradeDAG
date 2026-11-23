@@ -5,6 +5,7 @@ import { EVIDENCE_FACT_LABELS } from "../../api/types";
 import { useCommand } from "../../lib/useAsync";
 import { formatDate } from "../../lib/format";
 import { Button, Dialog, ErrorState, Field, IconButton, IdText, Notice, Select, TextInput } from "../../components/ui";
+import { formGridClass, formStackClass, sideTitleClass } from "../../lib/styles";
 
 type FillDraft = { key: string; fillId: string; shares: string; amount: string };
 
@@ -126,7 +127,7 @@ export function EvidenceDialog({ open, order, onClose, onSubmitted }: Props) {
     >
       {!order ? null : (
         <>
-          <div className="form-grid">
+          <div className={formGridClass}>
             <Field label="事实">
               <Select value={fact} onChange={(event) => setFact(event.currentTarget.value as OrderEvidenceInput["fact"])}>
                 {Object.entries(EVIDENCE_FACT_LABELS).map(([value, label]) => (
@@ -141,7 +142,7 @@ export function EvidenceDialog({ open, order, onClose, onSubmitted }: Props) {
             </Field>
           </div>
 
-          <div className="form-grid">
+          <div className={formGridClass}>
             <Field label="券商原单号" hint="留空表示终端未返回；有成交明细时必须填写">
               <TextInput
                 value={externalOrderId}
@@ -158,7 +159,7 @@ export function EvidenceDialog({ open, order, onClose, onSubmitted }: Props) {
             </Field>
           </div>
 
-          <div className="form-grid">
+          <div className={formGridClass}>
             <Field label="累计成交股数" hint="与券商证据一致；未知留空">
               <TextInput
                 type="number"
@@ -188,23 +189,23 @@ export function EvidenceDialog({ open, order, onClose, onSubmitted }: Props) {
             />
           </Field>
 
-          <div className="config-section">
-            <div className="config-title">
+          <div className="flex flex-col gap-2">
+            <div className={sideTitleClass}>
               成交明细
               <Button size="sm" icon="plus" onClick={addFill}>
                 添加
               </Button>
             </div>
-            <div className="field-hint">券商成交编号是原始凭证，不是本地成交身份；同一原单同日重复成交只入账一次。</div>
+            <div className="text-micro text-muted">券商成交编号是原始凭证，不是本地成交身份；同一原单同日重复成交只入账一次。</div>
             {fills.length === 0 ? (
               <Notice tone="neutral" title="没有成交明细">
                 只有累计股数不足以释放余量预占；缺少成交明细时继续保留，并按原单身份核对。
               </Notice>
             ) : (
-              <div className="form-stack">
+              <div className={formStackClass}>
                 {fills.map((fill, index) => (
-                  <div className="rule-row" key={fill.key}>
-                    <div className="rule-row-head">
+                  <div className="flex flex-col gap-[7px] rounded-md border border-line bg-panel-subtle p-2" key={fill.key}>
+                    <div className="flex items-center justify-between gap-2 text-micro text-muted">
                       <span>成交 {index + 1}</span>
                       <IconButton
                         icon="trash"
@@ -213,7 +214,7 @@ export function EvidenceDialog({ open, order, onClose, onSubmitted }: Props) {
                         onClick={() => setFills((current) => current.filter((entry) => entry.key !== fill.key))}
                       />
                     </div>
-                    <div className="rule-grid">
+                    <div className="grid grid-cols-[1.2fr_0.9fr_0.8fr] gap-1.5">
                       <Field label="券商成交编号">
                         <TextInput
                           value={fill.fillId}
@@ -257,7 +258,7 @@ export function EvidenceDialog({ open, order, onClose, onSubmitted }: Props) {
 
           {command.error ? <ErrorState error={command.error} /> : null}
 
-          <div className="field-hint">
+          <div className="text-micro text-muted">
             证据 <IdText value={evidenceId} length={12} label="证据 ID" /> · 观察时间在提交时记录 · 提交不会修改费用规则
           </div>
         </>

@@ -8,7 +8,9 @@ import {
   Notice,
   TableSkeleton,
   TableWrap,
+  cx,
 } from "../../components/ui";
+import { buttonClass, fieldHintClass, tableClass } from "../../lib/styles";
 import { shortId } from "../../lib/format";
 import { formatParameters, REFERENCE_CONTEXT_LABELS, referenceHref } from "./helpers";
 
@@ -61,7 +63,7 @@ export function ReferencesTab({
         </Notice>
       ) : null}
       <TableWrap>
-        <table className="table">
+        <table className={tableClass}>
           <thead>
             <tr>
               <th>工作流</th>
@@ -80,23 +82,23 @@ export function ReferencesTab({
                 key={`${reference.revision_id}:${reference.node_id}:${reference.context}:${index}`}
               >
                 <td>
-                  <code title={reference.workflow_id}>{shortId(reference.workflow_id, 8)}</code>
+                  <code className="font-code" title={reference.workflow_id}>{shortId(reference.workflow_id, 8)}</code>
                 </td>
                 <td>
-                  <code title={reference.revision_id}>{shortId(reference.revision_id, 8)}</code>
+                  <code className="font-code" title={reference.revision_id}>{shortId(reference.revision_id, 8)}</code>
                 </td>
                 <td>
-                  <code title={reference.node_id}>{reference.node_id}</code>
+                  <code className="font-code" title={reference.node_id}>{reference.node_id}</code>
                 </td>
                 <td>{REFERENCE_CONTEXT_LABELS[reference.context]}</td>
                 <td>{reference.use.output}</td>
-                <td className="small muted">{formatParameters(reference.use.parameters)}</td>
-                <td className="small muted">
+                <td className="text-meta text-muted">{formatParameters(reference.use.parameters)}</td>
+                <td className="text-meta text-muted">
                   {PERIOD_LABELS[reference.use.inputs.period]} · {reference.use.inputs.window} 根
                 </td>
                 <td>
                   <a
-                    className="btn btn-sm btn-ghost"
+                    className={buttonClass("ghost", "sm")}
                     href={referenceHref(reference)}
                     target="_blank"
                     rel="noreferrer"
@@ -109,7 +111,7 @@ export function ReferencesTab({
           </tbody>
         </table>
       </TableWrap>
-      <div className="field-hint formula-block-hint">
+      <div className={cx(fieldHintClass, "mt-1.5")}>
         共 {references.data.total} 处引用
         {references.data.total > references.data.items.length
           ? `，当前显示前 ${references.data.items.length} 处`

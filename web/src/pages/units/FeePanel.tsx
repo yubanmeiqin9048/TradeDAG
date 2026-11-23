@@ -10,9 +10,11 @@ import {
   Field,
   Kv,
   Notice,
+  Panel,
   TextInput,
   useToast,
 } from "../../components/ui";
+import { formGridClass } from "../../lib/styles";
 
 type FeeForm = {
   commission_rate: string;
@@ -95,8 +97,8 @@ export function FeePanel() {
 
   if (fee.status === "loading" && !fee.data) {
     return (
-      <div className="fee-panel">
-        <div className="formula-loading">读取费用规则…</div>
+      <div>
+        <div className="px-2.5 py-3 text-meta text-muted">读取费用规则…</div>
       </div>
     );
   }
@@ -106,11 +108,13 @@ export function FeePanel() {
   }
 
   return (
-    <div className="fee-panel">
-      <div className="account-head">
+    <div>
+      <div className="mb-3.5 flex items-start justify-between gap-4">
         <div>
-          <h2>费用规则</h2>
-          <p>费率按成交额比例表达；同一原单累计计算，最低佣金按元，分位四舍五入。</p>
+          <h2 className="text-[16px] font-semibold tracking-[-0.01em]">费用规则</h2>
+          <p className="mt-1 max-w-[84ch] text-[11.5px] text-muted">
+            费率按成交额比例表达；同一原单累计计算，最低佣金按元，分位四舍五入。
+          </p>
         </div>
         <Button icon="refresh" onClick={fee.reload} loading={fee.refreshing}>
           刷新规则
@@ -123,117 +127,104 @@ export function FeePanel() {
         </Notice>
       ) : null}
 
-      <div className="fee-layout">
-        <div className="panel">
-          <div className="panel-head">
-            <div className="panel-title">
-              <h2>当前规则</h2>
-              <p>{dirty ? "有未保存修改" : fee.data ? "已保存，用于新计划估算" : "尚未配置"}</p>
-            </div>
+      <div className="grid grid-cols-[minmax(0,1fr)_340px] items-start gap-4 max-[1199px]:grid-cols-1">
+        <Panel
+          title="当前规则"
+          subtitle={dirty ? "有未保存修改" : fee.data ? "已保存，用于新计划估算" : "尚未配置"}
+        >
+          <div className={formGridClass}>
+            <Field label="佣金费率" hint="0.001 = 千分之一；按成交额比例。">
+              <TextInput
+                type="number"
+                min={0}
+                step="0.0001"
+                placeholder="如 0.0003"
+                value={form.commission_rate}
+                onChange={(event) => update("commission_rate", event.currentTarget.value)}
+              />
+            </Field>
+            <Field label="最低佣金（元）" hint="同一原单累计佣金低于此值时按此值计。">
+              <TextInput
+                type="number"
+                min={0}
+                step="0.01"
+                placeholder="如 5"
+                value={form.minimum_commission}
+                onChange={(event) => update("minimum_commission", event.currentTarget.value)}
+              />
+            </Field>
           </div>
-          <div className="panel-body">
-            <div className="form-grid">
-              <Field label="佣金费率" hint="0.001 = 千分之一；按成交额比例。">
-                <TextInput
-                  type="number"
-                  min={0}
-                  step="0.0001"
-                  placeholder="如 0.0003"
-                  value={form.commission_rate}
-                  onChange={(event) => update("commission_rate", event.currentTarget.value)}
-                />
-              </Field>
-              <Field label="最低佣金（元）" hint="同一原单累计佣金低于此值时按此值计。">
-                <TextInput
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  placeholder="如 5"
-                  value={form.minimum_commission}
-                  onChange={(event) => update("minimum_commission", event.currentTarget.value)}
-                />
-              </Field>
-            </div>
-            <div className="form-grid">
-              <Field label="买入税费率" hint="0.001 = 千分之一；按买入成交额计。">
-                <TextInput
-                  type="number"
-                  min={0}
-                  step="0.0001"
-                  placeholder="如 0"
-                  value={form.buy_tax_rate}
-                  onChange={(event) => update("buy_tax_rate", event.currentTarget.value)}
-                />
-              </Field>
-              <Field label="卖出税费率" hint="0.001 = 千分之一；按卖出成交额计。">
-                <TextInput
-                  type="number"
-                  min={0}
-                  step="0.0001"
-                  placeholder="如 0.001"
-                  value={form.sell_tax_rate}
-                  onChange={(event) => update("sell_tax_rate", event.currentTarget.value)}
-                />
-              </Field>
-            </div>
-            <div className="field-hint fee-hint">
-              费率与最低佣金只影响未来计划的估算和本地计算；历史计划保留生成时的费用快照，核对证据不接受费用补证。
-            </div>
+          <div className={formGridClass}>
+            <Field label="买入税费率" hint="0.001 = 千分之一；按买入成交额计。">
+              <TextInput
+                type="number"
+                min={0}
+                step="0.0001"
+                placeholder="如 0"
+                value={form.buy_tax_rate}
+                onChange={(event) => update("buy_tax_rate", event.currentTarget.value)}
+              />
+            </Field>
+            <Field label="卖出税费率" hint="0.001 = 千分之一；按卖出成交额计。">
+              <TextInput
+                type="number"
+                min={0}
+                step="0.0001"
+                placeholder="如 0.001"
+                value={form.sell_tax_rate}
+                onChange={(event) => update("sell_tax_rate", event.currentTarget.value)}
+              />
+            </Field>
+          </div>
+          <div className="mt-2.5 text-micro text-muted">
+            费率与最低佣金只影响未来计划的估算和本地计算；历史计划保留生成时的费用快照，核对证据不接受费用补证。
+          </div>
 
-            {save.error ? (
-              <div className="formula-errors">
-                <ErrorState error={save.error}>
-                  <Button size="sm" onClick={save.clear}>
-                    关闭
-                  </Button>
-                </ErrorState>
-              </div>
+          {save.error ? (
+            <div className="mb-3 flex flex-col gap-2">
+              <ErrorState error={save.error}>
+                <Button size="sm" onClick={save.clear}>
+                  关闭
+                </Button>
+              </ErrorState>
+            </div>
+          ) : null}
+
+          <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
+            <Button
+              variant="primary"
+              icon="save"
+              onClick={saveRule}
+              loading={save.pending}
+              disabled={!dirty || !valid || save.pending}
+            >
+              保存规则
+            </Button>
+            {dirty && !valid ? (
+              <span className="text-micro text-danger">四项都必须填写且为非负数；未知时不要保存。</span>
             ) : null}
+          </div>
+        </Panel>
 
-            <div className="fee-actions">
-              <Button
-                variant="primary"
-                icon="save"
-                onClick={saveRule}
-                loading={save.pending}
-                disabled={!dirty || !valid || save.pending}
-              >
-                保存规则
-              </Button>
-              {dirty && !valid ? (
-                <span className="field-error">四项都必须填写且为非负数；未知时不要保存。</span>
-              ) : null}
-            </div>
-          </div>
-        </div>
-
-        <aside className="panel fee-summary">
-          <div className="panel-head">
-            <div className="panel-title">
-              <h2>生效口径</h2>
-              <p>计划确认时固定，不在执行中改价或补费。</p>
-            </div>
-          </div>
-          <div className="panel-body">
-            {fee.data ? (
-              <>
-                <Kv
-                  items={[
-                    ["佣金费率", fee.data.commission_rate],
-                    ["最低佣金", `${fee.data.minimum_commission} 元`],
-                    ["买入税费率", fee.data.buy_tax_rate],
-                    ["卖出税费率", fee.data.sell_tax_rate],
-                  ]}
-                />
-                <div className="field-hint fee-hint">
-                  四个值均按成交额比例或元表达；同一原单累计佣金与税费，按分位四舍五入。
-                </div>
-              </>
-            ) : (
-              <div className="small muted">尚无已保存的费用规则。</div>
-            )}
-          </div>
-        </aside>
+        <Panel className="min-w-0" title="生效口径" subtitle="计划确认时固定，不在执行中改价或补费。">
+          {fee.data ? (
+            <>
+              <Kv
+                items={[
+                  ["佣金费率", fee.data.commission_rate],
+                  ["最低佣金", `${fee.data.minimum_commission} 元`],
+                  ["买入税费率", fee.data.buy_tax_rate],
+                  ["卖出税费率", fee.data.sell_tax_rate],
+                ]}
+              />
+              <div className="mt-2.5 text-micro text-muted">
+                四个值均按成交额比例或元表达；同一原单累计佣金与税费，按分位四舍五入。
+              </div>
+            </>
+          ) : (
+            <div className="text-meta text-muted">尚无已保存的费用规则。</div>
+          )}
+        </Panel>
       </div>
     </div>
   );

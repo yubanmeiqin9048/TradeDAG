@@ -20,6 +20,7 @@ import {
 } from "../../api/types";
 import { Button, EmptyState, ErrorState, IconButton, IdText, Kv, Notice, Pagination, StatusPill, Tabs, TableSkeleton, cx } from "../../components/ui";
 import { Icon } from "../../components/Icon";
+import { fieldHintClass, sideTitleClass, tableClass, tableToolbarClass, tableWrapClass } from "../../lib/styles";
 import {
   formatDateTime,
   formatMoney,
@@ -116,9 +117,18 @@ const DOCK_TABS = [
   { id: "reconcile", label: "核对" },
 ];
 
+// 坞右侧详情栏；窄屏（≤1100px）整列隐藏，由主表承担全部内容。
+const DOCK_SIDE = "flex min-h-0 flex-col gap-2.5 overflow-auto p-3 max-[1100px]:hidden";
+const NOTICE_ACTIONS = "mt-2 flex flex-wrap gap-2";
+const PLAN_MINI_ROW =
+  "flex items-baseline justify-between gap-2 border-b border-line-soft pb-[5px] text-micro last:border-b-0 [&_b]:text-meta [&_b]:font-semibold";
+const DOCK_TAB =
+  "inline-flex items-center gap-[5px] whitespace-nowrap border-0 border-b-2 border-transparent bg-transparent px-0 pt-[9px] pb-[7px] text-[11.5px] text-muted hover:text-ink";
+const VERDICT_VALUE = "font-num text-body font-semibold tabular-nums text-ink-2";
+
 function TableFrame({ children, minWidth = 720 }: { children: React.ReactNode; minWidth?: number }) {
   return (
-    <div className="table-wrap">
+    <div className={tableWrapClass}>
       <div style={{ minWidth }}>{children}</div>
     </div>
   );
@@ -144,29 +154,49 @@ function Runline({
     return <EmptyState icon="workflow" title="这张图还没有节点" description="先添加来源或持仓节点，再连接后续节点。" />;
   }
   return (
-    <div className="runline" aria-label="节点执行顺序">
+    <div className="flex items-stretch overflow-x-auto border-b border-line px-3 py-2.5" aria-label="节点执行顺序">
       {ordered.map((node, index) => {
         const result = resultByNode.get(node.node_id);
         const title = nodeTitle(node, strategies, units);
+        const state = result?.status ?? "waiting";
+        const stateBorder =
+          state === "succeeded"
+            ? "border-success-border"
+            : state === "blocked" || state === "waiting" || state === "running"
+              ? "border-dashed border-warning-border"
+              : state === "failed" || state === "read_failed" || state === "timed_out"
+                ? "border-danger-border"
+                : "";
+        const faded =
+          state === "disabled" || state === "expired" || state === "interrupted" || state === "not_computable"
+            ? "opacity-[0.62]"
+            : "";
         return (
           <div key={node.node_id} style={{ display: "flex", alignItems: "stretch" }}>
             {index > 0 ? (
-              <span className="runline-link" aria-hidden="true">
+              <span className="flex w-[26px] flex-none items-center justify-center text-line-strong [&_svg]:size-3.5" aria-hidden="true">
                 <Icon name="arrowRight" />
               </span>
             ) : null}
             <button
               type="button"
-              className={cx("runline-node", selectedNodeId === node.node_id && "is-selected")}
-              data-state={result?.status ?? "waiting"}
+              className={cx(
+                "flex min-w-[116px] flex-col gap-[3px] rounded-md border bg-panel px-[9px] py-[7px] text-left",
+                selectedNodeId === node.node_id
+                  ? "border-primary outline-2 outline-offset-1 outline-primary"
+                  : "border-line hover:border-neutral-dot",
+                stateBorder,
+                faded,
+              )}
+              data-state={state}
               onClick={() => onSelectNode(node.node_id)}
               title={result ? `${resultText(result.status)} · ${result.total} 个成员` : "本轮未运行"}
             >
-              <span className="rl-kind">{nodeKindLabel(node.config.kind)}</span>
-              <span className="rl-name">{title}</span>
-              <span className="rl-meta">
+              <span className="text-[10.5px] text-muted">{nodeKindLabel(node.config.kind)}</span>
+              <span className="truncate text-meta font-semibold">{title}</span>
+              <span className="flex justify-between gap-1.5 text-[10.5px] text-muted">
                 <span>{result ? resultText(result.status) : "未运行"}</span>
-                <span className="num">{result ? result.total : "—"}</span>
+                <span className="font-num tabular-nums">{result ? result.total : "—"}</span>
               </span>
             </button>
           </div>
@@ -192,7 +222,7 @@ function ResultsTable({
   }
   return (
     <TableFrame minWidth={compact ? 720 : 820}>
-      <table className="table">
+      <table className={tableClass}>
         <thead>
           <tr>
             <th>节点</th>
@@ -211,7 +241,8 @@ function ResultsTable({
             return (
               <tr
                 key={result.result_id}
-                className={cx("row-button", selectedNodeId === result.node_id && "is-selected")}
+                data-clickable
+                data-selected={selectedNodeId === result.node_id || undefined}
                 tabIndex={0}
                 onClick={() => model.onSelectNode(result.node_id)}
                 onKeyDown={(event) => {
@@ -223,7 +254,7 @@ function ResultsTable({
               >
                 <td>
                   {node ? nodeTitle(node, strategies, units) : shortId(result.node_id, 10)}
-                  <span className="sec-name">{shortId(result.node_id, 6)}</span>
+                  <span className="ml-1 text-muted">{shortId(result.node_id, 6)}</span>
                 </td>
                 <td>
                   <StatusPill tone={resultTone(result.status)}>{resultText(result.status)}</StatusPill>
@@ -233,7 +264,7 @@ function ResultsTable({
                 <td className="num">{result.inputs.length}</td>
                 <td className="num">{result.snapshot_ids.length}</td>
                 <td>{formatShortDateTime(result.deadline)}</td>
-                <td className="muted">{result.problem?.message ?? "—"}</td>
+                <td className="text-muted">{result.problem?.message ?? "—"}</td>
               </tr>
             );
           })}
@@ -250,8 +281,9 @@ function MembersTable({ model }: { model: DockModel }) {
   }
   return (
     <div>
-      <div className="table-toolbar">
+      <div className={tableToolbarClass}>
         <Tabs
+          className="border-b-0"
           label="成员范围"
           value={membersRejected ? "rejected" : "passed"}
           onChange={(value) => model.setMembersRejected(value === "rejected")}
@@ -260,11 +292,11 @@ function MembersTable({ model }: { model: DockModel }) {
             { id: "rejected", label: "未通过", count: selectedResult.rejected_total },
           ]}
         />
-        <span className="spacer" />
-        <span className="small muted">节点 {shortId(selectedResult.result_id, 10)}</span>
+        <span className="ml-auto" />
+        <span className="text-meta text-muted">节点 {shortId(selectedResult.result_id, 10)}</span>
       </div>
       {membersLoading && !members ? <TableSkeleton rows={5} columns={6} /> : null}
-      {membersError ? <div className="dock-pad"><ErrorState error={membersError} onRetry={model.onMembersReload} /></div> : null}
+      {membersError ? <div className="p-3"><ErrorState error={membersError} onRetry={model.onMembersReload} /></div> : null}
       {members && members.items.length === 0 ? (
         <EmptyState
           icon="list"
@@ -275,7 +307,7 @@ function MembersTable({ model }: { model: DockModel }) {
       {members && members.items.length > 0 ? (
         <>
           <TableFrame minWidth={860}>
-            <table className="table">
+            <table className={tableClass}>
               <thead>
                 <tr>
                   <th>证券 / 持仓</th>
@@ -291,12 +323,12 @@ function MembersTable({ model }: { model: DockModel }) {
                 {members.items.map((member, index) => (
                   <tr key={`${subjectText(member.subject)}-${index}`}>
                     <td>{subjectText(member.subject)}</td>
-                    <td className="muted">{member.source_ids.map((id) => shortId(id, 8)).join(" · ") || "—"}</td>
+                    <td className="text-muted">{member.source_ids.map((id) => shortId(id, 8)).join(" · ") || "—"}</td>
                     <td>
                       {Object.entries(member.outputs).length === 0 ? (
-                        <span className="muted">—</span>
+                        <span className="text-muted">—</span>
                       ) : (
-                        <span className="num">
+                        <span className="font-num tabular-nums">
                           {Object.entries(member.outputs)
                             .slice(0, 3)
                             .map(([key, value]) => `${key}=${formatNumber(value, 3)}`)
@@ -307,7 +339,7 @@ function MembersTable({ model }: { model: DockModel }) {
                     </td>
                     <td>
                       {member.conditions.length === 0 ? (
-                        <span className="muted">—</span>
+                        <span className="text-muted">—</span>
                       ) : (
                         <span style={{ display: "inline-flex", gap: 4 }}>
                           {member.conditions.map((passed, current) => (
@@ -352,7 +384,7 @@ function PlansTable({ model }: { model: DockModel }) {
   }
   return (
     <TableFrame minWidth={900}>
-      <table className="table">
+      <table className={tableClass}>
         <thead>
           <tr>
             <th>证券</th>
@@ -370,7 +402,8 @@ function PlansTable({ model }: { model: DockModel }) {
           {plans.map((plan) => (
             <tr
               key={plan.plan_id}
-              className={cx("row-button", selectedPlan?.plan_id === plan.plan_id && "is-selected")}
+              data-clickable
+              data-selected={selectedPlan?.plan_id === plan.plan_id || undefined}
               tabIndex={0}
               onClick={() => model.onSelectPlan(plan)}
               onKeyDown={(event) => {
@@ -382,8 +415,8 @@ function PlansTable({ model }: { model: DockModel }) {
             >
               <td>
                 {plan.position.security.code}
-                <span className="sec-name">{plan.position.security.market === "SH" ? "沪" : "深"}</span>
-                <span className="sec-name">{shortId(plan.position.unit_id, 6)}</span>
+                <span className="ml-1 text-muted">{plan.position.security.market === "SH" ? "沪" : "深"}</span>
+                <span className="ml-1 text-muted">{shortId(plan.position.unit_id, 6)}</span>
               </td>
               <td>{sideText(plan.side)}</td>
               <td className="num">{formatPrice(plan.limit_price)}</td>
@@ -393,8 +426,8 @@ function PlansTable({ model }: { model: DockModel }) {
                 <StatusPill tone={planTone(plan.status)}>{planText(plan.status)}</StatusPill>
               </td>
               <td>{formatRemaining(secondsUntil(plan.deadline, model.now))}</td>
-              <td className="muted">{shortId(plan.main_node_id, 8)}</td>
-              <td className="muted">{plan.reason ?? "—"}</td>
+              <td className="text-muted">{shortId(plan.main_node_id, 8)}</td>
+              <td className="text-muted">{plan.reason ?? "—"}</td>
             </tr>
           ))}
         </tbody>
@@ -417,8 +450,9 @@ function OrdersTable({ model }: { model: DockModel }) {
   }
   return (
     <div>
-      <div className="table-toolbar">
+      <div className={tableToolbarClass}>
         <Tabs
+          className="border-b-0"
           label="原单范围"
           value={ordersScope}
           onChange={(value) => model.setOrdersScope(value as "batch" | "all")}
@@ -427,11 +461,11 @@ function OrdersTable({ model }: { model: DockModel }) {
             { id: "all", label: "全部", count: allOrders.length },
           ]}
         />
-        <span className="spacer" />
-        <span className="small muted">按原单身份核对；撤销申请不释放预占</span>
+        <span className="ml-auto" />
+        <span className="text-meta text-muted">按原单身份核对；撤销申请不释放预占</span>
       </div>
       <TableFrame minWidth={980}>
-        <table className="table">
+        <table className={tableClass}>
           <thead>
             <tr>
               <th>原单</th>
@@ -450,7 +484,8 @@ function OrdersTable({ model }: { model: DockModel }) {
               return (
                 <tr
                   key={order.order_id}
-                  className={cx("row-button", model.selectedOrder?.order_id === order.order_id && "is-selected")}
+                  data-clickable
+                  data-selected={model.selectedOrder?.order_id === order.order_id || undefined}
                   tabIndex={0}
                   onClick={() => model.onSelectOrder(order)}
                   onKeyDown={(event) => {
@@ -467,10 +502,10 @@ function OrdersTable({ model }: { model: DockModel }) {
                     {plan ? (
                       <>
                         {plan.position.security.code}
-                        <span className="sec-name">{sideText(plan.side)}</span>
+                        <span className="ml-1 text-muted">{sideText(plan.side)}</span>
                       </>
                     ) : (
-                      <span className="muted">{shortId(order.plan_id, 8)}</span>
+                      <span className="text-muted">{shortId(order.plan_id, 8)}</span>
                     )}
                   </td>
                   <td className="num">{formatShares(order.filled_shares)}</td>
@@ -506,7 +541,7 @@ function OrdersTable({ model }: { model: DockModel }) {
         </table>
       </TableFrame>
       {allOrders.length < model.ordersTotal ? (
-        <div className="dock-pad small muted">仅显示前 {allOrders.length} 张；到「执行」页查看完整分页。</div>
+        <div className="p-3 text-meta text-muted">仅显示前 {allOrders.length} 张；到「执行」页查看完整分页。</div>
       ) : null}
     </div>
   );
@@ -529,7 +564,7 @@ function FillsTable({ model }: { model: DockModel }) {
   }
   return (
     <TableFrame minWidth={720}>
-      <table className="table">
+      <table className={tableClass}>
         <thead>
           <tr>
             <th>成交</th>
@@ -545,7 +580,7 @@ function FillsTable({ model }: { model: DockModel }) {
               <td>
                 <IdText value={fill.fill_id} length={10} label="成交 ID" />
               </td>
-              <td className="mono">{fill.broker_fill_id ?? "—"}</td>
+              <td className="font-code">{fill.broker_fill_id ?? "—"}</td>
               <td>{fill.trading_date}</td>
               <td className="num">{formatShares(fill.shares)}</td>
               <td className="num">{formatMoney(fill.amount)}</td>
@@ -564,10 +599,10 @@ function EvidenceTable({ model }: { model: DockModel }) {
   }
   return (
     <div>
-      <div className="table-toolbar">
+      <div className={tableToolbarClass}>
         <strong style={{ fontSize: 12 }}>核对证据</strong>
-        <span className="small muted">证据按时间追加，不覆盖；只有已证实的状态与成交可用于释放或记账。</span>
-        <span className="spacer" />
+        <span className="text-meta text-muted">证据按时间追加，不覆盖；只有已证实的状态与成交可用于释放或记账。</span>
+        <span className="ml-auto" />
         <Button size="sm" variant="primary" icon="plus" onClick={model.onOpenEvidence}>
           追加核对
         </Button>
@@ -582,7 +617,7 @@ function EvidenceTable({ model }: { model: DockModel }) {
         />
       ) : (
         <TableFrame minWidth={900}>
-          <table className="table">
+          <table className={tableClass}>
             <thead>
               <tr>
                 <th>观察时间</th>
@@ -605,7 +640,7 @@ function EvidenceTable({ model }: { model: DockModel }) {
                   <td className="num">{entry.cumulative_shares ?? "—"}</td>
                   <td className="num">{entry.cancelled_shares ?? "—"}</td>
                   <td className="num">{entry.fills.length}</td>
-                  <td className="muted truncate" title={entry.source_reference}>{entry.source_reference}</td>
+                  <td className="truncate text-muted" title={entry.source_reference}>{entry.source_reference}</td>
                 </tr>
               ))}
             </tbody>
@@ -620,14 +655,14 @@ function PlanDetail({ model }: { model: DockModel }) {
   const { selectedPlan, planPending, planError } = model;
   if (!selectedPlan) {
     return (
-      <div className="dock-side">
+      <div className={DOCK_SIDE}>
         <EmptyState icon="execution" title="选择一张计划" description="计划是固定内容；确认时不改价、不改量、不换主节点。" />
       </div>
     );
   }
   return (
-    <div className="dock-side">
-      <div className="side-title">
+    <div className={DOCK_SIDE}>
+      <div className={sideTitleClass}>
         <span>计划</span>
         <IdText value={selectedPlan.plan_id} length={10} label="计划 ID" />
       </div>
@@ -647,7 +682,7 @@ function PlanDetail({ model }: { model: DockModel }) {
       />
       {selectedPlan.reason ? <Notice tone="warning" title="计划原因">{selectedPlan.reason}</Notice> : null}
       {planError ? <ErrorState error={planError} /> : null}
-      <div className="notice-actions">
+      <div className={NOTICE_ACTIONS}>
         {selectedPlan.status === "pending" ? (
           <Button variant="primary" onClick={model.onConfirmPlan} loading={planPending} disabled={planPending}>
             确认提交
@@ -655,7 +690,7 @@ function PlanDetail({ model }: { model: DockModel }) {
         ) : null}
         <Button onClick={model.onShowPlans}>返回计划列表</Button>
       </div>
-      <div className="field-hint">确认只针对这张固定计划；提交结果以原单、终端接收与券商受理分别记录。</div>
+      <div className={fieldHintClass}>确认只针对这张固定计划；提交结果以原单、终端接收与券商受理分别记录。</div>
     </div>
   );
 }
@@ -664,15 +699,15 @@ function OrderDetail({ model }: { model: DockModel }) {
   const { selectedOrder, orderPending, orderError } = model;
   if (!selectedOrder) {
     return (
-      <div className="dock-side">
+      <div className={DOCK_SIDE}>
         <EmptyState icon="execution" title="选择一张原单" description="原单身份在发送前固定；发送、受理、终结与撤单分别表达。" />
       </div>
     );
   }
   const plan = model.planById.get(selectedOrder.plan_id);
   return (
-    <div className="dock-side">
-      <div className="side-title">
+    <div className={DOCK_SIDE}>
+      <div className={sideTitleClass}>
         <span>原单</span>
         <IdText value={selectedOrder.order_id} length={10} label="原单 ID" />
       </div>
@@ -696,7 +731,7 @@ function OrderDetail({ model }: { model: DockModel }) {
         </Notice>
       ) : null}
       {orderError ? <ErrorState error={orderError} /> : null}
-      <div className="notice-actions">
+      <div className={NOTICE_ACTIONS}>
         <Button onClick={model.onQueryOrder} loading={orderPending} disabled={orderPending}>
           查询原单
         </Button>
@@ -706,11 +741,11 @@ function OrderDetail({ model }: { model: DockModel }) {
           </Button>
         ) : null}
       </div>
-      <div className="notice-actions">
+      <div className={NOTICE_ACTIONS}>
         <Button onClick={model.onShowFills}>查看成交</Button>
         <Button onClick={model.onShowReconcile}>追加核对</Button>
       </div>
-      <div className="field-hint">撤单回显不释放余量；只有充分证据才释放预占。</div>
+      <div className={fieldHintClass}>撤单回显不释放余量；只有充分证据才释放预占。</div>
     </div>
   );
 }
@@ -730,8 +765,8 @@ function DockSummary({ model }: { model: DockModel }) {
     .sort((left, right) => new Date(left).getTime() - new Date(right).getTime())[0];
 
   return (
-    <div className="dock-side">
-      <div className="side-title">
+    <div className={DOCK_SIDE}>
+      <div className={sideTitleClass}>
         <span>本轮摘要</span>
         {run ? <StatusPill tone={runTone(run.status)}>{run.status === "running" ? "运行中" : run.status === "succeeded" ? "已完成" : run.status === "partial" ? "部分完成" : run.status === "failed" ? "失败" : run.status === "timed_out" ? "超时" : "已中断"}</StatusPill> : null}
       </div>
@@ -739,28 +774,28 @@ function DockSummary({ model }: { model: DockModel }) {
         <EmptyState icon="history" title="本轮尚未运行" description="选择一个工作流并触发轮次；新图默认暂停且未开启提交授权。" />
       ) : (
         <>
-          <div className="run-verdict">
-            <span>
-              <b>{succeeded} / {results.length}</b> 节点成功
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-y border-line py-2 text-micro text-muted">
+            <span className="inline-flex items-baseline gap-1">
+              <b className={VERDICT_VALUE}>{succeeded} / {results.length}</b> 节点成功
             </span>
-            <span>
-              <b className={blocked > 0 ? "danger" : undefined}>{blocked}</b> 阻断/失败
+            <span className="inline-flex items-baseline gap-1">
+              <b className={cx(VERDICT_VALUE, blocked > 0 && "text-danger")}>{blocked}</b> 阻断/失败
             </span>
-            <span>
-              <b className={pendingPlans.length > 0 ? "warning" : undefined}>
+            <span className="inline-flex items-baseline gap-1">
+              <b className={cx(VERDICT_VALUE, pendingPlans.length > 0 && "text-warning")}>
                 {pendingPlans.length}
               </b>{" "}
               待确认计划
             </span>
-            <span>
-              <b className={unknownOrders.length > 0 ? "danger" : undefined}>
+            <span className="inline-flex items-baseline gap-1">
+              <b className={cx(VERDICT_VALUE, unknownOrders.length > 0 && "text-danger")}>
                 {unknownOrders.length}
               </b>{" "}
               结果未知
             </span>
           </div>
           {pendingPlans.length > 0 || unknownOrders.length > 0 ? (
-            <div className="pending-band">
+            <div className="flex items-center justify-between gap-2 rounded-md border border-dashed border-warning-border bg-warning-bg px-[9px] py-[7px] text-micro text-warning">
               <span>
                 {pendingPlans.length > 0 ? `${pendingPlans.length} 笔待确认` : ""}
                 {pendingPlans.length > 0 && unknownOrders.length > 0 ? " · " : ""}
@@ -777,22 +812,22 @@ function DockSummary({ model }: { model: DockModel }) {
               ["截止", formatDateTime(run.deadline)],
             ]}
           />
-          <div className="side-title">
+          <div className={sideTitleClass}>
             <span>本批计划</span>
             <Button size="sm" variant="link" onClick={model.onShowPlans}>
               全部
             </Button>
           </div>
           {plans.length === 0 ? (
-            <div className="small muted">本轮没有计划。</div>
+            <div className="text-meta text-muted">本轮没有计划。</div>
           ) : (
-            <div className="plan-mini">
+            <div className="flex flex-col gap-[5px]">
               {plans.slice(0, 3).map((plan) => (
-                <div className="plan-mini-row" key={plan.plan_id}>
+                <div className={PLAN_MINI_ROW} key={plan.plan_id}>
                   <span>
                     <b>{plan.position.security.code}</b> {sideText(plan.side)} {formatShares(plan.shares)}
                   </span>
-                  <span className="num">{formatPrice(plan.limit_price)}</span>
+                  <span className="flex-none font-num tabular-nums">{formatPrice(plan.limit_price)}</span>
                   <StatusPill tone={planTone(plan.status)}>{planText(plan.status)}</StatusPill>
                 </div>
               ))}
@@ -852,34 +887,42 @@ export function Dock({ model }: { model: DockModel }) {
   };
 
   return (
-    <section className="deck-dock" aria-label="轮次证据">
-      <div className="dock-tabs" role="tablist" aria-label="轮次证据">
+    <section className="flex min-h-0 flex-col border-t border-line bg-panel [grid-area:dock]" aria-label="轮次证据">
+      <div
+        className="flex h-[34px] flex-none items-center gap-4 overflow-x-auto border-b border-line px-3"
+        role="tablist"
+        aria-label="轮次证据"
+      >
         {DOCK_TABS.map((entry) => (
           <button
             key={entry.id}
             type="button"
             role="tab"
             aria-selected={tab === entry.id}
-            className={cx("tab", tab === entry.id && "is-active")}
+            className={cx(DOCK_TAB, tab === entry.id && "border-primary font-medium text-ink")}
             onClick={() => model.setTab(entry.id)}
           >
             {entry.label}
-            {counts[entry.id] !== undefined ? <span className="tab-count">{counts[entry.id]}</span> : null}
+            {counts[entry.id] !== undefined ? (
+              <span className="inline-flex h-[15px] min-w-4 items-center justify-center rounded-full bg-hover px-1 font-num text-micro text-muted">
+                {counts[entry.id]}
+              </span>
+            ) : null}
           </button>
         ))}
-        <div className="dock-refresh">
+        <div className="ml-auto flex items-center gap-1.5 whitespace-nowrap text-micro text-muted">
           <span>{selectedOrder ? `原单 ${shortId(selectedOrder.order_id, 8)}` : "按轮次归属"}</span>
           <IconButton icon="refresh" label="刷新轮次证据" size={14} onClick={model.onRefresh} />
         </div>
       </div>
       {/* 某项证据读取失败只在顶部提示，已读取的运行线与表格继续可用。 */}
       {model.loadError ? (
-        <div className="dock-pad dock-error">
+        <div className="p-3">
           <ErrorState error={model.loadError} onRetry={model.onReload} />
         </div>
       ) : null}
-      <div className="dock-body">
-        <div className="dock-main">{main()}</div>
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px] max-[1100px]:grid-cols-[minmax(0,1fr)]">
+        <div className="min-h-0 min-w-0 overflow-auto border-r border-line">{main()}</div>
         {tab === "plans" ? (
           <PlanDetail model={model} />
         ) : tab === "orders" ? (

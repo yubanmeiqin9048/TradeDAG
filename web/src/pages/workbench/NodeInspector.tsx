@@ -11,7 +11,8 @@ import type {
   Unit,
 } from "../../api/types";
 import { OPERATOR_LABELS } from "../../api/types";
-import { Button, Checkbox, EmptyState, Field, IconButton, IdText, Notice, Select, Tabs, TextInput } from "../../components/ui";
+import { Button, Checkbox, EmptyState, Field, IconButton, IdText, Notice, Select, Tabs, TextInput, cx } from "../../components/ui";
+import { deckInspectorClass, fieldHintClass, formGridClass, formStackClass, kvClass, kvRowClass, linkButtonClass, sideTitleClass, summaryCellClass } from "../../lib/styles";
 import { formatDateTime, problemContext, shortId } from "../../lib/format";
 import type { ProblemLike } from "../../api/client";
 import { FormulaUseEditor } from "./FormulaUseEditor";
@@ -23,6 +24,14 @@ import {
   nodeTitle,
   resultText,
 } from "./helpers";
+
+// 检查器在 ≤1359px 变为右侧覆盖层；类名与 Workbench.tsx 的工作流概览检查器保持一致。
+
+const CONFIG_SECTION = "flex flex-col gap-2";
+const RULE_ROW = "flex flex-col gap-[7px] rounded-md border border-line bg-panel-subtle p-2";
+const RULE_ROW_HEAD = "flex items-center justify-between gap-2 text-micro text-muted";
+const RULE_GRID = "grid grid-cols-[1.2fr_0.9fr_0.8fr] gap-1.5";
+const SUMMARY_CELL = cx(summaryCellClass, "[&_b]:mt-px [&_b]:block [&_b]:font-num [&_b]:text-[19px] [&_b]:font-semibold [&_b]:tabular-nums [&_b]:tracking-[-0.02em] [&_span]:block [&_span]:text-micro [&_span]:text-muted");
 
 type Props = {
   node: GraphNode;
@@ -110,8 +119,8 @@ export function NodeInspector({
     switch (config.kind) {
       case "source":
         return (
-          <div className="config-section">
-            <div className="config-title">来源</div>
+          <div className={CONFIG_SECTION}>
+            <div className={sideTitleClass}>来源</div>
             <Field label="外部策略">
               {strategies.length > 0 ? (
                 <Select
@@ -133,12 +142,12 @@ export function NodeInspector({
                 />
               )}
             </Field>
-            <div className="field-hint">
+            <div className={fieldHintClass}>
               {strategies.length > 0
                 ? "只在所选外部策略的候选目录内读取；不把证券资料当作候选入口。"
                 : "策略目录未读取或为空；可以先填写已知策略 ID，运行时会再次校验。"}
             </div>
-            <div className="form-grid">
+            <div className={formGridClass}>
               <Field label="等待至（北京时间）" hint="留空表示一次读取">
                 <TextInput
                   type="time"
@@ -162,20 +171,20 @@ export function NodeInspector({
         );
       case "positions":
         return (
-          <div className="config-section">
-            <div className="config-title">读取持仓</div>
+          <div className={CONFIG_SECTION}>
+            <div className={sideTitleClass}>读取持仓</div>
             {units.length === 0 ? (
               <Notice tone="neutral" title="还没有交易单元">
                 先在「单元」页创建单元并归属资产；持仓节点只读取所选单元。
               </Notice>
             ) : (
-              <div className="form-stack">
+              <div className={formStackClass}>
                 {units.map((unit) => (
                   <Checkbox
                     key={unit.unit_id}
                     label={
                       <>
-                        {unit.config.name} <span className="muted small">{shortId(unit.unit_id, 6)}</span>
+                        {unit.config.name} <span className="text-meta text-muted">{shortId(unit.unit_id, 6)}</span>
                       </>
                     }
                     checked={config.unit_ids.includes(unit.unit_id)}
@@ -191,13 +200,13 @@ export function NodeInspector({
                 ))}
               </div>
             )}
-            <div className="field-hint">不同单元的同股持仓分别保留，不合并。</div>
+            <div className={fieldHintClass}>不同单元的同股持仓分别保留，不合并。</div>
           </div>
         );
       case "filter":
         return (
-          <div className="config-section">
-            <div className="config-title">
+          <div className={CONFIG_SECTION}>
+            <div className={sideTitleClass}>
               筛选条件
               <Button size="sm" icon="plus" onClick={addCondition}>
                 添加
@@ -217,18 +226,18 @@ export function NodeInspector({
             {config.conditions.length === 0 ? (
               <Notice tone="warning" title="还没有条件">
                 添加条件后，筛选节点才会缩小输入集合。公式条件需要先在
-                <button type="button" className="btn btn-link" onClick={onOpenFormulas}>
+                <button type="button" className={cx(linkButtonClass, "inline-flex items-center")} onClick={onOpenFormulas}>
                   公式库
                 </button>
                 中保存定义。
               </Notice>
             ) : (
-              <div className="form-stack">
+              <div className={formStackClass}>
                 {config.conditions.map((condition, index) => {
                   const kind = typeof condition.value === "string" ? condition.value : "formula";
                   return (
-                    <div className="rule-row" key={index}>
-                      <div className="rule-row-head">
+                    <div className={RULE_ROW} key={index}>
+                      <div className={RULE_ROW_HEAD}>
                         <span>条件 {index + 1}</span>
                         <IconButton icon="trash" label="删除条件" size={13} onClick={() => removeCondition(index)} />
                       </div>
@@ -258,7 +267,7 @@ export function NodeInspector({
                           onChange={(value) => updateCondition(index, { value })}
                         />
                       ) : null}
-                      <div className="rule-grid">
+                      <div className={RULE_GRID}>
                         <Field label="条件">
                           <Select
                             value={condition.operator}
@@ -302,7 +311,7 @@ export function NodeInspector({
                           <div />
                         )}
                       </div>
-                      <div className="field-hint">{conditionText(condition.operator)} 阈值；不可计算不当作未满足。</div>
+                      <div className={fieldHintClass}>{conditionText(condition.operator)} 阈值；不可计算不当作未满足。</div>
                     </div>
                   );
                 })}
@@ -312,8 +321,8 @@ export function NodeInspector({
         );
       case "set":
         return (
-          <div className="config-section">
-            <div className="config-title">集合运算</div>
+          <div className={CONFIG_SECTION}>
+            <div className={sideTitleClass}>集合运算</div>
             <Field label="运算">
               <Select
                 value={config.operation}
@@ -346,13 +355,13 @@ export function NodeInspector({
                 </Select>
               </Field>
             ) : null}
-            <div className="field-hint">集合分支后汇合仍按原身份去重，不增加数量。</div>
+            <div className={fieldHintClass}>集合分支后汇合仍按原身份去重，不增加数量。</div>
           </div>
         );
       case "sort":
         return (
-          <div className="config-section">
-            <div className="config-title">
+          <div className={CONFIG_SECTION}>
+            <div className={sideTitleClass}>
               排序依据
               <Button size="sm" icon="plus" onClick={addSortTerm} disabled={formulas.length === 0}>
                 添加
@@ -373,7 +382,7 @@ export function NodeInspector({
             {formulas.length === 0 ? (
               <Notice tone="warning" title="公式库为空">
                 排序项引用公式输出；
-                <button type="button" className="btn btn-link" onClick={onOpenFormulas}>
+                <button type="button" className={cx(linkButtonClass, "inline-flex items-center")} onClick={onOpenFormulas}>
                   先去公式库
                 </button>
                 添加定义。
@@ -384,10 +393,10 @@ export function NodeInspector({
                 至少添加一个排序项；同分不共用名次。
               </Notice>
             ) : (
-              <div className="form-stack">
+              <div className={formStackClass}>
                 {config.terms.map((term, index) => (
-                  <div className="rule-row" key={index}>
-                    <div className="rule-row-head">
+                  <div className={RULE_ROW} key={index}>
+                    <div className={RULE_ROW_HEAD}>
                       <span>排序项 {index + 1}</span>
                       <IconButton
                         icon="trash"
@@ -413,7 +422,7 @@ export function NodeInspector({
                         })
                       }
                     />
-                    <div className="form-grid">
+                    <div className={formGridClass}>
                       <Field label="方向">
                         <Select
                           value={term.direction}
@@ -453,15 +462,15 @@ export function NodeInspector({
                 ))}
               </div>
             )}
-            <div className="field-hint">
+            <div className={fieldHintClass}>
               排序名次从 1 连续编号；后续筛选或截取保留原名次，不自动重排。
             </div>
           </div>
         );
       case "take":
         return (
-          <div className="config-section">
-            <div className="config-title">截取</div>
+          <div className={CONFIG_SECTION}>
+            <div className={sideTitleClass}>截取</div>
             <Field label="保留前 N 项">
               <TextInput
                 type="number"
@@ -471,13 +480,13 @@ export function NodeInspector({
                 onChange={(event) => onConfig({ ...config, count: Number(event.currentTarget.value) })}
               />
             </Field>
-            <div className="field-hint">按当前顺序取前 N 项；N 为 0 表示空集，不是错误。</div>
+            <div className={fieldHintClass}>按当前顺序取前 N 项；N 为 0 表示空集，不是错误。</div>
           </div>
         );
       case "buy":
         return (
-          <div className="config-section">
-            <div className="config-title">买入</div>
+          <div className={CONFIG_SECTION}>
+            <div className={sideTitleClass}>买入</div>
             <Field label="交易单元">
               <Select
                 value={config.unit_id}
@@ -496,27 +505,32 @@ export function NodeInspector({
         );
       case "sell":
         return (
-          <div className="config-section">
-            <div className="config-title">卖出</div>
+          <div className={CONFIG_SECTION}>
+            <div className={sideTitleClass}>卖出</div>
             <TradeRuleEditor rule={config.rule} onChange={(rule) => onConfig({ ...config, rule })} />
-            <div className="field-hint">卖出沿用持仓原单元归属，不改变单元。</div>
+            <div className={fieldHintClass}>卖出沿用持仓原单元归属，不改变单元。</div>
           </div>
         );
     }
   };
 
   return (
-    <aside className="deck-insp" aria-label="节点检查器">
-      <div className="insp-head">
+    <aside className={deckInspectorClass} aria-label="节点检查器">
+      <div className="flex h-11 flex-none items-center justify-between gap-2 border-b border-line px-3 [&_h2]:min-w-0 [&_h2]:truncate [&_h2]:text-base [&_h2]:font-semibold">
         <div style={{ minWidth: 0 }}>
           <h2 title={title}>{nodeKindLabel(config.kind)} · {title}</h2>
         </div>
-        <div className="insp-actions">
+        <div className="flex flex-none items-center gap-1">
           <IconButton icon="trash" label="删除节点" tone="danger" onClick={onDelete} />
-          <IconButton icon="close" label="关闭检查器" className="insp-close" onClick={onClose} />
+          <IconButton
+            icon="close"
+            label="关闭检查器"
+            className="hidden max-[1359px]:inline-flex"
+            onClick={onClose}
+          />
         </div>
       </div>
-      <div className="insp-tabs">
+      <div className="flex-none px-3">
         <Tabs
           label="节点检查器"
           value={tab}
@@ -528,15 +542,15 @@ export function NodeInspector({
           ]}
         />
       </div>
-      <div className="insp-body">
-        <div className="field-hint">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
+        <div className={fieldHintClass}>
           节点 <IdText value={node.node_id} length={10} label="节点 ID" />
         </div>
         {problem ? (
           <Notice tone="danger" title="该节点未通过校验">
             <div>{problem.message}</div>
             {problemContext(problem).length > 0 ? (
-              <ul className="notice-context">
+              <ul className="mt-1 ml-3.5 list-disc p-0 text-micro text-muted">
                 {problemContext(problem).map((entry) => (
                   <li key={entry}>{entry}</li>
                 ))}
@@ -549,27 +563,27 @@ export function NodeInspector({
 
         {tab === "result" ? (
           result ? (
-            <div className="config-section">
-              <div className="config-title">本轮结果</div>
-              <div className="summary-grid">
-                <div className="summary-cell">
+            <div className={CONFIG_SECTION}>
+              <div className={sideTitleClass}>本轮结果</div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className={SUMMARY_CELL}>
                   <span>状态</span>
                   <b style={{ fontSize: 14 }}>{resultText(result.status)}</b>
                 </div>
-                <div className="summary-cell">
+                <div className={SUMMARY_CELL}>
                   <span>成员</span>
                   <b>{result.total}</b>
                 </div>
-                <div className="summary-cell">
+                <div className={SUMMARY_CELL}>
                   <span>未通过</span>
                   <b>{result.rejected_total}</b>
                 </div>
-                <div className="summary-cell">
+                <div className={SUMMARY_CELL}>
                   <span>快照</span>
                   <b>{result.snapshot_ids.length}</b>
                 </div>
               </div>
-              <div className="field-hint">截止 {formatDateTime(result.deadline)}</div>
+              <div className={fieldHintClass}>截止 {formatDateTime(result.deadline)}</div>
               {result.status === "succeeded" && result.total === 0 ? (
                 <Notice tone="neutral" title="成功空集">
                   0 个成员是合法结果，不是读取失败；下游不应消费其他状态。
@@ -580,29 +594,29 @@ export function NodeInspector({
                   {result.problem.message}
                 </Notice>
               ) : null}
-              <div className="config-title" style={{ marginTop: 6 }}>
+              <div className={sideTitleClass} style={{ marginTop: 6 }}>
                 输入证据
               </div>
               {result.inputs.length === 0 ? (
-                <div className="field-hint">该节点没有记录输入证据。</div>
+                <div className={fieldHintClass}>该节点没有记录输入证据。</div>
               ) : (
-                <div className="form-stack">
+                <div className={formStackClass}>
                   {result.inputs.map((stamp) => (
-                    <div className="rule-row" key={stamp.input_id}>
-                      <div className="rule-row-head">
+                    <div className={RULE_ROW} key={stamp.input_id}>
+                      <div className={RULE_ROW_HEAD}>
                         <span>{stamp.source}</span>
                         <IdText value={stamp.input_id} length={6} label="输入 ID" />
                       </div>
-                      <div className="kv">
-                        <div className="kv-row">
+                      <div className={kvClass}>
+                        <div className={kvRowClass}>
                           <dt>接收</dt>
                           <dd>{formatDateTime(stamp.received_at)}</dd>
                         </div>
-                        <div className="kv-row">
+                        <div className={kvRowClass}>
                           <dt>交易日</dt>
                           <dd>{stamp.trading_date}</dd>
                         </div>
-                        <div className="kv-row">
+                        <div className={kvRowClass}>
                           <dt>源时点</dt>
                           <dd>{stamp.source_time ? formatDateTime(stamp.source_time) : "未提供"}</dd>
                         </div>
@@ -611,7 +625,7 @@ export function NodeInspector({
                   ))}
                 </div>
               )}
-              <div className="form-grid">
+              <div className={formGridClass}>
                 <Button onClick={onOpenMembers} disabled={!result}>
                   查看成员
                 </Button>
@@ -635,13 +649,13 @@ export function NodeInspector({
 
         {tab === "snapshot" ? (
           result && result.snapshot_ids.length > 0 ? (
-            <div className="config-section">
-              <div className="config-title">轮次公式快照</div>
-              <div className="field-hint">快照固定的是轮次启动时的公式内容与参数，不使用当前定义。</div>
-              <div className="form-stack">
+            <div className={CONFIG_SECTION}>
+              <div className={sideTitleClass}>轮次公式快照</div>
+              <div className={fieldHintClass}>快照固定的是轮次启动时的公式内容与参数，不使用当前定义。</div>
+              <div className={formStackClass}>
                 {result.snapshot_ids.map((snapshotId) => (
-                  <div className="rule-row" key={snapshotId}>
-                    <div className="rule-row-head">
+                  <div className={RULE_ROW} key={snapshotId}>
+                    <div className={RULE_ROW_HEAD}>
                       <IdText value={snapshotId} length={10} label="快照 ID" />
                       <Button size="sm" onClick={() => onOpenSnapshot(snapshotId)}>
                         查看内容
@@ -660,11 +674,11 @@ export function NodeInspector({
           )
         ) : null}
       </div>
-      <div className="insp-foot insp-foot-note">
-        <Button size="sm" onClick={onRevert} disabled={!dirty} title="整张草稿回到已保存修订">
+      <div className="flex flex-none items-center justify-between gap-2 border-t border-line px-3 py-2.5">
+        <Button size="sm" className="flex-none" onClick={onRevert} disabled={!dirty} title="整张草稿回到已保存修订">
           放弃全部改动
         </Button>
-        <span className="field-hint">保存修订在画布工具条</span>
+        <span className={cx(fieldHintClass, "text-right")}>保存修订在画布工具条</span>
       </div>
     </aside>
   );

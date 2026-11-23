@@ -14,10 +14,15 @@ import {
   TableSkeleton,
   TableWrap,
   TextInput,
+  cx,
   useToast,
 } from "../../components/ui";
+import { fieldHintClass, tableClass } from "../../lib/styles";
 import { errorMessage } from "../../lib/format";
 import { formatParameters } from "./helpers";
+
+// 预设表末列的操作按钮右对齐并保持单行。
+const TABLE_ACTIONS = "flex items-center justify-end gap-1 whitespace-nowrap";
 
 export function PresetsTab({
   draft,
@@ -86,8 +91,12 @@ export function PresetsTab({
 
   return (
     <div>
-      <div className="preset-form">
-        <Field label="新预设名称" hint="名称用于在公式与节点中辨认；参数取自当前试算口径。">
+      <div className="flex flex-wrap items-end gap-2.5">
+        <Field
+          label="新预设名称"
+          hint="名称用于在公式与节点中辨认；参数取自当前试算口径。"
+          className="flex-[1_1_260px] max-w-[420px]"
+        >
           <TextInput
             value={name}
             maxLength={80}
@@ -106,12 +115,12 @@ export function PresetsTab({
           以当前参数保存
         </Button>
       </div>
-      <div className="field-hint preset-current">
+      <div className={cx(fieldHintClass, "mt-1.5 mb-3.5")}>
         当前参数：{formatParameters(currentParameters)}
       </div>
 
       {save.error ? (
-        <div className="formula-errors">
+        <div className="mb-3 flex flex-col gap-2">
           <ErrorState error={save.error}>
             <Button size="sm" onClick={save.clear}>
               关闭
@@ -146,7 +155,7 @@ export function PresetsTab({
             </Notice>
           ) : null}
           <TableWrap>
-            <table className="table">
+            <table className={tableClass}>
               <thead>
                 <tr>
                   <th>名称</th>
@@ -158,8 +167,8 @@ export function PresetsTab({
                 {presets.data.items.map((preset) => (
                   <tr key={preset.preset_id}>
                     <td>{preset.name}</td>
-                    <td className="small muted">{formatParameters(preset.parameters)}</td>
-                    <td className="table-actions">
+                    <td className="text-meta text-muted">{formatParameters(preset.parameters)}</td>
+                    <td className={TABLE_ACTIONS}>
                       <Button
                         size="sm"
                         onClick={() => {
@@ -188,7 +197,7 @@ export function PresetsTab({
               </tbody>
             </table>
           </TableWrap>
-          <div className="field-hint formula-block-hint">
+          <div className={cx(fieldHintClass, "mt-1.5")}>
             共 {presets.data.total} 个预设
             {presets.data.total > presets.data.items.length
               ? `，当前显示前 ${presets.data.items.length} 个`

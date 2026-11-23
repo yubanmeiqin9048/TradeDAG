@@ -50,6 +50,7 @@ import {
   useToast,
 } from "../components/ui";
 import { Icon } from "../components/Icon";
+import { confirmBodyClass, deckInspectorClass, fieldHintClass, inputClass, sideTitleClass } from "../lib/styles";
 import { Canvas } from "./workbench/Canvas";
 import { NodeInspector } from "./workbench/NodeInspector";
 import { Dock, type DockModel } from "./workbench/Dock";
@@ -76,6 +77,22 @@ const EMPTY_GRAPH: Graph = {
   result_seconds: 60,
   plan_seconds: 60,
 };
+
+// 运行台网格：左栏工作流列表、中间画布、右侧检查器，底部轮次证据坞；窄屏收起检查器为覆盖层。
+const DECK =
+  "group grid h-full min-h-0 grid-cols-[236px_minmax(0,1fr)_332px] grid-rows-[minmax(0,1fr)_300px] " +
+  "[grid-template-areas:'list_main_insp'_'list_dock_dock'] " +
+  "max-[1439px]:grid-cols-[220px_minmax(0,1fr)_300px] " +
+  "max-[1359px]:grid-cols-[220px_minmax(0,1fr)] max-[1359px]:[grid-template-areas:'list_main'_'list_dock']";
+const DECK_DOCK = "flex min-h-0 flex-col border-t border-line bg-panel [grid-area:dock]";
+const INSP_HEAD =
+  "flex h-11 flex-none items-center justify-between gap-2 border-b border-line px-3 [&_h2]:min-w-0 [&_h2]:truncate [&_h2]:text-base [&_h2]:font-semibold";
+const INSP_BODY = "flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3";
+const EMPTY_BOX = "px-4 py-7 text-center text-muted";
+const EMPTY_TEXT = "mx-auto mt-1 max-w-[44ch] text-[11.5px] leading-[1.55]";
+const ACTION_ITEM =
+  "flex items-start gap-2.5 rounded-md border border-line bg-panel p-2.5 text-left hover:border-primary hover:bg-primary-soft " +
+  "[&>span]:flex [&>span]:flex-col [&>span]:gap-0.5 [&_b]:text-body [&_b]:font-semibold [&_small]:text-[10.5px] [&_small]:text-muted";
 
 function findSpot(graph: Graph): { x: number; y: number } {
   for (let row = 0; row < 8; row += 1) {
@@ -697,30 +714,33 @@ export function WorkbenchPage() {
   const latestRun = run.data;
 
   return (
-    <div className={cx("deck", inspOpen && "insp-open")}>
-      <aside className="deck-list" aria-label="工作流列表">
-        <div className="list-head">
+    <div className={DECK} data-insp-open={inspOpen || undefined}>
+      <aside
+        className="flex min-h-0 flex-col border-r border-line bg-panel [grid-area:list]"
+        aria-label="工作流列表"
+      >
+        <div className="flex flex-none items-center justify-between gap-2 px-3 pt-3 pb-2 [&_h2]:text-body [&_h2]:font-semibold [&_h2]:text-ink-2">
           <h2>工作流</h2>
           <Button size="sm" variant="ghost" icon="plus" onClick={() => setNameMode("create")}>
             新建
           </Button>
         </div>
-        <div className="list-filter">
+        <div className="flex flex-none gap-1.5 px-3 pb-2">
           <TextSearch value={search} onChange={setSearch} />
         </div>
-        <div className="wf-list">
+        <div className="min-h-0 flex-1 overflow-auto">
           {workflows.status === "loading" && !workflows.data ? (
-            <div className="dock-pad">
+            <div className="p-3">
               <TableSkeleton rows={5} columns={2} />
             </div>
           ) : null}
           {workflows.status === "error" && !workflows.data ? (
-            <div className="dock-pad">
+            <div className="p-3">
               <ErrorState error={workflows.error} onRetry={workflows.reload} />
             </div>
           ) : null}
           {filteredWorkflows.length === 0 && workflows.status !== "loading" && !workflows.error ? (
-            <div className="dock-pad">
+            <div className="p-3">
               <EmptyState
                 icon="workflow"
                 title={search ? "没有匹配的工作流" : "还没有工作流"}
@@ -738,27 +758,44 @@ export function WorkbenchPage() {
           {filteredWorkflows.map((entry) => {
             const active = entry.workflow_id === selectedId;
             return (
-              <div key={entry.workflow_id} className={cx("wf-row", active && "active")}>
+              <div
+                key={entry.workflow_id}
+                className={cx(
+                  "flex w-full items-stretch border-0 border-b border-b-line-soft border-l bg-transparent text-left",
+                  active ? "border-l-primary bg-primary-soft" : "border-l-transparent hover:bg-panel-subtle",
+                )}
+              >
                 <button
                   type="button"
-                  className="wf-select"
+                  className="min-w-0 flex-1 border-0 bg-transparent py-[9px] pr-1 pl-3 text-left text-inherit active:brightness-[0.97]"
                   aria-current={active ? "page" : undefined}
                   onClick={() => selectWorkflow(entry.workflow_id)}
                 >
-                  <span className="wf-title">
-                    <strong title={entry.name}>{entry.name}</strong>
-                    <span className="wf-state">{entry.paused ? "已暂停" : "运行中"}</span>
+                  <span className="flex min-w-0 items-center justify-between gap-2">
+                    <strong className="min-w-0 truncate text-[12.5px] font-semibold" title={entry.name}>
+                      {entry.name}
+                    </strong>
+                    <span className="flex flex-none items-center gap-[5px] text-micro font-normal text-muted">
+                      {entry.paused ? "已暂停" : "运行中"}
+                    </span>
                   </span>
-                  <span className="wf-meta">
+                  <span className="mt-[5px] flex items-center justify-between gap-2 text-micro text-muted">
                     <span>
                       {entry.archived ? "已归档" : `修订 ${shortId(entry.revision_id, 6)}`}
                     </span>
-                    <span className={cx("wf-auth", entry.authorized && "is-authorized")}>
+                    <span
+                      className={cx(
+                        "flex-none rounded-sm border px-1 text-[10.5px]",
+                        entry.authorized
+                          ? "border-success-border bg-success-bg text-success"
+                          : "border-line text-muted",
+                      )}
+                    >
                       {entry.authorized ? "已授权" : "未授权"}
                     </span>
                   </span>
                 </button>
-                <div className="wf-side">
+                <div className="flex flex-none items-center pr-2.5 pl-1">
                   <Switch
                     checked={!entry.paused}
                     label={entry.paused ? `恢复 ${entry.name}` : `暂停 ${entry.name}`}
@@ -782,13 +819,13 @@ export function WorkbenchPage() {
             );
           })}
         </div>
-        <div className="list-foot">
+        <div className="flex-none border-t border-line px-3 py-2 text-micro text-muted">
           空库不代表空账户 · 新图默认暂停
         </div>
       </aside>
 
-      <main className="deck-main">
-        <div className="canvas-toolbar">
+      <main className="flex min-h-0 min-w-0 flex-col [grid-area:main]">
+        <div className="flex h-11 flex-none items-center gap-1.5 border-b border-line bg-panel px-2.5">
           <Button size="sm" icon="plus" onClick={() => setAddOpen(true)} disabled={!graph}>
             添加节点
           </Button>
@@ -805,10 +842,15 @@ export function WorkbenchPage() {
             保存修订
           </Button>
           <IconButton icon="more" label="工作流操作" onClick={() => setActionsOpen(true)} disabled={!selectedWorkflow} />
-          <span className="spacer" />
-          <IconButton icon="panelRight" label="打开检查器" className="insp-toggle" onClick={() => setInspOpen(true)} />
+          <span className="ml-auto" />
+          <IconButton
+            icon="panelRight"
+            label="打开检查器"
+            className="hidden max-[1359px]:inline-flex"
+            onClick={() => setInspOpen(true)}
+          />
           <IconButton icon="zoomOut" label="缩小" onClick={() => setZoom((value) => Math.max(0.5, Number((value - 0.1).toFixed(2))))} />
-          <span className="zoom">{Math.round(zoom * 100)}%</span>
+          <span className="min-w-[46px] px-1 text-center font-num text-meta text-muted">{Math.round(zoom * 100)}%</span>
           <IconButton icon="zoomIn" label="放大" onClick={() => setZoom((value) => Math.min(1.5, Number((value + 0.1).toFixed(2))))} />
           <IconButton icon="fit" label="适应画布" onClick={fitGraph} />
           <Button
@@ -823,7 +865,7 @@ export function WorkbenchPage() {
         </div>
 
         {problem ? (
-          <div className="canvas-notice">
+          <div className="border-b border-line bg-panel px-2.5 py-2">
             <ErrorState error={saveCommand.error ?? validateCommand.error}>
               {saveProblem?.code === "revision_conflict" ? (
                 <Button size="sm" onClick={() => (dirty ? setDiscardDraft("reload") : (workflow.reload(), revision.reload()))}>
@@ -858,8 +900,8 @@ export function WorkbenchPage() {
             onAddNode={() => setAddOpen(true)}
           />
         ) : (
-          <div className="canvas">
-            <div className="canvas-empty">
+          <div className="relative min-h-0 flex-1 overflow-auto bg-[#fbfcfd] bg-[radial-gradient(circle_at_1px_1px,#dfe3ea_1px,transparent_0)] bg-size-[20px_20px]">
+            <div className="absolute inset-0 flex items-center justify-center">
               {revision.status === "error" ? (
                 <div style={{ width: "min(520px, 100%)", padding: 16 }}>
                   <ErrorState error={revision.error} onRetry={revision.reload} />
@@ -869,23 +911,23 @@ export function WorkbenchPage() {
                   <ErrorState error={workflow.error} onRetry={workflow.reload} />
                 </div>
               ) : workflow.status === "loading" && !selectedWorkflow ? (
-                <div className="empty">
-                  <Icon name="workflow" size={24} className="empty-icon" />
-                  <h3>正在读取工作流</h3>
-                  <p>读取完成后才会显示画布；保存后才可触发。</p>
+                <div className={EMPTY_BOX}>
+                  <Icon name="workflow" size={24} className="text-neutral-dot" />
+                  <h3 className="mt-2 text-base font-semibold text-ink">正在读取工作流</h3>
+                  <p className={EMPTY_TEXT}>读取完成后才会显示画布；保存后才可触发。</p>
                 </div>
               ) : selectedWorkflow ? (
-                <div className="empty">
-                  <Icon name="workflow" size={24} className="empty-icon" />
-                  <h3>正在读取修订</h3>
-                  <p>读取完成后才会显示画布；保存后才可触发。</p>
+                <div className={EMPTY_BOX}>
+                  <Icon name="workflow" size={24} className="text-neutral-dot" />
+                  <h3 className="mt-2 text-base font-semibold text-ink">正在读取修订</h3>
+                  <p className={EMPTY_TEXT}>读取完成后才会显示画布；保存后才可触发。</p>
                 </div>
               ) : (
-                <div className="empty">
-                  <Icon name="workflow" size={24} className="empty-icon" />
-                  <h3>还没有工作流</h3>
-                  <p>新建一张图，从来源或持仓节点起步；新图默认暂停且没有提交授权。</p>
-                  <div className="empty-action">
+                <div className={EMPTY_BOX}>
+                  <Icon name="workflow" size={24} className="text-neutral-dot" />
+                  <h3 className="mt-2 text-base font-semibold text-ink">还没有工作流</h3>
+                  <p className={EMPTY_TEXT}>新建一张图，从来源或持仓节点起步；新图默认暂停且没有提交授权。</p>
+                  <div className="mt-3">
                     <Button variant="primary" icon="plus" onClick={() => setNameMode("create")}>
                       新建工作流
                     </Button>
@@ -895,7 +937,7 @@ export function WorkbenchPage() {
             </div>
           </div>
         )}
-        <div className="canvas-foot">
+        <div className="flex h-7 flex-none items-center justify-between gap-3 border-t border-line bg-panel px-2.5 text-micro text-muted">
           <span>
             修订 {shortId(selectedWorkflow?.revision_id, 10)}
             {graph ? ` · ${graph.nodes.length} 节点 / ${graph.edges.length} 连线` : ""}
@@ -938,17 +980,22 @@ export function WorkbenchPage() {
           onClose={() => setInspOpen(false)}
         />
       ) : (
-        <aside className="deck-insp" aria-label="工作流检查器">
-          <div className="insp-head">
+        <aside className={deckInspectorClass} aria-label="工作流检查器">
+          <div className={INSP_HEAD}>
             <h2>工作流概览</h2>
-            <div className="insp-actions">
-              <IconButton icon="close" label="关闭检查器" className="insp-close" onClick={() => setInspOpen(false)} />
+            <div className="flex flex-none items-center gap-1">
+              <IconButton
+                icon="close"
+                label="关闭检查器"
+                className="hidden max-[1359px]:inline-flex"
+                onClick={() => setInspOpen(false)}
+              />
             </div>
           </div>
-          <div className="insp-body">
+          <div className={INSP_BODY}>
             {selectedWorkflow ? (
               <>
-                <div className="side-title">
+                <div className={sideTitleClass}>
                   <span>{selectedWorkflow.name}</span>
                   <StatusPill tone={selectedWorkflow.archived ? "muted" : selectedWorkflow.paused ? "warning" : "success"}>
                     {selectedWorkflow.archived ? "已归档" : selectedWorkflow.paused ? "已暂停" : "运行中"}
@@ -962,10 +1009,12 @@ export function WorkbenchPage() {
                     ["提交授权", selectedWorkflow.authorized ? "已开启" : "未开启"],
                   ]}
                 />
-                <div className="switch-row">
+                <div className="flex items-center justify-between gap-3 border-y border-line py-2.5">
                   <div>
-                    <b>运行</b>
-                    <span>暂停只停止新触发；已发出的原单仍按原身份核对。</span>
+                    <b className="block text-body font-semibold">运行</b>
+                    <span className="mt-0.5 block text-micro leading-normal text-muted">
+                      暂停只停止新触发；已发出的原单仍按原身份核对。
+                    </span>
                   </div>
                   <Switch
                     checked={!selectedWorkflow.paused}
@@ -974,7 +1023,7 @@ export function WorkbenchPage() {
                     onChange={(checked) => togglePause(!checked)}
                   />
                 </div>
-                <div className="notice-actions">
+                <div className="mt-2 flex gap-2">
                   <Button size="sm" onClick={() => setAuthorizeOpen(true)}>
                     {selectedWorkflow.authorized ? "关闭提交授权" : "开启提交授权"}
                   </Button>
@@ -1002,7 +1051,7 @@ export function WorkbenchPage() {
                   </Notice>
                 )}
                 {dirty ? <Notice tone="warning" title="有未保存改动">触发轮次使用已保存修订；先保存再触发。</Notice> : null}
-                <div className="side-title" style={{ marginTop: 4 }}>
+                <div className={cx(sideTitleClass, "mt-1")}>
                   <span>最近轮次</span>
                   {latestRun ? <StatusPill tone={runTone(latestRun.status)}>{runStatusText(latestRun.status)}</StatusPill> : null}
                 </div>
@@ -1016,9 +1065,9 @@ export function WorkbenchPage() {
                     ]}
                   />
                 ) : (
-                  <div className="small muted">还没有轮次。保存修订后触发一轮。</div>
+                  <div className="text-meta text-muted">还没有轮次。保存修订后触发一轮。</div>
                 )}
-                <div className="field-hint">选择画布节点，查看参数、结果与轮次公式快照。</div>
+                <div className={fieldHintClass}>选择画布节点，查看参数、结果与轮次公式快照。</div>
               </>
             ) : workflow.status === "error" && !selectedWorkflow ? (
               <ErrorState error={workflow.error} onRetry={workflow.reload} />
@@ -1030,11 +1079,11 @@ export function WorkbenchPage() {
               />
             )}
           </div>
-          <div className="insp-foot insp-foot-note">
+          <div className="flex flex-none items-center justify-between gap-2 border-t border-line px-3 py-2.5">
             <Button size="sm" onClick={() => setNameMode("create")} disabled={workflowCommand.pending}>
               新建工作流
             </Button>
-            <span className="field-hint">保存修订在画布工具条</span>
+            <span className={cx(fieldHintClass, "text-right")}>保存修订在画布工具条</span>
           </div>
         </aside>
       )}
@@ -1042,8 +1091,8 @@ export function WorkbenchPage() {
       {selectedWorkflow ? (
         <Dock model={dockModel} />
       ) : (
-        <section className="deck-dock" aria-label="轮次证据">
-          <div className="dock-pad">
+        <section className={DECK_DOCK} aria-label="轮次证据">
+          <div className="p-3">
             <EmptyState
               icon="history"
               title="没有可显示的轮次"
@@ -1064,18 +1113,18 @@ export function WorkbenchPage() {
         {nodeTypes.status === "loading" ? <TableSkeleton rows={4} columns={2} /> : null}
         {nodeTypes.status === "error" ? <ErrorState error={nodeTypes.error} onRetry={nodeTypes.reload} /> : null}
         {nodeTypes.data ? (
-          <div className="node-palette">
+          <div className="grid grid-cols-2 gap-2">
             {nodeTypes.data.map((type) => (
               <button
                 key={type.kind}
                 type="button"
-                className="node-palette-item"
+                className="flex flex-col gap-0.5 rounded-md border border-line bg-panel p-2.5 text-left hover:border-primary hover:bg-primary-soft disabled:cursor-not-allowed disabled:opacity-50 [&_b]:font-code [&_b]:text-micro [&_b]:font-medium [&_b]:text-muted"
                 onClick={() => addNode(type.kind as NodeConfig["kind"])}
                 disabled={!selectedWorkflow || !draft}
               >
-                <span className="node-kind">{type.name}</span>
+                <span className="flex items-center gap-1 text-[10.5px] tracking-[0.03em] text-muted before:size-[5px] before:rounded-full before:bg-primary before:content-['']">{type.name}</span>
                 <b>{type.kind}</b>
-                <span className="muted small">
+                <span className="text-meta text-muted">
                   {type.input_types.length === 0
                     ? "无输入"
                     : `输入 ${type.input_types.map((value) => (value === "candidate" ? "候选" : "持仓")).join(" / ")}`}
@@ -1115,20 +1164,20 @@ export function WorkbenchPage() {
         footer={<Button onClick={() => setActionsOpen(false)}>关闭</Button>}
       >
         {selectedWorkflow ? (
-          <div className="action-list">
-            <button type="button" className="action-item" onClick={() => { setActionsOpen(false); setNameMode("rename"); }}>
+          <div className="flex flex-col gap-1.5">
+            <button type="button" className={ACTION_ITEM} onClick={() => { setActionsOpen(false); setNameMode("rename"); }}>
               <Icon name="edit" size={16} />
               <span><b>重命名</b><small>只改展示名称，不产生新修订。</small></span>
             </button>
-            <button type="button" className="action-item" onClick={() => { setActionsOpen(false); setNameMode("copy"); }}>
+            <button type="button" className={ACTION_ITEM} onClick={() => { setActionsOpen(false); setNameMode("copy"); }}>
               <Icon name="copy" size={16} />
               <span><b>复制</b><small>创建新的工作流身份与当前图副本。</small></span>
             </button>
-            <button type="button" className="action-item" onClick={() => { setActionsOpen(false); setAuthorizeOpen(true); }}>
+            <button type="button" className={ACTION_ITEM} onClick={() => { setActionsOpen(false); setAuthorizeOpen(true); }}>
               <Icon name="shield" size={16} />
               <span><b>{selectedWorkflow.authorized ? "关闭提交授权" : "开启提交授权"}</b><small>授权只允许提交新委托，不表示券商受理。</small></span>
             </button>
-            <button type="button" className="action-item" onClick={() => { setActionsOpen(false); setArchiveOpen(true); }}>
+            <button type="button" className={ACTION_ITEM} onClick={() => { setActionsOpen(false); setArchiveOpen(true); }}>
               <Icon name="backup" size={16} />
               <span><b>{selectedWorkflow.archived ? "恢复工作流" : "归档工作流"}</b><small>历史与修订保留；恢复后不会自动运行。</small></span>
             </button>
@@ -1165,7 +1214,7 @@ export function WorkbenchPage() {
         onCancel={() => setArchiveOpen(false)}
         onConfirm={() => archiveWorkflow(!selectedWorkflow?.archived)}
       >
-        <div className="confirm-body">
+        <div className={confirmBodyClass}>
           <div>归档不会删除历史、修订、轮次或交易事实；恢复后工作流仍保持暂停状态。</div>
         </div>
       </ConfirmDialog>
@@ -1208,9 +1257,9 @@ export function WorkbenchPage() {
         onCancel={() => setDeleteNodeId(null)}
         onConfirm={deleteNode}
       >
-        <div className="confirm-body">
+        <div className={confirmBodyClass}>
           <div>将删除：{deleteNodeId ? shortId(deleteNodeId, 12) : "—"}</div>
-          <div className="muted">历史轮次中的节点结果不会被删除；它们仍按原身份保留。</div>
+          <div className="text-muted">历史轮次中的节点结果不会被删除；它们仍按原身份保留。</div>
         </div>
       </ConfirmDialog>
 
@@ -1252,9 +1301,9 @@ export function WorkbenchPage() {
         onCancel={() => { setCancelOrderOpen(false); orderCommand.clear(); }}
         onConfirm={cancelOrder}
       >
-        <div className="confirm-body">
+        <div className={confirmBodyClass}>
           <div>撤单请求不会立即释放预占；撤单回显也不等于余量已确认撤销。</div>
-          <div className="muted">只有充分证据才释放预占；此前成交仍然有效。</div>
+          <div className="text-muted">只有充分证据才释放预占；此前成交仍然有效。</div>
         </div>
         {orderCommand.error ? <ErrorState error={orderCommand.error} /> : null}
       </ConfirmDialog>
@@ -1295,7 +1344,7 @@ export function WorkbenchPage() {
           }
         }}
       >
-        <div className="confirm-body">
+        <div className={confirmBodyClass}>
           <div>当前图有未保存改动。</div>
         </div>
       </ConfirmDialog>
@@ -1331,10 +1380,10 @@ export function WorkbenchPage() {
 
 function TextSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return (
-    <label className="search-field">
-      <Icon name="search" size={14} />
+    <label className="relative flex w-full items-center">
+      <Icon name="search" size={14} className="pointer-events-none absolute left-2 text-muted" />
       <input
-        className="input"
+        className={cx(inputClass, "h-7 pl-[27px] text-meta")}
         value={value}
         placeholder="搜索工作流"
         onChange={(event) => onChange(event.currentTarget.value)}

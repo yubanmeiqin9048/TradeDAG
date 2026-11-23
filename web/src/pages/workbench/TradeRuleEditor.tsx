@@ -1,6 +1,7 @@
 import type { TradeRule } from "../../api/types";
 import { PRICING_LABELS } from "../../api/types";
 import { Checkbox, Field, Select, TextInput } from "../../components/ui";
+import { formGridClass, formStackClass } from "../../lib/styles";
 
 export function TradeRuleEditor({
   rule,
@@ -13,8 +14,8 @@ export function TradeRuleEditor({
   const setPricing = (patch: Partial<TradeRule["pricing"]>) => onChange({ ...rule, pricing: { ...pricing, ...patch } });
 
   return (
-    <div className="form-stack">
-      <div className="form-grid">
+    <div className={formStackClass}>
+      <div className={formGridClass}>
         <Field label="优先级" hint="数字越小越先分配">
           <TextInput
             type="number"
@@ -88,7 +89,7 @@ export function TradeRuleEditor({
         </Field>
       ) : null}
 
-      <div className="form-stack" style={{ gap: 6 }}>
+      <div className="flex flex-col gap-1.5">
         <Checkbox
           label="允许开盘集合竞价"
           checked={rule.opening_auction}
@@ -106,7 +107,7 @@ export function TradeRuleEditor({
         />
       </div>
 
-      <div className="field-hint">
+      <div className="text-micro text-muted">
         自动确认仍受提交授权与轮次门禁约束；人工确认只针对生成后的固定计划，不改价、不改量。
       </div>
     </div>

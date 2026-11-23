@@ -32,12 +32,16 @@ import {
 import {
   Button,
   ConfirmDialog,
+  CountBadge,
   EmptyState,
   ErrorState,
   Field,
   IconButton,
   Notice,
+  Page as PageFrame,
+  PageHeader,
   Pagination,
+  Panel,
   Select,
   StatusPill,
   TableSkeleton,
@@ -46,6 +50,7 @@ import {
   cx,
   useToast,
 } from "../components/ui";
+import { buttonClass, linkButtonClass, panelClass, tableClass } from "../lib/styles";
 import { EvidenceDialog } from "./workbench/EvidenceDialog";
 import {
   orderStateTone,
@@ -253,23 +258,19 @@ export function ExecutionPage() {
   const refresh = () => setVersion((value) => value + 1);
 
   return (
-    <div className="page execution-page">
-      <div className="page-head">
-        <div>
-          <h1>执行</h1>
-          <p className="page-desc">
-            固定计划、本机原单与核对证据。确认、查询、撤单分别记录；不以请求成功代替已证实的事实。
-          </p>
-          <div className="page-meta">
+    <PageFrame>
+      <PageHeader
+        title="执行"
+        description="固定计划、本机原单与核对证据。确认、查询、撤单分别记录；不以请求成功代替已证实的事实。"
+        meta={
+          <>
             <span>确认不接受改价或缩量</span>
             <span>结果未知不释放预占</span>
             <span>证据不足继续保留</span>
-          </div>
-        </div>
-        <div className="page-actions">
-          <IconButton icon="refresh" label="刷新执行历史" onClick={refresh} />
-        </div>
-      </div>
+          </>
+        }
+        actions={<IconButton icon="refresh" label="刷新执行历史" onClick={refresh} />}
+      />
 
       <Tabs
         items={[
@@ -282,124 +283,130 @@ export function ExecutionPage() {
         label="执行历史分区"
       />
 
-      <div className={cx("exec-layout", tab === "batches" && "is-full")}>
-        <div className="exec-main">
+      {/* 两栏：列表主体 + 详情；1439px 及以下收窄详情栏，批次页只保留单栏。 */}
+      <div
+        className={cx(
+          "mt-4 grid items-start gap-4",
+          tab === "batches"
+            ? "grid-cols-[minmax(0,1fr)]"
+            : "grid-cols-[minmax(0,1fr)_380px] max-[1439px]:grid-cols-[minmax(0,1fr)_320px] max-[1439px]:gap-3",
+        )}
+      >
+        <div className="min-w-0">
           {tab === "batches" ? (
-            <div className="panel">
-              <div className="panel-head">
-                <div className="panel-title">
-                  <h2>批次</h2>
-                  <p>一图一轮的成功交易路径，在收拢后一次进入账户规划。</p>
+            <Panel
+              title="批次"
+              subtitle="一图一轮的成功交易路径，在收拢后一次进入账户规划。"
+              actions={<CountBadge value={batches.data?.total ?? 0} />}
+              flush
+            >
+              {batches.status === "loading" && !batches.data ? (
+                <TableSkeleton rows={5} columns={6} />
+              ) : batches.error && !batches.data ? (
+                <div className="p-3">
+                  <ErrorState error={batches.error} onRetry={batches.reload} />
                 </div>
-                <span className="count-badge">{batches.data?.total ?? 0}</span>
-              </div>
-              <div className="panel-body is-flush">
-                {batches.status === "loading" && !batches.data ? (
-                  <TableSkeleton rows={5} columns={6} />
-                ) : batches.error && !batches.data ? (
-                  <div className="exec-state-pad">
-                    <ErrorState error={batches.error} onRetry={batches.reload} />
-                  </div>
-                ) : !batches.data || batches.data.items.length === 0 ? (
-                  <EmptyState
-                    icon="execution"
-                    title="还没有批次"
-                    description="触发一次产生交易意图的轮次后，成功路径会在这里收拢为批次。"
+              ) : !batches.data || batches.data.items.length === 0 ? (
+                <EmptyState
+                  icon="execution"
+                  title="还没有批次"
+                  description="触发一次产生交易意图的轮次后，成功路径会在这里收拢为批次。"
+                />
+              ) : (
+                <>
+                  <TableWrap className="max-h-[calc(100vh-350px)]">
+                    <table className={tableClass}>
+                      <thead>
+                        <tr>
+                          <th>批次</th>
+                          <th>工作流</th>
+                          <th>轮次</th>
+                          <th>意图</th>
+                          <th className="num">计划时限</th>
+                          <th />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {batches.data.items.map((batch) => {
+                          const buys = batch.intents.filter((intent) => intent.side === "buy").length;
+                          const sells = batch.intents.length - buys;
+                          return (
+                            <tr key={batch.batch_id}>
+                              <td>
+                                <code className="font-code" title={batch.batch_id}>
+                                  {shortId(batch.batch_id, 12)}
+                                </code>
+                              </td>
+                              <td>
+                                <code className="font-code" title={batch.workflow_id}>
+                                  {shortId(batch.workflow_id, 10)}
+                                </code>
+                              </td>
+                              <td>
+                                <code className="font-code" title={batch.run_id}>
+                                  {shortId(batch.run_id, 10)}
+                                </code>
+                              </td>
+                              <td>
+                                {batch.intents.length} 条
+                                <span className="text-muted"> · {buys} 买 / {sells} 卖</span>
+                              </td>
+                              <td className="num">{batch.plan_seconds} 秒</td>
+                              <td className="flex items-center justify-end gap-1 whitespace-nowrap">
+                                <Button
+                                  size="sm"
+                                  onClick={() => {
+                                    setPlansOffset(0);
+                                    go({
+                                      tab: "plans",
+                                      batch: batch.batch_id,
+                                      plan: undefined,
+                                      order: undefined,
+                                    });
+                                  }}
+                                >
+                                  查看计划
+                                </Button>
+                                <a
+                                  className={buttonClass("ghost", "sm")}
+                                  href={href({
+                                    area: "workflows",
+                                    workflow: batch.workflow_id,
+                                    run: batch.run_id,
+                                  })}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  运行台
+                                </a>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </TableWrap>
+                  <Pagination
+                    offset={batchesOffset}
+                    limit={50}
+                    total={batches.data.total}
+                    onChange={setBatchesOffset}
+                    disabled={batches.refreshing}
                   />
-                ) : (
-                  <>
-                    <TableWrap className="exec-table-wrap">
-                      <table className="table">
-                        <thead>
-                          <tr>
-                            <th>批次</th>
-                            <th>工作流</th>
-                            <th>轮次</th>
-                            <th>意图</th>
-                            <th className="num">计划时限</th>
-                            <th />
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {batches.data.items.map((batch) => {
-                            const buys = batch.intents.filter((intent) => intent.side === "buy").length;
-                            const sells = batch.intents.length - buys;
-                            return (
-                              <tr key={batch.batch_id}>
-                                <td>
-                                  <code title={batch.batch_id}>{shortId(batch.batch_id, 12)}</code>
-                                </td>
-                                <td>
-                                  <code title={batch.workflow_id}>
-                                    {shortId(batch.workflow_id, 10)}
-                                  </code>
-                                </td>
-                                <td>
-                                  <code title={batch.run_id}>{shortId(batch.run_id, 10)}</code>
-                                </td>
-                                <td>
-                                  {batch.intents.length} 条
-                                  <span className="muted"> · {buys} 买 / {sells} 卖</span>
-                                </td>
-                                <td className="num">{batch.plan_seconds} 秒</td>
-                                <td className="table-actions">
-                                  <Button
-                                    size="sm"
-                                    onClick={() => {
-                                      setPlansOffset(0);
-                                      go({
-                                        tab: "plans",
-                                        batch: batch.batch_id,
-                                        plan: undefined,
-                                        order: undefined,
-                                      });
-                                    }}
-                                  >
-                                    查看计划
-                                  </Button>
-                                  <a
-                                    className="btn btn-sm btn-ghost"
-                                    href={href({
-                                      area: "workflows",
-                                      workflow: batch.workflow_id,
-                                      run: batch.run_id,
-                                    })}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                  >
-                                    运行台
-                                  </a>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </TableWrap>
-                    <Pagination
-                      offset={batchesOffset}
-                      limit={50}
-                      total={batches.data.total}
-                      onChange={setBatchesOffset}
-                      disabled={batches.refreshing}
-                    />
-                  </>
-                )}
-              </div>
-            </div>
+                </>
+              )}
+            </Panel>
           ) : null}
 
           {tab === "plans" ? (
-            <div className="panel">
-              <div className="panel-head">
-                <div className="panel-title">
-                  <h2>计划</h2>
-                  <p>固定价格、股数、主节点与截止时点；确认后生成原单。</p>
-                </div>
-                <span className="count-badge">{plans.data?.total ?? 0}</span>
-              </div>
-              <div className="exec-filters">
-                <Field label="状态">
+            <Panel
+              title="计划"
+              subtitle="固定价格、股数、主节点与截止时点；确认后生成原单。"
+              actions={<CountBadge value={plans.data?.total ?? 0} />}
+              flush
+            >
+              <div className="flex flex-wrap items-end gap-3 border-b border-line px-3.5 py-2.5">
+                <Field label="状态" className="w-40">
                   <Select
                     value={planStatus}
                     onChange={(event) => {
@@ -416,11 +423,12 @@ export function ExecutionPage() {
                 </Field>
                 <Field
                   label="单元"
+                  className="w-40"
                   error={
                     units.error && !units.data ? (
                       <>
                         单元读取失败，暂不能按单元筛选{" "}
-                        <button type="button" className="link-btn" onClick={units.reload}>
+                        <button type="button" className={linkButtonClass} onClick={units.reload}>
                           重试
                         </button>
                       </>
@@ -443,9 +451,12 @@ export function ExecutionPage() {
                   </Select>
                 </Field>
                 {route.batch ? (
-                  <div className="exec-batch-filter">
+                  <div className="flex h-[30px] items-center gap-1.5 rounded-md border border-[#b2c8ff] bg-primary-soft px-2 text-micro text-ink-2">
                     <span>
-                      批次 <code title={route.batch}>{shortId(route.batch, 10)}</code>
+                      批次{" "}
+                      <code className="font-code" title={route.batch}>
+                        {shortId(route.batch, 10)}
+                      </code>
                     </span>
                     <IconButton
                       icon="close"
@@ -456,99 +467,95 @@ export function ExecutionPage() {
                   </div>
                 ) : null}
               </div>
-              <div className="panel-body is-flush">
-                {plans.status === "loading" && !plans.data ? (
-                  <TableSkeleton rows={6} columns={7} />
-                ) : plans.error && !plans.data ? (
-                  <div className="exec-state-pad">
-                    <ErrorState error={plans.error} onRetry={plans.reload} />
-                  </div>
-                ) : !plans.data || plans.data.items.length === 0 ? (
-                  <EmptyState
-                    icon="execution"
-                    title="没有符合条件的计划"
-                    description="计划在节点计算成功并进入账户规划后生成；待确认计划受截止时点约束。"
+              {plans.status === "loading" && !plans.data ? (
+                <TableSkeleton rows={6} columns={7} />
+              ) : plans.error && !plans.data ? (
+                <div className="p-3">
+                  <ErrorState error={plans.error} onRetry={plans.reload} />
+                </div>
+              ) : !plans.data || plans.data.items.length === 0 ? (
+                <EmptyState
+                  icon="execution"
+                  title="没有符合条件的计划"
+                  description="计划在节点计算成功并进入账户规划后生成；待确认计划受截止时点约束。"
+                />
+              ) : (
+                <>
+                  <TableWrap className="max-h-[calc(100vh-350px)]">
+                    <table className={tableClass}>
+                      <thead>
+                        <tr>
+                          <th>计划</th>
+                          <th>证券</th>
+                          <th>方向</th>
+                          <th className="num">限价</th>
+                          <th className="num">股数</th>
+                          <th className="num">预估费用</th>
+                          <th>截止</th>
+                          <th>状态</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {plans.data.items.map((plan) => {
+                          const open = () => go({ plan: plan.plan_id, order: undefined });
+                          return (
+                            <tr
+                              key={plan.plan_id}
+                              data-clickable
+                              data-selected={route.plan === plan.plan_id ? "" : undefined}
+                              className="focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+                              tabIndex={0}
+                              onClick={open}
+                              onKeyDown={rowKey(open)}
+                            >
+                              <td>
+                                <code className="font-code" title={plan.plan_id}>
+                                  {shortId(plan.plan_id, 10)}
+                                </code>
+                              </td>
+                              <td>
+                                <b>{plan.position.security.code}</b>{" "}
+                                <span className="text-muted">
+                                  {plan.position.security.market === "SH" ? "沪" : "深"}
+                                </span>
+                              </td>
+                              <td>{sideText(plan.side)}</td>
+                              <td className="num">{formatPrice(plan.limit_price)}</td>
+                              <td className="num">{formatShares(plan.shares)}</td>
+                              <td className="num">{formatMoney(plan.estimated_fee)}</td>
+                              <td>{formatShortDateTime(plan.deadline)}</td>
+                              <td>
+                                <StatusPill tone={planTone(plan.status)}>
+                                  {planText(plan.status)}
+                                </StatusPill>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </TableWrap>
+                  <Pagination
+                    offset={plansOffset}
+                    limit={50}
+                    total={plans.data.total}
+                    onChange={setPlansOffset}
+                    disabled={plans.refreshing}
                   />
-                ) : (
-                  <>
-                    <TableWrap className="exec-table-wrap">
-                      <table className="table">
-                        <thead>
-                          <tr>
-                            <th>计划</th>
-                            <th>证券</th>
-                            <th>方向</th>
-                            <th className="num">限价</th>
-                            <th className="num">股数</th>
-                            <th className="num">预估费用</th>
-                            <th>截止</th>
-                            <th>状态</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {plans.data.items.map((plan) => {
-                            const open = () =>
-                              go({ plan: plan.plan_id, order: undefined });
-                            return (
-                              <tr
-                                key={plan.plan_id}
-                                className={cx(
-                                  "row-button",
-                                  route.plan === plan.plan_id && "is-selected",
-                                )}
-                                tabIndex={0}
-                                onClick={open}
-                                onKeyDown={rowKey(open)}
-                              >
-                                <td>
-                                  <code title={plan.plan_id}>{shortId(plan.plan_id, 10)}</code>
-                                </td>
-                                <td>
-                                  <b>{plan.position.security.code}</b>{" "}
-                                  <span className="muted">
-                                    {plan.position.security.market === "SH" ? "沪" : "深"}
-                                  </span>
-                                </td>
-                                <td>{sideText(plan.side)}</td>
-                                <td className="num">{formatPrice(plan.limit_price)}</td>
-                                <td className="num">{formatShares(plan.shares)}</td>
-                                <td className="num">{formatMoney(plan.estimated_fee)}</td>
-                                <td>{formatShortDateTime(plan.deadline)}</td>
-                                <td>
-                                  <StatusPill tone={planTone(plan.status)}>
-                                    {planText(plan.status)}
-                                  </StatusPill>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </TableWrap>
-                    <Pagination
-                      offset={plansOffset}
-                      limit={50}
-                      total={plans.data.total}
-                      onChange={setPlansOffset}
-                      disabled={plans.refreshing}
-                    />
-                  </>
-                )}
-              </div>
-            </div>
+                </>
+              )}
+            </Panel>
           ) : null}
 
           {tab === "orders" ? (
-            <div className="panel">
-              <div className="panel-head">
-                <div className="panel-title">
-                  <h2>原单</h2>
-                  <p>发送、受理、终结与撤单分别表达；结果未知不释放占用。</p>
-                </div>
-                <span className="count-badge">{orders.data?.total ?? 0}</span>
-              </div>
-              <div className="exec-filters">
-                <Field label="核对">
+            <Panel
+              title="原单"
+              subtitle="发送、受理、终结与撤单分别表达；结果未知不释放占用。"
+              actions={<CountBadge value={orders.data?.total ?? 0} />}
+              flush
+            >
+              <div className="flex flex-wrap items-end gap-3 border-b border-line px-3.5 py-2.5">
+                <Field label="核对" className="w-40">
                   <Select
                     value={orderRecon}
                     onChange={(event) => {
@@ -564,11 +571,12 @@ export function ExecutionPage() {
                 </Field>
                 <Field
                   label="单元"
+                  className="w-40"
                   error={
                     units.error && !units.data ? (
                       <>
                         单元读取失败，暂不能按单元筛选{" "}
-                        <button type="button" className="link-btn" onClick={units.reload}>
+                        <button type="button" className={linkButtonClass} onClick={units.reload}>
                           重试
                         </button>
                       </>
@@ -591,117 +599,115 @@ export function ExecutionPage() {
                   </Select>
                 </Field>
               </div>
-              <div className="panel-body is-flush">
-                {orders.status === "loading" && !orders.data ? (
-                  <TableSkeleton rows={6} columns={8} />
-                ) : orders.error && !orders.data ? (
-                  <div className="exec-state-pad">
-                    <ErrorState error={orders.error} onRetry={orders.reload} />
-                  </div>
-                ) : !orders.data || orders.data.items.length === 0 ? (
-                  <EmptyState
-                    icon="execution"
-                    title="没有符合条件的原单"
-                    description="确认计划后生成本机原单；发送与受理状态以查询和核对证据更新。"
-                  />
-                ) : (
-                  <>
-                    <TableWrap className="exec-table-wrap">
-                      <table className="table">
-                        <thead>
-                          <tr>
-                            <th>原单</th>
-                            <th>证券</th>
-                            <th>发送</th>
-                            <th>受理</th>
-                            <th>终结</th>
-                            <th>撤单</th>
-                            <th className="num">成交</th>
-                            <th>核对</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {orders.data.items.map((order) => {
-                            const plan = planById.get(order.plan_id);
-                            const open = () =>
-                              go({ order: order.order_id, plan: undefined });
-                            return (
-                              <tr
-                                key={order.order_id}
-                                className={cx(
-                                  "row-button",
-                                  route.order === order.order_id && "is-selected",
-                                )}
-                                tabIndex={0}
-                                onClick={open}
-                                onKeyDown={rowKey(open)}
-                              >
-                                <td>
-                                  <code title={order.order_id}>{shortId(order.order_id, 10)}</code>
-                                </td>
-                                <td>
-                                  {plan ? (
-                                    <>
-                                      <b>{plan.position.security.code}</b>{" "}
-                                      <span className="muted">
-                                        {plan.position.security.market === "SH" ? "沪" : "深"} ·{" "}
-                                        {sideText(plan.side)}
-                                      </span>
-                                    </>
-                                  ) : (
-                                    <span className="muted">
-                                      计划 {shortId(order.plan_id, 8)}
+              {orders.status === "loading" && !orders.data ? (
+                <TableSkeleton rows={6} columns={8} />
+              ) : orders.error && !orders.data ? (
+                <div className="p-3">
+                  <ErrorState error={orders.error} onRetry={orders.reload} />
+                </div>
+              ) : !orders.data || orders.data.items.length === 0 ? (
+                <EmptyState
+                  icon="execution"
+                  title="没有符合条件的原单"
+                  description="确认计划后生成本机原单；发送与受理状态以查询和核对证据更新。"
+                />
+              ) : (
+                <>
+                  <TableWrap className="max-h-[calc(100vh-350px)]">
+                    <table className={tableClass}>
+                      <thead>
+                        <tr>
+                          <th>原单</th>
+                          <th>证券</th>
+                          <th>发送</th>
+                          <th>受理</th>
+                          <th>终结</th>
+                          <th>撤单</th>
+                          <th className="num">成交</th>
+                          <th>核对</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {orders.data.items.map((order) => {
+                          const plan = planById.get(order.plan_id);
+                          const open = () => go({ order: order.order_id, plan: undefined });
+                          return (
+                            <tr
+                              key={order.order_id}
+                              data-clickable
+                              data-selected={route.order === order.order_id ? "" : undefined}
+                              className="focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+                              tabIndex={0}
+                              onClick={open}
+                              onKeyDown={rowKey(open)}
+                            >
+                              <td>
+                                <code className="font-code" title={order.order_id}>
+                                  {shortId(order.order_id, 10)}
+                                </code>
+                              </td>
+                              <td>
+                                {plan ? (
+                                  <>
+                                    <b>{plan.position.security.code}</b>{" "}
+                                    <span className="text-muted">
+                                      {plan.position.security.market === "SH" ? "沪" : "深"} ·{" "}
+                                      {sideText(plan.side)}
                                     </span>
-                                  )}
-                                </td>
-                                <td>
-                                  <StatusPill tone={orderStateTone(order.send_state)}>
-                                    {SEND_STATE_LABELS[order.send_state]}
-                                  </StatusPill>
-                                </td>
-                                <td>
-                                  <StatusPill tone={orderStateTone(order.acceptance)}>
-                                    {ACCEPTANCE_LABELS[order.acceptance]}
-                                  </StatusPill>
-                                </td>
-                                <td>
-                                  <StatusPill tone={orderStateTone(order.termination)}>
-                                    {TERMINATION_LABELS[order.termination]}
-                                  </StatusPill>
-                                </td>
-                                <td>
-                                  <StatusPill tone={orderStateTone(order.cancel_state)}>
-                                    {CANCEL_LABELS[order.cancel_state]}
-                                  </StatusPill>
-                                </td>
-                                <td className="num">{formatShares(order.filled_shares)}</td>
-                                <td>
-                                  <StatusPill tone={reconciliationTone(order.reconciliation)}>
-                                    {RECONCILIATION_LABELS[order.reconciliation]}
-                                  </StatusPill>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </TableWrap>
-                    <Pagination
-                      offset={ordersOffset}
-                      limit={50}
-                      total={orders.data.total}
-                      onChange={setOrdersOffset}
-                      disabled={orders.refreshing}
-                    />
-                  </>
-                )}
-              </div>
-            </div>
+                                  </>
+                                ) : (
+                                  <span className="text-muted">
+                                    计划 {shortId(order.plan_id, 8)}
+                                  </span>
+                                )}
+                              </td>
+                              <td>
+                                <StatusPill tone={orderStateTone(order.send_state)}>
+                                  {SEND_STATE_LABELS[order.send_state]}
+                                </StatusPill>
+                              </td>
+                              <td>
+                                <StatusPill tone={orderStateTone(order.acceptance)}>
+                                  {ACCEPTANCE_LABELS[order.acceptance]}
+                                </StatusPill>
+                              </td>
+                              <td>
+                                <StatusPill tone={orderStateTone(order.termination)}>
+                                  {TERMINATION_LABELS[order.termination]}
+                                </StatusPill>
+                              </td>
+                              <td>
+                                <StatusPill tone={orderStateTone(order.cancel_state)}>
+                                  {CANCEL_LABELS[order.cancel_state]}
+                                </StatusPill>
+                              </td>
+                              <td className="num">{formatShares(order.filled_shares)}</td>
+                              <td>
+                                <StatusPill tone={reconciliationTone(order.reconciliation)}>
+                                  {RECONCILIATION_LABELS[order.reconciliation]}
+                                </StatusPill>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </TableWrap>
+                  <Pagination
+                    offset={ordersOffset}
+                    limit={50}
+                    total={orders.data.total}
+                    onChange={setOrdersOffset}
+                    disabled={orders.refreshing}
+                  />
+                </>
+              )}
+            </Panel>
           ) : null}
         </div>
 
         {tab !== "batches" ? (
-          <aside className="panel exec-detail">
+          <aside className={cx(panelClass, "sticky top-0 max-h-[calc(100vh-210px)] overflow-auto")}>
             {route.order ? (
               <OrderDetail
                 order={selectedOrderValue}
@@ -742,7 +748,7 @@ export function ExecutionPage() {
                 onClearError={planCommand.clear}
               />
             ) : (
-              <div className="exec-detail-empty">
+              <div className="px-5 py-10">
                 <EmptyState
                   icon="execution"
                   title="选择一行查看"
@@ -815,6 +821,6 @@ export function ExecutionPage() {
           });
         }}
       />
-    </div>
+    </PageFrame>
   );
 }

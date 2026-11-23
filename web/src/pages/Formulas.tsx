@@ -19,12 +19,21 @@ import {
   ErrorState,
   IconButton,
   IdText,
+  PageHeader,
   StatusPill,
   Tabs,
   TextInput,
   cx,
   useToast,
 } from "../components/ui";
+import {
+  layoutTwoClass,
+  pageClass,
+  panelActionsClass,
+  panelClass,
+  panelHeadClass,
+  panelTitleClass,
+} from "../lib/styles";
 import { DefinitionTab } from "./formulas/DefinitionTab";
 import { TrialTab } from "./formulas/TrialTab";
 import { ReferencesTab } from "./formulas/ReferencesTab";
@@ -34,6 +43,12 @@ import { useTrial } from "./formulas/useTrial";
 
 type TabId = "definition" | "trial" | "references" | "presets";
 type PendingAction = { kind: "select"; id: string } | { kind: "create" } | null;
+
+// 公式列表行：整行可点；选中态覆盖悬停底色，避免选中行悬停时变色。
+const ROW_BASE =
+  "flex w-full flex-col gap-[3px] rounded-md border border-transparent bg-transparent px-[9px] py-2 text-left " +
+  "hover:bg-panel-subtle active:brightness-[0.97]";
+const ROW_ACTIVE = "border-primary bg-primary-soft hover:bg-primary-soft";
 
 export function FormulasPage() {
   const route = useRoute();
@@ -247,43 +262,57 @@ export function FormulasPage() {
   );
 
   return (
-    <div className="page formula-page">
-      <header className="page-head">
-        <div>
-          <h1>公式</h1>
-          <p className="page-desc">
-            编辑当前唯一公式定义，试算单对象，查看保存修订中的引用与命名预设。保存不重算历史轮次。
-          </p>
-          <div className="page-meta">
+    <div className={pageClass}>
+      <PageHeader
+        title="公式"
+        description="编辑当前唯一公式定义，试算单对象，查看保存修订中的引用与命名预设。保存不重算历史轮次。"
+        meta={
+          <>
             <span>共 {list.data?.total ?? "—"} 个公式</span>
             <span>参数与输出由服务端校验</span>
             {list.data ? <span>读取 {formatDateTime(list.data.refreshed_at)}</span> : null}
-          </div>
-        </div>
-        <div className="page-actions">
-          <IconButton
-            icon="refresh"
-            label="刷新公式库"
-            onClick={list.reload}
-            disabled={list.refreshing}
-          />
-          <Button variant="primary" icon="plus" onClick={requestCreate}>
-            新建公式
-          </Button>
-        </div>
-      </header>
+          </>
+        }
+        actions={
+          <>
+            <IconButton
+              icon="refresh"
+              label="刷新公式库"
+              onClick={list.reload}
+              disabled={list.refreshing}
+            />
+            <Button variant="primary" icon="plus" onClick={requestCreate}>
+              新建公式
+            </Button>
+          </>
+        }
+      />
 
-      <div className="layout-two">
-        <aside className="panel formula-list">
-          <div className="formula-list-head">
-            <div className="panel-title">
+      <div className={cx(layoutTwoClass, "max-[1199px]:grid-cols-1")}>
+        <aside
+          className={cx(
+            panelClass,
+            "sticky top-0 flex h-[calc(100vh_-_196px)] flex-col self-start overflow-hidden",
+            "max-[1199px]:static max-[1199px]:h-auto",
+          )}
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-line px-3.5 py-3">
+            <div className={cx(panelTitleClass, "min-w-0 [&_p]:text-micro")}>
               <h2>公式库</h2>
               <p>当前唯一可编辑定义</p>
             </div>
-            <span className="formula-list-count">{items.length}</span>
+            <span
+              className={cx(
+                "inline-flex h-5 min-w-[22px] items-center justify-center rounded-full border border-line",
+                "bg-panel-subtle px-1.5 font-num text-micro text-muted",
+              )}
+            >
+              {items.length}
+            </span>
           </div>
-          <div className="formula-search">
+          <div className="border-b border-line px-3 py-2.5">
             <TextInput
+              className="h-7 text-meta"
               value={search}
               placeholder="搜索名称或 ID"
               aria-label="搜索公式"
@@ -292,32 +321,46 @@ export function FormulasPage() {
           </div>
           {/* 尚无数据时由下方 ErrorState 呈现；已有数据时只用一行提示刷新失败。 */}
           {list.error && list.data ? (
-            <button className="formula-list-error" type="button" onClick={list.reload}>
+            <button
+              className={cx(
+                "block w-full border-0 border-b border-warning-border bg-warning-bg px-3 py-[7px]",
+                "text-left text-[10.5px] text-warning",
+              )}
+              type="button"
+              onClick={list.reload}
+            >
               列表刷新失败 · 点击重试
             </button>
           ) : null}
-          <div className="formula-rows">
+          <div
+            className={cx(
+              "flex flex-1 flex-col gap-0.5 overflow-auto p-1.5",
+              "max-[1199px]:max-h-[250px] max-[1199px]:flex-none",
+            )}
+          >
             {draft && !isStored ? (
-              <div className="formula-row is-active is-draft">
-                <span className="formula-row-top">
-                  <span className="formula-row-name">{draft.name.trim() || "未命名公式"}</span>
+              <div className={cx(ROW_BASE, ROW_ACTIVE, "cursor-default border-dashed")}>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="min-w-0 flex-1 truncate text-body font-semibold text-ink">
+                    {draft.name.trim() || "未命名公式"}
+                  </span>
                   <StatusPill tone="warning">未保存</StatusPill>
                 </span>
-                <span className="formula-row-meta">
+                <span className="flex items-center gap-2 text-micro text-muted">
                   <span>{draft.outputs.length} 输出</span>
                   <span>{draft.parameters.length} 参数</span>
                   <span>
-                    <code>{shortId(draft.formula_id, 7)}</code>
+                    <code className="font-code text-micro">{shortId(draft.formula_id, 7)}</code>
                   </span>
                 </span>
               </div>
             ) : null}
 
             {list.status === "loading" && !list.data ? (
-              <div className="formula-loading">载入公式库…</div>
+              <div className="px-2.5 py-3 text-meta text-muted">载入公式库…</div>
             ) : null}
             {list.status === "error" && !list.data ? (
-              <div className="formula-list-state">
+              <div className="p-2.5">
                 <ErrorState error={list.error} onRetry={list.reload} />
               </div>
             ) : null}
@@ -326,34 +369,33 @@ export function FormulasPage() {
               <button
                 key={formula.formula_id}
                 type="button"
-                className={cx(
-                  "formula-row",
-                  formula.formula_id === selectedId && "is-active",
-                )}
+                className={cx(ROW_BASE, formula.formula_id === selectedId && ROW_ACTIVE)}
                 onClick={() => requestSelect(formula.formula_id)}
               >
-                <span className="formula-row-top">
-                  <span className="formula-row-name">{formula.name}</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="min-w-0 flex-1 truncate text-body font-semibold text-ink">
+                    {formula.name}
+                  </span>
                   {formula.formula_id === selectedId ? (
-                    <span className="formula-current" aria-hidden="true" />
+                    <span className="size-[5px] flex-none rounded-full bg-primary" aria-hidden="true" />
                   ) : null}
                   {formula.archived ? <StatusPill tone="muted">已归档</StatusPill> : null}
                 </span>
-                <span className="formula-row-meta">
+                <span className="flex items-center gap-2 text-micro text-muted">
                   <span>{formula.outputs.length} 输出</span>
                   <span>{formula.parameters.length} 参数</span>
                   <span>
-                    <code>{shortId(formula.formula_id, 7)}</code>
+                    <code className="font-code text-micro">{shortId(formula.formula_id, 7)}</code>
                   </span>
                 </span>
               </button>
             ))}
 
             {list.data && filtered.length === 0 && !(draft && !isStored) ? (
-              <div className="formula-loading">没有匹配的公式。</div>
+              <div className="px-2.5 py-3 text-meta text-muted">没有匹配的公式。</div>
             ) : null}
           </div>
-          <div className="formula-list-foot">
+          <div className="border-t border-line px-3.5 py-2 text-micro text-muted">
             {list.data
               ? searchText
                 ? `匹配 ${filtered.length} / 共 ${list.data.total} 个`
@@ -362,9 +404,9 @@ export function FormulasPage() {
           </div>
         </aside>
 
-        <section className="panel formula-editor">
+        <section className={panelClass}>
           {!draft ? (
-            <div className="formula-editor-empty">
+            <div className="px-6 py-12">
               {list.status === "error" && !list.data ? (
                 <ErrorState error={list.error} onRetry={list.reload} />
               ) : (
@@ -396,8 +438,20 @@ export function FormulasPage() {
             </div>
           ) : (
             <>
-              <div className="panel-head formula-editor-head">
-                <div className="panel-title">
+              <div
+                className={cx(
+                  panelHeadClass,
+                  "items-center max-[1199px]:flex-col max-[1199px]:items-start max-[1199px]:gap-2",
+                )}
+              >
+                <div
+                  className={cx(
+                    panelTitleClass,
+                    "min-w-0",
+                    "[&_h2]:flex [&_h2]:flex-wrap [&_h2]:items-center [&_h2]:gap-[7px] [&_h2]:text-[14px]",
+                    "[&_p]:flex [&_p]:flex-wrap [&_p]:items-center [&_p]:gap-1 [&_p]:text-micro",
+                  )}
+                >
                   <h2>
                     {draft.name.trim() || "未命名公式"}
                     {dirty ? <StatusPill tone="warning">未保存</StatusPill> : null}
@@ -408,7 +462,7 @@ export function FormulasPage() {
                     {draft.parameters.length} 参数 · {draft.outputs.length} 输出
                   </p>
                 </div>
-                <div className="panel-actions">
+                <div className={cx(panelActionsClass, "max-[1199px]:flex-wrap")}>
                   <Button
                     size="sm"
                     icon="check"
@@ -450,11 +504,12 @@ export function FormulasPage() {
                 value={tab}
                 onChange={(id) => setTab(id as TabId)}
                 label="公式编辑分区"
+                className="px-3"
               />
 
-              <div className="formula-tab-body">
+              <div className="min-w-0 p-4">
                 {save.error || validate.error ? (
-                  <div className="formula-errors">
+                  <div className="mb-3 flex flex-col gap-2">
                     {save.error ? (
                       <ErrorState error={save.error}>
                         <Button size="sm" onClick={save.clear}>

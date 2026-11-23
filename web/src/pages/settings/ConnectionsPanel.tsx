@@ -9,6 +9,7 @@ import {
   ErrorState,
   Field,
   Notice,
+  Panel,
   StatusPill,
   TextInput,
   useToast,
@@ -39,7 +40,7 @@ export function ConnectionsPanel() {
   const connections = useAsync(() => api.admin.connections(), []);
 
   if (connections.status === "loading" && !connections.data) {
-    return <div className="formula-loading">读取连接设置…</div>;
+    return <div className="px-2.5 py-3 text-meta text-muted">读取连接设置…</div>;
   }
   if (connections.error && !connections.data) {
     return <ErrorState error={connections.error} onRetry={connections.reload} />;
@@ -50,7 +51,7 @@ export function ConnectionsPanel() {
       <Notice tone="neutral" title="凭据只写入本机，不回显" icon="shield">
         已配置凭据不代表连接通过；可用性以状态页的独立检查结果为准。更新地址不会隐式清除已有凭据。
       </Notice>
-      <div className="connections-grid">
+      <div className="grid grid-cols-3 items-start gap-4 max-[1199px]:grid-cols-1">
         {(connections.data ?? []).map((connection) => (
           <ConnectionCard
             key={connection.connection_id}
@@ -132,20 +133,22 @@ function ConnectionCard({
   };
 
   return (
-    <section className="panel connection-card">
-      <div className="panel-head">
-        <div className="panel-title">
-          <h2>{copy.name}</h2>
-          <p>{copy.endpointHint}</p>
-        </div>
-        <StatusPill tone={connection.credential_configured ? "success" : "muted"}>
-          {connection.credential_configured ? "凭据已配置" : "凭据未配置"}
-        </StatusPill>
-      </div>
-      <div className="panel-body">
+    <>
+      <Panel
+        title={copy.name}
+        subtitle={copy.endpointHint}
+        actions={
+          <StatusPill tone={connection.credential_configured ? "success" : "muted"}>
+            {connection.credential_configured ? "凭据已配置" : "凭据未配置"}
+          </StatusPill>
+        }
+        className="min-w-0"
+        bodyClassName="flex flex-col gap-3"
+      >
         <Field label={copy.endpointLabel} hint="只保存地址，不接受内嵌秘密。">
-          <div className="input-action-row">
+          <div className="flex items-center gap-1.5">
             <TextInput
+              className="min-w-0 flex-1"
               value={endpoint}
               placeholder={connection.connection_id === "gushi" ? "https://…" : "本机地址或路径"}
               onChange={(event) => setEndpoint(event.currentTarget.value)}
@@ -165,8 +168,9 @@ function ConnectionCard({
           label="凭据"
           hint="只写入本机；读取接口只返回是否已配置，不回显秘密。"
         >
-          <div className="input-action-row">
+          <div className="flex items-center gap-1.5">
             <TextInput
+              className="min-w-0 flex-1"
               type="password"
               value={secret}
               autoComplete="new-password"
@@ -185,7 +189,7 @@ function ConnectionCard({
         </Field>
 
         {connection.credential_configured ? (
-          <div className="connection-credential-actions">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="danger"
               size="sm"
@@ -195,7 +199,7 @@ function ConnectionCard({
             >
               清除凭据
             </Button>
-            <span className="field-hint">清除后该连接需要重新配置凭据。</span>
+            <span className="text-micro text-muted">清除后该连接需要重新配置凭据。</span>
           </div>
         ) : null}
 
@@ -213,7 +217,7 @@ function ConnectionCard({
             </Button>
           </ErrorState>
         ) : null}
-      </div>
+      </Panel>
 
       <ConfirmDialog
         open={clearOpen}
@@ -227,6 +231,6 @@ function ConnectionCard({
           if (!clearCommand.pending) setClearOpen(false);
         }}
       />
-    </section>
+    </>
   );
 }

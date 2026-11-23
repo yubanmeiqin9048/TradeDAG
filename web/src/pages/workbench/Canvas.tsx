@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Graph, NodeResult, Strategy, Unit } from "../../api/types";
+import type { Graph, NodeConfig, NodeResult, Strategy, Unit } from "../../api/types";
 import { Icon } from "../../components/Icon";
 import { Button, StateDot, cx } from "../../components/ui";
 import { formatNumber } from "../../lib/format";
@@ -47,6 +47,18 @@ type PendingState = {
 };
 
 const GRID = 8;
+
+/** 节点类型对应的种类圆点着色；画布节点按种类区分，节点面板沿用默认主色。 */
+const KIND_DOT: Record<NodeConfig["kind"], string> = {
+  source: "before:bg-info",
+  positions: "before:bg-violet",
+  filter: "before:bg-[#dc6803]",
+  set: "before:bg-teal",
+  sort: "before:bg-[#6941c6]",
+  take: "before:bg-[#475467]",
+  buy: "before:bg-success",
+  sell: "before:bg-danger",
+};
 
 function snap(value: number): number {
   return Math.round(value / GRID) * GRID;
@@ -135,7 +147,7 @@ export function Canvas({
 
   return (
     <div
-      className="canvas"
+      className="relative min-h-0 flex-1 overflow-auto bg-[#fbfcfd] bg-[radial-gradient(circle_at_1px_1px,#dfe3ea_1px,transparent_0)] bg-size-[20px_20px]"
       ref={scrollRef}
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) {
@@ -146,7 +158,7 @@ export function Canvas({
     >
       <div style={{ position: "relative", width: bounds.width * zoom, height: bounds.height * zoom }}>
         <div
-          className="canvas-inner"
+          className="relative min-h-full min-w-full"
           style={{ width: bounds.width, height: bounds.height, transform: `scale(${zoom})`, transformOrigin: "0 0" }}
           onPointerDown={(event) => {
             if (event.target === event.currentTarget) {
@@ -156,7 +168,7 @@ export function Canvas({
           }}
         >
           <svg
-            className="canvas-svg"
+            className="absolute inset-0 h-full w-full overflow-visible"
             viewBox={`0 0 ${bounds.width} ${bounds.height}`}
             width={bounds.width}
             height={bounds.height}
@@ -171,14 +183,16 @@ export function Canvas({
               const source = nodesById.get(edge.source_node_id);
               const target = nodesById.get(edge.target_node_id);
               if (!source || !target) return null;
+              const highlighted = selectedEdgeId === edge.edge_id || problemEdgeId === edge.edge_id;
               return (
                 <path
                   key={edge.edge_id}
                   d={edgePath(source, target)}
                   className={cx(
-                    "edge",
-                    selectedEdgeId === edge.edge_id && "is-selected",
-                    problemEdgeId === edge.edge_id && "is-selected",
+                    "cursor-pointer fill-none [pointer-events:stroke]",
+                    highlighted
+                      ? "stroke-primary stroke-2"
+                      : "stroke-neutral-dot stroke-[1.5] hover:stroke-primary",
                   )}
                   markerEnd="url(#blueprint-arrow)"
                   onClick={(event) => {
@@ -194,7 +208,7 @@ export function Canvas({
             {pending ? (
               <path
                 d={`M ${pending.startX} ${pending.startY} C ${pending.startX + 34} ${pending.startY}, ${pending.x - 34} ${pending.y}, ${pending.x} ${pending.y}`}
-                className="edge is-pending"
+                className="cursor-pointer fill-none stroke-primary stroke-[1.5] [pointer-events:stroke] [stroke-dasharray:5_4]"
                 markerEnd="url(#blueprint-arrow)"
               />
             ) : null}
@@ -203,11 +217,20 @@ export function Canvas({
           {graph.nodes.map((node) => {
             const result = results.get(node.node_id);
             const selected = selectedNodeId === node.node_id;
+            const hasProblem = problemNodeId === node.node_id;
             const title = nodeTitle(node, strategies, units);
             return (
               <div
                 key={node.node_id}
-                className={cx("node", selected && "selected", problemNodeId === node.node_id && "has-problem")}
+                className={cx(
+                  "absolute h-[72px] w-[120px] touch-none rounded-md border bg-panel text-left shadow-[0_1px_2px_rgba(16,24,40,0.05)]",
+                  "pt-[7px] pr-[9px] pb-[6px] pl-[11px]",
+                  hasProblem
+                    ? "border-danger-border-strong"
+                    : selected
+                      ? "border-primary outline-2 outline-offset-1 outline-primary"
+                      : "border-line-strong hover:border-neutral-dot",
+                )}
                 data-kind={node.config.kind}
                 style={{ left: node.x, top: node.y }}
                 role="button"
@@ -236,25 +259,33 @@ export function Canvas({
                   }
                 }}
               >
-                <span className="node-kind">{nodeKindLabel(node.config.kind)}</span>
-                <span className="node-name" title={title}>
+                <span
+                  className={cx(
+                    "flex items-center gap-1 text-[10.5px] tracking-[0.03em] text-muted",
+                    "before:size-[5px] before:rounded-full before:bg-primary before:content-['']",
+                    KIND_DOT[node.config.kind],
+                  )}
+                >
+                  {nodeKindLabel(node.config.kind)}
+                </span>
+                <span className="mt-px block truncate text-body font-semibold" title={title}>
                   {title}
                 </span>
-                <span className="node-metric">
+                <span className="mt-[5px] flex items-baseline justify-between gap-1 text-[10.5px] text-muted [&_b]:font-num [&_b]:text-body [&_b]:font-semibold [&_b]:tabular-nums [&_b]:text-ink">
                   <span>{result ? nodeMetricLabel(node.config.kind) : "结果"}</span>
                   <b>{result ? formatNumber(result.total, 0) : "—"}</b>
                 </span>
-                <span className="node-state" title={result ? resultText(result.status) : "本轮未运行"}>
+                <span className="absolute top-[7px] right-[7px]" title={result ? resultText(result.status) : "本轮未运行"}>
                   <StateDot tone={result ? resultTone(result.status) : "unknown"} />
                 </span>
                 <span
-                  className="node-port in"
+                  className="absolute top-1/2 -left-[5px] z-[2] -mt-[5px] size-[10px] rounded-full border-[1.5px] border-line-strong bg-panel hover:border-primary"
                   data-input-node={node.node_id}
                   aria-hidden="true"
                   onPointerDown={(event) => event.stopPropagation()}
                 />
                 <span
-                  className="node-port out"
+                  className="absolute top-1/2 -right-[5px] z-[2] -mt-[5px] size-[10px] cursor-crosshair rounded-full border-[1.5px] border-line-strong bg-panel hover:border-primary hover:bg-primary"
                   aria-label={`从 ${title} 拖出连线`}
                   role="button"
                   tabIndex={-1}
@@ -274,12 +305,14 @@ export function Canvas({
       </div>
 
       {graph.nodes.length === 0 ? (
-        <div className="canvas-empty">
-          <div className="empty">
-            <Icon name="workflow" size={24} className="empty-icon" />
-            <h3>这张工作流还没有节点</h3>
-            <p>从来源或持仓起步，再连接筛选、排序、截取与买卖节点。保存后才会产生可触发的修订。</p>
-            <div className="empty-action">
+        <div className="absolute inset-0 flex items-center justify-center">
+          <div className="px-4 py-7 text-center text-muted">
+            <Icon name="workflow" size={24} className="text-neutral-dot" />
+            <h3 className="mt-2 text-base font-semibold text-ink">这张工作流还没有节点</h3>
+            <p className="mx-auto mt-1 max-w-[44ch] text-[11.5px] leading-[1.55]">
+              从来源或持仓起步，再连接筛选、排序、截取与买卖节点。保存后才会产生可触发的修订。
+            </p>
+            <div className="mt-3">
               <Button variant="primary" icon="plus" onClick={onAddNode}>
                 添加第一个节点
               </Button>

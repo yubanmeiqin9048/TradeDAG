@@ -24,6 +24,7 @@ import {
   type Completion,
   type CompletionKind,
   type FormulaToken,
+  type TokenKind,
 } from "../lib/formulaLanguage";
 import { cx } from "./ui";
 
@@ -34,7 +35,7 @@ export type FormulaTextProblem = {
   column?: number | null;
 };
 
-// 与 styles.css 中 .formula-code 的 line-height 保持一致，用于补全弹层定位。
+// 与编辑区行高（leading-[20px]）保持一致，用于补全弹层定位。
 const LINE_HEIGHT = 20;
 const WORD_CHAR = /[\p{L}\p{M}\p{N}_]/u;
 
@@ -47,6 +48,39 @@ const KIND_BADGES: Record<CompletionKind, string> = {
   variable: "变",
 };
 
+// 高亮层与输入层必须共享同一套排版：字体、12px 字号、20px 行高、8px 10px 内边距、pre 换行、4 字符 tab 与零字距。
+const CODE_LAYER =
+  "absolute inset-0 m-0 border-0 px-[10px] py-2 font-code text-[12px] leading-[20px] tracking-[0] " +
+  "whitespace-pre [overflow-wrap:normal] tab-4";
+
+const TOKEN_CLASS: Record<TokenKind, string> = {
+  space: "",
+  comment: "text-neutral-dot italic",
+  number: "text-[#c2410c]",
+  function: "text-[#1d4ed8] font-semibold",
+  field: "text-[#0e7490]",
+  keyword: "text-[#7c3aed] font-semibold",
+  parameter: "text-[#b45309]",
+  output: "text-[#047857] font-semibold",
+  variable: "text-[#4338ca]",
+  operator: "text-[#475467]",
+  punctuation: "text-neutral-dot",
+  unknown: "underline decoration-wavy decoration-[rgba(181,71,8,0.55)] underline-offset-[3px]",
+};
+
+// 出错 token 在原有着色上叠加底色与红色波浪线。
+const ERROR_TOKEN_CLASS =
+  "rounded-[2px] bg-danger-bg underline decoration-wavy decoration-danger underline-offset-[3px]";
+
+const KIND_CLASS: Record<CompletionKind, string> = {
+  function: "bg-[#e0eaff] text-[#1d4ed8]",
+  field: "bg-[#e0f2f5] text-[#0e7490]",
+  keyword: "bg-[#f1ebff] text-[#7c3aed]",
+  parameter: "bg-[#fff4e0] text-[#b45309]",
+  output: "bg-[#e3f7ee] text-[#047857]",
+  variable: "bg-[#eceefe] text-[#4338ca]",
+};
+
 type Marker = { pos: number; render: (key: string) => ReactNode };
 
 function renderTokens(tokens: FormulaToken[], markers: Marker[], errorToken: FormulaToken | undefined): ReactNode[] {
@@ -56,7 +90,7 @@ function renderTokens(tokens: FormulaToken[], markers: Marker[], errorToken: For
   let key = 0;
   for (const token of tokens) {
     const className =
-      token.kind === "space" ? undefined : cx("tok", `tok-${token.kind}`, token === errorToken && "is-error");
+      token.kind === "space" ? undefined : cx(TOKEN_CLASS[token.kind], token === errorToken && ERROR_TOKEN_CLASS);
     let cursor = token.start;
     for (; next < sorted.length && (sorted[next]?.pos ?? 0) < token.end; next += 1) {
       const pos = Math.max(sorted[next]?.pos ?? 0, cursor);
@@ -148,10 +182,13 @@ export function FormulaEditor({
         );
 
   const markers: Marker[] = [
-    { pos: caret, render: (key) => <span key={key} ref={caretMarkRef} className="formula-caret-mark" /> },
+    { pos: caret, render: (key) => <span key={key} ref={caretMarkRef} className="inline-block w-0" /> },
   ];
   if (errorOffset !== null && !errorToken) {
-    markers.push({ pos: errorOffset, render: (key) => <span key={key} className="formula-error-point" /> });
+    markers.push({
+      pos: errorOffset,
+      render: (key) => <span key={key} className="inline-block -mr-0.5 h-[20px] w-0.5 align-top bg-danger" />,
+    });
   }
 
   const syncScroll = () => {
@@ -302,23 +339,47 @@ export function FormulaEditor({
   const activeItem = items[activeIndex];
 
   return (
-    <div className={cx("formula-code", disabled && "is-disabled", marked && "has-error")}>
-      <div className="formula-code-gutter" aria-hidden="true">
+    <div
+      className={cx(
+        "grid grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(260px,auto)_auto] overflow-hidden",
+        "rounded-md border border-line-strong bg-[#fbfcfe] font-code text-[12px] leading-[20px]",
+        "focus-within:border-primary focus-within:shadow-[0_0_0_3px_rgba(37,99,235,0.12)]",
+        disabled && "bg-panel-subtle opacity-80",
+        marked && "border-danger focus-within:border-danger",
+      )}
+    >
+      <div
+        className={cx(
+          "min-w-[38px] overflow-hidden border-r border-line bg-panel-subtle py-2 pr-2 pl-1.5",
+          "text-right text-neutral-dot select-none",
+        )}
+        aria-hidden="true"
+      >
         <div ref={gutterRef}>
           {Array.from({ length: lineCount }, (_, index) => (
-            <div key={index} className={cx("formula-code-line", markedLine === index + 1 && "is-error")}>
+            <div
+              key={index}
+              className={cx(
+                "h-[20px] tabular-nums",
+                markedLine === index + 1 && "font-bold text-danger",
+              )}
+            >
               {index + 1}
             </div>
           ))}
         </div>
       </div>
-      <div className="formula-code-area">
-        <pre ref={preRef} className="formula-code-highlight" aria-hidden="true">
+      <div className="relative min-w-0">
+        <pre ref={preRef} className={cx(CODE_LAYER, "pointer-events-none overflow-hidden text-ink")} aria-hidden="true">
           {renderTokens(analysis.tokens, markers, errorToken)}
         </pre>
         <textarea
           ref={textareaRef}
-          className="formula-code-input"
+          className={cx(
+            CODE_LAYER,
+            "size-full resize-none overflow-auto bg-transparent text-transparent caret-ink outline-none",
+            "selection:bg-[rgba(37,99,235,0.22)] selection:text-transparent disabled:cursor-not-allowed",
+          )}
           value={value}
           disabled={disabled}
           spellCheck={false}
@@ -348,20 +409,26 @@ export function FormulaEditor({
         />
         {showing ? (
           <div
-            className="formula-complete"
+            className={cx(
+              "absolute z-20 w-[300px] overflow-hidden rounded-md border border-line-strong",
+              "bg-panel font-ui leading-[1.4] shadow-overlay",
+            )}
             style={{
               top: markPos.top - scroll.top + LINE_HEIGHT,
               left: Math.max(markPos.left - scroll.left - 6, 0),
             }}
           >
-            <ul id={listId} role="listbox" aria-label="补全候选" className="formula-complete-list">
+            <ul id={listId} role="listbox" aria-label="补全候选" className="m-0 max-h-[220px] list-none overflow-y-auto p-1">
               {items.map((item, index) => (
                 <li
                   key={`${item.kind}:${item.label}`}
                   id={`${listId}-${index}`}
                   role="option"
                   aria-selected={index === activeIndex}
-                  className={cx("formula-complete-item", index === activeIndex && "is-active")}
+                  className={cx(
+                    "flex cursor-pointer items-center gap-2 rounded-sm px-1.5 py-1",
+                    index === activeIndex && "bg-primary-soft",
+                  )}
                   onMouseDown={(event) => {
                     // 保持 textarea 焦点，避免 blur 先关闭弹层。
                     event.preventDefault();
@@ -369,40 +436,62 @@ export function FormulaEditor({
                   }}
                   onMouseEnter={() => setActive(index)}
                 >
-                  <span className={`formula-complete-kind kind-${item.kind}`} aria-hidden="true">
+                  <span
+                    className={cx(
+                      "inline-grid size-[18px] flex-none place-items-center rounded-sm text-micro font-bold",
+                      KIND_CLASS[item.kind],
+                    )}
+                    aria-hidden="true"
+                  >
                     {KIND_BADGES[item.kind]}
                   </span>
-                  <span className="formula-complete-label">{item.label}</span>
+                  <span className="truncate font-code text-[12px] text-ink">{item.label}</span>
                 </li>
               ))}
             </ul>
-            {activeItem ? <div className="formula-complete-detail">{activeItem.detail}</div> : null}
+            {activeItem ? (
+              <div className="border-t border-line bg-panel-subtle px-2.5 py-1.5 text-meta text-muted-strong">
+                {activeItem.detail}
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>
-      <div className="formula-code-status" id={statusId}>
+      <div
+        className={cx(
+          "col-span-full flex min-h-[26px] items-center justify-between gap-3 border-t border-line",
+          "bg-panel-subtle px-[10px] py-[3px] font-ui text-meta leading-[1.4] text-muted",
+        )}
+        id={statusId}
+      >
         {marked ? (
-          <span className="formula-code-error" role="status">
+          <span className="font-semibold text-danger" role="status">
             第 {marked.line} 行第 {marked.column ?? 1} 列 · {marked.message}
           </span>
         ) : signature ? (
-          <span className="formula-code-signature">
-            <span className="formula-code-fn">{signature.spec.name}</span>(
+          <span className="font-code text-ink-2">
+            <span className="font-semibold text-[#1d4ed8]">{signature.spec.name}</span>(
             {signature.spec.params.map((param, index) => (
               <span key={param}>
                 {index > 0 ? ", " : null}
-                <span className={cx(index === signature.argument && "is-current")}>{param}</span>
+                <span
+                  className={cx(
+                    index === signature.argument && "font-bold text-primary underline underline-offset-2",
+                  )}
+                >
+                  {param}
+                </span>
               </span>
             ))}
-            ) <span className="formula-code-summary">{signature.spec.summary}</span>
+            ) <span className="ml-1.5 font-ui text-muted">{signature.spec.summary}</span>
             {signature.argument >= signature.spec.params.length ? (
-              <span className="formula-code-warn">参数超过 {signature.spec.params.length} 个</span>
+              <span className="ml-2 font-ui text-warning">参数超过 {signature.spec.params.length} 个</span>
             ) : null}
           </span>
         ) : (
           <span>Ctrl+空格 补全 · Enter/Tab 接受 · Esc 关闭</span>
         )}
-        <span className="num formula-code-pos">
+        <span className="flex-none font-num text-neutral-dot tabular-nums">
           行 {position.line}，列 {position.column}
         </span>
       </div>

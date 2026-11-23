@@ -4,6 +4,7 @@ import type { FormulaSnapshot } from "../../api/types";
 import { useAsync } from "../../lib/useAsync";
 import { shortId } from "../../lib/format";
 import { Button, Dialog, ErrorState, Field, IdText, Kv, TextInput, TableSkeleton, EmptyState } from "../../components/ui";
+import { sectionStackClass, sectionTitleClass, tableClass, tableWrapClass } from "../../lib/styles";
 import { ADJUSTMENT_LABELS, PERIOD_LABELS } from "../../api/types";
 
 export function NameDialog({
@@ -90,7 +91,7 @@ export function SnapshotDialog({ snapshotId, onClose }: { snapshotId: string | n
       {snapshot.status === "loading" ? <TableSkeleton rows={4} columns={2} /> : null}
       {snapshot.status === "error" ? <ErrorState error={snapshot.error} onRetry={snapshot.reload} /> : null}
       {snapshot.data ? (
-        <div className="section-stack">
+        <div className={sectionStackClass}>
           <Kv
             items={[
               ["快照", <IdText key="snapshot" value={snapshot.data.snapshot_id} length={12} label="快照 ID" />],
@@ -114,17 +115,17 @@ export function SnapshotDialog({ snapshotId, onClose }: { snapshotId: string | n
             ]}
           />
           <div>
-            <div className="section-title">公式内容</div>
-            <pre className="code-block">{snapshot.data.definition.text || "（空）"}</pre>
+            <div className={sectionTitleClass}>公式内容</div>
+            <pre className="m-0 max-h-[220px] overflow-auto rounded-md border border-line bg-panel-subtle px-3 py-2.5 font-code text-[11.5px] leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere]">{snapshot.data.definition.text || "（空）"}</pre>
           </div>
           <div>
-            <div className="section-title">定义参数与输出</div>
-            <div className="section-stack">
+            <div className={sectionTitleClass}>定义参数与输出</div>
+            <div className={sectionStackClass}>
               {snapshot.data.definition.parameters.length === 0 ? (
                 <EmptyState title="没有参数" description="该快照没有声明参数。" />
               ) : (
-                <div className="table-wrap">
-                  <table className="table">
+                <div className={tableWrapClass}>
+                  <table className={tableClass}>
                     <thead>
                       <tr>
                         <th>参数</th>
@@ -148,11 +149,14 @@ export function SnapshotDialog({ snapshotId, onClose }: { snapshotId: string | n
                   </table>
                 </div>
               )}
-              <div className="section-title">输出</div>
+              <div className={sectionTitleClass}>输出</div>
               {snapshot.data.definition.outputs.map((output) => (
-                <div className="plan-mini-row" key={output.name}>
+                <div
+                  className="flex items-baseline justify-between gap-2 border-b border-line-soft pb-[5px] text-micro last:border-b-0 [&_b]:text-meta [&_b]:font-semibold"
+                  key={output.name}
+                >
                   <b>{output.name}</b>
-                  <span className="muted">{output.kind === "signal" ? "信号（0/1）" : "数值"}</span>
+                  <span className="text-muted">{output.kind === "signal" ? "信号（0/1）" : "数值"}</span>
                 </div>
               ))}
             </div>

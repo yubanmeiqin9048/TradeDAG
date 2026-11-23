@@ -1,4 +1,4 @@
-import { Tabs } from "../components/ui";
+import { Page, PageHeader, Tabs } from "../components/ui";
 import { go, useRoute } from "../lib/route";
 import { UnitsPanel } from "./units/UnitsPanel";
 import { AccountPanel } from "./units/AccountPanel";
@@ -13,20 +13,18 @@ export function UnitsPage() {
     rawTab === "account" || rawTab === "fee" ? rawTab : "units";
 
   return (
-    <div className="page units-page">
-      <div className="page-head">
-        <div>
-          <h1>交易单元与账本</h1>
-          <p className="page-desc">
-            单元现金与预占分开表达，账户快照只用于核对与资产归属；费率随计划固定，不覆盖历史证据。
-          </p>
-          <div className="page-meta">
+    <Page>
+      <PageHeader
+        title="交易单元与账本"
+        description="单元现金与预占分开表达，账户快照只用于核对与资产归属；费率随计划固定，不覆盖历史证据。"
+        meta={
+          <>
             <span>名额按不同证券计</span>
             <span>外部账户 ≠ 单元账本</span>
             <span>买入以元、卖出以股预占</span>
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <Tabs
         items={[
@@ -39,7 +37,7 @@ export function UnitsPage() {
         label="交易单元与账本分区"
       />
 
-      <div className="units-tab-body">
+      <div className="mt-4">
         <div hidden={tab !== "units"}>
           <UnitsPanel />
         </div>
@@ -50,6 +48,6 @@ export function UnitsPage() {
           <FeePanel />
         </div>
       </div>
-    </div>
+    </Page>
   );
 }

@@ -15,11 +15,38 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { errorCode, errorContext, errorMessage, shortId } from "../lib/format";
+import {
+  buttonClass,
+  countBadgeClass,
+  cx,
+  fieldClass,
+  fieldErrorClass,
+  fieldHintClass,
+  fieldLabelClass,
+  iconButtonClass,
+  inputClass,
+  kvClass,
+  kvRowClass,
+  pageActionsClass,
+  pageClass,
+  pageDescClass,
+  pageHeadClass,
+  pageMetaClass,
+  pageTitleClass,
+  panelActionsClass,
+  panelClass,
+  panelHeadClass,
+  panelTitleClass,
+  selectClass,
+  tableWrapClass,
+  textareaClass,
+  confirmBodyClass,
+  type ButtonVariant,
+  type IconButtonTone,
+} from "../lib/styles";
 import { Icon, type IconName } from "./Icon";
 
-export function cx(...values: Array<string | false | null | undefined>): string {
-  return values.filter(Boolean).join(" ");
-}
+export { cx };
 
 export type Tone = "neutral" | "info" | "success" | "warning" | "danger" | "unknown" | "muted";
 
@@ -34,7 +61,7 @@ const toneIcon: Record<Tone, IconName> = {
 };
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "secondary" | "ghost" | "danger" | "link";
+  variant?: ButtonVariant;
   size?: "sm" | "md";
   loading?: boolean;
   icon?: IconName;
@@ -54,12 +81,17 @@ export function Button({
   return (
     <button
       type={type}
-      className={cx("btn", `btn-${variant}`, size === "sm" && "btn-sm", className)}
+      className={cx(buttonClass(variant, size), className)}
+      data-variant={variant}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       {...rest}
     >
-      {loading ? <span className="spinner" aria-hidden="true" /> : icon ? <Icon name={icon} size={14} /> : null}
+      {loading ? (
+        <span className="size-3 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden="true" />
+      ) : icon ? (
+        <Icon name={icon} size={14} />
+      ) : null}
       {children}
     </button>
   );
@@ -69,18 +101,12 @@ type IconButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   icon: IconName;
   label: string;
   size?: number;
-  tone?: "default" | "danger" | "muted";
+  tone?: IconButtonTone;
 };
 
 export function IconButton({ icon, label, size = 16, tone = "default", className, type = "button", ...rest }: IconButtonProps) {
   return (
-    <button
-      type={type}
-      className={cx("icon-btn", `icon-btn-${tone}`, className)}
-      aria-label={label}
-      title={label}
-      {...rest}
-    >
+    <button type={type} className={cx(iconButtonClass(tone), className)} aria-label={label} title={label} {...rest}>
       <Icon name={icon} size={size} />
     </button>
   );
@@ -100,26 +126,26 @@ export function Field({
   className?: string;
 }) {
   return (
-    <label className={cx("field", className)}>
-      <span className="field-label">{label}</span>
+    <label className={cx(fieldClass, className)}>
+      <span className={fieldLabelClass}>{label}</span>
       {children}
-      {hint ? <span className="field-hint">{hint}</span> : null}
-      {error ? <span className="field-error">{error}</span> : null}
+      {hint ? <span className={fieldHintClass}>{hint}</span> : null}
+      {error ? <span className={fieldErrorClass}>{error}</span> : null}
     </label>
   );
 }
 
 export function TextInput({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className={cx("input", className)} {...rest} />;
+  return <input className={cx(inputClass, className)} {...rest} />;
 }
 
 export function TextArea({ className, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea className={cx("input", "textarea", className)} {...rest} />;
+  return <textarea className={cx(textareaClass, className)} {...rest} />;
 }
 
 export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select className={cx("input", "select", className)} {...rest}>
+    <select className={cx(selectClass, className)} {...rest}>
       {children}
     </select>
   );
@@ -139,15 +165,28 @@ export function Checkbox({
   name?: string;
 }) {
   return (
-    <label className={cx("checkbox", disabled && "is-disabled")}>
+    <label
+      className={cx(
+        "relative inline-flex cursor-pointer select-none items-center gap-1.5 text-meta text-ink-2",
+        disabled && "cursor-not-allowed opacity-55",
+      )}
+    >
       <input
         type="checkbox"
+        className="peer absolute size-px opacity-0"
         name={name}
         checked={checked}
         disabled={disabled}
         onChange={(event) => onChange(event.currentTarget.checked)}
       />
-      <span className="checkbox-box" aria-hidden="true">
+      <span
+        className={cx(
+          "inline-flex size-3.5 flex-none items-center justify-center rounded-sm border border-line-strong bg-white text-white",
+          "peer-checked:border-primary peer-checked:bg-primary",
+          "peer-focus-visible:outline-2 peer-focus-visible:outline-offset-1 peer-focus-visible:outline-primary",
+        )}
+        aria-hidden="true"
+      >
         {checked ? <Icon name="check" size={11} /> : null}
       </span>
       <span>{label}</span>
@@ -173,11 +212,19 @@ export function Switch({
       aria-checked={checked}
       aria-label={label}
       title={label}
-      className={cx("switch", checked && "is-on")}
+      className={cx(
+        "relative h-4 w-7 flex-none cursor-pointer rounded-full border-0 p-0 disabled:cursor-not-allowed disabled:opacity-50",
+        checked ? "bg-primary" : "bg-line-strong",
+      )}
       onClick={() => onChange(!checked)}
       disabled={disabled}
     >
-      <span className="switch-knob" />
+      <span
+        className={cx(
+          "absolute top-0.5 size-3 rounded-full bg-white shadow-[0_1px_2px_rgba(16,24,40,0.18)] transition-[left] duration-150",
+          checked ? "left-3.5" : "left-0.5",
+        )}
+      />
     </button>
   );
 }
@@ -221,7 +268,13 @@ export function Tabs({
   };
 
   return (
-    <div ref={listRef} className={cx("tabs", className)} role="tablist" aria-label={label} onKeyDown={handleKeyDown}>
+    <div
+      ref={listRef}
+      className={cx("flex items-center gap-4 overflow-x-auto border-b border-line", className)}
+      role="tablist"
+      aria-label={label}
+      onKeyDown={handleKeyDown}
+    >
       {items.map((item) => (
         <button
           key={item.id}
@@ -230,17 +283,35 @@ export function Tabs({
           data-tab-id={item.id}
           aria-selected={item.id === value}
           tabIndex={item.id === focusId ? 0 : -1}
-          className={cx("tab", item.id === value && "is-active")}
+          className={cx(
+            "inline-flex cursor-pointer items-center gap-[5px] whitespace-nowrap border-0 border-b-2 border-transparent bg-transparent pt-2 pb-[7px] text-[11.5px] text-muted",
+            "hover:text-ink disabled:cursor-not-allowed disabled:opacity-50",
+            "aria-selected:border-primary aria-selected:font-medium aria-selected:text-ink",
+          )}
           onClick={() => onChange(item.id)}
           disabled={item.disabled}
         >
           {item.label}
-          {item.count !== undefined ? <span className="tab-count">{item.count}</span> : null}
+          {item.count !== undefined ? (
+            <span className="inline-flex h-[15px] min-w-4 items-center justify-center rounded-full bg-hover px-1 font-num text-micro text-muted">
+              {item.count}
+            </span>
+          ) : null}
         </button>
       ))}
     </div>
   );
 }
+
+const PILL_TONES: Record<Tone, string> = {
+  neutral: "border-line bg-hover text-[#475467]",
+  info: "border-info-border bg-info-bg text-info",
+  success: "border-success-border bg-success-bg text-success",
+  warning: "border-warning-border bg-warning-bg text-warning",
+  danger: "border-danger-border bg-danger-bg text-danger",
+  unknown: "border-dashed border-danger-border-strong bg-white text-danger",
+  muted: "border-line bg-transparent text-muted",
+};
 
 export function StatusPill({
   tone = "neutral",
@@ -256,15 +327,38 @@ export function StatusPill({
   className?: string;
 }) {
   return (
-    <span className={cx("pill", `pill-${tone}`, className)} title={title}>
+    <span
+      className={cx(
+        "inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-full border px-[7px] text-micro leading-none font-medium",
+        PILL_TONES[tone],
+        className,
+      )}
+      title={title}
+    >
       {icon ? <Icon name={icon} size={12} /> : null}
       <span>{children}</span>
     </span>
   );
 }
 
+const DOT_TONES: Record<Tone, string> = {
+  neutral: "bg-neutral-dot",
+  muted: "bg-neutral-dot",
+  info: "bg-primary",
+  success: "bg-[#12b76a]",
+  warning: "bg-[#f79009]",
+  danger: "bg-[#f04438]",
+  unknown: "border border-neutral-dot bg-transparent",
+};
+
 export function StateDot({ tone = "neutral", title }: { tone?: Tone; title?: string }) {
-  return <span className={cx("state-dot", `state-dot-${tone}`)} title={title} aria-hidden={title ? undefined : true} />;
+  return (
+    <span
+      className={cx("inline-block size-[7px] flex-none rounded-full", DOT_TONES[tone])}
+      title={title}
+      aria-hidden={title ? undefined : true}
+    />
+  );
 }
 
 export function Panel({
@@ -285,17 +379,17 @@ export function Panel({
   flush?: boolean;
 }) {
   return (
-    <section className={cx("panel", className)}>
+    <section className={cx(panelClass, className)}>
       {title || actions ? (
-        <header className="panel-head">
-          <div className="panel-title">
+        <header className={panelHeadClass}>
+          <div className={panelTitleClass}>
             {title ? <h2>{title}</h2> : null}
             {subtitle ? <p>{subtitle}</p> : null}
           </div>
-          {actions ? <div className="panel-actions">{actions}</div> : null}
+          {actions ? <div className={panelActionsClass}>{actions}</div> : null}
         </header>
       ) : null}
-      <div className={cx("panel-body", flush && "is-flush", bodyClassName)}>{children}</div>
+      <div className={cx(!flush && "p-3.5", bodyClassName)}>{children}</div>
     </section>
   );
 }
@@ -312,19 +406,24 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="page-head">
+    <header className={pageHeadClass}>
       <div>
-        <h1>{title}</h1>
-        {description ? <p className="page-desc">{description}</p> : null}
-        {meta ? <div className="page-meta">{meta}</div> : null}
+        <h1 className={pageTitleClass}>{title}</h1>
+        {description ? <p className={pageDescClass}>{description}</p> : null}
+        {meta ? <div className={pageMetaClass}>{meta}</div> : null}
       </div>
-      {actions ? <div className="page-actions">{actions}</div> : null}
+      {actions ? <div className={pageActionsClass}>{actions}</div> : null}
     </header>
   );
 }
 
+/** 页面滚动容器；页面根元素使用，统一内边距与滚动行为。 */
+export function Page({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cx(pageClass, className)}>{children}</div>;
+}
+
 export function TableWrap({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cx("table-wrap", className)}>{children}</div>;
+  return <div className={cx(tableWrapClass, className)}>{children}</div>;
 }
 
 export function Pagination({
@@ -345,11 +444,9 @@ export function Pagination({
   const start = total === 0 ? 0 : first + 1;
   const end = Math.min(first + limit, total);
   return (
-    <div className="pagination">
-      <span className="pagination-text">
-        {total === 0 ? "0 条" : `${start}–${end} / 共 ${total} 条`}
-      </span>
-      <div className="pagination-actions">
+    <div className="flex items-center justify-between gap-3 border-t border-line px-3 py-2 text-meta text-muted">
+      <span className="font-num tabular-nums">{total === 0 ? "0 条" : `${start}–${end} / 共 ${total} 条`}</span>
+      <div className="flex gap-1.5">
         <Button size="sm" disabled={disabled || offset <= 0} onClick={() => onChange(Math.max(0, offset - limit))}>
           上一页
         </Button>
@@ -363,11 +460,19 @@ export function Pagination({
 
 export function TableSkeleton({ rows = 5, columns = 6 }: { rows?: number; columns?: number }) {
   return (
-    <div className="skeleton-table" aria-label="正在加载" role="status">
+    <div className="px-3 py-2.5" aria-label="正在加载" role="status">
       {Array.from({ length: rows }, (_, row) => (
-        <div className="skeleton-row" key={row} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+        <div
+          className="grid gap-3 border-b border-line-soft py-[9px]"
+          key={row}
+          style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+        >
           {Array.from({ length: columns }, (_, column) => (
-            <span className="skeleton" key={column} style={{ width: `${50 + ((row + column) % 4) * 12}%` }} />
+            <span
+              className="inline-block h-2.5 animate-shimmer rounded-sm bg-[linear-gradient(90deg,#eef1f4_25%,#e4e7ec_37%,#eef1f4_63%)] bg-size-[400%_100%]"
+              key={column}
+              style={{ width: `${50 + ((row + column) % 4) * 12}%` }}
+            />
           ))}
         </div>
       ))}
@@ -387,14 +492,27 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="empty">
-      <Icon name={icon} size={22} className="empty-icon" />
-      <h3>{title}</h3>
-      {description ? <p>{description}</p> : null}
-      {action ? <div className="empty-action">{action}</div> : null}
+    <div className="px-4 py-7 text-center text-muted">
+      <Icon name={icon} size={22} className="text-neutral-dot" />
+      <h3 className="mt-2 text-base font-semibold text-ink">{title}</h3>
+      {description ? <p className="mx-auto mt-1 max-w-[44ch] text-[11.5px] leading-[1.55]">{description}</p> : null}
+      {action ? <div className="mt-3">{action}</div> : null}
     </div>
   );
 }
+
+const NOTICE_TONES: Record<Tone, string> = {
+  info: "border-info-border bg-info-bg text-info",
+  success: "border-success-border bg-success-bg text-success",
+  warning: "border-warning-border bg-warning-bg text-warning",
+  danger: "border-danger-border bg-danger-bg text-danger",
+  neutral: "border-line bg-panel-subtle text-ink-2",
+  muted: "border-line bg-panel-subtle text-ink-2",
+  unknown: "border-dashed border-danger-border-strong bg-danger-bg text-danger",
+};
+
+// 彩色提示的正文沿用提示色；中性与未知提示的正文用正文色，标题保留提示色。
+const NOTICE_BODY_INHERITS = new Set<Tone>(["info", "success", "warning", "danger"]);
 
 export function Notice({
   tone = "info",
@@ -402,20 +520,26 @@ export function Notice({
   children,
   actions,
   icon,
+  className,
 }: {
   tone?: Tone;
   title?: ReactNode;
   children?: ReactNode;
   actions?: ReactNode;
   icon?: IconName;
+  /** 仅用于外边距等布局调整；色调由 tone 决定 */
+  className?: string;
 }) {
   return (
-    <div className={cx("notice", `notice-${tone}`)} role={tone === "danger" || tone === "warning" ? "alert" : "status"}>
-      <Icon name={icon ?? toneIcon[tone]} size={16} className="notice-icon" />
-      <div className="notice-body">
-        {title ? <strong>{title}</strong> : null}
-        {children ? <div>{children}</div> : null}
-        {actions ? <div className="notice-actions">{actions}</div> : null}
+    <div
+      className={cx("flex gap-2 rounded-md border px-3 py-2.5 text-[11.5px] leading-[1.55]", NOTICE_TONES[tone], className)}
+      role={tone === "danger" || tone === "warning" ? "alert" : "status"}
+    >
+      <Icon name={icon ?? toneIcon[tone]} size={16} className="mt-px flex-none" />
+      <div className="min-w-0">
+        {title ? <strong className="block text-[11.5px] font-semibold">{title}</strong> : null}
+        {children ? <div className={NOTICE_BODY_INHERITS.has(tone) ? undefined : "text-ink-2"}>{children}</div> : null}
+        {actions ? <div className="mt-2 flex gap-2">{actions}</div> : null}
       </div>
     </div>
   );
@@ -438,11 +562,13 @@ export function ErrorState({
   onRetry,
   retryLabel = "重试",
   children,
+  className,
 }: {
   error: unknown;
   onRetry?: () => void;
   retryLabel?: string;
   children?: ReactNode;
+  className?: string;
 }) {
   const code = errorCode(error);
   const hint = code ? problemHints[code] : undefined;
@@ -463,6 +589,7 @@ export function ErrorState({
     <Notice
       tone={code === "commit_unknown" || code === "timeout" ? "warning" : "danger"}
       title={title}
+      className={className}
       actions={
         <>
           {onRetry ? (
@@ -475,9 +602,9 @@ export function ErrorState({
       }
     >
       <div>{errorMessage(error)}</div>
-      {hint ? <div className="notice-hint">{hint}</div> : null}
+      {hint ? <div className="mt-[3px] text-muted">{hint}</div> : null}
       {context.length > 0 ? (
-        <ul className="notice-context">
+        <ul className="mt-1 ml-3.5 list-disc p-0 text-micro text-muted">
           {context.map((item) => (
             <li key={item}>{item}</li>
           ))}
@@ -526,8 +653,8 @@ export function Dialog({
     // 原生 showModal 会聚焦首个可聚焦元素（右上角关闭）；改为显式标记、首个表单控件或主操作。
     const initial =
       dialog.querySelector<HTMLElement>("[data-autofocus]:not(:disabled)") ??
-      dialog.querySelector<HTMLElement>(".dialog-body :is(input, select, textarea):not(:disabled)") ??
-      dialog.querySelector<HTMLElement>(".dialog-foot .btn-primary:not(:disabled)");
+      dialog.querySelector<HTMLElement>("[data-dialog-body] :is(input, select, textarea):not(:disabled)") ??
+      dialog.querySelector<HTMLElement>('[data-dialog-foot] [data-variant="primary"]:not(:disabled)');
     initial?.focus();
     return () => {
       if (dialog.open) dialog.close();
@@ -551,7 +678,7 @@ export function Dialog({
   return createPortal(
     <dialog
       ref={ref}
-      className="dialog"
+      className="m-auto max-w-[calc(100vw-32px)] rounded-lg border border-line bg-panel p-0 text-ink shadow-overlay backdrop:bg-[rgba(16,24,40,0.42)]"
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       style={{ width }}
@@ -559,15 +686,29 @@ export function Dialog({
         if (dismissible && event.target === ref.current) onClose();
       }}
     >
-      <div className="dialog-head">
+      <div className="flex items-start justify-between gap-3 px-4 pt-4">
         <div>
-          <h2 id={titleId}>{title}</h2>
-          {description ? <p id={descriptionId}>{description}</p> : null}
+          <h2 id={titleId} className="text-[15px] font-semibold">
+            {title}
+          </h2>
+          {description ? (
+            <p id={descriptionId} className="mt-[3px] text-[11.5px] text-muted">
+              {description}
+            </p>
+          ) : null}
         </div>
         {dismissible ? <IconButton icon="close" label="关闭" onClick={onClose} /> : null}
       </div>
-      {children ? <div className="dialog-body">{children}</div> : null}
-      {footer ? <footer className="dialog-foot">{footer}</footer> : null}
+      {children ? (
+        <div data-dialog-body className="flex max-h-[calc(100vh-220px)] flex-col gap-3 overflow-auto p-4">
+          {children}
+        </div>
+      ) : null}
+      {footer ? (
+        <footer data-dialog-foot className="flex justify-end gap-2 border-t border-line px-4 py-3">
+          {footer}
+        </footer>
+      ) : null}
     </dialog>,
     document.body,
   );
@@ -633,7 +774,7 @@ export function ConfirmDialog({
         </>
       }
     >
-      {children ? <div className="confirm-body">{children}</div> : null}
+      {children ? <div className={confirmBodyClass}>{children}</div> : null}
       {requireText ? (
         <Field label={`输入「${requireText}」以继续`}>
           <TextInput
@@ -657,6 +798,13 @@ export type ToastMessage = {
 
 type ToastEntry = ToastMessage & { id: number };
 
+const TOAST_ICON_TONES: Partial<Record<Tone, string>> = {
+  success: "text-success",
+  warning: "text-warning",
+  danger: "text-danger",
+  info: "text-info",
+};
+
 const ToastContext = createContext<{ push: (message: ToastMessage) => void } | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -679,12 +827,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ push }}>
       {children}
-      <div className="toast-stack" aria-live="polite">
+      <div className="pointer-events-none fixed right-4 bottom-4 z-[100] flex w-80 flex-col gap-2" aria-live="polite">
         {toasts.map((toast) => (
-          <div key={toast.id} className={cx("toast", `toast-${toast.tone ?? "neutral"}`)} role="status">
-            <Icon name={toneIcon[toast.tone ?? "neutral"]} size={16} className="toast-icon" />
-            <div className="toast-body">
-              <strong>{toast.title}</strong>
+          <div
+            key={toast.id}
+            className="pointer-events-auto flex items-start gap-2 rounded-md border border-line bg-panel px-2.5 py-[9px] text-[11.5px] shadow-overlay"
+            role="status"
+          >
+            <Icon
+              name={toneIcon[toast.tone ?? "neutral"]}
+              size={16}
+              className={cx("mt-px flex-none", TOAST_ICON_TONES[toast.tone ?? "neutral"])}
+            />
+            <div className="min-w-0 flex-1">
+              <strong className="block text-[11.5px] font-semibold">{toast.title}</strong>
               {toast.description ? <div>{toast.description}</div> : null}
             </div>
             <IconButton icon="close" label="关闭提示" size={14} onClick={() => remove(toast.id)} />
@@ -703,7 +859,7 @@ export function useToast() {
 
 export function IdText({ value, length = 8, label = "ID" }: { value: string | null | undefined; length?: number; label?: string }) {
   const [copied, setCopied] = useState(false);
-  if (!value) return <span className="muted">—</span>;
+  if (!value) return <span className="text-muted">—</span>;
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(value);
@@ -714,12 +870,15 @@ export function IdText({ value, length = 8, label = "ID" }: { value: string | nu
     }
   };
   return (
-    <span className="id-text">
-      <code title={value}>{shortId(value, length)}</code>
+    <span className="inline-flex max-w-full items-center gap-0.5">
+      <code title={value} className="overflow-hidden text-ellipsis font-code text-micro text-muted">
+        {shortId(value, length)}
+      </code>
       <IconButton
         icon={copied ? "check" : "copy"}
         label={copied ? "已复制" : `复制${label}`}
         size={12}
+        className="size-5"
         onClick={copy}
       />
     </span>
@@ -728,9 +887,9 @@ export function IdText({ value, length = 8, label = "ID" }: { value: string | nu
 
 export function Kv({ items }: { items: Array<[ReactNode, ReactNode]> }) {
   return (
-    <dl className="kv">
+    <dl className={kvClass}>
       {items.map(([label, value], index) => (
-        <div className="kv-row" key={index}>
+        <div className={kvRowClass} key={index}>
           <dt>{label}</dt>
           <dd>{value}</dd>
         </div>
@@ -740,5 +899,5 @@ export function Kv({ items }: { items: Array<[ReactNode, ReactNode]> }) {
 }
 
 export function CountBadge({ value }: { value: number | string }) {
-  return <span className="count-badge">{value}</span>;
+  return <span className={countBadgeClass}>{value}</span>;
 }

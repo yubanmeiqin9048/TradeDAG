@@ -2,6 +2,7 @@ import type { FormulaDefinition, FormulaUse } from "../../api/types";
 import { ADJUSTMENT_LABELS, PERIOD_LABELS } from "../../api/types";
 import { Checkbox, Field, Select, TextInput } from "../../components/ui";
 import { defaultFormulaUse } from "./helpers";
+import { cx, formGridClass, formStackClass } from "../../lib/styles";
 
 export function FormulaUseEditor({
   value,
@@ -25,7 +26,7 @@ export function FormulaUseEditor({
   };
 
   return (
-    <div className="form-stack">
+    <div className={formStackClass}>
       <Field label="公式">
         <Select value={value.formula_id} onChange={(event) => chooseFormula(event.currentTarget.value)}>
           <option value="">选择公式</option>
@@ -41,10 +42,10 @@ export function FormulaUseEditor({
       </Field>
 
       {!definition && value.formula_id ? (
-        <div className="field-hint">该公式未出现在公式库列表中；保存时仍会由服务端校验引用。</div>
+        <div className="text-micro text-muted">该公式未出现在公式库列表中；保存时仍会由服务端校验引用。</div>
       ) : null}
 
-      <div className="form-grid">
+      <div className={formGridClass}>
         <Field label="选定输出">
           <Select
             value={value.output}
@@ -81,7 +82,7 @@ export function FormulaUseEditor({
       </div>
 
       {definition && definition.parameters.length > 0 ? (
-        <div className="form-grid">
+        <div className={formGridClass}>
           {definition.parameters.map((parameter) => (
             <Field key={parameter.name} label={`${parameter.name}（${parameter.kind === "integer" ? "整数" : "数值"}）`}>
               <TextInput
@@ -105,9 +106,9 @@ export function FormulaUseEditor({
         </div>
       ) : null}
 
-      <details className="inline-details">
+      <details className="border-t border-line pt-1.5 [&>summary]:cursor-pointer [&>summary]:text-micro [&>summary]:text-muted">
           <summary>输入口径</summary>
-          <div className="form-grid" style={{ marginTop: 8 }}>
+          <div className={cx(formGridClass, "mt-2")}>
             <Field label="复权">
               <Select
                 value={value.inputs.adjustment}

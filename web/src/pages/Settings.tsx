@@ -1,5 +1,5 @@
 import { go, useRoute } from "../lib/route";
-import { Tabs } from "../components/ui";
+import { Page, PageHeader, Tabs } from "../components/ui";
 import { ConnectionsPanel } from "./settings/ConnectionsPanel";
 import { BackupsPanel } from "./settings/BackupsPanel";
 
@@ -10,20 +10,18 @@ export function SettingsPage() {
   const tab: SettingsTab = route.tab === "backups" ? "backups" : "connections";
 
   return (
-    <div className="page settings-page">
-      <div className="page-head">
-        <div>
-          <h1>设置</h1>
-          <p className="page-desc">
-            管理本机连接、凭据与备份。凭据只写入不回显；备份恢复只创建隔离副本，不覆盖当前现场。
-          </p>
-          <div className="page-meta">
+    <Page>
+      <PageHeader
+        title="设置"
+        description="管理本机连接、凭据与备份。凭据只写入不回显；备份恢复只创建隔离副本，不覆盖当前现场。"
+        meta={
+          <>
             <span>仅本机回环访问</span>
             <span>已配置 ≠ 连接通过</span>
             <span>恢复 ≠ 切换运行目录</span>
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <Tabs
         items={[
@@ -35,7 +33,7 @@ export function SettingsPage() {
         label="设置分区"
       />
 
-      <div className="settings-tab-body">
+      <div className="mt-4">
         <div hidden={tab !== "connections"}>
           <ConnectionsPanel />
         </div>
@@ -43,6 +41,6 @@ export function SettingsPage() {
           <BackupsPanel />
         </div>
       </div>
-    </div>
+    </Page>
   );
 }
