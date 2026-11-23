@@ -29,7 +29,7 @@ class Control:
         self.fills = "证券代码\t市场\t操作\t合同编号\t委托日期\t成交日期\t成交编号\t成交数量\t成交金额\n"
 
     def identity(self, context: CommandContext) -> QueryIdentity:
-        return QueryIdentity("test", self.clock.at.date())
+        return QueryIdentity("test")
 
     def balance(self, context: CommandContext) -> str:
         return "60000"
@@ -82,7 +82,7 @@ def test_matching_contract_from_different_account_is_not_evidence(tmp_path: Path
     (p,) = ex.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
     o = ex.confirm_plan(p.plan_id)
     control.orders += "600001\tSH\t买入\t0007\t20261120\t5900\t0\t10.00\t已报\t5900\t0\n"
-    monkeypatch.setattr(control, "identity", lambda ctx: QueryIdentity("another", scene.clock.at.date()))
+    monkeypatch.setattr(control, "identity", lambda ctx: QueryIdentity("another"))
     rebound = WorkbenchXiadanTerminal(scene.db, "another", scene.clock, control=control)
     reopened = WorkbenchExecution(scene.db, scene.gate, scene.books, scene.market, rebound, scene.clock)
     observed = reopened.query_order(o.order_id)

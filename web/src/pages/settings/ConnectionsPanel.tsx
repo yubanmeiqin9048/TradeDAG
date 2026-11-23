@@ -16,22 +16,39 @@ import {
 
 const CONNECTION_COPY: Record<
   ConnectionId,
-  { name: string; endpointLabel: string; endpointHint: string }
+  {
+    name: string;
+    endpointLabel: string;
+    endpointHint: string;
+    credentialLabel: string;
+    credentialHint: string;
+    credentialNoun: string;
+  }
 > = {
   gushi: {
     name: "来源服务 gushi",
     endpointLabel: "API 地址",
     endpointHint: "用于候选来源；地址不得内嵌凭据。",
+    credentialLabel: "API 令牌",
+    credentialHint: "只写入本机；读取接口只返回是否已配置，不回显秘密。",
+    credentialNoun: "令牌",
   },
   eltdx: {
     name: "行情服务 eltdx",
     endpointLabel: "行情地址",
     endpointHint: "用于实时行情与历史 K 线读取。",
+    credentialLabel: "凭据",
+    credentialHint: "只写入本机；读取接口只返回是否已配置，不回显秘密。",
+    credentialNoun: "凭据",
   },
   xiadan: {
     name: "交易终端 xiadan",
     endpointLabel: "终端位置",
-    endpointHint: "本机终端位置或窗口标识；不包含口令。",
+    endpointHint: "xiadan.exe 的绝对路径；保存后重启生效。",
+    credentialLabel: "资金账号",
+    credentialHint:
+      "填写终端窗口显示的完整资金账号，用于核对会话归属；不要填交易密码。保存、更换后重启生效。",
+    credentialNoun: "资金账号",
   },
 };
 
@@ -139,7 +156,9 @@ function ConnectionCard({
           <p>{copy.endpointHint}</p>
         </div>
         <StatusPill tone={connection.credential_configured ? "success" : "muted"}>
-          {connection.credential_configured ? "凭据已配置" : "凭据未配置"}
+          {connection.credential_configured
+            ? `${copy.credentialNoun}已配置`
+            : `${copy.credentialNoun}未配置`}
         </StatusPill>
       </div>
       <div className="panel-body">
@@ -161,16 +180,17 @@ function ConnectionCard({
           </div>
         </Field>
 
-        <Field
-          label="凭据"
-          hint="只写入本机；读取接口只返回是否已配置，不回显秘密。"
-        >
+        <Field label={copy.credentialLabel} hint={copy.credentialHint}>
           <div className="input-action-row">
             <TextInput
               type="password"
               value={secret}
               autoComplete="new-password"
-              placeholder={connection.credential_configured ? "输入新凭据以替换" : "输入凭据"}
+              placeholder={
+                connection.credential_configured
+                  ? `输入新${copy.credentialLabel}以替换`
+                  : `输入${copy.credentialLabel}`
+              }
               onChange={(event) => setSecret(event.currentTarget.value)}
             />
             <Button
@@ -193,9 +213,9 @@ function ConnectionCard({
               onClick={() => setClearOpen(true)}
               disabled={clearCommand.pending}
             >
-              清除凭据
+              清除{copy.credentialNoun}
             </Button>
-            <span className="field-hint">清除后该连接需要重新配置凭据。</span>
+            <span className="field-hint">清除后该连接需要重新配置{copy.credentialNoun}。</span>
           </div>
         ) : null}
 
@@ -217,9 +237,9 @@ function ConnectionCard({
 
       <ConfirmDialog
         open={clearOpen}
-        title="清除这个连接的凭据？"
-        description={`${copy.name} 的凭据将从本机移除；读取接口仍只显示“未配置”。`}
-        confirmLabel="清除凭据"
+        title={`清除这个连接的${copy.credentialNoun}？`}
+        description={`${copy.name} 的${copy.credentialNoun}将从本机移除；读取接口仍只显示“未配置”。`}
+        confirmLabel={`清除${copy.credentialNoun}`}
         tone="danger"
         pending={clearCommand.pending}
         onConfirm={clearCredential}
