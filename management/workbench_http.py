@@ -10,7 +10,7 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import TypeAdapter, ValidationError
 
-from contracts.workbench.common import Problem, Rejected
+from contracts.common import Problem, Rejected
 from management.workbench_api import OPERATIONS
 
 OPS = {op.name: op for op in OPERATIONS}

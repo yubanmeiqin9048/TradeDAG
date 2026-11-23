@@ -3,11 +3,11 @@ from sqlite3 import Connection
 
 import pytest
 
-from contracts.workbench.common import Rejected
-from contracts.workbench.data import InputSpec
-from contracts.workbench.formulas import FormulaUse, Reference
-from factors.workbench import FormulaService, initialize_tables
-from factors.workbench.samples import SAMPLES
+from contracts.common import Rejected
+from contracts.data import InputSpec
+from contracts.formulas import FormulaUse, Reference
+from factors import FormulaService, initialize_tables
+from factors.samples import SAMPLES
 from storage.workbench import WorkbenchDatabase
 
 BREAKOUT = next(d for d in SAMPLES if d.formula_id == "builtin-volume-breakout")
@@ -83,8 +83,8 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(library):
     from fastapi.testclient import TestClient
     from pydantic import TypeAdapter
 
-    from contracts.workbench.formulas import Definition
-    from factors.workbench.api import create_router
+    from contracts.formulas import Definition
+    from factors.api import create_router
 
     class Clock:
         def now(self):
@@ -95,8 +95,8 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(library):
 
     from unittest.mock import Mock
 
-    from contracts.workbench.data import MarketData
-    from contracts.workbench.ledger import Ledger
+    from contracts.data import MarketData
+    from contracts.ledger import Ledger
 
     app = FastAPI()
     app.include_router(create_router(library, Mock(spec_set=MarketData), Mock(spec_set=Ledger), Clock()))
@@ -195,12 +195,11 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(library, age, 
     from decimal import Decimal
     from unittest.mock import Mock
 
-    from contracts.common import Clock
-    from contracts.workbench.common import PositionKey, Problem, Security
-    from contracts.workbench.data import MarketData, Quote, Stamp
-    from contracts.workbench.formulas import Definition, Output, PositionContext
-    from contracts.workbench.ledger import Ledger
-    from factors.workbench.api import trial_formula
+    from contracts.common import Clock, PositionKey, Problem, Security
+    from contracts.data import MarketData, Quote, Stamp
+    from contracts.formulas import Definition, Output, PositionContext
+    from contracts.ledger import Ledger
+    from factors.api import trial_formula
     from management.workbench_forms import Trial
 
     now = datetime(2026, 11, 20, 6, tzinfo=UTC)

@@ -10,19 +10,19 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.workbench.common import PositionKey, Rejected
-from contracts.workbench.data import InputSpec, MarketData, Quote, SecurityFacts
-from contracts.workbench.formulas import FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
-from contracts.workbench.workflows import Condition, FilterNode, Member
-from factors.workbench.engine import evaluate
-from factors.workbench.samples import SAMPLES
-from factors.workbench.service import FormulaService, initialize_tables
-from factors.workbench.validation import select, validate_definition
+from contracts.common import PositionKey, Rejected
+from contracts.data import InputSpec, MarketData, Quote, SecurityFacts
+from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
+from contracts.workflows import Condition, FilterNode, Member
+from factors.engine import evaluate
+from factors.samples import SAMPLES
+from factors.service import FormulaService, initialize_tables
+from factors.validation import select, validate_definition
 from management.workbench_forms import Preset, Trial
-from scheduler.workbench.calculation import Evidence, calculate
-from scheduler.workbench.collections import evaluate_conditions
-from scheduler.workbench.commands import WorkflowCommands
-from scheduler.workbench.store import dump
+from scheduler.calculation import Evidence, calculate
+from scheduler.collections import evaluate_conditions
+from scheduler.commands import WorkflowCommands
+from scheduler.store import dump
 from storage.workbench import WorkbenchDatabase
 from tests.test_workbench_formula_engine import NOW, SECURITY, STAMP, expression, fixture
 from tests.test_workbench_formula_store import ReferencesView
@@ -343,7 +343,7 @@ def test_workflow_collects_selected_name_or_capital_dependencies(key, output, fi
 
 
 def test_trial_collects_capital_and_reports_financial_evidence():
-    from factors.workbench.api import trial_formula
+    from factors.api import trial_formula
 
     snapshot, inputs = prepared("range", "总市值")
     market = Mock(spec_set=MarketData)

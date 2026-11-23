@@ -8,8 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, Query
 
-from contracts.common import Clock
-from contracts.workbench.common import Page, Problem, Rejected
+from contracts.common import Clock, Page, Problem, Rejected
 from management.workbench_forms import (
     Backup,
     ConnectionSettings,
@@ -19,8 +18,8 @@ from management.workbench_forms import (
     RestoreTarget,
     ServiceStatus,
 )
-from market.workbench.calendar import XshgCalendar
-from market.workbench.sources import BEIJING
+from market.calendar import XshgCalendar
+from market.sources import BEIJING
 from storage.workbench_backups import Backups
 from storage.workbench_settings import DEFAULTS, ConnectionId, Settings
 

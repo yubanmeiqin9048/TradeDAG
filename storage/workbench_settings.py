@@ -12,7 +12,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from contracts.workbench.common import Problem, Rejected
+from contracts.common import Problem, Rejected
 from management.workbench_forms import ConnectionView
 from storage.workbench import CONFIG_NAME, FormatError, WorkbenchDatabase
 

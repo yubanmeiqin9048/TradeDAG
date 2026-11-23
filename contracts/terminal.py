@@ -8,7 +8,34 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Protocol
 
-from contracts.common import Security, Side
+
+class Exchange(StrEnum):
+    """
+    证券所属交易所，代码本身不能证明市场身份。
+    """
+
+    SH = "SH"
+    SZ = "SZ"
+    BJ = "BJ"
+
+
+class Side(StrEnum):
+    """
+    外部委托和成交使用的买卖方向。
+    """
+
+    BUY = "buy"
+    SELL = "sell"
+
+
+@dataclass(frozen=True)
+class Security:
+    """
+    窗口表中带市场和前导零的原始证券身份。
+    """
+
+    exchange: Exchange
+    code: str
 
 
 @dataclass(frozen=True)

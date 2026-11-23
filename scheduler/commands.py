@@ -1,0 +1,299 @@
+"""
+工作流管理命令与历史读取；所有变更（包括幂等回执）使用一个短事务。
+"""
+
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import timedelta
+from sqlite3 import Connection
+from typing import Literal
+
+from contracts.common import Clock, Page, Problem, Rejected
+from contracts.data import MarketData, Sources
+from contracts.execution import Execution
+from contracts.formulas import Formulas
+from contracts.ledger import Ledger
+from contracts.runtime import UnitOfWork
+from contracts.workflows import Graph, Member, NodeResult, Revision, Run, SourceNode, Workflow
+from scheduler.graph import analyze, unit_ids, uses
+from scheduler.store import dump, identity, load, result_by_id, revision, run_by_id, workflow
+
+
+def _expected(w: Workflow, rid: str) -> None:
+    if w.revision_id != rid:
+        raise Rejected(Problem("revision_conflict", "当前修订已改变，请重新载入", w.workflow_id, rid, w.revision_id))
+
+
+class WorkflowCommands:
+    """
+    使用注入的业务服务和时钟；构造不启动线程、不创建表、不触及真实连接。
+    """
+
+    def __init__(
+        self,
+        uow: UnitOfWork,
+        sources: Sources,
+        market: MarketData,
+        formulas: Formulas,
+        ledger: Ledger,
+        execution: Execution,
+        clock: Clock,
+    ) -> None:
+        self.uow = uow
+        self.sources = sources
+        self.market = market
+        self.formulas = formulas
+        self.ledger = ledger
+        self.execution = execution
+        self.clock = clock
+
+    def _command[T](
+        self, op: str, target: str, key: str, body: object, model: type[T], apply: Callable[[Connection], T]
+    ) -> T:
+        if not key.strip():
+            raise Rejected(Problem("invalid", "请求身份不能为空"))
+        with self.uow.write() as tx:
+            row = tx.execute(
+                "SELECT request,response FROM wf_commands WHERE operation=? AND target=? AND key=?", (op, target, key)
+            ).fetchone()
+            if row:
+                try:
+                    matches = row[0] == dump(body)
+                except ValueError:
+                    matches = False
+                if not matches:
+                    raise Rejected(Problem("busy", "同一请求身份不能更改内容"))
+                return load(model, row[1])
+            result = apply(tx)
+            tx.execute("INSERT INTO wf_commands VALUES (?,?,?,?,?)", (op, target, key, dump(body), dump(result)))
+            return result
+
+    def _validate(self, tx: Connection, wid: str, g: Graph) -> None:
+        for step in analyze(g):
+            n = step.node
+            ids = unit_ids(n.config)
+            if ids and {u.unit_id for u in self.ledger.units(tx, ids) if not u.archived} != set(ids):
+                raise Rejected(Problem("invalid", "交易单元不存在或已归档", wid, node_id=n.node_id, field="unit_ids"))
+            for u in uses(n.config):
+                try:
+                    self.formulas.validate_use(tx, u, step.context)
+                except Rejected as exc:
+                    raise Rejected(replace(exc.problem, workflow_id=wid, node_id=n.node_id)) from exc
+
+    def _validate_sources(self, wid: str, graph: Graph) -> None:
+        nodes = [(n.node_id, n.config.strategy_id) for n in graph.nodes if isinstance(n.config, SourceNode)]
+        if nodes:
+            catalog = {s.strategy_id for s in self.sources.strategies(self.clock.now() + timedelta(seconds=5))}
+            for nid, strategy in nodes:
+                if strategy not in catalog:
+                    raise Rejected(Problem("invalid", "来源策略不在目录中", wid, node_id=nid, field="strategy_id"))
+
+    def validate(self, wid: str, graph: Graph) -> None:
+        """
+        仅验证草稿，不改变当前修订。
+        """
+        self._validate_sources(wid, graph)
+        with self.uow.read() as tx:
+            workflow(tx, wid)
+            self._validate(tx, wid, graph)
+
+    def _new(self, tx: Connection, name: str, graph: Graph) -> Workflow:
+        if not name.strip():
+            raise Rejected(Problem("invalid", "名称不能为空", field="name"))
+        w = Workflow(identity(), name, identity(), True, False, False)
+        self._validate(tx, w.workflow_id, graph)
+        tx.execute("INSERT INTO wf_workflows VALUES (?,?,?)", (w.workflow_id, w.revision_id, dump(w)))
+        tx.execute(
+            "INSERT INTO wf_revisions VALUES (?,?,?)",
+            (w.revision_id, w.workflow_id, dump(Revision(w.workflow_id, w.revision_id, graph))),
+        )
+        return w
+
+    def create(self, name: str, key: str) -> Workflow:
+        """
+        新图从空修订开始，暂停且不授权。
+        """
+        return self._command("create", "", key, name, Workflow, lambda tx: self._new(tx, name, Graph((), ())))
+
+    def copy(self, wid: str, name: str, key: str) -> Workflow:
+        """
+        复制当前修订，不继承许可、运行或历史。
+        """
+        return self._command(
+            "copy",
+            wid,
+            key,
+            name,
+            Workflow,
+            lambda tx: self._new(tx, name, revision(tx, wid, workflow(tx, wid).revision_id).graph),
+        )
+
+    def save(self, wid: str, expected_revision_id: str, graph: Graph, key: str) -> Revision:
+        """
+        事务内检查预期修订、引用及完整图；保存不影响已开始的轮次。
+        """
+
+        # 回执不依赖目录持续可用。新命令先在事务外取目录；写入时仍重验回执和预期修订。
+        with self.uow.read() as tx:
+            replay = tx.execute(
+                "SELECT 1 FROM wf_commands WHERE operation='save' AND target=? AND key=?", (wid, key)
+            ).fetchone()
+            if not replay:
+                _expected(workflow(tx, wid), expected_revision_id)
+        if not replay:
+            self._validate_sources(wid, graph)
+
+        def apply(tx: Connection) -> Revision:
+            w = workflow(tx, wid)
+            _expected(w, expected_revision_id)
+            if w.archived:
+                raise Rejected(Problem("paused", "归档图不可修改"))
+            self._validate(tx, wid, graph)
+            r = Revision(wid, identity(), graph)
+            tx.execute("INSERT INTO wf_revisions VALUES (?,?,?)", (r.revision_id, wid, dump(r)))
+            tx.execute(
+                "UPDATE wf_workflows SET revision=?,data=? WHERE id=?",
+                (r.revision_id, dump(replace(w, revision_id=r.revision_id)), wid),
+            )
+            return r
+
+        return self._command("save", wid, key, (expected_revision_id, graph), Revision, apply)
+
+    def control(
+        self,
+        wid: str,
+        action: Literal["rename", "pause", "resume", "archive", "restore", "authorization"],
+        key: str,
+        value: str | bool | None = None,
+    ) -> Workflow:
+        """
+        更改控制状态；中断或关闭许可与未发计划失效在同一事务内。
+        """
+
+        def apply(tx: Connection) -> Workflow:
+            w = workflow(tx, wid)
+            if w.archived and action not in ("restore", "archive"):
+                raise Rejected(Problem("paused", "归档图须先恢复"))
+            if action == "rename":
+                if not isinstance(value, str) or not value.strip():
+                    raise Rejected(Problem("invalid", "名称不能为空"))
+                w = replace(w, name=value)
+            elif action == "resume":
+                w = replace(w, paused=False)
+            elif action == "restore":
+                if not w.archived:
+                    raise Rejected(Problem("busy", "图未归档"))
+                self._validate(tx, wid, revision(tx, wid, w.revision_id).graph)
+                w = replace(w, archived=False, paused=True, authorized=False)
+            elif action == "authorization":
+                if not isinstance(value, bool):
+                    raise Rejected(Problem("invalid", "须明确提交许可"))
+                w = replace(w, authorized=value)
+            elif action in ("archive", "pause"):
+                w = replace(
+                    w,
+                    paused=True,
+                    archived=action == "archive",
+                    authorized=False if action == "archive" else w.authorized,
+                )
+            if action in ("archive", "pause") or action == "authorization" and not value:
+                self.execution.invalidate_unsent(
+                    tx, wid, {"archive": "归档", "pause": "暂停", "authorization": "关闭授权"}[action]
+                )
+                tx.execute("UPDATE wf_runs SET permitted=0 WHERE workflow=?", (wid,))
+            if action in ("pause", "archive"):
+                self._interrupt(tx, wid)
+            tx.execute("UPDATE wf_workflows SET data=? WHERE id=?", (dump(w), wid))
+            return w
+
+        return self._command(action, wid, key, value, Workflow, apply)
+
+    def _interrupt(self, tx: Connection, wid: str) -> None:
+        for (data,) in tx.execute("SELECT data FROM wf_runs WHERE workflow=? AND active=1", (wid,)).fetchall():
+            r = load(Run, data)
+            self._end(tx, r, "interrupted")
+
+    def _end(
+        self, tx: Connection, r: Run, status: Literal["interrupted", "timed_out", "failed", "succeeded", "partial"]
+    ) -> None:
+        for (data,) in tx.execute("SELECT data FROM wf_results WHERE run=?", (r.run_id,)).fetchall():
+            result = load(NodeResult, data)
+            if result.status in ("waiting", "running") and status in ("interrupted", "timed_out", "failed"):
+                tx.execute(
+                    "UPDATE wf_results SET data=? WHERE id=?", (dump(replace(result, status=status)), result.result_id)
+                )
+        tx.execute(
+            "UPDATE wf_runs SET data=?,active=0 WHERE id=?",
+            (dump(replace(r, status=status, ended_at=self.clock.now())), r.run_id),
+        )
+
+    def get_workflow(self, wid: str) -> Workflow:
+        """
+        返回当前工作流及控制状态。
+        """
+        with self.uow.read() as tx:
+            return workflow(tx, wid)
+
+    def get_revision(self, wid: str, rid: str) -> Revision:
+        """
+        读取指定整图修订。
+        """
+        with self.uow.read() as tx:
+            return revision(tx, wid, rid)
+
+    def get_run(self, rid: str) -> Run:
+        """
+        返回轮次状态和原始期限。
+        """
+        with self.uow.read() as tx:
+            return run_by_id(tx, rid)
+
+    def _page[T](
+        self, tx: Connection, model: type[T], source: str, args: tuple, order: str, offset: int, limit: int
+    ) -> Page[T]:
+        if offset < 0 or limit <= 0:
+            raise Rejected(Problem("invalid", "分页范围无效"))
+        total = tx.execute(f"SELECT count(*) FROM {source}", args).fetchone()[0]
+        rows = tx.execute(f"SELECT data FROM {source} ORDER BY {order} LIMIT ? OFFSET ?", (*args, limit, offset))
+        return Page(tuple(load(model, row[0]) for row in rows), total, self.clock.now())
+
+    def list_workflows(self, offset: int = 0, limit: int = 50) -> Page[Workflow]:
+        """
+        分页列出工作流，包含可恢复的归档图。
+        """
+        with self.uow.read() as tx:
+            return self._page(tx, Workflow, "wf_workflows", (), "rowid", offset, limit)
+
+    def list_runs(self, wid: str, offset: int = 0, limit: int = 50) -> Page[Run]:
+        """
+        列出指定图的历史，最近接纳的轮次在前。
+        """
+        with self.uow.read() as tx:
+            workflow(tx, wid)
+            return self._page(tx, Run, "wf_runs WHERE workflow=?", (wid,), "rowid DESC", offset, limit)
+
+    def results(self, rid: str, offset: int = 0, limit: int = 50) -> Page[NodeResult]:
+        """
+        返回轮次节点结果，包括等待与失败节点。
+        """
+        with self.uow.read() as tx:
+            run_by_id(tx, rid)
+            return self._page(tx, NodeResult, "wf_results WHERE run=?", (rid,), "rowid", offset, limit)
+
+    def members(self, result_id: str, offset: int = 0, limit: int = 50, *, rejected: bool = False) -> Page[Member]:
+        """
+        按持久化结果原顺序分页，不重新抓取或计算。
+        """
+        with self.uow.read() as tx:
+            state = result_by_id(tx, result_id)
+            # 同次发布先存输出，再存未通过的判断；两个分页集合各自保持原顺序。
+            comparison = ">=" if rejected else "<"
+            return self._page(
+                tx,
+                Member,
+                f"wf_members WHERE result=? AND ordinal {comparison} ?",
+                (result_id, state.total),
+                "ordinal",
+                offset,
+                limit,
+            )

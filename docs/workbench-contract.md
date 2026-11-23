@@ -1,26 +1,26 @@
 # 工作台模块合同
 
-适用于 [#116](https://github.com/yubanmeiqin9048/trading/issues/116) 的新格式。下表的实现目录是各票的独占落点（含本线仓储），**不是**要求先建空包。稳定类型在 `contracts.workbench` 相应子模块中导入；不以旧模块的同名对象代替。若须变更字段、类型、路由或事务职责，先协调生产方和全部消费方，同步修改共享定义、替身和合同测试。
+适用于 [#116](https://github.com/yubanmeiqin9048/trading/issues/116) 的新格式。下表的实现目录是各票的独占落点（含本线仓储），**不是**要求先建空包。稳定类型在 `contracts` 相应子模块中导入；不以旧模块的同名对象代替。若须变更字段、类型、路由或事务职责，先协调生产方和全部消费方，同步修改共享定义、替身和合同测试。
 
 | 线 | 独占实现路径 | 共享定义及消费方 |
 | --- | --- | --- |
-| P02 数据 | `market/workbench/` | `contracts/workbench/data.py`：`Sources.strategies/candidates`、`MarketData.quote/history/facts/trading_day/held_days`，P03/P04/P05/P06 消费。来源管理发布进度与完整快照；`ready` 才交付完整名单（允许为空），`pending` 返回截止、下次检查时间和可重试错误，终止失败抛 `Rejected`。不把证券资料作为候选入口。 |
-| P03 公式 | `factors/workbench/` | `contracts/workbench/formulas.py`：`Formulas.validate_use/snapshot/dependencies/evaluate`。实现定义/预设/快照及试算；用 P04 的 `References.references(tx, formula_id)` 检查当前保存图的全部引用。试算在事务外采集依赖，再交纯计算。 |
-| P04 工作流 | `scheduler/workbench/` | `contracts/workbench/workflows.py` 的 `Graph/Revision/Run/NodeResult/Member/WorkflowGate` 和 `contracts/workbench/runtime.py` 的 `WorkflowControl`。提供 `References`、`WorkflowGate` 两个独立读视图；调用 P02/P03/P05，收拢后交 P06。管理图、历史、触发防重和生命周期。 |
-| P05 账本 | `portfolio/workbench/` | `contracts/workbench/ledger.py`：`AccountSnapshot/Lot/Reservation/FeeRule/Ledger`；持仓上下文用 `formulas.PositionContext`。P04 读指定单元持仓，P06 读名额、费用和占用，写预占与账本。账户证据用 `execution.TradingTerminal.account`。 |
-| P06 执行 | `execution_rules/workbench/` | `contracts/workbench/execution.py`：`Intent/Batch/Plan/Order/Fill/OrderEvidence/Execution/TradingTerminal`。P04 调 `plan_batch`、`invalidate_unsent`；P06 拥有原单、对外适配、成交去重和核对，不能独立提交 P05 的变化。 |
+| P02 数据 | `market/` | `contracts/data.py`：`Sources.strategies/candidates`、`MarketData.quote/history/facts/trading_day/held_days`，P03/P04/P05/P06 消费。来源管理发布进度与完整快照；`ready` 才交付完整名单（允许为空），`pending` 返回截止、下次检查时间和可重试错误，终止失败抛 `Rejected`。不把证券资料作为候选入口。 |
+| P03 公式 | `factors/` | `contracts/formulas.py`：`Formulas.validate_use/snapshot/dependencies/evaluate`。实现定义/预设/快照及试算；用 P04 的 `References.references(tx, formula_id)` 检查当前保存图的全部引用。试算在事务外采集依赖，再交纯计算。 |
+| P04 工作流 | `scheduler/` | `contracts/workflows.py` 的 `Graph/Revision/Run/NodeResult/Member/WorkflowGate` 和 `contracts/runtime.py` 的 `WorkflowControl`。提供 `References`、`WorkflowGate` 两个独立读视图；调用 P02/P03/P05，收拢后交 P06。管理图、历史、触发防重和生命周期。 |
+| P05 账本 | `portfolio/` | `contracts/ledger.py`：`AccountSnapshot/Lot/Reservation/FeeRule/Ledger`；持仓上下文用 `formulas.PositionContext`。P04 读指定单元持仓，P06 读名额、费用和占用，写预占与账本。账户证据用 `execution.TradingTerminal.account`。 |
+| P06 执行 | `execution_rules/` | `contracts/execution.py`：`Intent/Batch/Plan/Order/Fill/OrderEvidence/Execution/TradingTerminal`。P04 调 `plan_batch`、`invalidate_unsent`；P06 拥有原单、对外适配、成交去重和核对，不能独立提交 P05 的变化。 |
 | P07 工作台 | `web/`（含静态产物） | [管理合同](../management/workbench_api.py) 的 `OPERATIONS` 与 `openapi_contract()`；按 `operationId`、请求/响应 schema、状态码与分页字段建请求替身，不依赖后端业务实现。 |
-| P08 集成 | `app/`、`management/`、`storage/` 的正式入口和维护；其余旧入口由 P08 统一退出 | [装配函数](../app/workbench.py) `assemble(uow, clock, sources, market, terminal, factory)`；[工厂及事务协议](../contracts/workbench/runtime.py)。各线 HTTP 处理器在本线独占目录的 `api.py`，P08 安装路由；表的创建函数由业务线提供，集成方在同一新库组织初始化。 |
+| P08 集成 | `app/`、`management/`、`storage/` 的正式入口和维护；其余旧入口由 P08 统一退出 | [装配函数](../app/workbench.py) `assemble(uow, clock, sources, market, terminal, factory)`；[工厂及事务协议](../contracts/runtime.py)。各线 HTTP 处理器在本线独占目录的 `api.py`，P08 安装路由；表的创建函数由业务线提供，集成方在同一新库组织初始化。 |
 
 ## 输入与身份
 
-- `contracts/workbench/common.py`：`Security(market, code)`（`SH`/`SZ`、六位字符串含前导零），`PositionKey(unit_id, security)`，结构化拒绝 `Rejected(Problem(...))`。业务 ID 为不可解析的不透明字符串；新轮/复制资源用新身份，命令重试不是新资源。客户端不以列表下标、名称、时间戳或券商代码推测本地身份。
+- `contracts/common.py`：`Security(market, code)`（`SH`/`SZ`、六位字符串含前导零），`PositionKey(unit_id, security)`，结构化拒绝 `Rejected(Problem(...))`。业务 ID 为不可解析的不透明字符串；新轮/复制资源用新身份，命令重试不是新资源。客户端不以列表下标、名称、时间戳或券商代码推测本地身份。
 - 追溯键：`Workflow.workflow_id → Revision.revision_id → Run(trigger_id, run_id) → NodeResult(result_id, node_id) → Intent.intent_id → Batch.batch_id → Plan.plan_id → Order.order_id → Fill.fill_id / OrderEvidence.evidence_id`。每个箭头由子资源中保存的外键或来源列表表达。`FormulaSnapshot(snapshot_id, run_id, definition, use)` 保存完整内容；`Member.outputs` 以快照身份为键，`rank` 为所属排序节点从 1 开始的原名次。单元持仓/批次/预占分别用 `PositionKey`、`lot_id`、`reservation_id`，均不能以证券代码代替单元归属。
 - `datetime` 均带偏移，接口 ISO 8601；日程 `time` 为北京时间。`Stamp.received_at` 是成功接收时点，`source_time=None` 不补造。时钟固定为 `contracts.common.Clock.now/monotonic`：绝对业务截止向下传递；适配器以剩余预算约束排队、实际传输与重试。盘口/实时缓存等于 5 秒仍有效，来源等待截止不含等号。传输与时钟均由外部传入，不在导入或构造时探测服务。
 - 原始传输注入：gushi 以 `transport=` 接受 `httpx.BaseTransport`（测试用 `httpx.MockTransport`）；eltdx 以 `client=` 接受配置好的 SDK 客户端（测试替换其原生端点），不将 SDK 编码暴露给业务；xiadan 以 `control=` 接受命令/查询边界，可复用 `terminal.xiadan.win32.WindowControl`。业务线测试可直接替换 `Sources/MarketData/TradingTerminal`。P02 各服务实际在途最多一项，逻辑超时不释放仍在运行的原始调用。
 - 金额元，价格元/股，订单、成交和资产数量为整股；盘口/K 线量按股保留精度。`Decimal` 对外响应为十进制字符串；公式数值为双精度，公式量由股除以 100 得手，合同中的百分数及公式持仓收益率 `5` 表示 5%；公式 `DYNAINFO(14)` 使用通达信比例口径，`0.05` 表示 5%。费率 `0.001` 表示千一。未读/未知不是零，不足证据不释放。
 
-公式即时行情使用 `DYNAINFO(N)`，支持 `3` 有效昨收、`4` 当日实际开盘、`5` 当日最高价、`7` 当前最新价、`8` 当日成交量（手）、`10` 当日成交额（元）、`14` 涨幅比例、`26` 当日涨停价；编码须为固定整数或本次参数。与历史 K 线组合时仍先用 `LAST_VALUE` 取历史末值，不将即时快照广播成历史。`CAPITAL/TOTALCAPITAL` 是当前流通/总股本（手），作为本次窗口常量参与计算。`Dependencies.fact_fields` 只声明所选输出的名称或股本依赖，`FormulaInputs.facts` 固定输入并参与同轮缓存键；`MarketData.facts(financial=True)` 按需读取股本并保留独立时间戳。公式及默认参数统一内置于 `factors/workbench/samples.py`，由 `initialize_tables` 在初始化事务中写入，打开已有库不覆盖定义、预设或历史快照。
+公式即时行情使用 `DYNAINFO(N)`，支持 `3` 有效昨收、`4` 当日实际开盘、`5` 当日最高价、`7` 当前最新价、`8` 当日成交量（手）、`10` 当日成交额（元）、`14` 涨幅比例、`26` 当日涨停价；编码须为固定整数或本次参数。与历史 K 线组合时仍先用 `LAST_VALUE` 取历史末值，不将即时快照广播成历史。`CAPITAL/TOTALCAPITAL` 是当前流通/总股本（手），作为本次窗口常量参与计算。`Dependencies.fact_fields` 只声明所选输出的名称或股本依赖，`FormulaInputs.facts` 固定输入并参与同轮缓存键；`MarketData.facts(financial=True)` 按需读取股本并保留独立时间戳。公式及默认参数统一内置于 `factors/samples.py`，由 `initialize_tables` 在初始化事务中写入，打开已有库不覆盖定义、预设或历史快照。
 
 这是[通达信原生写法](https://help.tdx.com.cn/gspt/docs/markdown/redword/functionlist.html)的受支持子集：缺失行情仍报告不可计算，不采用客户端 `DYNAINFO(4)` 开盘前补零或 `DYNAINFO(7)` 无现价时回退昨收的规则；`DYNAINFO(14)` 使用实际最新价相对有效昨收的变化，不另取早盘竞价匹配价。旧公式文本须将 `当前最新价`、`当日实际开盘价`、`有效昨收` 分别改为 `DYNAINFO(7)`、`DYNAINFO(4)`、`DYNAINFO(3)`，将 `当日涨跌幅` 改为 `(DYNAINFO(14)*100)` 以保持旧阈值单位和运算顺序。四个中文名称不再是内置字段，已存定义和历史快照不会自动改写。
 

@@ -10,12 +10,12 @@ from typing import Any
 from pydantic import TypeAdapter
 from pydantic.json_schema import JsonSchemaMode
 
-from contracts.workbench.common import Page, Problem
-from contracts.workbench.data import Strategy
-from contracts.workbench.execution import Batch, BookedFill, Order, OrderEvidence, Plan
-from contracts.workbench.formulas import Definition, FormulaSnapshot, Reference
-from contracts.workbench.ledger import AccountSnapshot, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
-from contracts.workbench.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
+from contracts.common import Page, Problem
+from contracts.data import Strategy
+from contracts.execution import Batch, BookedFill, Order, OrderEvidence, Plan
+from contracts.formulas import Definition, FormulaSnapshot, Reference
+from contracts.ledger import AccountSnapshot, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
+from contracts.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
 from management import workbench_forms as forms
 
 

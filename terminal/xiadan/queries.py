@@ -6,13 +6,15 @@ import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-from contracts.common import Exchange, Security, Side
 from contracts.terminal import (
     AccountPosition,
+    Exchange,
     ExternalOrderReference,
     FillEvidence,
     OrderEvidence,
     OrderStatus,
+    Security,
+    Side,
 )
 
 

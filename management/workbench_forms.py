@@ -1,5 +1,5 @@
 """
-工作台管理表单及专用视图。业务资源直接使用 contracts.workbench，连接秘密只可写不可读。
+工作台管理表单及专用视图。业务资源直接使用 contracts，连接秘密只可写不可读。
 """
 
 from datetime import date, datetime
@@ -8,10 +8,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from contracts.workbench.common import Security, Subject
-from contracts.workbench.data import Stamp
-from contracts.workbench.formulas import Definition, FormulaUse
-from contracts.workbench.ledger import AccountHolding
+from contracts.common import Security, Subject
+from contracts.data import Stamp
+from contracts.formulas import Definition, FormulaUse
+from contracts.ledger import AccountHolding
 
 
 class Form(BaseModel):

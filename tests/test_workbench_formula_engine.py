@@ -4,12 +4,12 @@ from decimal import Decimal
 
 import pytest
 
-from contracts.workbench.common import Rejected, Security
-from contracts.workbench.data import Bar, History, InputSpec, Quote, Stamp
-from contracts.workbench.formulas import Definition, FormulaInputs, FormulaSnapshot, FormulaUse, Output, Parameter
-from factors.workbench.engine import evaluate
-from factors.workbench.samples import SAMPLES
-from factors.workbench.validation import select
+from contracts.common import Rejected, Security
+from contracts.data import Bar, History, InputSpec, Quote, Stamp
+from contracts.formulas import Definition, FormulaInputs, FormulaSnapshot, FormulaUse, Output, Parameter
+from factors.engine import evaluate
+from factors.samples import SAMPLES
+from factors.validation import select
 
 SECURITY = Security("SZ", "000001")
 NOW = datetime(2026, 11, 20, 8, tzinfo=UTC)
@@ -85,7 +85,7 @@ def test_breakout_excludes_last_bar(volume, expected):
 
 
 def expression(text, count=3):
-    from contracts.workbench.formulas import Output
+    from contracts.formulas import Output
 
     definition = Definition("f", "试算", text, (), (Output("结果", "number"),))
     return fixture(definition, "结果", count, volume=125)
@@ -293,8 +293,8 @@ def test_invalid_syntax_or_type_rejects_whole_definition(text):
 
 
 def test_last_value_and_position_context_preserve_unit_identity():
-    from contracts.workbench.common import PositionKey
-    from contracts.workbench.formulas import PositionContext
+    from contracts.common import PositionKey
+    from contracts.formulas import PositionContext
 
     snap, inputs = expression("结果:持仓成本价+持有交易日数+LAST_VALUE(MA(C,3));")
     for unit, cost, days, expected in [("a", 9, 3, 68 / 3), ("b", 11, 2, 71 / 3)]:
@@ -308,7 +308,7 @@ def test_last_value_and_position_context_preserve_unit_identity():
 
 
 def test_unselected_outputs_need_no_market_or_position_read():
-    from contracts.workbench.formulas import Output
+    from contracts.formulas import Output
 
     snap, inputs = expression("结果:1;其他:持仓成本价+LAST_VALUE(C)+DYNAINFO(7);")
     definition = replace(snap.definition, outputs=(*snap.definition.outputs, Output("其他", "number")))
@@ -316,7 +316,7 @@ def test_unselected_outputs_need_no_market_or_position_read():
 
 
 def test_signal_type_does_not_coerce_finite_nonzero_to_one():
-    from contracts.workbench.formulas import Output
+    from contracts.formulas import Output
 
     snap, inputs = expression("结果:1.00000000001;")
     with pytest.raises(Rejected) as caught:
@@ -325,7 +325,7 @@ def test_signal_type_does_not_coerce_finite_nonzero_to_one():
 
 
 def test_kdj_last_rsv_before_smoothing():
-    from contracts.workbench.formulas import Output
+    from contracts.formulas import Output
 
     # 单独揭示中间量，原库样例不改名、不增加输出。
     original = CATALOG["builtin-kdj"]
