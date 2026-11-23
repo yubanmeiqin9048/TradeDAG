@@ -10,6 +10,8 @@ from unittest.mock import DEFAULT, Mock
 import pytest
 
 from contracts.workbench.common import Rejected
+from contracts.workbench.workflows import Pricing, TradeRule
+from execution_rules.workbench.rules import price_at
 from market.workbench.market import EltdxMarket
 from tests.modules.test_workbench_data import END, START, STOCK, Clock
 
@@ -103,6 +105,44 @@ def test_depth_and_limit_outages_do_not_invent_levels_or_block_last_price():
     assert all("private" not in p.message for p in market.quote_issues)
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_cold_directory_read_does_not_expire_first_quote(fails: bool) -> None:
+    client = sdk()
+    clock = Clock()
+
+    def directory(market: str, start: int = 0, limit: int = 1600) -> list[Row]:
+        clock.at += timedelta(seconds=3)
+        if fails:
+            raise OSError("private")
+        return [] if start else [record(name="普通股", category="a_share")]
+
+    client.codes.list.side_effect = directory
+    market = EltdxMarket(clock, client=client)
+    quote = market.quote(STOCK, END)
+    assert quote.last == Decimal("8.4") and quote.bids
+    assert quote.stamp.received_at == clock.now() == START + timedelta(seconds=6)
+    assert quote.upper_limit == (None if fails else Decimal("8.80"))
+    assert {p.field for p in market.quote_issues} == ({"limits"} if fails else set())
+    assert client.codes.list.call_count == 2
+    client.quotes.get_snapshots.assert_called_once()
+
+
+def test_directory_read_consumes_original_quote_deadline() -> None:
+    client = sdk()
+    clock = Clock()
+
+    def directory(market: str, start: int = 0, limit: int = 1600) -> list[Row]:
+        clock.at += timedelta(seconds=3)
+        return [] if start else [record(name="普通股", category="a_share")]
+
+    client.codes.list.side_effect = directory
+    with pytest.raises(Rejected) as exc:
+        EltdxMarket(clock, client=client).quote(STOCK, START + timedelta(seconds=5))
+    assert exc.value.problem.code == "timeout"
+    client.quotes.get_snapshots.assert_not_called()
+    client.quotes.get_depth.assert_not_called()
+
+
 def test_security_directory_is_read_once_per_market_and_day_and_partial_reads_are_not_kept():
     from contracts.workbench.common import Security
 
@@ -130,7 +170,7 @@ def test_security_directory_is_read_once_per_market_and_day_and_partial_reads_ar
     assert client.codes.list.call_count == calls
 
 
-def test_market_pending_native_call_keeps_slot_across_endpoint_types():
+def test_market_pending_native_call_keeps_slot_across_endpoint_types() -> None:
     from threading import Event
 
     client = sdk()
@@ -150,7 +190,8 @@ def test_market_pending_native_call_keeps_slot_across_endpoint_types():
             with pytest.raises(Rejected) as exc:
                 call(STOCK, cutoff)
             assert exc.value.problem.code == "timeout"
-        assert entered.is_set() and not client.codes.list.called and not client.quotes.get_depth.called
+        assert entered.is_set() and client.codes.list.call_count == 2
+        assert not client.quotes.legacy.called and not client.quotes.get_depth.called
     finally:
         release.set()
     client.quotes.get_snapshots.side_effect = None
@@ -256,6 +297,7 @@ def test_pricing_limits_use_reference_close_and_board_ratio_without_native_table
     ("name", "code", "expected"),
     [
         ("普通股", "300001", (Decimal("9.60"), Decimal("6.40"))),
+        ("普通股", "688001", (Decimal("9.60"), Decimal("6.40"))),
         ("*ST样本", "000001", (Decimal("8.80"), Decimal("7.20"))),
         ("N新股", "000001", (None, None)),
         ("C新股", "300001", (None, None)),
@@ -263,17 +305,38 @@ def test_pricing_limits_use_reference_close_and_board_ratio_without_native_table
         ("", "000001", (None, None)),
     ],
 )
-def test_board_ratio_and_new_or_unreformed_listings_are_not_inferred(name, code, expected):
+def test_board_ratio_and_new_or_unreformed_listings_are_not_inferred(
+    name: str, code: str, expected: tuple[Decimal | None, Decimal | None]
+) -> None:
     from contracts.workbench.common import Security
 
     client = sdk()
-    rows = [Row(exchange="sz", code=code, market_id=0, name=name, category="a_share")]
+    security = Security("SH" if code.startswith("6") else "SZ", code)
+    identity = {"exchange": security.market.lower(), "code": code, "market_id": int(security.market == "SH")}
+    rows = [Row(**identity, name=name, category="a_share")]
     client.codes.list.return_value = rows
-    client.quotes.get_snapshots.return_value = [
-        Row(exchange="sz", code=code, market_id=0, last_price=8.4, pre_close_price=8, open_price=8.08)
-    ]
-    client.quotes.get_depth.return_value = Row(
-        records=[Row(exchange="sz", code=code, market_id=0, buy_levels=[], sell_levels=[])]
-    )
-    q = EltdxMarket(Clock(), client=client).quote(Security("SZ", code), END)
+    client.quotes.get_snapshots.return_value = [Row(**identity, last_price=8.4, pre_close_price=8, open_price=8.08)]
+    client.quotes.get_depth.return_value = Row(records=[Row(**identity, buy_levels=[], sell_levels=[])])
+    q = EltdxMarket(Clock(), client=client).quote(security, END)
     assert (q.upper_limit, q.lower_limit) == expected
+
+
+@pytest.mark.parametrize("name", ["国华退", "退市熊猫", "天龙退"])
+def test_delisting_quote_remains_available_but_cannot_price_orders(name: str) -> None:
+    client = sdk()
+    clock = Clock()
+    client.codes.list.return_value = [record(name=name, category="a_share")]
+    client.quotes.legacy.return_value = [record(trading_status_raw=0)]
+    market = EltdxMarket(clock, client=client)
+    quote = market.quote(STOCK, END)
+    facts = market.facts(STOCK, END)
+    assert quote.upper_limit is quote.lower_limit is None
+    assert (quote.last, quote.open, quote.previous_close) == (Decimal("8.4"), Decimal("8.08"), Decimal(8))
+    assert quote.bids and quote.book_stamp and market.quote_issues == ()
+    for pricing in (Pricing("lower_limit"), Pricing("fixed", price=Decimal(8)), Pricing("bid", rank=1)):
+        with pytest.raises(Rejected) as exc:
+            price_at(STOCK, TradeRule(1, pricing), quote, facts, clock.now())
+        assert exc.value.problem.code == "invalid"
+    assert client.codes.list.call_count == 2
+    client.limits.special.assert_not_called()
+    client.helpers.daily_price_limits.assert_not_called()

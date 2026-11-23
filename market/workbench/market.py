@@ -53,11 +53,18 @@ def _cents(value: Decimal) -> Decimal:
 def _derived(security: Security, name: str | None, ordinary: bool | None, previous: Decimal | None) -> Prices:
     """
     普通 A 股按交易所昨收参考价与板块幅度计算，ST 同板块幅度；新股、未股改或名称未知不推算。
-    原生特殊品种表逐行分页约需两分钟，经全表核对对沪深 A 股不提供额外信息，故不读取。
+    名称含“退”的证券全程不推算，不区分退市整理首日与后续日期；名称筛查不保证识别所有特殊交易日。
+    仅使用已有证券目录与快照，不读取特殊品种涨跌停表。
     """
     label = (name or "").strip().upper()
     risk = label.startswith(("ST", "*ST"))
-    if previous is None or ordinary is not True or not label or (not risk and label.startswith(("N", "C", "S"))):
+    if (
+        previous is None
+        or ordinary is not True
+        or not label
+        or "退" in label
+        or (not risk and label.startswith(("N", "C", "S")))
+    ):
         return None, None
     ratio = Decimal(20 if security.code.startswith(("688", "300", "301")) else 10)
     return _cents(previous * (100 + ratio) / 100), _cents(previous * (100 - ratio) / 100)
@@ -159,13 +166,6 @@ class EltdxMarket(XshgCalendar):
 
         return self._slot.run(deadline, collect)
 
-    def _price_limits(self, security: Security, previous: Decimal | None, budget: Budget) -> Prices:
-        """
-        名称与分类按日复用，计算本身不发起额外读取。
-        """
-        name, ordinary = self._security_info(security, self.clock.now().astimezone(BEIJING).date(), budget)
-        return _derived(security, name, ordinary, previous)
-
     def quote(self, security: Security, deadline: datetime) -> Quote:
         """
         快照及五档分别留据，均未超过五秒才可复用；实际开盘与昨收按当日固定。
@@ -183,6 +183,13 @@ class EltdxMarket(XshgCalendar):
                 return cached
             issues: list[Problem] = []
             day = self.clock.now().astimezone(BEIJING).date()
+            # 目录分页先于快照，避免冷缓存加载消耗报价的五秒有效期。
+            try:
+                name, ordinary = self._security_info(security, day, budget)
+            except (Rejected, EltdxError, TypeError, ValueError, AttributeError, ArithmeticError):
+                budget.remaining()
+                name, ordinary = None, None
+                issues.append(Problem("read_failed", "涨跌停边界读取失败。", subject=security, field="limits"))
             raw = _one(budget.read(lambda: self._client.quotes.get_snapshots([code])), security)
             evidence = stamp(self.clock, getattr(raw, "source_time", None))
             key = (security, evidence.trading_date)
@@ -197,7 +204,7 @@ class EltdxMarket(XshgCalendar):
             last = number(getattr(raw, "last_price", None), price=True)
             pct = (last / previous - 1) * 100 if previous and last else None
             try:
-                upper, lower = self._price_limits(security, previous, budget)
+                upper, lower = _derived(security, name, ordinary, previous)
             except (Rejected, EltdxError, TypeError, ValueError, AttributeError, ArithmeticError):
                 budget.remaining()
                 upper, lower = None, None

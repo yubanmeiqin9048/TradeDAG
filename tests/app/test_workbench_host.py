@@ -3,6 +3,7 @@ from pathlib import Path
 from fastapi.openapi.utils import get_openapi
 from fastapi.testclient import TestClient
 
+from app.data_directory import DataDirectory
 from app.host import open_workbench
 from management.workbench_api import OPERATIONS, openapi_contract
 
@@ -50,6 +51,29 @@ def test_backup_restores_settings_and_unit_to_separate_store(tmp_path: Path) -> 
     with open_workbench(restored, port=9001) as app, client(app) as http:
         assert http.get("units").json()["items"] == [unit]
         assert http.get("connections").json()[0]["credential_configured"] is True
+
+
+def test_backup_restore_locked_directory_returns_busy_and_can_retry(tmp_path: Path) -> None:
+    live, target = tmp_path / "live", tmp_path / "restored"
+    base = "http://127.0.0.1:9001"
+    with (
+        open_workbench(live, port=9001) as app,
+        TestClient(
+            app,
+            base_url=base + "/api/workbench/",
+            client=("127.0.0.1", 3222),
+            headers={"Origin": base, "Idempotency-Key": "locked-restore"},
+            raise_server_exceptions=False,
+        ) as http,
+    ):
+        backup = http.post("backups").json()["backup_id"]
+        with DataDirectory(target):
+            response = http.post(f"backups/{backup}/restore", json={"directory": str(target)})
+            assert response.status_code == 409
+            assert response.json()["code"] == "busy"
+            assert response.json()["message"] == "隔离目录不能取得本机独占锁"
+            assert str(target) not in response.text and not any(target.iterdir())
+        assert http.post(f"backups/{backup}/restore", json={"directory": str(target)}).is_success
 
 
 def test_tracking_resumes_after_one_transient_sqlite_lock(tmp_path, monkeypatch):

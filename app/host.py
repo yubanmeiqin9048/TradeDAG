@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from app.data_directory import DataDirectory
 from app.workbench import ProductionFactory, assemble
 from contracts.common import Clock
+from contracts.errors import StorageUnavailable
 from contracts.workbench.common import Problem, Rejected
 from execution_rules.workbench import WorkbenchExecution
 from execution_rules.workbench.api import router as execution_router
@@ -204,6 +205,10 @@ def open_workbench(
                 else 409
             )
             return _problem(exc.problem, status)
+
+        @app.exception_handler(StorageUnavailable)
+        async def unavailable(request: Request, exc: StorageUnavailable) -> JSONResponse:
+            return _problem(Problem("busy", "隔离目录不能取得本机独占锁"), 409)
 
         @app.exception_handler(DatabaseError)
         async def database_error(request: Request, exc: DatabaseError) -> JSONResponse:
