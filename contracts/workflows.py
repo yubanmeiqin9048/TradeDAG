@@ -105,6 +105,7 @@ class TakeNode:
 class Pricing:
     """
     盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。
+    参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。
     """
 
     mode: Literal["bid", "ask", "fixed", "previous_close", "open", "upper_limit", "lower_limit"]
