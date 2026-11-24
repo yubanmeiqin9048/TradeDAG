@@ -1,141 +1,44 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, newKey, ProblemError } from "./client";
+import { ApiError, command, get } from "./client";
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-
-function fetchMock() {
-  const mock = vi.fn();
-  vi.stubGlobal("fetch", mock);
-  return mock;
+function respond(status: number, body: unknown) {
+  return vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(body === undefined ? "" : JSON.stringify(body), { status }),
+  );
 }
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
-describe("workbench API client", () => {
-  it("读取分页参数且不为 GET 加幂等键", async () => {
-    const mock = fetchMock();
-    mock.mockResolvedValue(
-      json({ items: [], total: 0, refreshed_at: "2026-11-22T00:00:00Z" }),
-    );
-
-    await api.formulas.list({ offset: 10, limit: 5 });
-
-    const [path, init] = mock.mock.calls[0] as [string, RequestInit];
-    expect(path).toBe("/api/workbench/formulas?offset=10&limit=5");
-    expect(init.method).toBe("GET");
-    const headers = init.headers as Record<string, string>;
-    expect(headers.Accept).toBe("application/json");
-    expect(headers["Idempotency-Key"]).toBeUndefined();
+describe("工作台客户端", () => {
+  it("写命令携带调用方给定的命令身份并发送 JSON", async () => {
+    const fetch = respond(200, { order_id: "o1" });
+    await command("POST", "/plans/p1/confirm", "key-1");
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe("/api/workbench/plans/p1/confirm");
+    expect((init?.headers as Record<string, string>)["Idempotency-Key"]).toBe("key-1");
+    expect(init?.body).toBeUndefined();
   });
 
-  it("写入请求带幂等键与 JSON 正文", async () => {
-    const mock = fetchMock();
-    mock.mockResolvedValue(
-      json({
-        workflow_id: "w1",
-        name: "演示",
-        revision_id: "r1",
-        paused: true,
-        authorized: false,
-        archived: false,
-        created_at: "2026-11-22T00:00:00Z",
-        updated_at: "2026-11-22T00:00:00Z",
-      }),
-    );
-
-    await api.workflows.create("演示");
-
-    const [path, init] = mock.mock.calls[0] as [string, RequestInit];
-    expect(path).toBe("/api/workbench/workflows");
-    expect(init.method).toBe("POST");
-    expect(init.body).toBe(JSON.stringify({ name: "演示" }));
-    const headers = init.headers as Record<string, string>;
-    expect(headers["Content-Type"]).toBe("application/json");
-    expect(headers["Idempotency-Key"]).toBeTruthy();
+  it("查询参数省略空值", async () => {
+    const fetch = respond(200, { items: [], total: 0, refreshed_at: "2026-11-24T01:25:42Z" });
+    await get("/plans", { status: "pending", unit_id: undefined, offset: 0 });
+    expect(fetch.mock.calls[0][0]).toBe("/api/workbench/plans?status=pending&offset=0");
   });
 
-  it("保留 Problem 状态与定位字段", async () => {
-    const mock = fetchMock();
-    mock.mockResolvedValue(
-      json(
-        {
-          code: "revision_conflict",
-          message: "修订已变化",
-          expected_revision_id: "r1",
-          current_revision_id: "r2",
-        },
-        409,
-      ),
-    );
-
-    const error = await api.workflows
-      .validate("w1", {
-        nodes: [],
-        edges: [],
-        windows: [],
-        interval_seconds: null,
-        daily_times: [],
-        run_seconds: 300,
-        result_seconds: 60,
-        plan_seconds: 60,
-      })
-      .catch((caught: unknown) => caught);
-
-    expect(error).toBeInstanceOf(ProblemError);
-    const problem = error as ProblemError;
-    expect(problem.status).toBe(409);
-    expect(problem.problem.code).toBe("revision_conflict");
-    expect(problem.problem.current_revision_id).toBe("r2");
+  it("错误正文按 Problem 抛出并保留定位字段", async () => {
+    respond(409, { code: "revision_conflict", message: "当前修订已改变", current_revision_id: "r2" });
+    const error = await get("/workflows/w").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(409);
+    expect((error as ApiError).problem.current_revision_id).toBe("r2");
   });
 
-  it("网络不可达转为可读的读取失败", async () => {
-    const mock = fetchMock();
-    mock.mockRejectedValue(new TypeError("network down"));
-
-    await expect(api.admin.status()).rejects.toMatchObject({
-      status: 0,
-      problem: { code: "read_failed" },
-    });
+  it("非 Problem 的服务端错误不臆造业务原因", async () => {
+    respond(502, undefined);
+    const error = (await get("/status").catch((e: unknown) => e)) as ApiError;
+    expect(error.problem.code).toBe("read_failed");
   });
 
-  it("非 JSON 错误体不泄露实现细节", async () => {
-    const mock = fetchMock();
-    mock.mockResolvedValue(new Response("bad gateway", { status: 503 }));
-
-    await expect(api.admin.backups()).rejects.toMatchObject({
-      status: 503,
-      problem: { code: "read_failed", message: "请求未完成（HTTP 503）" },
-    });
-  });
-
-  it("路径段统一编码", async () => {
-    const mock = fetchMock();
-    mock.mockResolvedValue(
-      json({
-        workflow_id: "a b",
-        name: "x",
-        revision_id: "r",
-        paused: true,
-        authorized: false,
-        archived: false,
-        created_at: "2026-11-22T00:00:00Z",
-        updated_at: "2026-11-22T00:00:00Z",
-      }),
-    );
-
-    await api.workflows.get("a b");
-
-    const [path] = mock.mock.calls[0] as [string, RequestInit];
-    expect(path).toBe("/api/workbench/workflows/a%20b");
-  });
-
-  it("幂等键每次生成", () => {
-    expect(newKey()).not.toBe(newKey());
+  it("写命令网络中断视为结果未知", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("network"));
+    const error = (await command("POST", "/plans/p1/confirm", "k").catch((e: unknown) => e)) as ApiError;
+    expect(error.problem.code).toBe("commit_unknown");
   });
 });

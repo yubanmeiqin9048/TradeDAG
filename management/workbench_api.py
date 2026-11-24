@@ -63,6 +63,7 @@ OPERATIONS = (
     Operation("P04", "get_revision", "get", "/workflows/{workflow_id}/revisions/{revision_id}", Revision),
     Operation("P04", "trigger_run", "post", "/workflows/{workflow_id}/runs", Run, forms.Trigger),
     Operation("P04", "list_runs", "get", "/workflows/{workflow_id}/runs", Page[Run], paged=True),
+    Operation("P04", "list_all_runs", "get", "/runs", Page[Run], paged=True, filters=("status",)),
     Operation("P04", "get_run", "get", "/runs/{run_id}", Run),
     Operation("P04", "node_results", "get", "/runs/{run_id}/results", Page[NodeResult], paged=True),
     Operation("P04", "rejected_members", "get", "/results/{result_id}/rejected-members", Page[Member], paged=True),

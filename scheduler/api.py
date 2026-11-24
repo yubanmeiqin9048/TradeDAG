@@ -93,6 +93,14 @@ def router(service: WorkflowService) -> APIRouter:
     def list_runs(workflow_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Run]:
         return service.list_runs(workflow_id, offset, limit)
 
+    @api.get("/runs", operation_id="list_all_runs")
+    def list_all_runs(
+        status: Literal["running", "succeeded", "partial", "failed", "timed_out", "interrupted"] | None = None,
+        offset: Offset = 0,
+        limit: Limit = 50,
+    ) -> Page[Run]:
+        return service.list_all_runs(status, offset, limit)
+
     @api.get("/runs/{run_id}", operation_id="get_run")
     def get_run(run_id: str) -> Run:
         return service.get_run(run_id)

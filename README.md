@@ -37,7 +37,7 @@ python -m venv .venv
 
 ## API 与开发
 
-正式路径前缀 `/api/workbench`。[模块和事务边界](docs/workbench-contract.md)列出业务归属；`python -m management.workbench_api` 输出管理合同。终端配置和重连接口为 `GET/PUT /terminal`、`POST /terminal/connect`。写操作需同源 `Origin` 和非空 `Idempotency-Key`，失败直接返回 `Problem`。
+正式路径前缀 `/api/workbench`。[模块和事务边界](docs/workbench-contract.md)列出业务归属；`python -m management.workbench_api` 输出 60 个路径、72 个操作的合同。终端配置和重连接口为 `GET/PUT /terminal`、`POST /terminal/connect`。写操作需同源 `Origin` 和非空 `Idempotency-Key`，失败直接返回 `Problem`。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ..\trading-terminal\packages\api -e ..\trading-terminal\packages\xiadan -e '.[dev]'

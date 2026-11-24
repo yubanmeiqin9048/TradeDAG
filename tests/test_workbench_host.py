@@ -27,6 +27,28 @@ def test_official_assembly_has_builtin_formulas_but_no_account_evidence(tmp_path
         assert result.json()["code"] == "read_failed"
 
 
+def test_framework_errors_return_problem(tmp_path: Path) -> None:
+    base = "http://127.0.0.1:9001"
+    with (
+        open_workbench(tmp_path, port=9001) as app,
+        TestClient(
+            app,
+            base_url=base + "/api/workbench/",
+            client=("127.0.0.1", 3230),
+            headers={"Origin": base, "Idempotency-Key": "framework-errors"},
+        ) as http,
+    ):
+        undecodable = http.post(
+            "workflows", content=b'{"name":"\xd6\xd0"}', headers={"Content-Type": "application/json"}
+        )
+        assert undecodable.status_code == 400
+        assert undecodable.json()["code"] == "invalid" and "detail" not in undecodable.json()
+        method = http.delete("status")
+        assert method.status_code == 405
+        assert method.json()["code"] == "unsupported" and "GET" in method.headers["allow"]
+        assert http.get("workflows").json()["total"] == 0
+
+
 def test_backup_restores_settings_and_unit_to_separate_store(tmp_path: Path) -> None:
     live, restored = tmp_path / "live", tmp_path / "restored"
     base = "http://127.0.0.1:9001"

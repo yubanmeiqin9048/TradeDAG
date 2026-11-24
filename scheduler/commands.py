@@ -272,6 +272,20 @@ class WorkflowCommands:
             workflow(tx, wid)
             return self._page(tx, Run, "wf_runs WHERE workflow=?", (wid,), "rowid DESC", offset, limit)
 
+    def list_all_runs(self, status: str | None = None, offset: int = 0, limit: int = 50) -> Page[Run]:
+        """
+        跨全部工作流列出轮次，最近接纳的在前；供首屏汇总失败、超时等待处理轮次。
+
+        :param status: 仅返回该状态的轮次；为空返回全部状态。
+        :return: 过滤后分页，total 为过滤后总数。
+        """
+        with self.uow.read() as tx:
+            if status is None:
+                return self._page(tx, Run, "wf_runs", (), "rowid DESC", offset, limit)
+            return self._page(
+                tx, Run, "wf_runs WHERE json_extract(data,'$.status')=?", (status,), "rowid DESC", offset, limit
+            )
+
     def results(self, rid: str, offset: int = 0, limit: int = 50) -> Page[NodeResult]:
         """
         返回轮次节点结果，包括等待与失败节点。

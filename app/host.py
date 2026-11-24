@@ -16,6 +16,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from trading_terminal_api.plugin import TerminalPlugin
 
 from app.data_directory import DataDirectory
@@ -234,6 +235,20 @@ def open_workbench(
         @app.exception_handler(RequestValidationError)
         async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
             return _problem(Problem("invalid", "请求字段不符合工作台合同"), 422)
+
+        @app.exception_handler(StarletteHTTPException)
+        async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+            # 框架在路由与正文解码阶段抛出，默认 {detail} 不符合合同；保留状态码与 Allow 等头。
+            problem = (
+                Problem("not_found", "接口不存在。")
+                if exc.status_code == 404
+                else Problem("unsupported", "接口不支持该请求方法")
+                if exc.status_code == 405
+                else Problem("invalid", "请求正文无法解析")
+            )
+            response = _problem(problem, exc.status_code)
+            response.headers.update(exc.headers or {})
+            return response
 
         mount_web(app, Path(__file__).resolve().parents[1] / "web" / "static")
         yield app
