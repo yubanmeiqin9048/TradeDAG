@@ -7,15 +7,16 @@ from decimal import Decimal as D
 from pathlib import Path
 
 import pytest
+from trading_terminal_xiadan.commands import CommandContext
+from trading_terminal_xiadan.plugin import XiadanSession
+from trading_terminal_xiadan.win32 import QueryIdentity
 
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import FeeRule, UnitConfig
 from execution_rules import WorkbenchExecution
-from execution_rules.xiadan import WorkbenchXiadanTerminal
+from execution_rules.terminal import WorkbenchTerminal
 from management.workbench_forms import Allocation
 from portfolio import WorkbenchLedger, initialize_schema
-from terminal.xiadan.commands import CommandContext
-from terminal.xiadan.win32 import QueryIdentity
 from tests.test_workbench_execution import Clock, Scene
 
 
@@ -55,7 +56,7 @@ class Control:
 def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Path, fee):
     scene = Scene(tmp_path / "db")
     control = Control(scene.clock)
-    terminal = WorkbenchXiadanTerminal(scene.db, "test", scene.clock, control=control)
+    terminal = WorkbenchTerminal(scene.db, scene.clock, XiadanSession("test", scene.clock, control=control))
     ex = WorkbenchExecution(scene.db, scene.gate, scene.books, scene.market, terminal, scene.clock)
     (p,) = ex.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
     o = ex.confirm_plan(p.plan_id)
@@ -77,13 +78,13 @@ def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Pa
 def test_matching_contract_from_different_account_is_not_evidence(tmp_path: Path, monkeypatch):
     scene = Scene(tmp_path / "db")
     control = Control(scene.clock)
-    terminal = WorkbenchXiadanTerminal(scene.db, "test", scene.clock, control=control)
+    terminal = WorkbenchTerminal(scene.db, scene.clock, XiadanSession("test", scene.clock, control=control))
     ex = WorkbenchExecution(scene.db, scene.gate, scene.books, scene.market, terminal, scene.clock)
     (p,) = ex.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
     o = ex.confirm_plan(p.plan_id)
     control.orders += "600001\tSH\t买入\t0007\t20261120\t5900\t0\t10.00\t已报\t5900\t0\n"
     monkeypatch.setattr(control, "identity", lambda ctx: QueryIdentity("another"))
-    rebound = WorkbenchXiadanTerminal(scene.db, "another", scene.clock, control=control)
+    rebound = WorkbenchTerminal(scene.db, scene.clock, XiadanSession("another", scene.clock, control=control))
     reopened = WorkbenchExecution(scene.db, scene.gate, scene.books, scene.market, rebound, scene.clock)
     observed = reopened.query_order(o.order_id)
     assert observed.reconciliation == "needs_evidence" and observed.termination == "unknown"
@@ -95,7 +96,7 @@ def original(tmp_path):
     with scene.db.write() as tx:
         initialize_schema(tx)
     control = Control(scene.clock)
-    terminal = WorkbenchXiadanTerminal(scene.db, "test", scene.clock, control=control)
+    terminal = WorkbenchTerminal(scene.db, scene.clock, XiadanSession("test", scene.clock, control=control))
     ledger = WorkbenchLedger(scene.db, scene.market, terminal, scene.clock)
     ex = WorkbenchExecution(scene.db, scene.gate, ledger, scene.market, terminal, scene.clock)
     unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"), "create")
@@ -251,3 +252,40 @@ def test_late_detail_cannot_close_order_against_known_cumulative_money(original)
     with scene.db.read() as tx:
         u = ledger.get_unit(tx, unit.unit_id)
         assert (u.cash, u.reserved_cash, ledger.positions(tx, ())[0].shares) == (1100, 1000, 100)
+
+
+def test_concurrent_account_wait_consumes_its_own_deadline(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import suppress
+    from datetime import timedelta
+    from threading import Event
+    from time import monotonic
+
+    from app.host import SystemClock
+    from contracts.common import Rejected
+
+    scene = Scene(tmp_path / "db")
+    clock = SystemClock()
+    entered, release = Event(), Event()
+
+    class WaitingControl(Control):
+        def identity(self, context):
+            entered.set()
+            assert release.wait(2)
+            return QueryIdentity("test")
+
+    control = WaitingControl(scene.clock)
+    terminal = WorkbenchTerminal(scene.db, clock, XiadanSession("test", clock, control=control))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(terminal.account, clock.now() + timedelta(seconds=1))
+        assert entered.wait(1)
+        started = monotonic()
+        try:
+            with pytest.raises(Rejected):
+                terminal.account(clock.now() + timedelta(seconds=0.02))
+            assert monotonic() - started < 0.3
+        finally:
+            release.set()
+            with suppress(Rejected):
+                first.result()
+            terminal.close()

@@ -8,7 +8,7 @@ import { StatusPage } from "./StatusPage";
 const statuses: ServiceStatus[] = [
   { service: "gushi", state: "limited", checked_at: null, reason: "必要设置未配置" },
   { service: "eltdx", state: "unknown", checked_at: null, reason: "尚无验证证据" },
-  { service: "xiadan", state: "limited", checked_at: null, reason: "必要设置未配置" },
+  { service: "terminal", state: "limited", checked_at: null, reason: "必要设置未配置" },
   {
     service: "calendar",
     state: "closed",

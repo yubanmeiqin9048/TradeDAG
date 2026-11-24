@@ -15,6 +15,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from trading_terminal_xiadan.plugin import XiadanPlugin, XiadanSession
 
 from app.host import open_workbench
 from storage.workbench import WorkbenchDatabase
@@ -42,6 +43,13 @@ class Scene:
         self.path = path
         self.clock = Clock()
         self.window = Window(self.clock)
+        window = self.window
+
+        class OfflinePlugin(XiadanPlugin):
+            def create(self, config, clock):
+                return XiadanSession(str(config["account_id"]), clock, control=window)
+
+        self.plugin = OfflinePlugin()
         self.auction_codes = ["000001", "000002", "000001"]
         self.pending = set()
         self.requests = []
@@ -86,7 +94,7 @@ class Scene:
                 clock=self.clock,
                 transport=httpx.MockTransport(self.source),
                 client=self.sdk,
-                control=self.window,
+                terminal_plugins=(self.plugin,),
             ) as app,
             TestClient(
                 app, base_url=BASE + "/api/workbench/", client=("127.0.0.1", 1122), headers={"Origin": BASE}
@@ -231,7 +239,7 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
         assert all(
             v["state"] == "available" and v["checked_at"]
             for v in observed
-            if v["service"] in {"gushi", "eltdx", "xiadan"}
+            if v["service"] in {"gushi", "eltdx", "terminal"}
         )
         assert not s.window.commands
         order = s.call("POST", "plans/" + plan["plan_id"] + "/confirm")

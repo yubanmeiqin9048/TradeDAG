@@ -176,7 +176,7 @@ export const EVIDENCE_FACT_LABELS: Record<OrderEvidence["fact"], string> = {
 export const SERVICE_LABELS: Record<ServiceName, string> = {
   gushi: "来源",
   eltdx: "行情",
-  xiadan: "终端",
+  terminal: "终端",
   calendar: "日历",
   scheduler: "调度",
   reconciliation: "核对",

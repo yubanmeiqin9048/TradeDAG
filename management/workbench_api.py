@@ -121,6 +121,9 @@ OPERATIONS = (
     Operation("P06", "order_evidence", "get", "/orders/{order_id}/evidence", Page[OrderEvidence], paged=True),
     Operation("P06", "reconcile_order", "post", "/orders/{order_id}/evidence", Order, OrderEvidence),
     Operation("P08", "connections", "get", "/connections", tuple[forms.ConnectionView, ...]),
+    Operation("P08", "get_terminal", "get", "/terminal", forms.TerminalView),
+    Operation("P08", "configure_terminal", "put", "/terminal", forms.TerminalView, forms.TerminalConfiguration),
+    Operation("P08", "connect_terminal", "post", "/terminal/connect", forms.TerminalView),
     Operation(
         "P08",
         "configure_connection",

@@ -3,6 +3,7 @@ import { api } from "../../api/client";
 import type { ConnectionId, ConnectionView } from "../../api/types";
 import { useAsync, useCommand } from "../../lib/useAsync";
 import { useUnsavedGuard } from "../../lib/guard";
+import { TerminalPanel } from "./TerminalPanel";
 import {
   Button,
   ConfirmDialog,
@@ -16,7 +17,7 @@ import {
 } from "../../components/ui";
 
 const CONNECTION_COPY: Record<
-  ConnectionId,
+  Exclude<ConnectionId, "xiadan">,
   {
     name: string;
     endpointLabel: string;
@@ -42,15 +43,6 @@ const CONNECTION_COPY: Record<
     credentialHint: "只写入本机；读取接口只返回是否已配置，不回显秘密。",
     credentialNoun: "凭据",
   },
-  xiadan: {
-    name: "交易终端 xiadan",
-    endpointLabel: "终端位置",
-    endpointHint: "xiadan.exe 的绝对路径；保存后重启生效。",
-    credentialLabel: "资金账号",
-    credentialHint:
-      "填写终端窗口显示的完整资金账号，用于核对会话归属；不要填交易密码。保存、更换后重启生效。",
-    credentialNoun: "资金账号",
-  },
 };
 
 export function ConnectionsPanel() {
@@ -69,7 +61,7 @@ export function ConnectionsPanel() {
         已配置凭据不代表连接通过；可用性以状态页的独立检查结果为准。更新地址不会隐式清除已有凭据。
       </Notice>
       <div className="grid grid-cols-3 items-start gap-4 max-[1199px]:grid-cols-1">
-        {(connections.data ?? []).map((connection) => (
+        {(connections.data ?? []).filter((item) => item.connection_id !== "xiadan").map((connection) => (
           <ConnectionCard
             key={connection.connection_id}
             connection={connection}
@@ -77,6 +69,7 @@ export function ConnectionsPanel() {
           />
         ))}
       </div>
+      <TerminalPanel />
     </div>
   );
 }
@@ -95,7 +88,7 @@ function ConnectionCard({
   const endpointCommand = useCommand();
   const credentialCommand = useCommand();
   const clearCommand = useCommand();
-  const copy = CONNECTION_COPY[connection.connection_id];
+  const copy = CONNECTION_COPY[connection.connection_id as Exclude<ConnectionId, "xiadan">];
   const endpointDirty = endpoint !== connection.endpoint;
 
   useUnsavedGuard(

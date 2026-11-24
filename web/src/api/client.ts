@@ -300,6 +300,10 @@ export const api = {
       request<Order>("POST", `/orders/${encodeSegment(id)}/evidence`, { body: evidence }),
   },
   admin: {
+    terminal: () => request<Schemas["TerminalView"]>("GET", "/terminal"),
+    configureTerminal: (configuration: Schemas["TerminalConfiguration"]) =>
+      request<Schemas["TerminalView"]>("PUT", "/terminal", { body: configuration }),
+    connectTerminal: () => request<Schemas["TerminalView"]>("POST", "/terminal/connect"),
     connections: () => request<ConnectionView[]>("GET", "/connections"),
     configure: (id: ConnectionId, endpoint: string) =>
       request<ConnectionView>("PUT", `/connections/${encodeSegment(id)}`, { body: { endpoint } }),

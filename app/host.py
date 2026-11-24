@@ -16,15 +16,16 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from trading_terminal_api.plugin import TerminalPlugin
 
 from app.data_directory import DataDirectory
+from app.terminal_plugins import TerminalPlugins
 from app.workbench import ProductionFactory, assemble
 from contracts.common import Clock, Problem, Rejected
 from contracts.errors import StorageUnavailable
 from execution_rules import WorkbenchExecution
 from execution_rules.api import router as execution_router
 from execution_rules.store import initialize_schema as execution_schema
-from execution_rules.xiadan import FundsControl, WorkbenchWindows, WorkbenchXiadanTerminal
 from factors.api import create_router as formula_router
 from factors.service import FormulaService, initialize_tables
 from management.web import mount_web
@@ -87,7 +88,7 @@ def open_workbench(
     clock: Clock | None = None,
     transport: httpx.BaseTransport | None = None,
     client: Any = None,
-    control: FundsControl | None = None,
+    terminal_plugins: tuple[TerminalPlugin, ...] | None = None,
 ) -> Generator[FastAPI]:
     """
     仅空目录初始化；在目录独占期间装配真实服务，测试可传入原生传输与时钟。
@@ -105,7 +106,6 @@ def open_workbench(
         settings = Settings(db)
         endpoint, token = settings.parameters("gushi")
         server, _ = settings.parameters("eltdx")
-        path, account = settings.parameters("xiadan")
         sources = GushiSources(clock, db, token=token, endpoint=endpoint, transport=transport)
         stack.callback(sources.close)
         if client is None:
@@ -113,8 +113,8 @@ def open_workbench(
             stack.callback(client.close)
         market = EltdxMarket(clock, client=client)
         stack.callback(market.drain)
-        windows = control or WorkbenchWindows(Path(path))
-        terminal = WorkbenchXiadanTerminal(db, account if path else "", clock, control=windows)
+        plugins = TerminalPlugins(settings, db, clock, plugins=terminal_plugins)
+        terminal = plugins.terminal
         stack.callback(terminal.close)
 
         def observation(kind: ConnectionId) -> tuple[datetime, bool] | None:
@@ -171,7 +171,16 @@ def open_workbench(
         app.openapi = openapi_contract
         app.middleware("http")(local_only(port))
         for router in (
-            admin_router(settings, Backups(db, settings), market, clock, observation, worker_status),
+            admin_router(
+                settings,
+                Backups(db, settings),
+                market,
+                clock,
+                observation,
+                worker_status,
+                plugins,
+                execution.track_open,
+            ),
             source_router(sources, clock),
             formula_router(formulas, market, ledger, clock),
             workflow_router(workflows),

@@ -804,6 +804,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/terminal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_terminal"];
+        put: operations["configure_terminal"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/terminal/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["connect_terminal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/connections/{connection_id}": {
         parameters: {
             query?: never;
@@ -2546,7 +2578,7 @@ export interface components {
              * @description 服务身份
              * @enum {string}
              */
-            service: "gushi" | "eltdx" | "xiadan" | "calendar" | "scheduler" | "reconciliation";
+            service: "gushi" | "eltdx" | "terminal" | "calendar" | "scheduler" | "reconciliation";
             /**
              * State
              * @description 可用性或日历判定
@@ -2675,6 +2707,126 @@ export interface components {
             kind: "take";
             /** Count */
             count: number;
+        };
+        /**
+         * TerminalConfiguration
+         * @description 选择一个已安装插件及其有限类型配置，不包含登录密码。
+         */
+        TerminalConfiguration: {
+            /**
+             * Plugin Id
+             * @description 启用的 entry point 身份；保存后重启应用
+             */
+            plugin_id: string;
+            /**
+             * Values
+             * @description 插件声明的配置字段和值
+             */
+            values: {
+                [key: string]: string | number | boolean;
+            };
+        };
+        /**
+         * TerminalField
+         * @description 插件声明的通用配置字段。
+         */
+        TerminalField: {
+            /**
+             * Key
+             * @description 配置字段身份
+             */
+            key: string;
+            /**
+             * Label
+             * @description 显示名称
+             */
+            label: string;
+            /**
+             * Kind
+             * @description 通用控件类型
+             * @enum {string}
+             */
+            kind: "text" | "path" | "integer" | "boolean" | "choice";
+            /**
+             * Description
+             * @description 填写说明
+             */
+            description: string;
+            /**
+             * Required
+             * @description 是否必填
+             */
+            required: boolean;
+            /**
+             * Choices
+             * @description 可选文本值，仅用于 choice
+             */
+            choices: string[];
+        };
+        /**
+         * TerminalPluginView
+         * @description 启动时发现的插件；不可加载的插件不阻止其他工作台功能。
+         */
+        TerminalPluginView: {
+            /**
+             * Plugin Id
+             * @description 安装包声明的插件身份
+             */
+            plugin_id: string;
+            /**
+             * Name
+             * @description 插件名称
+             */
+            name: string;
+            /**
+             * Available
+             * @description 接口兼容且成功加载
+             */
+            available: boolean;
+            /**
+             * Reason
+             * @description 不可用原因，不回显驱动异常
+             */
+            reason: string | null;
+            /**
+             * Fields
+             * @description 插件配置字段
+             */
+            fields: components["schemas"]["TerminalField"][];
+        };
+        /**
+         * TerminalView
+         * @description 已保存配置及当前运行会话状态。
+         */
+        TerminalView: {
+            /** @description 已保存的插件配置 */
+            configuration: components["schemas"]["TerminalConfiguration"];
+            /**
+             * Plugins
+             * @description 本次启动发现的插件
+             */
+            plugins: components["schemas"]["TerminalPluginView"][];
+            /**
+             * State
+             * @description 最近连接核验结果
+             * @enum {string}
+             */
+            state: "available" | "limited" | "failed" | "unknown";
+            /**
+             * Reason
+             * @description 受限原因或操作说明
+             */
+            reason: string | null;
+            /**
+             * Checked At
+             * @description 最近账户核验时间
+             */
+            checked_at: string | null;
+            /**
+             * Restart Required
+             * @description 保存配置与本次加载配置是否不同
+             */
+            restart_required: boolean;
         };
         /**
          * TradeRule
@@ -6420,6 +6572,182 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectionView"][];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_terminal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalView"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    configure_terminal: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TerminalConfiguration"];
+            };
+        };
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalView"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    connect_terminal: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalView"];
                 };
             };
             /** @description 身份不存在 */
