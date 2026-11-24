@@ -4,7 +4,7 @@
 
 from collections.abc import Callable
 from datetime import datetime, time, timedelta, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from contracts.common import Problem, Rejected, Security, market_for
 from contracts.data import Quote, SecurityFacts, Stamp
@@ -123,7 +123,12 @@ def price_at(
         price = pricing.price
     else:
         ref = getattr(quote, pricing.mode)
-        price = ref * (1 + pricing.offset_pct / 100) if _valid(ref) and pricing.offset_pct.is_finite() else None
+        # 百分比偏移仍须落在 0.01 元价位，否则合法参考价会因价格步长被拒。
+        price = (
+            (ref * (1 + pricing.offset_pct / 100)).quantize(CENT, ROUND_HALF_UP)
+            if _valid(ref) and pricing.offset_pct.is_finite()
+            else None
+        )
     lo, hi = quote.lower_limit, quote.upper_limit
     if (
         price is None

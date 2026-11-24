@@ -333,6 +333,24 @@ def test_pricing_limits_use_reference_close_and_board_ratio_without_native_table
     client.helpers.daily_price_limits.assert_not_called()
 
 
+def test_reference_offset_is_rounded_to_cent_tick_before_price_validation():
+    client = sdk()
+    client.quotes.legacy.return_value = [record(trading_status_raw=0)]
+    clock = Clock()
+    market = EltdxMarket(clock, client=client)
+    quote = market.quote(STOCK, END)
+    facts = market.facts(STOCK, END)
+    price, _ = price_at(
+        STOCK,
+        TradeRule(1, Pricing("open", offset_pct=Decimal(1)), pre_submit=True),
+        quote,
+        facts,
+        clock.now(),
+    )
+    # 8.08 × 1.01 = 8.1608，须取整到合法价位 8.16 后才能通过步长校验。
+    assert price == Decimal("8.16")
+
+
 @pytest.mark.parametrize(
     ("name", "code", "expected"),
     [
