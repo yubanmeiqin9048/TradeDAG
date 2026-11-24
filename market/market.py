@@ -251,6 +251,7 @@ class EltdxMarket(XshgCalendar):
                 asks,
                 book,
                 high=number(getattr(raw, "high_price", None), price=True),
+                low=number(getattr(raw, "low_price", None), price=True),
                 volume_shares=lots * 100 if lots is not None else None,
                 amount=number(getattr(raw, "amount", None)),
             )

@@ -60,6 +60,8 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
     zero = replace(where, code="division_by_zero", message="除数为零")
     overflow = replace(where, code="overflow", message="双精度结果不是有限值")
     seeded = False
+    total: Cell = 0.0
+    first_valid: int | None = None
     for i in range(width):
         row = [arg[i] for arg in args]
         if op == "IF":
@@ -73,12 +75,65 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
         elif op == "REF":
             n = int(node.args[1].value or 0)
             value = first[i - n] if i >= n else warmup
-        elif op in {"MA", "SUM", "COUNT", "HHV", "LLV", "CROSS", "STD"}:
+        elif op == "BARSCOUNT":
+            current = row[0]
+            previous = result[-1] if result else 0.0
+            if isinstance(previous, Problem):
+                value = _invalid((previous, current)) or previous
+            elif isinstance(current, Problem):
+                value = 0.0 if first_valid is None and current.code == "warmup_short" else current
+            else:
+                if first_valid is None:
+                    first_valid = i
+                value = float(i - first_valid + 1)
+        elif op == "SUM":
+            current, period = row
+            if not (not seeded and isinstance(current, Problem) and current.code == "warmup_short"):
+                seeded = True
+                invalid = _invalid((total, current))
+                total = invalid if invalid else sum(v for v in (total, current) if isinstance(v, float))
+                if isinstance(total, float) and not math.isfinite(total):
+                    total = overflow
+            if isinstance(period, Problem):
+                value = _invalid(row) or period
+            elif not period.is_integer() or period < 0:
+                value = _invalid(row) or replace(
+                    where, code="invalid", message="SUM 周期必须是非负整数", parameter=node.args[1].token.text
+                )
+            elif period == 0:
+                value = total if seeded else warmup
+            else:
+                n = int(period)
+                values = first[i + 1 - n : i + 1] if i + 1 >= n else [*first[: i + 1], warmup]
+                value = _invalid(values) or sum(v for v in values if isinstance(v, float))
+        elif op == "LONGCROSS":
+            n = int(node.args[2].value or 0)
+            values = [*first[i - n : i + 1], *args[1][i - n : i + 1]] if i >= n else [warmup]
+            invalid = _invalid(values)
+            if invalid:
+                value = invalid
+            else:
+                numbers = [v for v in values if isinstance(v, float)]
+                left, right = numbers[: n + 1], numbers[n + 1 :]
+                value = float(
+                    left[-1] > right[-1]
+                    and all(
+                        left_value < right_value for left_value, right_value in zip(left[:-1], right[:-1], strict=True)
+                    )
+                )
+        elif op == "BETWEEN":
+            invalid = _invalid(row)
+            if invalid:
+                value = invalid
+            else:
+                current, lower, upper = [v for v in row if isinstance(v, float)]
+                value = float(min(lower, upper) <= current <= max(lower, upper))
+        elif op in {"MA", "COUNT", "HHV", "LLV", "CROSS", "STD"}:
             if op == "CROSS":
                 values = [*row, first[i - 1], args[1][i - 1]] if i else [warmup]
             else:
                 n = int(node.args[1].value or 0)
-                values = first[i + 1 - n : i + 1] if i + 1 >= n else [warmup]
+                values = first[i + 1 - n : i + 1] if i + 1 >= n else [*first[: i + 1], warmup]
             invalid = _invalid(values)
             if invalid:
                 value = invalid
@@ -91,8 +146,6 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
                     value = sum(numbers) / len(numbers)
                 elif op == "COUNT":
                     value = float(sum(bool(v) for v in numbers))
-                elif op == "SUM":
-                    value = sum(numbers)
                 elif op == "HHV":
                     value = max(numbers)
                 elif op == "STD":

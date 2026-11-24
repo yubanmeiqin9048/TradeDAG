@@ -77,7 +77,7 @@ class BookLevel:
 @dataclass(frozen=True)
 class Quote:
     """
-    实际不复权报价；百分数字段 5 表示 5%。high 为当日最高价（元），量额为当日累计股数、元。
+    实际不复权报价；百分数字段 5 表示 5%。high/low 为当日最高/最低价（元），量额为当日累计股数、元。
     缺值不是零，分次读取单独保留依据。
     """
 
@@ -95,6 +95,7 @@ class Quote:
     high: Decimal | None = None
     volume_shares: Decimal | None = None
     amount: Decimal | None = None
+    low: Decimal | None = None
 
 
 @dataclass(frozen=True)

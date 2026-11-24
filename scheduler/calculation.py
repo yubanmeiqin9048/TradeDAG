@@ -117,7 +117,7 @@ def calculate(
                         quotes[sec] = service.market.quote(sec, evidence.deadline)
                     q = quotes[sec]
                     live = needs_return or bool(
-                        set(dep.current_fields) & {"last", "change_pct", "high", "volume_shares", "amount"}
+                        set(dep.current_fields) & {"last", "change_pct", "high", "low", "volume_shares", "amount"}
                     )
                     evidence.add(q.stamp, ttl if live else None)
                 if dep.position_fields:

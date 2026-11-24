@@ -93,7 +93,7 @@ def expression(text, count=3):
 
 @pytest.mark.parametrize(
     ("code", "field", "expected"),
-    [(3, "previous_close", 10), (4, "open", 10.1), (7, "last", 10.5), (14, "change_pct", 0.05)],
+    [(3, "previous_close", 10), (4, "open", 10.1), (6, "low", 9.8), (7, "last", 10.5), (14, "change_pct", 0.05)],
 )
 def test_dynainfo_selects_current_quote_without_history(code, field, expected):
     snap, inputs = expression(f"结果:dynainfo({code});")
@@ -111,7 +111,9 @@ def test_dynainfo_change_is_a_ratio(pct, expected):
     assert evaluate(snap, replace(inputs, history=None, current=quote)) == expected
 
 
-@pytest.mark.parametrize(("code", "field"), [(3, "previous_close"), (4, "open"), (7, "last"), (14, "change_pct")])
+@pytest.mark.parametrize(
+    ("code", "field"), [(3, "previous_close"), (4, "open"), (6, "low"), (7, "last"), (14, "change_pct")]
+)
 @pytest.mark.parametrize("missing", [None, Decimal("NaN")])
 def test_dynainfo_missing_field_rejects_instead_of_falling_back(code, field, missing):
     snap, inputs = expression(f"结果:IF(1,1,DYNAINFO({code}));")
@@ -142,13 +144,13 @@ def test_dynainfo_requires_quote_of_selected_security():
 def test_dynainfo_parameter_fixes_dependency_for_each_use():
     snap, inputs = expression("结果:DYNAINFO(N);")
     definition = replace(snap.definition, parameters=(Parameter("N", "integer", 3, 1, 14),))
-    quote = Quote(SECURITY, STAMP, Decimal(12), None, Decimal(10), None, None, None, (), (), None)
-    for code, field, expected in [(3, "previous_close", 10), (7, "last", 12)]:
+    quote = Quote(SECURITY, STAMP, Decimal(12), None, Decimal(10), None, None, None, (), (), None, low=Decimal(9))
+    for code, field, expected in [(3, "previous_close", 10), (6, "low", 9), (7, "last", 12)]:
         use = replace(snap.use, parameters={"N": code})
         assert select(definition, use).deps.current_fields == (field,)
         assert evaluate(replace(snap, definition=definition, use=use), replace(inputs, current=quote)) == expected
     with pytest.raises(Rejected) as caught:
-        select(definition, replace(snap.use, parameters={"N": 6}))
+        select(definition, replace(snap.use, parameters={"N": 9}))
     assert caught.value.problem.code == "unsupported"
 
 
@@ -160,7 +162,11 @@ def test_dynainfo_parameter_fixes_dependency_for_each_use():
         ("DYNAINFO(3.5)", "invalid"),
         ("DYNAINFO(C)", "invalid"),
         ("DYNAINFO(DYNAINFO(3))", "invalid"),
-        ("DYNAINFO(6)", "unsupported"),
+        ("DYNAINFO(9)", "unsupported"),
+        ("SUM(DYNAINFO(6),0)", "invalid"),
+        ("BARSCOUNT(DYNAINFO(6))", "invalid"),
+        ("LONGCROSS(C,DYNAINFO(6),2)", "invalid"),
+        ("BETWEEN(C,DYNAINFO(6),DYNAINFO(5))", "invalid"),
         ("MA(DYNAINFO(7),2)", "invalid"),
         ("DYNAINFO(7)+C", "invalid"),
     ],
@@ -345,3 +351,163 @@ def test_finite_ref_requires_the_previous_bar_and_never_substitutes_last_valid()
     with pytest.raises(Rejected) as caught:
         evaluate(snap, replace(inputs, history=replace(inputs.history, bars=bars)))
     assert caught.value.problem.code == "missing_input"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "minimum"),
+    [
+        ("结果:SUM(C,0);", 42, 4),
+        ("结果:SUM(V,0);", 301.25, 4),
+        ("结果:SUM(C,2);", 22, 2),
+        ("结果:REF(SUM(C,0),1);", 30, 4),
+        ("结果:BARSCOUNT(C);", 4, 4),
+        ("结果:REF(BARSCOUNT(C),1);", 3, 4),
+        ("结果:SUM(MA(C,2),0);", 31, 4),
+        ("结果:BARSCOUNT(MA(C,2));", 3, 4),
+        ("结果:REF(BARSCOUNT(MA(C,2)),2);", 1, 4),
+        ("结果:REF(BARSCOUNT(MA(C,2)),3);", 0, 4),
+        ("结果:BARSCOUNT(MA(C,5));", 0, 4),
+        ("结果:SUM(C,BARSCOUNT(C));", 42, 4),
+        ("结果:SUM(MA(C,2),BARSCOUNT(MA(C,2)));", 31, 4),
+        ("结果:SUM(C,IF(C>10,2,0));", 22, 4),
+        ("结果:SUM(1,BARSCOUNT(C));", 4, 4),
+    ],
+)
+def test_sum_and_barscount_use_fixed_window_and_first_valid_value(text: str, expected: float, minimum: int) -> None:
+    snapshot, inputs = expression(text, count=4)
+    assert select(snapshot.definition, snapshot.use).deps.minimum_bars == minimum
+    assert evaluate(snapshot, inputs) == expected
+    if minimum == 4:
+        assert inputs.history
+        with pytest.raises(Rejected) as caught:
+            evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=inputs.history.bars[1:])))
+        expected_code = (
+            "history_short"
+            if minimum == select(snapshot.definition, snapshot.use).structural_minimum
+            else "warmup_short"
+        )
+        assert caught.value.problem.code == expected_code
+
+
+def test_cumulative_functions_only_use_selected_history_window() -> None:
+    for text, expected in (("SUM(C,0)", 32), ("BARSCOUNT(C)", 3)):
+        snapshot, inputs = expression(f"结果:{text};", count=4)
+        spec = replace(snapshot.use.inputs, window=3)
+        assert inputs.history
+        snapshot = replace(snapshot, use=replace(snapshot.use, inputs=spec))
+        inputs = replace(inputs, history=replace(inputs.history, spec=spec))
+        assert evaluate(snapshot, inputs) == expected
+
+
+@pytest.mark.parametrize("text", ["SUM(C,0)", "BARSCOUNT(C)", "SUM(C,BARSCOUNT(C))", "BARSCOUNT(MA(C,5))"])
+@pytest.mark.parametrize("missing_index", [0, 1, 3])
+def test_cumulative_functions_preserve_missing_fields(text: str, missing_index: int) -> None:
+    snapshot, inputs = expression(f"结果:{text};", count=4)
+    assert inputs.history
+    bars = tuple(
+        replace(bar, close=None) if index == missing_index else bar for index, bar in enumerate(inputs.history.bars)
+    )
+    with pytest.raises(Rejected) as caught:
+        evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars)))
+    assert (caught.value.problem.code, caught.value.problem.function) == ("missing_input", "C")
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("SUM(C,IF(C>10,-1,2))", "invalid"),
+        ("SUM(C,IF(C>10,1.5,2))", "invalid"),
+        ("SUM(C,1/0)", "division_by_zero"),
+        ("SUM(C,REF(C,1))", "warmup_short"),
+        ("SUM(1e308,0)", "overflow"),
+        ("BARSCOUNT(C/(C-C))", "division_by_zero"),
+    ],
+)
+def test_cumulative_functions_and_dynamic_sum_reject_invalid_values(text: str, code: str) -> None:
+    with pytest.raises(Rejected) as caught:
+        evaluate(*expression(f"结果:{text};"))
+    assert caught.value.problem.code == code
+
+
+@pytest.mark.parametrize(
+    ("current", "lower", "upper", "expected"),
+    [(10, 10, 12, 1), (12, 10, 12, 1), (11, 12, 10, 1), (10, 10, 10, 1), (9, 10, 12, 0), (13, 12, 10, 0)],
+)
+def test_between_includes_both_endpoints_in_either_order(
+    current: float, lower: float, upper: float, expected: float
+) -> None:
+    snapshot, inputs = expression(f"结果:BETWEEN({current},{lower},{upper});")
+    assert select(snapshot.definition, snapshot.use).deps.minimum_bars == 0
+    assert evaluate(snapshot, replace(inputs, history=None)) == expected
+    assert evaluate(*expression(f"结果:BETWEEN(C,{lower},{upper});", count=1)) == float(
+        min(lower, upper) <= 12 <= max(lower, upper)
+    )
+
+
+def test_between_compares_current_quote_without_history() -> None:
+    snapshot, inputs = expression("结果:BETWEEN(DYNAINFO(7),DYNAINFO(6),DYNAINFO(5));")
+    quote = Quote(
+        SECURITY, STAMP, Decimal(11), None, None, None, None, None, (), (), None, high=Decimal(12), low=Decimal(10)
+    )
+    assert select(snapshot.definition, snapshot.use).deps.current_fields == ("high", "last", "low")
+    assert evaluate(snapshot, replace(inputs, history=None, current=quote)) == 1
+
+
+@pytest.mark.parametrize(
+    ("prices", "expected"),
+    [([9, 9, 9, 12], 1), ([10, 9, 9, 12], 0), ([9, 10, 9, 12], 0), ([9, 9, 9, 10], 0), ([9, 9, 12, 12], 0)],
+)
+def test_longcross_requires_strictly_lower_previous_periods(prices: list[int], expected: float) -> None:
+    snapshot, inputs = expression("结果:LONGCROSS(C,10,3);", count=4)
+    assert inputs.history
+    bars = tuple(replace(bar, close=Decimal(price)) for bar, price in zip(inputs.history.bars, prices, strict=True))
+    assert select(snapshot.definition, snapshot.use).deps.minimum_bars == 4
+    assert evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars))) == expected
+
+
+def test_longcross_tracks_both_series_and_parameter_window() -> None:
+    snapshot, inputs = expression("结果:LONGCROSS(C,MA(C,2),N);", count=4)
+    definition = replace(snapshot.definition, parameters=(Parameter("N", "integer", 2, 1, 3),))
+    snapshot = replace(snapshot, definition=definition, use=replace(snapshot.use, parameters={"N": 2}))
+    assert inputs.history
+    bars = tuple(
+        replace(bar, close=Decimal(price)) for bar, price in zip(inputs.history.bars, [10, 9, 8, 12], strict=True)
+    )
+    assert select(snapshot.definition, snapshot.use).deps.minimum_bars == 4
+    assert evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars))) == 1
+    with pytest.raises(Rejected) as caught:
+        select(definition, replace(snapshot.use, parameters={"N": 3}))
+    assert caught.value.problem.parameter == "window"
+    with pytest.raises(Rejected) as caught:
+        evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars[1:])))
+    assert caught.value.problem.code == "history_short"
+
+
+@pytest.mark.parametrize("text", ["BETWEEN(C,9,13)", "LONGCROSS(C,O,2)"])
+def test_new_conditions_preserve_missing_input(text: str) -> None:
+    snapshot, inputs = expression(f"结果:{text};")
+    assert inputs.history
+    bars = (*inputs.history.bars[:-1], replace(inputs.history.bars[-1], close=None))
+    with pytest.raises(Rejected) as caught:
+        evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars)))
+    assert caught.value.problem.code == "missing_input"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "SUM(C)",
+        "BARSCOUNT()",
+        "BARSCOUNT(C,2)",
+        "BETWEEN(C,2)",
+        "LONGCROSS(C,O)",
+        "LONGCROSS(C,O,0)",
+        "LONGCROSS(C,O,1.5)",
+        "LONGCROSS(C,O,C)",
+    ],
+)
+def test_new_functions_validate_arity_and_longcross_period(text: str) -> None:
+    snapshot, _ = expression(f"结果:{text};")
+    with pytest.raises(Rejected) as caught:
+        select(snapshot.definition, snapshot.use)
+    assert caught.value.problem.code == "invalid"

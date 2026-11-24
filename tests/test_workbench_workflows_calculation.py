@@ -186,14 +186,15 @@ def test_snapshot_failure_rolls_back_entire_trigger(workflow_setup):
     assert svc.trigger(wid, rev, "retry", "manual").revision_id == rev
 
 
-def test_serial_formula_slot_and_original_queue_expiry(workflow_setup):
+@pytest.mark.parametrize("field", ["last", "low"])
+def test_serial_formula_slot_and_original_queue_expiry(workflow_setup, field: str) -> None:
     svc, _, sources, market, formulas, *_, clock = workflow_setup
     now = clock.now()
     sources.candidates.side_effect = lambda s, d, dl: SourceResult(
         s, d, "ready", (SEC,), now, snapshot_id="source-snapshot"
     )
     formulas.snapshot.side_effect = _snap
-    formulas.dependencies.return_value = Dependencies((), ("last",), (), 0)
+    formulas.dependencies.return_value = Dependencies((), (field,), (), 0)
     entered = Event()
     release = Event()
     queued = Event()

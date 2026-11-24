@@ -49,10 +49,48 @@ def sdk():
 def test_formula_quote_fields_keep_shares_and_yuan_units():
     client = sdk()
     client.quotes.get_snapshots.return_value = [
-        record(last_price=12, pre_close_price=10, open_price=10, high_price=15, total_hand=2000, amount=2400000)
+        record(
+            last_price=12,
+            pre_close_price=10,
+            open_price=10,
+            high_price=15,
+            low_price=9,
+            total_hand=2000,
+            amount=2400000,
+        )
     ]
     quote = EltdxMarket(Clock(), client=client).quote(STOCK, END)
-    assert (quote.high, quote.volume_shares, quote.amount) == (15, 200000, 2400000)
+    assert (quote.high, quote.low, quote.volume_shares, quote.amount) == (15, 9, 200000, 2400000)
+
+
+@pytest.mark.parametrize("value", [None, 0, -1, float("nan"), float("inf")])
+def test_quote_low_rejects_missing_or_invalid_prices(value: float | None) -> None:
+    client = sdk()
+    client.quotes.get_snapshots.return_value = [
+        record(last_price=12, pre_close_price=10, open_price=10, low_price=value)
+    ]
+    market = EltdxMarket(Clock(), client=client)
+    if value is None or value == 0:
+        assert market.quote(STOCK, END).low is None
+    else:
+        with pytest.raises(Rejected) as caught:
+            market.quote(STOCK, END)
+        assert caught.value.problem.code == "read_failed"
+
+
+def test_quote_low_roundtrips_and_old_snapshots_keep_it_missing() -> None:
+    from pydantic import TypeAdapter
+
+    from contracts.data import Quote
+
+    client = sdk()
+    client.quotes.get_snapshots.return_value = [record(last_price=12, pre_close_price=10, open_price=10, low_price=9)]
+    quote = EltdxMarket(Clock(), client=client).quote(STOCK, END)
+    adapter = TypeAdapter(Quote)
+    assert adapter.validate_json(adapter.dump_json(quote)) == quote
+    old = adapter.dump_python(quote, mode="json")
+    old.pop("low")
+    assert adapter.validate_python(old).low is None
 
 
 def test_financial_facts_are_opt_in_cached_and_not_zero_filled():

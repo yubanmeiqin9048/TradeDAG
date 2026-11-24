@@ -17,7 +17,7 @@ WINDOWS = {"REF", "MA", "SUM", "COUNT", "HHV", "LLV", "EMA", "SMA", "STD"}
 @dataclass(frozen=True)
 class Selection:
     """
-    单个输出的根节点和输入计划；递推时必须交付指定的全部 W 根。
+    单个输出的根节点和输入计划；递推、累计及有效周期计数必须交付指定的全部 W 根。
     """
 
     root: Expr
@@ -61,7 +61,12 @@ def _compile(
         children = [infer(arg) for arg in node.args]
         shapes = {shape for shape, _, _ in children}
         bars = max((n for _, n, _ in children), default=0)
-        recursive = node.op in {"EMA", "SMA"} or any(r for _, _, r in children)
+        recursive = (
+            node.op in {"EMA", "SMA", "BARSCOUNT"}
+            or node.op == "SUM"
+            and node.args[1].value in {None, 0}
+            or any(r for _, _, r in children)
+        )
         where = replace(problem, line=node.token.line, column=node.token.column, function=node.op, output=parser.output)
         if node.op in HISTORY:
             shape, bars = "series", 1
@@ -74,16 +79,25 @@ def _compile(
             if "snapshot" in shapes:
                 raise Rejected(replace(where, message="当前标量不可广播为历史序列"))
             shape = "constant"
-        elif node.op in WINDOWS | {"CROSS", "LAST_VALUE"}:
+        elif node.op in WINDOWS | {"CROSS", "LONGCROSS", "BARSCOUNT", "LAST_VALUE"}:
             if "snapshot" in shapes:
                 raise Rejected(replace(where, message="当前标量不可广播为历史序列"))
             shape = "snapshot" if node.op == "LAST_VALUE" else "series"
-            bars = max(1, bars)
+            bars = 1 if node.op == "BARSCOUNT" else max(1, bars)
             if node.op == "CROSS":
                 bars += 1
-            if node.op in WINDOWS:
+            if node.op == "LONGCROSS":
+                n = node.args[2].value
+                if n is None or not float(n).is_integer() or n < 1:
+                    raise Rejected(
+                        replace(
+                            where, message="周期必须是正的固定整数或本次标量参数", parameter=node.args[2].token.text
+                        )
+                    )
+                bars += int(n)
+            if node.op in WINDOWS and not (node.op == "SUM" and node.args[1].value is None):
                 n = node.args[1].value
-                if n is None or not float(n).is_integer() or n < (0 if node.op == "REF" else 1):
+                if n is None or not float(n).is_integer() or n < (0 if node.op in {"REF", "SUM"} else 1):
                     raise Rejected(
                         replace(
                             where, message="周期必须是合法的固定整数或本次标量参数", parameter=node.args[1].token.text
@@ -97,7 +111,7 @@ def _compile(
                         raise Rejected(
                             replace(where, message="SMA 权重必须是 1 至周期内的整数", parameter=node.args[2].token.text)
                         )
-                if node.op not in {"EMA", "SMA"}:
+                if node.op not in {"EMA", "SMA"} and not (node.op == "SUM" and n == 0):
                     bars += int(n) - (0 if node.op == "REF" else 1)
         else:
             if "snapshot" in shapes and "series" in shapes:

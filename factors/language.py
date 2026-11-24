@@ -32,6 +32,7 @@ CURRENT = {
     "DYNAINFO(3)": "previous_close",
     "DYNAINFO(4)": "open",
     "DYNAINFO(5)": "high",
+    "DYNAINFO(6)": "low",
     "DYNAINFO(7)": "last",
     "DYNAINFO(8)": "volume_shares",
     "DYNAINFO(10)": "amount",
@@ -48,6 +49,9 @@ POSITION = {"持仓成本价": "cost_price", "持仓收益率": "return_pct", "�
 ARITY = {
     "MA": 2,
     "CROSS": 2,
+    "LONGCROSS": 3,
+    "BETWEEN": 3,
+    "BARSCOUNT": 1,
     "EMA": 2,
     "SMA": 3,
     "IF": 3,
@@ -185,7 +189,7 @@ class _Parser:
                     raise self.fail(token, "DYNAINFO 编码必须是固定整数或本次标量参数")
                 field = f"DYNAINFO({int(code)})"
                 if field not in CURRENT:
-                    raise self.fail(token, "DYNAINFO 仅支持编码 3、4、5、7、8、10、14、26", unsupported=True)
+                    raise self.fail(token, "DYNAINFO 仅支持编码 3、4、5、6、7、8、10、14、26", unsupported=True)
                 node = Expr(token, field)
             else:
                 node = Expr(token, word, tuple(args))

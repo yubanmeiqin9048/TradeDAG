@@ -69,7 +69,7 @@ def trial_formula(
         if current and (
             current.stamp.trading_date != as_of
             or (
-                set(deps.current_fields) & {"last", "change_pct", "high", "volume_shares", "amount"}
+                set(deps.current_fields) & {"last", "change_pct", "high", "low", "volume_shares", "amount"}
                 and clock.now() - current.stamp.received_at > timedelta(seconds=5)
             )
         ):

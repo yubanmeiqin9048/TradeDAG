@@ -186,6 +186,8 @@ def test_rollback_of_run_start_also_rolls_back_snapshot(library):
         (60, "昨收", 10),
         (5, "涨幅", 0.2),
         (5.001, "涨幅", "expired"),
+        (5, "最低", 9),
+        (5.001, "最低", "expired"),
         (0, "持仓值", 25),
         (0, "失败", "read_failed"),
     ],
@@ -209,16 +211,16 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(library, age, 
     clock, market, ledger = Mock(spec_set=Clock), Mock(spec_set=MarketData), Mock(spec_set=Ledger)
     clock.now.return_value = now
     market.quote.return_value = Quote(
-        sec, stamp, Decimal(12), Decimal(10), Decimal(10), Decimal(20), None, None, (), (), None
+        sec, stamp, Decimal(12), Decimal(10), Decimal(10), Decimal(20), None, None, (), (), None, low=Decimal(9)
     )
     market.history.side_effect = Rejected(Problem("read_failed", "来源读取失败"))
     ledger.context.return_value = PositionContext(key, Decimal(9), now.date(), 5, Decimal(25))
     definition = Definition(
         "trial",
         "试算",
-        "现值:DYNAINFO(7);\n开盘:DYNAINFO(4);\n持仓值:持仓收益率;\n失败:IF(1,2,C);\n昨收:DYNAINFO(3);\n涨幅:DYNAINFO(14);",
+        "现值:DYNAINFO(7);\n开盘:DYNAINFO(4);\n持仓值:持仓收益率;\n失败:IF(1,2,C);\n昨收:DYNAINFO(3);\n涨幅:DYNAINFO(14);\n最低:DYNAINFO(6);",
         (),
-        tuple(Output(name, "number") for name in ("现值", "开盘", "持仓值", "失败", "昨收", "涨幅")),
+        tuple(Output(name, "number") for name in ("现值", "开盘", "持仓值", "失败", "昨收", "涨幅", "最低")),
     )
     use = FormulaUse("trial", output, {}, InputSpec("day", "none", False, 1))
     subject = key if output == "持仓值" else sec
