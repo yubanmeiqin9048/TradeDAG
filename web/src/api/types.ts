@@ -110,7 +110,7 @@ export const RUN_STATUS_LABELS: Record<Run["status"], string> = {
 export const RESULT_STATUS_LABELS: Record<NodeResult["status"], string> = {
   waiting: "等待",
   running: "运行中",
-  succeeded: "成功",
+  succeeded: "计算完成",
   disabled: "已停用",
   read_failed: "读取失败",
   not_computable: "不可计算",

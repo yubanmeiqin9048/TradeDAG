@@ -1119,7 +1119,7 @@ export function WorkbenchPage() {
                 ) : null}
                 {!selectedWorkflow.authorized ? (
                   <Notice tone="neutral" title="提交授权未开启">
-                    新轮次只生成固定计划，不向终端提交委托。
+                    新轮次仅计算并保存节点结果，不生成交易计划、不提交委托。
                   </Notice>
                 ) : (
                   <Notice tone="warning" title="提交授权已开启">
@@ -1274,7 +1274,7 @@ export function WorkbenchPage() {
       >
         <Notice tone="warning" title={selectedWorkflow?.authorized ? "关闭后" : "开启后"}>
           {selectedWorkflow?.authorized
-            ? "新轮次只生成计划，不向终端提交；已发出的原单仍按原身份核对。"
+            ? "新轮次仅计算并保存节点结果，不生成交易计划、不提交委托；已发出的原单仍按原身份核对。"
             : "新轮次可在满足轮次门禁时提交真实委托；受理、成交与结果未知仍分别记录。"}
         </Notice>
         {workflowCommand.error ? <ErrorState error={workflowCommand.error} /> : null}
@@ -1316,7 +1316,7 @@ export function WorkbenchPage() {
           <Notice tone="warning" title="工作流已暂停">定时触发不会推进；本次手动触发是否接纳由服务端门禁判断。</Notice>
         ) : null}
         {!selectedWorkflow?.authorized ? (
-          <Notice tone="neutral" title="未开启提交授权">本轮只生成计划，不向终端提交委托。</Notice>
+          <Notice tone="neutral" title="未开启提交授权">本轮仅计算并保存节点结果，不生成交易计划、不提交委托。</Notice>
         ) : (
           <Notice tone="warning" title="提交授权已开启">满足门禁时可能提交真实委托；受理与成交分别以证据核对。</Notice>
         )}

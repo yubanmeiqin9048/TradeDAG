@@ -550,7 +550,7 @@ export function NodeInspector({
               <div className={sideTitleClass}>本轮结果</div>
               <div className="grid grid-cols-2 gap-2">
                 <div className={SUMMARY_CELL}>
-                  <span>状态</span>
+                  <span>计算状态</span>
                   <b style={{ fontSize: 14 }}>{resultText(result.status)}</b>
                 </div>
                 <div className={SUMMARY_CELL}>
@@ -567,8 +567,13 @@ export function NodeInspector({
                 </div>
               </div>
               <div className={fieldHintClass}>截止 {formatDateTime(result.deadline)}</div>
+              {config.kind === "buy" || config.kind === "sell" ? (
+                <Notice tone="neutral" title="节点计算与交易执行分别记录">
+                  计算完成不代表已生成计划、提交委托或成交。请查看本轮「计划」「原单」「成交」记录。
+                </Notice>
+              ) : null}
               {result.status === "succeeded" && result.total === 0 ? (
-                <Notice tone="neutral" title="成功空集">
+                <Notice tone="neutral" title="结果为空">
                   0 个成员是合法结果，不是读取失败；下游不应消费其他状态。
                 </Notice>
               ) : null}

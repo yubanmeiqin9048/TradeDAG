@@ -346,7 +346,7 @@ function ResultsTable({ model }: { model: DockModel }) {
       <TableSummary
         items={[
           ["节点", results.length],
-          ["成功", succeeded],
+          ["计算完成", succeeded],
           ["阻断/失败", failed, failed > 0 ? "danger" : undefined],
           ["成员合计", formatNumber(results.reduce((sum, result) => sum + result.total, 0), 0)],
         ]}
@@ -356,7 +356,7 @@ function ResultsTable({ model }: { model: DockModel }) {
           <thead>
             <tr>
               <th>节点</th>
-              <th>状态</th>
+              <th>计算状态</th>
               <th className="num">成员</th>
               <th className="num">未通过</th>
               <th className="num">输入</th>
@@ -424,7 +424,7 @@ function IssueList({ model }: { model: DockModel }) {
     return (
       <div className="m-3 flex items-center gap-2 rounded-md border border-success-border bg-success-bg px-3 py-2.5 text-meta text-success">
         <span className="size-1.5 rounded-full bg-success" />
-        本轮 {results.length} 个节点全部成功。
+        本轮 {results.length} 个节点均已完成计算。
       </div>
     );
   }
@@ -1055,7 +1055,7 @@ function DockSummary({ model }: { model: DockModel }) {
             <div className="flex items-baseline justify-between text-micro text-muted">
               <span>节点完成度</span>
               <span className="font-num tabular-nums">
-                <b className="text-meta font-semibold text-ink">{succeeded}</b> / {total} 成功
+                <b className="text-meta font-semibold text-ink">{succeeded}</b> / {total} 计算完成
               </span>
             </div>
             <div className="flex h-1.5 overflow-hidden rounded-full bg-hover" aria-hidden="true">
@@ -1064,10 +1064,13 @@ function DockSummary({ model }: { model: DockModel }) {
             </div>
           </div>
           <div className="grid grid-cols-2 gap-1.5">
-            <Metric label="成功节点" value={succeeded} />
+            <Metric label="计算完成节点" value={succeeded} />
             <Metric label="阻断 / 失败" value={blocked} tone={blocked > 0 ? "danger" : undefined} />
             <Metric label="待确认计划" value={pendingPlans.length} tone={pendingPlans.length > 0 ? "warning" : undefined} />
             <Metric label="结果未知" value={unknownOrders.length} tone={unknownOrders.length > 0 ? "danger" : undefined} />
+          </div>
+          <div className={fieldHintClass}>
+            节点计算完成不代表委托已提交或成交；交易执行情况请查看计划、原单与成交记录。
           </div>
           {pendingPlans.length > 0 || unknownOrders.length > 0 ? (
             <div className="flex items-center justify-between gap-2 rounded-md border border-dashed border-warning-border bg-warning-bg px-[9px] py-[7px] text-micro text-warning">

@@ -227,7 +227,7 @@ export function nodeMetricLabel(kind: NodeConfig["kind"]): string {
       return "持仓数";
     case "buy":
     case "sell":
-      return "计划";
+      return "标的";
     default:
       return "成员";
   }
