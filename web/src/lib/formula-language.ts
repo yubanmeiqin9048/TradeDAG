@@ -1,133 +1,444 @@
 /**
- * 通达信公式子集的轻量着色与补全；词表与 factors/language.py 一致。
- * 只做显示辅助，不做校验——能否保存以后端校验为准。
+ * 通达信公式子集的前端词法与轻量诊断；词表与 factors/language.py 的 HISTORY、FACTS、POSITION、ARITY、
+ * DYNAINFO 编号保持一致。只服务于着色、补全、签名提示、参数与输出推导和提前提示；
+ * 能否校验、保存和试算仍以服务端为准，前端诊断不拦截任何操作。
  */
 
-export type TokenKind = "plain" | "comment" | "string" | "number" | "function" | "field" | "keyword" | "parameter" | "declare";
+export interface FunctionSpec {
+  name: string;
+  /** 参数占位名，长度即服务端要求的参数个数 */
+  params: string[];
+  summary: string;
+}
+
+export type FieldGroup = "history" | "position" | "facts";
+
+export interface FieldSpec {
+  name: string;
+  group: FieldGroup;
+  summary: string;
+}
+
+export const FUNCTIONS: readonly FunctionSpec[] = [
+  { name: "MA", params: ["X", "N"], summary: "N 周期简单移动平均" },
+  { name: "EMA", params: ["X", "N"], summary: "N 周期指数移动平均" },
+  { name: "SMA", params: ["X", "N", "M"], summary: "加权移动平均，M 为 1 至 N" },
+  { name: "REF", params: ["X", "N"], summary: "N 周期前的值" },
+  { name: "HHV", params: ["X", "N"], summary: "近 N 周期最高值" },
+  { name: "LLV", params: ["X", "N"], summary: "近 N 周期最低值" },
+  { name: "SUM", params: ["X", "N"], summary: "近 N 周期累加，N=0 从窗口首个有效值累计，支持序列周期" },
+  { name: "BARSCOUNT", params: ["X"], summary: "窗口首个有效值至当前的周期数" },
+  { name: "COUNT", params: ["条件", "N"], summary: "近 N 周期条件成立次数" },
+  { name: "STD", params: ["X", "N"], summary: "估算标准差，N 不小于 2" },
+  { name: "CROSS", params: ["A", "B"], summary: "A 在末根上穿 B" },
+  { name: "LONGCROSS", params: ["A", "B", "N"], summary: "前 N 周期 A 严格小于 B，末根上穿 B" },
+  { name: "BETWEEN", params: ["A", "B", "C"], summary: "A 介于 B 和 C 之间，包含两端，顺序不限" },
+  { name: "IF", params: ["条件", "A", "B"], summary: "条件非 0 取 A，否则取 B" },
+  { name: "ABS", params: ["X"], summary: "绝对值" },
+  { name: "MIN", params: ["A", "B"], summary: "较小值" },
+  { name: "MAX", params: ["A", "B"], summary: "较大值" },
+  { name: "LAST_VALUE", params: ["X"], summary: "历史序列末值" },
+  { name: "CONST", params: ["X"], summary: "取序列末值作为常量" },
+  {
+    name: "DYNAINFO",
+    params: ["N"],
+    summary: "即时行情，N 为固定编号：3 昨收、4 今开、5 最高、6 最低、7 现价、8 总量（手）、10 总金额（元）、14 涨幅比例、26 涨停价",
+  },
+  { name: "CODELIKE", params: ["'前缀'"], summary: "证券代码以该文本开头" },
+  { name: "NAMELIKE", params: ["'前缀'"], summary: "证券名称以该文本开头" },
+  { name: "NAMEINCLUDE", params: ["'文本'"], summary: "证券名称包含该文本" },
+];
+
+export const FIELDS: readonly FieldSpec[] = [
+  { name: "C", group: "history", summary: "收盘价" },
+  { name: "CLOSE", group: "history", summary: "收盘价" },
+  { name: "O", group: "history", summary: "开盘价" },
+  { name: "OPEN", group: "history", summary: "开盘价" },
+  { name: "H", group: "history", summary: "最高价" },
+  { name: "HIGH", group: "history", summary: "最高价" },
+  { name: "L", group: "history", summary: "最低价" },
+  { name: "LOW", group: "history", summary: "最低价" },
+  { name: "V", group: "history", summary: "成交量（手）" },
+  { name: "VOL", group: "history", summary: "成交量（手）" },
+  { name: "AMOUNT", group: "history", summary: "成交额（元）" },
+  { name: "CAPITAL", group: "facts", summary: "流通股本（手）" },
+  { name: "TOTALCAPITAL", group: "facts", summary: "总股本（手）" },
+  { name: "持仓成本价", group: "position", summary: "含费成本（元/股），仅持仓上下文" },
+  { name: "持仓收益率", group: "position", summary: "百分数，5 表示 5%，仅持仓上下文" },
+  { name: "持有交易日数", group: "position", summary: "买入当天为 0，仅持仓上下文" },
+];
+
+export const KEYWORDS: readonly { name: string; summary: string }[] = [
+  { name: "AND", summary: "且" },
+  { name: "OR", summary: "或" },
+  { name: "NOT", summary: "非" },
+];
+
+export const FIELD_GROUP_LABELS: Record<FieldGroup, string> = { history: "行情", position: "持仓", facts: "证券资料" };
+
+/** 服务端 CURRENT 表支持的 DYNAINFO 编号 */
+export const DYNAINFO_CODES: readonly number[] = [3, 4, 5, 6, 7, 8, 10, 14, 26];
+
+const up = (s: string) => s.toUpperCase();
+const FUNCTION_MAP = new Map(FUNCTIONS.map((spec) => [spec.name, spec]));
+const FIELD_MAP = new Map(FIELDS.map((spec) => [up(spec.name), spec]));
+const KEYWORD_MAP = new Map(KEYWORDS.map((keyword) => [keyword.name, keyword]));
+const RESERVED = new Set([...FUNCTION_MAP.keys(), ...FIELD_MAP.keys(), ...KEYWORD_MAP.keys()]);
+
+// 与服务端 TOKEN 同序；注释与文本未闭合时延伸到行尾或文末，便于着色并单独报告。
+const IDENT_SOURCE = String.raw`[\p{L}_][\p{L}\p{N}_]*`;
+const NUMBER_SOURCE = String.raw`(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?`;
+const TOKEN = new RegExp(
+  String.raw`\s+|\{[^{}]*\}?|'[^'\r\n]*'?|"[^"\r\n]*"?|${NUMBER_SOURCE}|${IDENT_SOURCE}|:=|<>|>=|<=|[\s\S]`,
+  "gu",
+);
+const IDENT = new RegExp(`^${IDENT_SOURCE}$`, "u");
+const NUMBER = new RegExp(`^${NUMBER_SOURCE}$`);
+const OPERATORS = new Set(["+", "-", "*", "/", ">", "<", "=", "<>", ">=", "<="]);
+const PUNCTUATION = new Set([":=", ":", ";", ",", "(", ")"]);
+
+export type TokenKind =
+  | "space"
+  | "comment"
+  | "string"
+  | "number"
+  | "function"
+  | "field"
+  | "keyword"
+  | "parameter"
+  | "output"
+  | "variable"
+  | "operator"
+  | "punctuation"
+  /** 服务端无法解析的符号：不支持的函数、声明前引用、非法字符等 */
+  | "unknown";
 
 export interface Token {
-  text: string;
   kind: TokenKind;
+  text: string;
+  /** 文本中的 UTF-16 起止偏移，end 不含 */
   start: number;
   end: number;
 }
 
-export interface Completion {
-  label: string;
-  insert: string;
-  detail: string;
+export interface Declaration {
+  name: string;
+  /** `名称:` 为输出，`名称:=` 为中间变量 */
+  kind: "output" | "variable";
+  start: number;
+  end: number;
 }
 
-const FUNCTIONS: Record<string, [signature: string, detail: string]> = {
-  MA: ["MA(X,N)", "N 周期简单移动平均"],
-  EMA: ["EMA(X,N)", "N 周期指数移动平均"],
-  SMA: ["SMA(X,N,M)", "加权移动平均，M 为 1 至 N"],
-  REF: ["REF(X,N)", "N 周期前的值"],
-  HHV: ["HHV(X,N)", "近 N 周期最高值"],
-  LLV: ["LLV(X,N)", "近 N 周期最低值"],
-  SUM: ["SUM(X,N)", "近 N 周期累加，N=0 从窗口首个有效值累计，支持序列周期"],
-  BARSCOUNT: ["BARSCOUNT(X)", "窗口首个有效值至当前的周期数"],
-  COUNT: ["COUNT(X,N)", "近 N 周期条件成立次数"],
-  STD: ["STD(X,N)", "估算标准差，N 不小于 2"],
-  CROSS: ["CROSS(A,B)", "A 在末根上穿 B"],
-  LONGCROSS: ["LONGCROSS(A,B,N)", "前 N 周期 A 严格小于 B，末根上穿 B"],
-  BETWEEN: ["BETWEEN(A,B,C)", "A 介于 B 和 C 之间，包含两端，顺序不限"],
-  IF: ["IF(条件,A,B)", "条件非 0 取 A，否则取 B"],
-  ABS: ["ABS(X)", "绝对值"],
-  MIN: ["MIN(A,B)", "较小值"],
-  MAX: ["MAX(A,B)", "较大值"],
-  LAST_VALUE: ["LAST_VALUE(X)", "历史序列末值"],
-  CONST: ["CONST(X)", "取序列末值作为常量"],
-  DYNAINFO: ["DYNAINFO(N)", "即时行情，N 为 3、4、5、6、7、8、10、14、26；6 为当日最低价"],
-  CODELIKE: ["CODELIKE('60')", "证券代码以该文本开头"],
-  NAMELIKE: ["NAMELIKE('ST')", "证券名称以该文本开头"],
-  NAMEINCLUDE: ["NAMEINCLUDE('退')", "证券名称包含该文本"],
+/** 前端提前发现的问题；只作提示，不阻止校验或保存 */
+export interface Diagnostic {
+  start: number;
+  end: number;
+  message: string;
+}
+
+export interface FormulaAnalysis {
+  tokens: Token[];
+  declarations: Declaration[];
+  /** 文本引用的参数名，按首次出现顺序、大小写无关去重，保留首次写法 */
+  parameters: string[];
+  /** `名称:` 声明的输出名，按声明顺序、大小写无关去重 */
+  outputs: string[];
+  /** 存在未命名的表达式语句（单表达式公式） */
+  bareExpression: boolean;
+  diagnostics: Diagnostic[];
+}
+
+type Working = Omit<Token, "kind"> & { kind: TokenKind | "identifier" };
+
+function rawKind(word: string): Working["kind"] {
+  const head = word[0] ?? "";
+  if (/\s/u.test(head)) return "space";
+  if (head === "{") return "comment";
+  if (head === "'" || head === '"') return "string";
+  if (NUMBER.test(word)) return "number";
+  if (IDENT.test(word)) return "identifier";
+  if (OPERATORS.has(word)) return "operator";
+  if (PUNCTUATION.has(word)) return "punctuation";
+  return "unknown";
+}
+
+/** 注释或文本记号是否已闭合 */
+function closed(token: { kind: string; text: string }): boolean {
+  const close = token.kind === "comment" ? "}" : token.text[0];
+  return token.text.length > 1 && token.text.endsWith(close ?? "");
+}
+
+const unique = (names: string[]) => {
+  const seen = new Set<string>();
+  return names.filter((name) => !seen.has(up(name)) && !!seen.add(up(name)));
 };
 
-const FIELDS: Record<string, string> = {
-  C: "收盘价",
-  CLOSE: "收盘价",
-  O: "开盘价",
-  OPEN: "开盘价",
-  H: "最高价",
-  HIGH: "最高价",
-  L: "最低价",
-  LOW: "最低价",
-  V: "成交量（手）",
-  VOL: "成交量（手）",
-  AMOUNT: "成交额（元）",
-  CAPITAL: "流通股本（手）",
-  TOTALCAPITAL: "总股本（手）",
-  持仓成本价: "含费成本（元/股），仅持仓上下文",
-  持仓收益率: "百分数，5 表示 5%，仅持仓上下文",
-  持有交易日数: "买入当天为 0，仅持仓上下文",
-};
-
-const KEYWORDS: Record<string, string> = { AND: "且", OR: "或", NOT: "非" };
-
-// 与后端记号同序；注释与文本未闭合时延伸到末尾，便于着色。
-const TOKEN =
-  /\s+|\{[^}]*\}?|'[^'\r\n]*'?|"[^"\r\n]*"?|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|[\p{L}_][\p{L}\p{N}_]*|:=|<>|>=|<=|[\s\S]/uy;
-const IDENT = /^[\p{L}_]/u;
-
-const upper = (s: string) => s.toUpperCase();
-
-/** 切分并着色；声明（行首 名称:= / 名称:）、函数调用、字段、关键字、参数各自成类。 */
-export function tokenize(text: string, parameters: string[] = []): Token[] {
-  const params = new Set(parameters.map((p) => upper(p.trim())).filter(Boolean));
-  const tokens: Token[] = [];
-  for (let i = 0; i < text.length; ) {
-    TOKEN.lastIndex = i;
-    const word = TOKEN.exec(text)?.[0] ?? text.slice(i);
-    tokens.push({ text: word, kind: "plain", start: i, end: i + word.length });
-    i += word.length;
+/**
+ * 切分、分类并诊断公式文本。分类顺序与服务端解析一致：语句开头的声明、关键字、函数调用、
+ * 此前已声明的名称、字段，其余标识符即为参数。
+ *
+ * :param text: 公式原文
+ * :return: 覆盖全文的记号（含空白与注释）、声明、推导出的参数与输出及诊断
+ */
+export function analyzeFormula(text: string): FormulaAnalysis {
+  const tokens: Working[] = [];
+  for (const match of text.matchAll(TOKEN)) {
+    const start = match.index ?? 0;
+    tokens.push({ kind: rawKind(match[0]), text: match[0], start, end: start + match[0].length });
   }
-  let next = "";
-  for (let i = tokens.length - 1; i >= 0; i--) {
-    const t = tokens[i]!;
-    const c = t.text[0]!;
-    const w = upper(t.text);
-    if (/\s/.test(c)) continue;
-    if (c === "{") t.kind = "comment";
-    else if (c === "'" || c === '"') t.kind = "string";
-    else if (/[0-9.]/.test(c) && t.text !== ".") t.kind = "number";
-    else if (IDENT.test(c)) {
-      if (w in KEYWORDS) t.kind = "keyword";
-      else if (next === "(" && w in FUNCTIONS) t.kind = "function";
-      else if (w in FIELDS) t.kind = "field";
-      else if (params.has(w)) t.kind = "parameter";
-      else if (next === ":=" || next === ":") t.kind = "declare";
+  const diagnostics: Diagnostic[] = [];
+  const flag = (token: { start: number; end: number }, message: string) =>
+    diagnostics.push({ start: token.start, end: token.end, message });
+  for (const token of tokens) {
+    if (token.kind === "comment" && !closed(token)) flag(token, "注释缺少右花括号 }");
+    else if (token.kind === "string" && !closed(token)) flag(token, "文本缺少结尾引号");
+    else if (token.kind === "unknown") flag(token, `不支持的字符「${token.text}」`);
+  }
+  const sig = tokens.filter((token) => token.kind !== "space" && token.kind !== "comment");
+
+  // 语句开头的 名称: / 名称:= 为声明；服务端按大写比较，保留名与重复名都会被拒绝。
+  const declarations: Declaration[] = [];
+  const declared = new Map<string, Declaration>();
+  const statements: { token: Working; named: boolean }[] = [];
+  let atStart = true;
+  sig.forEach((token, index) => {
+    if (token.text === ";") {
+      atStart = true;
+      return;
     }
-    if (t.kind !== "comment") next = t.text;
+    if (!atStart) return;
+    atStart = false;
+    const op = sig[index + 1]?.text;
+    const named = token.kind === "identifier" && (op === ":" || op === ":=");
+    statements.push({ token, named });
+    if (!named) return;
+    const declaration: Declaration = {
+      name: token.text,
+      kind: op === ":" ? "output" : "variable",
+      start: token.start,
+      end: token.end,
+    };
+    const key = up(token.text);
+    if (RESERVED.has(key)) flag(token, `「${token.text}」与函数、字段或关键字重名`);
+    else if (declared.has(key)) flag(token, `「${token.text}」重复声明`);
+    else declared.set(key, declaration);
+    declarations.push(declaration);
+    token.kind = declaration.kind;
+  });
+
+  const outputs = unique(declarations.filter((d) => d.kind === "output").map((d) => d.name));
+  const last = statements.at(-1);
+  for (const statement of statements) {
+    if (statement.named) continue;
+    if (statement !== last) flag(statement.token, "未命名的表达式只能写在公式末尾");
+    else if (outputs.length > 0) flag(statement.token, "已有 名称: 输出时，末尾表达式也要写成 名称:表达式");
   }
-  return tokens;
+
+  const parameters: string[] = [];
+  const seen = new Set<string>();
+  sig.forEach((token, index) => {
+    if (token.kind !== "identifier") return;
+    const key = up(token.text);
+    const declaration = declared.get(key);
+    if (KEYWORD_MAP.has(key)) token.kind = "keyword";
+    else if (sig[index + 1]?.text === "(") {
+      token.kind = FUNCTION_MAP.has(key) ? "function" : "unknown";
+      if (token.kind === "unknown") flag(token, `不支持的函数「${token.text}」`);
+    } else if (declaration && declaration.start < token.start) token.kind = declaration.kind;
+    else if (declaration) {
+      token.kind = "unknown";
+      flag(token, `「${token.text}」在声明之前被引用`);
+    } else if (FIELD_MAP.has(key)) token.kind = "field";
+    else if (FUNCTION_MAP.has(key)) {
+      token.kind = "function";
+      flag(token, `函数「${token.text}」后缺少括号`);
+    } else {
+      token.kind = "parameter";
+      if (!seen.has(key)) (seen.add(key), parameters.push(token.text));
+    }
+  });
+
+  // 括号配对、参数个数与 DYNAINFO 编号。
+  const stack: { name?: Working; open: number; commas: number }[] = [];
+  const unclosed = () => {
+    for (const entry of stack) flag(sig[entry.open]!, "括号未闭合");
+    stack.length = 0;
+  };
+  sig.forEach((token, index) => {
+    if (token.text === "(") {
+      const previous = sig[index - 1];
+      stack.push({ name: previous?.kind === "function" ? previous : undefined, open: index, commas: 0 });
+    } else if (token.text === ",") {
+      const top = stack.at(-1);
+      if (top) top.commas += 1;
+      else flag(token, "逗号只能出现在函数参数之间");
+    } else if (token.text === ")") {
+      const top = stack.pop();
+      if (!top) return flag(token, "多余的右括号");
+      const spec = top.name && FUNCTION_MAP.get(up(top.name.text));
+      if (!top.name || !spec) return;
+      const count = index === top.open + 1 ? 0 : top.commas + 1;
+      if (count !== spec.params.length) {
+        flag(top.name, `${spec.name} 需要 ${spec.params.length} 个参数，当前 ${count} 个`);
+      } else if (spec.name === "DYNAINFO") {
+        const args = sig.slice(top.open + 1, index);
+        const code = args.length === 1 && args[0]?.kind === "number" ? Number(args[0].text) : NaN;
+        if (!DYNAINFO_CODES.includes(code)) flag(top.name, `DYNAINFO 的编号只能是 ${DYNAINFO_CODES.join("、")}`);
+      }
+    } else if (token.text === ";") unclosed();
+  });
+  unclosed();
+
+  diagnostics.sort((a, b) => a.start - b.start || a.end - b.end);
+  return {
+    tokens: tokens as Token[],
+    declarations,
+    parameters,
+    outputs,
+    bareExpression: statements.some((statement) => !statement.named),
+    diagnostics,
+  };
+}
+
+export type CompletionKind = "function" | "field" | "keyword" | "parameter" | "output" | "variable";
+
+export interface Completion {
+  label: string;
+  kind: CompletionKind;
+  detail: string;
+  /** 替换当前单词的文本 */
+  insert: string;
+  /** 插入后光标相对插入文本末尾的偏移；函数补全停在括号内为 -1 */
+  caretOffset: number;
+}
+
+export interface CompletionContext {
+  /** 当前单词起点；补全替换 [from, caret) */
+  from: number;
+  prefix: string;
+}
+
+const KIND_RANK: Record<CompletionKind, number> = { variable: 0, output: 0, parameter: 1, function: 2, field: 3, keyword: 4 };
+
+/**
+ * 取光标前的单词作为补全上下文；光标位于注释或文本内、或单词以数字开头时不补全。
+ */
+export function completionContext(analysis: FormulaAnalysis, text: string, caret: number): CompletionContext | null {
+  const inside = analysis.tokens.some(
+    (token) =>
+      (token.kind === "comment" || token.kind === "string") &&
+      token.start < caret &&
+      (caret < token.end || !closed(token)),
+  );
+  if (inside) return null;
+  const prefix = /[\p{L}\p{N}_]+$/u.exec(text.slice(0, caret))?.[0] ?? "";
+  if (/^\p{N}/u.test(prefix)) return null;
+  return { from: caret - prefix.length, prefix };
 }
 
 /**
- * 光标处补全候选：此前声明的变量、参数、函数、字段与关键字，按前缀大小写无关匹配。
+ * 按前缀筛选补全候选：此前声明的名称、参数、函数、字段和关键字，大小写无关。
+ * 前缀匹配优先于包含匹配；与前缀完全相同的非函数候选不再提示，避免回车被补全占用。
  *
- * :param all: 为真时空前缀也列出全部（Ctrl+空格）。
- * :return: 替换起点与候选；位于注释或文本内时为 null。
+ * :param forced: Ctrl+空格触发，空前缀时列出全部
+ * :return: 排序后的候选，可能为空
  */
-export function completions(text: string, cursor: number, parameters: string[], all = false): { from: number; items: Completion[] } | null {
-  const prefix = /[\p{L}\p{N}_]+$/u.exec(text.slice(0, cursor))?.[0] ?? "";
-  if ((!prefix && !all) || /^\p{N}/u.test(prefix)) return null;
-  const from = cursor - prefix.length;
-  const before = tokenize(text.slice(0, from), parameters);
-  const last = before.at(-1);
-  if (last?.kind === "comment" && !last.text.endsWith("}")) return null;
-  if (last?.kind === "string" && (last.text.length < 2 || !last.text.endsWith(last.text[0]!))) return null;
+export function completionsFor(
+  analysis: FormulaAnalysis,
+  context: CompletionContext,
+  forced = false,
+  limit = 60,
+): Completion[] {
+  if (!context.prefix && !forced) return [];
+  const candidates: Completion[] = [];
+  for (const d of analysis.declarations) {
+    if (d.start >= context.from) continue;
+    candidates.push({ label: d.name, kind: d.kind, detail: d.kind === "output" ? "前文声明的输出" : "前文声明的中间变量", insert: d.name, caretOffset: 0 });
+  }
+  for (const name of analysis.parameters) {
+    candidates.push({ label: name, kind: "parameter", detail: "公式参数", insert: name, caretOffset: 0 });
+  }
+  for (const spec of FUNCTIONS) {
+    candidates.push({
+      label: spec.name,
+      kind: "function",
+      detail: `${spec.name}(${spec.params.join(",")}) · ${spec.summary}`,
+      insert: `${spec.name}()`,
+      caretOffset: -1,
+    });
+  }
+  for (const spec of FIELDS) {
+    candidates.push({ label: spec.name, kind: "field", detail: `${FIELD_GROUP_LABELS[spec.group]} · ${spec.summary}`, insert: spec.name, caretOffset: 0 });
+  }
+  for (const keyword of KEYWORDS) {
+    candidates.push({ label: keyword.name, kind: "keyword", detail: keyword.summary, insert: `${keyword.name} `, caretOffset: 0 });
+  }
 
-  const key = upper(prefix);
-  const items: Completion[] = [];
+  const prefix = up(context.prefix);
   const seen = new Set<string>();
-  const add = (name: string, label: string, insert: string, detail: string) => {
-    if (upper(name).startsWith(key) && !seen.has(upper(name))) (seen.add(upper(name)), items.push({ label, insert, detail }));
-  };
-  for (const t of before) if (t.kind === "declare") add(t.text, t.text, t.text, "变量");
-  for (const p of parameters.map((p) => p.trim()).filter(Boolean)) add(p, p, p, "参数");
-  for (const [name, [signature, detail]] of Object.entries(FUNCTIONS)) add(name, signature, `${name}(`, detail);
-  for (const [name, detail] of Object.entries(FIELDS)) add(name, name, name, detail);
-  for (const [name, detail] of Object.entries(KEYWORDS)) add(name, name, `${name} `, detail);
-  return { from, items };
+  const ranked: { item: Completion; score: number }[] = [];
+  for (const item of candidates) {
+    const label = up(item.label);
+    if (seen.has(label) || (prefix && label === prefix && item.kind !== "function")) continue;
+    const score = label.startsWith(prefix) ? 0 : label.includes(prefix) ? 1 : -1;
+    if (score < 0) continue;
+    seen.add(label);
+    ranked.push({ item, score });
+  }
+  ranked.sort(
+    (a, b) =>
+      a.score - b.score ||
+      KIND_RANK[a.item.kind] - KIND_RANK[b.item.kind] ||
+      a.item.label.length - b.item.label.length ||
+      a.item.label.localeCompare(b.item.label),
+  );
+  return ranked.slice(0, limit).map((entry) => entry.item);
+}
+
+export interface Signature {
+  spec: FunctionSpec;
+  /** 光标所在参数的零基序号 */
+  argument: number;
+}
+
+/** 光标所在的最内层已支持函数调用，用于参数提示。 */
+export function signatureAt(analysis: FormulaAnalysis, caret: number): Signature | null {
+  const stack: { spec: FunctionSpec | undefined; argument: number }[] = [];
+  let previous: Token | undefined;
+  for (const token of analysis.tokens) {
+    if (token.end > caret) break;
+    if (token.kind === "space" || token.kind === "comment") continue;
+    if (token.text === "(") {
+      stack.push({ spec: previous?.kind === "function" ? FUNCTION_MAP.get(up(previous.text)) : undefined, argument: 0 });
+    } else if (token.text === ",") {
+      const top = stack.at(-1);
+      if (top) top.argument += 1;
+    } else if (token.text === ")") stack.pop();
+    else if (token.text === ";") stack.length = 0;
+    previous = token;
+  }
+  for (let index = stack.length - 1; index >= 0; index -= 1) {
+    const entry = stack[index];
+    if (entry?.spec) return { spec: entry.spec, argument: entry.argument };
+  }
+  return null;
+}
+
+/** 把服务端的一基行列换算为文本偏移；超出范围时收敛到行尾或文末。 */
+export function offsetAt(text: string, line: number, column: number): number {
+  let offset = 0;
+  for (let current = 1; current < line; current += 1) {
+    const next = text.indexOf("\n", offset);
+    if (next < 0) return text.length;
+    offset = next + 1;
+  }
+  const lineEnd = text.indexOf("\n", offset);
+  return Math.min(offset + Math.max(column - 1, 0), lineEnd < 0 ? text.length : lineEnd);
+}
+
+/** 文本偏移对应的一基行列。 */
+export function lineColumnAt(text: string, offset: number): { line: number; column: number } {
+  const before = text.slice(0, offset);
+  const line = before.split("\n").length;
+  return { line, column: offset - (before.lastIndexOf("\n") + 1) + 1 };
 }

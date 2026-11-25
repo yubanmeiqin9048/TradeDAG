@@ -3,9 +3,10 @@
  * 内置公式（builtin- 前缀）只读，可复制为新公式后修改。
  */
 import { Copy, Plus, X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { FormulaEditor } from "@/components/formula-editor";
+import { analyzeFormula } from "@/lib/formula-language";
 
 import { newCommandKey, type ApiError } from "@/api/client";
 import { api, type Definition, type InputSpec, type TrialValue } from "@/api/workbench";
@@ -40,8 +41,61 @@ const KIND_HINT: Record<Out["kind"], string> = {
 
 const isBuiltin = (d: Definition) => d.formula_id.startsWith("builtin-");
 
+/** 新建公式的示例：示范输出、参数、引用前文输出与信号输出，可直接改写。 */
+const SAMPLE = "{示例：均线金叉，可直接改写}\n快线:MA(C,FAST);\n慢线:MA(C,SLOW);\n金叉:CROSS(快线,慢线);";
+
 function blank(): Definition {
-  return { formula_id: newCommandKey(), name: "", text: "", parameters: [], outputs: [{ name: "", kind: "number" }], archived: false };
+  return {
+    formula_id: newCommandKey(),
+    name: "",
+    text: SAMPLE,
+    parameters: [
+      { name: "FAST", kind: "integer", default: 5, minimum: 1, maximum: 250 },
+      { name: "SLOW", kind: "integer", default: 20, minimum: 1, maximum: 250 },
+    ],
+    outputs: [
+      { name: "快线", kind: "number" },
+      { name: "慢线", kind: "number" },
+      { name: "金叉", kind: "signal" },
+    ],
+    archived: false,
+  };
+}
+
+const NEW_PARAM: Omit<Param, "name"> = { kind: "integer", default: 1, minimum: 1, maximum: 10000 };
+/** 单表达式公式（末尾未命名表达式）在没有可沿用的输出名时使用的名称 */
+const BARE_OUTPUT = "结果";
+
+/**
+ * 参数表跟随文本：仍被引用的保留设置，不再引用的移除，新出现的取曾用设置或默认整数参数。
+ *
+ * :param remembered: 按大写名索引的曾用设置，输入中途名称暂时消失后再出现时据此恢复
+ * :return: 按文本首次出现顺序排列的参数表
+ */
+export function syncParameters(text: string, current: readonly Param[], remembered: Map<string, Param>): Param[] {
+  for (const p of current) if (p.name.trim()) remembered.set(p.name.trim().toUpperCase(), p);
+  return analyzeFormula(text).parameters.map((name) => {
+    const old = remembered.get(name.toUpperCase());
+    return old ? { ...old, name } : { name, ...NEW_PARAM };
+  });
+}
+
+/**
+ * 输出表跟随文本中的 `名称:` 声明：已有输出保留类型，新声明默认为数值。
+ * 文本只有末尾未命名表达式时按单表达式公式处理：沿用唯一的已有输出名，否则命名为「结果」。
+ *
+ * :param remembered: 按大写名索引的曾用设置
+ * :return: 按声明顺序排列的输出表
+ */
+export function syncOutputs(text: string, current: readonly Out[], remembered: Map<string, Out>): Out[] {
+  for (const o of current) if (o.name.trim()) remembered.set(o.name.trim().toUpperCase(), o);
+  const { outputs, bareExpression } = analyzeFormula(text);
+  const only = current.length === 1 ? current[0]!.name.trim() : "";
+  const names = outputs.length ? outputs : bareExpression ? [only || BARE_OUTPUT] : [];
+  return names.map((name) => {
+    const old = remembered.get(name.toUpperCase());
+    return old ? { ...old, name } : { name, kind: "number" };
+  });
 }
 
 export function FormulasPage() {
@@ -165,9 +219,13 @@ function FormulaDetail({
   const readOnly = !isNew && (isBuiltin(def) || !!def.archived);
   const [d, setD] = useState<Definition>(def);
   const [validated, setValidated] = useState<string>();
+  const remembered = useRef({ params: new Map<string, Param>(), outs: new Map<string, Out>() });
   const save = useCommand(api.saveFormula);
   const validate = useCommand(api.validateFormula);
   const archive = useCommand(api.archiveFormula);
+  // 只有指向公式文本的问题才在编辑器中定位；参数或字段问题的行列恒为 1:1，定位会误导。
+  const problem = (validate.error ?? save.error)?.problem;
+  const textProblem = problem && !problem.parameter && !problem.field ? problem : null;
   const snapshot = JSON.stringify(d);
   const dirty = isNew || snapshot !== JSON.stringify(def);
   const names = [...d.parameters.map((p) => p.name), ...d.outputs.map((o) => o.name)].map((n) => n.trim());
@@ -234,78 +292,77 @@ function FormulaDetail({
           <Label>公式文本</Label>
           <FormulaEditor
             value={d.text}
-            onChange={(text) => set({ text })}
-            parameters={d.parameters.map((p) => p.name)}
+            onChange={(text) =>
+              set({
+                text,
+                parameters: syncParameters(text, d.parameters, remembered.current.params),
+                outputs: syncOutputs(text, d.outputs, remembered.current.outs),
+              })
+            }
             readOnly={readOnly}
+            problem={textProblem}
             placeholder={"均线:MA(C,N);\n放量:V>MA(V,N)*K;"}
           />
+          {!readOnly && (
+            <p className="mt-1.5 text-2xs text-faint">
+              名称:表达式; 为输出，名称:=表达式; 为中间变量，{"{…}"} 为注释；未声明的名称自动成为参数。
+            </p>
+          )}
         </div>
 
         <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-4 border-t px-[18px] py-3">
           <div>
             <div className="flex items-center justify-between">
               <Label>参数</Label>
-              {!readOnly && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => set({ parameters: [...d.parameters, { name: "", kind: "integer", default: 5, minimum: 1, maximum: 250 }] })}
-                >
-                  <Plus />
-                  参数
-                </Button>
-              )}
+              <span className="text-2xs text-faint">由文本自动识别</span>
             </div>
             {d.parameters.length ? (
               // 表头与数据行共用一套栅格（subgrid），数值右对齐；名称列不给 1fr，整块靠左收拢。
-              <div className="mt-2 grid grid-cols-[132px_56px_64px_64px_64px_24px] items-center gap-x-2">
+              <div className="mt-2 grid grid-cols-[132px_56px_64px_64px_64px] items-center gap-x-2">
                 <div className="col-span-full grid grid-cols-subgrid border-b border-border pb-1 text-2xs text-faint">
                   <span>名称</span>
                   <span>类型</span>
                   <span className="text-right">默认</span>
                   <span className="text-right">最小</span>
                   <span className="text-right">最大</span>
-                  <span />
                 </div>
                 {d.parameters.map((p, i) => (
-                  <div key={i} className="col-span-full grid grid-cols-subgrid items-center border-b border-border-soft">
-                    <ParamRow p={p} readOnly={readOnly} onChange={(patch) => setParam(i, patch)} onRemove={() => set({ parameters: d.parameters.filter((_, j) => j !== i) })} />
+                  <div key={p.name.toUpperCase()} className="col-span-full grid grid-cols-subgrid items-center border-b border-border-soft">
+                    <ParamRow p={p} readOnly={readOnly} onChange={(patch) => setParam(i, patch)} />
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="mt-2 text-2xs text-faint">无参数</p>
+              <p className="mt-2 text-2xs text-faint">文本未引用参数</p>
             )}
           </div>
           <div>
             <div className="flex items-center justify-between">
               <Label>输出</Label>
-              {!readOnly && (
-                <Button size="sm" variant="ghost" onClick={() => set({ outputs: [...d.outputs, { name: "", kind: "number" }] })}>
-                  <Plus />
-                  输出
-                </Button>
-              )}
+              <span className="text-2xs text-faint">由文本自动识别</span>
             </div>
-            <div className="mt-2 grid grid-cols-[160px_64px_24px] items-center gap-x-2">
-              <div className="col-span-full grid grid-cols-subgrid border-b border-border pb-1 text-2xs text-faint">
-                <span>名称</span>
-                <span>类型</span>
-                <span />
-              </div>
-              {d.outputs.map((o, i) => (
-                <div key={i} className="col-span-full grid grid-cols-subgrid items-center border-b border-border-soft">
-                  <OutRow o={o} readOnly={readOnly} canRemove={d.outputs.length > 1} onChange={(patch) => setOut(i, patch)} onRemove={() => set({ outputs: d.outputs.filter((_, j) => j !== i) })} />
+            {d.outputs.length ? (
+              <div className="mt-2 grid grid-cols-[160px_64px] items-center gap-x-2">
+                <div className="col-span-full grid grid-cols-subgrid border-b border-border pb-1 text-2xs text-faint">
+                  <span>名称</span>
+                  <span>类型</span>
                 </div>
-              ))}
-            </div>
+                {d.outputs.map((o, i) => (
+                  <div key={o.name.toUpperCase()} className="col-span-full grid grid-cols-subgrid items-center border-b border-border-soft">
+                    <OutRow o={o} readOnly={readOnly} onChange={(patch) => setOut(i, patch)} />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-2 text-2xs text-warn-fg">至少需要一个输出：写成 名称:表达式; 或在末尾写一个未命名表达式</p>
+            )}
           </div>
         </div>
 
         {!readOnly && (
           <div className="flex items-center gap-2 border-t px-[18px] py-3">
             {validated === snapshot && <Badge tone="ok">校验通过</Badge>}
-            {!complete && <span className="text-2xs text-warn-fg">名称、文本与各参数/输出名不能为空且不重复，默认值需在范围内</span>}
+            {!complete && <span className="text-2xs text-warn-fg">需要公式名称、文本和至少一个输出，参数默认值需在范围内</span>}
             <ErrorLine error={validate.error ?? save.error} className="min-w-0 flex-1" />
             <div className="ml-auto flex gap-2">
               {isNew ? (
@@ -354,7 +411,7 @@ function FormulaDetail({
   );
 }
 
-function ParamRow({ p, readOnly, onChange, onRemove }: { p: Param; readOnly: boolean; onChange: (patch: Partial<Param>) => void; onRemove: () => void }) {
+function ParamRow({ p, readOnly, onChange }: { p: Param; readOnly: boolean; onChange: (patch: Partial<Param>) => void }) {
   // 只读时显示纯文本：禁用态输入框透明度过低，读不清。
   if (readOnly)
     return (
@@ -364,7 +421,6 @@ function ParamRow({ p, readOnly, onChange, onRemove }: { p: Param; readOnly: boo
         <span className="flex h-8 items-center justify-end font-mono text-xs text-body tabular-nums">{p.default}</span>
         <span className="flex h-8 items-center justify-end font-mono text-xs text-body tabular-nums">{p.minimum}</span>
         <span className="flex h-8 items-center justify-end font-mono text-xs text-body tabular-nums">{p.maximum}</span>
-        <span />
       </>
     );
   const num = (k: "default" | "minimum" | "maximum") => (
@@ -372,7 +428,9 @@ function ParamRow({ p, readOnly, onChange, onRemove }: { p: Param; readOnly: boo
   );
   return (
     <>
-      <Input aria-label="参数名" className="font-mono" disabled={readOnly} value={p.name} onChange={(e) => onChange({ name: e.target.value })} />
+      <span className="flex h-8 items-center truncate font-mono text-xs text-syntax-parameter" title={p.name}>
+        {p.name}
+      </span>
       <select
         aria-label="参数类型"
         disabled={readOnly}
@@ -386,12 +444,11 @@ function ParamRow({ p, readOnly, onChange, onRemove }: { p: Param; readOnly: boo
       {num("default")}
       {num("minimum")}
       {num("maximum")}
-      {readOnly ? <span /> : <RemoveButton label="移除参数" onClick={onRemove} />}
     </>
   );
 }
 
-function OutRow({ o, readOnly, canRemove, onChange, onRemove }: { o: Out; readOnly: boolean; canRemove: boolean; onChange: (patch: Partial<Out>) => void; onRemove: () => void }) {
+function OutRow({ o, readOnly, onChange }: { o: Out; readOnly: boolean; onChange: (patch: Partial<Out>) => void }) {
   if (readOnly)
     return (
       <>
@@ -402,12 +459,13 @@ function OutRow({ o, readOnly, canRemove, onChange, onRemove }: { o: Out; readOn
             <Badge tone={o.kind === "signal" ? "live" : "mute"}>{o.kind === "signal" ? "信号" : "数值"}</Badge>
           </span>
         </span>
-        <span />
       </>
     );
   return (
     <>
-      <Input aria-label="输出名" className="font-mono" disabled={readOnly} value={o.name} onChange={(e) => onChange({ name: e.target.value })} placeholder="与文本中的输出名一致" />
+      <span className="flex h-8 items-center truncate font-mono text-xs font-semibold text-syntax-output" title={o.name}>
+        {o.name}
+      </span>
       <select
         aria-label="输出类型"
         title={KIND_HINT[o.kind]}
@@ -419,7 +477,6 @@ function OutRow({ o, readOnly, canRemove, onChange, onRemove }: { o: Out; readOn
         <option value="number">数值</option>
         <option value="signal">信号</option>
       </select>
-      {readOnly || !canRemove ? <span /> : <RemoveButton label="移除输出" onClick={onRemove} />}
     </>
   );
 }

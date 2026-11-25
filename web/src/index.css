@@ -63,6 +63,11 @@
   --syntax-function: #0369a1;
   --syntax-field: #047857;
   --syntax-parameter: #b45309;
+  --syntax-keyword: #7c3aed;
+  --syntax-output: #a21caf;
+  --syntax-variable: #4338ca;
+  --syntax-string: #4d7c0f;
+  --syntax-number: #c2410c;
 
   --scrollbar: #b9c1ce;
   --selection: rgb(37 99 235 / 0.2);
@@ -118,6 +123,11 @@
   --syntax-function: #38bdf8;
   --syntax-field: #34d399;
   --syntax-parameter: #fcd34d;
+  --syntax-keyword: #a78bfa;
+  --syntax-output: #f0abfc;
+  --syntax-variable: #a5b4fc;
+  --syntax-string: #bef264;
+  --syntax-number: #fdba74;
 
   --scrollbar: #4a556b;
   --selection: rgb(59 130 246 / 0.35);
@@ -168,6 +178,11 @@
   --color-syntax-function: var(--syntax-function);
   --color-syntax-field: var(--syntax-field);
   --color-syntax-parameter: var(--syntax-parameter);
+  --color-syntax-keyword: var(--syntax-keyword);
+  --color-syntax-output: var(--syntax-output);
+  --color-syntax-variable: var(--syntax-variable);
+  --color-syntax-string: var(--syntax-string);
+  --color-syntax-number: var(--syntax-number);
 
   --shadow-popover: var(--popover-shadow);
 
