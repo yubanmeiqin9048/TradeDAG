@@ -10,12 +10,12 @@ from typing import Any
 from pydantic import TypeAdapter
 from pydantic.json_schema import JsonSchemaMode
 
-from contracts.workbench.common import Page, Problem
-from contracts.workbench.data import Strategy
-from contracts.workbench.execution import Batch, BookedFill, Order, OrderEvidence, Plan
-from contracts.workbench.formulas import Definition, FormulaSnapshot, Reference
-from contracts.workbench.ledger import AccountSnapshot, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
-from contracts.workbench.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
+from contracts.common import Page, Problem
+from contracts.data import Strategy
+from contracts.execution import Batch, BookedFill, Order, OrderEvidence, Plan
+from contracts.formulas import Definition, FormulaSnapshot, Reference
+from contracts.ledger import AccountSnapshot, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
+from contracts.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
 from management import workbench_forms as forms
 
 
@@ -63,6 +63,7 @@ OPERATIONS = (
     Operation("P04", "get_revision", "get", "/workflows/{workflow_id}/revisions/{revision_id}", Revision),
     Operation("P04", "trigger_run", "post", "/workflows/{workflow_id}/runs", Run, forms.Trigger),
     Operation("P04", "list_runs", "get", "/workflows/{workflow_id}/runs", Page[Run], paged=True),
+    Operation("P04", "list_all_runs", "get", "/runs", Page[Run], paged=True, filters=("status",)),
     Operation("P04", "get_run", "get", "/runs/{run_id}", Run),
     Operation("P04", "node_results", "get", "/runs/{run_id}/results", Page[NodeResult], paged=True),
     Operation("P04", "rejected_members", "get", "/results/{result_id}/rejected-members", Page[Member], paged=True),
@@ -121,6 +122,9 @@ OPERATIONS = (
     Operation("P06", "order_evidence", "get", "/orders/{order_id}/evidence", Page[OrderEvidence], paged=True),
     Operation("P06", "reconcile_order", "post", "/orders/{order_id}/evidence", Order, OrderEvidence),
     Operation("P08", "connections", "get", "/connections", tuple[forms.ConnectionView, ...]),
+    Operation("P08", "get_terminal", "get", "/terminal", forms.TerminalView),
+    Operation("P08", "configure_terminal", "put", "/terminal", forms.TerminalView, forms.TerminalConfiguration),
+    Operation("P08", "connect_terminal", "post", "/terminal/connect", forms.TerminalView),
     Operation(
         "P08",
         "configure_connection",

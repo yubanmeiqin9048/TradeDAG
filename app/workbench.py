@@ -6,17 +6,17 @@ from dataclasses import dataclass
 from sqlite3 import Connection
 
 from contracts.common import Clock
-from contracts.workbench.data import MarketData, Sources
-from contracts.workbench.execution import Execution, TradingTerminal
-from contracts.workbench.formulas import Formulas
-from contracts.workbench.ledger import Ledger
-from contracts.workbench.runtime import ServiceFactory, UnitOfWork, WorkflowControl
-from contracts.workbench.workflows import WorkflowGate
-from execution_rules.workbench.service import WorkbenchExecution
-from factors.workbench.service import FormulaService
-from portfolio.workbench.ledger import WorkbenchLedger
-from scheduler.workbench.service import WorkflowService
-from scheduler.workbench.store import SubmissionGate, WorkflowReferences
+from contracts.data import MarketData, Sources
+from contracts.execution import Execution, TradingTerminal
+from contracts.formulas import Formulas
+from contracts.ledger import Ledger
+from contracts.runtime import ServiceFactory, UnitOfWork, WorkflowControl
+from contracts.workflows import WorkflowGate
+from execution_rules.service import WorkbenchExecution
+from factors.service import FormulaService
+from portfolio.ledger import WorkbenchLedger
+from scheduler.service import WorkflowService
+from scheduler.store import SubmissionGate, WorkflowReferences
 
 
 @dataclass(frozen=True)

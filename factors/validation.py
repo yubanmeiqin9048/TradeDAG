@@ -1,0 +1,208 @@
+"""
+校验整份文本并推导输出的输入形态、依赖闭包和最小历史窗口。
+"""
+
+import math
+import re
+from dataclasses import dataclass, replace
+
+from contracts.common import Problem, Rejected
+from contracts.formulas import Definition, Dependencies, FormulaUse
+
+from .language import CURRENT, FACTS, HISTORY, IDENT, POSITION, RESERVED, TEXT_FUNCTIONS, Expr, _Parser
+
+WINDOWS = {"REF", "MA", "SUM", "COUNT", "HHV", "LLV", "EMA", "SMA", "STD"}
+
+
+@dataclass(frozen=True)
+class Selection:
+    """
+    单个输出的根节点和输入计划；递推、累计及有效周期计数必须交付指定的全部 W 根。
+    """
+
+    root: Expr
+    deps: Dependencies
+    structural_minimum: int
+
+
+def _compile(
+    definition: Definition, parameters: dict[str, float]
+) -> tuple[dict[str, Expr], dict[Expr, tuple[str, int, bool]]]:
+    problem = Problem("invalid", "公式、参数或输出声明不合法", formula_id=definition.formula_id, line=1, column=1)
+    if not definition.formula_id.strip() or not definition.name.strip():
+        raise Rejected(problem)
+    names: set[str] = set()
+    for item in (*definition.parameters, *definition.outputs):
+        name = item.name.upper()
+        if not re.fullmatch(IDENT, name) or name in names or name in RESERVED:
+            raise Rejected(replace(problem, parameter=item.name))
+        names.add(name)
+    if set(parameters) != {p.name for p in definition.parameters}:
+        raise Rejected(replace(problem, message="必须显式提供全部声明参数且不能包含额外参数", field="parameters"))
+    for p in definition.parameters:
+        values = (p.minimum, p.default, p.maximum, parameters[p.name])
+        if (
+            p.kind not in {"integer", "number"}
+            or not all(math.isfinite(v) and not isinstance(v, bool) for v in values)
+            or not p.minimum <= p.default <= p.maximum
+            or not p.minimum <= parameters[p.name] <= p.maximum
+            or p.kind == "integer"
+            and not all(float(v).is_integer() for v in values)
+        ):
+            raise Rejected(replace(problem, parameter=p.name))
+    if any(o.kind not in {"number", "signal"} for o in definition.outputs):
+        raise Rejected(problem)
+    parser = _Parser(definition, parameters)
+    info: dict[Expr, tuple[str, int, bool]] = {}
+
+    def infer(node: Expr) -> tuple[str, int, bool]:
+        if node in info:
+            return info[node]
+        children = [infer(arg) for arg in node.args]
+        shapes = {shape for shape, _, _ in children}
+        bars = max((n for _, n, _ in children), default=0)
+        recursive = (
+            node.op in {"EMA", "SMA", "BARSCOUNT"}
+            or node.op == "SUM"
+            and node.args[1].value in {None, 0}
+            or any(r for _, _, r in children)
+        )
+        where = replace(problem, line=node.token.line, column=node.token.column, function=node.op, output=parser.output)
+        if node.op in HISTORY:
+            shape, bars = "series", 1
+        elif node.op in FACTS or node.op.partition(":")[0] in TEXT_FUNCTIONS:
+            # 通达信当前股本及名称/代码匹配在本次输入窗口中为常量，不代表逐日历史资料。
+            shape = "constant"
+        elif node.op in CURRENT or node.op in POSITION:
+            shape = "snapshot"
+        elif node.op == "CONST":
+            if "snapshot" in shapes:
+                raise Rejected(replace(where, message="当前标量不可广播为历史序列"))
+            shape = "constant"
+        elif node.op in WINDOWS | {"CROSS", "LONGCROSS", "BARSCOUNT", "LAST_VALUE"}:
+            if "snapshot" in shapes:
+                raise Rejected(replace(where, message="当前标量不可广播为历史序列"))
+            shape = "snapshot" if node.op == "LAST_VALUE" else "series"
+            bars = 1 if node.op == "BARSCOUNT" else max(1, bars)
+            if node.op == "CROSS":
+                bars += 1
+            if node.op == "LONGCROSS":
+                n = node.args[2].value
+                if n is None or not float(n).is_integer() or n < 1:
+                    raise Rejected(
+                        replace(
+                            where, message="周期必须是正的固定整数或本次标量参数", parameter=node.args[2].token.text
+                        )
+                    )
+                bars += int(n)
+            if node.op in WINDOWS and not (node.op == "SUM" and node.args[1].value is None):
+                n = node.args[1].value
+                if n is None or not float(n).is_integer() or n < (0 if node.op in {"REF", "SUM"} else 1):
+                    raise Rejected(
+                        replace(
+                            where, message="周期必须是合法的固定整数或本次标量参数", parameter=node.args[1].token.text
+                        )
+                    )
+                if node.op == "STD" and n < 2:
+                    raise Rejected(replace(where, message="STD 估算标准差至少需要 2 个样本"))
+                if node.op == "SMA":
+                    m = node.args[2].value
+                    if m is None or not float(m).is_integer() or not 1 <= m <= n:
+                        raise Rejected(
+                            replace(where, message="SMA 权重必须是 1 至周期内的整数", parameter=node.args[2].token.text)
+                        )
+                if node.op not in {"EMA", "SMA"} and not (node.op == "SUM" and n == 0):
+                    bars += int(n) - (0 if node.op == "REF" else 1)
+        else:
+            if "snapshot" in shapes and "series" in shapes:
+                raise Rejected(replace(where, message="历史序列须先用 LAST_VALUE 取末值才能与当前标量组合"))
+            shape = "series" if "series" in shapes else "snapshot" if "snapshot" in shapes else "constant"
+        info[node] = shape, bars, recursive
+        return info[node]
+
+    try:
+        outputs = parser.parse()
+        for parser.output, node in outputs.items():
+            infer(node)
+        parser.output = None
+        for node in parser.names.values():
+            infer(node)
+    except RecursionError as exc:
+        raise Rejected(replace(problem, message="公式嵌套过深")) from exc
+    return outputs, info
+
+
+def validate_definition(definition: Definition) -> None:
+    """
+    用默认参数校验全部语句，包括未被任何输出引用的中间变量。
+    """
+    _compile(definition, {p.name: p.default for p in definition.parameters})
+
+
+def select(definition: Definition, use: FormulaUse) -> Selection:
+    """
+    校验使用处的实际参数及窗口，仅返回选定输出需要的字段名（共享合同属性名）。
+    """
+    outputs, info = _compile(definition, use.parameters)
+    spec = use.inputs
+    where = Problem(
+        "invalid",
+        "公式身份、输出或输入规范不匹配",
+        formula_id=definition.formula_id,
+        output=use.output,
+        line=1,
+        column=1,
+    )
+    if (
+        use.formula_id != definition.formula_id
+        or use.output not in outputs
+        or spec.period not in {"day", "1m", "5m", "15m", "30m", "60m"}
+        or spec.adjustment not in {"none", "forward", "backward"}
+        or type(spec.include_in_progress) is not bool
+        or type(spec.window) is not int
+        or spec.window < 1
+    ):
+        raise Rejected(where)
+    root = outputs[use.output]
+    _, bars, recursive = info[root]
+    if spec.window < bars:
+        raise Rejected(
+            replace(
+                where,
+                message=f"输入窗口至少需要 {bars} 根",
+                parameter="window",
+                function=root.op,
+                line=root.token.line,
+                column=root.token.column,
+            )
+        )
+    ops = set()
+    seen = set()
+    todo = [root]
+    while todo:
+        node = todo.pop()
+        if node not in seen:
+            seen.add(node)
+            ops.add(node.op)
+            todo.extend(node.args)
+    hist, cur, pos = ({fields[op] for op in ops if op in fields} for fields in (HISTORY, CURRENT, POSITION))
+    facts = {FACTS[op] for op in ops if op in FACTS}
+    if any(op.startswith(("NAMELIKE:", "NAMEINCLUDE:")) for op in ops):
+        facts.add("name")
+    if "return_pct" in pos:
+        cur.add("last")
+    deps = Dependencies(
+        tuple(sorted(hist)),
+        tuple(sorted(cur)),
+        tuple(sorted(pos)),
+        spec.window if recursive else bars,
+        tuple(sorted(facts)),
+    )
+    return Selection(root, deps, bars)
+
+
+def validate_parameters(definition: Definition, parameters: dict[str, float]) -> None:
+    """
+    核对复制式预设参数，包括代入后的周期和 SMA 权重约束。
+    """
+    _compile(definition, parameters)

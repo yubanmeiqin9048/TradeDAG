@@ -1,0 +1,1174 @@
+/**
+ * 工作流：窄侧栏列表；详情头部集中表达调度、提交授权、触发与时限，操作按风险分层；
+ * 当前修订按连线拓扑排成横向管线（可进入图编辑器保存为新修订）；
+ * 轮次按北京日期分组，默认选中最新一轮，节点结果沿管线顺序展示并可展开成员。
+ * 深链：#/workflows/{workflow_id}/runs/{run_id}、#/workflows/{workflow_id}/edit。
+ */
+import {
+  Archive,
+  ChevronRight,
+  Copy,
+  MoreHorizontal,
+  Pause,
+  Pencil,
+  PenLine,
+  Play,
+  Plus,
+} from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+import type { ApiError } from "@/api/client";
+import {
+  api,
+  type GraphNode,
+  type NodeResult,
+  type Revision,
+  type Run,
+  type Workflow,
+} from "@/api/workbench";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { useCommand } from "@/hooks/use-command";
+import { usePoll } from "@/hooks/use-poll";
+import { beijingTime, shares, shortId } from "@/lib/format";
+import { RESULT_STATUS, RUN_STATUS, type Tone } from "@/lib/labels";
+import { cn } from "@/lib/utils";
+
+import { GraphEditor } from "./graph-editor";
+
+const TONE_TEXT: Record<Tone, string> = {
+  live: "text-info",
+  ok: "text-ok-fg",
+  warn: "text-warn-fg",
+  fail: "text-fail-fg",
+  mute: "text-muted-foreground",
+};
+
+function parseHash(): { workflow?: string; run?: string; edit: boolean } {
+  const [, wf, kind, run] = window.location.hash
+    .replace(/^#\/?/, "")
+    .split("/");
+  return {
+    workflow: wf || undefined,
+    run: kind === "runs" ? run : undefined,
+    edit: !!wf && kind === "edit",
+  };
+}
+
+function useDeepLink() {
+  const [link, setLink] = useState(parseHash);
+  useEffect(() => {
+    const on = () => setLink(parseHash());
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  return link;
+}
+
+function go(workflow?: string, run?: string, edit = false) {
+  const tail = edit ? "/edit" : run ? `/runs/${run}` : "";
+  window.location.hash = `#/workflows${workflow ? `/${workflow}${tail}` : ""}`;
+}
+
+/** 调度状态与提交授权分开表达（PRODUCT 原则 4）。 */
+function scheduleState(w: Workflow): [string, Tone] {
+  if (w.archived) return ["已归档", "mute"];
+  return w.paused ? ["已暂停", "warn"] : ["调度中", "ok"];
+}
+
+function authState(w: Workflow): [string, Tone] {
+  return w.authorized ? ["已授权提交", "ok"] : ["未授权", "mute"];
+}
+
+export function WorkflowsPage() {
+  const workflows = usePoll((s) => api.workflows({ limit: 200 }, s), []);
+  const link = useDeepLink();
+  const [creating, setCreating] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const all = workflows.data?.items ?? [];
+  const list = all.filter(
+    (w) => showArchived || !w.archived || w.workflow_id === link.workflow,
+  );
+  const archivedCount = all.filter((w) => w.archived).length;
+  const current = all.find((w) => w.workflow_id === link.workflow) ?? list[0];
+
+  // 工作流列表放在导航栏上部，最多占 40%，其余高度留给当前工作流的轮次列表。
+  const nav = (
+      <Card className="flex max-h-[40%] flex-none flex-col overflow-hidden">
+        <header className="flex h-11 flex-none items-center gap-2 border-b px-3">
+          <h2 className="text-[12.5px] font-semibold">工作流</h2>
+          <span className="font-mono text-2xs text-faint">{list.length}</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto"
+            onClick={() => setCreating(true)}
+            disabled={creating}
+          >
+            <Plus />
+            新建
+          </Button>
+        </header>
+        {creating && (
+          <div className="border-b bg-inset/60 px-3 py-3">
+            <NameForm
+              label="创建"
+              action={api.createWorkflow}
+              onCancel={() => setCreating(false)}
+              onDone={(w) => (
+                setCreating(false),
+                workflows.refresh(),
+                go(w.workflow_id)
+              )}
+            />
+          </div>
+        )}
+        <ul className="min-h-0 overflow-y-auto">
+          {list.map((w) => {
+            const on = current?.workflow_id === w.workflow_id;
+            const [sched, schedTone] = scheduleState(w);
+            const [auth, authTone] = authState(w);
+            return (
+              <li key={w.workflow_id}>
+                <button
+                  onClick={() => go(w.workflow_id)}
+                  aria-current={on || undefined}
+                  className={cn(
+                    "block w-full border-b border-border-soft px-3 py-2.5 text-left hover:bg-overlay/[.02] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
+                    on && "bg-primary/7 shadow-[inset_2px_0_0_var(--primary)]",
+                    w.archived && "opacity-60",
+                  )}
+                >
+                  <span className="block truncate text-xs font-semibold">
+                    {w.name}
+                  </span>
+                  <span className="mt-1 flex items-center gap-1.5 text-2xs">
+                    <i
+                      aria-hidden
+                      className={cn(
+                        "size-[5px] rounded-full bg-current",
+                        TONE_TEXT[schedTone],
+                      )}
+                    />
+                    <span className={TONE_TEXT[schedTone]}>{sched}</span>
+                    {!w.archived && (
+                      <>
+                        <span className="text-faint">·</span>
+                        <span className={TONE_TEXT[authTone]}>{auth}</span>
+                      </>
+                    )}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        <Status
+          poll={workflows}
+          empty="尚无工作流 · 点「新建」创建"
+          count={list.length}
+        />
+        {archivedCount > 0 && (
+          <label className="flex cursor-pointer items-center gap-2 px-3 py-2.5 text-2xs text-faint hover:text-muted-foreground">
+            <input
+              type="checkbox"
+              className="accent-[var(--primary)]"
+              checked={showArchived}
+              onChange={(e) => setShowArchived(e.target.checked)}
+            />
+            显示已归档（{archivedCount}）
+          </label>
+        )}
+      </Card>
+  );
+
+  return current ? (
+    <WorkflowDetail
+      key={current.workflow_id}
+      wf={current}
+      runId={link.run}
+      editing={link.edit}
+      onChanged={workflows.refresh}
+      nav={nav}
+    />
+  ) : (
+    <Layout aside={nav}>
+      <Card className="grid h-64 place-items-center text-xs text-faint">
+        {workflows.loading
+          ? "读取中…"
+          : "尚无工作流 · 在左侧新建后，这里管理修订、触发与轮次"}
+      </Card>
+    </Layout>
+  );
+}
+
+/**
+ * 页面骨架：左侧导航栏（工作流 → 轮次）固定一屏高、栏内滚动，右侧主区随内容增长。
+ * 编辑图时收起导航栏，把宽度让给画布。
+ */
+function Layout({
+  aside,
+  editing,
+  children,
+}: {
+  aside: ReactNode;
+  editing?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={cn(
+        "grid items-start gap-4 px-6 py-5",
+        editing ? "grid-cols-1" : "grid-cols-[300px_minmax(0,1fr)]",
+      )}
+    >
+      {!editing && (
+        // 最多一屏（100px = 顶栏 60px + 上下内边距 40px）；内容少时按内容收缩，多时栏内滚动。
+        <aside className="sticky top-5 flex max-h-[calc(100vh-100px)] flex-col gap-4">
+          {aside}
+        </aside>
+      )}
+      <div className="flex min-w-0 flex-col gap-4">{children}</div>
+    </div>
+  );
+}
+
+function NameForm({
+  label,
+  initial = "",
+  action,
+  onDone,
+  onCancel,
+}: {
+  label: string;
+  initial?: string;
+  action: (key: string, name: string) => Promise<Workflow>;
+  onDone: (w: Workflow) => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(initial);
+  const save = useCommand(action);
+  const valid = name.trim() !== "" && name.trim() !== initial;
+  return (
+    <form
+      className="flex flex-col gap-2"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const w = await save.run(name.trim());
+        if (w) onDone(w);
+      }}
+      onKeyDown={(e) => e.key === "Escape" && onCancel()}
+    >
+      <Input
+        autoFocus
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        placeholder="名称，如 竞价龙头"
+      />
+      <ErrorLine error={save.error} />
+      <div className="flex justify-end gap-2">
+        <Button size="sm" variant="ghost" onClick={onCancel}>
+          取消
+        </Button>
+        <Button
+          size="sm"
+          type="submit"
+          variant="primary"
+          disabled={!valid || save.pending}
+        >
+          {save.pending ? "保存中…" : label}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** 「更多」菜单：低频或不可逆操作收在这里，点外部或 Esc 关闭。 */
+function MoreMenu({
+  items,
+}: {
+  items: {
+    label: string;
+    icon: ReactNode;
+    onSelect: () => void;
+    danger?: boolean;
+    disabled?: boolean;
+  }[];
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) =>
+      ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => (
+      document.removeEventListener("mousedown", close),
+      document.removeEventListener("keydown", esc)
+    );
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label="更多操作"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <MoreHorizontal />
+      </Button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute top-full right-0 z-20 mt-1 min-w-36 rounded-md border bg-card py-1 shadow-popover"
+        >
+          {items.map((it) => (
+            <button
+              key={it.label}
+              role="menuitem"
+              disabled={it.disabled}
+              onClick={() => (setOpen(false), it.onSelect())}
+              className={cn(
+                "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-body hover:bg-overlay/[.04] disabled:opacity-45 [&_svg]:size-3.5",
+                it.danger && "text-fail-fg",
+              )}
+            >
+              {it.icon}
+              {it.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WorkflowDetail({
+  wf,
+  runId,
+  editing,
+  onChanged,
+  nav,
+}: {
+  wf: Workflow;
+  runId?: string;
+  /** 由深链 #/workflows/{id}/edit 决定，刷新或收藏后仍回到编辑状态。 */
+  editing: boolean;
+  onChanged: () => void;
+  /** 工作流列表，与本工作流的轮次列表一起放进左侧导航栏。 */
+  nav: ReactNode;
+}) {
+  const id = wf.workflow_id;
+  const revision = usePoll(
+    (s) => api.revision(id, wf.revision_id, s),
+    [id, wf.revision_id],
+  );
+  const nodeTypes = usePoll((s) => api.nodeTypes(s), []);
+  const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id]);
+  const action = useCommand(api.workflowAction);
+  const authorize = useCommand(api.authorizeWorkflow);
+  const trigger = useCommand(api.triggerRun);
+  const [form, setForm] = useState<"rename" | "copy">();
+  const kindName = (kind: string) =>
+    nodeTypes.data?.find((t) => t.kind === kind)?.name ?? kind;
+  const graph = revision.data?.graph;
+  const columns = graph ? layers(graph.nodes, graph.edges) : [];
+  const order = new Map(columns.flat().map((n, i) => [n.node_id, i]));
+  const runList = runs.data?.items ?? [];
+  // 无深链时默认看最新一轮（列表按开始时间倒序）。
+  const currentRun = runList.find((r) => r.run_id === runId) ?? runList[0];
+  const [sched, schedTone] = scheduleState(wf);
+  const [auth, authTone] = authState(wf);
+
+  const act = async (a: "archive" | "restore" | "pause" | "resume") => {
+    if (
+      a === "archive" &&
+      !window.confirm(`归档「${wf.name}」？归档后不再按计划触发。`)
+    )
+      return;
+    if (await action.run(id, a)) onChanged();
+  };
+
+  const toggleAuth = async () => {
+    if (
+      !wf.authorized &&
+      !window.confirm(
+        `授权「${wf.name}」提交原单？授权后自动确认的计划会直接提交。`,
+      )
+    )
+      return;
+    if (await authorize.run(id, !wf.authorized)) onChanged();
+  };
+
+  // 轮次列表占满导航栏剩余高度，在栏内滚动。
+  const runsCard = (
+    <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <CardHeader
+        title={
+          <>
+            轮次
+            {runs.data && (
+              <span className="font-mono text-2xs font-normal text-faint">
+                {runs.data.total > runList.length
+                  ? `最近 ${runList.length} / ${runs.data.total}`
+                  : runList.length}
+              </span>
+            )}
+          </>
+        }
+        aside={runs.data && `读取于 ${beijingTime(runs.data.refreshed_at)}`}
+      />
+      <RunList
+        runs={runList}
+        currentId={currentRun?.run_id}
+        revisionId={wf.revision_id}
+        onSelect={(r) => go(id, r)}
+      />
+      <Status
+        poll={runs}
+        empty={
+          wf.paused || wf.archived
+            ? "尚无轮次"
+            : "尚无轮次 · 点「立即运行」触发第一轮"
+        }
+        count={runList.length}
+      />
+    </Card>
+  );
+
+  return (
+    <Layout
+      editing={editing}
+      aside={
+        <>
+          {nav}
+          {runsCard}
+        </>
+      }
+    >
+      <Card>
+        <div className="flex items-start gap-4 px-[18px] pt-4 pb-3">
+          <div className="min-w-0">
+            <h2 className="truncate text-lg font-semibold">{wf.name}</h2>
+            <p
+              className="mt-0.5 font-mono text-2xs text-faint"
+              title={`${id}\n修订 ${wf.revision_id}`}
+            >
+              {shortId(id, "W-")} · 当前修订 {shortId(wf.revision_id, "r-")}
+            </p>
+          </div>
+          <div className="ml-auto flex items-center gap-1.5">
+            {wf.archived ? (
+              <Button
+                size="sm"
+                disabled={action.pending}
+                onClick={() => act("restore")}
+              >
+                恢复工作流
+              </Button>
+            ) : (
+              <>
+                <Button
+                  size="sm"
+                  disabled={action.pending}
+                  onClick={() => act(wf.paused ? "resume" : "pause")}
+                >
+                  {wf.paused ? <Play /> : <Pause />}
+                  {wf.paused ? "恢复调度" : "暂停调度"}
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={authorize.pending}
+                  onClick={toggleAuth}
+                  className={cn(
+                    wf.authorized && "border-ok/30 text-ok-fg",
+                  )}
+                >
+                  {wf.authorized ? "撤销提交授权" : "授权提交"}
+                </Button>
+                <span aria-hidden className="mx-1 h-5 w-px bg-border" />
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={trigger.pending || wf.paused}
+                  onClick={async () => {
+                    const run = await trigger.run(id, wf.revision_id);
+                    if (run) (runs.refresh(), go(id, run.run_id));
+                  }}
+                >
+                  <Play />
+                  {trigger.pending ? "触发中…" : "立即运行"}
+                </Button>
+              </>
+            )}
+            <MoreMenu
+              items={[
+                {
+                  label: "改名",
+                  icon: <PenLine />,
+                  onSelect: () => setForm("rename"),
+                },
+                {
+                  label: "复制为新工作流",
+                  icon: <Copy />,
+                  onSelect: () => setForm("copy"),
+                },
+                ...(wf.archived
+                  ? []
+                  : [
+                      {
+                        label: "归档…",
+                        icon: <Archive />,
+                        danger: true,
+                        disabled: action.pending,
+                        onSelect: () => act("archive"),
+                      },
+                    ]),
+              ]}
+            />
+          </div>
+        </div>
+
+        <dl className="grid grid-cols-[auto_auto_minmax(0,1fr)_auto] border-t border-border-soft text-xs [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-0.5 [&>div]:px-[18px] [&>div]:py-2.5 [&>div+div]:border-l [&>div+div]:border-border-soft [&_dt]:text-2xs [&_dt]:text-faint">
+          <div>
+            <dt>调度</dt>
+            <dd className={cn("font-medium", TONE_TEXT[schedTone])}>{sched}</dd>
+          </div>
+          <div>
+            <dt>提交授权</dt>
+            <dd className={cn("font-medium", TONE_TEXT[authTone])}>{auth}</dd>
+          </div>
+          <div>
+            <dt>触发</dt>
+            <dd className="truncate text-body">
+              {graph ? scheduleText(graph) : "读取中…"}
+            </dd>
+          </div>
+          <div>
+            <dt>时限</dt>
+            <dd className="font-mono text-body tabular-nums">
+              {graph
+                ? `轮次 ${graph.run_seconds}s · 计划确认 ${graph.plan_seconds}s`
+                : "—"}
+            </dd>
+          </div>
+        </dl>
+
+        {form && (
+          <div className="max-w-md border-t bg-inset/60 px-[18px] py-3">
+            <p className="mb-2 text-2xs text-faint">
+              {form === "rename"
+                ? "改名不产生新修订"
+                : "副本复制当前修订的图（含触发设置），不继承提交授权与轮次历史"}
+            </p>
+            <NameForm
+              key={form}
+              label={form === "rename" ? "保存名称" : "创建副本"}
+              initial={form === "rename" ? wf.name : `${wf.name} 副本`}
+              action={(key, name) =>
+                form === "rename"
+                  ? api.renameWorkflow(key, id, name)
+                  : api.copyWorkflow(key, id, name)
+              }
+              onCancel={() => setForm(undefined)}
+              onDone={(w) => (
+                setForm(undefined),
+                onChanged(),
+                form === "copy" && go(w.workflow_id)
+              )}
+            />
+          </div>
+        )}
+        {wf.paused && !wf.archived && (
+          <p className="border-t border-warn/25 bg-warn/8 px-[18px] py-2 text-2xs text-warn-fg">
+            已暂停：不按计划触发，也不能立即运行。点「恢复调度」后可运行。
+          </p>
+        )}
+        {wf.archived && (
+          <p className="border-t border-border-soft px-[18px] py-2 text-2xs text-muted-foreground">
+            已归档：不触发、不能编辑图。点「恢复工作流」后可继续使用。
+          </p>
+        )}
+        <ErrorLine
+          error={action.error ?? authorize.error ?? trigger.error}
+          className="mx-[18px] my-3"
+        />
+      </Card>
+
+      {editing && !wf.archived && revision.data && nodeTypes.data ? (
+        <GraphEditor
+          wf={wf}
+          revision={revision.data}
+          nodeTypes={nodeTypes.data}
+          // 保存后留在编辑页，只刷新工作流（列表与概要上的当前修订）。
+          onSaved={onChanged}
+          onClose={() => go(id)}
+        />
+      ) : (
+        <Card>
+          <CardHeader
+            title="流程"
+            hint={
+              graph
+                ? `${graph.nodes.length} 个节点 · ${graph.edges.length} 条连线 · 按连线顺序排列`
+                : "当前修订的图（只读）"
+            }
+            aside={
+              <Button
+                size="sm"
+                disabled={wf.archived || !revision.data || !nodeTypes.data}
+                onClick={() => go(id, undefined, true)}
+              >
+                <Pencil />
+                编辑图
+              </Button>
+            }
+          />
+          {columns.length > 0 && (
+            <Pipeline columns={columns} kindName={kindName} />
+          )}
+          <Status
+            poll={revision}
+            empty="该修订还没有节点 · 点「编辑图」添加"
+            count={graph?.nodes.length}
+          />
+        </Card>
+      )}
+
+      {editing ? null : currentRun ? (
+        <RunDetail
+          key={currentRun.run_id}
+          run={currentRun}
+          nodes={graph?.nodes ?? []}
+          order={order}
+          stale={currentRun.revision_id !== wf.revision_id}
+          kindName={kindName}
+        />
+      ) : (
+        <Card className="grid h-40 place-items-center text-xs text-faint">
+          {runs.loading ? "读取中…" : "有轮次后，这里按流程顺序显示各节点结果"}
+        </Card>
+      )}
+    </Layout>
+  );
+}
+
+function scheduleText(g: Revision["graph"]): string {
+  const times = g.daily_times ?? [];
+  const windows = g.windows ?? [];
+  const parts = [
+    times.length ? `每日 ${times.join("、")}` : null,
+    g.interval_seconds ? `每 ${g.interval_seconds} 秒` : null,
+    windows.length
+      ? `时段 ${windows.map((w) => `${w.start}–${w.end}`).join("、")}`
+      : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "未设置自动触发，仅手动运行";
+}
+
+/**
+ * 按连线分层：每个节点的列号是从起点出发的最长路径长度，同列按画布 y 排列。
+ * 只用于展示顺序；成环（本地校验会拦下）时环上节点归入第 0 列，不抛错。
+ */
+function layers(
+  nodes: GraphNode[],
+  edges: { source_node_id: string; target_node_id: string }[],
+): GraphNode[][] {
+  const ids = new Set(nodes.map((n) => n.node_id));
+  const inputs = new Map<string, string[]>();
+  for (const e of edges) {
+    if (!ids.has(e.source_node_id) || !ids.has(e.target_node_id)) continue;
+    inputs.set(e.target_node_id, [
+      ...(inputs.get(e.target_node_id) ?? []),
+      e.source_node_id,
+    ]);
+  }
+  const depth = new Map<string, number>();
+  const visit = (nid: string, path: Set<string>): number => {
+    const known = depth.get(nid);
+    if (known !== undefined) return known;
+    if (path.has(nid)) return -1;
+    path.add(nid);
+    const d =
+      Math.max(-1, ...(inputs.get(nid) ?? []).map((s) => visit(s, path))) + 1;
+    path.delete(nid);
+    depth.set(nid, d);
+    return d;
+  };
+  nodes.forEach((n) => visit(n.node_id, new Set()));
+  const cols: GraphNode[][] = [];
+  for (const n of nodes) (cols[depth.get(n.node_id) ?? 0] ??= []).push(n);
+  return cols.filter(Boolean).map((c) => c.sort((a, b) => a.y - b.y));
+}
+
+function nodeSummary(n: GraphNode): string {
+  const c = n.config as Record<string, unknown> & { kind: string };
+  switch (c.kind) {
+    case "source":
+      return `策略 ${String(c.strategy_id)}`;
+    case "positions":
+      return `${(c.unit_ids as string[]).length} 个单元的持仓`;
+    case "filter":
+      return `${(c.conditions as unknown[]).length} 个条件 · ${c.combine === "all" ? "全部满足" : "任一满足"}`;
+    case "set":
+      return (
+        { union: "并集", intersection: "交集", difference: "差集" }[
+          String(c.operation)
+        ] ?? String(c.operation)
+      );
+    case "sort":
+      return `${(c.terms as unknown[]).length} 个排序项`;
+    case "take":
+      return `取前 ${c.count} 只`;
+    case "buy":
+      return `买入到单元 ${shortId(String(c.unit_id), "U-")}`;
+    case "sell":
+      return "卖出持仓";
+    default:
+      return "";
+  }
+}
+
+function Pipeline({
+  columns,
+  kindName,
+}: {
+  columns: GraphNode[][];
+  kindName: (k: string) => string;
+}) {
+  return (
+    // 放不下时换行，不再需要左右拖动。
+    <ol className="flex flex-wrap items-center gap-x-1 gap-y-3 px-4 py-4">
+      {columns.map((col, i) => (
+        <li key={i} className="flex flex-none items-center gap-1">
+          {i > 0 && (
+            <ChevronRight
+              aria-hidden
+              className="size-4 flex-none text-muted-foreground"
+            />
+          )}
+          <div className="flex flex-col gap-1.5">
+            {col.map((n) => (
+              <div
+                key={n.node_id}
+                title={n.node_id}
+                className={cn(
+                  "w-44 rounded-md border bg-inset px-3 py-2",
+                  !n.enabled && "border-dashed opacity-55",
+                )}
+              >
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-semibold">
+                    {kindName(n.config.kind)}
+                  </span>
+                  {!n.enabled && <Badge className="ml-auto">已停用</Badge>}
+                </div>
+                <p className="mt-0.5 truncate text-2xs text-muted-foreground">
+                  {nodeSummary(n)}
+                </p>
+              </div>
+            ))}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const DAY = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** 北京日期分组标题：今天、昨天，其余为 MM-DD。 */
+function dayLabel(iso: string, now = Date.now()): string {
+  const key = DAY.format(new Date(iso));
+  if (key === DAY.format(new Date(now))) return "今天";
+  if (key === DAY.format(new Date(now - 86_400_000))) return "昨天";
+  return key.slice(5).replace("/", "-");
+}
+
+function duration(run: Run): string {
+  if (!run.ended_at) return run.status === "running" ? "进行中" : "—";
+  const s = Math.round(
+    (new Date(run.ended_at).getTime() - new Date(run.started_at).getTime()) /
+      1000,
+  );
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
+}
+
+function RunList({
+  runs,
+  currentId,
+  revisionId,
+  onSelect,
+}: {
+  runs: Run[];
+  currentId?: string;
+  revisionId: string;
+  onSelect: (runId: string) => void;
+}) {
+  const groups: { day: string; runs: Run[] }[] = [];
+  for (const r of runs) {
+    const day = dayLabel(r.started_at);
+    const last = groups.at(-1);
+    if (last?.day === day) last.runs.push(r);
+    else groups.push({ day, runs: [r] });
+  }
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      {groups.map((g) => (
+        <section key={g.day}>
+          <h3 className="sticky top-0 z-10 border-b border-border-soft bg-card px-4 py-1.5 text-2xs font-medium text-faint">
+            {g.day}
+          </h3>
+          <ul>
+            {g.runs.map((r) => {
+              const [label, tone] = RUN_STATUS[r.status];
+              const on = r.run_id === currentId;
+              return (
+                <li key={r.run_id}>
+                  <button
+                    onClick={() => onSelect(r.run_id)}
+                    aria-current={on || undefined}
+                    className={cn(
+                      "grid w-full grid-cols-[64px_52px_minmax(0,1fr)_auto] items-center gap-2 border-b border-border-soft px-4 py-2 text-left hover:bg-overlay/[.02] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
+                      on && "bg-primary/7 shadow-[inset_2px_0_0_var(--primary)]",
+                    )}
+                  >
+                    <span className="font-mono text-xs text-body tabular-nums">
+                      {beijingTime(r.started_at)}
+                    </span>
+                    <span className="font-mono text-2xs text-faint tabular-nums">
+                      {duration(r)}
+                    </span>
+                    <span
+                      className="truncate font-mono text-2xs text-faint"
+                      title={
+                        r.revision_id !== revisionId
+                          ? `旧修订 ${r.revision_id}`
+                          : undefined
+                      }
+                    >
+                      {r.revision_id !== revisionId &&
+                        shortId(r.revision_id, "r-")}
+                    </span>
+                    <Badge tone={tone} dot={tone === "live"}>
+                      {label}
+                    </Badge>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function RunDetail({
+  run,
+  nodes,
+  order,
+  stale,
+  kindName,
+}: {
+  run: Run;
+  nodes: GraphNode[];
+  /** 当前修订的管线顺序；旧修订里已删除的节点排在最后。 */
+  order: Map<string, number>;
+  stale: boolean;
+  kindName: (k: string) => string;
+}) {
+  const results = usePoll(
+    (s) => api.runResults(run.run_id, { limit: 200 }, s),
+    [run.run_id],
+  );
+  const [selected, setSelected] = useState<string>();
+  const list = [...(results.data?.items ?? [])].sort(
+    (a, b) =>
+      (order.get(a.node_id) ?? Infinity) - (order.get(b.node_id) ?? Infinity),
+  );
+  const current = list.find((r) => r.result_id === selected);
+  const kindOf = (nodeId: string) => {
+    const n = nodes.find((x) => x.node_id === nodeId);
+    return n ? kindName(n.config.kind) : "节点";
+  };
+  const [label, tone] = RUN_STATUS[run.status];
+  const toggle = (rid: string) =>
+    setSelected(rid === selected ? undefined : rid);
+
+  return (
+    <Card className="overflow-hidden">
+      <CardHeader
+        title={
+          <>
+            轮次 <span className="font-mono">{shortId(run.run_id, "#")}</span>
+            <Badge tone={tone} dot={tone === "live"}>
+              {label}
+            </Badge>
+          </>
+        }
+        hint={`${beijingTime(run.started_at)} 开始 · 截止 ${beijingTime(run.deadline)}${run.ended_at ? ` · ${beijingTime(run.ended_at)} 结束` : ""}`}
+        aside={
+          stale && (
+            <span className="font-mono" title={run.revision_id}>
+              按旧修订 {shortId(run.revision_id, "r-")} 运行
+            </span>
+          )
+        }
+      />
+      <table className="w-full table-fixed text-xs">
+        <thead>
+          <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:border-b [&>th]:bg-overlay/[.014] [&>th]:px-4 [&>th]:font-medium">
+            <th className="w-[28%]">节点</th>
+            <th className="w-24">状态</th>
+            <th className="w-32 text-right">输出成员</th>
+            <th>原因</th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((r) => {
+            const [l, t] = RESULT_STATUS[r.status];
+            const on = r.result_id === selected;
+            // 未完成或失败的节点成员数不代表结果，显示为未知而不是 0。
+            const known = r.status === "succeeded";
+            // 成员表紧跟在展开的那一行下面，而不是表格末尾。
+            return [
+              <tr
+                key={r.result_id}
+                tabIndex={0}
+                aria-selected={on}
+                onClick={() => toggle(r.result_id)}
+                onKeyDown={(e) =>
+                  (e.key === "Enter" || e.key === " ") &&
+                  (e.preventDefault(), toggle(r.result_id))
+                }
+                className={cn(
+                  "cursor-pointer border-b border-border-soft hover:bg-overlay/[.02] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset [&>td]:h-9 [&>td]:px-4",
+                  on && "bg-primary/7",
+                )}
+              >
+                <td className="truncate" title={r.node_id}>
+                  <ChevronRight
+                    aria-hidden
+                    className={cn(
+                      "mr-1 inline size-3 text-faint transition-transform",
+                      on && "rotate-90 text-foreground",
+                    )}
+                  />
+                  <span className="font-medium">{kindOf(r.node_id)}</span>
+                </td>
+                <td>
+                  <Badge tone={t} dot={t === "live"}>
+                    {l}
+                  </Badge>
+                </td>
+                <td className="text-right font-mono tabular-nums">
+                  {known ? r.total : "—"}
+                  {known && !!r.rejected_total && (
+                    <span className="text-2xs text-faint">
+                      {" "}
+                      剔除 {r.rejected_total}
+                    </span>
+                  )}
+                </td>
+                <td
+                  className="truncate text-2xs text-muted-foreground"
+                  title={r.problem?.message}
+                >
+                  {r.problem?.message ?? "—"}
+                </td>
+              </tr>,
+              on && (
+                <tr key={`${r.result_id}:members`} className="border-b border-border-soft">
+                  <td colSpan={4} className="p-0">
+                    <Members result={r} title={kindOf(r.node_id)} />
+                  </td>
+                </tr>
+              ),
+            ];
+          })}
+        </tbody>
+      </table>
+      <Status poll={results} empty="该轮次尚无节点结果" count={list.length} />
+      {list.length > 0 && !current && (
+        <p className="px-4 py-2.5 text-2xs text-faint">点选节点查看成员</p>
+      )}
+    </Card>
+  );
+}
+
+function Members({ result, title }: { result: NodeResult; title: string }) {
+  const [rejected, setRejected] = useState(false);
+  const members = usePoll(
+    (s) => api.members(result.result_id, rejected, { limit: 100 }, s),
+    [result.result_id, rejected],
+  );
+  const list = members.data?.items ?? [];
+  // 输出按公式快照 ID 存放；读快照拿到公式名与参数作为列名。
+  const outputs = Array.from(
+    new Set(list.flatMap((m) => Object.keys(m.outputs ?? {}))),
+  ).slice(0, 4);
+  const snaps = usePoll(
+    (s) =>
+      Promise.all(
+        outputs.map((id) => api.snapshot(id, s).catch(() => undefined)),
+      ),
+    [outputs.join()],
+  );
+  const colName = (id: string) => {
+    const sn = snaps.data?.find((x) => x?.snapshot_id === id);
+    if (!sn) return shortId(id, "#");
+    const d = sn.definition;
+    const name = d.name.split(" · ").pop() || d.name;
+    const args = d.parameters.map((p) => sn.use.parameters[p.name] ?? p.default);
+    const out = d.outputs.length > 1 ? `.${sn.use.output}` : "";
+    return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
+  };
+
+  return (
+    <div className="border-t bg-inset/40">
+      <div className="flex items-center gap-2 px-4 py-2">
+        <span className="text-xs font-semibold">{title} · 成员</span>
+        <div role="group" className="ml-auto flex gap-1">
+          {[false, true].map((r) => (
+            <button
+              key={String(r)}
+              aria-pressed={rejected === r}
+              onClick={() => setRejected(r)}
+              className={cn(
+                "h-6 rounded-[5px] px-2 text-2xs text-muted-foreground hover:text-foreground",
+                rejected === r &&
+                  "bg-secondary text-foreground shadow-[inset_0_0_0_1px_var(--input)]",
+              )}
+            >
+              {r
+                ? `剔除 ${result.rejected_total ?? 0}`
+                : `保留 ${result.total}`}
+            </button>
+          ))}
+        </div>
+      </div>
+      {!!list.length && (
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-2xs text-faint [&>th]:h-7 [&>th]:px-4 [&>th]:text-right [&>th]:font-medium [&>th:first-child]:text-left">
+              <th>证券</th>
+              <th>排名</th>
+              <th>得分</th>
+              {outputs.map((o) => (
+                <th key={o} title={o} className="max-w-48 truncate">
+                  {colName(o)}
+                </th>
+              ))}
+              <th>股数</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((m, i) => (
+              <tr
+                key={i}
+                className="border-t border-border-soft tabular-nums [&>td]:h-8 [&>td]:px-4 [&>td]:text-right [&>td:first-child]:text-left"
+              >
+                <td className="font-mono text-body">{subject(m.subject)}</td>
+                <td>{m.rank ?? "—"}</td>
+                <td title={m.score == null ? undefined : String(m.score)}>
+                  {num(m.score)}
+                </td>
+                {outputs.map((o) => {
+                  const v = (m.outputs as Record<string, unknown>)[o];
+                  return (
+                    <td key={o} className="font-mono" title={v == null ? undefined : String(v)}>
+                      {num(v)}
+                    </td>
+                  );
+                })}
+                <td>{m.shares === null ? "—" : shares(m.shares)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <Status
+        poll={members}
+        empty={rejected ? "没有被剔除的成员" : "没有成员"}
+        count={list.length}
+      />
+    </div>
+  );
+}
+
+/** 公式值截短显示：≥100 保留 2 位，≥1 保留 3 位，其余 4 位；完整值放在悬停提示里。 */
+function num(v: unknown): string {
+  if (typeof v !== "number") return v == null ? "—" : String(v);
+  const a = Math.abs(v);
+  return v.toLocaleString("en-US", {
+    maximumFractionDigits: a >= 100 ? 2 : a >= 1 ? 3 : 4,
+    useGrouping: false,
+  });
+}
+
+function subject(s: unknown): string {
+  const v = s as {
+    market?: string;
+    code?: string;
+    unit_id?: string;
+    security?: { market: string; code: string };
+  };
+  if (v.security)
+    return `${v.security.market}${v.security.code} · ${shortId(v.unit_id ?? "", "U-")}`;
+  return `${v.market ?? ""}${v.code ?? ""}`;
+}
+
+function Status({
+  poll,
+  empty,
+  count,
+}: {
+  poll: { error: ApiError | undefined; loading: boolean };
+  empty: string;
+  count: number | undefined;
+}) {
+  if (count) return null;
+  const text: ReactNode = poll.loading ? (
+    "读取中…"
+  ) : poll.error ? (
+    <span className="text-warn-fg">{poll.error.problem.message}</span>
+  ) : (
+    empty
+  );
+  return <p className="px-4 py-5 text-center text-2xs text-faint">{text}</p>;
+}
+
+function ErrorLine({
+  error,
+  className,
+}: {
+  error: ApiError | undefined;
+  className?: string;
+}) {
+  if (!error) return null;
+  return (
+    <p
+      role="alert"
+      className={cn(
+        "rounded-md border border-destructive/35 bg-destructive/12 px-3 py-2 text-2xs text-fail-fg",
+        className,
+      )}
+    >
+      {error.problem.code === "commit_unknown"
+        ? "未收到回应，结果未知。再次操作会沿用同一身份。"
+        : error.problem.message}
+    </p>
+  );
+}

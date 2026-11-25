@@ -1,5 +1,5 @@
 """
-工作台管理表单及专用视图。业务资源直接使用 contracts.workbench，连接秘密只可写不可读。
+工作台管理表单及专用视图。业务资源直接使用 contracts，连接秘密只可写不可读。
 """
 
 from datetime import date, datetime
@@ -8,10 +8,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from contracts.workbench.common import Security, Subject
-from contracts.workbench.data import Stamp
-from contracts.workbench.formulas import Definition, FormulaUse
-from contracts.workbench.ledger import AccountHolding
+from contracts.common import Security, Subject
+from contracts.data import Stamp
+from contracts.formulas import Definition, FormulaUse
+from contracts.ledger import AccountHolding
 
 
 class Form(BaseModel):
@@ -169,7 +169,7 @@ class ServiceStatus(Form):
     各服务分别展示最近证据，不以系统总门禁代替。
     """
 
-    service: Literal["gushi", "eltdx", "xiadan", "calendar", "scheduler", "reconciliation"] = Field(
+    service: Literal["gushi", "eltdx", "terminal", "calendar", "scheduler", "reconciliation"] = Field(
         description="服务身份"
     )
     state: Literal["available", "limited", "failed", "unknown", "open", "closed"] = Field(
@@ -177,6 +177,53 @@ class ServiceStatus(Form):
     )
     checked_at: datetime | None = Field(description="最近检查时间；未检查为空")
     reason: str | None = Field(description="脱敏后的受限原因")
+
+
+class TerminalConfiguration(Form):
+    """
+    选择一个已安装插件及其有限类型配置，不包含登录密码。
+    """
+
+    plugin_id: str = Field(description="启用的 entry point 身份；保存后重启应用")
+    values: dict[str, str | int | bool] = Field(description="插件声明的配置字段和值")
+
+
+class TerminalField(Form):
+    """
+    插件声明的通用配置字段。
+    """
+
+    key: str = Field(description="配置字段身份")
+    label: str = Field(description="显示名称")
+    kind: Literal["text", "path", "integer", "boolean", "choice"] = Field(description="通用控件类型")
+    description: str = Field(description="填写说明")
+    required: bool = Field(description="是否必填")
+    choices: tuple[str, ...] = Field(description="可选文本值，仅用于 choice")
+
+
+class TerminalPluginView(Form):
+    """
+    启动时发现的插件；不可加载的插件不阻止其他工作台功能。
+    """
+
+    plugin_id: str = Field(description="安装包声明的插件身份")
+    name: str = Field(description="插件名称")
+    available: bool = Field(description="接口兼容且成功加载")
+    reason: str | None = Field(description="不可用原因，不回显驱动异常")
+    fields: tuple[TerminalField, ...] = Field(description="插件配置字段")
+
+
+class TerminalView(Form):
+    """
+    已保存配置及当前运行会话状态。
+    """
+
+    configuration: TerminalConfiguration = Field(description="已保存的插件配置")
+    plugins: tuple[TerminalPluginView, ...] = Field(description="本次启动发现的插件")
+    state: Literal["available", "limited", "failed", "unknown"] = Field(description="最近连接核验结果")
+    reason: str | None = Field(description="受限原因或操作说明")
+    checked_at: datetime | None = Field(description="最近账户核验时间")
+    restart_required: bool = Field(description="保存配置与本次加载配置是否不同")
 
 
 class Backup(Form):

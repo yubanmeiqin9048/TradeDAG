@@ -8,8 +8,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, Query
 
-from contracts.common import Clock
-from contracts.workbench.common import Page, Problem, Rejected
+from app.terminal_plugins import TerminalPlugins
+from contracts.common import Clock, Page, Problem, Rejected
 from management.workbench_forms import (
     Backup,
     ConnectionSettings,
@@ -18,9 +18,11 @@ from management.workbench_forms import (
     Restored,
     RestoreTarget,
     ServiceStatus,
+    TerminalConfiguration,
+    TerminalView,
 )
-from market.workbench.calendar import XshgCalendar
-from market.workbench.sources import BEIJING
+from market.calendar import XshgCalendar
+from market.sources import BEIJING
 from storage.workbench_backups import Backups
 from storage.workbench_settings import DEFAULTS, ConnectionId, Settings
 
@@ -34,16 +36,32 @@ def router(
     clock: Clock,
     observation: Callable[[ConnectionId], tuple[datetime, bool] | None],
     worker_status: Callable[[], tuple[ServiceStatus, ...]],
+    terminal: TerminalPlugins,
+    reconcile: Callable[[], object],
 ) -> APIRouter:
     """
     挂载本机维护动作；恢复只发布独立副本，不改变运行实例。
     """
     api = APIRouter(prefix="/api/workbench", tags=["P08"])
-    active = {name: settings.parameters(name) for name in DEFAULTS}
+    active = {name: settings.parameters(name) for name in DEFAULTS if name != "xiadan"}
 
     @api.get("/connections", operation_id="connections")
     def connections() -> tuple[ConnectionView, ...]:
-        return tuple(settings.view(kind) for kind in DEFAULTS)
+        return tuple(settings.view(kind) for kind in active)
+
+    @api.get("/terminal", operation_id="get_terminal")
+    def get_terminal() -> TerminalView:
+        return terminal.view()
+
+    @api.put("/terminal", operation_id="configure_terminal")
+    def configure_terminal(body: TerminalConfiguration, key: Key) -> TerminalView:
+        return terminal.configure(body, key)
+
+    @api.post("/terminal/connect", operation_id="connect_terminal")
+    def connect_terminal(key: Key) -> TerminalView:
+        terminal.connect()
+        reconcile()
+        return terminal.view()
 
     @api.put("/connections/{connection_id}", operation_id="configure_connection")
     def configure(connection_id: ConnectionId, body: ConnectionSettings, key: Key) -> ConnectionView:
@@ -99,7 +117,7 @@ def router(
                 reason=None,
             )
         )
-        return (*rows, *worker_status())
+        return (*rows, terminal.status(), *worker_status())
 
     @api.get("/backups", operation_id="list_backups")
     def list_backups(offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1)] = 50) -> Page[Backup]:

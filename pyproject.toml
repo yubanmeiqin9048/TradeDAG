@@ -16,11 +16,11 @@ dependencies = [
   "eltdx==3.3.5",
   "exchange-calendars==4.13.3",
   "tzdata>=2025.1",
-  "pywinauto==0.6.9",
+  "trading-terminal-api>=1,<2",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.3", "ruff>=0.11", "ty>=0.0.1"]
+dev = ["pytest>=8.3", "ruff>=0.11", "ty>=0.0.1", "trading-terminal-xiadan>=1,<2"]
 
 [tool.setuptools]
 py-modules = []
@@ -32,7 +32,7 @@ include = [
   "contracts", "contracts.*",
   "factors", "factors.*", "market", "market.*",
   "portfolio", "portfolio.*", "execution_rules", "execution_rules.*",
-  "terminal", "terminal.*", "storage", "storage.*",
+  "storage", "storage.*",
   "scheduler", "scheduler.*", "management", "management.*", "app", "app.*", "web",
 ]
 namespaces = false

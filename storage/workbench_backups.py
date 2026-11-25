@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid5
 
 from app.data_directory import DataDirectory
-from contracts.workbench.common import Problem, Rejected
+from contracts.common import Problem, Rejected
 from management.workbench_forms import Backup, Restored
 from storage.workbench import BACKUP_FORMAT, CONFIG_NAME, DATABASE_NAME, WorkbenchDatabase
 from storage.workbench_settings import Settings

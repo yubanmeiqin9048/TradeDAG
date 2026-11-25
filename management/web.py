@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, Response
 
-from contracts.workbench.common import Problem, Rejected
+from contracts.common import Problem, Rejected
 
 
 def mount_web(app: FastAPI, root: Path) -> None:

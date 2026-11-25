@@ -1,0 +1,437 @@
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal as D
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+from contracts.common import PositionKey, Rejected, Security, Side
+from contracts.data import MarketData
+from contracts.execution import Fill, Order, OrderEvidence, Plan, TradingTerminal
+from contracts.ledger import AccountFreeze, AccountHolding, AccountSnapshot, FeeRule, UnitConfig
+from contracts.workflows import Pricing, TradeRule
+from management.workbench_forms import AllocateLot, Allocation
+from portfolio import WorkbenchLedger, initialize_schema
+from storage.workbench import WorkbenchDatabase
+
+NOW = datetime(2026, 11, 23, 10, tzinfo=timezone(timedelta(hours=8)))
+STOCK = Security("SH", "600000")
+CONFIG = UnitConfig("长线", 2, "equal_batch")
+
+
+class Evidence:
+    def __init__(self):
+        self.snapshot = AccountSnapshot("s1", NOW, D(10000), (AccountHolding(STOCK, 300, 300),), D(0))
+
+    def account(self, deadline: datetime) -> AccountSnapshot:
+        assert deadline > NOW
+        return self.snapshot
+
+    def query(self, order: Order, deadline: datetime) -> OrderEvidence:
+        assert deadline > NOW
+        fill = Fill("identified", order.order_id, "ext", NOW.date(), 100, D(1000))
+        return OrderEvidence(
+            "ev", order.order_id, "ext", NOW, NOW.date(), "离线原单回报", "remainder_cancelled", 100, 200, (fill,)
+        )
+
+    def now(self) -> datetime:
+        return NOW
+
+    def monotonic(self) -> float:
+        return 0
+
+    def trading_day(self, day: date) -> str:
+        return "open" if day.weekday() < 5 else "closed"
+
+    def held_days(self, bought: date, as_of: date) -> int:
+        return sum((bought + timedelta(days=i)).weekday() < 5 for i in range(1, (as_of - bought).days + 1))
+
+
+@pytest.fixture
+def desk(tmp_path: Path):
+    db = WorkbenchDatabase.initialize(tmp_path / "ledger")
+    with db.write() as tx:
+        initialize_schema(tx)
+    facts = Evidence()
+    return WorkbenchLedger(db, cast(MarketData, facts), cast(TradingTerminal, facts), facts), db, facts
+
+
+def test_unit_command_retries_preserve_original_result_across_reopen(desk):
+    ledger, db, facts = desk
+    first = ledger.create_unit(CONFIG, "create")
+    changed = ledger.edit_unit(first.unit_id, replace(CONFIG, max_holdings=3), "edit")
+    reopened = WorkbenchLedger(WorkbenchDatabase.open(db.directory), facts, facts, facts)
+    assert reopened.create_unit(CONFIG, "create") == first
+    with pytest.raises(Rejected, match="幂等"):
+        reopened.create_unit(replace(CONFIG, name="另一个"), "create")
+    with db.read() as tx:
+        assert reopened.units(tx, ()) == (changed,)
+    assert reopened.archive_unit(first.unit_id, "archive").archived
+
+
+def allocate(ledger, uid, cash=0, lots=(), key="preview"):
+    snapshot = ledger.account_snapshot()
+    preview = ledger.preview_allocation(
+        Allocation(unit_id=uid, account_snapshot_id=snapshot.account_snapshot_id, cash=D(cash), lots=lots), key
+    )
+    return ledger.confirm_allocation(preview.allocation_id, "confirm")
+
+
+def lot(shares, bought, amount, fee):
+    return AllocateLot(security=STOCK, shares=shares, bought=bought, amount=D(amount), fee=D(fee))
+
+
+def test_ownership_confirmation_rechecks_and_cannot_distribute_twice(desk):
+    ledger, db, facts = desk
+    first = ledger.create_unit(CONFIG, "A").unit_id
+    second = ledger.create_unit(CONFIG, "B").unit_id
+    request = Allocation(
+        unit_id=first,
+        account_snapshot_id=ledger.account_snapshot().account_snapshot_id,
+        cash=D(6000),
+        lots=(lot(200, date(2026, 11, 20), 2000, 5),),
+    )
+    pending = ledger.preview_allocation(request, "one")
+    competing = ledger.preview_allocation(request.model_copy(update={"unit_id": second}), "two")
+    facts.snapshot = replace(facts.snapshot, account_snapshot_id="s2", available_cash=D(5000))
+    with pytest.raises(Rejected):
+        ledger.confirm_allocation(pending.allocation_id, "confirm")
+    facts.snapshot = replace(facts.snapshot, account_snapshot_id="s3", available_cash=D(8000))
+    confirmed = ledger.confirm_allocation(pending.allocation_id, "confirm")
+    assert ledger.confirm_allocation(confirmed.allocation_id, "another") == confirmed
+    assert ledger.preview_allocation(request, "one") == pending
+    with pytest.raises(Rejected):
+        ledger.confirm_allocation(competing.allocation_id, "confirm")
+    unassigned = ledger.unassigned_assets()
+    assert (unassigned.cash, unassigned.holdings) == (D(2000), (AccountHolding(STOCK, 100, 100),))
+    with db.read() as tx:
+        assert ledger.positions(tx, (second,)) == ()
+        assert ledger.units(tx, (first,))[0].cash == 6000
+        assert ledger.positions(tx, (first,))[0].cost_price == D("10.025")
+    with pytest.raises(Rejected):
+        ledger.archive_unit(first, "archive")
+
+
+RULE = FeeRule(D("0.002"), D(5), D(0), D("0.001"))
+
+
+def plan(uid: str, side: Side = "buy", *, shares: int = 300, fee: str = "6", stock: Security = STOCK) -> Plan:
+    return Plan(
+        "p",
+        "batch",
+        ("intent",),
+        "node",
+        PositionKey(uid, stock),
+        side,
+        D(10),
+        shares,
+        D(fee),
+        RULE,
+        TradeRule(1, Pricing("fixed", price=D(10))),
+        (),
+        NOW + timedelta(minutes=1),
+        "authorized",
+        None,
+    )
+
+
+def test_account_freeze_credit_requires_matching_order_and_never_borrows_unit_cash(desk):
+    ledger, db, facts = desk
+    uid = ledger.create_unit(CONFIG, "a").unit_id
+    other = ledger.create_unit(CONFIG, "b").unit_id
+    allocate(ledger, uid, 4000)
+    p = plan(uid)
+    with db.write() as tx:
+        ledger.reserve(tx, "o", p, facts.snapshot)
+        assert ledger.get_unit(tx, uid).reserved_cash == D(3006)
+        assert ledger.get_unit(tx, uid).occupied_slots == 1
+        held = replace(facts.snapshot, account_snapshot_id="frozen", available_cash=D(5994), frozen_cash=D(4006))
+        assert ledger.available_cash(tx, held) == D(2988)
+        matched = replace(held, order_freezes=(AccountFreeze("o", D(3006), 0),))
+        assert ledger.available_cash(tx, matched) == D(5994)
+        with pytest.raises(Rejected):
+            ledger.available_cash(tx, replace(matched, frozen_cash=D(200)))
+        with pytest.raises(Rejected):
+            ledger.reserve(tx, "o2", replace(plan(other), plan_id="p2"), matched)
+        with pytest.raises(Rejected):
+            ledger.reserve(tx, "o3", replace(p, plan_id="p3"), matched)
+        ledger.release_remainder(tx, "o")
+        assert ledger.get_unit(tx, uid).occupied_slots == 0
+        assert ledger.reservations(tx, (uid,))[0].status == "released"
+
+
+def test_fixed_buy_fees_partial_fills_rollback_and_repeat(desk):
+    ledger, db, facts = desk
+    uid = ledger.create_unit(CONFIG, "u").unit_id
+    allocate(ledger, uid, 4000)
+    p = plan(uid)
+    ledger.set_fee_rule(RULE, "initial")
+    with db.write() as tx:
+        ledger.reserve(tx, "o", p, facts.snapshot)
+    ledger.set_fee_rule(replace(RULE, minimum_commission=D(50)), "changed")
+    one = Fill("f1", "o", "ext", NOW.date(), 100, D(900))
+    two = Fill("f2", "o", "ext", NOW.date(), 200, D(1900))
+    with pytest.raises(RuntimeError), db.write() as tx:
+        ledger.apply_fill(tx, p, one, D(0))
+        raise RuntimeError("模拟执行方更新同事务的原单失败")
+    with db.read() as tx:
+        assert ledger.get_unit(tx, uid).cash == D(4000)
+        assert ledger.positions(tx, (uid,)) == ()
+    with db.write() as tx:
+        ledger.apply_fill(tx, p, one, D(0))
+        ledger.apply_fill(tx, p, one, D(0))
+        unit = ledger.get_unit(tx, uid)
+        assert (unit.cash, unit.reserved_cash, unit.occupied_slots) == (D(3095), D("2000.80"), 1)
+        ledger.apply_fill(tx, p, two, D(900))
+        assert ledger.get_unit(tx, uid).cash == D("1194.40")
+        assert ledger.reservations(tx, ())[0].status == "consumed"
+        assert [lot.remaining_fee for lot in ledger.lots(tx, (uid,))] == [5, D("0.60")]
+        assert ledger.positions(tx, (uid,))[0].sellable_shares == 0
+        assert ledger.cumulative_fee(RULE, "sell", D("2502.50")) == D("7.51")
+
+
+def test_terminal_fill_can_replay_but_new_fact_cannot_spend_released_assets(desk):
+    ledger, db, facts = desk
+    uid = ledger.create_unit(CONFIG, "a").unit_id
+    allocate(ledger, uid, cash=4000)
+    p = plan(uid)
+    with pytest.raises(RuntimeError), db.write() as tx:
+        ledger.reserve(tx, "failed", p, facts.snapshot)
+        raise RuntimeError("模拟执行方原单写入失败")
+    with db.write() as tx:
+        assert ledger.reservations(tx, ()) == ()
+        ledger.reserve(tx, "o", p, facts.snapshot)
+    order = Order(
+        "o", p.plan_id, "ext", "terminal_received", "accepted", "open", "requested", 0, D(0), D(0), "tracking"
+    )
+    report = ledger.terminal.query(order, NOW + timedelta(seconds=5))
+    (identified,) = report.fills
+    with db.write() as tx:
+        ledger.apply_fill(tx, p, identified, D(0))
+        ledger.release_remainder(tx, order.order_id)
+    with db.write() as tx:
+        ledger.apply_fill(tx, p, identified, D(1000))
+        with pytest.raises(Rejected, match="释放"):
+            ledger.apply_fill(tx, p, replace(identified, fill_id="contradiction"), D(1000))
+        assert ledger.get_unit(tx, uid).cash == D(2995)
+        assert ledger.positions(tx, (uid,))[0].shares == 100
+
+
+def test_fifo_after_partial_sale_uses_only_mature_lots_of_original_unit(desk):
+    ledger, db, facts = desk
+    facts.snapshot = replace(facts.snapshot, holdings=(AccountHolding(STOCK, 350, 300),))
+    a = ledger.create_unit(CONFIG, "A").unit_id
+    b = ledger.create_unit(CONFIG, "B").unit_id
+    allocate(
+        ledger,
+        a,
+        lots=(lot(100, date(2026, 11, 16), 800, 4), lot(100, date(2026, 11, 20), 1200, 8), lot(50, NOW.date(), 600, 4)),
+    )
+    allocate(ledger, b, lots=(lot(100, date(2026, 11, 19), 1100, 5),))
+    p = plan(a, "sell", shares=200, fee="7")
+    with db.write() as tx:
+        with pytest.raises(Rejected):
+            ledger.reserve(tx, "too_many", replace(p, shares=250, estimated_fee=D("7.50")), facts.snapshot)
+        assert ledger.context(tx, p.position, NOW.date(), None).held_days == 5
+        ledger.reserve(tx, "sell", p, facts.snapshot)
+        assert ledger.available_shares(tx, facts.snapshot, STOCK) == 100
+        matched = replace(
+            facts.snapshot,
+            holdings=(AccountHolding(STOCK, 350, 100),),
+            order_freezes=(AccountFreeze("sell", D(0), 200),),
+        )
+        assert ledger.available_shares(tx, matched, STOCK) == 100
+        ledger.apply_fill(tx, p, Fill("sf", "sell", "ext", NOW.date(), 125, D(1500)), D(0))
+        assert ledger.get_unit(tx, a).cash == D("1493.50")
+        assert ledger.positions(tx, (a,))[0].reserved_shares == 75
+        ledger.release_remainder(tx, "sell")
+        held = ledger.context(tx, p.position, NOW.date(), D("13.288"))
+        assert (held.cost_price, held.earliest_buy_date, held.held_days, held.return_pct) == (
+            D("12.08"),
+            date(2026, 11, 20),
+            1,
+            D(10),
+        )
+        assert [(x.remaining_shares, x.remaining_fee) for x in ledger.lots(tx, (a,))] == [(75, D(6)), (50, D(4))]
+        assert ledger.positions(tx, (a,))[0].sellable_shares == 75
+        assert ledger.positions(tx, (b,))[0].cost_price == D("11.05")
+
+
+def test_observed_difference_blocks_affected_unit_across_reopen_without_rewriting_assets(desk):
+    ledger, db, facts = desk
+    a = ledger.create_unit(CONFIG, "A").unit_id
+    b = ledger.create_unit(CONFIG, "B").unit_id
+    allocate(ledger, a, lots=(lot(300, date(2026, 11, 20), 3000, 5),))
+    allocate(ledger, b, cash=4000)
+    facts.snapshot = replace(facts.snapshot, account_snapshot_id="lost", holdings=(AccountHolding(STOCK, 250, 250),))
+    assert ledger.unassigned_assets().differences
+    reopened = WorkbenchLedger(WorkbenchDatabase.open(db.directory), facts, facts, facts)
+    with db.write() as tx:
+        assert reopened.get_unit(tx, a).blockers
+        assert not reopened.get_unit(tx, b).blockers
+        assert reopened.positions(tx, (a,))[0].shares == 300
+        with pytest.raises(Rejected, match="差异"):
+            reopened.reserve(tx, "s", plan(a, "sell", shares=100, fee="6"), facts.snapshot)
+        reopened.reserve(tx, "b", plan(b, stock=Security("SZ", "000001")), facts.snapshot)
+    previous = facts.snapshot
+    facts.snapshot = replace(
+        previous,
+        account_snapshot_id="older",
+        received_at=NOW - timedelta(minutes=5),
+        holdings=(AccountHolding(STOCK, 300, 300),),
+    )
+    with pytest.raises(Rejected, match="早于"):
+        reopened.account_snapshot()
+    facts.snapshot = replace(previous, account_snapshot_id="reconciled", holdings=(AccountHolding(STOCK, 300, 300),))
+    assert not reopened.unassigned_assets().differences
+
+
+def test_ownership_cannot_claim_another_units_unposted_buy_or_sell_proceeds(desk):
+    ledger, db, facts = desk
+    trading = ledger.create_unit(CONFIG, "trading").unit_id
+    other = ledger.create_unit(CONFIG, "other").unit_id
+    allocate(ledger, trading, cash=4000)
+    with db.write() as tx:
+        ledger.reserve(tx, "buy", plan(trading), facts.snapshot)
+    facts.snapshot = replace(
+        facts.snapshot,
+        account_snapshot_id="bought",
+        available_cash=D(6994),
+        holdings=(AccountHolding(STOCK, 600, 300),),
+    )
+    with pytest.raises(Rejected, match="原单"):
+        allocate(ledger, other, lots=(lot(300, NOW.date(), 3000, 6),))
+    with db.write() as tx:
+        ledger.release_remainder(tx, "buy")
+    facts.snapshot = replace(
+        facts.snapshot, account_snapshot_id="before_sale", holdings=(AccountHolding(STOCK, 300, 300),)
+    )
+    allocate(ledger, trading, lots=(lot(300, date(2026, 11, 20), 3000, 6),), key="stock")
+    with db.write() as tx:
+        ledger.reserve(tx, "sell", replace(plan(trading, "sell", fee="9"), plan_id="selling"), facts.snapshot)
+    facts.snapshot = replace(facts.snapshot, account_snapshot_id="sold", available_cash=D(9990), holdings=())
+    with pytest.raises(Rejected, match="原单"):
+        allocate(ledger, other, cash=5000, key="sale_proceeds")
+
+
+def test_collection_does_not_hold_tx_or_allocate_from_snapshot_crossing_settlement(desk, monkeypatch):
+    ledger, db, facts = desk
+    buyer = ledger.create_unit(CONFIG, "buyer").unit_id
+    other = ledger.create_unit(CONFIG, "other").unit_id
+    allocate(ledger, buyer, cash=4000)
+    p = plan(buyer)
+    with db.write() as tx:
+        ledger.reserve(tx, "o", p, facts.snapshot)
+    pending = ledger.preview_allocation(Allocation(unit_id=other, account_snapshot_id="s1", cash=D(5900), lots=()), "p")
+
+    def stale_read(deadline):
+        snapshot = facts.snapshot
+        with db.write() as tx:
+            ledger.apply_fill(tx, p, Fill("f", "o", "ext", NOW.date(), 300, D(3000)), D(0))
+        return snapshot
+
+    monkeypatch.setattr(facts, "account", stale_read)
+    with pytest.raises(Rejected, match="重新读取"):
+        ledger.confirm_allocation(pending.allocation_id, "c")
+    with db.read() as tx:
+        assert ledger.get_unit(tx, other).cash == 0
+        assert ledger.get_unit(tx, buyer).cash == 994
+
+
+def test_management_router_serves_p05_contract_and_paginates_after_filter(desk):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from management.workbench_api import OPERATIONS
+    from portfolio.api import router
+
+    ledger, _, _ = desk
+    app = FastAPI()
+    app.include_router(router(ledger))
+    expected = {op.name for op in OPERATIONS if op.owner == "P05"}
+    assert {v["operationId"] for path in app.openapi()["paths"].values() for v in path.values()} == expected
+    with TestClient(app) as client:
+        prefix = "/api/workbench"
+        config = {"name": "甲", "max_holdings": 1, "allocation": "remaining_slots"}
+        created = client.post(prefix + "/units", json=config, headers={"Idempotency-Key": "x"}).json()
+        uid = created["unit_id"]
+        assert client.get(prefix + "/units/" + uid).json() == created
+        assert client.get(prefix + "/units?limit=1&offset=1").json()["total"] == 1
+        snap = client.get(prefix + "/account").json()["account_snapshot_id"]
+        allocation = {"unit_id": uid, "account_snapshot_id": snap, "cash": "100.00", "lots": []}
+        preview = client.post(prefix + "/allocations", json=allocation, headers={"Idempotency-Key": "p"}).json()
+        url = prefix + "/allocations/" + preview["allocation_id"] + "/confirm"
+        assert client.post(url, headers={"Idempotency-Key": "c"}).json()["status"] == "confirmed"
+        assert client.get(prefix + "/units/" + uid).json()["cash"] == "100.00"
+        assert client.get(prefix + "/lots", params={"unit_id": uid}).json()["items"] == []
+        assert client.get(prefix + "/account/unassigned").json()["cash"] == "9900.00"
+
+
+def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
+    from unittest.mock import Mock
+
+    from contracts.common import Problem
+    from contracts.data import InputSpec, Quote, Stamp
+    from contracts.formulas import Definition, FormulaUse, Output
+    from factors.api import trial_formula
+    from factors.service import FormulaService
+    from management.workbench_forms import Trial
+
+    ledger, db, facts = desk
+    uid = ledger.create_unit(CONFIG, "A").unit_id
+    allocate(ledger, uid, lots=(lot(100, date(2026, 11, 20), 1000, 0),))
+
+    def unknown(*args):
+        raise Rejected(Problem("missing_input", "日历未知"))
+
+    monkeypatch.setattr(facts, "held_days", unknown)
+    service = FormulaService(db, Mock())
+    market = Mock(spec=MarketData)
+    market.quote.return_value = Quote(
+        STOCK, Stamp("q", NOW, None, NOW.date(), "测试"), D(11), None, None, None, None, None, (), (), None
+    )
+    definition = Definition(
+        "f",
+        "持仓",
+        "成本:持仓成本价;收益:持仓收益率;日数:持有交易日数;",
+        (),
+        tuple(Output(k, "number") for k in ("成本", "收益", "日数")),
+    )
+
+    def trial(output):
+        use = FormulaUse("f", output, {}, InputSpec("day", "none", False, 1))
+        return trial_formula(
+            service, market, ledger, facts, Trial(definition=definition, use=use, subject=PositionKey(uid, STOCK))
+        ).value
+
+    assert trial("成本") == 10
+    market.quote.assert_not_called()
+    assert trial("收益") == 10
+    with pytest.raises(Rejected, match="日历未知"):
+        trial("日数")
+
+
+@pytest.mark.parametrize(
+    ("sec", "allowed"),
+    [
+        (Security("SH", "689009"), False),
+        (Security("SH", "510300"), False),
+        (Security("SZ", "200001"), False),
+        (Security("SH", "110001"), False),
+        (Security("SH", "688001"), True),
+        (Security("SZ", "300001"), True),
+    ],
+)
+def test_account_asset_not_necessarily_eligible_for_allocation(desk, sec, allowed):
+    ledger, _, facts = desk
+    facts.snapshot = replace(facts.snapshot, holdings=(AccountHolding(sec, 100, 100),))
+    assert ledger.unassigned_assets().holdings == facts.snapshot.holdings
+    uid = ledger.create_unit(CONFIG, "A").unit_id
+    item = lot(100, date(2026, 11, 20), 1000, 0).model_copy(update={"security": sec})
+    if allowed:
+        allocate(ledger, uid, lots=(item,))
+        assert not ledger.unassigned_assets().holdings
+    else:
+        with pytest.raises(Rejected):
+            allocate(ledger, uid, lots=(item,))

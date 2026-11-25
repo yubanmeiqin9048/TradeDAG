@@ -1,0 +1,229 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/*
+ * 主题：行业标准面板（canon-r2），浅色与深色两套令牌；深色由 <html class="dark"> 启用。
+ * 偏好（浅色 / 深色 / 跟随系统）见 src/lib/theme.ts，首屏前由 public/theme-init.js 预先应用。
+ * 状态色按 A 股习惯：买入红、卖出绿。字体只用本机字体栈，不从外网加载。最小字号 11px。
+ * 组件只用语义令牌，不写死十六进制颜色或 white/black 透明叠加，保证两套主题都可读。
+ */
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --radius: 0.5625rem;
+
+  /* 层次：背景 < 卡片；侧栏略深于背景，浮层为白底加阴影 */
+  --background: #f3f5f8;
+  --foreground: #111827;
+  --sidebar: #e9edf2;
+  --sidebar-foreground: #2b3340;
+  --sidebar-inset: #e0e5ec;
+  --card: #ffffff;
+  --card-foreground: #111827;
+  --popover: #ffffff;
+  --popover-foreground: #111827;
+  --popover-shadow: 0 8px 24px rgb(15 23 42 / 0.14);
+  --inset: #f6f8fa;
+
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --primary-edge: #1d4ed8;
+  --primary-hover: #1d4ed8;
+  --secondary: #eef1f5;
+  --secondary-foreground: #1f2937;
+  --muted: #eef1f5;
+  --muted-foreground: #556070;
+  --faint: #6b7485;
+  --accent: #e2e7ee;
+  --accent-foreground: #111827;
+  --destructive: #dc2626;
+  /* 悬停、表头等极淡叠加的底色，配合 /[.02]~/5 透明度使用 */
+  --overlay: #0f172a;
+
+  --border: #d6dce5;
+  --border-soft: #e5e9ef;
+  --input: #c3cbd7;
+  --ring: #2563eb;
+
+  --body: #374151;
+  --hint: #3f5a82;
+  --slot: #dbe1ea;
+  --buy: #dc2626;
+  --sell: #16a34a;
+  --warn: #d97706;
+  --ok: #16a34a;
+  --info: #2563eb;
+  /* 状态文字：比状态底色更深，保证浅底上的对比度 */
+  --warn-fg: #b45309;
+  --fail-fg: #b91c1c;
+  --ok-fg: #15803d;
+
+  --syntax-function: #0369a1;
+  --syntax-field: #047857;
+  --syntax-parameter: #b45309;
+  --syntax-keyword: #7c3aed;
+  --syntax-output: #a21caf;
+  --syntax-variable: #4338ca;
+  --syntax-string: #4d7c0f;
+  --syntax-number: #c2410c;
+
+  --scrollbar: #b9c1ce;
+  --selection: rgb(37 99 235 / 0.2);
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* 层次：背景 < 侧栏 < 卡片 < 浮层；相邻层亮度差拉开，边框清晰可见 */
+  --background: #161b24;
+  --foreground: #eef1f5;
+  --sidebar: #11151c;
+  --sidebar-foreground: #d3d8e0;
+  --sidebar-inset: #0d1119;
+  --card: #1e2430;
+  --card-foreground: #eef1f5;
+  --popover: #262d3b;
+  --popover-foreground: #eef1f5;
+  --popover-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+  --inset: #191e28;
+
+  --primary: #3b82f6;
+  --primary-foreground: #ffffff;
+  --primary-edge: #2563eb;
+  --primary-hover: #4f8ff7;
+  --secondary: #283041;
+  --secondary-foreground: #dde2ea;
+  --muted: #232a37;
+  --muted-foreground: #a7b0bf;
+  --faint: #8a94a6;
+  --accent: #2a3346;
+  --accent-foreground: #ffffff;
+  --destructive: #dc2626;
+  --overlay: #ffffff;
+
+  --border: #323b4c;
+  --border-soft: #2a3241;
+  --input: #414c61;
+  --ring: #3b82f6;
+
+  --body: #d6dbe3;
+  --hint: #8fa6c9;
+  --slot: #232b39;
+  --buy: #ef4444;
+  --sell: #22c55e;
+  --warn: #f59e0b;
+  --ok: #22c55e;
+  --info: #60a5fa;
+  --warn-fg: #fbbf24;
+  --fail-fg: #fca5a5;
+  --ok-fg: #4ade80;
+
+  --syntax-function: #38bdf8;
+  --syntax-field: #34d399;
+  --syntax-parameter: #fcd34d;
+  --syntax-keyword: #a78bfa;
+  --syntax-output: #f0abfc;
+  --syntax-variable: #a5b4fc;
+  --syntax-string: #bef264;
+  --syntax-number: #fdba74;
+
+  --scrollbar: #4a556b;
+  --selection: rgb(59 130 246 / 0.35);
+}
+
+@theme inline {
+  --font-sans: Inter, "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-inset: var(--sidebar-inset);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-inset: var(--inset);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-edge: var(--primary-edge);
+  --color-primary-hover: var(--primary-hover);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-overlay: var(--overlay);
+  --color-border: var(--border);
+  --color-border-soft: var(--border-soft);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-body: var(--body);
+  --color-hint: var(--hint);
+  --color-slot: var(--slot);
+  --color-buy: var(--buy);
+  --color-sell: var(--sell);
+  --color-warn: var(--warn);
+  --color-ok: var(--ok);
+  --color-info: var(--info);
+  --color-warn-fg: var(--warn-fg);
+  --color-fail-fg: var(--fail-fg);
+  --color-ok-fg: var(--ok-fg);
+  --color-syntax-function: var(--syntax-function);
+  --color-syntax-field: var(--syntax-field);
+  --color-syntax-parameter: var(--syntax-parameter);
+  --color-syntax-keyword: var(--syntax-keyword);
+  --color-syntax-output: var(--syntax-output);
+  --color-syntax-variable: var(--syntax-variable);
+  --color-syntax-string: var(--syntax-string);
+  --color-syntax-number: var(--syntax-number);
+
+  --shadow-popover: var(--popover-shadow);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans text-[13px] leading-normal antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+  ::selection {
+    background: var(--selection);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar) transparent;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

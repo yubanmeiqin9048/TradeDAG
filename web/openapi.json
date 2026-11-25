@@ -1390,6 +1390,93 @@
         }
       }
     },
+    "/api/workbench/runs": {
+      "get": {
+        "operationId": "list_all_runs",
+        "tags": [
+          "P04"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Run_"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/runs/{run_id}": {
       "get": {
         "operationId": "get_run",
@@ -8181,7 +8268,7 @@
         "type": "object"
       },
       "Pricing-Input": {
-        "description": "盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。",
+        "description": "盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。\n参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。",
         "properties": {
           "mode": {
             "enum": [
@@ -8243,7 +8330,7 @@
         "type": "object"
       },
       "Pricing-Output": {
-        "description": "盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。",
+        "description": "盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。\n参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。",
         "properties": {
           "mode": {
             "enum": [
@@ -8984,7 +9071,7 @@
         "type": "object"
       },
       "SourceNode": {
-        "description": "来源一次读取或限时等待（北京时间，截止不含等号）。",
+        "description": "选择外部策略；发布、计批及轮询规则由来源模块管理。",
         "properties": {
           "kind": {
             "const": "source",
@@ -8994,29 +9081,11 @@
           "strategy_id": {
             "title": "Strategy Id",
             "type": "string"
-          },
-          "wait_until": {
-            "anyOf": [
-              {
-                "format": "time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Wait Until"
-          },
-          "poll_seconds": {
-            "default": 10,
-            "title": "Poll Seconds",
-            "type": "integer"
           }
         },
         "required": [
           "kind",
-          "strategy_id",
-          "wait_until"
+          "strategy_id"
         ],
         "title": "SourceNode",
         "type": "object"

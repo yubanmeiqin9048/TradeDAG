@@ -228,6 +228,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_all_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/runs/{run_id}": {
         parameters: {
             query?: never;
@@ -2234,6 +2250,7 @@ export interface components {
         /**
          * Pricing
          * @description 盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。
+         *     参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。
          */
         "Pricing-Input": {
             /**
@@ -2260,6 +2277,7 @@ export interface components {
         /**
          * Pricing
          * @description 盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。
+         *     参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。
          */
         "Pricing-Output": {
             /**
@@ -2616,7 +2634,7 @@ export interface components {
         };
         /**
          * SourceNode
-         * @description 来源一次读取或限时等待（北京时间，截止不含等号）。
+         * @description 选择外部策略；发布、计批及轮询规则由来源模块管理。
          */
         SourceNode: {
             /**
@@ -2626,13 +2644,6 @@ export interface components {
             kind: "source";
             /** Strategy Id */
             strategy_id: string;
-            /** Wait Until */
-            wait_until: string | null;
-            /**
-             * Poll Seconds
-             * @default 10
-             */
-            poll_seconds: number;
         };
         /**
          * Stamp
@@ -3895,6 +3906,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_all_runs: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+                status?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Run_"];
                 };
             };
             /** @description 身份不存在 */

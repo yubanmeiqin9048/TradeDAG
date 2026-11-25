@@ -72,7 +72,8 @@ class WorkbenchDatabase:
     @classmethod
     def open(cls, directory: Path) -> WorkbenchDatabase:
         """
-        只读验证双端身份；不创建缺失文件，不根据文件名推断格式。
+        验证双端身份；不创建缺失文件，不根据文件名推断格式。
+        以可写连接打开，使崩溃残留的 hot journal 在校验前被回滚；只读连接无法回滚而会误报格式无效。
         """
         try:
             config = json.loads((directory / CONFIG_NAME).read_text(encoding="utf-8"))
@@ -80,7 +81,7 @@ class WorkbenchDatabase:
                 raise ValueError
             store_id = UUID(config["store_id"])
             uri = (directory / DATABASE_NAME).resolve().as_uri()
-            with closing(sqlite3.connect(f"{uri}?mode=ro", uri=True)) as connection:
+            with closing(sqlite3.connect(f"{uri}?mode=rw", uri=True)) as connection:
                 _verify_identity(connection, store_id)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.DatabaseError) as exc:
             raise FormatError("配置或数据库的新格式身份无效，拒绝打开") from exc
