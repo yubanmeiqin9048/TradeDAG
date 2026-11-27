@@ -20,8 +20,10 @@ from .values import Cache, check_identity, fresh, number, stamp, symbol
 
 
 def _one(records: Any, security: Security) -> Any:
+    if len(records) == 0:
+        raise Rejected(Problem("missing_input", "来源未返回该证券的数据。", subject=security))
     if len(records) != 1:
-        raise ValueError("单证券响应缺失或重复。")
+        raise ValueError("单证券响应重复。")
     check_identity(records[0], security)
     return records[0]
 

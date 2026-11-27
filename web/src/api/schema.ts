@@ -932,6 +932,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/results/{result_id}/skipped-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["skipped_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1597,6 +1613,11 @@ export interface components {
             sort_node_id: string | null;
             /** Shares */
             shares: number | null;
+            /**
+             * @description 成员不可计算的原始原因；为空表示有效计算成员
+             * @default null
+             */
+            problem: components["schemas"]["Problem"] | null;
         };
         /**
          * Name
@@ -1643,7 +1664,8 @@ export interface components {
         "NodeConfig-Output": components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["FilterNode"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
         /**
          * NodeResult
-         * @description 成功 total=0 是合法空集；其他状态不得消费为成功。成员另按 result_id 分页。
+         * @description succeeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。
+         *     成员另按 result_id 分页；全部不可计算时不得作为合法空集消费。
          */
         NodeResult: {
             /** Result Id */
@@ -1656,7 +1678,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "waiting" | "running" | "succeeded" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed";
+            status: "waiting" | "running" | "succeeded" | "partial" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed";
             /** Total */
             total: number;
             /**
@@ -1675,6 +1697,12 @@ export interface components {
              * @default 0
              */
             rejected_total: number;
+            /**
+             * Skipped Total
+             * @description 不可计算的成员数，保留原因，不作为筛选不通过或交易意图
+             * @default 0
+             */
+            skipped_total: number;
         };
         /**
          * NodeType
@@ -7039,6 +7067,67 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Restored"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    skipped_members: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                result_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Member_"];
                 };
             };
             /** @description 身份不存在 */

@@ -37,7 +37,6 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
   { name: "ABS", params: ["X"], summary: "绝对值" },
   { name: "MIN", params: ["A", "B"], summary: "较小值" },
   { name: "MAX", params: ["A", "B"], summary: "较大值" },
-  { name: "LAST_VALUE", params: ["X"], summary: "历史序列末值" },
   { name: "CONST", params: ["X"], summary: "取序列末值作为常量" },
   {
     name: "DYNAINFO",

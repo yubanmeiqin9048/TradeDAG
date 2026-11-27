@@ -63,6 +63,29 @@ def test_formula_quote_fields_keep_shares_and_yuan_units():
     assert (quote.high, quote.low, quote.volume_shares, quote.amount) == (15, 9, 200000, 2400000)
 
 
+@pytest.mark.parametrize("financial", [False, True])
+def test_empty_single_security_response_is_scoped_missing_data(financial: bool) -> None:
+    client = sdk()
+    client.quotes.get_snapshots.return_value = []
+    client.quotes.legacy.return_value = [record(trading_status_raw=0)]
+    client.corporate.finance_batch.return_value = Row(records=[])
+    market = EltdxMarket(Clock(), client=client)
+    with pytest.raises(Rejected) as caught:
+        if financial:
+            market.facts(STOCK, END, financial=True)
+        else:
+            market.quote(STOCK, END)
+    assert (caught.value.problem.code, caught.value.problem.subject) == ("missing_input", STOCK)
+
+
+def test_duplicate_single_security_response_still_fails() -> None:
+    client = sdk()
+    client.quotes.get_snapshots.return_value *= 2
+    with pytest.raises(Rejected) as caught:
+        EltdxMarket(Clock(), client=client).quote(STOCK, END)
+    assert caught.value.problem.code == "read_failed"
+
+
 @pytest.mark.parametrize("value", [None, 0, -1, float("nan"), float("inf")])
 def test_quote_low_rejects_missing_or_invalid_prices(value: float | None) -> None:
     client = sdk()

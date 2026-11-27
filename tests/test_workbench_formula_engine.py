@@ -179,9 +179,16 @@ def test_dynainfo_rejects_unsupported_codes_and_historical_use(value, code):
 
 
 def test_dynainfo_combines_with_explicit_history_last_value():
-    snap, inputs = expression("结果:DYNAINFO(7)-LAST_VALUE(C);")
+    snap, inputs = expression("结果:DYNAINFO(7)-CONST(C);")
     quote = Quote(SECURITY, STAMP, Decimal(13), None, None, None, None, None, (), (), None)
     assert evaluate(snap, replace(inputs, current=quote)) == 1
+
+
+def test_last_value_is_no_longer_supported():
+    snap, _ = expression("结果:LAST_VALUE(C);")
+    with pytest.raises(Rejected) as caught:
+        select(snap.definition, snap.use)
+    assert caught.value.problem.code == "unsupported"
 
 
 def test_const_fixes_last_value_and_preserves_missing_input():
@@ -219,7 +226,7 @@ def test_chinese_quote_names_are_no_longer_builtin(name):
         ("结果:SUM(O,3)+COUNT(C>=OPEN,3)-ABS(-2);", 31),
         ("结果:MAX(HIGH,LOW)-MIN(CLOSE,OPEN);", 2),
         ("结果:NOT(0) AND (0 OR AMOUNT<>1);", 1),
-        ("结果:REF(C,0) / LAST_VALUE(C);", None),
+        ("结果:REF(C,0) / CONST(C);", 1),
         ("结果:IF(1,3,1/0);", 3),
         ("结果:IF(0,3,1/0);", None),
         ("结果:REF(C,3);", None),
@@ -302,7 +309,7 @@ def test_last_value_and_position_context_preserve_unit_identity():
     from contracts.common import PositionKey
     from contracts.formulas import PositionContext
 
-    snap, inputs = expression("结果:持仓成本价+持有交易日数+LAST_VALUE(MA(C,3));")
+    snap, inputs = expression("结果:持仓成本价+持有交易日数+CONST(MA(C,3));")
     for unit, cost, days, expected in [("a", 9, 3, 68 / 3), ("b", 11, 2, 71 / 3)]:
         key = PositionKey(unit, SECURITY)
         position = PositionContext(key, Decimal(cost), NOW.date(), days, None)
@@ -316,7 +323,7 @@ def test_last_value_and_position_context_preserve_unit_identity():
 def test_unselected_outputs_need_no_market_or_position_read():
     from contracts.formulas import Output
 
-    snap, inputs = expression("结果:1;其他:持仓成本价+LAST_VALUE(C)+DYNAINFO(7);")
+    snap, inputs = expression("结果:1;其他:持仓成本价+CONST(C)+DYNAINFO(7);")
     definition = replace(snap.definition, outputs=(*snap.definition.outputs, Output("其他", "number")))
     assert evaluate(replace(snap, definition=definition), replace(inputs, history=None)) == 1
 
@@ -345,7 +352,7 @@ def test_finite_ref_requires_the_previous_bar_and_never_substitutes_last_valid()
     with pytest.raises(Rejected) as caught:
         evaluate(snap, replace(inputs, history=replace(inputs.history, bars=inputs.history.bars[1:])))
     assert caught.value.problem.code == "history_short"
-    snap, inputs = expression("结果:LAST_VALUE(C);")
+    snap, inputs = expression("结果:CONST(C);")
     assert inputs.history
     bars = (*inputs.history.bars[:-1], replace(inputs.history.bars[-1], close=None))
     with pytest.raises(Rejected) as caught:

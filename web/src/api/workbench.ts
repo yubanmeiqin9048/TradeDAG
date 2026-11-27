@@ -129,8 +129,8 @@ export const api = {
     command<Run>("POST", `/workflows/${seg(id)}/runs`, key, { revision_id: revisionId }),
   runResults: (id: string, q: Paging, signal?: AbortSignal) =>
     get<Page<NodeResult>>(`/runs/${seg(id)}/results`, q, signal),
-  members: (id: string, rejected: boolean, q: Paging, signal?: AbortSignal) =>
-    get<Page<Member>>(`/results/${seg(id)}/${rejected ? "rejected-members" : "members"}`, q, signal),
+  members: (id: string, kind: "members" | "rejected-members" | "skipped-members", q: Paging, signal?: AbortSignal) =>
+    get<Page<Member>>(`/results/${seg(id)}/${kind}`, q, signal),
   snapshot: (id: string, signal?: AbortSignal) =>
     get<FormulaSnapshot>(`/snapshots/${seg(id)}`, undefined, signal),
 

@@ -246,7 +246,8 @@ class Run:
 @dataclass(frozen=True)
 class NodeResult:
     """
-    成功 total=0 是合法空集；其他状态不得消费为成功。成员另按 result_id 分页。
+    succeeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。
+    成员另按 result_id 分页；全部不可计算时不得作为合法空集消费。
     """
 
     result_id: str
@@ -256,6 +257,7 @@ class NodeResult:
         "waiting",
         "running",
         "succeeded",
+        "partial",
         "disabled",
         "read_failed",
         "not_computable",
@@ -271,6 +273,7 @@ class NodeResult:
     snapshot_ids: tuple[str, ...]
     problem: Problem | None
     rejected_total: Annotated[int, Field(description="未通过筛选的成员数，仅供分页核对，不属于输出集合")] = 0
+    skipped_total: Annotated[int, Field(description="不可计算的成员数，保留原因，不作为筛选不通过或交易意图")] = 0
 
 
 @dataclass(frozen=True)
@@ -287,6 +290,7 @@ class Member:
     rank: int | None
     sort_node_id: str | None
     shares: int | None
+    problem: Annotated[Problem | None, Field(description="成员不可计算的原始原因；为空表示有效计算成员")] = None
 
 
 class WorkflowGate(Protocol):

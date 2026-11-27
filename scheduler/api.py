@@ -117,4 +117,8 @@ def router(service: WorkflowService) -> APIRouter:
     def result_members(result_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Member]:
         return service.members(result_id, offset, limit)
 
+    @api.get("/results/{result_id}/skipped-members", operation_id="skipped_members")
+    def skipped_members(result_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Member]:
+        return service.members(result_id, offset, limit, skipped=True)
+
     return api

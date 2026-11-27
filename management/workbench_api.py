@@ -68,6 +68,7 @@ OPERATIONS = (
     Operation("P04", "node_results", "get", "/runs/{run_id}/results", Page[NodeResult], paged=True),
     Operation("P04", "rejected_members", "get", "/results/{result_id}/rejected-members", Page[Member], paged=True),
     Operation("P04", "result_members", "get", "/results/{result_id}/members", Page[Member], paged=True),
+    Operation("P04", "skipped_members", "get", "/results/{result_id}/skipped-members", Page[Member], paged=True),
     Operation("P03", "formula_snapshot", "get", "/snapshots/{snapshot_id}", FormulaSnapshot),
     Operation("P03", "list_formulas", "get", "/formulas", Page[Definition], paged=True),
     Operation("P03", "get_formula", "get", "/formulas/{formula_id}", Definition),

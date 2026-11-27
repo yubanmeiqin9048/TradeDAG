@@ -38,6 +38,7 @@ export const RESULT_STATUS: Record<NodeResult["status"], [string, Tone]> = {
   waiting: ["等待输入", "mute"],
   running: ["计算中", "live"],
   succeeded: ["成功", "ok"],
+  partial: ["完成（有跳过）", "warn"],
   disabled: ["已停用", "mute"],
   read_failed: ["读取失败", "fail"],
   not_computable: ["不可计算", "warn"],

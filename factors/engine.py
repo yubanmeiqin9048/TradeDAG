@@ -70,7 +70,7 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
                 (v for v in row if isinstance(v, Problem) and v.code == "missing_input"),
                 cond if isinstance(cond, Problem) else yes if cond else no,
             )
-        elif op in {"LAST_VALUE", "CONST"}:
+        elif op == "CONST":
             value = first[-1]
         elif op == "REF":
             n = int(node.args[1].value or 0)

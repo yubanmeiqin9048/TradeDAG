@@ -79,10 +79,10 @@ def _compile(
             if "snapshot" in shapes:
                 raise Rejected(replace(where, message="当前标量不可广播为历史序列"))
             shape = "constant"
-        elif node.op in WINDOWS | {"CROSS", "LONGCROSS", "BARSCOUNT", "LAST_VALUE"}:
+        elif node.op in WINDOWS | {"CROSS", "LONGCROSS", "BARSCOUNT"}:
             if "snapshot" in shapes:
                 raise Rejected(replace(where, message="当前标量不可广播为历史序列"))
-            shape = "snapshot" if node.op == "LAST_VALUE" else "series"
+            shape = "series"
             bars = 1 if node.op == "BARSCOUNT" else max(1, bars)
             if node.op == "CROSS":
                 bars += 1
@@ -115,7 +115,7 @@ def _compile(
                     bars += int(n) - (0 if node.op == "REF" else 1)
         else:
             if "snapshot" in shapes and "series" in shapes:
-                raise Rejected(replace(where, message="历史序列须先用 LAST_VALUE 取末值才能与当前标量组合"))
+                raise Rejected(replace(where, message="历史序列须先用 CONST 固定末值才能与当前标量组合"))
             shape = "series" if "series" in shapes else "snapshot" if "snapshot" in shapes else "constant"
         info[node] = shape, bars, recursive
         return info[node]

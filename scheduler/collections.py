@@ -22,26 +22,34 @@ def order_key(subject: Subject) -> tuple[str, str, str]:
 
 def combine(c: SetNode, inputs: dict[str, tuple[Member, ...]]) -> tuple[Member, ...]:
     """
-    合并重复身份的来源和输出，不累加同一持仓数量，不沿用分支评分。
+    按确定存在、确定不存在、不可计算三种状态合并，不沿用分支评分。
+    并集有确定成员即可保留；交集缺任一输入即排除；差集的减数未知不能当不存在。
     """
     groups = {key: {m.subject: m for m in rows} for key, rows in inputs.items()}
-    sets = [set(g) for g in groups.values()]
-    if c.operation == "difference":
-        keys = set(groups[c.primary_node_id or ""]).difference(
-            *(g for k, g in groups.items() if k != c.primary_node_id)
-        )
-    elif c.operation == "intersection":
-        keys = set.intersection(*sets)
-    else:
-        keys = set.union(*sets)
+    keys = set.union(*(set(g) for g in groups.values()))
     rows = []
     for key in sorted(keys, key=order_key):
         matches = [g[key] for g in groups.values() if key in g]
+        valid = [m for m in matches if m.problem is None]
+        unknown = [m for m in matches if m.problem is not None]
+        if c.operation == "difference":
+            primary = groups[c.primary_node_id or ""].get(key)
+            others = [g[key] for k, g in groups.items() if k != c.primary_node_id and key in g]
+            if primary is None or any(m.problem is None for m in others):
+                continue
+        elif c.operation == "intersection":
+            if len(matches) != len(groups):
+                continue
+        elif valid:
+            unknown = []
+        chosen = unknown[0] if unknown else valid[0]
+        # 未知分支的旧输出不得混入由其他分支确定的有效成员。
+        merged = unknown if unknown else valid
         rows.append(
             replace(
-                matches[0],
-                source_ids=tuple(sorted({s for m in matches for s in m.source_ids})),
-                outputs={k: v for m in matches for k, v in m.outputs.items()},
+                chosen,
+                source_ids=tuple(sorted({s for m in merged for s in m.source_ids})),
+                outputs={k: v for m in merged for k, v in m.outputs.items()},
                 conditions=(),
                 score=None,
                 rank=None,

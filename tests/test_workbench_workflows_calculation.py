@@ -22,6 +22,7 @@ from contracts.workflows import (
     SortNode,
     SortTerm,
     SourceNode,
+    TakeNode,
     TradeRule,
 )
 from scheduler.store import WorkflowReferences
@@ -144,7 +145,8 @@ def test_same_snapshot_and_fixed_inputs_reused_only_within_one_round(workflow_se
     assert svc.results(r1.run_id).items[-1].snapshot_ids != (svc.results(r2.run_id).items[-1].snapshot_ids)
 
 
-def test_node_failure_does_not_publish_successful_prefix_and_records_evidence(workflow_setup):
+@pytest.mark.parametrize("code", ["missing_input", "history_short", "warmup_short", "division_by_zero", "overflow"])
+def test_member_failure_continues_and_records_evidence(workflow_setup, code):
     svc, _, sources, _, formulas, *_, clock = workflow_setup
     bad = Security("SZ", "000001")
     sources.candidates.side_effect = None
@@ -156,23 +158,104 @@ def test_node_failure_does_not_publish_successful_prefix_and_records_evidence(wo
 
     def evaluate(snap, i):
         if i.subject == bad:
-            raise Rejected(Problem("division_by_zero", "除数为零", line=2))
+            raise Rejected(Problem(code, "单股不可计算", line=2))
         return 1
 
     formulas.evaluate.side_effect = evaluate
     wid, rev = _ready(svc, _filters())
     r = svc.trigger(wid, rev, "x", "manual")
     _finished(svc, r.run_id)
-    _, failed, blocked = svc.results(r.run_id).items
-    assert (
-        failed.status == "not_computable" and svc.members(failed.result_id).total == 0 and blocked.status == "blocked"
-    )
-    assert (failed.problem.code, failed.problem.line, failed.problem.subject, failed.problem.node_id) == (
-        "division_by_zero",
+    _, partial, downstream = svc.results(r.run_id).items
+    assert partial.status == downstream.status == "partial"
+    assert partial.total == downstream.total == partial.skipped_total == downstream.skipped_total == 1
+    assert [m.subject for m in svc.members(downstream.result_id).items] == [SEC]
+    assert svc.members(partial.result_id, rejected=True).total == 0
+    skipped = svc.members(partial.result_id, skipped=True)
+    problem = skipped.items[0].problem
+    assert (problem.code, problem.line, problem.subject, problem.node_id) == (
+        code,
         2,
         bad,
         "first",
     )
+    assert svc.members(downstream.result_id, skipped=True).items[0].problem == problem
+    assert svc.members(partial.result_id, 1, 1, skipped=True).items == ()
+
+
+def test_all_members_incomputable_blocks_downstream(workflow_setup):
+    svc, _, sources, _, formulas, *_, clock = workflow_setup
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "s", clock.now().date(), "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
+    )
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+    formulas.evaluate.side_effect = Rejected(Problem("missing_input", "缺少现价"))
+    wid, rev = _ready(svc, _filters())
+    run = svc.trigger(wid, rev, "all-missing", "manual")
+    _finished(svc, run.run_id)
+    _, failed, blocked = svc.results(run.run_id).items
+    assert failed.status == "not_computable" and failed.skipped_total == 1 and failed.total == 0
+    assert blocked.status == "blocked"
+    assert svc.members(failed.result_id, skipped=True).items[0].problem.subject == SEC
+
+
+@pytest.mark.parametrize("code", ["invalid", "unsupported", "read_failed", "timeout"])
+def test_common_failure_does_not_deliver_computed_prefix(workflow_setup, code):
+    svc, _, sources, _, formulas, *_, clock = workflow_setup
+    bad = Security("SZ", "000001")
+    sources.candidates.side_effect = None
+    sources.candidates.return_value = SourceResult(
+        "s", clock.now().date(), "ready", (SEC, bad), clock.now(), snapshot_id="source-snapshot"
+    )
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+
+    def evaluate(snap, inputs):
+        if inputs.subject == bad:
+            raise Rejected(Problem(code, "公共错误"))
+        return 1
+
+    formulas.evaluate.side_effect = evaluate
+    wid, rev = _ready(svc, _filters())
+    run = svc.trigger(wid, rev, "common-failure", "manual")
+    _finished(svc, run.run_id)
+    _, failed, blocked = svc.results(run.run_id).items
+    assert failed.status not in ("succeeded", "partial") and blocked.status == "blocked"
+    assert failed.total == failed.skipped_total == 0
+    assert svc.members(failed.result_id).total == 0
+
+
+def test_partial_sort_take_sell_uses_only_valid_positions(workflow_setup):
+    svc, _, _, _, formulas, ledger, execution, _ = workflow_setup
+    _setup_positions(ledger, svc.clock)
+    formulas.snapshot.side_effect = _snap
+    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+
+    def evaluate(snap, inputs):
+        if inputs.subject.unit_id == "u1":
+            raise Rejected(Problem("division_by_zero", "除数为零"))
+        return 7
+
+    formulas.evaluate.side_effect = evaluate
+    graph = Graph(
+        (
+            _n("positions", PositionsNode("positions", ("u1", "u2"))),
+            _n("sort", SortNode("sort", "weighted", (SortTerm(USE, "descending", 1),))),
+            _n("take", TakeNode("take", 1)),
+            _n("sell", SellNode("sell", TradeRule(0, Pricing("bid", rank=1)))),
+        ),
+        (Edge("a", "positions", "sort"), Edge("b", "sort", "take"), Edge("c", "take", "sell")),
+    )
+    wid, rev = _ready(svc, graph)
+    run = svc.trigger(wid, rev, "partial-sale", "manual")
+    assert _finished(svc, run.run_id).status == "partial"
+    states = {n.node_id: n for n in svc.results(run.run_id).items}
+    (member,) = svc.members(states["sell"].result_id).items
+    assert (member.subject.unit_id, member.rank, member.score) == ("u2", 1, 50)
+    assert states["sell"].skipped_total == 1
+    (batch,) = execution.plan_batch.call_args.args
+    assert [(i.position.unit_id, i.sequence) for i in batch.intents] == [("u2", 1)]
 
 
 def test_snapshot_failure_rolls_back_entire_trigger(workflow_setup):

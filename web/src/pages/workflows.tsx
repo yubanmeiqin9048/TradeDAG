@@ -941,7 +941,7 @@ function RunDetail({
             const [l, t] = RESULT_STATUS[r.status];
             const on = r.result_id === selected;
             // 未完成或失败的节点成员数不代表结果，显示为未知而不是 0。
-            const known = r.status === "succeeded";
+            const known = r.status === "succeeded" || r.status === "partial";
             // 成员表紧跟在展开的那一行下面，而不是表格末尾。
             return [
               <tr
@@ -981,6 +981,9 @@ function RunDetail({
                       剔除 {r.rejected_total}
                     </span>
                   )}
+                  {!!r.skipped_total && (
+                    <span className="text-2xs text-warn-fg"> 跳过 {r.skipped_total}</span>
+                  )}
                 </td>
                 <td
                   className="truncate text-2xs text-muted-foreground"
@@ -1009,10 +1012,10 @@ function RunDetail({
 }
 
 function Members({ result, title }: { result: NodeResult; title: string }) {
-  const [rejected, setRejected] = useState(false);
+  const [kind, setKind] = useState<"members" | "rejected-members" | "skipped-members">("members");
   const members = usePoll(
-    (s) => api.members(result.result_id, rejected, { limit: 100 }, s),
-    [result.result_id, rejected],
+    (s) => api.members(result.result_id, kind, { limit: 100 }, s),
+    [result.result_id, kind],
   );
   const list = members.data?.items ?? [];
   // 输出按公式快照 ID 存放；读快照拿到公式名与参数作为列名。
@@ -1041,19 +1044,19 @@ function Members({ result, title }: { result: NodeResult; title: string }) {
       <div className="flex items-center gap-2 px-4 py-2">
         <span className="text-xs font-semibold">{title} · 成员</span>
         <div role="group" className="ml-auto flex gap-1">
-          {[false, true].map((r) => (
+          {(["members", "rejected-members", "skipped-members"] as const).map((r) => (
             <button
               key={String(r)}
-              aria-pressed={rejected === r}
-              onClick={() => setRejected(r)}
+              aria-pressed={kind === r}
+              onClick={() => setKind(r)}
               className={cn(
                 "h-6 rounded-[5px] px-2 text-2xs text-muted-foreground hover:text-foreground",
-                rejected === r &&
+                kind === r &&
                   "bg-secondary text-foreground shadow-[inset_0_0_0_1px_var(--input)]",
               )}
             >
-              {r
-                ? `剔除 ${result.rejected_total ?? 0}`
+              {r === "skipped-members" ? `不可计算 ${result.skipped_total ?? 0}`
+                : r === "rejected-members" ? `未通过 ${result.rejected_total ?? 0}`
                 : `保留 ${result.total}`}
             </button>
           ))}
@@ -1072,6 +1075,7 @@ function Members({ result, title }: { result: NodeResult; title: string }) {
                 </th>
               ))}
               <th>股数</th>
+              {kind === "skipped-members" && <th>原因</th>}
             </tr>
           </thead>
           <tbody>
@@ -1094,6 +1098,7 @@ function Members({ result, title }: { result: NodeResult; title: string }) {
                   );
                 })}
                 <td>{m.shares === null ? "—" : shares(m.shares)}</td>
+                {kind === "skipped-members" && <td>{m.problem?.message ?? "—"}</td>}
               </tr>
             ))}
           </tbody>
@@ -1101,7 +1106,7 @@ function Members({ result, title }: { result: NodeResult; title: string }) {
       )}
       <Status
         poll={members}
-        empty={rejected ? "没有被剔除的成员" : "没有成员"}
+        empty={kind === "skipped-members" ? "没有不可计算成员" : kind === "rejected-members" ? "没有未通过成员" : "没有成员"}
         count={list.length}
       />
     </div>

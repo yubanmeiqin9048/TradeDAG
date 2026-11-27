@@ -5588,6 +5588,94 @@
           }
         }
       }
+    },
+    "/api/workbench/results/{result_id}/skipped-members": {
+      "get": {
+        "operationId": "skipped_members",
+        "tags": [
+          "P04"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "result_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Member_"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6867,6 +6955,18 @@
               }
             ],
             "title": "Shares"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "成员不可计算的原始原因；为空表示有效计算成员"
           }
         },
         "required": [
@@ -7022,7 +7122,7 @@
         ]
       },
       "NodeResult": {
-        "description": "成功 total=0 是合法空集；其他状态不得消费为成功。成员另按 result_id 分页。",
+        "description": "succeeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。\n成员另按 result_id 分页；全部不可计算时不得作为合法空集消费。",
         "properties": {
           "result_id": {
             "title": "Result Id",
@@ -7041,6 +7141,7 @@
               "waiting",
               "running",
               "succeeded",
+              "partial",
               "disabled",
               "read_failed",
               "not_computable",
@@ -7090,6 +7191,12 @@
             "default": 0,
             "description": "未通过筛选的成员数，仅供分页核对，不属于输出集合",
             "title": "Rejected Total",
+            "type": "integer"
+          },
+          "skipped_total": {
+            "default": 0,
+            "description": "不可计算的成员数，保留原因，不作为筛选不通过或交易意图",
+            "title": "Skipped Total",
             "type": "integer"
           }
         },

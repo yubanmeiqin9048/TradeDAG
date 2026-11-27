@@ -73,7 +73,7 @@ def calculate(
     check: Callable[[], None],
 ) -> tuple[Member, ...]:
     """
-    在全部成员采集完成后计算；失败不交付任何部分集合。缓存由单轮独占。
+    固定输入并完成整批处理后交付；单成员不可计算单独留据，公共失败仍抛出。缓存由单轮独占。
     """
     needed = uses(config) if isinstance(config, FilterNode) else tuple(t.use for t in config.terms if t.weight)
     active = [snapshots[k] for k in dict.fromkeys(dump(u) for u in needed)]
@@ -84,12 +84,17 @@ def calculate(
     contexts: dict[tuple, PositionContext] = {}
     facts: dict[tuple[Security, bool], SecurityFacts] = {}
     fixed: dict[tuple[str, Subject], FormulaInputs] = {}
+    skipped = {m.subject: m for m in rows if m.problem is not None}
+    member_evidence = {m.subject: Evidence(evidence.deadline) for m in rows}
     for snap in active:
         dep = service.formulas.dependencies(snap.definition, snap.use)
         for m in rows:
             check()
             sub = m.subject
+            if sub in skipped:
+                continue
             sec = sub.security if isinstance(sub, PositionKey) else sub
+            proof = member_evidence[sub]
             h = q = p = f = None
             try:
                 if dep.fact_fields:
@@ -102,15 +107,15 @@ def calculate(
                             else service.market.facts(sec, evidence.deadline)
                         )
                     f = facts[fk]
-                    evidence.add(f.stamp)
+                    proof.add(f.stamp)
                     if f.finance_stamp:
-                        evidence.add(f.finance_stamp)
+                        proof.add(f.finance_stamp)
                 if dep.history_fields or dep.minimum_bars:
                     hk = (sec, snap.use.inputs)
                     if hk not in history:
                         history[hk] = service.market.history(sec, snap.use.inputs, now, evidence.deadline)
                     h = history[hk]
-                    evidence.add(h.stamp, ttl if any(not b.complete for b in h.bars) else None)
+                    proof.add(h.stamp, ttl if any(not b.complete for b in h.bars) else None)
                 needs_return = "return_pct" in dep.position_fields
                 if dep.current_fields or needs_return:
                     if sec not in quotes:
@@ -119,7 +124,7 @@ def calculate(
                     live = needs_return or bool(
                         set(dep.current_fields) & {"last", "change_pct", "high", "low", "volume_shares", "amount"}
                     )
-                    evidence.add(q.stamp, ttl if live else None)
+                    proof.add(q.stamp, ttl if live else None)
                 if dep.position_fields:
                     if not isinstance(sub, PositionKey):
                         raise Rejected(Problem("missing_input", "候选没有持仓上下文"))
@@ -127,19 +132,37 @@ def calculate(
                     if ck not in contexts:
                         with service.uow.read() as tx:
                             contexts[ck] = service.ledger.context(tx, sub, day, ck[1], need_held_days=ck[2])
-                        evidence.add(Stamp(identity(), service.clock.now(), None, day, "ledger.context"))
+                        proof.add(Stamp(identity(), service.clock.now(), None, day, "ledger.context"))
                     p = contexts[ck]
                 fixed[snap.snapshot_id, sub] = FormulaInputs(sub, h, q, p, f)
             except Rejected as exc:
-                raise Rejected(
-                    replace(exc.problem, subject=sub, formula_id=snap.use.formula_id, output=snap.use.output)
-                ) from exc
-    with _slot(check):
+                problem = replace(
+                    exc.problem, node_id=node_id, subject=sub, formula_id=snap.use.formula_id, output=snap.use.output
+                )
+                # 日历等公共依赖不带证券身份，不能把它误判为单股缺数据。
+                if exc.problem.code in {"history_short", "warmup_short"} or (
+                    exc.problem.code in {"missing_input", "expired"} and exc.problem.subject in (sub, sec)
+                ):
+                    skipped[sub] = replace(m, problem=problem)
+                else:
+                    raise Rejected(problem) from exc
+    input_deadline = min(
+        [evidence.deadline] + [proof.deadline for sub, proof in member_evidence.items() if sub not in skipped]
+    )
+
+    def check_inputs() -> None:
+        check()
+        if service.clock.now() >= input_deadline:
+            raise Rejected(Problem("expired", "固定输入在计算前已过期"))
+
+    with _slot(check_inputs):
         result = []
         for m in rows:
+            if m.subject in skipped:
+                continue
             outputs = m.outputs.copy()
             for snap in active:
-                check()
+                check_inputs()
                 i = fixed[snap.snapshot_id, m.subject]
                 key = (
                     snap.snapshot_id,
@@ -155,15 +178,33 @@ def calculate(
                         if not isfinite(value):
                             raise Rejected(Problem("overflow", "公式结果不是有限数值"))
                     except Rejected as exc:
-                        raise Rejected(
-                            replace(
-                                exc.problem, subject=m.subject, formula_id=snap.use.formula_id, output=snap.use.output
-                            )
-                        ) from exc
+                        problem = replace(
+                            exc.problem,
+                            node_id=node_id,
+                            subject=m.subject,
+                            formula_id=snap.use.formula_id,
+                            output=snap.use.output,
+                        )
+                        if problem.code not in {
+                            "missing_input",
+                            "history_short",
+                            "warmup_short",
+                            "division_by_zero",
+                            "overflow",
+                        }:
+                            raise Rejected(problem) from exc
+                        skipped[m.subject] = replace(m, outputs=outputs, problem=problem)
+                        break
                     cache[key] = value
                 outputs[snap.snapshot_id] = cache[key]
-            result.append(replace(m, outputs=outputs))
+            if m.subject not in skipped:
+                result.append(replace(m, outputs=outputs))
+                proof = member_evidence[m.subject]
+                evidence.deadline = min(evidence.deadline, proof.deadline)
+                evidence.stamps.update(proof.stamps)
         check()
         if isinstance(config, FilterNode):
-            return evaluate_conditions(config, tuple(result), snapshots)
-        return rank(node_id, config, tuple(result), snapshots)
+            computed = evaluate_conditions(config, tuple(result), snapshots)
+        else:
+            computed = rank(node_id, config, tuple(result), snapshots)
+        return computed + tuple(skipped[m.subject] for m in rows if m.subject in skipped)

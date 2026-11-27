@@ -121,12 +121,12 @@ export function GraphEditor({
     const m = new Map<string, Overlay>();
     for (const r of runResults.data.items) {
       const [label, tone] = RESULT_STATUS[r.status];
-      const ok = r.status === "succeeded";
+      const ok = r.status === "succeeded" || r.status === "partial";
       m.set(r.node_id, {
         label,
         tone,
         count: ok
-          ? `${r.total}${r.rejected_total ? ` −${r.rejected_total}` : ""}`
+          ? `${r.total}${r.rejected_total ? ` −${r.rejected_total}` : ""}${r.skipped_total ? ` 跳过${r.skipped_total}` : ""}`
           : undefined,
         title: r.problem?.message,
       });
