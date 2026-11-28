@@ -552,6 +552,25 @@ function FilterForm({
       ...c,
       conditions: c.conditions.map((x, j) => (j === i ? cond : x)),
     });
+  // 同一公式的其他输出批量追加为新条件：复用第 i 项的公式、参数与 K 线输入，仅替换输出名。
+  const addForOutputs = (i: number, outputs: string[]) => {
+    const base = c.conditions[i].value;
+    if (typeof base === "string" || !outputs.length) return;
+    const added: Cond[] = outputs.map((output) => ({
+      value: { ...base, output },
+      operator: "gt",
+      threshold: 0,
+      upper: null,
+    }));
+    onChange({
+      ...c,
+      conditions: [
+        ...c.conditions.slice(0, i + 1),
+        ...added,
+        ...c.conditions.slice(i + 1),
+      ],
+    });
+  };
   const [open, setOpen] = useState<number | null>(
     c.conditions.length === 1 ? 0 : null,
   );
@@ -610,6 +629,8 @@ function FilterForm({
                 use={cond.value}
                 formulas={formulas}
                 onChange={(value) => put(i, { ...cond, value })}
+                onAddOutputs={(outputs) => addForOutputs(i, outputs)}
+                addLabel="条件"
               />
             )}
             <div
@@ -690,6 +711,19 @@ function SortForm({
   type Term = Of<"sort">["terms"][number];
   const put = (i: number, t: Term) =>
     onChange({ ...c, terms: c.terms.map((x, j) => (j === i ? t : x)) });
+  // 同一公式的其他输出批量追加为新排序项：复用第 i 项的公式、参数与 K 线输入，仅替换输出名。
+  const addForOutputs = (i: number, outputs: string[]) => {
+    if (!outputs.length) return;
+    const base = c.terms[i];
+    const added: Term[] = outputs.map((output) => ({
+      ...base,
+      use: { ...base.use, output },
+    }));
+    onChange({
+      ...c,
+      terms: [...c.terms.slice(0, i + 1), ...added, ...c.terms.slice(i + 1)],
+    });
+  };
   const weighted = c.method === "weighted";
   const single = c.method === "single";
   const [open, setOpen] = useState<number | null>(
@@ -743,6 +777,12 @@ function SortForm({
             use={t.use}
             formulas={formulas}
             onChange={(use) => put(i, { ...t, use })}
+            onAddOutputs={
+              c.method !== "single"
+                ? (outputs) => addForOutputs(i, outputs)
+                : undefined
+            }
+            addLabel="排序项"
           />
           <div
             className={cn("grid gap-2", weighted && "grid-cols-[minmax(0,1fr)_80px]")}
@@ -790,19 +830,27 @@ function SortForm({
   );
 }
 
-/** 公式引用：选公式与输出，参数按定义默认值复制后可改；K 线输入折叠为摘要。 */
+/** 公式引用：选公式与输出，参数按定义默认值复制后可改；K 线输入折叠为摘要。
+ * 若传入 onAddOutputs，多输出公式下可勾选同公式的其他输出，一次性批量追加
+ * （复用当前公式、参数与 K 线输入），无需逐个重新选公式。 */
 function FormulaPicker({
   use,
   onChange,
   formulas,
+  onAddOutputs,
+  addLabel,
 }: {
   use: FormulaUse;
   onChange: (u: FormulaUse) => void;
   formulas: Definition[];
+  onAddOutputs?: (outputs: string[]) => void;
+  addLabel?: string;
 }) {
   const def = formulas.find((f) => f.formula_id === use.formula_id);
+  const [picked, setPicked] = useState<string[]>([]);
   const pick = (id: string) => {
     const d = formulas.find((f) => f.formula_id === id);
+    setPicked([]);
     onChange(
       d
         ? {
@@ -820,6 +868,7 @@ function FormulaPicker({
   const setInputs = (patch: Partial<InputSpec>) =>
     onChange({ ...use, inputs: { ...inputs, ...patch } });
   const multiOut = (def?.outputs.length ?? 0) > 1;
+  const otherOutputs = (def?.outputs ?? []).filter((o) => o.name !== use.output);
   return (
     <div className="flex flex-col gap-2">
       <div
@@ -852,6 +901,43 @@ function FormulaPicker({
           </Field>
         )}
       </div>
+      {onAddOutputs && multiOut && otherOutputs.length > 0 && (
+        <div className="flex flex-col gap-1.5 rounded-md border border-dashed border-border-soft p-2">
+          <span className="text-2xs text-muted-foreground">
+            同一公式的其他输出，勾选后一次性追加为新{addLabel ?? "项"}
+          </span>
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {otherOutputs.map((o) => (
+              <Check
+                key={o.name}
+                label={o.kind === "signal" ? `${o.name} · 信号` : o.name}
+                checked={picked.includes(o.name)}
+                onChange={(checked) =>
+                  setPicked((prev) =>
+                    checked
+                      ? [...prev, o.name]
+                      : prev.filter((n) => n !== o.name),
+                  )
+                }
+              />
+            ))}
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-full border-dashed"
+            disabled={!picked.length}
+            onClick={() => {
+              onAddOutputs(picked);
+              setPicked([]);
+            }}
+          >
+            <Plus />
+            追加为新{addLabel ?? "项"}
+            {picked.length > 0 ? `（${picked.length}）` : ""}
+          </Button>
+        </div>
+      )}
       {def && def.parameters.length > 0 && (
         <div className="grid grid-cols-3 gap-2">
           {def.parameters.map((p) => (
