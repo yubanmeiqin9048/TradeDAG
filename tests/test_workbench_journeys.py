@@ -110,7 +110,7 @@ class Scene:
             {"commission_rate": "0.001", "minimum_commission": "5", "buy_tax_rate": "0", "sell_tax_rate": "0.001"},
         )
         unit = self.call("POST", "units", {"name": name, "max_holdings": 2, "allocation": "equal_batch"})["unit_id"]
-        account = self.call("GET", "account")
+        account = self.call("POST", "account/refresh")
         aid = self.call(
             "POST",
             "allocations",

@@ -134,7 +134,7 @@ class Unassigned(Form):
     """
 
     account_snapshot_id: str = Field(description="账户证据身份")
-    cash: Decimal = Field(description="未分配现金，元")
+    cash: Decimal | None = Field(description="未分配现金，元；现金证据不可用时为空")
     holdings: tuple[AccountHolding, ...] = Field(description="未分配持仓，股")
     differences: tuple[str, ...] = Field(description="待核对差异，受影响交易不得继续")
 

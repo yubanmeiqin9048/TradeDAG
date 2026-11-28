@@ -3,7 +3,7 @@
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Protocol
@@ -120,6 +120,7 @@ class FillEvidence:
     quantity: int
     amount: Decimal
     fee: Decimal | None
+    occurred_at: datetime | None = None
 
 
 class OrderStatus(StrEnum):

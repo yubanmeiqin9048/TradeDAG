@@ -2,9 +2,18 @@
 最小离线示例；不连接真实账户，不发送交易，可复制后替换为终端专属操作。
 """
 
+from datetime import date
+
 from app.terminal_api.context import CommandContext
 from app.terminal_api.models import ExternalOrderReference, SendEvidence, SendStatus
-from app.terminal_api.plugin import AccountEvidence, ConfigField, OrderRequest, QueryEvidence, TerminalPlugin
+from app.terminal_api.plugin import (
+    AccountEvidence,
+    ActivityEvidence,
+    ConfigField,
+    OrderRequest,
+    QueryEvidence,
+    TerminalPlugin,
+)
 
 
 class Plugin(TerminalPlugin):
@@ -12,11 +21,17 @@ class Plugin(TerminalPlugin):
     只演示开发契约；账户读取明确失败，避免把未实现的读取当成空账户。
     """
 
-    api_version = 2
+    api_version = 3
     plugin_id = "demo"
     name = "开发示例（不可交易）"
     version = "1.0.0"
     fields = (ConfigField("account_id", "核验账号", "text", "用于核验终端身份的完整账号"),)
+
+    def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
+        """
+        未实现的区间读取必须报错，不能返回完整空集。
+        """
+        raise NotImplementedError("示例尚未实现完整账户活动采集")
 
     @property
     def account_id(self) -> str:

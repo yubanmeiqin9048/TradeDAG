@@ -1,3 +1,4 @@
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -70,3 +71,21 @@ def test_replaced_database_is_refused_even_by_an_open_handle(tmp_path: Path) -> 
     with pytest.raises(FormatError), first.write() as tx:
         tx.execute("CREATE TABLE unexpected (id TEXT)")
     assert (first.directory / DATABASE_NAME).read_bytes() == replacement
+
+
+def test_upgrade_preserves_legacy_data_and_read_only_verification(tmp_path: Path) -> None:
+    WorkbenchDatabase.initialize(tmp_path)
+    with sqlite3.connect(tmp_path / DATABASE_NAME) as tx:
+        tx.execute("CREATE TABLE original(id TEXT PRIMARY KEY, value TEXT)")
+        tx.execute("INSERT INTO original VALUES('order','preserved')")
+        tx.execute("PRAGMA user_version=1")
+        tx.execute("DROP TABLE wb_account_revision")
+    before = (tmp_path / DATABASE_NAME).read_bytes()
+    verified = WorkbenchDatabase.open(tmp_path, upgrade=False)
+    with verified.read() as tx:
+        assert tx.execute("SELECT value FROM original").fetchone() == ("preserved",)
+    assert (tmp_path / DATABASE_NAME).read_bytes() == before
+    upgraded = WorkbenchDatabase.open(tmp_path)
+    with upgraded.read() as tx:
+        assert tx.execute("PRAGMA user_version").fetchone() == (2,)
+        assert tx.execute("SELECT value FROM original").fetchone() == ("preserved",)

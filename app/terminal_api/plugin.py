@@ -1,5 +1,5 @@
 """
-插件 API 主版本为 2；每次调用使用一个单调时钟截止时间，禁止内部重试发送。
+插件 API 主版本为 3；每次调用使用一个单调时钟截止时间，禁止内部重试发送。
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from .models import (
 if TYPE_CHECKING:
     from .context import CommandContext
 
-API_VERSION = 2
+API_VERSION = 3
 type ConfigValue = str | int | bool
 
 
@@ -108,13 +108,13 @@ class OrderFreeze:
 @dataclass(frozen=True)
 class AccountEvidence:
     """
-    同一已核验账户快照；读取失败抛异常，不能返回空账户。
+    同一已核验账户快照；现金读取失败时两个金额同时为空，身份或持仓失败仍抛异常。
     """
 
     account_id: str
     observed_at: datetime
-    available_cash: Decimal
-    frozen_cash: Decimal
+    available_cash: Decimal | None
+    frozen_cash: Decimal | None
     positions: tuple[AccountPosition, ...]
     freezes: tuple[OrderFreeze, ...]
 
@@ -130,12 +130,34 @@ class QueryEvidence:
     late_send: SendEvidence | None = None
 
 
+@dataclass(frozen=True)
+class ActivityEvidence:
+    """
+    全账户委托成交及连续覆盖范围（含首尾日期）；不完整的结果不能推进恢复进度。
+    """
+
+    account_id: str
+    start_date: date
+    end_date: date
+    observed_at: datetime
+    orders: tuple[OrderEvidence, ...]
+    fills: tuple[FillEvidence, ...]
+    complete: bool
+    reason: str | None = None
+
+
 class TerminalSession(Protocol):
     """
     单调用程序使用的会话；构造不得启动终端、登录或发送。close 不退出终端。
     """
 
     account_id: str
+
+    def activity(self, start_date: date, end_date: date, call: TerminalCall) -> ActivityEvidence:
+        """
+        读取完整账户活动；超出历史能力时明确拒绝，不返回伪完整空集。
+        """
+        ...
 
     def account(self, call: TerminalCall) -> AccountEvidence:
         """
@@ -178,6 +200,13 @@ class TerminalPlugin(ABC):
     name: str
     version: str
     fields: tuple[ConfigField, ...] = ()
+
+    @abstractmethod
+    def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
+        """
+        未实现历史或全表采集的插件必须明确报能力不足。
+        """
+        raise NotImplementedError("终端未提供完整账户活动采集能力")
 
     def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
         self.config, self.clock = dict(config), clock

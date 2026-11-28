@@ -51,7 +51,15 @@ def validate_plugin(plugin: type[TerminalPlugin], identity: str) -> None:
             raise ValueError("配置字段声明无效")
         if field.default is not None:
             _validate_value(field, field.default)
-    for method, count in (("validate", 1), ("account", 2), ("send", 3), ("query", 3), ("cancel", 4), ("close", 1)):
+    for method, count in (
+        ("validate", 1),
+        ("account", 2),
+        ("activity", 4),
+        ("send", 3),
+        ("query", 3),
+        ("cancel", 4),
+        ("close", 1),
+    ):
         operation = getattr(plugin, method, None)
         if not callable(operation) or inspect.iscoroutinefunction(operation):
             raise TypeError("插件缺少必要方法")

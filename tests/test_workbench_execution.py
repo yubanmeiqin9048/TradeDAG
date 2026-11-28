@@ -81,14 +81,18 @@ class Books(Ledger):
         return max(D(5), (amount * D(".001")).quantize(D(".01"))) if amount else D(0)
 
     def available_cash(self, tx: Connection, account: AccountSnapshot) -> D:
+        if account.available_cash is None:
+            raise Rejected(Problem("read_failed", "现金证据不可用"))
         return account.available_cash
 
     def available_shares(self, tx: Connection, account: AccountSnapshot, security: Security) -> int:
         return next((h.sellable_shares for h in account.holdings if h.security == security), 0)
 
     def reserve(self, tx: Connection, order_id: str, plan: Plan, account: AccountSnapshot) -> Reservation:
+        if plan.side == "buy" and account.available_cash is None:
+            raise Rejected(Problem("read_failed", "现金证据不可用"))
         if plan.side == "buy" and plan.limit_price * plan.shares + plan.estimated_fee > min(
-            self.cash, account.available_cash
+            self.cash, self.available_cash(tx, account)
         ):
             raise Rejected(Problem("insufficient_assets", "账本替身拒绝资金不足的预占"))
         tx.execute("INSERT INTO ledger_events VALUES (?,?)", (order_id, "预占"))

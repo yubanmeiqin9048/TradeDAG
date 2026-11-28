@@ -79,7 +79,10 @@ class Book:
         if (
             not account.account_snapshot_id
             or account.received_at.utcoffset() is None
-            or any(not n.is_finite() or n < 0 for n in (account.available_cash, account.frozen_cash))
+            or any(
+                n is not None and (not n.is_finite() or n < 0) for n in (account.available_cash, account.frozen_cash)
+            )
+            or (account.available_cash is None) != (account.frozen_cash is None)
         ):
             raise invalid
         holdings = {h.security: h for h in account.holdings}
@@ -108,12 +111,12 @@ class Book:
                 raise invalid
             frozen_cash += f.cash
             frozen_shares[r.position.security] += f.shares
-        if frozen_cash > account.frozen_cash or any(
+        if (account.frozen_cash is not None and frozen_cash > account.frozen_cash) or any(
             q > (holdings[s].shares - holdings[s].sellable_shares if s in holdings else 0)
             for s, q in frozen_shares.items()
         ):
             raise invalid
-        cash = account.available_cash
+        cash = account.available_cash if account.available_cash is not None else ZERO
         shares = {s: h.sellable_shares for s, h in holdings.items()}
         for r in reservations.values():
             if r.status != "active":
@@ -128,6 +131,8 @@ class Book:
         """
         实际可用资金扣除未被逐原单冻结证据覆盖的本地预占，不含单元内限额。
         """
+        if account.available_cash is None or account.frozen_cash is None:
+            raise Rejected(Problem("read_failed", "尚未取得有效现金证据"))
         return self._resources(tx, account)[0]
 
     def available_shares(self, tx: Connection, account: AccountSnapshot, security: Security) -> int:

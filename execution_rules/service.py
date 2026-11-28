@@ -2,6 +2,7 @@
 单账户执行服务。提交前写入稳定原单；只有确认提交成功的调用者可以跨终端发送点。
 """
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -24,11 +25,16 @@ class WorkbenchExecution(Planner):
     同一实例处理账户内批次与原单；构造不探测终端。所有外部 I/O 在事务外。
     """
 
+    collect_account: Callable[[], tuple[Order, ...]] | None = None
+    account_submission_check: Callable[[Connection, Plan], None] | None = None
+
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]:
         """
         固定完整批次，只为首次生成且主节点为自动的计划尝试一次提交。
         """
         with self._turn(batch):
+            if self.collect_account is not None:
+                self.collect_account()
             plans, new = self._plan(batch)
             if new:
                 for plan in plans:
@@ -76,6 +82,8 @@ class WorkbenchExecution(Planner):
         if tx.execute("SELECT 1 FROM ex_dispute WHERE unit_id=? LIMIT 1", (p.position.unit_id,)).fetchone():
             raise Rejected(Problem("blocked", "本单元有与已结账原单矛盾的券商证据，须核对资产"))
         batch = BATCHES.get(tx, p.batch_id)
+        if self.account_submission_check is not None:
+            self.account_submission_check(tx, p)
         self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
         if (
             p.status not in ("pending", "authorized")
@@ -104,11 +112,15 @@ class WorkbenchExecution(Planner):
             if orders:
                 return orders[0]
             p = PLANS.get(tx, plan_id)
+        waiting_for_account = False
         try:
             if self.clock.now() >= p.deadline or p.status not in ("pending", "authorized"):
                 raise Rejected(Problem("expired", p.reason or "固定计划已失效"))
             data = self._market_inputs(p.position.security, p.deadline)
+            waiting_for_account = True
             account = self.terminal.account(p.deadline)
+            if p.side == "buy" and account.available_cash is None:
+                raise Rejected(Problem("read_failed", "买入等待有效现金证据"))
             staged = False
             try:
                 with self.uow.write() as tx:
@@ -137,6 +149,7 @@ class WorkbenchExecution(Planner):
                         (order.order_id, now.astimezone(BEIJING).date().isoformat()),
                     )
                     self.ledger.reserve(tx, order.order_id, p, account)
+                    waiting_for_account = False
                     PLANS.put(tx, p.plan_id, replace(p, status="submitted"))
                     staged = True
             except Exception as exc:
@@ -156,7 +169,26 @@ class WorkbenchExecution(Planner):
                         return orders[0]
                     old = PLANS.get(tx, plan_id)
                     if old.status in ("pending", "authorized"):
-                        PLANS.put(tx, plan_id, replace(old, status="invalid", reason=error.problem.message))
+                        retry = (
+                            waiting_for_account
+                            and error.problem.code in ("read_failed", "timeout", "busy")
+                            and self.clock.now() < old.deadline
+                        )
+                        if retry:
+                            batch = BATCHES.get(tx, old.batch_id)
+                            try:
+                                self.gate.require_submission(tx, batch.workflow_id, batch.run_id, self.clock.now())
+                            except Rejected:
+                                retry = False
+                        PLANS.put(
+                            tx,
+                            plan_id,
+                            replace(
+                                old,
+                                status="authorized" if retry else "invalid",
+                                reason="等待有效账户证据" if retry else error.problem.message,
+                            ),
+                        )
             if error is exc:
                 raise
             raise error from exc
@@ -278,16 +310,28 @@ class WorkbenchExecution(Planner):
 
     def track_open(self) -> tuple[Order, ...]:
         """
-        跨阶段或跨日继续查询所有未核对原单，不重发、不撤单；单张失败不阻断其他订单。
+        核对未决原单，并在原期限内重试已确认且尚未发送的计划。
         """
-        with self.uow.read() as tx:
-            pending = tuple(o.order_id for o in ORDERS.select(tx) if o.reconciliation != "reconciled")
-        results = []
-        for oid in pending:
+        if self.collect_account is not None:
+            results = list(self.collect_account())
+        else:
+            with self.uow.read() as tx:
+                pending = tuple(o.order_id for o in ORDERS.select(tx) if o.reconciliation != "reconciled")
+            results = []
+            for oid in pending:
+                try:
+                    results.append(self.query_order(oid))
+                except Rejected:
+                    results.append(self.get_order(oid))
+        with self.uow.write() as tx:
+            self._expire(tx, self.clock.now())
+            waiting = PLANS.select(tx, status="authorized")
+        for plan in waiting:
             try:
-                results.append(self.query_order(oid))
-            except Rejected:
-                results.append(self.get_order(oid))
+                self.confirm_plan(plan.plan_id)
+            except Rejected as exc:
+                if exc.problem.code == "commit_unknown":
+                    raise
         return tuple(results)
 
     def recover(self) -> tuple[Order, ...]:
@@ -298,4 +342,7 @@ class WorkbenchExecution(Planner):
             for status in ("pending", "authorized"):
                 for p in PLANS.select(tx, status=status):
                     PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason="重启后原计划失效"))
+            pending = any(o.reconciliation != "reconciled" for o in ORDERS.select(tx))
+        if not pending:
+            return ()
         return self.track_open()

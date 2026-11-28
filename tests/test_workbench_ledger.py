@@ -358,7 +358,9 @@ def test_management_router_serves_p05_contract_and_paginates_after_filter(desk):
         uid = created["unit_id"]
         assert client.get(prefix + "/units/" + uid).json() == created
         assert client.get(prefix + "/units?limit=1&offset=1").json()["total"] == 1
-        snap = client.get(prefix + "/account").json()["account_snapshot_id"]
+        snap = client.post(prefix + "/account/refresh", headers={"Idempotency-Key": "refresh"}).json()[
+            "account_snapshot_id"
+        ]
         allocation = {"unit_id": uid, "account_snapshot_id": snap, "cash": "100.00", "lots": []}
         preview = client.post(prefix + "/allocations", json=allocation, headers={"Idempotency-Key": "p"}).json()
         url = prefix + "/allocations/" + preview["allocation_id"] + "/confirm"

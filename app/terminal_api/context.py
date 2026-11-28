@@ -15,6 +15,12 @@ class BeforeSendError(RuntimeError):
     """
 
 
+class AccountIdentityError(BeforeSendError):
+    """
+    终端账户或原始日期核验不符，不得作为短时读取故障重试固定计划。
+    """
+
+
 class CommandContext:
     """
     底层在 Enter 前调用 before_send；同一截止时间贯穿所有窗口操作。

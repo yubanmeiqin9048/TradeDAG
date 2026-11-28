@@ -580,6 +580,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/account/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["refresh_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/account/unassigned": {
         parameters: {
             query?: never;
@@ -588,6 +604,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["unassigned_assets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/account/external-trades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["external_trades"];
         put?: never;
         post?: never;
         delete?: never;
@@ -998,7 +1030,7 @@ export interface components {
         };
         /**
          * AccountHolding
-         * @description 外部账户持有及当前可卖量；不推断单元归属。
+         * @description 外部账户持有及当前可卖量；冻结卖出份额来自逐单证据，用于区分成熟与当日批次。
          */
         AccountHolding: {
             security: components["schemas"]["Security-Output"];
@@ -1006,10 +1038,17 @@ export interface components {
             shares: number;
             /** Sellable Shares */
             sellable_shares: number;
+            /**
+             * Frozen Sell Shares
+             * @default 0
+             */
+            frozen_sell_shares: number;
         };
         /**
          * AccountSnapshot
-         * @description 已采集的账户可用资金和持仓；与本地原单预占交叉核对，不重复扣冻结。
+         * @description 已采集的账户可用资金和持仓；现金未知时两个金额均为空，卖出可独立使用持仓。
+         *     resource_revision 是采集前的本地资源版本；预占事务拒绝跨成交或释放的旧证据。
+         *     resource_revision=None 仅用于旧持久化记录及不复用快照的合同适配器；正式终端始终提供版本。
          */
         AccountSnapshot: {
             /** Account Snapshot Id */
@@ -1020,16 +1059,21 @@ export interface components {
              */
             received_at: string;
             /** Available Cash */
-            available_cash: string;
+            available_cash: string | null;
             /** Holdings */
             holdings: components["schemas"]["AccountHolding"][];
             /** Frozen Cash */
-            frozen_cash: string;
+            frozen_cash: string | null;
             /**
              * Order Freezes
              * @default []
              */
             order_freezes: components["schemas"]["AccountFreeze"][];
+            /**
+             * Resource Revision
+             * @default null
+             */
+            resource_revision: number | null;
         };
         /**
          * AllocateLot
@@ -1361,6 +1405,53 @@ export interface components {
             source_node_id: string;
             /** Target Node Id */
             target_node_id: string;
+        };
+        /**
+         * ExternalAllocation
+         * @description 人工成交固定分摊；空单元表示未分配，金额及规则计算费用为元，不是券商实收费用。
+         */
+        ExternalAllocation: {
+            /** Unit Id */
+            unit_id: string;
+            /** Shares */
+            shares: number;
+            /** Amount */
+            amount: string;
+            /** Calculated Fee */
+            calculated_fee: string;
+            /** Cash Delta */
+            cash_delta: string;
+        };
+        /**
+         * ExternalTrade
+         * @description 已核对入账的人工成交及固定归属；原始合同与成交编号保持前导零。
+         */
+        ExternalTrade: {
+            /** Identity */
+            identity: string;
+            /**
+             * Order Date
+             * Format: date
+             */
+            order_date: string;
+            /** Contract Number */
+            contract_number: string;
+            /**
+             * Fill Date
+             * Format: date
+             */
+            fill_date: string;
+            /** Fill Id */
+            fill_id: string;
+            security: components["schemas"]["Security-Output"];
+            side: components["schemas"]["Side"];
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Allocations */
+            allocations: components["schemas"]["ExternalAllocation"][];
         };
         /**
          * FeeRule
@@ -1992,6 +2083,21 @@ export interface components {
         Page_Definition_: {
             /** Items */
             items: components["schemas"]["Definition"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
+        Page_ExternalTrade_: {
+            /** Items */
+            items: components["schemas"]["ExternalTrade"][];
             /** Total */
             total: number;
             /**
@@ -3067,9 +3173,9 @@ export interface components {
             account_snapshot_id: string;
             /**
              * Cash
-             * @description 未分配现金，元
+             * @description 未分配现金，元；现金证据不可用时为空
              */
-            cash: string;
+            cash: string | null;
             /**
              * Holdings
              * @description 未分配持仓，股
@@ -5783,6 +5889,64 @@ export interface operations {
             };
         };
     };
+    refresh_account: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSnapshot"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     unassigned_assets: {
         parameters: {
             query?: never;
@@ -5799,6 +5963,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Unassigned"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    external_trades: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ExternalTrade_"];
                 };
             };
             /** @description 身份不存在 */

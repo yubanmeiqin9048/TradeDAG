@@ -4,6 +4,8 @@
 
 from sqlite3 import Connection
 
+from storage.account_state import install_resource_triggers
+
 
 def initialize_schema(tx: Connection) -> None:
     """
@@ -32,3 +34,4 @@ def initialize_schema(tx: Connection) -> None:
             id TEXT PRIMARY KEY, body TEXT NOT NULL, status TEXT NOT NULL, confirmed_snapshot TEXT REFERENCES wb_account(id))""",
     ):
         tx.execute(ddl)
+    install_resource_triggers(tx)

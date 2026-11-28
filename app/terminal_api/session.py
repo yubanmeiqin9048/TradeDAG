@@ -4,11 +4,12 @@
 
 from collections.abc import Callable
 from concurrent.futures import Future
+from datetime import date
 from threading import Lock, Thread
 
 from .context import BeforeSendError, CommandContext
 from .models import ExternalOrderReference, SendEvidence, SendStatus, TerminalCall
-from .plugin import AccountEvidence, Clock, OrderRequest, QueryEvidence, TerminalPlugin
+from .plugin import AccountEvidence, ActivityEvidence, Clock, OrderRequest, QueryEvidence, TerminalPlugin
 
 
 class ManagedSession:
@@ -65,6 +66,12 @@ class ManagedSession:
         在总期限内串行连接、核验并读取账户。
         """
         return self._call(call, self.adapter.account)
+
+    def activity(self, start_date: date, end_date: date, call: TerminalCall) -> ActivityEvidence:
+        """
+        在同一串行槽内采集账户活动，历史失败不降级为当日数据。
+        """
+        return self._call(call, lambda ctx: self.adapter.activity(start_date, end_date, ctx))
 
     def _action(
         self,

@@ -3543,6 +3543,77 @@
         }
       }
     },
+    "/api/workbench/account/refresh": {
+      "post": {
+        "operationId": "refresh_account",
+        "tags": [
+          "P05"
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSnapshot"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/account/unassigned": {
       "get": {
         "operationId": "unassigned_assets",
@@ -3557,6 +3628,86 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Unassigned"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/account/external-trades": {
+      "get": {
+        "operationId": "external_trades",
+        "tags": [
+          "P05"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ExternalTrade_"
                 }
               }
             }
@@ -5916,7 +6067,7 @@
         "type": "object"
       },
       "AccountHolding": {
-        "description": "外部账户持有及当前可卖量；不推断单元归属。",
+        "description": "外部账户持有及当前可卖量；冻结卖出份额来自逐单证据，用于区分成熟与当日批次。",
         "properties": {
           "security": {
             "$ref": "#/components/schemas/Security-Output"
@@ -5927,6 +6078,11 @@
           },
           "sellable_shares": {
             "title": "Sellable Shares",
+            "type": "integer"
+          },
+          "frozen_sell_shares": {
+            "default": 0,
+            "title": "Frozen Sell Shares",
             "type": "integer"
           }
         },
@@ -5939,7 +6095,7 @@
         "type": "object"
       },
       "AccountSnapshot": {
-        "description": "已采集的账户可用资金和持仓；与本地原单预占交叉核对，不重复扣冻结。",
+        "description": "已采集的账户可用资金和持仓；现金未知时两个金额均为空，卖出可独立使用持仓。\nresource_revision 是采集前的本地资源版本；预占事务拒绝跨成交或释放的旧证据。\nresource_revision=None 仅用于旧持久化记录及不复用快照的合同适配器；正式终端始终提供版本。",
         "properties": {
           "account_snapshot_id": {
             "title": "Account Snapshot Id",
@@ -5951,8 +6107,15 @@
             "type": "string"
           },
           "available_cash": {
-            "title": "Available Cash",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Cash"
           },
           "holdings": {
             "items": {
@@ -5962,8 +6125,15 @@
             "type": "array"
           },
           "frozen_cash": {
-            "title": "Frozen Cash",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frozen Cash"
           },
           "order_freezes": {
             "default": [],
@@ -5972,6 +6142,18 @@
             },
             "title": "Order Freezes",
             "type": "array"
+          },
+          "resource_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Resource Revision"
           }
         },
         "required": [
@@ -6555,6 +6737,98 @@
           "target_node_id"
         ],
         "title": "Edge",
+        "type": "object"
+      },
+      "ExternalAllocation": {
+        "description": "人工成交固定分摊；空单元表示未分配，金额及规则计算费用为元，不是券商实收费用。",
+        "properties": {
+          "unit_id": {
+            "title": "Unit Id",
+            "type": "string"
+          },
+          "shares": {
+            "title": "Shares",
+            "type": "integer"
+          },
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "calculated_fee": {
+            "title": "Calculated Fee",
+            "type": "string"
+          },
+          "cash_delta": {
+            "title": "Cash Delta",
+            "type": "string"
+          }
+        },
+        "required": [
+          "unit_id",
+          "shares",
+          "amount",
+          "calculated_fee",
+          "cash_delta"
+        ],
+        "title": "ExternalAllocation",
+        "type": "object"
+      },
+      "ExternalTrade": {
+        "description": "已核对入账的人工成交及固定归属；原始合同与成交编号保持前导零。",
+        "properties": {
+          "identity": {
+            "title": "Identity",
+            "type": "string"
+          },
+          "order_date": {
+            "format": "date",
+            "title": "Order Date",
+            "type": "string"
+          },
+          "contract_number": {
+            "title": "Contract Number",
+            "type": "string"
+          },
+          "fill_date": {
+            "format": "date",
+            "title": "Fill Date",
+            "type": "string"
+          },
+          "fill_id": {
+            "title": "Fill Id",
+            "type": "string"
+          },
+          "security": {
+            "$ref": "#/components/schemas/Security-Output"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "allocations": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalAllocation"
+            },
+            "title": "Allocations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "identity",
+          "order_date",
+          "contract_number",
+          "fill_date",
+          "fill_id",
+          "security",
+          "side",
+          "occurred_at",
+          "allocations"
+        ],
+        "title": "ExternalTrade",
         "type": "object"
       },
       "FeeRule-Input": {
@@ -7942,6 +8216,34 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/Definition"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "title": "Refreshed At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "type": "object"
+      },
+      "Page_ExternalTrade_": {
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalTrade"
             },
             "title": "Items",
             "type": "array"
@@ -10019,9 +10321,16 @@
             "type": "string"
           },
           "cash": {
-            "description": "未分配现金，元",
-            "title": "Cash",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "未分配现金，元；现金证据不可用时为空",
+            "title": "Cash"
           },
           "holdings": {
             "description": "未分配持仓，股",

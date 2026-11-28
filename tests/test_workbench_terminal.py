@@ -258,7 +258,10 @@ def test_inconsistent_partial_amount_preserves_cash_and_reservation(original, ma
 
 
 def test_native_account_keeps_ineligible_holdings_visible(original, monkeypatch):
-    _, control, ledger, *_ = original
+    scene, control, ledger, *_ = original
+    from datetime import timedelta
+
+    scene.clock.at += timedelta(seconds=6)
     control.holdings = (position_fact("689009", "SH", 100, 100), position_fact("510300", "SH", 200, 200))
     assert {h.security.code for h in ledger.unassigned_assets().holdings} == {"689009", "510300"}
 

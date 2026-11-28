@@ -119,6 +119,7 @@ class TerminalPlugins:
         """
         if self._restart_required(self.settings.terminal_configuration()):
             raise Rejected(Problem("blocked", "终端配置已改变，请重启工作台后连接"))
+        self.terminal.invalidate_account()
         self.terminal.account(self.clock.now() + timedelta(seconds=5))
         return self.view()
 

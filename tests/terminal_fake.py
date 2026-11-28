@@ -2,7 +2,7 @@
 离线工作台场景使用标准终端事实，不依赖具体券商窗口、文本解析或插件安装。
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from app.terminal_api.context import BeforeSendError, CommandContext
@@ -20,6 +20,7 @@ from app.terminal_api.models import (
 )
 from app.terminal_api.plugin import (
     AccountEvidence,
+    ActivityEvidence,
     Clock,
     ConfigField,
     ConfigValue,
@@ -67,7 +68,7 @@ class OfflinePlugin(TerminalPlugin):
     仅用于离线测试的宿主适配类，不加载窗口驱动。
     """
 
-    api_version = 2
+    api_version = 3
     plugin_id = "xiadan"
     name = "离线终端替身"
     version = "1.0.0"
@@ -94,6 +95,16 @@ class OfflinePlugin(TerminalPlugin):
         if self.control.identity(context) != self.account_id:
             raise BeforeSendError("账户不一致")
         return AccountEvidence(self.account_id, self.clock.now(), Decimal(60000), Decimal(0), self.control.holdings, ())
+
+    def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
+        """
+        离线替身显式提供完整区间；真实窗口能力由独立终端协议测试验证。
+        """
+        if self.control.identity(context) != self.account_id:
+            raise BeforeSendError("账户不一致")
+        return ActivityEvidence(
+            self.account_id, start_date, end_date, self.clock.now(), self.control.orders, self.control.fills, True
+        )
 
     def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
         """

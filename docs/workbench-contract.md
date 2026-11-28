@@ -19,8 +19,8 @@
 - 公式引用统一使用 `FormulaUse.outputs` 保存非空且不重复的输出名；`evaluate` 和试算结果统一返回输出名到数值的映射。一次引用共享参数、输入及中间计算。`FormulaCondition.comparisons` 按输出名分别设置比较符、阈值或闭区间，名称须与所选输出完全一致；其 `combine` 只组合本条件内输出，`FilterNode.combine` 组合条件。`ScalarCondition` 对排序得分或名次使用一条比较规则。每个排序项须且只能选一个输出。
 - `datetime` 均带偏移，接口 ISO 8601；日程 `time` 为北京时间。`Stamp.received_at` 是成功接收时点，`source_time=None` 不补造。时钟固定为 `contracts.common.Clock.now/monotonic`：绝对业务截止向下传递；适配器以剩余预算约束排队、实际传输与重试。盘口/实时缓存等于 5 秒仍有效，来源等待截止不含等号。传输与时钟均由外部传入，不在导入或构造时探测服务。
 - 原始传输注入：gushi 以 `transport=` 接受 `httpx.BaseTransport`（测试用 `httpx.MockTransport`）；eltdx 以 `client=` 接受配置好的 SDK 客户端（测试替换其原生端点），不将 SDK 编码暴露给业务。终端从宿主 `app.terminal_api.plugin.TerminalPlugin` 接入，`ManagedSession` 统一执行管理；`open_workbench(terminal_plugins=...)` 可注入离线适配类，`terminal_directory=` 可指定发现目录。xiadan 原生窗口替身在独立插件中以 `control=` 注入。业务线测试可直接替换 `Sources/MarketData/TradingTerminal`。P02 各服务实际在途最多一项，逻辑超时不释放仍在运行的原始调用。
-- `app/terminal_plugins.py` 启动时从 `terminals/<plugin_id>/__init__.py` 的 `Plugin` 类发现插件并检查接口主版本 2、独立插件版本及完整能力；有限配置类型为 text/path/integer/boolean/choice，宿主负责类型校验、默认值、保存和通用配置页面。实际插件目录由 Git 忽略，源码与版本在独立仓库维护。配置保存后重启生效，`POST /terminal/connect` 使用当前会话核验账户并继续查询未决原单，不热替换插件、不启动或登录终端。
-- `execution_rules/terminal.py` 保留本库账户指纹、原单关联和内部模型转换，使用宿主 `app.terminal_api` 接口主版本 2，不依赖窗口驱动。外部 `OrderRequest` 只包含账户、日期、证券、方向、限价和数量；`TerminalCall.request_id` 为迟到回报关联用的不透明值。插件不接收业务计划、访问数据库或负责成交入账。已有账户指纹及 `ex_origin` 沿用，旧连接设置仅转换为插件配置。
+- `app/terminal_plugins.py` 启动时从 `terminals/<plugin_id>/__init__.py` 的 `Plugin` 类发现插件并检查接口主版本 3、独立插件版本及完整能力；有限配置类型为 text/path/integer/boolean/choice，宿主负责类型校验、默认值、保存和通用配置页面。实际插件目录由 Git 忽略，源码与版本在独立仓库维护。配置保存后重启生效，`POST /terminal/connect` 使用当前会话核验账户并继续查询未决原单，不热替换插件、不启动或登录终端。
+- `execution_rules/terminal.py` 保留本库账户指纹、原单关联和内部模型转换，使用宿主 `app.terminal_api` 接口主版本 3，不依赖窗口驱动。外部 `OrderRequest` 只包含账户、日期、证券、方向、限价和数量；`TerminalCall.request_id` 为迟到回报关联用的不透明值。插件不接收业务计划、访问数据库或负责成交入账。已有账户指纹及 `ex_origin` 沿用，旧连接设置仅转换为插件配置。
 - 金额元，价格元/股，订单、成交和资产数量为整股；盘口/K 线量按股保留精度。参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界；固定价仍须本身落在合法价位。`Decimal` 对外响应为十进制字符串；公式数值为双精度，公式量由股除以 100 得手，合同中的百分数及公式持仓收益率 `5` 表示 5%；公式 `DYNAINFO(14)` 使用通达信比例口径，`0.05` 表示 5%。费率 `0.001` 表示千一。未读/未知不是零，不足证据不释放。
 
 公式即时行情使用 `DYNAINFO(N)`，支持 `3` 有效昨收、`4` 当日实际开盘、`5` 当日最高价、`6` 当日最低价、`7` 当前最新价、`8` 当日成交量（手）、`10` 当日成交额（元）、`14` 涨幅比例、`26` 当日涨停价；编码须为固定整数或本次参数。最高/最低价与最新价、量额均按实时输入检查有效期，最低价缺失不回退至历史 K 线。与历史 K 线组合时先用 `CONST` 固定历史末值，不将即时快照广播成历史。`CAPITAL/TOTALCAPITAL` 是当前流通/总股本（手），作为本次窗口常量参与计算。`Dependencies.fact_fields` 只声明所选输出的名称或股本依赖，`FormulaInputs.facts` 固定输入并参与同轮缓存键；`MarketData.facts(financial=True)` 按需读取股本并保留独立时间戳。公式及默认参数统一内置于 `factors/samples.py`，由 `initialize_tables` 在初始化事务中写入，打开已有库不覆盖定义、预设或历史快照。
@@ -58,7 +58,7 @@
 
 ## 同一工作单元的边界
 
-`storage.workbench.WorkbenchDatabase.initialize(path)` 只接受空目录；`open(path)` 只验证重开，不能互作回退。`workbench.json` 的 `format/store_id` 和 `workbench.sqlite3` 的 `application_id/user_version/workbench_identity.store_id` 必须配对。`storage.workbench_backups.Backups` 负责新格式一致副本、校验与隔离恢复；正式宿主 `app.host.open_workbench` 先独占目录，再经 `ProductionFactory` 装配。不执行旧迁移，不删除部分初始化文件，不根据空库判断账户为空。
+`storage.workbench.WorkbenchDatabase.initialize(path)` 只接受空目录；`open(path)` 验证重开，并在身份配对后原子升级本工作台版本 1 至 2；新增账户采集、归属表和资源版本触发器，不能互作初始化回退。备份验证用 `upgrade=False`，不改写源备份。`workbench.json` 的 `format/store_id` 和 `workbench.sqlite3` 的 `application_id/user_version/workbench_identity.store_id` 必须配对。`storage.workbench_backups.Backups` 负责新格式一致副本、校验与隔离恢复；正式宿主 `app.host.open_workbench` 先独占目录，再经 `ProductionFactory` 装配。不执行旧迁移，不删除部分初始化文件，不根据空库判断账户为空。
 
 | 谁开启短事务 | 在同一 `tx` 内完成 | 必须在事务外 |
 | --- | --- | --- |
@@ -78,3 +78,11 @@
 - 每个非 GET 操作带 `Idempotency-Key`。业务命令按操作和目标限定身份，重试同一键和相同内容返回原资源，不重分配/记账/发送；同键不同内容返回 409。查询型试算/校验可重算，不能产生轮次或交易。重复确认即使换键也不创建第二张原单。`PUT /formulas/{formula_id}` 创建或更新当前定义，路径身份必须与正文相符，导入文本走同一校验；无发布/升级动作。
 - 200 返回操作对应资源；404 身份不存在，409 修订、状态、授权、占用等业务冲突，422 不合法字段/证据，503 读取失败或提交未知。错误正文直接是 `Problem`，不是带 `detail` 的框架默认结构。修订冲突带预期/当前身份；引用/计算错误带位置。服务端负责这些拒绝；隐藏按钮不是授权验证。
 - 凭据只经专用更新/清除动作；成功和错误均不回显秘密。批量确认、费用补证、全市场候选、旧格式恢复均无入口。新维护动作只操作新格式隔离副本。正式 Windows 入口 `start-trading.cmd` 和 `main.py` 只安装上述新路由，恢复副本不切换运行目录。
+
+## 账户共享证据与外部成交
+
+`WorkbenchTerminal.account` 合并在途采集，保留真实采集时点，5 秒以内（含等号）、同日且资源版本一致才复用。`AccountSnapshot` 两个现金金额可以同时为空，此时有效持仓仍可用于卖出。`AccountHolding.frozen_sell_shares` 包括人工卖单冻结的成熟份额，不能计为当日买入。成交、释放、明确拒单、重连与跨日使相关旧证据失效。
+
+宿主装配 `AccountCollection` 协调 P06 原单和 P05 归属：统一活动表按原始身份分发，本地成交先入账；人工成交、稳定分摊、去重证据和连续覆盖水位在同一写事务提交。核对成功同时重算 P05 的单元差异；回滚时阻断全部受影响证券及现金。未知无合同号原单不得猜配人工成交。重启、重连和跨日须完成实际遗漏区间及未决原单核对，缺完整历史不推进覆盖。原单及分类版本在写事务复验。详见 [归属决策](adr/0004-external-manual-trade-attribution.md)。
+
+页面 `GET /account`、`GET /account/unassigned` 仅读保存结果，`POST /account/refresh` 主动采集；`GET /account/external-trades` 分页返回固定归属与规则计算费用。现金差额不阻断证据明确的卖出。尚未发送的已确认计划在暂时读取失败时保持 authorized，原期限内按采集节奏重试；价格、数量、确认和截止不变，可能发送后的原单只核对不重发。

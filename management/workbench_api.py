@@ -14,7 +14,7 @@ from contracts.common import Page, Problem
 from contracts.data import Strategy
 from contracts.execution import Batch, BookedFill, Order, OrderEvidence, Plan
 from contracts.formulas import Definition, FormulaSnapshot, Reference
-from contracts.ledger import AccountSnapshot, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
+from contracts.ledger import AccountSnapshot, ExternalTrade, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
 from contracts.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
 from management import workbench_forms as forms
 
@@ -97,7 +97,9 @@ OPERATIONS = (
         filters=("unit_id", "order_id"),
     ),
     Operation("P05", "account_snapshot", "get", "/account", AccountSnapshot),
+    Operation("P05", "refresh_account", "post", "/account/refresh", AccountSnapshot),
     Operation("P05", "unassigned_assets", "get", "/account/unassigned", forms.Unassigned),
+    Operation("P05", "external_trades", "get", "/account/external-trades", Page[ExternalTrade], paged=True),
     Operation("P05", "get_fee_rule", "get", "/account/fee-rule", FeeRule),
     Operation("P05", "set_fee_rule", "put", "/account/fee-rule", FeeRule, FeeRule),
     Operation("P05", "preview_allocation", "post", "/allocations", forms.AllocationView, forms.Allocation),

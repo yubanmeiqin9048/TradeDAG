@@ -95,7 +95,9 @@ export const api = {
   refreshStatus: (key: string) => command<ServiceStatus[]>("POST", "/status/refresh", key),
 
   account: (signal?: AbortSignal) => get<AccountSnapshot>("/account", undefined, signal),
+  refreshAccount: (key: string) => command<AccountSnapshot>("POST", "/account/refresh", key),
   unassigned: (signal?: AbortSignal) => get<Unassigned>("/account/unassigned", undefined, signal),
+  externalTrades: (q: Paging, signal?: AbortSignal) => get<Page<S["ExternalTrade"]>>("/account/external-trades", q, signal),
   feeRule: (signal?: AbortSignal) => get<FeeRule>("/account/fee-rule", undefined, signal),
   saveFeeRule: (key: string, rule: FeeRule) => command<FeeRule>("PUT", "/account/fee-rule", key, rule),
 

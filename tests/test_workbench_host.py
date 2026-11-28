@@ -125,6 +125,15 @@ def test_tracking_resumes_after_one_transient_sqlite_lock(tmp_path, monkeypatch)
         open_workbench(tmp_path, port=9001) as app,
         TestClient(app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 3214)) as http,
     ):
+        created = http.post(
+            "/api/workbench/workflows",
+            json={"name": "采集测试"},
+            headers={"Idempotency-Key": "create", "Origin": "http://127.0.0.1:9001"},
+        ).json()
+        http.post(
+            f"/api/workbench/workflows/{created['workflow_id']}/resume",
+            headers={"Idempotency-Key": "resume", "Origin": "http://127.0.0.1:9001"},
+        )
         assert locked.wait(7)
         from tests.test_workbench_workflows_lifecycle import _wait
 
@@ -135,4 +144,12 @@ def test_tracking_resumes_after_one_transient_sqlite_lock(tmp_path, monkeypatch)
 
         _wait(lambda: state() == "limited")
         assert resumed.wait(7)
-        _wait(lambda: state() == "available")
+        # 线程恢复后仍没有终端插件，采集状态应准确报告能力不足而非可用。
+        _wait(
+            lambda: any(
+                s["service"] == "reconciliation"
+                and s["state"] == "limited"
+                and s["reason"] != "数据库暂时被锁，下周期读取最新状态"
+                for s in http.get("/api/workbench/status").json()
+            )
+        )

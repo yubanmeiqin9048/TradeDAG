@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import ConfigDict, with_config
 
 from contracts.common import Page, Problem, Rejected
-from contracts.ledger import AccountSnapshot, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
+from contracts.ledger import AccountSnapshot, ExternalTrade, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
 from management.workbench_forms import Allocation, AllocationView, Unassigned
 
 from .ledger import WorkbenchLedger
@@ -100,11 +100,20 @@ def router(ledger: WorkbenchLedger) -> APIRouter:
 
     @api.get("/account", operation_id="account_snapshot")
     def account_snapshot() -> AccountSnapshot:
-        return ledger.account_snapshot()
+        return ledger.latest_account()
+
+    @api.post("/account/refresh", operation_id="refresh_account", dependencies=[Depends(_no_body)])
+    def refresh_account(key: Key) -> AccountSnapshot:
+        return ledger.refresh_account()
 
     @api.get("/account/unassigned", operation_id="unassigned_assets")
     def unassigned_assets() -> Unassigned:
-        return ledger.unassigned_assets()
+        return ledger.latest_unassigned()
+
+    @api.get("/account/external-trades", operation_id="external_trades")
+    def external_trades(offset: Offset = 0, limit: Limit = 50) -> Page[ExternalTrade]:
+        with ledger.uow.read() as tx:
+            return page(ledger.external_trades(tx), offset, limit)
 
     @api.get("/account/fee-rule", operation_id="get_fee_rule")
     def get_fee_rule() -> FeeRule:

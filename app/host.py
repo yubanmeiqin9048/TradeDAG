@@ -25,6 +25,7 @@ from contracts.common import Clock, Problem, Rejected
 from contracts.errors import StorageUnavailable
 from execution_rules import WorkbenchExecution
 from execution_rules.api import router as execution_router
+from execution_rules.collection import AccountCollection
 from execution_rules.store import initialize_schema as execution_schema
 from factors.api import create_router as formula_router
 from factors.service import FormulaService, initialize_tables
@@ -108,6 +109,10 @@ def open_workbench(
         execution = cast(WorkbenchExecution, services.execution)
         ledger = cast(WorkbenchLedger, services.ledger)
         formulas = cast(FormulaService, services.formulas)
+        collection = AccountCollection(execution, ledger, terminal)
+        ledger.invalidate_account = terminal.invalidate_account
+        execution.collect_account = collection.collect
+        execution.account_submission_check = collection.require_submission
         stack.callback(workflows.close)
         workflows.recover(clock.now().astimezone(BEIJING).date())
         execution.recover()
@@ -119,7 +124,18 @@ def open_workbench(
 
         def worker_status() -> tuple[ServiceStatus, ...]:
             with lock:
-                return tuple(workers.values())
+                result = dict(workers)
+            with db.read() as tx:
+                row = tx.execute("SELECT checked,reason FROM wb_collection WHERE id=1").fetchone()
+                blockers = [r[0] for r in tx.execute("SELECT DISTINCT reason FROM wb_collection_blocker")]
+            if row and (row[1] or blockers):
+                result["reconciliation"] = ServiceStatus(
+                    service="reconciliation",
+                    state="limited",
+                    reason=row[1] or "；".join(blockers),
+                    checked_at=datetime.fromisoformat(row[0]) if row[0] else None,
+                )
+            return tuple(result.values())
 
         def run_periodically(name: Worker, action, seconds: float) -> None:
             while not stop.wait(seconds):
@@ -143,7 +159,21 @@ def open_workbench(
         def tick() -> None:
             workflows.tick(clock.now())
 
-        for name, action, seconds in (("scheduler", tick, 0.25), ("reconciliation", execution.track_open, 5.0)):
+        def reconcile() -> None:
+            with db.read() as tx:
+                active = tx.execute(
+                    "SELECT 1 FROM wf_workflows WHERE json_extract(data,'$.paused')=0 AND json_extract(data,'$.archived')=0 LIMIT 1"
+                ).fetchone()
+                pending = tx.execute(
+                    "SELECT 1 FROM ex_order WHERE json_extract(body,'$.reconciliation') != 'reconciled' LIMIT 1"
+                ).fetchone()
+                waiting = tx.execute(
+                    "SELECT 1 FROM ex_plan WHERE json_extract(body,'$.status')='authorized' LIMIT 1"
+                ).fetchone()
+            if active or pending or waiting:
+                execution.track_open()
+
+        for name, action, seconds in (("scheduler", tick, 0.25), ("reconciliation", reconcile, 5.0)):
             with lock:
                 workers[name] = ServiceStatus(service=name, state="unknown", reason="尚未执行周期任务", checked_at=None)
             worker = Thread(target=run_periodically, args=(name, action, seconds), name="workbench-" + name)
@@ -162,7 +192,7 @@ def open_workbench(
                 observation,
                 worker_status,
                 plugins,
-                execution.track_open,
+                collection.reconnect,
             ),
             source_router(sources, clock),
             formula_router(formulas, market, ledger, clock),
