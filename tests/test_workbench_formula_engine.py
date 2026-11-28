@@ -6,10 +6,17 @@ import pytest
 
 from contracts.common import Problem, Rejected, Security
 from contracts.data import Bar, History, InputSpec, Quote, Stamp
-from contracts.formulas import Definition, FormulaInputs, FormulaSnapshot, FormulaUse, Output, Parameter
+from contracts.formulas import (
+    Definition,
+    FormulaInputs,
+    FormulaSnapshot,
+    FormulaUse,
+    Output,
+    Parameter,
+)
 from factors.engine import evaluate
 from factors.samples import SAMPLES
-from factors.validation import select
+from factors.validation import dependencies, select
 
 SECURITY = Security("SZ", "000001")
 NOW = datetime(2026, 11, 20, 8, tzinfo=UTC)
@@ -41,7 +48,7 @@ def fixture(definition: Definition, output: str, count: int, close: int = 12, vo
         )
         for i, price in enumerate(prices)
     )
-    use = FormulaUse(definition.formula_id, output, {p.name: p.default for p in definition.parameters}, spec)
+    use = FormulaUse(definition.formula_id, (output,), {p.name: p.default for p in definition.parameters}, spec)
     return FormulaSnapshot("snap", "run", definition, use), FormulaInputs(
         SECURITY, History(SECURITY, spec, STAMP, bars), None, None
     )
@@ -57,31 +64,36 @@ def test_sample_cross_from_equal(output, expected):
         (Output("快线", "number"), Output("慢线", "number"), Output("金叉", "signal")),
     )
     snapshot, inputs = fixture(definition, output, 21)
-    value = evaluate(snapshot, inputs)
+    value = evaluate(snapshot, inputs)[output]
     if output == "金叉":
         assert value == expected
-        assert evaluate(*fixture(definition, output, 21, close=10)) == 0
+        assert next(iter(evaluate(*fixture(definition, output, 21, close=10)).values())) == 0
     else:
         assert value == pytest.approx(expected, abs=1e-12, rel=0)
 
 
 @pytest.mark.parametrize(("output", "expected"), [("DIF", 56 / 351), ("DEA", 56 / 1755), ("柱值", 448 / 1755)])
 def test_macd_last_step_after_constant_seed(output, expected):
-    assert evaluate(*fixture(CATALOG["builtin-macd-cross"], output, 500)) == pytest.approx(expected, abs=1e-12, rel=0)
+    assert next(iter(evaluate(*fixture(CATALOG["builtin-macd-cross"], output, 500)).values())) == pytest.approx(
+        expected, abs=1e-12, rel=0
+    )
 
 
 @pytest.mark.parametrize(("output", "expected"), [("K", 175 / 3), ("D", 475 / 9), ("J", 625 / 9)])
 def test_kdj_selected_branch_and_seed(output, expected):
     snapshot, inputs = fixture(CATALOG["builtin-kdj"], output, 500, close=11)
-    assert evaluate(snapshot, inputs) == pytest.approx(expected, abs=1e-12, rel=0)
+    assert next(iter(evaluate(snapshot, inputs).values())) == pytest.approx(expected, abs=1e-12, rel=0)
     assert inputs.history
     flat = tuple(replace(bar, high=Decimal(10), low=Decimal(10), close=Decimal(10)) for bar in inputs.history.bars)
-    assert evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=flat))) == 50
+    assert next(iter(evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=flat))).values())) == 50
 
 
 @pytest.mark.parametrize(("volume", "expected"), [(30000, 1), (20000, 0)])
 def test_breakout_excludes_last_bar(volume, expected):
-    assert evaluate(*fixture(CATALOG["builtin-volume-breakout"], "放量突破", 21, volume=volume)) == expected
+    assert (
+        next(iter(evaluate(*fixture(CATALOG["builtin-volume-breakout"], "放量突破", 21, volume=volume)).values()))
+        == expected
+    )
 
 
 def expression(text, count=3):
@@ -99,16 +111,16 @@ def test_dynainfo_selects_current_quote_without_history(code, field, expected):
     snap, inputs = expression(f"结果:dynainfo({code});")
     quote = Quote(SECURITY, STAMP, None, None, None, None, None, None, (), (), None)
     quote = replace(quote, **{field: Decimal(5) if code == 14 else Decimal(str(expected))})
-    deps = select(snap.definition, snap.use).deps
+    deps = dependencies(select(snap.definition, snap.use))
     assert (deps.history_fields, deps.current_fields, deps.position_fields, deps.minimum_bars) == ((), (field,), (), 0)
-    assert evaluate(snap, replace(inputs, history=None, current=quote)) == expected
+    assert next(iter(evaluate(snap, replace(inputs, history=None, current=quote)).values())) == expected
 
 
 @pytest.mark.parametrize(("pct", "expected"), [(Decimal(-5), -0.05), (Decimal(0), 0), (Decimal(5), 0.05)])
 def test_dynainfo_change_is_a_ratio(pct, expected):
     snap, inputs = expression("结果:DYNAINFO(14);")
     quote = Quote(SECURITY, STAMP, None, None, None, pct, None, None, (), (), None)
-    assert evaluate(snap, replace(inputs, history=None, current=quote)) == expected
+    assert next(iter(evaluate(snap, replace(inputs, history=None, current=quote)).values())) == expected
 
 
 @pytest.mark.parametrize(
@@ -181,7 +193,7 @@ def test_unselected_output_does_not_consume_quote_failure() -> None:
         None,
         problems=(Problem("read_failed", "涨停来源读取失败", subject=SECURITY, field="upper_limit"),),
     )
-    assert evaluate(snapshot, replace(inputs, current=quote)) == 11
+    assert next(iter(evaluate(snapshot, replace(inputs, current=quote)).values())) == 11
 
 
 def test_dynainfo_parameter_fixes_dependency_for_each_use():
@@ -190,8 +202,11 @@ def test_dynainfo_parameter_fixes_dependency_for_each_use():
     quote = Quote(SECURITY, STAMP, Decimal(12), None, Decimal(10), None, None, None, (), (), None, low=Decimal(9))
     for code, field, expected in [(3, "previous_close", 10), (6, "low", 9), (7, "last", 12)]:
         use = replace(snap.use, parameters={"N": code})
-        assert select(definition, use).deps.current_fields == (field,)
-        assert evaluate(replace(snap, definition=definition, use=use), replace(inputs, current=quote)) == expected
+        assert dependencies(select(definition, use)).current_fields == (field,)
+        assert (
+            next(iter(evaluate(replace(snap, definition=definition, use=use), replace(inputs, current=quote)).values()))
+            == expected
+        )
     with pytest.raises(Rejected) as caught:
         select(definition, replace(snap.use, parameters={"N": 9}))
     assert caught.value.problem.code == "unsupported"
@@ -224,7 +239,7 @@ def test_dynainfo_rejects_unsupported_codes_and_historical_use(value, code):
 def test_dynainfo_combines_with_explicit_history_last_value():
     snap, inputs = expression("结果:DYNAINFO(7)-CONST(C);")
     quote = Quote(SECURITY, STAMP, Decimal(13), None, None, None, None, None, (), (), None)
-    assert evaluate(snap, replace(inputs, current=quote)) == 1
+    assert next(iter(evaluate(snap, replace(inputs, current=quote)).values())) == 1
 
 
 def test_last_value_is_no_longer_supported():
@@ -241,15 +256,15 @@ def test_const_fixes_last_value_and_preserves_missing_input():
         select(snap.definition, snap.use)
     snap, inputs = expression("结果:CONST(MA(C,3))+DYNAINFO(7);")
     quote = Quote(SECURITY, STAMP, Decimal(13), None, None, None, None, None, (), (), None)
-    assert select(snap.definition, snap.use).deps.minimum_bars == 3
-    assert evaluate(snap, replace(inputs, current=quote)) == pytest.approx(13 + 32 / 3)
+    assert dependencies(select(snap.definition, snap.use)).minimum_bars == 3
+    assert next(iter(evaluate(snap, replace(inputs, current=quote)).values())) == pytest.approx(13 + 32 / 3)
     bars = (*inputs.history.bars[:-1], replace(inputs.history.bars[-1], close=None))
     with pytest.raises(Rejected) as caught:
         evaluate(snap, replace(inputs, current=quote, history=replace(inputs.history, bars=bars)))
     assert caught.value.problem.code == "missing_input"
-    assert evaluate(*expression("结果:CONST(5);")) == 5
-    assert evaluate(*expression("结果:REF(CONST(C),1);")) == 12
-    assert evaluate(*expression("结果:C/CONST(C);")) == 1
+    assert next(iter(evaluate(*expression("结果:CONST(5);")).values())) == 5
+    assert next(iter(evaluate(*expression("结果:REF(CONST(C),1);")).values())) == 12
+    assert next(iter(evaluate(*expression("结果:C/CONST(C);")).values())) == 1
     with pytest.raises(Rejected):
         evaluate(*expression("结果:CONST(DYNAINFO(7));"))
 
@@ -286,7 +301,7 @@ def test_expression_contract(text, expected):
         assert error.value.problem.line == 1
         assert error.value.problem.formula_id == "f"
     else:
-        assert evaluate(snap, inputs) == expected
+        assert next(iter(evaluate(snap, inputs).values())) == expected
 
 
 @pytest.mark.parametrize("function", ["EMA(C,3)", "SMA(C,4,2)"])
@@ -298,7 +313,7 @@ def test_recurrence_seeds_at_first_valid_and_never_reseeds(function):
         bars = tuple(replace(bar, close=value) for bar, value in zip(inputs.history.bars, values, strict=True))
         return replace(inputs, history=replace(inputs.history, bars=bars))
 
-    assert evaluate(snap, with_close([None, None, Decimal(8), Decimal(12)])) == 10
+    assert next(iter(evaluate(snap, with_close([None, None, Decimal(8), Decimal(12)])).values())) == 10
     with pytest.raises(Rejected) as error:
         evaluate(snap, with_close([Decimal(8), None, Decimal(12), Decimal(12)]))
     assert error.value.problem.code == "missing_input"
@@ -356,7 +371,7 @@ def test_last_value_and_position_context_preserve_unit_identity():
     for unit, cost, days, expected in [("a", 9, 3, 68 / 3), ("b", 11, 2, 71 / 3)]:
         key = PositionKey(unit, SECURITY)
         position = PositionContext(key, Decimal(cost), NOW.date(), days, None)
-        assert evaluate(snap, replace(inputs, subject=key, position=position)) == pytest.approx(
+        assert next(iter(evaluate(snap, replace(inputs, subject=key, position=position)).values())) == pytest.approx(
             expected, abs=1e-12, rel=0
         )
     with pytest.raises(Rejected):
@@ -368,7 +383,7 @@ def test_unselected_outputs_need_no_market_or_position_read():
 
     snap, inputs = expression("结果:1;其他:持仓成本价+CONST(C)+DYNAINFO(7);")
     definition = replace(snap.definition, outputs=(*snap.definition.outputs, Output("其他", "number")))
-    assert evaluate(replace(snap, definition=definition), replace(inputs, history=None)) == 1
+    assert next(iter(evaluate(replace(snap, definition=definition), replace(inputs, history=None)).values())) == 1
 
 
 def test_signal_type_does_not_coerce_finite_nonzero_to_one():
@@ -386,7 +401,7 @@ def test_kdj_last_rsv_before_smoothing():
     # 单独揭示中间量，原库样例不改名、不增加输出。
     original = CATALOG["builtin-kdj"]
     draft = replace(original, text=original.text + "\n原始:RSV;", outputs=(*original.outputs, Output("原始", "number")))
-    assert evaluate(*fixture(draft, "原始", 500, close=11)) == 75
+    assert next(iter(evaluate(*fixture(draft, "原始", 500, close=11)).values())) == 75
 
 
 def test_finite_ref_requires_the_previous_bar_and_never_substitutes_last_valid():
@@ -425,15 +440,15 @@ def test_finite_ref_requires_the_previous_bar_and_never_substitutes_last_valid()
 )
 def test_sum_and_barscount_use_fixed_window_and_first_valid_value(text: str, expected: float, minimum: int) -> None:
     snapshot, inputs = expression(text, count=4)
-    assert select(snapshot.definition, snapshot.use).deps.minimum_bars == minimum
-    assert evaluate(snapshot, inputs) == expected
+    assert dependencies(select(snapshot.definition, snapshot.use)).minimum_bars == minimum
+    assert next(iter(evaluate(snapshot, inputs).values())) == expected
     if minimum == 4:
         assert inputs.history
         with pytest.raises(Rejected) as caught:
             evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=inputs.history.bars[1:])))
         expected_code = (
             "history_short"
-            if minimum == select(snapshot.definition, snapshot.use).structural_minimum
+            if minimum == next(iter(select(snapshot.definition, snapshot.use).values())).structural_minimum
             else "warmup_short"
         )
         assert caught.value.problem.code == expected_code
@@ -446,7 +461,7 @@ def test_cumulative_functions_only_use_selected_history_window() -> None:
         assert inputs.history
         snapshot = replace(snapshot, use=replace(snapshot.use, inputs=spec))
         inputs = replace(inputs, history=replace(inputs.history, spec=spec))
-        assert evaluate(snapshot, inputs) == expected
+        assert next(iter(evaluate(snapshot, inputs).values())) == expected
 
 
 @pytest.mark.parametrize("text", ["SUM(C,0)", "BARSCOUNT(C)", "SUM(C,BARSCOUNT(C))", "BARSCOUNT(MA(C,5))"])
@@ -487,9 +502,9 @@ def test_between_includes_both_endpoints_in_either_order(
     current: float, lower: float, upper: float, expected: float
 ) -> None:
     snapshot, inputs = expression(f"结果:BETWEEN({current},{lower},{upper});")
-    assert select(snapshot.definition, snapshot.use).deps.minimum_bars == 0
-    assert evaluate(snapshot, replace(inputs, history=None)) == expected
-    assert evaluate(*expression(f"结果:BETWEEN(C,{lower},{upper});", count=1)) == float(
+    assert dependencies(select(snapshot.definition, snapshot.use)).minimum_bars == 0
+    assert next(iter(evaluate(snapshot, replace(inputs, history=None)).values())) == expected
+    assert next(iter(evaluate(*expression(f"结果:BETWEEN(C,{lower},{upper});", count=1)).values())) == float(
         min(lower, upper) <= 12 <= max(lower, upper)
     )
 
@@ -499,8 +514,8 @@ def test_between_compares_current_quote_without_history() -> None:
     quote = Quote(
         SECURITY, STAMP, Decimal(11), None, None, None, None, None, (), (), None, high=Decimal(12), low=Decimal(10)
     )
-    assert select(snapshot.definition, snapshot.use).deps.current_fields == ("high", "last", "low")
-    assert evaluate(snapshot, replace(inputs, history=None, current=quote)) == 1
+    assert dependencies(select(snapshot.definition, snapshot.use)).current_fields == ("high", "last", "low")
+    assert next(iter(evaluate(snapshot, replace(inputs, history=None, current=quote)).values())) == 1
 
 
 @pytest.mark.parametrize(
@@ -511,8 +526,10 @@ def test_longcross_requires_strictly_lower_previous_periods(prices: list[int], e
     snapshot, inputs = expression("结果:LONGCROSS(C,10,3);", count=4)
     assert inputs.history
     bars = tuple(replace(bar, close=Decimal(price)) for bar, price in zip(inputs.history.bars, prices, strict=True))
-    assert select(snapshot.definition, snapshot.use).deps.minimum_bars == 4
-    assert evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars))) == expected
+    assert dependencies(select(snapshot.definition, snapshot.use)).minimum_bars == 4
+    assert (
+        next(iter(evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars))).values())) == expected
+    )
 
 
 def test_longcross_tracks_both_series_and_parameter_window() -> None:
@@ -523,8 +540,8 @@ def test_longcross_tracks_both_series_and_parameter_window() -> None:
     bars = tuple(
         replace(bar, close=Decimal(price)) for bar, price in zip(inputs.history.bars, [10, 9, 8, 12], strict=True)
     )
-    assert select(snapshot.definition, snapshot.use).deps.minimum_bars == 4
-    assert evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars))) == 1
+    assert dependencies(select(snapshot.definition, snapshot.use)).minimum_bars == 4
+    assert next(iter(evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars))).values())) == 1
     with pytest.raises(Rejected) as caught:
         select(definition, replace(snapshot.use, parameters={"N": 3}))
     assert caught.value.problem.parameter == "window"
@@ -561,3 +578,87 @@ def test_new_functions_validate_arity_and_longcross_period(text: str) -> None:
     with pytest.raises(Rejected) as caught:
         select(snapshot.definition, snapshot.use)
     assert caught.value.problem.code == "invalid"
+
+
+def test_multiple_outputs_share_macd_intermediate_series(monkeypatch):
+    from factors import engine
+
+    snapshot, inputs = fixture(CATALOG["builtin-macd-cross"], "DIF", 500)
+    names = ("DIF", "DEA", "柱值")
+    expected = {name: evaluate(*fixture(snapshot.definition, name, 500))[name] for name in names}
+    original = snapshot.use
+    use = FormulaUse(original.formula_id, names, original.parameters, original.inputs)
+    calls = []
+    compute = engine._compute
+
+    def counted(node, args, width, where):
+        calls.append(node.op)
+        return compute(node, args, width, where)
+
+    monkeypatch.setattr(engine, "_compute", counted)
+    assert evaluate(replace(snapshot, use=use), inputs) == pytest.approx(expected)
+    assert calls.count("EMA") == 3
+    assert dependencies(select(snapshot.definition, use)).minimum_bars == 500
+
+
+@pytest.mark.parametrize("outputs", [(), ("DIF", "DIF"), ("DIF", "不存在")])
+def test_multiple_outputs_reject_empty_duplicate_or_missing_names(outputs):
+    snapshot, inputs = fixture(CATALOG["builtin-macd-cross"], "DIF", 500)
+    use = FormulaUse(snapshot.use.formula_id, outputs, snapshot.use.parameters, snapshot.use.inputs)
+    with pytest.raises(Rejected) as caught:
+        evaluate(replace(snapshot, use=use), inputs)
+    assert caught.value.problem.code == "invalid"
+
+
+def test_multiple_outputs_only_require_selected_dependencies_and_locate_failures():
+    definition = Definition(
+        "multi",
+        "多输出",
+        "正常:1;失败:1/0;行情:DYNAINFO(7);持仓:持仓成本价;信号:2;",
+        (),
+        tuple(
+            Output(name, "signal" if name == "信号" else "number") for name in ("正常", "失败", "行情", "持仓", "信号")
+        ),
+    )
+    use = FormulaUse("multi", ("正常",), {}, InputSpec("day", "none", False, 5))
+    snap = FormulaSnapshot("snap", "run", definition, use)
+    inputs = FormulaInputs(SECURITY, None, None, None)
+    assert evaluate(snap, inputs) == {"正常": 1}
+    assert dependencies(select(definition, use)).current_fields == ()
+    for name, code in [("失败", "division_by_zero"), ("行情", "missing_input"), ("信号", "invalid")]:
+        with pytest.raises(Rejected) as caught:
+            evaluate(replace(snap, use=replace(use, outputs=("正常", name))), inputs)
+        assert (caught.value.problem.code, caught.value.problem.output, caught.value.problem.subject) == (
+            code,
+            name,
+            SECURITY,
+        )
+    selected = replace(use, outputs=("行情", "持仓"))
+    dep = dependencies(select(definition, selected))
+    assert dep.current_fields == ("last",) and dep.position_fields == ("cost_price",)
+
+
+def test_multiple_outputs_do_not_hide_common_read_failure_behind_short_history():
+    definition = Definition(
+        "multi", "多输出", "历史:MA(C,5);实时:DYNAINFO(7);", (), (Output("历史", "number"), Output("实时", "number"))
+    )
+    snapshot, inputs = fixture(definition, "历史", 5)
+    use = FormulaUse("multi", ("历史", "实时"), {}, snapshot.use.inputs)
+    history = replace(inputs.history, bars=())
+    quote = Quote(
+        SECURITY,
+        STAMP,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        (),
+        (),
+        None,
+        problems=(Problem("read_failed", "来源失败", field="last"),),
+    )
+    with pytest.raises(Rejected) as caught:
+        evaluate(replace(snapshot, use=use), replace(inputs, history=history, current=quote))
+    assert (caught.value.problem.code, caught.value.problem.output) == ("read_failed", "实时")

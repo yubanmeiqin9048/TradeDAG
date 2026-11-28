@@ -504,7 +504,7 @@ function TrialCard({ def }: { def: Definition }) {
           const parameters = Object.fromEntries(def.parameters.map((p) => [p.name, params[p.name] ?? p.default]));
           const r = await trial.run({
             definition: def,
-            use: { formula_id: def.formula_id, output: outName, parameters, inputs },
+            use: { formula_id: def.formula_id, outputs: [outName], parameters, inputs },
             subject: { market, code },
           });
           if (r) setResult(r);
@@ -595,7 +595,7 @@ function TrialCard({ def }: { def: Definition }) {
                 {code} · {outName}
               </span>
               <b className="font-mono text-[17px] font-semibold">
-                {kind === "signal" ? (result.value ? "1 · 触发" : "0 · 未触发") : result.value}
+                {kind === "signal" ? (result.outputs[result.use.outputs[0]] ? "1 · 触发" : "0 · 未触发") : result.outputs[result.use.outputs[0]]}
               </b>
               <span className="truncate text-2xs text-faint">
                 输入 {result.inputs.map((s) => `${s.source} ${s.trading_date}`).join("；") || "—"}
@@ -691,7 +691,7 @@ function ReferencesCard({ formulaId }: { formulaId: string }) {
               {shortId(r.revision_id, "r-")} · {r.node_id}
             </span>
             <span className="ml-auto text-2xs text-muted-foreground">
-              {r.use.output} · {PERIOD[r.use.inputs.period]} · {r.context === "candidate" ? "候选" : "持仓"}
+              {r.use.outputs.join("、")} · {PERIOD[r.use.inputs.period]} · {r.context === "candidate" ? "候选" : "持仓"}
             </span>
           </li>
         ))}

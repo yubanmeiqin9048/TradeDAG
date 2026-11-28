@@ -67,7 +67,7 @@ def calculate(
     config: FilterNode | SortNode,
     rows: tuple[Member, ...],
     snapshots: dict[str, FormulaSnapshot],
-    cache: dict[tuple, float],
+    cache: dict[tuple, dict[str, float]],
     evidence: Evidence,
     ttl: int,
     check: Callable[[], None],
@@ -137,7 +137,11 @@ def calculate(
                 fixed[snap.snapshot_id, sub] = FormulaInputs(sub, h, q, p, f)
             except Rejected as exc:
                 problem = replace(
-                    exc.problem, node_id=node_id, subject=sub, formula_id=snap.use.formula_id, output=snap.use.output
+                    exc.problem,
+                    node_id=node_id,
+                    subject=sub,
+                    formula_id=snap.use.formula_id,
+                    output=exc.problem.output or (snap.use.outputs[0] if len(snap.use.outputs) == 1 else None),
                 )
                 # 日历等公共依赖不带证券身份，不能把它误判为单股缺数据。
                 if exc.problem.code in {"history_short", "warmup_short"} or (
@@ -177,7 +181,7 @@ def calculate(
                 if key not in cache:
                     try:
                         value = service.formulas.evaluate(snap, i)
-                        if not isfinite(value):
+                        if not all(isfinite(v) for v in value.values()):
                             raise Rejected(Problem("overflow", "公式结果不是有限数值"))
                     except Rejected as exc:
                         problem = replace(
@@ -185,7 +189,7 @@ def calculate(
                             node_id=node_id,
                             subject=m.subject,
                             formula_id=snap.use.formula_id,
-                            output=snap.use.output,
+                            output=exc.problem.output or (snap.use.outputs[0] if len(snap.use.outputs) == 1 else None),
                         )
                         if problem.code not in {
                             "missing_input",

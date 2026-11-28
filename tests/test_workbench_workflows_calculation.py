@@ -10,9 +10,10 @@ from contracts.data import InputSpec, Quote, SourceResult, Stamp
 from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output, PositionContext
 from contracts.ledger import Position, Unit, UnitConfig
 from contracts.workflows import (
-    Condition,
+    Comparison,
     Edge,
     FilterNode,
+    FormulaCondition,
     Graph,
     Node,
     PositionsNode,
@@ -28,7 +29,7 @@ from contracts.workflows import (
 from scheduler.store import WorkflowReferences
 from tests.test_workbench_workflows_service import _finished, _ready
 
-USE = FormulaUse("factor", "out", {}, InputSpec("day", "none", False, 10))
+USE = FormulaUse("factor", ("out",), {}, InputSpec("day", "none", False, 10))
 SKIP = replace(USE, formula_id="unused")
 SEC = Security("SH", "600000")
 
@@ -62,7 +63,7 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
     _setup_positions(ledger, clock)
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), ("last",), ("return_pct",), 0)
-    formulas.evaluate.side_effect = lambda snap, i: float(i.position.return_pct)
+    formulas.evaluate.side_effect = lambda snap, i: {"out": float(i.position.return_pct)}
     stamp = Stamp("q", now - timedelta(seconds=4), None, now.date(), "行情")
     market.quote.return_value = Quote(SEC, stamp, Decimal(7), None, None, None, None, None, (), (), None)
     c = SortNode("sort", "weighted", (SortTerm(USE, "descending", 2), SortTerm(SKIP, "ascending", 0)))
@@ -121,7 +122,9 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
 
 
 def _filters():
-    config = FilterNode("filter", (Condition(USE, "ge", 0),), "all")
+    config = FilterNode(
+        "filter", (FormulaCondition(USE, {name: Comparison("ge", 0, None) for name in USE.outputs}, "all"),), "all"
+    )
     return Graph(
         (_n("src", SourceNode("source", "s")), _n("first", config), _n("again", config)),
         (Edge("a", "src", "first"), Edge("b", "first", "again")),
@@ -135,7 +138,7 @@ def test_same_snapshot_and_fixed_inputs_reused_only_within_one_round(workflow_se
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
-    formulas.evaluate.return_value = 1
+    formulas.evaluate.return_value = {"out": 1}
     wid, rev = _ready(svc, _filters())
     r1 = svc.trigger(wid, rev, "1", "manual")
     assert _finished(svc, r1.run_id).status == "succeeded"
@@ -159,7 +162,7 @@ def test_member_failure_continues_and_records_evidence(workflow_setup, code):
     def evaluate(snap, i):
         if i.subject == bad:
             raise Rejected(Problem(code, "单股不可计算", line=2))
-        return 1
+        return {"out": 1}
 
     formulas.evaluate.side_effect = evaluate
     wid, rev = _ready(svc, _filters())
@@ -214,7 +217,7 @@ def test_common_failure_does_not_deliver_computed_prefix(workflow_setup, code):
     def evaluate(snap, inputs):
         if inputs.subject == bad:
             raise Rejected(Problem(code, "公共错误"))
-        return 1
+        return {"out": 1}
 
     formulas.evaluate.side_effect = evaluate
     wid, rev = _ready(svc, _filters())
@@ -235,7 +238,7 @@ def test_partial_sort_take_sell_uses_only_valid_positions(workflow_setup):
     def evaluate(snap, inputs):
         if inputs.subject.unit_id == "u1":
             raise Rejected(Problem("division_by_zero", "除数为零"))
-        return 7
+        return {"out": 7}
 
     formulas.evaluate.side_effect = evaluate
     graph = Graph(
@@ -297,7 +300,7 @@ def test_serial_formula_slot_and_original_queue_expiry(workflow_setup, field: st
             calls.append(snap.run_id)
         entered.set()
         assert release.wait(4)
-        return 1
+        return {"out": 1}
 
     formulas.evaluate.side_effect = evaluate
     wid, rev = _ready(svc, replace(_filters(), result_seconds=5))
@@ -361,7 +364,7 @@ def test_ascending_weight_near_max_keeps_fraction_before_stable_tie_break(workfl
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
-    formulas.evaluate.side_effect = lambda snap, i: vals[i.subject]
+    formulas.evaluate.side_effect = lambda snap, i: {"out": vals[i.subject]}
     graph = Graph(
         (
             _n("source", SourceNode("source", "s")),
@@ -374,3 +377,115 @@ def test_ascending_weight_near_max_keeps_fraction_before_stable_tie_break(workfl
     assert _finished(svc, r.run_id).status == "succeeded"
     members = svc.members(svc.results(r.run_id).items[-1].result_id).items
     assert [m.subject for m in members] == [c, b, a] and members[1].score == pytest.approx(1e-18, abs=1e-32)
+
+
+@pytest.mark.parametrize(
+    ("inner", "outer", "expected"),
+    [
+        ("all", "all", False),
+        ("all", "any", False),
+        ("any", "all", False),
+        ("any", "any", True),
+    ],
+)
+def test_multi_output_condition_combines_before_other_conditions(workflow_setup, inner, outer, expected):
+    from contracts.formulas import FormulaUse
+    from factors import FormulaService, initialize_tables
+
+    svc, db, sources, market, _, _, _, clock = workflow_setup
+    with db.write() as tx:
+        initialize_tables(tx)
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = formulas
+    formulas.save_formula(
+        Definition("multi", "多输出", "甲:1;乙:-1;", (), (Output("甲", "number"), Output("乙", "number"))), "formula"
+    )
+    selection = FormulaUse("multi", ("甲", "乙"), {}, USE.inputs)
+    config = FilterNode(
+        "filter",
+        (
+            FormulaCondition(selection, {"甲": Comparison("ge", 1), "乙": Comparison("between", -0.5, 0.5)}, inner),
+            FormulaCondition(
+                FormulaUse("multi", ("甲",), {}, USE.inputs),
+                {"甲": Comparison("gt", 2)},
+                "all",
+            ),
+        ),
+        outer,
+    )
+    graph = Graph((_n("src", SourceNode("source", "s")), _n("filter", config)), (Edge("e", "src", "filter"),))
+    sources.candidates.side_effect = lambda s, d, deadline: SourceResult(
+        s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
+    )
+    wid, revision = _ready(svc, graph)
+    saved = svc.get_revision(wid, revision).graph.nodes[1].config
+    assert saved == config and len(saved.conditions) == 2
+    run = svc.trigger(wid, revision, "run", "manual")
+    assert _finished(svc, run.run_id).status == "succeeded"
+    state = next(s for s in svc.results(run.run_id).items if s.node_id == "filter")
+    assert (state.total, state.rejected_total) == (int(expected), int(not expected))
+    (member,) = svc.members(state.result_id, rejected=not expected).items
+    assert member.conditions == (inner == "any", False)
+    snapshots = [formulas.get_snapshot(sid) for sid in state.snapshot_ids]
+    multi_snapshot = next(s for s in snapshots if len(s.use.outputs) == 2)
+    assert multi_snapshot.use == selection
+    assert member.outputs[multi_snapshot.snapshot_id] == {"甲": 1, "乙": -1}
+    market.history.assert_not_called()
+    market.quote.assert_not_called()
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_setup, fail):
+    from unittest.mock import Mock
+
+    from contracts.formulas import FormulaUse
+    from factors import FormulaService, initialize_tables
+
+    svc, db, sources, _, _, _, _, clock = workflow_setup
+    with db.write() as tx:
+        initialize_tables(tx)
+    formulas = FormulaService(db, WorkflowReferences())
+    svc.formulas = Mock(wraps=formulas)
+    formulas.save_formula(
+        Definition(
+            "multi",
+            "多输出",
+            "甲:1;乙:1/0;" if fail else "甲:1;乙:-1;",
+            (),
+            (Output("甲", "number"), Output("乙", "number")),
+        ),
+        "formula",
+    )
+    selection = FormulaUse("multi", ("甲", "乙"), {}, USE.inputs)
+    config = FilterNode(
+        "filter",
+        (
+            FormulaCondition(
+                selection, {"甲": Comparison("eq", 1), "乙": Comparison("between", -1, 0)}, "any" if fail else "all"
+            ),
+        ),
+        "all",
+    )
+    graph = Graph(
+        (_n("src", SourceNode("source", "s")), _n("first", config), _n("again", config)),
+        (Edge("a", "src", "first"), Edge("b", "first", "again")),
+    )
+    sources.candidates.side_effect = lambda s, d, deadline: SourceResult(
+        s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
+    )
+    wid, revision = _ready(svc, graph)
+    run = svc.trigger(wid, revision, "run", "manual")
+    _finished(svc, run.run_id)
+    states = {s.node_id: s for s in svc.results(run.run_id).items}
+    svc.formulas.evaluate.assert_called_once()
+    svc.formulas.snapshot.assert_called_once()
+    if fail:
+        assert states["first"].status == "not_computable"
+        assert states["again"].status == "blocked"
+        (member,) = svc.members(states["first"].result_id, skipped=True).items
+        assert member.problem.output == "乙" and member.conditions == ()
+    else:
+        assert states["again"].status == "succeeded"
+        (member,) = svc.members(states["again"].result_id).items
+        assert member.conditions == (True,)
+        assert list(member.outputs.values()) == [{"甲": 1, "乙": -1}]

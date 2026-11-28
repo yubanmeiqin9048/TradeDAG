@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from sqlite3 import Connection
-from typing import Literal, Protocol
+from typing import Annotated, Literal, Protocol
+
+from pydantic import Field
 
 from .common import PositionKey, Subject
 from .data import History, InputSpec, Quote, SecurityFacts
@@ -52,13 +54,13 @@ class Definition:
 @dataclass(frozen=True)
 class FormulaUse:
     """
-    节点保存的选定输出、复制后的实际参数及输入规范。
+    一次公式引用选择多个命名输出，共用实际参数和输入规范；输出顺序用于展示，不表示排序优先级。
     """
 
-    formula_id: str
-    output: str
-    parameters: dict[str, float]
-    inputs: InputSpec
+    formula_id: Annotated[str, Field(description="公式身份")]
+    outputs: Annotated[tuple[str, ...], Field(description="非空且不重复的选定输出名称", min_length=1)]
+    parameters: Annotated[dict[str, float], Field(description="所有输出共用的显式实际参数")]
+    inputs: Annotated[InputSpec, Field(description="所有输出共用的行情输入规范")]
 
 
 @dataclass(frozen=True)
@@ -141,4 +143,4 @@ class Formulas(Protocol):
     def validate_use(self, tx: Connection, use: FormulaUse, context: Literal["candidate", "position"]) -> None: ...
     def snapshot(self, tx: Connection, run_id: str, use: FormulaUse) -> FormulaSnapshot: ...
     def dependencies(self, definition: Definition, use: FormulaUse) -> Dependencies: ...
-    def evaluate(self, snapshot: FormulaSnapshot, inputs: FormulaInputs) -> float: ...
+    def evaluate(self, snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, float]: ...

@@ -36,15 +36,40 @@ class PositionsNode:
 
 
 @dataclass(frozen=True)
-class Condition:
+class Comparison:
     """
-    对公式、最近一次排序的原分数或原名次作数值判断。
+    一项数值的阈值或闭区间要求；仅 between 使用上限且包含两个端点。
     """
 
-    value: FormulaUse | Literal["score", "rank"]
-    operator: Literal["eq", "ne", "gt", "ge", "lt", "le", "between"]
-    threshold: float
-    upper: float | None = None
+    operator: Annotated[Literal["eq", "ne", "gt", "ge", "lt", "le", "between"], Field(description="比较运算符")]
+    threshold: Annotated[float, Field(description="阈值，或闭区间下限；单位与对应输出一致")]
+    upper: Annotated[float | None, Field(description="闭区间上限；其他运算符必须为空")] = None
+
+
+@dataclass(frozen=True)
+class FormulaCondition:
+    """
+    同一公式的各个选定输出分别比较，合并为一个条件结果；任一输出不可计算则整个条件不可计算。
+    """
+
+    use: Annotated[FormulaUse, Field(description="共用参数与输入的公式引用")]
+    comparisons: Annotated[dict[str, Comparison], Field(description="输出名到比较规则，名称必须与引用的输出完全一致")]
+    combine: Annotated[Literal["all", "any"], Field(description="所选输出全部或任一满足；独立于节点条件组合")]
+    kind: Literal["formula"] = "formula"
+
+
+@dataclass(frozen=True)
+class ScalarCondition:
+    """
+    对本路径最近一次排序的原分数或原名次作数值判断。
+    """
+
+    value: Annotated[Literal["score", "rank"], Field(description="本路径可用的排序得分或名次")]
+    comparison: Annotated[Comparison, Field(description="对得分或名次的比较规则")]
+    kind: Literal["scalar"] = "scalar"
+
+
+type Condition = Annotated[FormulaCondition | ScalarCondition, Field(discriminator="kind")]
 
 
 @dataclass(frozen=True)
@@ -284,7 +309,10 @@ class Member:
 
     subject: Subject
     source_ids: tuple[str, ...]
-    outputs: dict[str, float]
+    outputs: Annotated[
+        dict[str, dict[str, float]],
+        Field(description="按公式快照身份及输出名称保存数值，不按当前公式重算"),
+    ]
     conditions: tuple[bool, ...]
     score: float | None
     rank: int | None

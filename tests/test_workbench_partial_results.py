@@ -12,9 +12,17 @@ import pytest
 from contracts.common import Problem, Rejected, Security
 from contracts.data import Quote, SourceResult, Stamp
 from contracts.formulas import Dependencies
-from contracts.workflows import Condition, Edge, FilterNode, Graph, Member, SetNode
+from contracts.workflows import (
+    Comparison,
+    Edge,
+    FilterNode,
+    FormulaCondition,
+    Graph,
+    Member,
+    SetNode,
+)
 from factors.engine import evaluate
-from factors.validation import select
+from factors.validation import dependencies, select
 from scheduler.calculation import Evidence, calculate
 from scheduler.collections import combine
 from scheduler.store import dump, load
@@ -44,7 +52,7 @@ def _member(security, problem=None):
 )
 def test_set_operations_keep_unknown_distinct_from_absent(operation, left, right, expected):
     unknown = _member(BAD, Problem("missing_input", "缺少现价", node_id="filter", subject=BAD))
-    unknown = replace(unknown, outputs={"old": 123})
+    unknown = replace(unknown, outputs={"old": {"out": 123}})
     states = {"valid": (_member(BAD),), "unknown": (unknown,), "absent": ()}
     result = combine(
         SetNode("set", operation, "a" if operation == "difference" else None), {"a": states[left], "b": states[right]}
@@ -72,7 +80,7 @@ def test_partial_branch_merges_only_proven_members(workflow_setup, operation, va
     def evaluate(snapshot, inputs):
         if inputs.subject == BAD:
             raise Rejected(Problem("missing_input", "缺少现价"))
-        return value
+        return {"out": value}
 
     formulas.evaluate.side_effect = evaluate
     filters = _filters()
@@ -110,7 +118,7 @@ def test_difference_does_not_reintroduce_skipped_member_and_api_keeps_reason(wor
     def evaluate(snapshot, inputs):
         if inputs.subject == BAD:
             raise Rejected(Problem("missing_input", "缺少现价"))
-        return -1
+        return {"out": -1}
 
     formulas.evaluate.side_effect = evaluate
     graph = _filters()
@@ -152,7 +160,7 @@ def test_input_collection_only_skips_member_scoped_missing_data(workflow_setup, 
     svc, formulas = _prepare(workflow_setup)
     market, clock = workflow_setup[3], workflow_setup[-1]
     formulas.dependencies.return_value = Dependencies((), ("last",), (), 0)
-    formulas.evaluate.return_value = 1
+    formulas.evaluate.return_value = {"out": 1}
 
     def quote(security, deadline):
         if security == BAD:
@@ -190,7 +198,7 @@ def test_dynainfo_limit_read_failure_blocks_node_but_missing_limit_only_skips_me
         return replace(snap, definition=replace(snap.definition, text="out:DYNAINFO(26);"))
 
     formulas.snapshot.side_effect = snapshot
-    formulas.dependencies.side_effect = lambda definition, use: select(definition, use).deps
+    formulas.dependencies.side_effect = lambda definition, use: dependencies(select(definition, use))
     formulas.evaluate.side_effect = evaluate
 
     def quote(security, deadline):
@@ -258,7 +266,7 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
     service = Mock()
     service.clock.now.return_value = NOW + timedelta(seconds=60 if expiry == "queue" else 59)
     service.market.quote.side_effect = lambda security, deadline: quotes[security]
-    service.formulas.dependencies.side_effect = lambda definition, use: select(definition, use).deps
+    service.formulas.dependencies.side_effect = lambda definition, use: dependencies(select(definition, use))
 
     def compute(snap, inputs):
         if inputs.subject == BAD:
@@ -266,7 +274,11 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
         return evaluate(snap, inputs)
 
     service.formulas.evaluate.side_effect = compute
-    config = FilterNode("filter", (Condition(snapshot.use, "ge", 0),), "all")
+    config = FilterNode(
+        "filter",
+        (FormulaCondition(snapshot.use, {name: Comparison("ge", 0, None) for name in snapshot.use.outputs}, "all"),),
+        "all",
+    )
     members = tuple(_member(s) for s in ((BAD, SEC) if missing_first else (SEC, BAD)))
 
     def check() -> None:
@@ -284,7 +296,7 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
             service.formulas.evaluate.assert_not_called()
     else:
         valid, skipped = run()
-        assert valid.subject == SEC and valid.outputs[snapshot.snapshot_id] == 7
+        assert valid.subject == SEC and valid.outputs[snapshot.snapshot_id] == {"结果": 7}
         assert skipped.subject == BAD and skipped.problem is not None and skipped.problem.code == "missing_input"
         assert evidence.deadline == NOW + timedelta(seconds=119)
         assert tuple(evidence.stamps) == (SEC.code,)

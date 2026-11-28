@@ -9,10 +9,11 @@ from dataclasses import replace
 from statistics import stdev
 
 from contracts.common import PositionKey, Problem, Rejected
-from contracts.formulas import FormulaInputs, FormulaSnapshot
+from contracts.data import Bar
+from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse
 
 from .language import CURRENT, FACTS, HISTORY, POSITION, TEXT_FUNCTIONS, Expr
-from .validation import select
+from .validation import Selection, select
 
 type Cell = float | Problem
 BINARY: dict[str, Callable[[float, float], float]] = {
@@ -180,22 +181,14 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
     return result
 
 
-def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> float:
-    """
-    只消费指定证券在固定窗口最后一根的结果；最终值无效时拒绝而不寻找更早的值。
-    """
-    use = snapshot.use
-    try:
-        plan = select(snapshot.definition, use)
-    except Rejected as exc:
-        raise Rejected(replace(exc.problem, subject=inputs.subject)) from exc
+def _validate_inputs(plan: Selection, use: FormulaUse, output: str, inputs: FormulaInputs) -> tuple[Bar, ...]:
     root = plan.root
     security = inputs.subject.security if isinstance(inputs.subject, PositionKey) else inputs.subject
     location = Problem(
         "missing_input",
         "所需输入缺失或与对象不匹配",
         formula_id=use.formula_id,
-        output=use.output,
+        output=output,
         subject=inputs.subject,
         line=root.token.line,
         column=root.token.column,
@@ -246,6 +239,33 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> float:
         raise Rejected(replace(location, field="facts"))
     if "return_pct" in plan.deps.position_fields and (inputs.current is None or inputs.current.last is None):
         raise Rejected(replace(location, field="last"))
+    return bars
+
+
+def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, float]:
+    """
+    一次编译、固定输入并共享中间序列，返回全部所选输出的末值；任一不可计算则拒绝整次引用。
+    """
+    use = snapshot.use
+    try:
+        plans = select(snapshot.definition, use)
+    except Rejected as exc:
+        raise Rejected(replace(exc.problem, subject=inputs.subject)) from exc
+    bars = ()
+    problems = []
+    for output, plan in plans.items():
+        try:
+            selected_bars = _validate_inputs(plan, use, output, inputs)
+        except Rejected as exc:
+            problems.append(exc.problem)
+            continue
+        if selected_bars:
+            bars = selected_bars
+    if problems:
+        # 后选输出的公共来源失败不能被先选输出的单股缺数据掩盖。
+        member_failures = {"missing_input", "expired", "history_short", "warmup_short"}
+        raise Rejected(next((p for p in problems if p.code not in member_failures), problems[0]))
+    security = inputs.subject.security if isinstance(inputs.subject, PositionKey) else inputs.subject
     width = len(bars) or 1
     memo: dict[Expr, Sequence[Cell]] = {}
 
@@ -256,7 +276,7 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> float:
             "missing_input",
             "所需输入字段缺失",
             formula_id=use.formula_id,
-            output=use.output,
+            output=output,
             subject=inputs.subject,
             line=node.token.line,
             column=node.token.column,
@@ -306,9 +326,25 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> float:
         memo[node] = values
         return values
 
-    value = series(root)[-1]
-    if isinstance(value, Problem):
-        raise Rejected(value)
-    if next(o.kind for o in snapshot.definition.outputs if o.name == use.output) == "signal" and value not in (0, 1):
-        raise Rejected(replace(location, code="invalid", message="信号最终值必须为 0 或 1"))
-    return value
+    values = {}
+    kinds = {o.name: o.kind for o in snapshot.definition.outputs}
+    for output, plan in plans.items():
+        value = series(plan.root)[-1]
+        if isinstance(value, Problem):
+            raise Rejected(replace(value, output=output))
+        if kinds[output] == "signal" and value not in (0, 1):
+            root = plan.root
+            raise Rejected(
+                Problem(
+                    "invalid",
+                    "信号最终值必须为 0 或 1",
+                    formula_id=use.formula_id,
+                    output=output,
+                    subject=inputs.subject,
+                    line=root.token.line,
+                    column=root.token.column,
+                    function=root.op,
+                )
+            )
+        values[output] = value
+    return values

@@ -1020,12 +1020,9 @@ function Members({ result, title }: { result: NodeResult; title: string }) {
   const snapshotIds = Array.from(
     new Set(list.flatMap((m) => Object.keys(m.outputs ?? {}))),
   );
-  const outputs = snapshotIds.flatMap<{ id: string; name: string | null }>((id) => {
-    const names = Array.from(new Set(list.flatMap((m) => {
-      const value = m.outputs[id];
-      return typeof value === "object" && value ? Object.keys(value) : [];
-    })));
-    return names.length ? names.map((name) => ({ id, name })) : [{ id, name: null }];
+  const outputs = snapshotIds.flatMap((id) => {
+    const names = Array.from(new Set(list.flatMap((m) => Object.keys(m.outputs[id] ?? {}))));
+    return names.map((name) => ({ id, name }));
   });
   const snaps = usePoll(
     (s) =>
@@ -1034,14 +1031,13 @@ function Members({ result, title }: { result: NodeResult; title: string }) {
       ),
     [snapshotIds.join()],
   );
-  const colName = (id: string, output: string | null) => {
+  const colName = (id: string, output: string) => {
     const sn = snaps.data?.find((x) => x?.snapshot_id === id);
     if (!sn) return shortId(id, "#");
     const d = sn.definition;
     const name = d.name.split(" · ").pop() || d.name;
     const args = d.parameters.map((p) => sn.use.parameters[p.name] ?? p.default);
-    const nameOfOutput = output ?? ("output" in sn.use ? sn.use.output : "");
-    const out = d.outputs.length > 1 ? `.${nameOfOutput}` : "";
+    const out = d.outputs.length > 1 ? `.${output}` : "";
     return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
   };
 
@@ -1077,7 +1073,7 @@ function Members({ result, title }: { result: NodeResult; title: string }) {
               {hasRank && <th>排名</th>}
               {hasScore && <th>得分</th>}
               {outputs.map((o) => (
-                <th key={`${o.id}:${o.name ?? ""}`} title={colName(o.id, o.name)} className="max-w-48 truncate">
+                <th key={`${o.id}:${o.name}`} title={colName(o.id, o.name)} className="max-w-48 truncate">
                   {colName(o.id, o.name)}
                 </th>
               ))}
@@ -1109,10 +1105,9 @@ function Members({ result, title }: { result: NodeResult; title: string }) {
                   </td>
                 )}
                 {outputs.map((o) => {
-                  const value = m.outputs[o.id];
-                  const v = typeof value === "object" && value ? value[o.name ?? ""] : value;
+                  const v = m.outputs[o.id]?.[o.name];
                   return (
-                    <td key={`${o.id}:${o.name ?? ""}`} className="font-mono" title={v == null ? undefined : String(v)}>
+                    <td key={`${o.id}:${o.name}`} className="font-mono" title={v == null ? undefined : String(v)}>
                       {num(v)}
                     </td>
                   );

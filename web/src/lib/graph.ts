@@ -13,6 +13,8 @@ export type NodeConfig = DraftNode["config"];
 export type NodeKind = NodeConfig["kind"];
 export type Edge = S["Edge"];
 export type FormulaUse = S["FormulaUse"];
+export type Comparison = S["Comparison"];
+export type FormulaCondition = S["FormulaCondition"];
 export type InputSpec = S["InputSpec"];
 export type TradeRule = S["TradeRule-Input"];
 
@@ -61,10 +63,18 @@ export function defaultInputs(): InputSpec {
 export function emptyUse(): FormulaUse {
   return {
     formula_id: "",
-    output: "",
+    outputs: [],
     parameters: {},
     inputs: defaultInputs(),
   };
+}
+
+export function defaultComparison(): Comparison {
+  return { operator: "gt", threshold: 0, upper: null };
+}
+
+export function emptyCondition(): FormulaCondition {
+  return { kind: "formula", use: emptyUse(), comparisons: {}, combine: "all" };
 }
 
 export function defaultRule(): TradeRule {
@@ -93,9 +103,7 @@ export function defaultConfig(kind: NodeKind): NodeConfig {
       return {
         kind,
         combine: "all",
-        conditions: [
-          { value: emptyUse(), operator: "gt", threshold: 0, upper: null },
-        ],
+        conditions: [emptyCondition()],
       };
     case "set":
       return { kind, operation: "union", primary_node_id: null };
@@ -173,7 +181,15 @@ const decimal = (v: unknown): number | null => {
   const n = Number(v);
   return Number.isFinite(n) ? n : NaN;
 };
-const useMissing = (u: FormulaUse) => !u.formula_id.trim() || !u.output.trim();
+const useMissing = (u: FormulaUse) => {
+  const outputs = u.outputs;
+  return (
+    !u.formula_id.trim() ||
+    !outputs.length ||
+    outputs.some((o) => !o.trim()) ||
+    new Set(outputs).size !== outputs.length
+  );
+};
 
 function scheduleIssues(g: Graph, out: Issue[]) {
   const run = g.run_seconds ?? 300;
@@ -225,24 +241,28 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[]) {
   if (c.kind === "filter") {
     if (!c.conditions.length) at("至少需要一个条件", "conditions");
     for (const cond of c.conditions) {
-      if (typeof cond.value === "string") {
-        if (
-          (cond.value === "score" && !prev.scored) ||
-          (cond.value === "rank" && !prev.ranked)
-        ) {
+      if (cond.kind === "scalar") {
+        if ((cond.value === "score" && !prev.scored) || (cond.value === "rank" && !prev.ranked)) {
           at("须有本路径可用的排序依据", "value");
         }
-      } else if (useMissing(cond.value)) {
-        at("须选择公式与输出", "value");
+      } else {
+        if (useMissing(cond.use)) at("须选择公式与输出", "use");
+        const names = Object.keys(cond.comparisons);
+        if (names.length !== cond.use.outputs.length || names.some((name) => !cond.use.outputs.includes(name))) {
+          at("每个选定输出必须且只能配置一条比较规则", "comparisons");
+        }
       }
-      const upper = cond.upper ?? null;
-      if (
-        !finite(cond.threshold) ||
-        (cond.operator === "between" &&
-          (upper === null || !finite(upper) || upper < cond.threshold)) ||
-        (cond.operator !== "between" && upper !== null)
-      ) {
-        at("阈值或闭区间无效", "threshold");
+      const comparisons = cond.kind === "formula" ? Object.values(cond.comparisons) : [cond.comparison];
+      for (const comparison of comparisons) {
+        const upper = comparison.upper ?? null;
+        if (
+          !finite(comparison.threshold) ||
+          (comparison.operator === "between" &&
+            (upper === null || !finite(upper) || upper < comparison.threshold)) ||
+          (comparison.operator !== "between" && upper !== null)
+        ) {
+          at("阈值或闭区间无效", "comparisons");
+        }
       }
     }
   } else if (c.kind === "sort") {
@@ -255,6 +275,7 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[]) {
       at("排序项、方向或权重无效", "terms");
     }
     if (c.terms.some((t) => useMissing(t.use))) at("须选择公式与输出", "terms");
+    if (c.terms.some((t) => t.use.outputs.length > 1)) at("每个排序项须选择一个输出", "terms");
   } else if (c.kind === "take") {
     if (!Number.isInteger(c.count) || c.count < 0)
       at("截取数量不能为负", "count");

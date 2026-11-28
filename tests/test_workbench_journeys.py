@@ -164,7 +164,7 @@ class Scene:
         )
         return {
             "formula_id": "value",
-            "output": "值",
+            "outputs": ["值"],
             "parameters": {},
             "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
         }
@@ -190,7 +190,14 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
             "union": {"kind": "set", "operation": "union", "primary_node_id": None},
             "filter": {
                 "kind": "filter",
-                "conditions": [{"value": use, "operator": "ge", "threshold": 10}],
+                "conditions": [
+                    {
+                        "kind": "formula",
+                        "use": use,
+                        "comparisons": {"值": {"operator": "ge", "threshold": 10}},
+                        "combine": "all",
+                    }
+                ],
                 "combine": "all",
             },
             "sort": {

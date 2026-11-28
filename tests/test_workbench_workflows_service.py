@@ -66,10 +66,11 @@ def test_complete_batch_and_historical_original_rank(workflow_setup):
     from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output
     from contracts.workflows import (
         BuyNode,
-        Condition,
+        Comparison,
         Edge,
         FilterNode,
         Pricing,
+        ScalarCondition,
         SetNode,
         SortNode,
         SortTerm,
@@ -83,13 +84,13 @@ def test_complete_batch_and_historical_original_rank(workflow_setup):
     sources.candidates.side_effect = lambda s, d, deadline: SourceResult(
         s, d, "ready", tuple(stocks if s == "a" else stocks[1:]), now, snapshot_id="source-snapshot"
     )
-    use = FormulaUse("f", "n", {}, InputSpec("day", "none", False, 1))
-    const = FormulaUse("c", "n", {}, use.inputs)
+    use = FormulaUse("f", ("n",), {}, InputSpec("day", "none", False, 1))
+    const = FormulaUse("c", ("n",), {}, use.inputs)
     formulas.snapshot.side_effect = lambda tx, r, u: FormulaSnapshot(
         "snap" + u.formula_id, r, Definition(u.formula_id, "公式", "n:1;", (), (Output("n", "number"),)), u
     )
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
-    formulas.evaluate.side_effect = lambda snap, i: 2 if snap.use == const else int(i.subject.code)
+    formulas.evaluate.side_effect = lambda snap, i: {"n": 2 if snap.use == const else int(i.subject.code)}
     ledger.units.return_value = (SimpleNamespace(unit_id="unit", archived=False),)
     cfg = [
         SourceNode("source", "a"),
@@ -97,7 +98,7 @@ def test_complete_batch_and_historical_original_rank(workflow_setup):
         SetNode("set", "union", None),
         SortNode("sort", "weighted", (SortTerm(use, "ascending", 1), SortTerm(const, "descending", 1))),
         TakeNode("take", 2),
-        FilterNode("filter", (Condition("rank", "eq", 2),), "all"),
+        FilterNode("filter", (ScalarCondition("rank", Comparison("eq", 2, None)),), "all"),
         BuyNode("buy", "unit", TradeRule(0, Pricing("ask", rank=1))),
     ]
     graph = Graph(

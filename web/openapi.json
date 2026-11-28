@@ -6361,25 +6361,11 @@
         "title": "BuyNode",
         "type": "object"
       },
-      "Condition": {
-        "description": "对公式、最近一次排序的原分数或原名次作数值判断。",
+      "Comparison": {
+        "description": "一项数值的阈值或闭区间要求；仅 between 使用上限且包含两个端点。",
         "properties": {
-          "value": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FormulaUse"
-              },
-              {
-                "enum": [
-                  "score",
-                  "rank"
-                ],
-                "type": "string"
-              }
-            ],
-            "title": "Value"
-          },
           "operator": {
+            "description": "比较运算符",
             "enum": [
               "eq",
               "ne",
@@ -6393,6 +6379,7 @@
             "type": "string"
           },
           "threshold": {
+            "description": "阈值，或闭区间下限；单位与对应输出一致",
             "title": "Threshold",
             "type": "number"
           },
@@ -6406,16 +6393,33 @@
               }
             ],
             "default": null,
+            "description": "闭区间上限；其他运算符必须为空",
             "title": "Upper"
           }
         },
         "required": [
-          "value",
           "operator",
           "threshold"
         ],
-        "title": "Condition",
+        "title": "Comparison",
         "type": "object"
+      },
+      "Condition": {
+        "discriminator": {
+          "mapping": {
+            "formula": "#/components/schemas/FormulaCondition",
+            "scalar": "#/components/schemas/ScalarCondition"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/FormulaCondition"
+          },
+          {
+            "$ref": "#/components/schemas/ScalarCondition"
+          }
+        ]
       },
       "ConnectionSettings": {
         "additionalProperties": false,
@@ -6760,6 +6764,45 @@
         "title": "FilterNode",
         "type": "object"
       },
+      "FormulaCondition": {
+        "description": "同一公式的各个选定输出分别比较，合并为一个条件结果；任一输出不可计算则整个条件不可计算。",
+        "properties": {
+          "use": {
+            "$ref": "#/components/schemas/FormulaUse",
+            "description": "共用参数与输入的公式引用"
+          },
+          "comparisons": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Comparison"
+            },
+            "description": "输出名到比较规则，名称必须与引用的输出完全一致",
+            "title": "Comparisons",
+            "type": "object"
+          },
+          "combine": {
+            "description": "所选输出全部或任一满足；独立于节点条件组合",
+            "enum": [
+              "all",
+              "any"
+            ],
+            "title": "Combine",
+            "type": "string"
+          },
+          "kind": {
+            "const": "formula",
+            "default": "formula",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "use",
+          "comparisons",
+          "combine"
+        ],
+        "title": "FormulaCondition",
+        "type": "object"
+      },
       "FormulaSnapshot": {
         "description": "轮次内固定的公式内容及引用；历史按 snapshot_id 读取而非重算。",
         "properties": {
@@ -6788,30 +6831,38 @@
         "type": "object"
       },
       "FormulaUse": {
-        "description": "节点保存的选定输出、复制后的实际参数及输入规范。",
+        "description": "一次公式引用选择多个命名输出，共用实际参数和输入规范；输出顺序用于展示，不表示排序优先级。",
         "properties": {
           "formula_id": {
+            "description": "公式身份",
             "title": "Formula Id",
             "type": "string"
           },
-          "output": {
-            "title": "Output",
-            "type": "string"
+          "outputs": {
+            "description": "非空且不重复的选定输出名称",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Outputs",
+            "type": "array"
           },
           "parameters": {
             "additionalProperties": {
               "type": "number"
             },
+            "description": "所有输出共用的显式实际参数",
             "title": "Parameters",
             "type": "object"
           },
           "inputs": {
-            "$ref": "#/components/schemas/InputSpec"
+            "$ref": "#/components/schemas/InputSpec",
+            "description": "所有输出共用的行情输入规范"
           }
         },
         "required": [
           "formula_id",
-          "output",
+          "outputs",
           "parameters",
           "inputs"
         ],
@@ -7111,8 +7162,12 @@
           },
           "outputs": {
             "additionalProperties": {
-              "type": "number"
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
             },
+            "description": "按公式快照身份及输出名称保存数值，不按当前公式重算",
             "title": "Outputs",
             "type": "object"
           },
@@ -9134,6 +9189,36 @@
         "title": "SaveGraph",
         "type": "object"
       },
+      "ScalarCondition": {
+        "description": "对本路径最近一次排序的原分数或原名次作数值判断。",
+        "properties": {
+          "value": {
+            "description": "本路径可用的排序得分或名次",
+            "enum": [
+              "score",
+              "rank"
+            ],
+            "title": "Value",
+            "type": "string"
+          },
+          "comparison": {
+            "$ref": "#/components/schemas/Comparison",
+            "description": "对得分或名次的比较规则"
+          },
+          "kind": {
+            "const": "scalar",
+            "default": "scalar",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "comparison"
+        ],
+        "title": "ScalarCondition",
+        "type": "object"
+      },
       "Security-Input": {
         "additionalProperties": false,
         "description": "候选按市场和六位代码区分，不使用名称或来源作为身份。",
@@ -9879,10 +9964,13 @@
         "additionalProperties": false,
         "description": "试算使用的实际口径和采集依据。",
         "properties": {
-          "value": {
-            "description": "双精度计算值，信号只能为零或一",
-            "title": "Value",
-            "type": "number"
+          "outputs": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "选定输出名到双精度计算值；信号只能为零或一",
+            "title": "Outputs",
+            "type": "object"
           },
           "use": {
             "$ref": "#/components/schemas/FormulaUse",
@@ -9898,7 +9986,7 @@
           }
         },
         "required": [
-          "value",
+          "outputs",
           "use",
           "inputs"
         ],

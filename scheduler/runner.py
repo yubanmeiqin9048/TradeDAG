@@ -56,7 +56,7 @@ class Round:
         svc = self.service
         r = self.run
         rows: dict[str, tuple[Member, ...]] = {}
-        cache: dict[tuple, float] = {}
+        cache: dict[tuple, dict[str, float]] = {}
         next_read: dict[str, datetime] = {}
         steps = analyze(self.graph)
         trades = {s.node.node_id for s in steps if isinstance(s.node.config, (BuyNode, SellNode))}
@@ -253,7 +253,7 @@ class Round:
             raise Rejected(Problem("expired", "本轮输入已过原期限"))
 
     def _execute(
-        self, s: Step, rows: dict[str, tuple[Member, ...]], cache: dict[tuple, float], e: Evidence
+        self, s: Step, rows: dict[str, tuple[Member, ...]], cache: dict[tuple, dict[str, float]], e: Evidence
     ) -> tuple[Member, ...] | SourceResult:
         svc = self.service
         c = s.node.config

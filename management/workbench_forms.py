@@ -90,7 +90,7 @@ class TrialValue(Form):
     试算使用的实际口径和采集依据。
     """
 
-    value: float = Field(description="双精度计算值，信号只能为零或一")
+    outputs: dict[str, float] = Field(description="选定输出名到双精度计算值；信号只能为零或一")
     use: FormulaUse = Field(description="本次实际输入规范及参数")
     inputs: tuple[Stamp, ...] = Field(description="已固定输入的采集依据")
 

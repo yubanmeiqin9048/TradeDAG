@@ -6,8 +6,8 @@ from dataclasses import replace
 from math import fsum, isfinite
 
 from contracts.common import PositionKey, Subject
-from contracts.formulas import FormulaSnapshot, FormulaUse
-from contracts.workflows import Condition, FilterNode, Member, SetNode, SortNode
+from contracts.formulas import FormulaSnapshot
+from contracts.workflows import Comparison, FilterNode, FormulaCondition, Member, SetNode, SortNode
 from scheduler.store import dump
 
 
@@ -59,7 +59,7 @@ def combine(c: SetNode, inputs: dict[str, tuple[Member, ...]]) -> tuple[Member, 
     return tuple(rows)
 
 
-def _test(c: Condition, value: float) -> bool:
+def _test(c: Comparison, value: float) -> bool:
     match c.operator:
         case "eq":
             return value == c.threshold
@@ -87,14 +87,15 @@ def evaluate_conditions(
     for m in rows:
         checks = []
         for item in c.conditions:
-            if isinstance(item.value, FormulaUse):
-                value = m.outputs[snapshots[dump(item.value)].snapshot_id]
+            if isinstance(item, FormulaCondition):
+                values = m.outputs[snapshots[dump(item.use)].snapshot_id]
+                matches = [_test(item.comparisons[name], values[name]) for name in item.use.outputs]
+                checks.append(all(matches) if item.combine == "all" else any(matches))
             else:
                 value = m.rank if item.value == "rank" else m.score
-            # analyze 已保证 rank/score 在本路径可用；为空属于不变量破坏，不能以 -O 下消失的 assert 守护。
-            if value is None:
-                raise RuntimeError("筛选条件引用的排名或评分不可用")
-            checks.append(_test(item, value))
+                if value is None:
+                    raise RuntimeError("筛选条件引用的排名或评分不可用")
+                checks.append(_test(item.comparison, value))
         result.append(replace(m, conditions=tuple(checks)))
     return tuple(result)
 
@@ -116,9 +117,9 @@ def rank(
     if not rows:
         return ()
     terms = [t for t in c.terms if t.weight]
-    keys = [snapshots[dump(t.use)].snapshot_id for t in terms]
+    keys = [(snapshots[dump(t.use)].snapshot_id, t.use.outputs[0]) for t in terms]
     ranges = (
-        [(min(m.outputs[k] for m in rows), max(m.outputs[k] for m in rows)) for k in keys]
+        [(min(m.outputs[k[0]][k[1]] for m in rows), max(m.outputs[k[0]][k[1]] for m in rows)) for k in keys]
         if c.method == "weighted"
         else []
     )
@@ -126,7 +127,7 @@ def rank(
     weights = [t.weight / largest for t in terms]
     records = []
     for m in rows:
-        values = [m.outputs[k] for k in keys]
+        values = [m.outputs[k[0]][k[1]] for k in keys]
         score = None
         if c.method == "weighted":
             # 越小越好直接用 (max-x)/(max-min)，不能用 1 减已舍入的比值。

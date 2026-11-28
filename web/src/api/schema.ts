@@ -1261,25 +1261,29 @@ export interface components {
             rule: components["schemas"]["TradeRule-Output"];
         };
         /**
-         * Condition
-         * @description 对公式、最近一次排序的原分数或原名次作数值判断。
+         * Comparison
+         * @description 一项数值的阈值或闭区间要求；仅 between 使用上限且包含两个端点。
          */
-        Condition: {
-            /** Value */
-            value: components["schemas"]["FormulaUse"] | ("score" | "rank");
+        Comparison: {
             /**
              * Operator
+             * @description 比较运算符
              * @enum {string}
              */
             operator: "eq" | "ne" | "gt" | "ge" | "lt" | "le" | "between";
-            /** Threshold */
+            /**
+             * Threshold
+             * @description 阈值，或闭区间下限；单位与对应输出一致
+             */
             threshold: number;
             /**
              * Upper
+             * @description 闭区间上限；其他运算符必须为空
              * @default null
              */
             upper: number | null;
         };
+        Condition: components["schemas"]["FormulaCondition"] | components["schemas"]["ScalarCondition"];
         /**
          * ConnectionSettings
          * @description 可返回的非秘密连接设置。地址不得内嵌凭据，更新不隐式清除凭据。
@@ -1453,6 +1457,32 @@ export interface components {
             combine: "all" | "any";
         };
         /**
+         * FormulaCondition
+         * @description 同一公式的各个选定输出分别比较，合并为一个条件结果；任一输出不可计算则整个条件不可计算。
+         */
+        FormulaCondition: {
+            /** @description 共用参数与输入的公式引用 */
+            use: components["schemas"]["FormulaUse"];
+            /**
+             * Comparisons
+             * @description 输出名到比较规则，名称必须与引用的输出完全一致
+             */
+            comparisons: {
+                [key: string]: components["schemas"]["Comparison"];
+            };
+            /**
+             * Combine
+             * @description 所选输出全部或任一满足；独立于节点条件组合
+             * @enum {string}
+             */
+            combine: "all" | "any";
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "formula";
+        };
+        /**
          * FormulaSnapshot
          * @description 轮次内固定的公式内容及引用；历史按 snapshot_id 读取而非重算。
          */
@@ -1466,17 +1496,27 @@ export interface components {
         };
         /**
          * FormulaUse
-         * @description 节点保存的选定输出、复制后的实际参数及输入规范。
+         * @description 一次公式引用选择多个命名输出，共用实际参数和输入规范；输出顺序用于展示，不表示排序优先级。
          */
         FormulaUse: {
-            /** Formula Id */
+            /**
+             * Formula Id
+             * @description 公式身份
+             */
             formula_id: string;
-            /** Output */
-            output: string;
-            /** Parameters */
+            /**
+             * Outputs
+             * @description 非空且不重复的选定输出名称
+             */
+            outputs: string[];
+            /**
+             * Parameters
+             * @description 所有输出共用的显式实际参数
+             */
             parameters: {
                 [key: string]: number;
             };
+            /** @description 所有输出共用的行情输入规范 */
             inputs: components["schemas"]["InputSpec"];
         };
         /**
@@ -1631,9 +1671,14 @@ export interface components {
             subject: components["schemas"]["Subject-Output"];
             /** Source Ids */
             source_ids: string[];
-            /** Outputs */
+            /**
+             * Outputs
+             * @description 按公式快照身份及输出名称保存数值，不按当前公式重算
+             */
             outputs: {
-                [key: string]: number;
+                [key: string]: {
+                    [key: string]: number;
+                };
             };
             /** Conditions */
             conditions: boolean[];
@@ -2563,6 +2608,25 @@ export interface components {
             graph: components["schemas"]["Graph-Input"];
         };
         /**
+         * ScalarCondition
+         * @description 对本路径最近一次排序的原分数或原名次作数值判断。
+         */
+        ScalarCondition: {
+            /**
+             * Value
+             * @description 本路径可用的排序得分或名次
+             * @enum {string}
+             */
+            value: "score" | "rank";
+            /** @description 对得分或名次的比较规则 */
+            comparison: components["schemas"]["Comparison"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "scalar";
+        };
+        /**
          * Security
          * @description 候选按市场和六位代码区分，不使用名称或来源作为身份。
          */
@@ -2966,10 +3030,12 @@ export interface components {
          */
         TrialValue: {
             /**
-             * Value
-             * @description 双精度计算值，信号只能为零或一
+             * Outputs
+             * @description 选定输出名到双精度计算值；信号只能为零或一
              */
-            value: number;
+            outputs: {
+                [key: string]: number;
+            };
             /** @description 本次实际输入规范及参数 */
             use: components["schemas"]["FormulaUse"];
             /**

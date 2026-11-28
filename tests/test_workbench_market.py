@@ -260,7 +260,7 @@ def test_dynainfo_trial_preserves_required_quote_failure_after_cache_reuse(failu
             Mock(),
             clock,
             Trial(definition=snapshot.definition, use=snapshot.use, subject=STOCK),
-        ).value
+        ).outputs["结果"]
 
     assert trial(7) == 8.4
     if failure == "depth":
