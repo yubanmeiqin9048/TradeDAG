@@ -2,12 +2,13 @@
 通过管理路由验证分页、固定计划确认与原单核对，真实执行模块只连接合同替身。
 """
 
+from decimal import Decimal
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from contracts.execution import Batch
+from contracts.execution import Batch, Fill, OrderEvidence
 from execution_rules.api import router
 from tests.test_workbench_execution import Scene
 
@@ -32,4 +33,24 @@ def test_fixed_plan_routes_and_no_replay(tmp_path: Path):
         assert client.post(path, headers={"Idempotency-Key": "another"}).json()["order_id"] == oid
         assert client.get("orders", params={"unit_id": "u", "reconciliation": "needs_evidence"}).json()["total"] == 1
         assert client.get(f"orders/{oid}/fills").json()["items"] == []
+        now = scene.clock.now()
+        scene.execution.reconcile_order(
+            oid,
+            OrderEvidence(
+                "fill",
+                oid,
+                "007",
+                now,
+                now.date(),
+                "逐笔凭证",
+                "accepted",
+                100,
+                None,
+                (Fill("F1", oid, "007", now.date(), 100, Decimal(1000)),),
+            ),
+        )
+        fills = client.get(f"orders/{oid}/fills").json()
+        (booked,) = fills["items"]
+        assert fills["total"] == 1 and booked["broker_fill_id"] == "F1"
+        assert booked["fill_id"] != booked["broker_fill_id"]
         assert scene.terminal.sent == [oid]

@@ -2,6 +2,8 @@ from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from threading import Event, Lock
+from typing import Literal
+from unittest.mock import Mock
 
 import pytest
 
@@ -15,6 +17,7 @@ from contracts.workflows import (
     FilterNode,
     FormulaCondition,
     Graph,
+    Member,
     Node,
     PositionsNode,
     Pricing,
@@ -26,7 +29,10 @@ from contracts.workflows import (
     TakeNode,
     TradeRule,
 )
-from scheduler.store import WorkflowReferences
+from scheduler.calculation import Evidence, calculate
+from scheduler.collections import rank
+from scheduler.store import WorkflowReferences, dump
+from tests.test_workbench_execution import Clock
 from tests.test_workbench_workflows_service import _finished, _ready
 
 USE = FormulaUse("factor", ("out",), {}, InputSpec("day", "none", False, 10))
@@ -204,29 +210,35 @@ def test_all_members_incomputable_blocks_downstream(workflow_setup):
 
 
 @pytest.mark.parametrize("code", ["invalid", "unsupported", "read_failed", "timeout"])
-def test_common_failure_does_not_deliver_computed_prefix(workflow_setup, code):
-    svc, _, sources, _, formulas, *_, clock = workflow_setup
+def test_common_failure_does_not_deliver_computed_prefix(
+    code: Literal["invalid", "unsupported", "read_failed", "timeout"],
+) -> None:
+    """
+    后续成员发生公共失败时，整批计算抛出错误且不改写已传入成员。
+    """
     bad = Security("SZ", "000001")
-    sources.candidates.side_effect = None
-    sources.candidates.return_value = SourceResult(
-        "s", clock.now().date(), "ready", (SEC, bad), clock.now(), snapshot_id="source-snapshot"
+
+    service = Mock()
+    service.clock = Clock()
+    service.formulas.dependencies.return_value = Dependencies((), (), (), 0)
+    snapshot = FormulaSnapshot(
+        "snapshot", "run", Definition("factor", "值", "out:1;", (), (Output("out", "number"),)), USE
     )
-    formulas.snapshot.side_effect = _snap
-    formulas.dependencies.return_value = Dependencies((), (), (), 0)
+    rows = tuple(Member(s, (), {}, (), None, None, None, None) for s in (SEC, bad))
+    config = FilterNode("filter", (FormulaCondition(USE, {"out": Comparison("ge", 0)}, "all"),), "all")
+    evidence = Evidence(service.clock.now() + timedelta(seconds=60))
 
     def evaluate(snap, inputs):
         if inputs.subject == bad:
             raise Rejected(Problem(code, "公共错误"))
         return {"out": 1}
 
-    formulas.evaluate.side_effect = evaluate
-    wid, rev = _ready(svc, _filters())
-    run = svc.trigger(wid, rev, "common-failure", "manual")
-    _finished(svc, run.run_id)
-    _, failed, blocked = svc.results(run.run_id).items
-    assert failed.status not in ("succeeded", "partial") and blocked.status == "blocked"
-    assert failed.total == failed.skipped_total == 0
-    assert svc.members(failed.result_id).total == 0
+    service.formulas.evaluate.side_effect = evaluate
+    with pytest.raises(Rejected) as rejected:
+        calculate(service, "filter", config, rows, {dump(USE): snapshot}, {}, evidence, 60, lambda: None)
+    assert rejected.value.problem.code == code
+    assert service.formulas.evaluate.call_count == 2
+    assert all(not row.outputs and row.conditions == () for row in rows)
 
 
 def test_partial_sort_take_sell_uses_only_valid_positions(workflow_setup):
@@ -354,28 +366,17 @@ def test_disabling_authorization_while_batch_queues_does_not_fail_computation(wo
     assert _finished(svc, r.run_id).status == "succeeded"
 
 
-def test_ascending_weight_near_max_keeps_fraction_before_stable_tie_break(workflow_setup):
-    svc, _, sources, _, formulas, *_, clock = workflow_setup
+def test_ascending_weight_near_max_keeps_fraction_before_stable_tie_break() -> None:
+    """
+    直接验证极大数值下的升序归一化，微小分差不能被稳定排序抹平。
+    """
     a, b, c = (Security("SZ", f"{i:06}") for i in (1, 2, 3))
     vals = {a: 2, b: 1, c: -1e20}
-    sources.candidates.side_effect = None
-    sources.candidates.return_value = SourceResult(
-        "s", clock.now().date(), "ready", (a, b, c), clock.now(), snapshot_id="source-snapshot"
+    snapshot = FormulaSnapshot(
+        "snapshot", "run", Definition("factor", "值", "out:1;", (), (Output("out", "number"),)), USE
     )
-    formulas.snapshot.side_effect = _snap
-    formulas.dependencies.return_value = Dependencies((), (), (), 0)
-    formulas.evaluate.side_effect = lambda snap, i: {"out": vals[i.subject]}
-    graph = Graph(
-        (
-            _n("source", SourceNode("source", "s")),
-            _n("sort", SortNode("sort", "weighted", (SortTerm(USE, "ascending", 1),))),
-        ),
-        (Edge("e", "source", "sort"),),
-    )
-    wid, rev = _ready(svc, graph)
-    r = svc.trigger(wid, rev, "x", "manual")
-    assert _finished(svc, r.run_id).status == "succeeded"
-    members = svc.members(svc.results(r.run_id).items[-1].result_id).items
+    rows = tuple(Member(s, (), {snapshot.snapshot_id: {"out": vals[s]}}, (), None, None, None, None) for s in (a, b, c))
+    members = rank("sort", SortNode("sort", "weighted", (SortTerm(USE, "ascending", 1),)), rows, {dump(USE): snapshot})
     assert [m.subject for m in members] == [c, b, a] and members[1].score == pytest.approx(1e-18, abs=1e-32)
 
 

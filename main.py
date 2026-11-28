@@ -11,9 +11,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import NoReturn
 
-import uvicorn
-
-from app.host import open_workbench
 from contracts.errors import StorageUnavailable
 from storage.workbench import FormatError
 
@@ -34,6 +31,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("端口不合法")
+
+    # 帮助与非法参数不加载服务、行情 SDK 和交易日历依赖。
+    import uvicorn
+
+    from app.host import open_workbench
+
     directory = (
         args.data_dir or Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "TradingWorkbench"
     )

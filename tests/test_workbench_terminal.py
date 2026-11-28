@@ -12,6 +12,7 @@ from app.terminal_api.session import ManagedSession
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import FeeRule, UnitConfig
 from execution_rules import WorkbenchExecution
+from execution_rules.store import FILLS
 from execution_rules.terminal import WorkbenchTerminal
 from management.workbench_forms import Allocation
 from portfolio import WorkbenchLedger, initialize_schema
@@ -182,22 +183,12 @@ def test_same_broker_fill_is_booked_once(original, manual_first):
         ex.query_order(oid)
         result = ex.reconcile_order(oid, proof)
     assert (result.filled_shares, result.filled_amount, result.termination) == (100, 995, "open")
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
-    from execution_rules.api import router
-
-    app = FastAPI()
-    app.include_router(router(ex))
-    with TestClient(app) as http:
-        response = http.get(f"/api/workbench/orders/{oid}/fills").json()
-    (booked,) = response["items"]
-    assert response["total"] == 1 and booked["broker_fill_id"] == "F1"
-    assert booked["fill_id"] != booked["broker_fill_id"]
     with scene.db.read() as tx:
+        (booked,) = FILLS.select(tx, order_id=oid)
+        assert booked.broker_fill_id == "F1" and booked.fill_id != booked.broker_fill_id
         u = ledger.get_unit(tx, unit.unit_id)
         assert (u.cash, u.reserved_cash, ledger.positions(tx, ())[0].shares) == (1005, 1000, 100)
-        assert ledger.lots(tx, ())[0].fill_id == booked["fill_id"]
+        assert ledger.lots(tx, ())[0].fill_id == booked.fill_id
 
 
 @pytest.mark.parametrize("manual", [False, True])

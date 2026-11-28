@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from fastapi.openapi.utils import get_openapi
 from fastapi.testclient import TestClient
 
@@ -98,19 +99,36 @@ def test_backup_restore_locked_directory_returns_busy_and_can_retry(tmp_path: Pa
         assert http.post(f"backups/{backup}/restore", json={"directory": str(target)}).is_success
 
 
-def test_tracking_resumes_after_one_transient_sqlite_lock(tmp_path, monkeypatch):
+def test_tracking_resumes_after_one_transient_sqlite_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    逐次触发真实后台核对，验证锁错误状态及下一周期恢复。
+    """
     import sqlite3
-    from threading import Event
+    from threading import Event, Semaphore, current_thread
 
     from execution_rules import WorkbenchExecution
 
     original = WorkbenchExecution.track_open
     locked, resumed = Event(), Event()
+    cycles = Semaphore(0)
+
+    class ControlledStop(Event):
+        """
+        核对周期由用例放行，停止时仍唤醒线程以完成正常收尾。
+        """
+
+        def wait(self, timeout: float | None = None) -> bool:
+            if current_thread().name == "workbench-reconciliation":
+                cycles.acquire()
+                return self.is_set()
+            return super().wait(timeout)
+
+        def set(self) -> None:
+            super().set()
+            cycles.release()
 
     def track(service):
         # recover() 在启动时先核对一次；只让首个周期读取碰到真实 SQLite 错误码。
-        from threading import current_thread
-
         if current_thread().name.startswith("workbench-"):
             if not locked.is_set():
                 locked.set()
@@ -120,6 +138,7 @@ def test_tracking_resumes_after_one_transient_sqlite_lock(tmp_path, monkeypatch)
             resumed.set()
         return original(service)
 
+    monkeypatch.setattr("app.host.Event", ControlledStop)
     monkeypatch.setattr(WorkbenchExecution, "track_open", track)
     with (
         open_workbench(tmp_path, port=9001) as app,
@@ -134,16 +153,19 @@ def test_tracking_resumes_after_one_transient_sqlite_lock(tmp_path, monkeypatch)
             f"/api/workbench/workflows/{created['workflow_id']}/resume",
             headers={"Idempotency-Key": "resume", "Origin": "http://127.0.0.1:9001"},
         )
-        assert locked.wait(7)
+        cycles.release()
+        assert locked.wait(2)
         from tests.test_workbench_workflows_lifecycle import _wait
 
-        def state():
+        def reason():
             return next(
-                (s["state"] for s in http.get("/api/workbench/status").json() if s["service"] == "reconciliation"), None
+                (s["reason"] for s in http.get("/api/workbench/status").json() if s["service"] == "reconciliation"),
+                None,
             )
 
-        _wait(lambda: state() == "limited")
-        assert resumed.wait(7)
+        _wait(lambda: reason() == "数据库暂时被锁，下周期读取最新状态")
+        cycles.release()
+        assert resumed.wait(2)
         # 线程恢复后仍没有终端插件，采集状态应准确报告能力不足而非可用。
         _wait(
             lambda: any(

@@ -1,11 +1,20 @@
 """
-通过工作台 HTTP 验证源码目录发现，测试不安装真实终端插件。
+插件发现与配置规则直接验证服务；保留 HTTP 装配和重启接线检查。
 """
+
+from contextlib import closing
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.host import open_workbench
+from app.terminal_plugins import TerminalPlugins
+from execution_rules.store import initialize_schema
+from management.workbench_forms import TerminalConfiguration
+from storage.workbench import WorkbenchDatabase
+from storage.workbench_settings import Settings
+from tests.test_workbench_execution import Clock
 
 
 def test_empty_plugin_directory_keeps_workbench_available(tmp_path):
@@ -90,41 +99,35 @@ def test_source_plugin_defaults_configuration_and_restart(tmp_path):
         SOURCE + '\n    def account_id(self): return "test"\n',
     ],
 )
-def test_broken_source_is_isolated_without_leaking_import_error(tmp_path, change):
+def test_broken_source_is_isolated_without_leaking_import_error(tmp_path: Path, change: str) -> None:
+    """
+    导入和声明错误只禁用对应插件，公开视图不泄漏导入异常。
+    """
     directory = source_plugin(tmp_path, change)
-    with (
-        open_workbench(tmp_path / "data", port=9001, terminal_directory=directory) as app,
-        TestClient(app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 3214)) as http,
-    ):
-        response = http.get("/api/workbench/terminal")
-        plugin = response.json()["plugins"][0]
-        assert not plugin["available"] and "terminals/demo" in plugin["reason"]
-        assert "private-configuration" not in response.text
-        assert http.get("/api/workbench/formulas").status_code == 200
+    db = WorkbenchDatabase.initialize(tmp_path / "data")
+    plugins = TerminalPlugins(Settings(db), db, Clock(), directory=directory)
+    with closing(plugins.terminal):
+        view = plugins.view()
+        plugin = view.plugins[0]
+        assert not plugin.available and plugin.reason is not None and "terminals/demo" in plugin.reason
+        assert "private-configuration" not in view.model_dump_json()
+        assert view.state == "limited"
 
 
-def test_new_declared_defaults_do_not_require_another_restart(tmp_path):
-    import json
-
+def test_new_declared_defaults_do_not_require_another_restart(tmp_path: Path) -> None:
+    """
+    旧配置未显式保存的新默认值不会被误判为运行配置变更。
+    """
     directory = source_plugin(tmp_path)
-    base = "http://127.0.0.1:9001"
-    with open_workbench(tmp_path / "data", port=9001, terminal_directory=directory):
-        pass
-    path = tmp_path / "data" / "workbench.json"
-    document = json.loads(path.read_text(encoding="utf-8"))
-    document["terminal"] = {"plugin_id": "demo", "values": {"account_id": "test"}}
-    path.write_text(json.dumps(document), encoding="utf-8")
-    with (
-        open_workbench(tmp_path / "data", port=9001, terminal_directory=directory) as app,
-        TestClient(
-            app,
-            base_url=base + "/api/workbench/",
-            client=("127.0.0.1", 3214),
-            headers={"Origin": base, "Idempotency-Key": "defaults"},
-        ) as http,
-    ):
-        assert not http.get("terminal").json()["restart_required"]
-        assert http.post("terminal/connect").json()["state"] == "available"
-        saved = http.put("terminal", json=document["terminal"])
-        assert not saved.json()["restart_required"]
-        assert http.post("terminal/connect").json()["state"] == "available"
+    db = WorkbenchDatabase.initialize(tmp_path / "data", initialize_schema)
+    settings = Settings(db)
+    config = TerminalConfiguration(plugin_id="demo", values={"account_id": "test"})
+    settings.configure_terminal(config, "old")
+    plugins = TerminalPlugins(Settings(db), db, Clock(), directory=directory)
+    with closing(plugins.terminal):
+        assert not plugins.view().restart_required
+        assert plugins.connect().state == "available"
+        saved = plugins.configure(config, "defaults")
+        assert saved.configuration.values == {"account_id": "test", "count": 2, "enabled": False, "mode": "A"}
+        assert not saved.restart_required
+        assert plugins.connect().state == "available"

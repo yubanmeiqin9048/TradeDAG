@@ -13,11 +13,11 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
-import pytest
 from fastapi.testclient import TestClient
 
-from app.host import open_workbench
+from app.host import _schema, open_workbench
 from storage.workbench import WorkbenchDatabase
+from storage.workbench_settings import Settings
 from tests.terminal_fake import Control, OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_workbench_data import payload
 from tests.test_workbench_execution import Clock
@@ -64,10 +64,10 @@ class Scene:
         self.sdk.limits.special.return_value = Row(
             start_index=0, count=2, records=[record(c, limit_up_price=11, limit_down_price=9) for c in codes]
         )
-        with self.open():
-            self.call("PUT", "connections/gushi/credential", {"secret": "offline"})
-            self.call("PUT", "connections/xiadan", {"endpoint": str(path.parent / "xiadan.exe")})
-            self.call("PUT", "connections/xiadan/credential", {"secret": "test"})
+        settings = Settings(WorkbenchDatabase.initialize(path, _schema))
+        settings.update("gushi", "secret", "offline", "source", "credential")
+        settings.update("xiadan", "endpoint", str(path.parent / "xiadan.exe"), "terminal", "configure")
+        settings.update("xiadan", "secret", "test", "account", "credential")
 
     def source(self, request):
         key = request.url.params["strategy"]
@@ -352,26 +352,15 @@ def test_two_units_sell_partial_duplicate_and_late_fill(tmp_path: Path):
         ] == [(100, 0, 8), (200, 0, 11)]
 
 
-@pytest.mark.parametrize("final_first", [True, False])
-@pytest.mark.parametrize(("side", "detail_amount"), [("卖出", 5000), ("卖出", 600), ("买入", 450)])
-def test_final_amount_constrains_partial_details_across_reports(tmp_path: Path, side, detail_amount, final_first):
+def test_conflicting_fill_api_returns_invalid_without_changing_assets(tmp_path: Path) -> None:
+    """
+    保留一条 HTTP 冲突映射和回滚接线检查；金额及顺序组合在服务层验证。
+    """
     scene = Scene(tmp_path / "live")
     with scene.open() as s:
-        if side == "卖出":
-            s.window.holdings = (position_fact("000001", "SZ", "200", "200"),)
-            lot = {
-                "security": {"market": "SZ", "code": "000001"},
-                "shares": 200,
-                "amount": 1800,
-                "fee": 0,
-                "bought": "2026-11-19",
-            }
-            unit = s.setup_unit("卖方", 0, [lot])
-            nodes = {"input": {"kind": "positions", "unit_ids": [unit]}, "trade": trade()}
-        else:
-            s.auction_codes = ["000001"]
-            unit = s.setup_unit("买方", 2005)
-            nodes = {"input": source("auction_long"), "trade": trade(unit)}
+        s.auction_codes = ["000001"]
+        unit = s.setup_unit("买方", 2005)
+        nodes = {"input": source("auction_long"), "trade": trade(unit)}
         s.run(*s.graph(nodes, [("input", "trade")]))
         (plan,) = s.call("GET", "plans")["items"]
         assert plan["shares"] == 200 and Decimal(plan["limit_price"]) == 10
@@ -383,7 +372,7 @@ def test_final_amount_constrains_partial_details_across_reports(tmp_path: Path, 
             "trading_date": "2026-11-20",
             "fill_id": "F1",
             "shares": 50,
-            "amount": detail_amount,
+            "amount": 450,
         }
         detail = {
             "order_id": oid,
@@ -401,7 +390,7 @@ def test_final_amount_constrains_partial_details_across_reports(tmp_path: Path, 
             order_fact(
                 "000001",
                 "SZ",
-                side,
+                "买入",
                 "0001",
                 "20261120",
                 quantity=200,
@@ -420,17 +409,11 @@ def test_final_amount_constrains_partial_details_across_reports(tmp_path: Path, 
                 [s.call("GET", key)["items"] for key in ("lots", "positions", "reservations", path + "/fills")],
             )
 
-        if final_first:
-            s.window.orders += final_row
-            observed = s.call("POST", path + "/query")
-            assert (observed["reconciliation"], observed["filled_shares"]) == ("needs_evidence", 0)
-            action, body = "evidence", {"json": detail}
-        else:
-            assert s.call("POST", path + "/evidence", detail)["filled_shares"] == 50
-            s.window.orders += final_row
-            action, body = "query", {}
+        s.window.orders += final_row
+        observed = s.call("POST", path + "/query")
+        assert (observed["reconciliation"], observed["filled_shares"]) == ("needs_evidence", 0)
         before = state()
-        response = s.http.post(f"{path}/{action}", headers={"Idempotency-Key": "conflict"}, **body)
+        response = s.http.post(f"{path}/evidence", headers={"Idempotency-Key": "conflict"}, json=detail)
         assert response.status_code == 422 and response.json()["code"] == "invalid"
         assert state() == before
 

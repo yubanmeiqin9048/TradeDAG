@@ -2,10 +2,13 @@
 从公共执行与账本接口验证全账户活动覆盖、归属和恢复准入。
 """
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal as D
 from pathlib import Path
+from sqlite3 import Connection
 
 import pytest
 
@@ -22,7 +25,7 @@ from app.terminal_api.models import (
 from app.terminal_api.plugin import AccountEvidence, ActivityEvidence
 from app.terminal_api.session import ManagedSession
 from contracts.common import Rejected
-from contracts.execution import Batch
+from contracts.execution import Batch, Order
 from contracts.ledger import UnitConfig
 from execution_rules import WorkbenchExecution
 from execution_rules.collection import AccountCollection
@@ -30,6 +33,7 @@ from execution_rules.store import ORDERS
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio.ledger import WorkbenchLedger
 from portfolio.storage import initialize_schema
+from storage.workbench import WorkbenchDatabase
 from tests.terminal_fake import OfflinePlugin, position_fact
 from tests.test_workbench_execution import Scene
 from tests.test_workbench_ledger import RULE, allocate
@@ -187,7 +191,12 @@ def test_cash_blocker_recovers_without_a_new_fill(tmp_path: Path) -> None:
         restarted.require_submission(tx, plan)
 
 
-def test_late_contract_during_classification_cannot_double_book(tmp_path: Path, monkeypatch) -> None:
+def test_late_contract_during_classification_cannot_double_book(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    分类快照关闭后提交迟到合同号，身份重验须阻止同一成交被归为人工成交。
+    """
     scene, plugin, ledger, execution, collection, unit = setup_collection(tmp_path)
     collection.collect()
     intent = scene.intent("600001", "n", 0)
@@ -209,24 +218,42 @@ def test_late_contract_during_classification_cannot_double_book(tmp_path: Path, 
             scene.clock.now(),
         ),
     )
-    original = ORDERS.select
+    original, original_read = ORDERS.select, WorkbenchDatabase.read
     calls = 0
+    late_contract = False
 
-    def select(tx, **fields):
-        nonlocal calls
+    def select(tx: Connection, **fields: str) -> tuple[Order, ...]:
+        nonlocal calls, late_contract
         calls += 1
-        if calls == 3:
-            with scene.db.write() as writer:
-                ORDERS.put(writer, order.order_id, replace(order, external_order_id="007"))
-                writer.execute("UPDATE ex_origin SET external_id='007' WHERE id=?", (order.order_id,))
+        if calls == 2:
+            late_contract = True
         return original(tx, **fields)
 
+    @contextmanager
+    def read(db: WorkbenchDatabase) -> Generator[Connection]:
+        nonlocal late_contract
+        with original_read(db) as tx:
+            yield tx
+        if db is scene.db and late_contract:
+            late_contract = False
+            # 必须释放分类快照的读锁后再提交，否则只会触发 SQLite 锁超时。
+            with scene.db.write() as writer:
+                current = ORDERS.get(writer, order.order_id)
+                ORDERS.put(writer, order.order_id, replace(current, external_order_id="007"))
+                writer.execute("UPDATE ex_origin SET external_id='007' WHERE id=?", (order.order_id,))
+
     monkeypatch.setattr(ORDERS, "select", select)
+    monkeypatch.setattr(WorkbenchDatabase, "read", read)
     collection.collect()
     with scene.db.read() as tx:
+        assert ORDERS.get(tx, order.order_id).external_order_id == "007"
+        assert tx.execute("SELECT external_id FROM ex_origin WHERE id=?", (order.order_id,)).fetchone() == ("007",)
         assert ledger.external_trades(tx) == ()
         assert ledger.positions(tx, ()) == ()
-        assert tx.execute("SELECT reason FROM wb_collection").fetchone()[0]
+        assert (
+            tx.execute("SELECT reason FROM wb_collection").fetchone()[0]
+            == "人工成交分类期间本地原单身份变化，等待重新核对"
+        )
 
 
 def test_asset_mismatch_keeps_rolled_back_trade_scopes(tmp_path: Path) -> None:

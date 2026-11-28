@@ -11,6 +11,8 @@ from venv import EnvBuilder
 
 import pytest
 
+from main import main
+
 
 def test_retired_module_cannot_run() -> None:
     result = subprocess.run(
@@ -24,18 +26,42 @@ def test_retired_module_cannot_run() -> None:
 
 
 @pytest.mark.parametrize("legacy", ["init", "serve", "backup", "restore", "migrate", "--config", "--host"])
-def test_source_entry_rejects_legacy_arguments_before_opening_data(tmp_path: Path, legacy: str) -> None:
+def test_source_entry_rejects_legacy_arguments_before_opening_data(
+    tmp_path: Path, legacy: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """
+    旧参数逐项直接验证入口解析，独立子进程另验无运行依赖时的启动边界。
+    """
     directory = tmp_path / "isolated data"
+    with pytest.raises(SystemExit) as exited:
+        main(["--data-dir", str(directory), legacy, "argument-value"])
+    error = capsys.readouterr().err
+    assert exited.value.code == 2 and "参数非法" in error and "argument-value" not in error
+    assert not directory.exists()
+
+
+@pytest.mark.parametrize(
+    ("args", "code", "message"),
+    [
+        (("--help",), 0, "启动本机交易工作台"),
+        (("--port", "0"), 2, "参数非法"),
+        (("--port", "65536"), 2, "参数非法"),
+    ],
+)
+def test_source_entry_parses_without_runtime_dependencies(args: tuple[str, ...], code: int, message: str) -> None:
+    """
+    禁用 site-packages 后，帮助和参数错误仍须由入口直接处理。
+    """
     result = subprocess.run(
-        [sys.executable, "-X", "utf8", "main.py", "--data-dir", str(directory), legacy, "argument-value"],
+        [sys.executable, "-S", "-X", "utf8", "main.py", *args],
         cwd=Path(__file__).resolve().parents[1],
         capture_output=True,
         encoding="utf-8",
         timeout=15,
         check=False,
     )
-    assert result.returncode == 2 and "参数非法" in result.stderr and "argument-value" not in result.stderr
-    assert not directory.exists()
+    assert result.returncode == code
+    assert message in (result.stdout if code == 0 else result.stderr)
 
 
 def test_source_launcher_checks_existing_venv_and_forwards_data_directory(tmp_path: Path) -> None:

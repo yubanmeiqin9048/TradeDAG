@@ -6,13 +6,15 @@ from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal as D
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
-from contracts.common import PositionKey, Rejected, Security
+from contracts.common import Rejected, Security
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import AccountHolding, Position
 from contracts.workflows import Pricing, TradeRule
+from execution_rules.rules import buy_quantity
 from tests.test_workbench_execution import Scene
 
 
@@ -29,13 +31,24 @@ from tests.test_workbench_execution import Scene
         ("510001", "SH", 60000, 0),
     ],
 )
-def test_legal_limit_quantities_without_splitting(tmp_path: Path, code, market, cash, expected):
-    s = Scene(tmp_path / "db")
-    s.books.cash = D(cash)
-    s.terminal.snapshot = replace(s.terminal.snapshot, available_cash=D(cash))
-    intent = replace(s.intent(code, "n", 1), position=PositionKey("u", Security(market, code)))
-    plans = s.execution.plan_batch(Batch("b", "w", "r", (intent,)))
-    assert [p.shares for p in plans] == ([expected] if expected else [])
+def test_legal_limit_quantities_without_splitting(
+    code: str, market: Literal["SH", "SZ"], cash: int, expected: int
+) -> None:
+    """
+    最小量、增量、含费预算和单笔上限直接验证数量规则，不生成计划。
+    """
+
+    def quantity() -> int:
+        return buy_quantity(
+            D(cash), D(10), Security(market, code), lambda amount: max(D(5), (amount * D(".001")).quantize(D(".01")))
+        )
+
+    if code == "510001":
+        with pytest.raises(Rejected) as rejected:
+            quantity()
+        assert rejected.value.problem.code == "unsupported"
+    else:
+        assert quantity() == expected
 
 
 def test_odd_lot_sell_priority_across_units_and_batches(tmp_path: Path, monkeypatch):

@@ -25,6 +25,8 @@ import signal
 import sys
 from threading import Thread
 
+import uvicorn
+
 class WithoutTerminalPackages(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
         if fullname.split('.')[0] in {'trading_terminal_api', 'trading_terminal_xiadan', 'pywinauto'}:
@@ -32,7 +34,14 @@ class WithoutTerminalPackages(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, WithoutTerminalPackages())
 from main import main
-Thread(target=lambda: (sys.stdin.readline(), signal.raise_signal(signal.SIGBREAK)), daemon=True).start()
+run_server = uvicorn.Server.run
+
+def run_with_stop(server, *args, **kwargs):
+    # 入口完成依赖加载及信号注册后才阻塞读取管道，避免卡住 Windows 原生依赖初始化。
+    Thread(target=lambda: (sys.stdin.readline(), signal.raise_signal(signal.SIGBREAK)), daemon=True).start()
+    return run_server(server, *args, **kwargs)
+
+uvicorn.Server.run = run_with_stop
 sys.exit(main())
 """
     process = subprocess.Popen(
