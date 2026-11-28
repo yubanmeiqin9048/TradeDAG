@@ -17,7 +17,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { beijingTime, shortId } from "@/lib/format";
-import { RESULT_STATUS, RUN_STATUS } from "@/lib/labels";
+import { RESULT_STATUS, RUN_STATUS, resultCountText } from "@/lib/labels";
 import {
   blankGraph,
   defaultConfig,
@@ -122,17 +122,16 @@ export function GraphEditor({
     for (const r of runResults.data.items) {
       const [label, tone] = RESULT_STATUS[r.status];
       const ok = r.status === "succeeded" || r.status === "partial";
+      const kind = graph.nodes.find((n) => n.node_id === r.node_id)?.config.kind;
       m.set(r.node_id, {
         label,
         tone,
-        count: ok
-          ? `${r.total}${r.rejected_total ? ` −${r.rejected_total}` : ""}${r.skipped_total ? ` 跳过${r.skipped_total}` : ""}`
-          : undefined,
+        count: ok && kind ? resultCountText(kind, r) : undefined,
         title: r.problem?.message,
       });
     }
     return m;
-  }, [runId, runResults.data]);
+  }, [runId, runResults.data, graph.nodes]);
   const check = useCommand(api.validateGraph);
   const save = useCommand(api.saveRevision);
 

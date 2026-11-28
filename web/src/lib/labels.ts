@@ -2,6 +2,7 @@
  * 枚举到界面文案与状态色的映射。状态色：live 进行中、warn 需关注、fail 失败、ok 完成、mute 中性。
  */
 import type { NodeResult, Order, Plan, Pricing, Run, ServiceStatus } from "@/api/workbench";
+import type { NodeKind } from "@/lib/graph";
 
 export type Tone = "live" | "warn" | "fail" | "ok" | "mute";
 
@@ -79,6 +80,32 @@ export function pricingText(p: Pricing): string {
   const offset = p.offset_pct.trim();
   if (!offset || /^-?0+(\.0+)?$/.test(offset)) return base;
   return `${base} · 偏移 ${offset.startsWith("-") ? offset : `+${offset}`}%`;
+}
+
+/** 各节点类型 total 计数的名词，用于结果面板替代裸数字。 */
+const RESULT_NOUN: Record<NodeKind, string> = {
+  source: "候选",
+  positions: "持仓",
+  filter: "通过",
+  set: "结果",
+  sort: "已排序",
+  take: "保留",
+  buy: "下单",
+  sell: "卖出",
+};
+
+/**
+ * 节点结果数量的一句话摘要，如「通过 12 −3 跳过 1」；按节点类型换用对应名词，
+ * 剔除、跳过数非零才附加。仅 succeeded/partial 调用，未知总数由调用方另行处理。
+ */
+export function resultCountText(
+  kind: NodeKind,
+  r: { total: number; rejected_total: number; skipped_total: number },
+): string {
+  const noun = RESULT_NOUN[kind];
+  const rejected = r.rejected_total ? ` −${r.rejected_total}` : "";
+  const skipped = r.skipped_total ? ` 跳过${r.skipped_total}` : "";
+  return `${noun} ${r.total}${rejected}${skipped}`;
 }
 
 /** 交易时段（北京时间当日秒数）。只用于提示与刷新频率，下单约束以后端为准。 */

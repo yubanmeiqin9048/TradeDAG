@@ -33,7 +33,7 @@ import { Input } from "@/components/ui/input";
 import { useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { beijingTime, shares, shortId } from "@/lib/format";
-import { RESULT_STATUS, RUN_STATUS, type Tone } from "@/lib/labels";
+import { RESULT_STATUS, RUN_STATUS, resultCountText, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 import { GraphEditor } from "./graph-editor";
@@ -942,6 +942,7 @@ function RunDetail({
             const on = r.result_id === selected;
             // 未完成或失败的节点成员数不代表结果，显示为未知而不是 0。
             const known = r.status === "succeeded" || r.status === "partial";
+            const kind = nodes.find((n) => n.node_id === r.node_id)?.config.kind;
             // 成员表紧跟在展开的那一行下面，而不是表格末尾。
             return [
               <tr
@@ -974,16 +975,7 @@ function RunDetail({
                   </Badge>
                 </td>
                 <td className="text-right font-mono tabular-nums">
-                  {known ? r.total : "—"}
-                  {known && !!r.rejected_total && (
-                    <span className="text-2xs text-faint">
-                      {" "}
-                      剔除 {r.rejected_total}
-                    </span>
-                  )}
-                  {!!r.skipped_total && (
-                    <span className="text-2xs text-warn-fg"> 跳过 {r.skipped_total}</span>
-                  )}
+                  {known && kind ? resultCountText(kind, r) : "—"}
                 </td>
                 <td
                   className="truncate text-2xs text-muted-foreground"
@@ -1018,24 +1010,38 @@ function Members({ result, title }: { result: NodeResult; title: string }) {
     [result.result_id, kind],
   );
   const list = members.data?.items ?? [];
+  // 哪些列有意义因节点类型而异（筛选才有条件，起点或持仓路径常没有排名/得分/股数），
+  // 按本页数据是否实际存在决定是否显示，而不是罗列同一套空列。
+  const hasConditions = list.some((m) => m.conditions.length > 0);
+  const hasRank = list.some((m) => m.rank !== null);
+  const hasScore = list.some((m) => m.score !== null);
+  const hasShares = list.some((m) => m.shares !== null);
   // 输出按公式快照 ID 存放；读快照拿到公式名与参数作为列名。
-  const outputs = Array.from(
+  const snapshotIds = Array.from(
     new Set(list.flatMap((m) => Object.keys(m.outputs ?? {}))),
-  ).slice(0, 4);
+  );
+  const outputs = snapshotIds.flatMap<{ id: string; name: string | null }>((id) => {
+    const names = Array.from(new Set(list.flatMap((m) => {
+      const value = m.outputs[id];
+      return typeof value === "object" && value ? Object.keys(value) : [];
+    })));
+    return names.length ? names.map((name) => ({ id, name })) : [{ id, name: null }];
+  });
   const snaps = usePoll(
     (s) =>
       Promise.all(
-        outputs.map((id) => api.snapshot(id, s).catch(() => undefined)),
+        snapshotIds.map((id) => api.snapshot(id, s).catch(() => undefined)),
       ),
-    [outputs.join()],
+    [snapshotIds.join()],
   );
-  const colName = (id: string) => {
+  const colName = (id: string, output: string | null) => {
     const sn = snaps.data?.find((x) => x?.snapshot_id === id);
     if (!sn) return shortId(id, "#");
     const d = sn.definition;
     const name = d.name.split(" · ").pop() || d.name;
     const args = d.parameters.map((p) => sn.use.parameters[p.name] ?? p.default);
-    const out = d.outputs.length > 1 ? `.${sn.use.output}` : "";
+    const nameOfOutput = output ?? ("output" in sn.use ? sn.use.output : "");
+    const out = d.outputs.length > 1 ? `.${nameOfOutput}` : "";
     return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
   };
 
@@ -1067,14 +1073,15 @@ function Members({ result, title }: { result: NodeResult; title: string }) {
           <thead>
             <tr className="text-2xs text-faint [&>th]:h-7 [&>th]:px-4 [&>th]:text-right [&>th]:font-medium [&>th:first-child]:text-left">
               <th>证券</th>
-              <th>排名</th>
-              <th>得分</th>
+              {hasConditions && <th>条件</th>}
+              {hasRank && <th>排名</th>}
+              {hasScore && <th>得分</th>}
               {outputs.map((o) => (
-                <th key={o} title={o} className="max-w-48 truncate">
-                  {colName(o)}
+                <th key={`${o.id}:${o.name ?? ""}`} title={colName(o.id, o.name)} className="max-w-48 truncate">
+                  {colName(o.id, o.name)}
                 </th>
               ))}
-              <th>股数</th>
+              {hasShares && <th>股数</th>}
               {kind === "skipped-members" && <th>原因</th>}
             </tr>
           </thead>
@@ -1085,19 +1092,32 @@ function Members({ result, title }: { result: NodeResult; title: string }) {
                 className="border-t border-border-soft tabular-nums [&>td]:h-8 [&>td]:px-4 [&>td]:text-right [&>td:first-child]:text-left"
               >
                 <td className="font-mono text-body">{subject(m.subject)}</td>
-                <td>{m.rank ?? "—"}</td>
-                <td title={m.score == null ? undefined : String(m.score)}>
-                  {num(m.score)}
-                </td>
+                {hasConditions && (
+                  <td
+                    className="font-mono"
+                    title={m.conditions.map((p, idx) => `条件${idx + 1}：${p ? "通过" : "不通过"}`).join("；")}
+                  >
+                    {m.conditions.length
+                      ? m.conditions.map((p) => (p ? "✓" : "✗")).join("")
+                      : "—"}
+                  </td>
+                )}
+                {hasRank && <td>{m.rank ?? "—"}</td>}
+                {hasScore && (
+                  <td title={m.score == null ? undefined : String(m.score)}>
+                    {num(m.score)}
+                  </td>
+                )}
                 {outputs.map((o) => {
-                  const v = (m.outputs as Record<string, unknown>)[o];
+                  const value = m.outputs[o.id];
+                  const v = typeof value === "object" && value ? value[o.name ?? ""] : value;
                   return (
-                    <td key={o} className="font-mono" title={v == null ? undefined : String(v)}>
+                    <td key={`${o.id}:${o.name ?? ""}`} className="font-mono" title={v == null ? undefined : String(v)}>
                       {num(v)}
                     </td>
                   );
                 })}
-                <td>{m.shares === null ? "—" : shares(m.shares)}</td>
+                {hasShares && <td>{m.shares === null ? "—" : shares(m.shares)}</td>}
                 {kind === "skipped-members" && <td>{m.problem?.message ?? "—"}</td>}
               </tr>
             ))}
