@@ -19,7 +19,22 @@ def test_real_socket_singleton_static_and_shutdown(tmp_path: Path) -> None:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     args = ["--port", str(port), "--data-dir", str(tmp_path / "data")]
-    harness = "import signal,sys; from threading import Thread; from main import main; Thread(target=lambda:(sys.stdin.readline(),signal.raise_signal(signal.SIGBREAK)),daemon=True).start(); sys.exit(main())"
+    harness = """
+import importlib.abc
+import signal
+import sys
+from threading import Thread
+
+class WithoutTerminalPackages(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split('.')[0] in {'trading_terminal_api', 'trading_terminal_xiadan', 'pywinauto'}:
+            raise ImportError('未安装可选终端包')
+
+sys.meta_path.insert(0, WithoutTerminalPackages())
+from main import main
+Thread(target=lambda: (sys.stdin.readline(), signal.raise_signal(signal.SIGBREAK)), daemon=True).start()
+sys.exit(main())
+"""
     process = subprocess.Popen(
         [sys.executable, "-c", harness, *args],
         cwd=ROOT,

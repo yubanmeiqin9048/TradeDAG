@@ -2,10 +2,9 @@
 本机工作台正式装配：一个时钟、一套传输与同一 SQLite 工作单元。
 """
 
-import time
 from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, DatabaseError, OperationalError
 from threading import Event, Lock, Thread
@@ -17,9 +16,9 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from trading_terminal_api.plugin import TerminalPlugin
 
 from app.data_directory import DataDirectory
+from app.terminal_api.plugin import SystemClock, TerminalPlugin
 from app.terminal_plugins import TerminalPlugins
 from app.workbench import ProductionFactory, assemble
 from contracts.common import Clock, Problem, Rejected
@@ -49,24 +48,6 @@ from storage.workbench_backups import Backups
 from storage.workbench_settings import ConnectionId, Settings
 
 
-class SystemClock:
-    """
-    生产时钟提供带时区墙钟与单调秒数。
-    """
-
-    def now(self) -> datetime:
-        """
-        读取 UTC 时点。
-        """
-        return datetime.now(UTC)
-
-    def monotonic(self) -> float:
-        """
-        读取单调秒数。
-        """
-        return time.monotonic()
-
-
 def _schema(tx: Connection) -> None:
     initialize_tables(tx)
     create_tables(tx)
@@ -89,7 +70,8 @@ def open_workbench(
     clock: Clock | None = None,
     transport: httpx.BaseTransport | None = None,
     client: Any = None,
-    terminal_plugins: tuple[TerminalPlugin, ...] | None = None,
+    terminal_plugins: tuple[type[TerminalPlugin], ...] | None = None,
+    terminal_directory: Path | None = None,
 ) -> Generator[FastAPI]:
     """
     仅空目录初始化；在目录独占期间装配真实服务，测试可传入原生传输与时钟。
@@ -114,7 +96,7 @@ def open_workbench(
             stack.callback(client.close)
         market = EltdxMarket(clock, client=client)
         stack.callback(market.drain)
-        plugins = TerminalPlugins(settings, db, clock, plugins=terminal_plugins)
+        plugins = TerminalPlugins(settings, db, clock, plugins=terminal_plugins, directory=terminal_directory)
         terminal = plugins.terminal
         stack.callback(terminal.close)
 

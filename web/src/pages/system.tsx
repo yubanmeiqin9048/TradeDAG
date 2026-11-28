@@ -15,6 +15,7 @@ import { useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { beijingTime, shortId } from "@/lib/format";
 import { SERVICE, SERVICE_STATE } from "@/lib/labels";
+import { TerminalSettings } from "./terminal-settings";
 
 const CONNECTION_HINT: Record<ConnectionView["connection_id"], [string, string, string]> = {
   gushi: ["选股来源", "来源地址", "https://…"],
@@ -30,15 +31,18 @@ export function SystemPage() {
 
   return (
     <div className="grid grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] items-stretch gap-4 px-6 py-5">
-      <Card className="min-w-0">
-        <CardHeader title="连接" hint="地址不含秘密；凭据单独保存，保存后不再显示" />
-        <div className="divide-y divide-border-soft">
-          {(connections.data ?? []).map((c) => (
-            <ConnectionRow key={`${c.connection_id}:${c.endpoint}`} view={c} onSaved={() => (connections.refresh(), status.refresh())} />
-          ))}
-          <Empty poll={connections} empty="没有可配置的连接" />
-        </div>
-      </Card>
+      <div className="flex min-w-0 flex-col gap-4">
+        <Card className="min-w-0">
+          <CardHeader title="连接" hint="地址不含秘密；凭据单独保存，保存后不再显示" />
+          <div className="divide-y divide-border-soft">
+            {(connections.data ?? []).filter((c) => c.connection_id !== "xiadan").map((c) => (
+              <ConnectionRow key={`${c.connection_id}:${c.endpoint}`} view={c} onSaved={() => (connections.refresh(), status.refresh())} />
+            ))}
+            <Empty poll={connections} empty="没有可配置的连接" />
+          </div>
+        </Card>
+        <TerminalSettings />
+      </div>
 
       <div className="flex min-w-0 flex-col gap-4">
         <Card>

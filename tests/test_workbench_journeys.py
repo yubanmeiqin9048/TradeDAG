@@ -15,27 +15,20 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from trading_terminal_xiadan.plugin import XiadanPlugin, XiadanSession
 
 from app.host import open_workbench
 from storage.workbench import WorkbenchDatabase
+from tests.terminal_fake import Control, OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_workbench_data import payload
 from tests.test_workbench_execution import Clock
-from tests.test_workbench_xiadan import Control
 
 BASE = "http://127.0.0.1:9001"
 
 
 class Window(Control):
-    holdings = ""
-
-    def table(self, page, context):
-        result = super().table(page, context)
-        return result + self.holdings if page == "资金股票" else result
-
-    def send(self, command, context):
-        super().send(command, context)
-        return "委托编号：" + (command.split()[-1] if command.startswith("cancel ") else f"{len(self.commands):04d}")
+    def send(self, request, context):
+        self.contract = f"{len(self.commands) + 1:04d}"
+        return super().send(request, context)
 
 
 class Scene:
@@ -45,11 +38,11 @@ class Scene:
         self.window = Window(self.clock)
         window = self.window
 
-        class OfflinePlugin(XiadanPlugin):
-            def create(self, config, clock):
-                return XiadanSession(str(config["account_id"]), clock, control=window)
+        class ScenePlugin(OfflinePlugin):
+            def __init__(self, config, clock):
+                super().__init__(config, clock, control=window)
 
-        self.plugin = OfflinePlugin()
+        self.plugin = ScenePlugin
         self.auction_codes = ["000001", "000002", "000001"]
         self.pending = set()
         self.requests = []
@@ -249,7 +242,7 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
 def test_two_units_sell_partial_duplicate_and_late_fill(tmp_path: Path):
     scene = Scene(tmp_path / "live")
     with scene.open() as s:
-        s.window.holdings = "000001\tSZ\t500\t500\n"
+        s.window.holdings = (position_fact("000001", "SZ", "500", "500"),)
 
         def lot(n, amount, day):
             return [
@@ -280,17 +273,67 @@ def test_two_units_sell_partial_duplicate_and_late_fill(tmp_path: Path):
         order = s.call("POST", "plans/" + plans[a]["plan_id"] + "/confirm")
         oid = "orders/" + order["order_id"]
         assert s.window.commands == ["sell 000001 10.00 300 -notip"]
-        header = s.window.orders
-        row = "000001\tSZ\t卖出\t0001\t20261120\t300\t"
-        s.window.orders = header + row + "100\t10.00\t已报\t0\t1000\n"
-        s.window.fills += "000001\tSZ\t卖出\t0001\t20261120\t20261120\tf1\t100\t1000\n"
+        s.window.orders = (
+            order_fact(
+                "000001",
+                "SZ",
+                "卖出",
+                "0001",
+                "20261120",
+                quantity="300",
+                filled="100",
+                price="10.00",
+                status="已报",
+                cancelled="0",
+                amount="1000",
+            ),
+        )
+        s.window.fills += (
+            fill_fact(
+                "000001",
+                "SZ",
+                "卖出",
+                "0001",
+                "20261120",
+                filled_day="20261120",
+                identity="f1",
+                quantity="100",
+                amount="1000",
+            ),
+        )
         for _ in range(2):
             assert s.call("POST", oid + "/query")["filled_shares"] == 100
         assert Decimal(s.call("GET", "units/" + a)["cash"]) == 994
         assert s.call("POST", oid + "/cancel")["cancel_state"] == "requested"
-        s.window.orders = header + row + "200\t10.00\t已撤\t100\t2000\n"
+        s.window.orders = (
+            order_fact(
+                "000001",
+                "SZ",
+                "卖出",
+                "0001",
+                "20261120",
+                quantity="300",
+                filled="200",
+                price="10.00",
+                status="已撤",
+                cancelled="100",
+                amount="2000",
+            ),
+        )
         assert s.call("POST", oid + "/query")["reconciliation"] == "needs_evidence"
-        s.window.fills += "000001\tSZ\t卖出\t0001\t20261120\t20261120\tf2\t100\t1000\n"
+        s.window.fills += (
+            fill_fact(
+                "000001",
+                "SZ",
+                "卖出",
+                "0001",
+                "20261120",
+                filled_day="20261120",
+                identity="f2",
+                quantity="100",
+                amount="1000",
+            ),
+        )
         final = s.call("POST", oid + "/query")
         assert final["reconciliation"] == "reconciled" and Decimal(final["calculated_fee"]) == 7
         assert s.call("GET", oid + "/fills")["total"] == 2
@@ -308,7 +351,7 @@ def test_final_amount_constrains_partial_details_across_reports(tmp_path: Path, 
     scene = Scene(tmp_path / "live")
     with scene.open() as s:
         if side == "卖出":
-            s.window.holdings = "000001\tSZ\t200\t200\n"
+            s.window.holdings = (position_fact("000001", "SZ", "200", "200"),)
             lot = {
                 "security": {"market": "SZ", "code": "000001"},
                 "shares": 200,
@@ -347,7 +390,21 @@ def test_final_amount_constrains_partial_details_across_reports(tmp_path: Path, 
             "cancelled_shares": None,
             "fills": [fill],
         }
-        final_row = f"000001\tSZ\t{side}\t0001\t20261120\t200\t200\t10\t已成\t0\t2000\n"
+        final_row = (
+            order_fact(
+                "000001",
+                "SZ",
+                side,
+                "0001",
+                "20261120",
+                quantity=200,
+                filled=200,
+                price=10,
+                status="已成",
+                cancelled=0,
+                amount=2000,
+            ),
+        )
 
         def state():
             return (

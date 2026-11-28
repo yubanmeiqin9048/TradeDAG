@@ -1,0 +1,162 @@
+"""
+公共会话的发送许可、期限和关闭契约；阻塞替身代表不可中断的外部调用。
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+from threading import Event
+
+import pytest
+
+from app.terminal_api.models import (
+    Exchange,
+    ExternalOrderReference,
+    Security,
+    SendEvidence,
+    SendStatus,
+    Side,
+    TerminalCall,
+)
+from app.terminal_api.plugin import OrderRequest, SystemClock
+from app.terminal_api.session import ManagedSession
+from tests.terminal_fake import OfflinePlugin
+
+
+class BlockingAdapter(OfflinePlugin):
+    def __init__(self, after_send):
+        super().__init__({"account_id": "test"}, SystemClock())
+        self.after_send = after_send
+        self.entered, self.release, self.finished = Event(), Event(), Event()
+        self.sent = 0
+        self.closed = 0
+
+    def send(self, request, context):
+        if self.after_send:
+            context.before_send()
+            self.sent += 1
+        self.entered.set()
+        try:
+            assert self.release.wait(3)
+            if not self.after_send:
+                context.before_send()
+                self.sent += 1
+            return SendEvidence(SendStatus.ECHO, ExternalOrderReference("test", request.order_date, "0008"), "终端回显")
+        finally:
+            self.finished.set()
+
+    def close(self):
+        self.closed += 1
+
+
+def request(clock):
+    return OrderRequest("test", clock.now().date(), Security(Exchange.SH, "600001"), Side.BUY, Decimal(10), 100)
+
+
+def test_timeout_after_send_holds_slot_and_returns_late_reference_once():
+    clock, adapter = SystemClock(), BlockingAdapter(True)
+    session = ManagedSession(adapter, clock)
+    proof = session.send(request(clock), TerminalCall(clock.monotonic() + 0.1, request_id="first"))
+    try:
+        assert adapter.entered.is_set() and proof.status == SendStatus.UNKNOWN
+        blocked = session.send(request(clock), TerminalCall(clock.monotonic() + 0.02, request_id="second"))
+        assert blocked.status == SendStatus.NOT_SENT and adapter.sent == 1
+    finally:
+        adapter.release.set()
+        session.close()
+    late = session.query(None, TerminalCall(clock.monotonic() + 1, request_id="first"))
+    assert late.late_send is not None and late.late_send.status == SendStatus.ECHO
+    assert late.late_send.reference is not None and late.late_send.reference.contract_number == "0008"
+    assert session.query(None, TerminalCall(clock.monotonic() + 1, request_id="first")).late_send is None
+    session.close()
+    assert adapter.closed == 1
+
+
+def test_timeout_before_send_revokes_permission_for_native_call():
+    clock, adapter = SystemClock(), BlockingAdapter(False)
+    session = ManagedSession(adapter, clock)
+    try:
+        proof = session.send(request(clock), TerminalCall(clock.monotonic() + 0.1))
+        assert proof.status == SendStatus.NOT_SENT
+    finally:
+        adapter.release.set()
+        session.close()
+    assert adapter.finished.is_set() and adapter.sent == 0
+
+
+def test_repeated_send_permission_cannot_dispatch_twice():
+    class RepeatedAdapter(BlockingAdapter):
+        def send(self, request, context):
+            context.before_send()
+            self.sent += 1
+            context.before_send()
+            self.sent += 1
+            raise RuntimeError("发送异常")
+
+    clock, adapter = SystemClock(), RepeatedAdapter(False)
+    session = ManagedSession(adapter, clock)
+    try:
+        assert session.send(request(clock), TerminalCall(clock.monotonic() + 1)).status == SendStatus.UNKNOWN
+        assert adapter.sent == 1
+    finally:
+        session.close()
+
+
+def test_close_waits_for_native_call_and_revokes_pending_send():
+    clock, adapter = SystemClock(), BlockingAdapter(False)
+    session = ManagedSession(adapter, clock)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sent = pool.submit(session.send, request(clock), TerminalCall(clock.monotonic() + 2))
+        assert adapter.entered.wait(1)
+        started = Event()
+
+        def close():
+            started.set()
+            session.close()
+
+        closed = pool.submit(close)
+        try:
+            assert started.wait(1)
+            with pytest.raises(TimeoutError):
+                closed.result(timeout=0.03)
+            assert adapter.closed == 0
+        finally:
+            adapter.release.set()
+        assert sent.result().status == SendStatus.NOT_SENT
+        closed.result(timeout=1)
+    assert adapter.sent == 0 and adapter.closed == 1
+    assert session.send(request(clock), TerminalCall(clock.monotonic() + 1)).status == SendStatus.NOT_SENT
+
+
+def test_stop_signal_is_checked_at_send_point():
+    clock, adapter, stop = SystemClock(), BlockingAdapter(False), Event()
+    session = ManagedSession(adapter, clock)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        result = pool.submit(session.send, request(clock), TerminalCall(clock.monotonic() + 2, stop))
+        try:
+            assert adapter.entered.wait(1)
+            stop.set()
+        finally:
+            adapter.release.set()
+        assert result.result().status == SendStatus.NOT_SENT
+    session.close()
+    assert adapter.sent == 0
+
+
+@pytest.mark.parametrize("after_send", [False, True])
+def test_cancel_timeout_keeps_original_identity_and_never_resends(after_send):
+    class CancelAdapter(BlockingAdapter):
+        def cancel(self, request, reference, context):
+            return self.send(request, context)
+
+    clock, adapter = SystemClock(), CancelAdapter(after_send)
+    session = ManagedSession(adapter, clock)
+    original = request(clock)
+    reference = ExternalOrderReference("test", original.order_date, "0008")
+    try:
+        result = session.cancel(original, reference, TerminalCall(clock.monotonic() + 0.1))
+        assert result.reference == reference
+        assert result.status == (SendStatus.UNKNOWN if after_send else SendStatus.NOT_SENT)
+    finally:
+        adapter.release.set()
+        session.close()
+    assert adapter.sent == int(after_send)

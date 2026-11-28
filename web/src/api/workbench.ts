@@ -16,6 +16,8 @@ export type Batch = S["Batch"];
 export type Pricing = S["Pricing-Output"];
 export type ConnectionView = S["ConnectionView"];
 export type ConnectionId = ConnectionView["connection_id"];
+export type TerminalView = S["TerminalView"];
+export type TerminalConfiguration = S["TerminalConfiguration"];
 export type AccountSnapshot = S["AccountSnapshot"];
 export type Unassigned = S["Unassigned"];
 export type FeeRule = S["FeeRule-Output"];
@@ -57,6 +59,9 @@ type Paging = { offset?: number; limit?: number };
 const seg = encodeURIComponent;
 
 export const api = {
+  terminal: (signal?: AbortSignal) => get<TerminalView>("/terminal", undefined, signal),
+  saveTerminal: (key: string, body: TerminalConfiguration) => command<TerminalView>("PUT", "/terminal", key, body),
+  connectTerminal: (key: string) => command<TerminalView>("POST", "/terminal/connect", key),
   status: (signal?: AbortSignal) => get<ServiceStatus[]>("/status", undefined, signal),
   plans: (q: Paging & { status?: Plan["status"]; batch_id?: string; unit_id?: string }, signal?: AbortSignal) =>
     get<Page<Plan>>("/plans", q, signal),

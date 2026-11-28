@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from trading_terminal_api.models import (
+from app.terminal_api.models import (
     Exchange,
     ExternalOrderReference,
     OrderStatus,
@@ -16,14 +16,13 @@ from trading_terminal_api.models import (
     Side,
     TerminalCall,
 )
-from trading_terminal_api.models import (
+from app.terminal_api.models import (
     OrderEvidence as TerminalOrderEvidence,
 )
-from trading_terminal_api.models import (
+from app.terminal_api.models import (
     Security as TerminalSecurity,
 )
-from trading_terminal_api.plugin import OrderRequest, TerminalSession
-
+from app.terminal_api.plugin import OrderRequest, TerminalSession
 from contracts.common import Clock, Problem, Rejected, Security
 from contracts.execution import Fill, Order, OrderEvidence, Plan
 from contracts.ledger import AccountFreeze, AccountHolding, AccountSnapshot
@@ -53,7 +52,7 @@ class CallStop:
 
 class WorkbenchTerminal:
     """
-    同一数据库的终端适配；会话随启动固定，原生调用串行及等待期限由插件负责。
+    同一数据库的终端适配；会话随启动固定，原生调用串行及等待期限由宿主公共会话负责。
     """
 
     def __init__(self, uow: UnitOfWork, clock: Clock, session: TerminalSession | None = None) -> None:

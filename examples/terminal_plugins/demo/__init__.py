@@ -1,0 +1,55 @@
+"""
+最小离线示例；不连接真实账户，不发送交易，可复制后替换为终端专属操作。
+"""
+
+from app.terminal_api.context import CommandContext
+from app.terminal_api.models import ExternalOrderReference, SendEvidence, SendStatus
+from app.terminal_api.plugin import AccountEvidence, ConfigField, OrderRequest, QueryEvidence, TerminalPlugin
+
+
+class Plugin(TerminalPlugin):
+    """
+    只演示开发契约；账户读取明确失败，避免把未实现的读取当成空账户。
+    """
+
+    api_version = 2
+    plugin_id = "demo"
+    name = "开发示例（不可交易）"
+    version = "1.0.0"
+    fields = (ConfigField("account_id", "核验账号", "text", "用于核验终端身份的完整账号"),)
+
+    @property
+    def account_id(self) -> str:
+        """
+        返回配置的核验身份；真实驱动还须从终端读取并核对身份。
+        """
+        return str(self.config["account_id"])
+
+    def account(self, context: CommandContext) -> AccountEvidence:
+        """
+        真实实现应在这里连接已登录终端，读取完整账户证据。
+        """
+        raise RuntimeError("示例尚未实现终端账户读取")
+
+    def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
+        """
+        示例不发送；真实驱动须在实际发送前调用 context.before_send()。
+        """
+        return SendEvidence(SendStatus.NOT_SENT, None, "开发示例不发送委托")
+
+    def query(self, reference: ExternalOrderReference, context: CommandContext) -> QueryEvidence:
+        """
+        示例没有原单证据；真实实现应核对原账户、日期、合同号与逐笔成交。
+        """
+        return QueryEvidence()
+
+    def cancel(self, request: OrderRequest, reference: ExternalOrderReference, context: CommandContext) -> SendEvidence:
+        """
+        示例不撤单；真实驱动同样须在发送点申请许可。
+        """
+        return SendEvidence(SendStatus.NOT_SENT, reference, "开发示例不发送撤单")
+
+    def close(self) -> None:
+        """
+        释放适配器资源，不能关闭用户的终端程序。
+        """

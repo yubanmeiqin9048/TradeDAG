@@ -10,7 +10,7 @@ export const SIDE: Record<Plan["side"], string> = { buy: "买入", sell: "卖出
 export const SERVICE: Record<ServiceStatus["service"], string> = {
   gushi: "gushi",
   eltdx: "eltdx",
-  xiadan: "xiadan",
+  terminal: "终端",
   calendar: "日历",
   scheduler: "调度",
   reconciliation: "核对",
