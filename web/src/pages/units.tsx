@@ -3,7 +3,7 @@
  * 选中单元的配置、持仓、持仓批次、预占；把未分配资产归属到单元（预览后确认）。
  * 列表底部两个账户级条目：未分配资产、费用规则（对所有单元生效）。
  */
-import { Archive, Plus, X } from "lucide-react";
+import { Archive, Plus, RefreshCw, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import type { ApiError } from "@/api/client";
@@ -231,6 +231,7 @@ function AccountStrip({ account, unassigned }: { account: Poll<Account>; unassig
   const refresh = useCommand(api.refreshAccount);
   const a = account.data;
   const u = unassigned.data;
+  const expired = a ? Date.now() - new Date(a.received_at).getTime() > 5000 : false;
   const missing = account.error && account.error.problem.code !== "not_found" ? account.error.problem.message : "尚无账户快照";
   return (
     <Card>
@@ -242,23 +243,38 @@ function AccountStrip({ account, unassigned }: { account: Poll<Account>; unassig
           <Figure label="未分配现金" value={u ? yuan(u.cash) : "—"} unit={u && "元"} />
           <Figure label="未分配持仓" value={u ? String(u.holdings.length) : "—"} unit={u && "只"} />
         </div>
-        <div className="flex flex-none flex-col justify-center border-l border-border-soft px-[18px] text-right text-2xs text-faint">
-          <span>账户快照 · 来自下单终端</span>
-          <span className="mt-0.5">
-            {a ? (
-              <span className="text-body">采集于 {beijingDateTime(a.received_at)}{Date.now() - new Date(a.received_at).getTime() > 5000 ? " · 已过期" : ""}</span>
-            ) : account.loading ? (
-              "读取中…"
-            ) : (
-              <span className="text-warn-fg">{missing}</span>
-            )}
-          </span>
-          <Button size="sm" disabled={refresh.pending} onClick={async () => {
-            if (await refresh.run()) { account.refresh(); unassigned.refresh(); }
-          }}>{refresh.pending ? "采集中…" : "刷新账户"}</Button>
-          <ErrorLine error={refresh.error} />
+        <div className="flex flex-none items-center gap-3.5 border-l border-border-soft px-[18px] py-3">
+          <div className="text-right text-2xs text-faint">
+            <div className="flex items-center justify-end gap-1.5">
+              <span>账户快照 · 下单终端</span>
+              {expired && <Badge tone="warn">已过期</Badge>}
+            </div>
+            <span className="mt-1 block">
+              {a ? (
+                <span className="text-body">采集于 {beijingDateTime(a.received_at)}</span>
+              ) : account.loading ? (
+                "读取中…"
+              ) : (
+                <span className="text-warn-fg">{missing}</span>
+              )}
+            </span>
+          </div>
+          <Button
+            size="sm"
+            disabled={refresh.pending}
+            onClick={async () => {
+              if (await refresh.run()) {
+                account.refresh();
+                unassigned.refresh();
+              }
+            }}
+          >
+            <RefreshCw className={refresh.pending ? "animate-spin" : undefined} />
+            {refresh.pending ? "采集中…" : "刷新账户"}
+          </Button>
         </div>
       </div>
+      {refresh.error && <ErrorLine error={refresh.error} className="mx-[18px] mb-3" />}
       {!!u?.differences.length && (
         <div className="border-t border-warn/25 bg-warn/8 px-[18px] py-2 text-2xs">
           <span className="font-semibold text-warn-fg">待核对差异 · 受影响交易不得继续：</span>
