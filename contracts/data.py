@@ -78,7 +78,8 @@ class BookLevel:
 class Quote:
     """
     实际不复权报价；百分数字段 5 表示 5%。high/low 为当日最高/最低价（元），量额为当日累计股数、元。
-    缺值不是零，分次读取单独保留依据。
+    缺值不是零，分次读取单独保留依据。problems 随快照固定字段读取失败，field 为对应 Quote 字段名；
+    消费方只检查实际依赖的字段，不能把来源失败降级为正常缺值。
     """
 
     security: Security
@@ -96,6 +97,7 @@ class Quote:
     volume_shares: Decimal | None = None
     amount: Decimal | None = None
     low: Decimal | None = None
+    problems: tuple[Problem, ...] = ()
 
 
 @dataclass(frozen=True)

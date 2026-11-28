@@ -3,16 +3,22 @@
 """
 
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import Mock
 
 import pytest
 
 from contracts.common import Problem, Rejected, Security
 from contracts.data import Quote, SourceResult, Stamp
 from contracts.formulas import Dependencies
-from contracts.workflows import Edge, Graph, Member, SetNode
+from contracts.workflows import Condition, Edge, FilterNode, Graph, Member, SetNode
+from factors.engine import evaluate
+from factors.validation import select
+from scheduler.calculation import Evidence, calculate
 from scheduler.collections import combine
-from scheduler.store import load
+from scheduler.store import dump, load
+from tests.test_workbench_formula_engine import NOW, expression
 from tests.test_workbench_workflows_calculation import SEC, _filters, _n, _snap
 from tests.test_workbench_workflows_service import _finished, _ready
 
@@ -172,3 +178,113 @@ def test_input_collection_only_skips_member_scoped_missing_data(workflow_setup, 
     first = svc.results(run.run_id).items[1]
     assert first.status == ("partial" if scoped else "not_computable")
     assert first.total == (1 if scoped else 0)
+
+
+@pytest.mark.parametrize("read_failed", [True, False])
+def test_dynainfo_limit_read_failure_blocks_node_but_missing_limit_only_skips_member(workflow_setup, read_failed):
+    svc, formulas = _prepare(workflow_setup)
+    market, clock = workflow_setup[3], workflow_setup[-1]
+
+    def snapshot(tx, run_id, use):
+        snap = _snap(tx, run_id, use)
+        return replace(snap, definition=replace(snap.definition, text="out:DYNAINFO(26);"))
+
+    formulas.snapshot.side_effect = snapshot
+    formulas.dependencies.side_effect = lambda definition, use: select(definition, use).deps
+    formulas.evaluate.side_effect = evaluate
+
+    def quote(security, deadline):
+        problems = (
+            (Problem("read_failed", "涨停来源读取失败", subject=security, field="upper_limit"),)
+            if read_failed and security == BAD
+            else ()
+        )
+        return Quote(
+            security,
+            Stamp(security.code, clock.now(), None, clock.now().date(), "行情"),
+            Decimal(7),
+            None,
+            None,
+            None,
+            None if security == BAD else Decimal(8),
+            None,
+            (),
+            (),
+            None,
+            problems=problems,
+        )
+
+    market.quote.side_effect = quote
+    wid, revision = _ready(svc, _filters())
+    run = svc.trigger(wid, revision, "limits", "manual")
+    _finished(svc, run.run_id)
+    states = {n.node_id: n for n in svc.results(run.run_id).items}
+    first = states["first"]
+    if read_failed:
+        assert first.status == "read_failed" and first.total == first.skipped_total == 0
+        assert first.problem is not None and first.problem.code == "read_failed"
+        assert (first.problem.subject, first.problem.field, first.problem.function) == (
+            BAD,
+            "upper_limit",
+            "DYNAINFO(26)",
+        )
+        assert states["again"].status == "blocked"
+    else:
+        assert first.status == "partial" and first.total == first.skipped_total == 1
+        assert states["again"].status == "partial"
+
+
+@pytest.mark.parametrize("missing_first", [True, False])
+@pytest.mark.parametrize("expiry", ["skipped", "inherited", "valid", "queue"])
+def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: bool, expiry: str) -> None:
+    snapshot, _ = expression("结果:DYNAINFO(7);")
+    evidence = Evidence(NOW + timedelta(seconds=60 if expiry == "inherited" else 180))
+    quotes = {
+        security: Quote(
+            security,
+            Stamp(security.code, NOW + timedelta(seconds=age), None, NOW.date(), "行情"),
+            price,
+            None,
+            None,
+            None,
+            None,
+            None,
+            (),
+            (),
+            None,
+        )
+        for security, price, age in [(BAD, None, 0), (SEC, Decimal(7), 0 if expiry == "valid" else 59)]
+    }
+    service = Mock()
+    service.clock.now.return_value = NOW + timedelta(seconds=60 if expiry == "queue" else 59)
+    service.market.quote.side_effect = lambda security, deadline: quotes[security]
+    service.formulas.dependencies.side_effect = lambda definition, use: select(definition, use).deps
+
+    def compute(snap, inputs):
+        if inputs.subject == BAD:
+            service.clock.now.return_value += timedelta(seconds=2)
+        return evaluate(snap, inputs)
+
+    service.formulas.evaluate.side_effect = compute
+    config = FilterNode("filter", (Condition(snapshot.use, "ge", 0),), "all")
+    members = tuple(_member(s) for s in ((BAD, SEC) if missing_first else (SEC, BAD)))
+
+    def check() -> None:
+        if service.clock.now() >= evidence.deadline:
+            raise Rejected(Problem("expired", "原期限已到"))
+
+    def run():
+        return calculate(service, "filter", config, members, {dump(snapshot.use): snapshot}, {}, evidence, 60, check)
+
+    if expiry != "skipped":
+        with pytest.raises(Rejected) as caught:
+            run()
+        assert caught.value.problem.code == "expired"
+        if expiry == "queue":
+            service.formulas.evaluate.assert_not_called()
+    else:
+        valid, skipped = run()
+        assert valid.subject == SEC and valid.outputs[snapshot.snapshot_id] == 7
+        assert skipped.subject == BAD and skipped.problem is not None and skipped.problem.code == "missing_input"
+        assert evidence.deadline == NOW + timedelta(seconds=119)
+        assert tuple(evidence.stamps) == (SEC.code,)

@@ -202,8 +202,77 @@ def test_depth_and_limit_outages_do_not_invent_levels_or_block_last_price():
     value = market.quote(STOCK, END)
     assert value.last == Decimal("8.4") and value.upper_limit is value.lower_limit is None
     assert value.book_stamp is None and value.bids == value.asks == ()
-    assert {p.field for p in market.quote_issues} == {"limits", "book"}
+    assert {p.field for p in value.problems} == {"upper_limit", "lower_limit", "bids", "asks"}
+    assert market.quote_issues == value.problems
     assert all("private" not in p.message for p in market.quote_issues)
+
+
+@pytest.mark.parametrize("failure", ["directory", "depth", "missing"])
+def test_dynainfo_trial_preserves_required_quote_failure_after_cache_reuse(failure: str) -> None:
+    from pydantic import TypeAdapter
+
+    from contracts.common import Security
+    from contracts.data import Quote
+    from factors.api import trial_formula
+    from factors.engine import evaluate
+    from management.workbench_forms import Trial
+    from tests.test_workbench_formula_engine import expression
+
+    client = sdk()
+    clock = Clock()
+    market = EltdxMarket(clock, client=client)
+    if failure == "directory":
+        client.codes.list.side_effect = OSError("private")
+    elif failure == "depth":
+        client.quotes.get_depth.side_effect = OSError("private")
+    else:
+        client.codes.list.return_value = []
+    first = market.quote(STOCK, END)
+    adapter = TypeAdapter(Quote)
+    assert adapter.validate_json(adapter.dump_json(first)) == first
+    old = adapter.dump_python(first, mode="json")
+    old.pop("problems")
+    assert adapter.validate_python(old).problems == ()
+    # 读取另一只股票后，再命中第一只股票的缓存，错误必须仍属于原快照。
+    other = Security("SZ", "000002")
+    client.codes.list.side_effect = lambda market, start=0, limit=1600: [] if start else DEFAULT
+    client.codes.list.return_value = [Row(exchange="sz", code="000002", market_id=0, name="普通股", category="a_share")]
+    client.quotes.get_snapshots.return_value = [
+        Row(exchange="sz", code="000002", market_id=0, last_price=8.4, pre_close_price=8, open_price=8.08)
+    ]
+    client.quotes.get_depth.side_effect = None
+    client.quotes.get_depth.return_value = Row(
+        records=[Row(exchange="sz", code="000002", market_id=0, buy_levels=[], sell_levels=[])]
+    )
+    market.quote(other, END)
+    if failure != "depth":
+        assert market.quote(STOCK, END) is first
+        assert market.quote_issues == first.problems
+    else:
+        # 盘口失败不具备缓存条件，试算直接消费这次固定的报价。
+        market = Mock(quote=Mock(return_value=first))
+
+    def trial(code: int) -> float:
+        snapshot, _ = expression(f"结果:DYNAINFO({code});")
+        return trial_formula(
+            Mock(evaluate=evaluate),
+            market,
+            Mock(),
+            clock,
+            Trial(definition=snapshot.definition, use=snapshot.use, subject=STOCK),
+        ).value
+
+    assert trial(7) == 8.4
+    if failure == "depth":
+        assert trial(26) == 8.8
+    else:
+        with pytest.raises(Rejected) as caught:
+            trial(26)
+        problem = caught.value.problem
+        assert problem.code == ("read_failed" if failure == "directory" else "missing_input")
+        assert (problem.subject, problem.field, problem.function) == (STOCK, "upper_limit", "DYNAINFO(26)")
+        assert (problem.formula_id, problem.output, problem.line, problem.column) == ("f", "结果", 1, 4)
+        assert "private" not in problem.message
 
 
 @pytest.mark.parametrize("fails", [False, True])
@@ -223,7 +292,7 @@ def test_cold_directory_read_does_not_expire_first_quote(fails: bool) -> None:
     assert quote.last == Decimal("8.4") and quote.bids
     assert quote.stamp.received_at == clock.now() == START + timedelta(seconds=6)
     assert quote.upper_limit == (None if fails else Decimal("8.80"))
-    assert {p.field for p in market.quote_issues} == ({"limits"} if fails else set())
+    assert {p.field for p in market.quote_issues} == ({"upper_limit", "lower_limit"} if fails else set())
     assert client.codes.list.call_count == 2
     client.quotes.get_snapshots.assert_called_once()
 

@@ -146,9 +146,11 @@ def calculate(
                     skipped[sub] = replace(m, problem=problem)
                 else:
                     raise Rejected(problem) from exc
-    input_deadline = min(
-        [evidence.deadline] + [proof.deadline for sub, proof in member_evidence.items() if sub not in skipped]
-    )
+
+    def remaining_deadline() -> datetime:
+        return min([evidence.deadline] + [p.deadline for sub, p in member_evidence.items() if sub not in skipped])
+
+    input_deadline = remaining_deadline()
 
     def check_inputs() -> None:
         check()
@@ -194,6 +196,7 @@ def calculate(
                         }:
                             raise Rejected(problem) from exc
                         skipped[m.subject] = replace(m, outputs=outputs, problem=problem)
+                        input_deadline = remaining_deadline()
                         break
                     cache[key] = value
                 outputs[snap.snapshot_id] = cache[key]
@@ -202,7 +205,7 @@ def calculate(
                 proof = member_evidence[m.subject]
                 evidence.deadline = min(evidence.deadline, proof.deadline)
                 evidence.stamps.update(proof.stamps)
-        check()
+        check_inputs()
         if isinstance(config, FilterNode):
             computed = evaluate_conditions(config, tuple(result), snapshots)
         else:

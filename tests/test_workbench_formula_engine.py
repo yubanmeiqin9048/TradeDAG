@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from contracts.common import Rejected, Security
+from contracts.common import Problem, Rejected, Security
 from contracts.data import Bar, History, InputSpec, Quote, Stamp
 from contracts.formulas import Definition, FormulaInputs, FormulaSnapshot, FormulaUse, Output, Parameter
 from factors.engine import evaluate
@@ -139,6 +139,49 @@ def test_dynainfo_requires_quote_of_selected_security():
         with pytest.raises(Rejected) as caught:
             evaluate(snap, replace(inputs, current=quote))
         assert caught.value.problem.code == "missing_input"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "结果:DYNAINFO(26);",
+        "结果:DYNAINFO(7)+DYNAINFO(26);",
+        "结果:IF(1,1,DYNAINFO(26));",
+        "结果:IF(1,1,1/0+DYNAINFO(26));",
+        "结果:CONST(MA(C,3))+DYNAINFO(26);",
+    ],
+)
+def test_quote_read_failure_precedes_other_missing_dependencies(text: str) -> None:
+    snapshot, inputs = expression(text)
+    problem = Problem("read_failed", "涨停来源读取失败", subject=SECURITY, field="upper_limit")
+    quote = Quote(SECURITY, STAMP, None, None, None, None, None, None, (), (), None, problems=(problem,))
+    with pytest.raises(Rejected) as caught:
+        evaluate(snapshot, replace(inputs, current=quote, history=None))
+    failure = caught.value.problem
+    assert (failure.code, failure.field, failure.function) == ("read_failed", "upper_limit", "DYNAINFO(26)")
+    assert failure.column == text.index("DYNAINFO(26)") + 1
+
+
+def test_unselected_output_does_not_consume_quote_failure() -> None:
+    snapshot, inputs = expression("涨停:DYNAINFO(26);结果:DYNAINFO(7);")
+    snapshot = replace(
+        snapshot, definition=replace(snapshot.definition, outputs=(Output("涨停", "number"), Output("结果", "number")))
+    )
+    quote = Quote(
+        SECURITY,
+        STAMP,
+        Decimal(11),
+        None,
+        None,
+        None,
+        None,
+        None,
+        (),
+        (),
+        None,
+        problems=(Problem("read_failed", "涨停来源读取失败", subject=SECURITY, field="upper_limit"),),
+    )
+    assert evaluate(snapshot, replace(inputs, current=quote)) == 11
 
 
 def test_dynainfo_parameter_fixes_dependency_for_each_use():

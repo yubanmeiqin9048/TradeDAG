@@ -201,6 +201,34 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> float:
         column=root.token.column,
         function=root.op,
     )
+    if plan.deps.current_fields:
+        current = inputs.current
+        if current is None or current.security != security:
+            raise Rejected(location)
+        problems = {p.field: p for p in current.problems if p.field in plan.deps.current_fields}
+        # 先检查所选输出的来源失败，避免被其他缺字段、历史不足或 IF 分支降级为成员跳过。
+        todo = [root] if problems else []
+        seen = set()
+        while todo:
+            node = todo.pop()
+            if node in seen:
+                continue
+            seen.add(node)
+            field = CURRENT.get(node.op) or ("last" if POSITION.get(node.op) == "return_pct" else None)
+            if field in problems:
+                problem = problems[field]
+                raise Rejected(
+                    replace(
+                        location,
+                        code=problem.code,
+                        message=problem.message,
+                        field=field,
+                        line=node.token.line,
+                        column=node.token.column,
+                        function=node.op,
+                    )
+                )
+            todo.extend(reversed(node.args))
     bars = ()
     if plan.deps.minimum_bars:
         history = inputs.history
@@ -212,8 +240,6 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> float:
             raise Rejected(replace(location, code=code, message=f"历史不足 {plan.deps.minimum_bars} 根"))
         if not use.inputs.include_in_progress and any(not bar.complete for bar in bars):
             raise Rejected(replace(location, message="窗口中存在未完成的 K 线"))
-    if plan.deps.current_fields and (inputs.current is None or inputs.current.security != security):
-        raise Rejected(location)
     if plan.deps.position_fields and (inputs.position is None or inputs.position.position != inputs.subject):
         raise Rejected(location)
     if plan.deps.fact_fields and (inputs.facts is None or inputs.facts.security != security):

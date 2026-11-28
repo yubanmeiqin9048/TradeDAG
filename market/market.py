@@ -201,6 +201,7 @@ class EltdxMarket(XshgCalendar):
                 and fresh(self.clock, cached.stamp)
                 and fresh(self.clock, cached.book_stamp)
             ):
+                self.quote_issues = cached.problems
                 return cached
             issues: list[Problem] = []
             day = self.clock.now().astimezone(BEIJING).date()
@@ -210,7 +211,10 @@ class EltdxMarket(XshgCalendar):
             except (Rejected, EltdxError, TypeError, ValueError, AttributeError, ArithmeticError):
                 budget.remaining()
                 name, ordinary = None, None
-                issues.append(Problem("read_failed", "涨跌停边界读取失败。", subject=security, field="limits"))
+                issues.extend(
+                    Problem("read_failed", "涨跌停边界读取失败。", subject=security, field=field)
+                    for field in ("upper_limit", "lower_limit")
+                )
             raw = _one(budget.read(lambda: self._client.quotes.get_snapshots([code])), security)
             evidence = stamp(self.clock, getattr(raw, "source_time", None))
             key = (security, evidence.trading_date)
@@ -229,7 +233,10 @@ class EltdxMarket(XshgCalendar):
             except (Rejected, EltdxError, TypeError, ValueError, AttributeError, ArithmeticError):
                 budget.remaining()
                 upper, lower = None, None
-                issues.append(Problem("read_failed", "涨跌停边界读取失败。", subject=security, field="limits"))
+                issues.extend(
+                    Problem("read_failed", "涨跌停边界读取失败。", subject=security, field=field)
+                    for field in ("upper_limit", "lower_limit")
+                )
             try:
                 page = budget.read(lambda: self._client.quotes.get_depth([code]))
                 depth = _one(page.records, security)
@@ -238,7 +245,10 @@ class EltdxMarket(XshgCalendar):
             except (Rejected, EltdxError, TypeError, ValueError, AttributeError, ArithmeticError):
                 budget.remaining()
                 bids, asks, book = (), (), None
-                issues.append(Problem("read_failed", "五档盘口不可用。", subject=security, field="book"))
+                issues.extend(
+                    Problem("read_failed", "五档盘口不可用。", subject=security, field=field)
+                    for field in ("bids", "asks")
+                )
             lots = number(getattr(raw, "total_hand", None))
             result = Quote(
                 security,
@@ -256,10 +266,11 @@ class EltdxMarket(XshgCalendar):
                 low=number(getattr(raw, "low_price", None), price=True),
                 volume_shares=lots * 100 if lots is not None else None,
                 amount=number(getattr(raw, "amount", None)),
+                problems=tuple(issues),
             )
             if not fresh(self.clock, evidence):
                 raise Rejected(Problem("expired", "本次读取的报价在盘口返回前已过期。", subject=security))
-            self.quote_issues = tuple(issues)
+            self.quote_issues = result.problems
             self._fixed.put(key, (opening, previous))
             self._quotes.put(security, result)
             return result
