@@ -41,7 +41,7 @@ Copy-Item -Recurse ..\trading-terminal\xiadan terminals\xiadan
 
 ## API 与开发
 
-正式路径前缀 `/api/workbench`。[模块和事务边界](docs/workbench-contract.md)列出业务归属；`python -m management.workbench_api` 输出 60 个路径、72 个操作的合同。终端配置和重连接口为 `GET/PUT /terminal`、`POST /terminal/connect`。写操作需同源 `Origin` 和非空 `Idempotency-Key`，失败直接返回 `Problem`。
+正式路径前缀 `/api/workbench`。接入步骤和决策索引见[接口使用说明](docs/workbench-contract.md)；`python -m management.workbench_api` 输出当前 OpenAPI 合同。终端配置和重连接口为 `GET/PUT /terminal`、`POST /terminal/connect`。写操作需同源 `Origin` 和非空 `Idempotency-Key`，失败直接返回 `Problem`。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e '.[dev]'
@@ -68,6 +68,6 @@ npm --prefix web run build
 
 ## 账户采集与并行人工交易
 
-账户快照最多复用 5 秒，页面读取保存结果并显示过期状态，可主动刷新。运行工作流或存在未决原单时，全账户委托及成交由统一任务采集；人工请使用手机或另一个客户端。人工成交按[已确认规则](docs/account-query-optimization.md)自动归属，未分配资产页可查看分摊及规则计算费用。
+账户快照最多复用 5 秒，页面读取保存结果并显示过期状态，可主动刷新。运行工作流或存在未决原单时，全账户委托及成交由统一任务采集；人工请使用手机或另一个客户端。人工成交按[归属决策](docs/adr/0003-external-manual-trade-attribution.md)自动归属，未分配资产页可查看分摊及规则计算费用。
 
 本版终端接口主版本为 3，须同步安装 xiadan 3.0.0 源码；不热加载已有运行副本。数据库版本 1 会原子升级至 2，保留原单、归属及账户绑定。宿主支持完整历史证据的连续补采与恢复，但当前 xiadan 真实历史采集尚未实现；跨日遗漏时明确阻断相关新委托，待后续历史终端联调提供完整记录，不能仅凭余额解除。
