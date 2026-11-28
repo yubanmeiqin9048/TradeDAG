@@ -1786,6 +1786,12 @@ export interface components {
              * @default null
              */
             problem: components["schemas"]["Problem"] | null;
+            /**
+             * Name
+             * @description 证券名称快照；未知时为空
+             * @default null
+             */
+            name: string | null;
         };
         /**
          * Name

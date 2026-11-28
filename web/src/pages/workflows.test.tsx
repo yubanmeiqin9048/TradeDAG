@@ -1,0 +1,218 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import {
+  api,
+  type FormulaSnapshot,
+  type GraphNode,
+  type Member,
+  type NodeResult,
+  type Run,
+} from "@/api/workbench";
+import { RunDetail, type NodeCatalog } from "./workflows";
+
+const NOW = "2026-11-29T01:30:00+00:00";
+
+const RUN: Run = {
+  run_id: "run-0001",
+  workflow_id: "wf-1",
+  revision_id: "rev-1",
+  trigger_id: "trig-1",
+  started_at: NOW,
+  deadline: "2026-11-29T01:35:00+00:00",
+  ended_at: "2026-11-29T01:30:05+00:00",
+  status: "succeeded",
+};
+
+const CATALOG: NodeCatalog = {
+  strategies: [{ strategy_id: "auction_long", name: "竞价长龙" }],
+  units: [
+    {
+      unit_id: "u1",
+      config: { name: "主板单元", max_holdings: 5, allocation: "equal_batch" },
+      archived: false,
+      cash: "100000",
+      reserved_cash: "0",
+      occupied_slots: 1,
+      blockers: [],
+    },
+  ],
+  formulas: [
+    {
+      formula_id: "f1",
+      name: "技术 · 涨幅",
+      text: "涨幅:1;",
+      parameters: [{ name: "N", kind: "integer", default: 5, minimum: 1, maximum: 60 }],
+      outputs: [{ name: "涨幅", kind: "number" }],
+      archived: false,
+    },
+  ],
+};
+
+const FILTER_NODE: GraphNode = {
+  node_id: "n-filter",
+  x: 0,
+  y: 0,
+  enabled: true,
+  config: {
+    kind: "filter",
+    combine: "all",
+    conditions: [
+      {
+        kind: "formula",
+        combine: "all",
+        use: {
+          formula_id: "f1",
+          outputs: ["涨幅"],
+          parameters: { N: 5 },
+          inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+        },
+        comparisons: { 涨幅: { operator: "gt", threshold: 3, upper: null } },
+      },
+    ],
+  },
+};
+
+const SORT_NODE: GraphNode = {
+  node_id: "n-sort",
+  x: 100,
+  y: 0,
+  enabled: true,
+  config: {
+    kind: "sort",
+    method: "weighted",
+    terms: [
+      {
+        use: {
+          formula_id: "f1",
+          outputs: ["涨幅"],
+          parameters: { N: 5 },
+          inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+        },
+        direction: "descending",
+        weight: 2,
+      },
+    ],
+  },
+};
+
+const SNAP: FormulaSnapshot = {
+  snapshot_id: "snap-1",
+  run_id: RUN.run_id,
+  definition: CATALOG.formulas[0],
+  use: {
+    formula_id: "f1",
+    outputs: ["涨幅"],
+    parameters: { N: 5 },
+    inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+  },
+};
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+it("轮次结果面板按节点条件差异化展示，并以股票名称（代码）形式显示成员", async () => {
+  const results: NodeResult[] = [
+    {
+      result_id: "res-filter",
+      run_id: RUN.run_id,
+      node_id: FILTER_NODE.node_id,
+      status: "succeeded",
+      total: 1,
+      rejected_total: 1,
+      skipped_total: 0,
+      deadline: RUN.deadline,
+      inputs: [],
+      snapshot_ids: [SNAP.snapshot_id],
+      problem: null,
+    },
+    {
+      result_id: "res-sort",
+      run_id: RUN.run_id,
+      node_id: SORT_NODE.node_id,
+      status: "succeeded",
+      total: 1,
+      rejected_total: 0,
+      skipped_total: 0,
+      deadline: RUN.deadline,
+      inputs: [],
+      snapshot_ids: [SNAP.snapshot_id],
+      problem: null,
+    },
+  ];
+  const filterMembers: Member[] = [
+    {
+      subject: { market: "SH", code: "600000" },
+      name: "浦发银行",
+      source_ids: ["auction_long"],
+      outputs: { [SNAP.snapshot_id]: { 涨幅: 5.2 } },
+      conditions: [true],
+      score: null,
+      rank: null,
+      sort_node_id: null,
+      shares: null,
+      problem: null,
+    },
+  ];
+  const sortMembers: Member[] = [
+    {
+      subject: { market: "SH", code: "600000" },
+      name: "浦发银行",
+      source_ids: ["auction_long"],
+      outputs: { [SNAP.snapshot_id]: { 涨幅: 5.2 } },
+      conditions: [],
+      score: 100,
+      rank: 1,
+      sort_node_id: SORT_NODE.node_id,
+      shares: null,
+      problem: null,
+    },
+  ];
+
+  vi.spyOn(api, "runResults").mockResolvedValue({
+    items: results,
+    total: results.length,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "members").mockImplementation(async (rid) => ({
+    items: rid === "res-filter" ? filterMembers : sortMembers,
+    total: 1,
+    refreshed_at: NOW,
+  }));
+  vi.spyOn(api, "snapshot").mockResolvedValue(SNAP);
+
+  render(
+    <RunDetail
+      run={RUN}
+      nodes={[FILTER_NODE, SORT_NODE]}
+      order={new Map([[FILTER_NODE.node_id, 0], [SORT_NODE.node_id, 1]])}
+      stale={false}
+      kindName={(k) => ({ filter: "筛选", sort: "排序" }[k] ?? k)}
+      catalog={CATALOG}
+    />,
+  );
+
+  expect(await screen.findByText("1 个条件 · 全部满足")).toBeInTheDocument();
+  expect(screen.getByText("加权 · 1 项")).toBeInTheDocument();
+
+  // 展开筛选节点：展示筛选条件规则、通过/未通过/不可计算切页、条件列和股票名称（代码）
+  fireEvent.click(screen.getByText("1 个条件 · 全部满足"));
+  expect(await screen.findByText("浦发银行")).toBeInTheDocument();
+  expect(screen.getByText("（SH600000）")).toBeInTheDocument();
+  expect(screen.getByText("筛选条件（全部满足）")).toBeInTheDocument();
+  expect(screen.getByText("1. 涨幅(5) > 3")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "通过 1" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "未通过 1" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "不可计算 0" })).toBeInTheDocument();
+  expect(screen.getByText("条件（全部）")).toBeInTheDocument();
+
+  // 切换到排序节点：展示排序规则（加权）、名次与综合分列、方向与权重提示，不出现“未通过”切页
+  fireEvent.click(screen.getByText("加权 · 1 项"));
+  expect(await screen.findByText("排序规则（加权）")).toBeInTheDocument();
+  expect(screen.getByText("1. 涨幅(5) ↓降序 · 权重 2")).toBeInTheDocument();
+  expect(screen.getByText("名次")).toBeInTheDocument();
+  expect(screen.getByText("综合分")).toBeInTheDocument();
+  expect(screen.getByText("↓ 权2")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /未通过/ })).not.toBeInTheDocument();
+});

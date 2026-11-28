@@ -7507,6 +7507,19 @@
             ],
             "default": null,
             "description": "成员不可计算的原始原因；为空表示有效计算成员"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "证券名称快照；未知时为空",
+            "title": "Name"
           }
         },
         "required": [

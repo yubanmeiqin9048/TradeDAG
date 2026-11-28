@@ -140,6 +140,23 @@ class EltdxMarket(XshgCalendar):
         category = getattr(row, "category", None)
         return name or None, category == "a_share" if category and category != "unknown" else None
 
+    def cached_name(self, security: Security) -> str | None:
+        """
+        从当日已缓存在内存的证券表或辅助事实里读取名称，不发起网络请求。
+        """
+        day = self.clock.now().astimezone(BEIJING).date()
+        rows = self._directory.get((security.market, day))
+        if rows:
+            matches = rows.get(security.code)
+            if matches and len(matches) == 1:
+                name = getattr(matches[0], "name", None)
+                if isinstance(name, str) and name.strip():
+                    return name.strip()
+        cached = self._facts.get(security)
+        if cached and cached.name:
+            return cached.name
+        return None
+
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
         """
         名称及分类当日复用，停牌位按单股读取；financial 按需附加股本（股）。

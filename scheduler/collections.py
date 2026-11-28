@@ -54,6 +54,7 @@ def combine(c: SetNode, inputs: dict[str, tuple[Member, ...]]) -> tuple[Member, 
                 score=None,
                 rank=None,
                 sort_node_id=None,
+                name=next((m.name for m in merged if m.name), chosen.name),
             )
         )
     return tuple(rows)

@@ -2,7 +2,7 @@
 P02 数据读取合同。deadline 为本次读取的绝对截止时点，排队或重试均不延长它。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal, Protocol
@@ -36,6 +36,7 @@ class SourceResult:
     next_check_at: datetime | None = None
     snapshot_id: str | None = None
     problem: Problem | None = None
+    names: dict[Security, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

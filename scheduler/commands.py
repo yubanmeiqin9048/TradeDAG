@@ -8,7 +8,7 @@ from datetime import timedelta
 from sqlite3 import Connection
 from typing import Literal
 
-from contracts.common import Clock, Page, Problem, Rejected
+from contracts.common import Clock, Page, PositionKey, Problem, Rejected
 from contracts.data import MarketData, Sources
 from contracts.execution import Execution
 from contracts.formulas import Formulas
@@ -307,7 +307,7 @@ class WorkflowCommands:
             # 同次发布依次存输出、未通过、不可计算，各自保持原顺序。
             start = state.total + state.rejected_total if skipped else state.total if rejected else 0
             count = state.skipped_total if skipped else state.rejected_total if rejected else state.total
-            return self._page(
+            page = self._page(
                 tx,
                 Member,
                 "wf_members WHERE result=? AND ordinal>=? AND ordinal<?",
@@ -316,3 +316,15 @@ class WorkflowCommands:
                 offset,
                 limit,
             )
+            lookup = getattr(self.market, "cached_name", None)
+            if not callable(lookup) or all(m.name for m in page.items):
+                return page
+            enriched = []
+            for m in page.items:
+                if m.name:
+                    enriched.append(m)
+                else:
+                    sec = m.subject.security if isinstance(m.subject, PositionKey) else m.subject
+                    resolved = lookup(sec)
+                    enriched.append(replace(m, name=resolved) if isinstance(resolved, str) and resolved else m)
+            return replace(page, items=tuple(enriched))

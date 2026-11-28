@@ -19,6 +19,7 @@ class ObservedMember:
 
     security: Security
     first_seen_at: datetime
+    name: str | None = None
 
 
 @dataclass(frozen=True)

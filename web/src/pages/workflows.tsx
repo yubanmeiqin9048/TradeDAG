@@ -20,10 +20,15 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ApiError } from "@/api/client";
 import {
   api,
+  type Definition,
+  type FormulaSnapshot,
   type GraphNode,
+  type Member,
   type NodeResult,
   type Revision,
   type Run,
+  type Strategy,
+  type Unit,
   type Workflow,
 } from "@/api/workbench";
 import { Badge } from "@/components/ui/badge";
@@ -33,7 +38,14 @@ import { Input } from "@/components/ui/input";
 import { useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { beijingTime, shares, shortId } from "@/lib/format";
-import { RESULT_STATUS, RUN_STATUS, resultCountText, type Tone } from "@/lib/labels";
+import type { Comparison, FormulaUse } from "@/lib/graph";
+import {
+  pricingText,
+  RESULT_STATUS,
+  RUN_STATUS,
+  resultCountText,
+  type Tone,
+} from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 import { GraphEditor } from "./graph-editor";
@@ -370,6 +382,9 @@ function WorkflowDetail({
     [id, wf.revision_id],
   );
   const nodeTypes = usePoll((s) => api.nodeTypes(s), []);
+  const strategies = usePoll((s) => api.strategies({ limit: 100 }, s), []);
+  const units = usePoll((s) => api.units({ limit: 200 }, s), []);
+  const formulas = usePoll((s) => api.formulas({ limit: 200 }, s), []);
   const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id]);
   const action = useCommand(api.workflowAction);
   const authorize = useCommand(api.authorizeWorkflow);
@@ -377,12 +392,35 @@ function WorkflowDetail({
   const [form, setForm] = useState<"rename" | "copy">();
   const kindName = (kind: string) =>
     nodeTypes.data?.find((t) => t.kind === kind)?.name ?? kind;
+  const catalog: NodeCatalog = {
+    strategies: strategies.data?.items ?? [],
+    units: units.data?.items ?? [],
+    formulas: formulas.data?.items ?? [],
+  };
   const graph = revision.data?.graph;
   const columns = graph ? layers(graph.nodes, graph.edges) : [];
   const order = new Map(columns.flat().map((n, i) => [n.node_id, i]));
   const runList = runs.data?.items ?? [];
   // 无深链时默认看最新一轮（列表按开始时间倒序）。
   const currentRun = runList.find((r) => r.run_id === runId) ?? runList[0];
+  const runRevision = usePoll(
+    (s) =>
+      currentRun && currentRun.revision_id !== wf.revision_id
+        ? api.revision(id, currentRun.revision_id, s)
+        : Promise.resolve(undefined),
+    [id, wf.revision_id, currentRun?.revision_id],
+  );
+  const runGraph =
+    currentRun && currentRun.revision_id !== wf.revision_id
+      ? runRevision.data?.graph
+      : graph;
+  const runOrder = runGraph
+    ? new Map(
+        layers(runGraph.nodes, runGraph.edges)
+          .flat()
+          .map((n, i) => [n.node_id, i]),
+      )
+    : order;
   const [sched, schedTone] = scheduleState(wf);
   const [auth, authTone] = authState(wf);
 
@@ -631,7 +669,7 @@ function WorkflowDetail({
             }
           />
           {columns.length > 0 && (
-            <Pipeline columns={columns} kindName={kindName} />
+            <Pipeline columns={columns} kindName={kindName} catalog={catalog} />
           )}
           <Status
             poll={revision}
@@ -645,10 +683,11 @@ function WorkflowDetail({
         <RunDetail
           key={currentRun.run_id}
           run={currentRun}
-          nodes={graph?.nodes ?? []}
-          order={order}
+          nodes={runGraph?.nodes ?? graph?.nodes ?? []}
+          order={runOrder}
           stale={currentRun.revision_id !== wf.revision_id}
           kindName={kindName}
+          catalog={catalog}
         />
       ) : (
         <Card className="grid h-40 place-items-center text-xs text-faint">
@@ -707,40 +746,218 @@ function layers(
   return cols.filter(Boolean).map((c) => c.sort((a, b) => a.y - b.y));
 }
 
-function nodeSummary(n: GraphNode): string {
-  const c = n.config as Record<string, unknown> & { kind: string };
+export interface NodeCatalog {
+  strategies: Strategy[];
+  units: Unit[];
+  formulas: Definition[];
+}
+
+const OP_SIGN: Record<Comparison["operator"], string> = {
+  gt: ">",
+  ge: "≥",
+  lt: "<",
+  le: "≤",
+  eq: "=",
+  ne: "≠",
+  between: "∈",
+};
+
+const SET_LABEL = {
+  union: "并集",
+  intersection: "交集",
+  difference: "差集",
+} as const;
+
+const SORT_LABEL = {
+  single: "单项",
+  lexicographic: "逐条件",
+  weighted: "加权",
+} as const;
+
+function strategyLabel(id: string, catalog: NodeCatalog): string {
+  return catalog.strategies.find((s) => s.strategy_id === id)?.name ?? id;
+}
+
+function unitLabel(id: string, catalog: NodeCatalog): string {
+  return catalog.units.find((u) => u.unit_id === id)?.config.name ?? shortId(id, "U-");
+}
+
+function formulaLabel(use: FormulaUse, catalog: NodeCatalog, snaps?: (FormulaSnapshot | undefined)[]): string {
+  const sn = snaps?.find((x) => x?.use.formula_id === use.formula_id);
+  const def = sn?.definition ?? catalog.formulas.find((f) => f.formula_id === use.formula_id);
+  if (!def) return shortId(use.formula_id, "F-");
+  const name = def.name.split(" · ").pop() || def.name;
+  const args = def.parameters.map((p) => use.parameters[p.name] ?? p.default);
+  const output = use.outputs.join("、");
+  const out = def.outputs.length > 1 && output ? `.${output}` : "";
+  return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
+}
+
+function comparisonLabel(c: Comparison): string {
+  const rhs = c.operator === "between"
+    ? `[${c.threshold}, ${c.upper ?? c.threshold}]`
+    : String(c.threshold);
+  return `${OP_SIGN[c.operator]} ${rhs}`;
+}
+
+function conditionLabel(
+  cond: Extract<GraphNode["config"], { kind: "filter" }>["conditions"][number],
+  catalog: NodeCatalog,
+  snaps?: (FormulaSnapshot | undefined)[],
+): string {
+  if (cond.kind === "scalar") {
+    return `${cond.value === "score" ? "排序得分" : "排序名次"} ${comparisonLabel(cond.comparison)}`;
+  }
+  const sn = snaps?.find((x) => x?.use.formula_id === cond.use.formula_id);
+  const def = sn?.definition ?? catalog.formulas.find((f) => f.formula_id === cond.use.formula_id);
+  const baseName = def ? (def.name.split(" · ").pop() || def.name) : shortId(cond.use.formula_id, "F-");
+  const args = def ? def.parameters.map((p) => cond.use.parameters[p.name] ?? p.default) : [];
+  const head = `${baseName}${args.length ? `(${args.join(", ")})` : ""}`;
+  const multi = (def ? def.outputs.length > 1 : cond.use.outputs.length > 1) || cond.use.outputs.length > 1;
+  const rules = cond.use.outputs.map((out) =>
+    `${multi ? `${out} ` : ""}${comparisonLabel(cond.comparisons[out])}`,
+  );
+  return `${head} ${rules.join(cond.combine === "all" ? " 且 " : " 或 ")}`;
+}
+
+function nodeSummary(n: GraphNode, catalog: NodeCatalog): string {
+  const c = n.config;
   switch (c.kind) {
     case "source":
-      return `策略 ${String(c.strategy_id)}`;
+      return `策略 ${strategyLabel(c.strategy_id, catalog)}`;
     case "positions":
-      return `${(c.unit_ids as string[]).length} 个单元的持仓`;
+      return c.unit_ids.length <= 2
+        ? `${c.unit_ids.map((id) => unitLabel(id, catalog)).join("、")} 持仓`
+        : `${c.unit_ids.length} 个单元的持仓`;
     case "filter":
-      return `${(c.conditions as unknown[]).length} 个条件 · ${c.combine === "all" ? "全部满足" : "任一满足"}`;
+      return `${c.conditions.length} 个条件 · ${c.combine === "all" ? "全部满足" : "任一满足"}`;
     case "set":
-      return (
-        { union: "并集", intersection: "交集", difference: "差集" }[
-          String(c.operation)
-        ] ?? String(c.operation)
-      );
+      return SET_LABEL[c.operation] ?? c.operation;
     case "sort":
-      return `${(c.terms as unknown[]).length} 个排序项`;
+      return `${SORT_LABEL[c.method]} · ${c.terms.length} 项`;
     case "take":
       return `取前 ${c.count} 只`;
     case "buy":
-      return `买入到单元 ${shortId(String(c.unit_id), "U-")}`;
+      return `买入到 ${unitLabel(c.unit_id, catalog)}`;
     case "sell":
       return "卖出持仓";
-    default:
-      return "";
+  }
+}
+
+function sameUse(a: FormulaUse, b: FormulaUse): boolean {
+  if (a.formula_id !== b.formula_id) return false;
+  if (a.outputs.length !== b.outputs.length || a.outputs.some((o, i) => o !== b.outputs[i])) {
+    return false;
+  }
+  const ak = Object.keys(a.parameters);
+  const bk = Object.keys(b.parameters);
+  if (ak.length !== bk.length || ak.some((k) => a.parameters[k] !== b.parameters[k])) {
+    return false;
+  }
+  return (
+    a.inputs.period === b.inputs.period &&
+    a.inputs.adjustment === b.inputs.adjustment &&
+    a.inputs.include_in_progress === b.inputs.include_in_progress &&
+    a.inputs.window === b.inputs.window
+  );
+}
+
+function compareValue(c: Comparison, value: number): boolean {
+  switch (c.operator) {
+    case "eq":
+      return value === c.threshold;
+    case "ne":
+      return value !== c.threshold;
+    case "gt":
+      return value > c.threshold;
+    case "ge":
+      return value >= c.threshold;
+    case "lt":
+      return value < c.threshold;
+    case "le":
+      return value <= c.threshold;
+    case "between":
+      return c.upper != null && value >= c.threshold && value <= c.upper;
+  }
+}
+
+/** 成员展开区顶部的节点配置/选择条件说明条目。 */
+function nodeConfigDetails(
+  node: GraphNode | undefined,
+  nodes: GraphNode[],
+  kindName: (k: string) => string,
+  catalog: NodeCatalog,
+  snaps?: (FormulaSnapshot | undefined)[],
+): { heading: string; items: string[] } | null {
+  if (!node) return null;
+  const c = node.config;
+  switch (c.kind) {
+    case "source":
+      return { heading: "选股来源", items: [`策略：${strategyLabel(c.strategy_id, catalog)}`] };
+    case "positions":
+      return {
+        heading: "持仓范围",
+        items: c.unit_ids.map((id) => unitLabel(id, catalog)),
+      };
+    case "filter":
+      return {
+        heading: `筛选条件（${c.combine === "all" ? "全部满足" : "任一满足"}）`,
+        items: c.conditions.map(
+          (cond, idx) => `${idx + 1}. ${conditionLabel(cond, catalog, snaps)}`,
+        ),
+      };
+    case "set": {
+      const items: string[] = [`运算：${SET_LABEL[c.operation]}`];
+      if (c.operation === "difference" && c.primary_node_id) {
+        const primary = nodes.find((x) => x.node_id === c.primary_node_id);
+        items.push(
+          `主输入：${primary ? `${kindName(primary.config.kind)}（${nodeSummary(primary, catalog)}）` : shortId(c.primary_node_id, "N-")}`,
+        );
+      }
+      return { heading: "集合规则", items };
+    }
+    case "sort":
+      return {
+        heading: `排序规则（${SORT_LABEL[c.method]}）`,
+        items: c.terms.map((t, idx) => {
+          const dir = t.direction === "descending" ? "↓降序" : "↑升序";
+          const weight = c.method === "weighted" ? ` · 权重 ${t.weight}` : t.weight === 0 ? " · 权重 0（未启用）" : "";
+          return `${idx + 1}. ${formulaLabel(t.use, catalog, snaps)} ${dir}${weight}`;
+        }),
+      };
+    case "take":
+      return { heading: "截取规则", items: [`保留前 ${c.count} 只`] };
+    case "buy":
+      return {
+        heading: "买入规则",
+        items: [
+          `单元：${unitLabel(c.unit_id, catalog)}`,
+          `定价：${pricingText(c.rule.pricing)}`,
+          c.rule.confirmation === "auto" ? "自动确认" : "人工确认",
+          `优先级 ${c.rule.priority}`,
+        ],
+      };
+    case "sell":
+      return {
+        heading: "卖出规则",
+        items: [
+          "沿用原持仓单元",
+          `定价：${pricingText(c.rule.pricing)}`,
+          c.rule.confirmation === "auto" ? "自动确认" : "人工确认",
+          `优先级 ${c.rule.priority}`,
+        ],
+      };
   }
 }
 
 function Pipeline({
   columns,
   kindName,
+  catalog,
 }: {
   columns: GraphNode[][];
   kindName: (k: string) => string;
+  catalog: NodeCatalog;
 }) {
   return (
     // 放不下时换行，不再需要左右拖动。
@@ -770,7 +987,7 @@ function Pipeline({
                   {!n.enabled && <Badge className="ml-auto">已停用</Badge>}
                 </div>
                 <p className="mt-0.5 truncate text-2xs text-muted-foreground">
-                  {nodeSummary(n)}
+                  {nodeSummary(n, catalog)}
                 </p>
               </div>
             ))}
@@ -875,19 +1092,21 @@ function RunList({
   );
 }
 
-function RunDetail({
+export function RunDetail({
   run,
   nodes,
   order,
   stale,
   kindName,
+  catalog,
 }: {
   run: Run;
   nodes: GraphNode[];
-  /** 当前修订的管线顺序；旧修订里已删除的节点排在最后。 */
+  /** 该轮次修订的管线顺序；缺失节点排在最后。 */
   order: Map<string, number>;
   stale: boolean;
   kindName: (k: string) => string;
+  catalog: NodeCatalog;
 }) {
   const results = usePoll(
     (s) => api.runResults(run.run_id, { limit: 200 }, s),
@@ -899,8 +1118,9 @@ function RunDetail({
       (order.get(a.node_id) ?? Infinity) - (order.get(b.node_id) ?? Infinity),
   );
   const current = list.find((r) => r.result_id === selected);
+  const nodeOf = (nodeId: string) => nodes.find((x) => x.node_id === nodeId);
   const kindOf = (nodeId: string) => {
-    const n = nodes.find((x) => x.node_id === nodeId);
+    const n = nodeOf(nodeId);
     return n ? kindName(n.config.kind) : "节点";
   };
   const [label, tone] = RUN_STATUS[run.status];
@@ -930,9 +1150,9 @@ function RunDetail({
       <table className="w-full table-fixed text-xs">
         <thead>
           <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:border-b [&>th]:bg-overlay/[.014] [&>th]:px-4 [&>th]:font-medium">
-            <th className="w-[28%]">节点</th>
-            <th className="w-24">状态</th>
-            <th className="w-32 text-right">输出成员</th>
+            <th className="w-[34%]">节点与条件</th>
+            <th className="w-28">状态</th>
+            <th className="w-40 text-right">输出成员</th>
             <th>原因</th>
           </tr>
         </thead>
@@ -942,7 +1162,9 @@ function RunDetail({
             const on = r.result_id === selected;
             // 未完成或失败的节点成员数不代表结果，显示为未知而不是 0。
             const known = r.status === "succeeded" || r.status === "partial";
-            const kind = nodes.find((n) => n.node_id === r.node_id)?.config.kind;
+            const node = nodeOf(r.node_id);
+            const kind = node?.config.kind;
+            const summary = node ? nodeSummary(node, catalog) : undefined;
             // 成员表紧跟在展开的那一行下面，而不是表格末尾。
             return [
               <tr
@@ -959,7 +1181,7 @@ function RunDetail({
                   on && "bg-primary/7",
                 )}
               >
-                <td className="truncate" title={r.node_id}>
+                <td className="truncate" title={summary ? `${kindOf(r.node_id)} · ${summary}` : r.node_id}>
                   <ChevronRight
                     aria-hidden
                     className={cn(
@@ -968,6 +1190,11 @@ function RunDetail({
                     )}
                   />
                   <span className="font-medium">{kindOf(r.node_id)}</span>
+                  {summary && (
+                    <span className="ml-1.5 text-2xs text-muted-foreground">
+                      {summary}
+                    </span>
+                  )}
                 </td>
                 <td>
                   <Badge tone={t} dot={t === "live"}>
@@ -975,7 +1202,41 @@ function RunDetail({
                   </Badge>
                 </td>
                 <td className="text-right font-mono tabular-nums">
-                  {known && kind ? resultCountText(kind, r) : "—"}
+                  {known ? (
+                    <>
+                      <span>
+                        {kind
+                          ? resultCountText(kind, {
+                              total: r.total,
+                              rejected_total: 0,
+                              skipped_total: 0,
+                            })
+                          : r.total}
+                      </span>
+                      {!!r.rejected_total && (
+                        <span className="text-2xs text-faint">
+                          {" "}
+                          未通过 {r.rejected_total}
+                        </span>
+                      )}
+                      {!!r.skipped_total && (
+                        <span className="text-2xs text-warn-fg">
+                          {" "}
+                          跳过 {r.skipped_total}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <span>—</span>
+                      {!!r.skipped_total && (
+                        <span className="text-2xs text-warn-fg">
+                          {" "}
+                          跳过 {r.skipped_total}
+                        </span>
+                      )}
+                    </>
+                  )}
                 </td>
                 <td
                   className="truncate text-2xs text-muted-foreground"
@@ -987,7 +1248,14 @@ function RunDetail({
               on && (
                 <tr key={`${r.result_id}:members`} className="border-b border-border-soft">
                   <td colSpan={4} className="p-0">
-                    <Members result={r} title={kindOf(r.node_id)} />
+                    <Members
+                      result={r}
+                      title={kindOf(r.node_id)}
+                      node={node}
+                      nodes={nodes}
+                      kindName={kindName}
+                      catalog={catalog}
+                    />
                   </td>
                 </tr>
               ),
@@ -1003,27 +1271,62 @@ function RunDetail({
   );
 }
 
-function Members({ result, title }: { result: NodeResult; title: string }) {
+/** 根据成员视图与节点类型，返回切页标签。 */
+function memberTabLabel(
+  nodeKind: GraphNode["config"]["kind"] | undefined,
+  tab: "members" | "rejected-members" | "skipped-members",
+  result: NodeResult,
+): string {
+  if (tab === "skipped-members") return `不可计算 ${result.skipped_total ?? 0}`;
+  if (tab === "rejected-members") return `未通过 ${result.rejected_total ?? 0}`;
+  const noun: Record<GraphNode["config"]["kind"], string> = {
+    source: "候选",
+    positions: "持仓",
+    filter: "通过",
+    set: "结果",
+    sort: "已排序",
+    take: "保留",
+    buy: "下单",
+    sell: "卖出",
+  };
+  return `${nodeKind ? noun[nodeKind] : "保留"} ${result.total}`;
+}
+
+function Members({
+  result,
+  title,
+  node,
+  nodes,
+  kindName,
+  catalog,
+}: {
+  result: NodeResult;
+  title: string;
+  node: GraphNode | undefined;
+  nodes: GraphNode[];
+  kindName: (k: string) => string;
+  catalog: NodeCatalog;
+}) {
   const [kind, setKind] = useState<"members" | "rejected-members" | "skipped-members">("members");
   const members = usePoll(
     (s) => api.members(result.result_id, kind, { limit: 100 }, s),
     [result.result_id, kind],
   );
   const list = members.data?.items ?? [];
-  // 哪些列有意义因节点类型而异（筛选才有条件，起点或持仓路径常没有排名/得分/股数），
-  // 按本页数据是否实际存在决定是否显示，而不是罗列同一套空列。
-  const hasConditions = list.some((m) => m.conditions.length > 0);
-  const hasRank = list.some((m) => m.rank !== null);
-  const hasScore = list.some((m) => m.score !== null);
-  const hasShares = list.some((m) => m.shares !== null);
-  // 输出按公式快照 ID 存放；读快照拿到公式名与参数作为列名。
+  const nodeKind = node?.config.kind;
+  const isFilter = nodeKind === "filter";
+  const isSort = nodeKind === "sort";
+  const isSet = nodeKind === "set";
+  const isTrade = nodeKind === "buy" || nodeKind === "sell";
+  const filterConfig = node?.config.kind === "filter" ? node.config : undefined;
+  const sortConfig = node?.config.kind === "sort" ? node.config : undefined;
+  // 合并节点自身快照与成员实际携带的快照，确保条件与输出列名都能解析到真实名称。
   const snapshotIds = Array.from(
-    new Set(list.flatMap((m) => Object.keys(m.outputs ?? {}))),
+    new Set([
+      ...(result.snapshot_ids ?? []),
+      ...list.flatMap((m) => Object.keys(m.outputs ?? {})),
+    ]),
   );
-  const outputs = snapshotIds.flatMap((id) => {
-    const names = Array.from(new Set(list.flatMap((m) => Object.keys(m.outputs[id] ?? {}))));
-    return names.map((name) => ({ id, name }));
-  });
   const snaps = usePoll(
     (s) =>
       Promise.all(
@@ -1031,6 +1334,18 @@ function Members({ result, title }: { result: NodeResult; title: string }) {
       ),
     [snapshotIds.join()],
   );
+  const memberSnapshotIds = Array.from(
+    new Set(list.flatMap((m) => Object.keys(m.outputs ?? {}))),
+  );
+  // 排序/筛选节点优先按本节点快照顺序展示输出列，其余上游遗留输出附在后面。
+  const orderedSnapshotIds = [
+    ...(result.snapshot_ids ?? []).filter((id) => memberSnapshotIds.includes(id)),
+    ...memberSnapshotIds.filter((id) => !(result.snapshot_ids ?? []).includes(id)),
+  ];
+  const outputs = orderedSnapshotIds.flatMap((id) => {
+    const names = Array.from(new Set(list.flatMap((m) => Object.keys(m.outputs[id] ?? {}))));
+    return names.map((name) => ({ id, name }));
+  });
   const colName = (id: string, output: string) => {
     const sn = snaps.data?.find((x) => x?.snapshot_id === id);
     if (!sn) return shortId(id, "#");
@@ -1040,13 +1355,89 @@ function Members({ result, title }: { result: NodeResult; title: string }) {
     const out = d.outputs.length > 1 ? `.${output}` : "";
     return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
   };
+  const isSignalOutput = (id: string, output: string) => {
+    const sn = snaps.data?.find((x) => x?.snapshot_id === id);
+    return sn?.definition.outputs.find((o) => o.name === output)?.kind === "signal";
+  };
+  const outputComparison = (id: string, output: string): Comparison | undefined => {
+    if (!filterConfig) return undefined;
+    const sn = snaps.data?.find((x) => x?.snapshot_id === id);
+    if (!sn) return undefined;
+    for (const cond of filterConfig.conditions) {
+      if (cond.kind === "formula" && sameUse(cond.use, sn.use)) {
+        return cond.comparisons[output];
+      }
+    }
+    return undefined;
+  };
+  const outputSortMeta = (id: string, output: string): string | undefined => {
+    if (!sortConfig) return undefined;
+    const sn = snaps.data?.find((x) => x?.snapshot_id === id);
+    if (!sn) return undefined;
+    const term = sortConfig.terms.find(
+      (t) => t.use.outputs.includes(output) && sameUse(t.use, sn.use),
+    );
+    if (!term) return undefined;
+    const dir = term.direction === "descending" ? "↓" : "↑";
+    return sortConfig.method === "weighted" ? `${dir} 权${term.weight}` : dir;
+  };
+  const scalarHint = (field: "rank" | "score"): string | undefined => {
+    if (!filterConfig) return undefined;
+    const rules = filterConfig.conditions
+      .filter((c): c is Extract<typeof c, { kind: "scalar" }> => c.kind === "scalar" && c.value === field)
+      .map((c) => comparisonLabel(c.comparison));
+    return rules.length ? rules.join(" · ") : undefined;
+  };
+  const rankHint = scalarHint("rank");
+  const scoreHint = scalarHint("score");
+
+  // 按节点类型与本页数据共同决定展示列，既避免无意义空列，又突出当前节点的核心维度。
+  const hasConditions = isFilter ? list.some((m) => m.conditions.length > 0) : false;
+  const hasRank = list.some((m) => m.rank !== null);
+  const hasScore =
+    sortConfig?.method === "lexicographic"
+      ? false
+      : list.some((m) => m.score !== null);
+  const hasShares = list.some((m) => m.shares !== null);
+  const hasSources =
+    (isSet || nodeKind === "source") &&
+    list.some((m) => m.source_ids.length > (nodeKind === "source" ? 1 : 0));
+  const showSeq = isTrade || nodeKind === "take";
+
+  const conditionTitles = filterConfig
+    ? filterConfig.conditions.map((cond, idx) => `条件${idx + 1}：${conditionLabel(cond, catalog, snaps.data)}`)
+    : [];
+  const configDetails = nodeConfigDetails(node, nodes, kindName, catalog, snaps.data);
+
+  // 保留原有的筛选切换栏形式，同时非筛选节点若无未通过/跳过记录则收起无意义的零计数 tab。
+  const tabs: ("members" | "rejected-members" | "skipped-members")[] = [
+    "members",
+    ...(isFilter || (result.rejected_total ?? 0) > 0 || kind === "rejected-members"
+      ? (["rejected-members"] as const)
+      : []),
+    ...(isFilter || isSort || (result.skipped_total ?? 0) > 0 || kind === "skipped-members"
+      ? (["skipped-members"] as const)
+      : []),
+  ];
+
+  const scoreHeading =
+    sortConfig?.method === "weighted"
+      ? "综合分"
+      : sortConfig?.method === "single"
+        ? "排序值"
+        : "得分";
 
   return (
     <div className="border-t bg-inset/40">
-      <div className="flex items-center gap-2 px-4 py-2">
+      <div className="flex flex-wrap items-center gap-2 px-4 py-2">
         <span className="text-xs font-semibold">{title} · 成员</span>
+        {result.total > list.length && kind === "members" && (
+          <span className="text-2xs text-faint">
+            当前显示前 {list.length} / {result.total}
+          </span>
+        )}
         <div role="group" className="ml-auto flex gap-1">
-          {(["members", "rejected-members", "skipped-members"] as const).map((r) => (
+          {tabs.map((r) => (
             <button
               key={String(r)}
               aria-pressed={kind === r}
@@ -1057,74 +1448,246 @@ function Members({ result, title }: { result: NodeResult; title: string }) {
                   "bg-secondary text-foreground shadow-[inset_0_0_0_1px_var(--input)]",
               )}
             >
-              {r === "skipped-members" ? `不可计算 ${result.skipped_total ?? 0}`
-                : r === "rejected-members" ? `未通过 ${result.rejected_total ?? 0}`
-                : `保留 ${result.total}`}
+              {memberTabLabel(nodeKind, r, result)}
             </button>
           ))}
         </div>
       </div>
+      {configDetails && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border-soft bg-overlay/[.018] px-4 py-2 text-2xs">
+          <span className="shrink-0 font-medium text-muted-foreground">
+            {configDetails.heading}
+          </span>
+          {configDetails.items.map((item, idx) => (
+            <span
+              key={idx}
+              className="rounded border border-border-soft bg-card/80 px-1.5 py-0.5 font-mono text-body"
+            >
+              {item}
+            </span>
+          ))}
+        </div>
+      )}
       {!!list.length && (
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="text-2xs text-faint [&>th]:h-7 [&>th]:px-4 [&>th]:text-right [&>th]:font-medium [&>th:first-child]:text-left">
-              <th>证券</th>
-              {hasConditions && <th>条件</th>}
-              {hasRank && <th>排名</th>}
-              {hasScore && <th>得分</th>}
-              {outputs.map((o) => (
-                <th key={`${o.id}:${o.name}`} title={colName(o.id, o.name)} className="max-w-48 truncate">
-                  {colName(o.id, o.name)}
-                </th>
-              ))}
-              {hasShares && <th>股数</th>}
-              {kind === "skipped-members" && <th>原因</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {list.map((m, i) => (
-              <tr
-                key={i}
-                className="border-t border-border-soft tabular-nums [&>td]:h-8 [&>td]:px-4 [&>td]:text-right [&>td:first-child]:text-left"
-              >
-                <td className="font-mono text-body">{subject(m.subject)}</td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-2xs text-faint [&>th]:h-7 [&>th]:whitespace-nowrap [&>th]:px-4 [&>th]:text-right [&>th]:font-medium">
+                {showSeq && <th className="w-12 !text-left">顺位</th>}
+                <th className="!text-left">证券</th>
+                {hasSources && <th className="!text-left">来源策略</th>}
                 {hasConditions && (
-                  <td
-                    className="font-mono"
-                    title={m.conditions.map((p, idx) => `条件${idx + 1}：${p ? "通过" : "不通过"}`).join("；")}
-                  >
-                    {m.conditions.length
-                      ? m.conditions.map((p) => (p ? "✓" : "✗")).join("")
-                      : "—"}
-                  </td>
+                  <th>
+                    条件（{filterConfig?.combine === "any" ? "任一" : "全部"}）
+                  </th>
                 )}
-                {hasRank && <td>{m.rank ?? "—"}</td>}
+                {hasRank && (
+                  <th title={rankHint ? `条件：${rankHint}` : undefined}>
+                    {isSort ? "名次" : "原名次"}
+                    {rankHint && (
+                      <span className="ml-1 font-mono text-[10px] text-muted-foreground">
+                        {rankHint}
+                      </span>
+                    )}
+                  </th>
+                )}
                 {hasScore && (
-                  <td title={m.score == null ? undefined : String(m.score)}>
-                    {num(m.score)}
-                  </td>
+                  <th title={scoreHint ? `条件：${scoreHint}` : undefined}>
+                    {scoreHeading}
+                    {scoreHint && (
+                      <span className="ml-1 font-mono text-[10px] text-muted-foreground">
+                        {scoreHint}
+                      </span>
+                    )}
+                  </th>
                 )}
                 {outputs.map((o) => {
-                  const v = m.outputs[o.id]?.[o.name];
+                  const cmp = outputComparison(o.id, o.name);
+                  const sortMeta = outputSortMeta(o.id, o.name);
+                  const hint = cmp ? comparisonLabel(cmp) : sortMeta;
+                  const label = colName(o.id, o.name);
                   return (
-                    <td key={`${o.id}:${o.name}`} className="font-mono" title={v == null ? undefined : String(v)}>
-                      {num(v)}
-                    </td>
+                    <th
+                      key={`${o.id}:${o.name}`}
+                      title={hint ? `${label} (${hint})` : label}
+                      className="max-w-56 truncate"
+                    >
+                      {label}
+                      {hint && (
+                        <span className="ml-1 font-mono text-[10px] text-muted-foreground">
+                          {hint}
+                        </span>
+                      )}
+                    </th>
                   );
                 })}
-                {hasShares && <td>{m.shares === null ? "—" : shares(m.shares)}</td>}
-                {kind === "skipped-members" && <td>{m.problem?.message ?? "—"}</td>}
+                {hasShares && <th>股数</th>}
+                {kind === "skipped-members" && <th className="!text-left">原因</th>}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {list.map((m, i) => (
+                <tr
+                  key={i}
+                  className="border-t border-border-soft tabular-nums [&>td]:h-8 [&>td]:whitespace-nowrap [&>td]:px-4 [&>td]:text-right"
+                >
+                  {showSeq && (
+                    <td className="!text-left font-mono text-faint">{i + 1}</td>
+                  )}
+                  <td className="!text-left text-body">
+                    <MemberSecurity member={m} catalog={catalog} />
+                  </td>
+                  {hasSources && (
+                    <td className="!text-left text-2xs text-muted-foreground">
+                      {m.source_ids.length
+                        ? m.source_ids.map((sid) => strategyLabel(sid, catalog)).join("、")
+                        : "—"}
+                    </td>
+                  )}
+                  {hasConditions && (
+                    <td
+                      className="font-mono"
+                      title={m.conditions
+                        .map(
+                          (p, idx) =>
+                            `${conditionTitles[idx] ?? `条件${idx + 1}`} → ${p ? "通过" : "未通过"}`,
+                        )
+                        .join("\n")}
+                    >
+                      {m.conditions.length ? (
+                        <span className="inline-flex items-center gap-1">
+                          {m.conditions.map((p, idx) => (
+                            <span
+                              key={idx}
+                              className={cn(
+                                "inline-grid size-4 place-items-center rounded text-[11px]",
+                                p
+                                  ? "bg-ok/15 text-ok-fg"
+                                  : "bg-destructive/15 text-fail-fg",
+                              )}
+                            >
+                              {p ? "✓" : "✗"}
+                            </span>
+                          ))}
+                        </span>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  )}
+                  {hasRank && (
+                    <td className="font-mono">{m.rank ?? "—"}</td>
+                  )}
+                  {hasScore && (
+                    <td
+                      className="font-mono"
+                      title={m.score == null ? undefined : String(m.score)}
+                    >
+                      {num(m.score)}
+                    </td>
+                  )}
+                  {outputs.map((o) => {
+                    const v = m.outputs[o.id]?.[o.name];
+                    const signal = isSignalOutput(o.id, o.name);
+                    const cmp = outputComparison(o.id, o.name);
+                    const matched =
+                      cmp && typeof v === "number" ? compareValue(cmp, v) : undefined;
+                    const text =
+                      signal && typeof v === "number"
+                        ? v !== 0
+                          ? "是"
+                          : "否"
+                        : num(v);
+                    const tip =
+                      v == null
+                        ? undefined
+                        : cmp && matched !== undefined
+                          ? `${v}（${comparisonLabel(cmp)}：${matched ? "满足" : "不满足"}）`
+                          : String(v);
+                    return (
+                      <td
+                        key={`${o.id}:${o.name}`}
+                        className={cn(
+                          "font-mono",
+                          matched === true && "text-ok-fg",
+                          matched === false && "text-fail-fg",
+                          matched === undefined &&
+                            signal &&
+                            typeof v === "number" &&
+                            (v !== 0 ? "text-ok-fg" : "text-faint"),
+                        )}
+                        title={tip}
+                      >
+                        {text}
+                      </td>
+                    );
+                  })}
+                  {hasShares && (
+                    <td className="font-mono">
+                      {m.shares === null ? "—" : shares(m.shares)}
+                    </td>
+                  )}
+                  {kind === "skipped-members" && (
+                    <td
+                      className="max-w-72 truncate !text-left text-2xs text-warn-fg"
+                      title={m.problem?.message}
+                    >
+                      {m.problem?.message ?? "—"}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       <Status
         poll={members}
-        empty={kind === "skipped-members" ? "没有不可计算成员" : kind === "rejected-members" ? "没有未通过成员" : "没有成员"}
+        empty={
+          kind === "skipped-members"
+            ? "没有不可计算成员"
+            : kind === "rejected-members"
+              ? "没有未通过成员"
+              : "没有成员"
+        }
         count={list.length}
       />
     </div>
+  );
+}
+
+/** 证券展示：有名称时显示「股票名称（SH600000）」，持仓另附所属单元名。 */
+function MemberSecurity({
+  member,
+  catalog,
+}: {
+  member: Member;
+  catalog: NodeCatalog;
+}) {
+  const s = member.subject as {
+    market?: string;
+    code?: string;
+    unit_id?: string;
+    security?: { market: string; code: string };
+  };
+  const code = s.security
+    ? `${s.security.market}${s.security.code}`
+    : `${s.market ?? ""}${s.code ?? ""}`;
+  const unit = s.security && s.unit_id ? unitLabel(s.unit_id, catalog) : null;
+  return (
+    <span className="inline-flex items-baseline gap-1.5">
+      {member.name ? (
+        <>
+          <span className="font-medium text-foreground">{member.name}</span>
+          <span className="font-mono text-2xs text-muted-foreground">（{code}）</span>
+        </>
+      ) : (
+        <span className="font-mono">{code}</span>
+      )}
+      {unit && (
+        <span className="text-2xs text-faint">· {unit}</span>
+      )}
+    </span>
   );
 }
 
@@ -1136,18 +1699,6 @@ function num(v: unknown): string {
     maximumFractionDigits: a >= 100 ? 2 : a >= 1 ? 3 : 4,
     useGrouping: false,
   });
-}
-
-function subject(s: unknown): string {
-  const v = s as {
-    market?: string;
-    code?: string;
-    unit_id?: string;
-    security?: { market: string; code: string };
-  };
-  if (v.security)
-    return `${v.security.market}${v.security.code} · ${shortId(v.unit_id ?? "", "U-")}`;
-  return `${v.market ?? ""}${v.code ?? ""}`;
 }
 
 function Status({

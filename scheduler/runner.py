@@ -279,15 +279,26 @@ class Round:
                 raise Rejected(Problem("invalid", "完整来源名单缺少快照身份"))
             e.add(Stamp(data.snapshot_id, data.received_at, None, day, c.strategy_id))
             return tuple(
-                Member(sec, (c.strategy_id,), {}, (), None, None, None, None)
+                Member(sec, (c.strategy_id,), {}, (), None, None, None, None, name=data.names.get(sec))
                 for sec in sorted(set(data.members), key=order_key)
             )
         if isinstance(c, PositionsNode):
             with svc.uow.read() as tx:
                 positions = svc.ledger.positions(tx, c.unit_ids)
             e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.graph.result_seconds)
+            lookup = getattr(svc.market, "cached_name", None)
             return tuple(
-                Member(p.position, (), {}, (), None, None, None, p.shares)
+                Member(
+                    p.position,
+                    (),
+                    {},
+                    (),
+                    None,
+                    None,
+                    None,
+                    p.shares,
+                    name=lookup(p.position.security) if callable(lookup) else None,
+                )
                 for p in sorted(positions, key=lambda p: order_key(p.position))
             )
         if isinstance(c, SetNode):

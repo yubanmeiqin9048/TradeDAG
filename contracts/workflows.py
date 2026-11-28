@@ -319,6 +319,7 @@ class Member:
     sort_node_id: str | None
     shares: int | None
     problem: Annotated[Problem | None, Field(description="成员不可计算的原始原因；为空表示有效计算成员")] = None
+    name: Annotated[str | None, Field(description="证券名称快照；未知时为空")] = None
 
 
 class WorkflowGate(Protocol):

@@ -472,7 +472,7 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
         (Edge("a", "src", "first"), Edge("b", "first", "again")),
     )
     sources.candidates.side_effect = lambda s, d, deadline: SourceResult(
-        s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
+        s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot", names={SEC: "浦发银行"}
     )
     wid, revision = _ready(svc, graph)
     run = svc.trigger(wid, revision, "run", "manual")
@@ -484,9 +484,9 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
         assert states["first"].status == "not_computable"
         assert states["again"].status == "blocked"
         (member,) = svc.members(states["first"].result_id, skipped=True).items
-        assert member.problem.output == "乙" and member.conditions == ()
+        assert member.problem.output == "乙" and member.conditions == () and member.name == "浦发银行"
     else:
         assert states["again"].status == "succeeded"
         (member,) = svc.members(states["again"].result_id).items
-        assert member.conditions == (True,)
+        assert member.conditions == (True,) and member.name == "浦发银行"
         assert list(member.outputs.values()) == [{"甲": 1, "乙": -1}]

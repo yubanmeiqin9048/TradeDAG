@@ -205,7 +205,19 @@ def calculate(
                     cache[key] = value
                 outputs[snap.snapshot_id] = cache[key]
             if m.subject not in skipped:
-                result.append(replace(m, outputs=outputs))
+                sec = m.subject.security if isinstance(m.subject, PositionKey) else m.subject
+                name = m.name
+                if name is None:
+                    f = facts.get((sec, False)) or facts.get((sec, True))
+                    if f and f.name:
+                        name = f.name
+                    else:
+                        lookup = getattr(service.market, "cached_name", None)
+                        if callable(lookup):
+                            resolved = lookup(sec)
+                            if isinstance(resolved, str) and resolved:
+                                name = resolved
+                result.append(replace(m, outputs=outputs, name=name))
                 proof = member_evidence[m.subject]
                 evidence.deadline = min(evidence.deadline, proof.deadline)
                 evidence.stamps.update(proof.stamps)
