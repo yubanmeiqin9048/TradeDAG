@@ -29,12 +29,12 @@ from contracts.execution import Batch, Order
 from contracts.ledger import UnitConfig
 from execution_rules import WorkbenchExecution
 from execution_rules.collection import AccountCollection
-from execution_rules.store import ORDERS
+from execution_rules.store import EVIDENCE, ORDERS
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio.ledger import WorkbenchLedger
 from portfolio.storage import initialize_schema
 from storage.workbench import WorkbenchDatabase
-from tests.terminal_fake import OfflinePlugin, position_fact
+from tests.terminal_fake import OfflinePlugin, order_fact, position_fact
 from tests.test_workbench_execution import Scene
 from tests.test_workbench_ledger import RULE, allocate
 
@@ -171,6 +171,60 @@ def test_repeated_consumers_do_not_postpone_collection_round(tmp_path: Path) -> 
         scene.clock.at += timedelta(seconds=1)
         collection.collect()
     assert len(plugin.ranges) == initial + 1
+
+
+def test_repeated_terminal_observations_refresh_evidence_without_appending(tmp_path: Path) -> None:
+    scene, plugin, _, execution, collection, unit = setup_collection(tmp_path)
+    collection.collect()
+    intent = scene.intent("600001", "n", 0)
+    intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
+    (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
+    order = execution.confirm_plan(plan.plan_id)
+    assert order.external_order_id is not None
+    for status, fact, reconciliation in (
+        ("已报", "accepted", "tracking"),
+        ("已撤", "remainder_cancelled", "reconciled"),
+    ):
+        plugin.control.orders = (
+            order_fact(
+                "600001",
+                "SH",
+                "买入",
+                order.external_order_id,
+                scene.clock.now().strftime("%Y%m%d"),
+                quantity=plan.shares,
+                filled=0,
+                price=str(plan.limit_price),
+                status=status,
+                cancelled=plan.shares if status == "已撤" else 0,
+                amount=0,
+            ),
+        )
+        scene.clock.at += timedelta(seconds=7)
+        collection.collect()
+        with scene.db.read() as tx:
+            before = EVIDENCE.select(tx, order_id=order.order_id)
+        assert before[-1].fact == fact
+        assert execution.get_order(order.order_id).reconciliation == reconciliation
+
+        scene.clock.at += timedelta(seconds=7)
+        collection.collect()
+        with scene.db.read() as tx:
+            after = EVIDENCE.select(tx, order_id=order.order_id)
+        assert after == (*before[:-1], replace(before[-1], observed_at=scene.clock.now()))
+        assert execution.get_order(order.order_id).reconciliation == reconciliation
+
+    assert {e.fact for e in after} >= {"accepted", "remainder_cancelled"}
+
+    manual = replace(after[-1], evidence_id="manual")
+    execution.reconcile_order(order.order_id, manual, "manual-key")
+    scene.clock.at += timedelta(seconds=7)
+    collection.collect()
+    with scene.db.read() as tx:
+        rows = EVIDENCE.select(tx, order_id=order.order_id)
+    assert rows[:-1] == (*after, manual)
+    assert rows[-1].observed_at == scene.clock.now()
+    assert execution.reconcile_order(order.order_id, manual, "manual-key").reconciliation == "reconciled"
 
 
 def test_cash_blocker_recovers_without_a_new_fill(tmp_path: Path) -> None:

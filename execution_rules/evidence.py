@@ -3,6 +3,7 @@
 """
 
 import json
+from collections import Counter
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -53,11 +54,30 @@ def validate_amounts(plan: Plan, evidence: OrderEvidence) -> None:
     _check(_amount_matches(plan, remaining, balance), "逐笔成交与原单累计金额或限价不符")
 
 
+def same_observation(previous: OrderEvidence, current: OrderEvidence) -> bool:
+    """
+    比较回报来源和业务事实；观察身份、时点及逐笔返回顺序不参与比较。
+    """
+    same_facts = (
+        replace(current, evidence_id=previous.evidence_id, observed_at=previous.observed_at, fills=previous.fills)
+        == previous
+    )
+    return same_facts and (current.fills == previous.fills or Counter(current.fills) == Counter(previous.fills))
+
+
 def apply_evidence(
-    tx: Connection, ledger: Ledger, order_id: str, e: OrderEvidence, now: datetime, key: str | None
+    tx: Connection,
+    ledger: Ledger,
+    order_id: str,
+    e: OrderEvidence,
+    now: datetime,
+    key: str | None,
+    *,
+    refresh_observation: bool = False,
 ) -> Order:
     """
     在调用方事务内核对并保存证据。冲突拒绝整份输入；确切成交可先入账，终结另验。
+    自动观察可刷新相邻同事实的记录，但不覆盖带请求身份的补录。
     """
     order = ORDERS.get(tx, order_id)
     if key is not None:
@@ -90,11 +110,6 @@ def apply_evidence(
     ext = e.external_order_id
     _check(ext is None or bool(ext.strip()) and ext == ext.strip(), "外部原单身份无效")
     _check(not ext or not order.external_order_id or ext == order.external_order_id, "证据与已绑定外部原单不符")
-    if ext:
-        try:
-            tx.execute("UPDATE ex_origin SET external_id=? WHERE id=?", (ext, order_id))
-        except IntegrityError as exc:
-            raise Rejected(Problem("invalid", "外部原单已绑定到另一张本地原单")) from exc
     _check(e.fact in ("unknown", "not_sent", "terminal_received") or ext is not None, "缺少可独立核对的外部原单身份")
     cumulative, cancelled = e.cumulative_shares, e.cancelled_shares
     _check(ext is not None or not cumulative and not cancelled and not e.fills, "成交或撤余须提供明确的外部原单身份")
@@ -114,6 +129,21 @@ def apply_evidence(
         "未发或拒单与成交事实冲突",
     )
     history = EVIDENCE.select(tx, order_id=order_id)
+    if refresh_observation and key is None and history and same_observation(history[-1], e):
+        last = history[-1]
+        manual = tx.execute(
+            "SELECT 1 FROM ex_command WHERE action='evidence' AND target=? AND json_extract(body,'$.evidence_id')=?",
+            (order_id, last.evidence_id),
+        ).fetchone()
+        if manual is None:
+            if e.observed_at > last.observed_at:
+                EVIDENCE.put(tx, last.evidence_id, replace(last, observed_at=e.observed_at))
+            return order
+    if ext:
+        try:
+            tx.execute("UPDATE ex_origin SET external_id=? WHERE id=?", (ext, order_id))
+        except IntegrityError as exc:
+            raise Rejected(Problem("invalid", "外部原单已绑定到另一张本地原单")) from exc
     reports = (*history, e)
     endings = {
         (r.fact, r.cumulative_shares or 0, r.cancelled_shares or 0)

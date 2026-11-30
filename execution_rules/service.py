@@ -14,7 +14,7 @@ from contracts.data import Quote, SecurityFacts
 from contracts.execution import Batch, Order, OrderEvidence, Plan
 from contracts.ledger import AccountSnapshot
 
-from .evidence import apply_evidence
+from .evidence import apply_evidence, same_observation
 from .planning import Planner
 from .rules import BEIJING, cancellable, phase_end, price_at, sell_quantity
 from .store import BATCHES, EVIDENCE, ORDERS, PLANS
@@ -204,17 +204,31 @@ class WorkbenchExecution(Planner):
         # 已结账的单元不能直接重扣。保存矛盾回报与单元门禁必须在同一事务。
         with self.uow.write() as tx:
             order = ORDERS.get(tx, order_id)
-            parked = tx.execute("SELECT 1 FROM ex_dispute WHERE order_id=? LIMIT 1", (order_id,)).fetchone()
-            if not parked:
+            parked = tx.execute(
+                "SELECT body FROM ex_dispute WHERE order_id=? ORDER BY rowid DESC LIMIT 1", (order_id,)
+            ).fetchone()
+            if parked is None:
                 tx.execute("SAVEPOINT terminal_observation")
                 try:
-                    return apply_evidence(tx, self.ledger, order_id, evidence, self.clock.now(), None)
+                    return apply_evidence(
+                        tx, self.ledger, order_id, evidence, self.clock.now(), None, refresh_observation=True
+                    )
                 except Rejected as exc:
                     if exc.problem.code != "invalid" or order.reconciliation != "reconciled":
                         raise
                     tx.execute("ROLLBACK TO terminal_observation")
                 finally:
                     tx.execute("RELEASE terminal_observation")
+            else:
+                last = EVIDENCE.adapter.validate_json(parked[0])
+                if same_observation(last, evidence):
+                    if last.observed_at < evidence.observed_at <= self.clock.now():
+                        refreshed = replace(last, observed_at=evidence.observed_at)
+                        tx.execute(
+                            "UPDATE ex_dispute SET body=? WHERE order_id=? AND body=?",
+                            (EVIDENCE.adapter.dump_json(refreshed).decode(), order_id, parked[0]),
+                        )
+                    return order
             unit_id = PLANS.get(tx, order.plan_id).position.unit_id
             tx.execute(
                 "INSERT OR IGNORE INTO ex_dispute VALUES (?,?,?)",

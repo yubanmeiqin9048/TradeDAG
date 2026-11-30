@@ -125,13 +125,19 @@ def test_terminal_contradiction_after_release_blocks_unit_without_recharging(tmp
     contrary = replace(
         e, evidence_id="contradiction", fact="accepted", cumulative_shares=100, cancelled_shares=None, fills=(f,)
     )
-    monkeypatch.setattr(s.terminal, "query", lambda order, deadline: contrary)
+    observed = contrary
+    monkeypatch.setattr(s.terminal, "query", lambda order, deadline: observed)
     checked = s.execution.query_order(o.order_id)
     assert checked.reconciliation == "needs_evidence" and checked.filled_shares == 0
+    s.clock.at += timedelta(seconds=7)
+    observed = replace(contrary, evidence_id="repeat-contradiction", observed_at=s.clock.now())
     assert s.execution.query_order(o.order_id) == checked
     assert not s.execution.plan_batch(Batch("new", "w", "another", (s.intent("600002", "other", 1),)))
     with s.db.read() as tx:
         assert tx.execute("SELECT kind FROM ledger_events ORDER BY rowid").fetchall() == [("预占",), ("释放",)]
+        assert tx.execute(
+            "SELECT json_extract(body,'$.evidence_id'), json_extract(body,'$.observed_at') FROM ex_dispute"
+        ).fetchall() == [(contrary.evidence_id, observed.observed_at.isoformat())]
 
 
 def test_phase_end_and_stale_book_have_no_fallback(tmp_path: Path, monkeypatch):
