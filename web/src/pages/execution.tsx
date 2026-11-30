@@ -63,13 +63,18 @@ export function ExecutionPage() {
   const current = list.find((o) => o.order_id === selected) ?? list[0];
 
   return (
-    <div className="grid grid-cols-[400px_minmax(0,1fr)] items-start gap-4 px-6 py-5">
+    <div className="grid grid-cols-[320px_minmax(0,1fr)] items-start gap-4 px-6 py-5">
       {/* 导航栏吸顶、最多一屏高：内容少时按内容收缩，内容多时在栏内滚动，不强行撑满。 */}
       <aside className="sticky top-5 flex max-h-[calc(100vh-100px)] flex-col">
       <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <CardHeader
-          title="原单"
-          hint="结果未知的原单不重发，只按原身份查询"
+          title={
+            <>
+              原单
+              <Count n={orders.data?.total ?? 0} />
+            </>
+          }
+          hint="结果未知不重发，只按原身份查询"
           aside={orders.data && `读取于 ${beijingTime(orders.data.refreshed_at)}`}
         />
         <div className="grid grid-cols-4 gap-1 border-b p-2">
