@@ -79,7 +79,15 @@ sys.exit(main())
                 timeout=15,
             )
             assert other.returncode == 1 and "占用" in other.stderr.decode("utf-8")
-        assert process.communicate(b"stop\n", timeout=12) is not None and process.returncode == 0
+            with http.stream("GET", "/api/workbench/events") as events:
+                assert events.headers["content-type"].startswith("text/event-stream")
+                assert events.headers["cache-control"] == "no-store"
+                lines = events.iter_lines()
+                assert next(lines) == ": connected"
+                assert next(lines) == ""
+                # 客户端保持订阅时，正式入口仍要正常回收 HTTP、后台线程和数据锁。
+                assert process.communicate(b"stop\n", timeout=12) is not None and process.returncode == 0
+                assert list(lines) == []
     finally:
         if process.poll() is None:
             process.kill()

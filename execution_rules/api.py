@@ -71,8 +71,8 @@ def router(execution: WorkbenchExecution) -> APIRouter:
             for k, v in (("batch_id", batch_id), ("position.unit_id", unit_id), ("status", status))
             if v is not None
         }
-        with execution.uow.write() as tx:
-            execution._expire(tx, execution.clock.now())
+        execution.expire_due_plans(execution.clock.now())
+        with execution.uow.read() as tx:
             if expired:
                 # 只读的最近失效视图：仍返回 invalid 状态，按截止时间倒序便于配合 limit。
                 criteria.pop("status", None)

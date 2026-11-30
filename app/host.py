@@ -4,6 +4,7 @@
 
 from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, DatabaseError, OperationalError
@@ -32,6 +33,8 @@ from factors.service import FormulaService, initialize_tables
 from management.web import mount_web
 from management.workbench_admin import router as admin_router
 from management.workbench_api import openapi_contract
+from management.workbench_events import ChangeFeed
+from management.workbench_events import router as events_router
 from management.workbench_forms import ServiceStatus
 from management.workbench_http import contract_body, local_only
 from market.api import router as source_router
@@ -73,13 +76,16 @@ def open_workbench(
     client: Any = None,
     terminal_plugins: tuple[type[TerminalPlugin], ...] | None = None,
     terminal_directory: Path | None = None,
+    change_feed: ChangeFeed | None = None,
 ) -> Generator[FastAPI]:
     """
     仅空目录初始化；在目录独占期间装配真实服务，测试可传入原生传输与时钟。
     """
     clock = clock or SystemClock()
+    feed = change_feed if change_feed is not None else ChangeFeed()
     with ExitStack() as stack:
         directory = stack.enter_context(DataDirectory(directory)).path
+        stack.callback(feed.close)
         if (directory / "manifest.json").exists():
             raise FormatError("备份不是运行现场，请先隔离恢复")
         db = (
@@ -87,6 +93,7 @@ def open_workbench(
             if any(directory.iterdir())
             else WorkbenchDatabase.initialize(directory, _schema)
         )
+        db = replace(db, on_change=feed.publish)
         settings = Settings(db)
         endpoint, token = settings.parameters("gushi")
         server, _ = settings.parameters("eltdx")
@@ -157,7 +164,9 @@ def open_workbench(
                     return
 
         def tick() -> None:
-            workflows.tick(clock.now())
+            now = clock.now()
+            workflows.tick(now)
+            execution.expire_due_plans(now)
 
         def reconcile() -> None:
             with db.read() as tx:
@@ -199,6 +208,7 @@ def open_workbench(
             workflow_router(workflows),
             ledger_router(ledger),
             execution_router(execution),
+            events_router(feed),
         ):
             app.include_router(router)
 

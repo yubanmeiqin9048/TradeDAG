@@ -29,6 +29,11 @@ type OtherItem = Exclude<Item, { plan: Plan }>;
 const LIMIT = 200;
 const EXPIRED_LIMIT = 6;
 
+/** 订阅服务端变更主题：连接可用时由事件触发重读，连接不可用时退回原有轮询。 */
+const PLAN_CHANGES = { topics: ["plans"] } as const;
+const ORDER_CHANGES = { topics: ["orders"] } as const;
+const RUN_CHANGES = { topics: ["runs"] } as const;
+
 const PLAN_MODE: Record<PlanMode, [string, Tone, boolean]> = {
   pending: ["待确认计划", "warn", true],
   authorized: ["等待账户证据", "live", true],
@@ -66,14 +71,18 @@ function planNote(plan: Plan, mode: PlanMode, now: number): string {
 }
 
 function usePending() {
-  const plans = usePoll((s) => api.plans({ status: "pending", limit: LIMIT }, s), []);
-  const waiting = usePoll((s) => api.plans({ status: "authorized", limit: LIMIT }, s), []);
-  const expired = usePoll((s) => api.plans({ expired: true, limit: EXPIRED_LIMIT }, s), []);
-  const tracking = usePoll((s) => api.orders({ reconciliation: "tracking", limit: LIMIT }, s), []);
-  const evidence = usePoll((s) => api.orders({ reconciliation: "needs_evidence", limit: LIMIT }, s), []);
-  const failed = usePoll((s) => api.runs({ status: "failed", limit: 50 }, s), []);
-  const timedOut = usePoll((s) => api.runs({ status: "timed_out", limit: 50 }, s), []);
-  const recent = usePoll((s) => api.runs({ limit: 6 }, s), []);
+  const plans = usePoll((s) => api.plans({ status: "pending", limit: LIMIT }, s), [], PLAN_CHANGES);
+  const waiting = usePoll((s) => api.plans({ status: "authorized", limit: LIMIT }, s), [], PLAN_CHANGES);
+  const expired = usePoll((s) => api.plans({ expired: true, limit: EXPIRED_LIMIT }, s), [], PLAN_CHANGES);
+  const tracking = usePoll((s) => api.orders({ reconciliation: "tracking", limit: LIMIT }, s), [], ORDER_CHANGES);
+  const evidence = usePoll(
+    (s) => api.orders({ reconciliation: "needs_evidence", limit: LIMIT }, s),
+    [],
+    ORDER_CHANGES,
+  );
+  const failed = usePoll((s) => api.runs({ status: "failed", limit: 50 }, s), [], RUN_CHANGES);
+  const timedOut = usePoll((s) => api.runs({ status: "timed_out", limit: 50 }, s), [], RUN_CHANGES);
+  const recent = usePoll((s) => api.runs({ limit: 6 }, s), [], RUN_CHANGES);
   const units = usePoll((s) => api.units({ limit: LIMIT }, s), []);
   const workflows = usePoll((s) => api.workflows({ limit: LIMIT }, s), []);
   const status = usePoll((s) => api.status(s), []);
@@ -98,6 +107,7 @@ export function PendingPage() {
   const tracked = usePoll<Plan | undefined>(
     (s) => (selection?.plan ? api.plan(selection.id, s) : Promise.resolve(undefined)),
     [selection?.id],
+    PLAN_CHANGES,
   );
 
   const plans = [...(d.plans.data?.items ?? [])].sort((a, b) => a.deadline.localeCompare(b.deadline));

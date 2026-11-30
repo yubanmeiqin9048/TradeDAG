@@ -8,18 +8,19 @@ import json
 import sqlite3
 from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID, uuid4
 
 from .account_state import initialize_account_state, install_resource_triggers
+from .workbench_revisions import ChangeTopic, change_revisions, install_change_tracking
 
 CONFIG_FORMAT = "trading.workbench.config/1"
 BACKUP_FORMAT = "trading.workbench.backup/1"
 DATABASE_NAME = "workbench.sqlite3"
 CONFIG_NAME = "workbench.json"
 APPLICATION_ID = 0x54574231
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 class FormatError(ValueError):
@@ -45,6 +46,7 @@ class WorkbenchDatabase:
 
     directory: Path
     store_id: UUID
+    on_change: Callable[[tuple[ChangeTopic, ...]], None] | None = field(default=None, compare=False, repr=False)
 
     @classmethod
     def initialize(
@@ -68,6 +70,7 @@ class WorkbenchDatabase:
             initialize_account_state(connection)
             if schema is not None:
                 schema(connection)
+            install_change_tracking(connection)
         with (directory / CONFIG_NAME).open("x", encoding="utf-8") as config:
             json.dump({"format": CONFIG_FORMAT, "store_id": str(store_id)}, config)
         return cls.open(directory)
@@ -86,15 +89,17 @@ class WorkbenchDatabase:
             uri = (directory / DATABASE_NAME).resolve().as_uri()
             with closing(sqlite3.connect(f"{uri}?mode=rw", uri=True)) as connection:
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
-                if version == 1 and upgrade:
+                if version in (1, 2) and upgrade:
                     with connection:
                         connection.execute("BEGIN IMMEDIATE")
-                        _verify_identity(connection, store_id, 1)
-                        initialize_account_state(connection)
-                        install_resource_triggers(connection)
+                        _verify_identity(connection, store_id, version)
+                        if version == 1:
+                            initialize_account_state(connection)
+                            install_resource_triggers(connection)
+                        install_change_tracking(connection)
                         connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                     version = SCHEMA_VERSION
-                if version not in (1, SCHEMA_VERSION):
+                if version not in (1, 2, SCHEMA_VERSION):
                     raise FormatError("未知数据库版本")
                 _verify_identity(connection, store_id, version)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.DatabaseError) as exc:
@@ -107,12 +112,19 @@ class WorkbenchDatabase:
         在校验前取得写入权，正常退出提交；异常回滚。参与方只执行 SQL，不自行提交。
         """
         uri = (self.directory / DATABASE_NAME).as_uri()
+        change = self.on_change
         with closing(sqlite3.connect(f"{uri}?mode=rw", uri=True)) as tx, tx:
             tx.execute("PRAGMA foreign_keys=ON")
             tx.execute("PRAGMA synchronous=FULL")
             tx.execute("BEGIN IMMEDIATE")
             _verify_identity(tx, self.store_id)
+            before = change_revisions(tx) if change is not None else {}
             yield tx
+            after = change_revisions(tx) if change is not None else {}
+        if change is not None and (
+            topics := tuple(topic for topic, revision in after.items() if revision != before[topic])
+        ):
+            change(topics)
 
     @contextmanager
     def read(self) -> Generator[sqlite3.Connection]:
@@ -123,7 +135,7 @@ class WorkbenchDatabase:
         with closing(sqlite3.connect(f"{uri}?mode=ro", uri=True)) as tx:
             tx.execute("BEGIN")
             version = tx.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (1, SCHEMA_VERSION):
+            if version not in (1, 2, SCHEMA_VERSION):
                 raise FormatError("未知数据库版本")
             _verify_identity(tx, self.store_id, version)
             yield tx

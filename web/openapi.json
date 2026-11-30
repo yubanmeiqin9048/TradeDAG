@@ -6046,6 +6046,27 @@
           }
         }
       }
+    },
+    "/api/workbench/events": {
+      "get": {
+        "operationId": "workbench_events",
+        "tags": [
+          "P08"
+        ],
+        "description": "只通知查询变化，不重放历史。`change` 事件的 data 是 JSON 数组，取值为 \"plans\"、\"orders\"、\"runs\"。",
+        "responses": {
+          "200": {
+            "description": "工作台查询变化事件流",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

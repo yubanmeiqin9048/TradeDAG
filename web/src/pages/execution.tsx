@@ -52,11 +52,16 @@ const FACT: Record<EvidenceInput["fact"], string> = {
 
 const FILTERS: (Order["reconciliation"] | "all")[] = ["needs_evidence", "tracking", "reconciled", "all"];
 
+/** 订阅服务端变更主题：连接可用时由事件触发重读，连接不可用时退回原有轮询。 */
+const PLAN_CHANGES = { topics: ["plans"] } as const;
+const ORDER_CHANGES = { topics: ["orders"] } as const;
+
 export function ExecutionPage() {
   const [filter, setFilter] = useState<Order["reconciliation"] | "all">("needs_evidence");
   const orders = usePoll(
     (s) => api.orders({ reconciliation: filter === "all" ? undefined : filter, limit: 200 }, s),
     [filter],
+    ORDER_CHANGES,
   );
   const [selected, setSelected] = useState<string>();
   const list = orders.data?.items ?? [];
@@ -145,9 +150,9 @@ export function ExecutionPage() {
 
 function OrderDetail({ order, onChanged }: { order: Order; onChanged: () => void }) {
   const id = order.order_id;
-  const plan = usePoll((s) => api.plan(order.plan_id, s), [order.plan_id]);
-  const fills = usePoll((s) => api.fills(id, { limit: 200 }, s), [id]);
-  const evidence = usePoll((s) => api.evidence(id, { limit: 200 }, s), [id]);
+  const plan = usePoll((s) => api.plan(order.plan_id, s), [order.plan_id], PLAN_CHANGES);
+  const fills = usePoll((s) => api.fills(id, { limit: 200 }, s), [id], ORDER_CHANGES);
+  const evidence = usePoll((s) => api.evidence(id, { limit: 200 }, s), [id], ORDER_CHANGES);
   const query = useCommand(api.queryOrder);
   const cancel = useCommand(api.cancelOrder);
   const [recording, setRecording] = useState(order.reconciliation === "needs_evidence");

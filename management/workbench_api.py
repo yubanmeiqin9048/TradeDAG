@@ -17,6 +17,7 @@ from contracts.formulas import Definition, FormulaSnapshot, Reference
 from contracts.ledger import AccountSnapshot, ExternalTrade, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
 from contracts.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
 from management import workbench_forms as forms
+from management.workbench_events import EVENTS_OPERATION, EVENTS_PATH
 
 
 @dataclass(frozen=True)
@@ -223,6 +224,19 @@ def openapi_contract() -> dict[str, Any]:
         if op.body is not None:
             operation["requestBody"] = {"required": True, **content(op.body, "validation")}
         paths.setdefault(f"/api/workbench{op.path}", {})[op.method] = operation
+    paths[EVENTS_PATH] = {
+        "get": {
+            "operationId": EVENTS_OPERATION,
+            "tags": ["P08"],
+            "description": '只通知查询变化，不重放历史。`change` 事件的 data 是 JSON 数组，取值为 "plans"、"orders"、"runs"。',
+            "responses": {
+                "200": {
+                    "description": "工作台查询变化事件流",
+                    "content": {"text/event-stream": {"schema": {"type": "string"}}},
+                }
+            },
+        }
+    }
     return {
         "openapi": "3.1.0",
         "info": {"title": "本地交易工作台", "version": "1"},

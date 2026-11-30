@@ -48,6 +48,18 @@ class WorkbenchExecution(Planner):
                     return PLANS.select(tx, batch_id=batch.batch_id)
             return plans
 
+    def expire_due_plans(self, now: datetime) -> None:
+        """
+        落盘所有达到截止时间的未发计划，不访问终端；没有到期项时不取得写锁。
+        """
+        with self.uow.read() as tx:
+            due = any(
+                plan.deadline <= now for status in ("pending", "authorized") for plan in PLANS.select(tx, status=status)
+            )
+        if due:
+            with self.uow.write() as tx:
+                self._expire(tx, now)
+
     def get_plan(self, plan_id: str) -> Plan:
         """
         取固定计划；已过期限的未发计划显示为失效。

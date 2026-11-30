@@ -2,6 +2,7 @@
 工作台离线主线。只在 HTTP、SDK 原生响应、窗口控件和时钟边界替换外部世界。
 """
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
@@ -16,6 +17,8 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app.host import _schema, open_workbench
+from execution_rules.store import PLANS
+from management.workbench_events import ChangeFeed
 from storage.workbench import WorkbenchDatabase
 from storage.workbench_settings import Settings
 from tests.terminal_fake import Control, OfflinePlugin, fill_fact, order_fact, position_fact
@@ -79,7 +82,7 @@ class Scene:
         return httpx.Response(200, json=result)
 
     @contextmanager
-    def open(self, path=None):
+    def open(self, path=None, *, change_feed: ChangeFeed | None = None):
         with (
             open_workbench(
                 path or self.path,
@@ -88,6 +91,7 @@ class Scene:
                 transport=httpx.MockTransport(self.source),
                 client=self.sdk,
                 terminal_plugins=(self.plugin,),
+                change_feed=change_feed,
             ) as app,
             TestClient(
                 app, base_url=BASE + "/api/workbench/", client=("127.0.0.1", 1122), headers={"Origin": BASE}
@@ -177,6 +181,36 @@ def source(key):
 def trade(unit=None, priority=0, confirmation="manual"):
     rule = {"priority": priority, "confirmation": confirmation, "pricing": {"mode": "fixed", "price": "10"}}
     return {"kind": "buy", "unit_id": unit, "rule": rule} if unit else {"kind": "sell", "rule": rule}
+
+
+def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    db = WorkbenchDatabase.open(scene.path)
+    feed = ChangeFeed()
+    with scene.open(change_feed=feed) as s:
+        unit = s.setup_unit("到期测试", 6000)
+        wid, rev = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
+        s.run(wid, rev)
+        with db.read() as tx:
+            plans = PLANS.select(tx, status="pending")
+        assert plans
+
+        async def observe_expiry() -> None:
+            stream = feed.stream()
+            try:
+                assert await anext(stream) == ": connected\n\n"
+                s.clock.at = max(plan.deadline for plan in plans)
+                change = await asyncio.wait_for(anext(stream), timeout=3)
+                assert change == 'event: change\ndata: ["plans"]\n\n'
+                with db.read() as tx:
+                    for plan in plans:
+                        saved = PLANS.get(tx, plan.plan_id)
+                        assert (saved.status, saved.reason) == ("invalid", "固定计划已过期")
+                assert not s.window.commands
+            finally:
+                await stream.aclose()
+
+        asyncio.run(observe_expiry())
 
 
 def test_unauthorized_trade_round_records_why_no_plan_was_created(tmp_path: Path):
