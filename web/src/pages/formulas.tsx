@@ -452,12 +452,12 @@ function OutRow({ o, readOnly, onChange }: { o: Out; readOnly: boolean; onChange
   if (readOnly)
     return (
       <>
-        {/* 名称与类型并排，避免徽标被推到行尾、中间留出大片空白。 */}
-        <span className="col-span-2 flex h-8 items-center gap-2">
-          <span className="truncate font-mono text-xs text-body">{o.name}</span>
-          <span title={KIND_HINT[o.kind]}>
-            <Badge tone={o.kind === "signal" ? "live" : "mute"}>{o.kind === "signal" ? "信号" : "数值"}</Badge>
-          </span>
+        {/* 名称与类型各占一列，和表头共用栅格，避免徽标紧跟名称导致与「类型」列错位。 */}
+        <span className="flex h-8 items-center truncate font-mono text-xs text-body" title={o.name}>
+          {o.name}
+        </span>
+        <span className="flex h-8 items-center" title={KIND_HINT[o.kind]}>
+          <Badge tone={o.kind === "signal" ? "live" : "mute"}>{o.kind === "signal" ? "信号" : "数值"}</Badge>
         </span>
       </>
     );
