@@ -179,6 +179,26 @@ def trade(unit=None, priority=0, confirmation="manual"):
     return {"kind": "buy", "unit_id": unit, "rule": rule} if unit else {"kind": "sell", "rule": rule}
 
 
+def test_unauthorized_trade_round_records_why_no_plan_was_created(tmp_path: Path):
+    scene = Scene(tmp_path / "live")
+    with scene.open() as s:
+        unit = s.setup_unit("候选单元", 6000)
+        wid, rev = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
+        s.call("PUT", f"workflows/{wid}/authorization", {"authorized": False})
+
+        rid = s.run(wid, rev)
+        result = next(r for r in s.call("GET", f"runs/{rid}/results")["items"] if r["node_id"] == "buy")
+        assert (result["status"], result["total"], result["problem"]) == ("succeeded", 2, None)
+        assert result["submission_problem"]["code"] == "unauthorized"
+        assert s.call("GET", f"results/{result['result_id']}/members")["total"] == 2
+        assert s.call("GET", f"batches?run_id={rid}")["total"] == 0
+        assert not s.window.commands
+
+        s.call("PUT", f"workflows/{wid}/authorization", {"authorized": True})
+        states = s.call("GET", f"runs/{rid}/results")["items"]
+        assert next(r for r in states if r["node_id"] == "buy")["submission_problem"] == result["submission_problem"]
+
+
 def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
     scene = Scene(tmp_path / "live")
     with scene.open() as s:

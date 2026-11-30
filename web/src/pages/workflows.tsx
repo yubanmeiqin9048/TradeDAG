@@ -25,6 +25,7 @@ import {
   type GraphNode,
   type Member,
   type NodeResult,
+  type Plan,
   type Revision,
   type Run,
   type Strategy,
@@ -1092,6 +1093,26 @@ function RunList({
   );
 }
 
+const PLAN_OUTCOME: Record<Plan["status"], string> = {
+  pending: "待人工确认",
+  authorized: "已授权待发送",
+  invalid: "未提交 · 计划已失效",
+  submitted: "已生成原单",
+};
+
+function tradeOutcome(run: Run, result: NodeResult, plans: Plan[]): string {
+  if (result.submission_problem) return `未提交 · ${result.submission_problem.message}`;
+  if (!result.total) return "无交易意图";
+  if (!plans.length) return run.status === "running" ? "尚未生成计划" : "未生成计划";
+
+  const counts = new Map<string, number>();
+  for (const plan of plans) {
+    const label = plan.reason ? `${PLAN_OUTCOME[plan.status]}：${plan.reason}` : PLAN_OUTCOME[plan.status];
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts].map(([label, count]) => `${label}（${count}）`).join("；");
+}
+
 export function RunDetail({
   run,
   nodes,
@@ -1112,6 +1133,28 @@ export function RunDetail({
     (s) => api.runResults(run.run_id, { limit: 200 }, s),
     [run.run_id],
   );
+  const hasTrades = nodes.some((n) => n.config.kind === "buy" || n.config.kind === "sell");
+  const execution = usePoll(async (signal) => {
+    if (!hasTrades) return undefined;
+    const { items: [batch] } = await api.batches({ run_id: run.run_id, limit: 1 }, signal);
+    if (!batch) return new Map<string, Plan[]>();
+    const nodeByIntent = new Map(batch.intents.map((intent) => [intent.intent_id, intent.node_id]));
+    const plansByNode = new Map<string, Plan[]>();
+    let offset = 0;
+    while (true) {
+      const page = await api.plans({ batch_id: batch.batch_id, offset, limit: 200 }, signal);
+      for (const plan of page.items) {
+        const nodeIds = new Set(plan.intent_ids.map((id) => nodeByIntent.get(id) ?? plan.main_node_id));
+        for (const nodeId of nodeIds) {
+          const plans = plansByNode.get(nodeId) ?? [];
+          plans.push(plan);
+          plansByNode.set(nodeId, plans);
+        }
+      }
+      offset += page.items.length;
+      if (offset >= page.total || !page.items.length) return plansByNode;
+    }
+  }, [run.run_id, hasTrades]);
   const [selected, setSelected] = useState<string>();
   const list = [...(results.data?.items ?? [])].sort(
     (a, b) =>
@@ -1134,7 +1177,7 @@ export function RunDetail({
           <>
             轮次 <span className="font-mono">{shortId(run.run_id, "#")}</span>
             <Badge tone={tone} dot={tone === "live"}>
-              {label}
+              {hasTrades && (run.status === "succeeded" || run.status === "partial") ? `计算${label}` : label}
             </Badge>
           </>
         }
@@ -1151,9 +1194,9 @@ export function RunDetail({
         <thead>
           <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:border-b [&>th]:bg-overlay/[.014] [&>th]:px-4 [&>th]:font-medium">
             <th className="w-[34%]">节点与条件</th>
-            <th className="w-28">状态</th>
+            <th className="w-28">计算状态</th>
             <th className="w-40 text-right">输出成员</th>
-            <th>原因</th>
+            <th>{hasTrades ? "执行进度 / 原因" : "原因"}</th>
           </tr>
         </thead>
         <tbody>
@@ -1164,6 +1207,16 @@ export function RunDetail({
             const known = r.status === "succeeded" || r.status === "partial";
             const node = nodeOf(r.node_id);
             const kind = node?.config.kind;
+            const trade = kind === "buy" || kind === "sell";
+            let outcome = r.problem?.message;
+            if (trade && known) {
+              if (r.submission_problem || !r.total || execution.data) {
+                outcome = tradeOutcome(run, r, execution.data?.get(r.node_id) ?? []);
+                if (execution.error && !r.submission_problem && r.total) outcome += " · 刷新失败，显示上次记录";
+              } else {
+                outcome = execution.error ? "执行进度读取失败" : "读取执行进度…";
+              }
+            }
             const summary = node ? nodeSummary(node, catalog) : undefined;
             // 成员表紧跟在展开的那一行下面，而不是表格末尾。
             return [
@@ -1197,8 +1250,8 @@ export function RunDetail({
                   )}
                 </td>
                 <td>
-                  <Badge tone={t} dot={t === "live"}>
-                    {l}
+                  <Badge tone={trade && r.status === "succeeded" ? "mute" : t} dot={t === "live"}>
+                    {trade && r.status === "succeeded" ? "意图已计算" : l}
                   </Badge>
                 </td>
                 <td className="text-right font-mono tabular-nums">
@@ -1239,10 +1292,10 @@ export function RunDetail({
                   )}
                 </td>
                 <td
-                  className="truncate text-2xs text-muted-foreground"
-                  title={r.problem?.message}
+                  className="py-1 text-2xs text-muted-foreground"
+                  title={outcome}
                 >
-                  {r.problem?.message ?? "—"}
+                  {outcome ?? "—"}
                 </td>
               </tr>,
               on && (
@@ -1286,8 +1339,8 @@ function memberTabLabel(
     set: "结果",
     sort: "已排序",
     take: "保留",
-    buy: "下单",
-    sell: "卖出",
+    buy: "买入意图",
+    sell: "卖出意图",
   };
   return `${nodeKind ? noun[nodeKind] : "保留"} ${result.total}`;
 }

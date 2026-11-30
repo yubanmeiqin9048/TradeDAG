@@ -7,6 +7,7 @@ import {
   type GraphNode,
   type Member,
   type NodeResult,
+  type Plan,
   type Run,
 } from "@/api/workbench";
 import { RunDetail, type NodeCatalog } from "./workflows";
@@ -126,6 +127,7 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
       inputs: [],
       snapshot_ids: [SNAP.snapshot_id],
       problem: null,
+      submission_problem: null,
     },
     {
       result_id: "res-sort",
@@ -139,6 +141,7 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
       inputs: [],
       snapshot_ids: [SNAP.snapshot_id],
       problem: null,
+      submission_problem: null,
     },
   ];
   const filterMembers: Member[] = [
@@ -215,4 +218,112 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
   expect(screen.getByText("综合分")).toBeInTheDocument();
   expect(screen.getByText("↓ 权2")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /未通过/ })).not.toBeInTheDocument();
+});
+
+const RULE: Plan["rule"] = {
+  priority: 0,
+  pricing: { mode: "fixed", price: "10", rank: null, offset_pct: "0" },
+  confirmation: "manual",
+  opening_auction: false,
+  closing_auction: false,
+  pre_submit: false,
+};
+
+it("未授权时买入节点显示没有提交及其原因", async () => {
+  const node: GraphNode = {
+    node_id: "buy", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_id: "u1", rule: RULE },
+  };
+  vi.spyOn(api, "runResults").mockResolvedValue({
+    items: [{
+      result_id: "res-buy", run_id: RUN.run_id, node_id: node.node_id, status: "succeeded", total: 1,
+      rejected_total: 0, skipped_total: 0, deadline: RUN.deadline, inputs: [], snapshot_ids: [], problem: null,
+      submission_problem: {
+        code: "unauthorized", message: "本轮未获提交授权", workflow_id: RUN.workflow_id, node_id: node.node_id,
+        expected_revision_id: null, current_revision_id: null, edge_id: null, field: null, formula_id: null,
+        output: null, subject: null, line: null, column: null, function: null, parameter: null,
+      },
+    }],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "batches").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+
+  render(<RunDetail run={RUN} nodes={[node]} order={new Map()} stale={false} kindName={(k) => k} catalog={CATALOG} />);
+
+  expect(await screen.findByText("未提交 · 本轮未获提交授权")).toBeInTheDocument();
+  expect(screen.getByText("意图已计算")).toBeInTheDocument();
+  expect(screen.queryByText("成功", { exact: true })).not.toBeInTheDocument();
+});
+
+it("买卖节点区分计算和执行，合并计划也显示在参与节点上", async () => {
+  const nodes: GraphNode[] = [
+    { node_id: "buy", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_id: "u1", rule: RULE } },
+    { node_id: "buy-merged", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_id: "u1", rule: RULE } },
+    { node_id: "sell", x: 0, y: 0, enabled: true, config: { kind: "sell", rule: RULE } },
+  ];
+  const results: NodeResult[] = nodes.map(({ node_id }) => ({
+    result_id: `res-${node_id}`,
+    run_id: RUN.run_id,
+    node_id,
+    status: "succeeded",
+    total: node_id === "sell" ? 2 : 1,
+    rejected_total: 0,
+    skipped_total: 0,
+    deadline: RUN.deadline,
+    inputs: [],
+    snapshot_ids: [],
+    problem: null,
+    submission_problem: null,
+  }));
+  const position: Plan["position"] = { unit_id: "u1", security: { market: "SH", code: "600000" } };
+  const plans: Plan[] = [
+    {
+      plan_id: "plan-buy",
+      batch_id: "batch",
+      main_node_id: "buy",
+      intent_ids: ["buy", "buy-merged"],
+      position,
+      side: "buy",
+      limit_price: "10",
+      shares: 100,
+      estimated_fee: "5",
+      fee_rule: { commission_rate: "0", minimum_commission: "5", buy_tax_rate: "0", sell_tax_rate: "0" },
+      rule: RULE,
+      input_ids: [],
+      deadline: RUN.deadline,
+      status: "pending",
+      reason: null,
+    },
+  ];
+  plans.push(
+    {
+      ...plans[0], plan_id: "plan-sell-expired", main_node_id: "sell", intent_ids: ["sell"], side: "sell",
+      status: "invalid", reason: "固定计划已过期",
+    },
+    {
+      ...plans[0], plan_id: "plan-sell-submitted", main_node_id: "sell", intent_ids: ["sell-submitted"], side: "sell",
+      status: "submitted",
+    },
+  );
+  vi.spyOn(api, "runResults").mockResolvedValue({ items: results, total: results.length, refreshed_at: NOW });
+  vi.spyOn(api, "batches").mockResolvedValue({
+    items: [{
+      batch_id: "batch", workflow_id: RUN.workflow_id, run_id: RUN.run_id, plan_seconds: 60,
+      intents: [...results, results[2]].map((r, i) => ({
+        intent_id: i === 3 ? "sell-submitted" : r.node_id, result_id: r.result_id, node_id: r.node_id, sequence: i === 3 ? 2 : 1,
+        position, side: r.node_id === "sell" ? "sell" : "buy", rule: RULE, deadline: RUN.deadline,
+      })),
+    }],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "plans").mockResolvedValue({ items: plans, total: plans.length, refreshed_at: NOW });
+
+  render(<RunDetail run={RUN} nodes={nodes} order={new Map()} stale={false} kindName={(k) => k} catalog={CATALOG} />);
+
+  expect(await screen.findAllByText("待人工确认（1）")).toHaveLength(2);
+  expect(screen.getByText(/未提交 · 计划已失效：固定计划已过期（1）.*已生成原单（1）/)).toBeInTheDocument();
+  expect(screen.getByText("计算成功")).toBeInTheDocument();
+  expect(screen.getAllByText("意图已计算")).toHaveLength(3);
+  expect(screen.getByText("卖出意图 2")).toBeInTheDocument();
 });

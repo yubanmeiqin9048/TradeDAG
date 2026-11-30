@@ -54,3 +54,19 @@ def test_fixed_plan_routes_and_no_replay(tmp_path: Path):
         assert fills["total"] == 1 and booked["broker_fill_id"] == "F1"
         assert booked["fill_id"] != booked["broker_fill_id"]
         assert scene.terminal.sent == [oid]
+
+
+def test_expired_filter_keeps_plan_visible_after_leaving_queue(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "db")
+    (plan,) = scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "main", 1),)))
+    app = FastAPI()
+    app.include_router(router(scene.execution))
+    with TestClient(app, base_url="http://test/api/workbench/") as client:
+        assert client.get("plans", params={"expired": True}).json()["total"] == 0
+        scene.clock.at = plan.deadline
+        expired = client.get("plans", params={"expired": True}).json()
+        assert expired["total"] == 1
+        (item,) = expired["items"]
+        assert (item["plan_id"], item["status"], item["reason"]) == (plan.plan_id, "invalid", "固定计划已过期")
+        assert client.get("plans", params={"status": "pending"}).json()["total"] == 0
+        assert not scene.terminal.sent

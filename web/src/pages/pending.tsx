@@ -1,6 +1,7 @@
 /**
  * 待处理首屏：回答“现在要我做什么”。
- * 汇总四类事项：待确认计划、结果未知原单、需补证据原单、失败或超时轮次；右侧为选中计划的只读详情与确认入口。
+ * 汇总待确认计划、等待账户证据的计划、结果未知原单、需补证据原单、失败或超时轮次和最近失效计划；
+ * 只有待确认计划在右侧提供确认入口，等待与失效状态只读展示。
  */
 import { AlertTriangle, Check, Clock, FileSearch, Lock, XCircle } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
@@ -16,15 +17,58 @@ import { UNKNOWN, beijingTime, decimal, secondsLeft, shares, shortId, yuan } fro
 import { RUN_STATUS, SEND_STATE, SERVICE, SERVICE_STATE, SIDE, pricingText, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
+type PlanMode = "pending" | "authorized" | "invalid" | "submitted";
+
 type Item =
-  | { kind: "plan"; id: string; plan: Plan }
+  | { kind: PlanMode; id: string; plan: Plan }
   | { kind: "unknown" | "evidence"; id: string; order: Order }
   | { kind: "run"; id: string; run: Run };
 
+type OtherItem = Exclude<Item, { plan: Plan }>;
+
 const LIMIT = 200;
+const EXPIRED_LIMIT = 6;
+
+const PLAN_MODE: Record<PlanMode, [string, Tone, boolean]> = {
+  pending: ["待确认计划", "warn", true],
+  authorized: ["等待账户证据", "live", true],
+  invalid: ["已失效", "mute", false],
+  submitted: ["已提交", "ok", false],
+};
+
+const PLAN_ORDER: Record<PlanMode, number> = { pending: 0, authorized: 1, submitted: 2, invalid: 3 };
+const PLAN_STATUS_ORDER: Record<Plan["status"], number> = { pending: 0, authorized: 1, invalid: 2, submitted: 3 };
+
+/** 计划展示状态由服务端状态和本地截止时间共同决定，超时后立即停止提供确认入口。 */
+function planMode(plan: Plan, now: number): PlanMode {
+  if (plan.status === "submitted") return "submitted";
+  if (plan.status === "authorized") return "authorized";
+  if (plan.status === "pending" && secondsLeft(plan.deadline, now) > 0) return "pending";
+  return "invalid";
+}
+
+/** 等待中的计划只有在服务端写明原因且未到本地截止时间时才显示具体等待原因。 */
+function planBadge(plan: Plan, mode: PlanMode, now: number): [string, Tone, boolean] {
+  if (mode === "authorized" && (!plan.reason || secondsLeft(plan.deadline, now) <= 0)) {
+    return ["等待结果", "mute", false];
+  }
+  return PLAN_MODE[mode];
+}
+
+function planNote(plan: Plan, mode: PlanMode, now: number): string {
+  if (mode === "invalid") {
+    return plan.status === "invalid" ? (plan.reason ?? "计划已失效") : "已到截止时间，等待服务端确认失效";
+  }
+  if (mode === "authorized") {
+    return plan.reason && secondsLeft(plan.deadline, now) > 0 ? plan.reason : "等待服务端返回最新状态";
+  }
+  return mode === "submitted" ? "计划已提交，等待原单核对" : "";
+}
 
 function usePending() {
   const plans = usePoll((s) => api.plans({ status: "pending", limit: LIMIT }, s), []);
+  const waiting = usePoll((s) => api.plans({ status: "authorized", limit: LIMIT }, s), []);
+  const expired = usePoll((s) => api.plans({ expired: true, limit: EXPIRED_LIMIT }, s), []);
   const tracking = usePoll((s) => api.orders({ reconciliation: "tracking", limit: LIMIT }, s), []);
   const evidence = usePoll((s) => api.orders({ reconciliation: "needs_evidence", limit: LIMIT }, s), []);
   const failed = usePoll((s) => api.runs({ status: "failed", limit: 50 }, s), []);
@@ -33,13 +77,13 @@ function usePending() {
   const units = usePoll((s) => api.units({ limit: LIMIT }, s), []);
   const workflows = usePoll((s) => api.workflows({ limit: LIMIT }, s), []);
   const status = usePoll((s) => api.status(s), []);
-  return { plans, tracking, evidence, failed, timedOut, recent, units, workflows, status };
+  return { plans, waiting, expired, tracking, evidence, failed, timedOut, recent, units, workflows, status };
 }
 
 export function PendingPage() {
   const now = useNow();
   const d = usePending();
-  const [selected, setSelected] = useState<string>();
+  const [selection, setSelection] = useState<{ id: string; plan?: Plan }>();
 
   const unitName = useMemo(() => {
     const map = new Map<string, Unit>((d.units.data?.items ?? []).map((u) => [u.unit_id, u]));
@@ -50,20 +94,50 @@ export function PendingPage() {
     return (id: string) => map.get(id)?.name ?? shortId(id, "W-");
   }, [d.workflows.data]);
 
+  // 选中计划单独读取，列表轮询后计划移出待确认或最近失效分页时仍保留同一计划的反馈。
+  const tracked = usePoll<Plan | undefined>(
+    (s) => (selection?.plan ? api.plan(selection.id, s) : Promise.resolve(undefined)),
+    [selection?.id],
+  );
+
   const plans = [...(d.plans.data?.items ?? [])].sort((a, b) => a.deadline.localeCompare(b.deadline));
+  const waiting = [...(d.waiting.data?.items ?? [])].sort((a, b) => a.deadline.localeCompare(b.deadline));
+  const expired = d.expired.data?.items ?? [];
   const unknown = (d.tracking.data?.items ?? []).filter((o) => o.send_state === "possibly_sent");
   const evidence = d.evidence.data?.items ?? [];
   const runs = [...(d.failed.data?.items ?? []), ...(d.timedOut.data?.items ?? [])].filter(
     (r) => beijingDay(r.started_at) === beijingDay(new Date(now).toISOString()),
   );
 
+  const liveSelected = tracked.data?.plan_id === selection?.id ? tracked.data : undefined;
+  // 三个列表独立轮询，同一计划可能短暂同时出现在旧响应和失效结果中；按 plan_id 合并，保留更晚状态。
+  const planById = new Map<string, Plan>();
+  for (const plan of [...plans, ...waiting, ...expired]) {
+    const previous = planById.get(plan.plan_id);
+    if (!previous || PLAN_STATUS_ORDER[plan.status] >= PLAN_STATUS_ORDER[previous.status]) {
+      planById.set(plan.plan_id, plan);
+    }
+  }
+  if (liveSelected) planById.set(liveSelected.plan_id, liveSelected);
+  const planItems: Item[] = [...planById.values()]
+    .map((plan) => ({ kind: planMode(plan, now), id: plan.plan_id, plan }))
+    .sort((a, b) => {
+      if (a.kind !== b.kind) return PLAN_ORDER[a.kind] - PLAN_ORDER[b.kind];
+      const order = a.plan.deadline.localeCompare(b.plan.deadline);
+      return a.kind === "invalid" ? -order : order;
+    });
   const items: Item[] = [
-    ...plans.map((plan) => ({ kind: "plan" as const, id: plan.plan_id, plan })),
+    ...planItems.filter((item) => item.kind !== "invalid"),
     ...unknown.map((order) => ({ kind: "unknown" as const, id: order.order_id, order })),
     ...runs.map((run) => ({ kind: "run" as const, id: run.run_id, run })),
     ...evidence.map((order) => ({ kind: "evidence" as const, id: order.order_id, order })),
+    ...planItems.filter((item) => item.kind === "invalid"),
   ];
-  const current = items.find((i) => i.id === selected) ?? items.find((i) => i.kind === "plan");
+  const fallback = selection?.plan ? (liveSelected ?? selection.plan) : undefined;
+  const current =
+    items.find((i) => i.id === selection?.id) ??
+    (fallback ? { kind: planMode(fallback, now), id: fallback.plan_id, plan: fallback } : undefined) ??
+    items[0];
   const readErrors = Object.values(d).filter((p) => p.error).length;
   const refreshed = d.plans.data?.refreshed_at;
   const nearest = plans[0] ? secondsLeft(plans[0].deadline, now) : undefined;
@@ -104,7 +178,7 @@ export function PendingPage() {
                 </span>
               </>
             }
-            hint="待确认计划按截止时间升序 · 超时计划自动失效"
+            hint="待确认计划按截止时间升序 · 等待与最近失效计划只读"
             aside={
               readErrors ? (
                 <span className="text-warn-fg">{readErrors} 项读取失败，显示上次数据</span>
@@ -140,7 +214,9 @@ export function PendingPage() {
                     item={item}
                     now={now}
                     selected={current?.id === item.id}
-                    onSelect={() => setSelected(item.id)}
+                    onSelect={() =>
+                      setSelection("plan" in item ? { id: item.id, plan: item.plan } : { id: item.id })
+                    }
                     unitName={unitName}
                     wfName={wfName}
                   />
@@ -156,7 +232,7 @@ export function PendingPage() {
           <footer className="flex h-11 flex-none items-center justify-between border-t px-4 text-2xs text-faint">
             <span>
               共 {items.length} 项 · <b className="font-medium text-muted-foreground">{plans.length} 项待确认</b>
-              ，确认入口在右侧详情
+              ，仅待确认计划可在右侧详情提交
             </span>
             <span>计划内容只读 · 确认不可改价改量</span>
           </footer>
@@ -207,16 +283,22 @@ export function PendingPage() {
       </section>
 
       <aside className="sticky top-5 flex max-h-[calc(100vh-100px)] w-[384px] flex-none flex-col overflow-hidden rounded-lg border bg-card">
-        {current?.kind === "plan" ? (
+        {current && "plan" in current ? (
           <PlanDetail
             key={current.id}
             plan={current.plan}
+            mode={current.kind}
             now={now}
             unit={d.units.data?.items.find((u) => u.unit_id === current.plan.position.unit_id)}
             wfName={wfName}
             onDone={() => {
+              // 即便详情是自动选中的，提交后也固定到该计划，继续展示提交结果而不是跳到下一项。
+              setSelection({ id: current.id, plan: current.plan });
               d.plans.refresh();
+              d.waiting.refresh();
+              d.expired.refresh();
               d.tracking.refresh();
+              tracked.refresh();
             }}
           />
         ) : current ? (
@@ -292,31 +374,42 @@ function Row({
   wfName: (id: string) => string;
 }) {
   let cells: ReactNode;
-  if (item.kind === "plan") {
+  if ("plan" in item) {
     const p = item.plan;
     const left = secondsLeft(p.deadline, now);
+    const [label, tone, dot] = planBadge(p, item.kind, now);
     cells = (
       <>
         <td><Id>{shortId(p.plan_id, "P-")}</Id></td>
-        <td><Badge tone="warn" dot>待确认计划</Badge></td>
+        <td><Badge tone={tone} dot={dot}>{label}</Badge></td>
         <td className="truncate text-body">{unitName(p.position.unit_id)}</td>
         <td className="truncate">
           <b className={p.side === "buy" ? "text-buy" : "text-sell"}>{SIDE[p.side]}</b> {p.position.security.market}
           {p.position.security.code} · {shares(p.shares)} 股
           <span className="block truncate text-2xs text-muted-foreground">
-            限价 {decimal(p.limit_price)} <span className="text-faint">·</span> 预估费用 {yuan(p.estimated_fee)}
+            {item.kind === "pending" ? (
+              <>
+                限价 {decimal(p.limit_price)} <span className="text-faint">·</span> 预估费用 {yuan(p.estimated_fee)}
+              </>
+            ) : (
+              planNote(p, item.kind, now)
+            )}
           </span>
         </td>
         <td className="text-body">{beijingTime(p.deadline)}</td>
         <td>
-          <span
-            className={cn(
-              "inline-flex h-[21px] items-center gap-1.5 rounded-[5px] border px-1.5 text-2xs font-semibold",
-              left > 0 ? "border-warn/22 bg-warn/9 text-warn-fg" : "bg-overlay/[.025] font-medium text-faint",
-            )}
-          >
-            {left > 0 ? countdown(left) : "已到期"}
-          </span>
+          {item.kind === "invalid" || item.kind === "submitted" ? (
+            <span className="text-2xs text-faint">{item.kind === "invalid" && left <= 0 ? "已到期" : "—"}</span>
+          ) : (
+            <span
+              className={cn(
+                "inline-flex h-[21px] items-center gap-1.5 rounded-[5px] border px-1.5 text-2xs font-semibold",
+                left > 0 ? "border-warn/22 bg-warn/9 text-warn-fg" : "bg-overlay/[.025] font-medium text-faint",
+              )}
+            >
+              {left > 0 ? countdown(left) : "已到期"}
+            </span>
+          )}
         </td>
       </>
     );
@@ -401,12 +494,14 @@ function UnitLine({ unit }: { unit: Unit }) {
 
 function PlanDetail({
   plan,
+  mode,
   now,
   unit,
   wfName,
   onDone,
 }: {
   plan: Plan;
+  mode: PlanMode;
   now: number;
   unit: Unit | undefined;
   wfName: (id: string) => string;
@@ -416,8 +511,9 @@ function PlanDetail({
   const confirm = useCommand(api.confirmPlan);
   const [order, setOrder] = useState<Order>();
   const left = secondsLeft(plan.deadline, now);
-  const expired = left <= 0;
+  const actionable = mode === "pending" && left > 0;
   const manual = plan.rule.confirmation === "manual";
+  const [label, tone, dot] = planBadge(plan, mode, now);
 
   const submit = async () => {
     const result = await confirm.run(plan.plan_id);
@@ -431,10 +527,23 @@ function PlanDetail({
     <>
       <div className="flex-none border-b px-[18px] pt-4 pb-3.5">
         <div className="flex items-center gap-2">
-          <Badge tone="warn" dot>待确认计划</Badge>
+          <Badge tone={tone} dot={dot}>{label}</Badge>
           <span className="text-2xs text-muted-foreground">{shortId(plan.plan_id, "P-")}</span>
-          <span className={cn("ml-auto flex items-baseline gap-1 text-2xs", expired ? "text-faint" : "text-warn")}>
-            {expired ? "已到期" : <>剩余 <b className="text-[13px] font-semibold">{countdown(left)}</b></>}
+          <span
+            className={cn(
+              "ml-auto flex items-baseline gap-1 text-2xs",
+              mode === "invalid" || mode === "submitted" || left <= 0 ? "text-faint" : "text-warn",
+            )}
+          >
+            {mode === "submitted" ? (
+              "已提交"
+            ) : left <= 0 ? (
+              "已到期"
+            ) : mode === "invalid" ? (
+              "已停止"
+            ) : (
+              <>剩余 <b className="text-[13px] font-semibold">{countdown(left)}</b></>
+            )}
           </span>
         </div>
         <h2 className="mt-2 text-lg leading-snug font-semibold">
@@ -456,7 +565,7 @@ function PlanDetail({
       </div>
       <div className="flex flex-none items-start gap-1.5 border-b bg-primary/[.055] px-[18px] py-2 text-2xs leading-normal text-hint">
         <Lock className="mt-0.5 size-3 flex-none text-info" />
-        只读计划 · 确认后按原样提交，不可改价、改量或费用。
+        {actionable ? "只读计划 · 确认后按原样提交，不可改价、改量或费用。" : "只读计划 · 当前状态不能确认或修改。"}
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto px-[18px] [&>section]:border-b [&>section]:border-border-soft [&>section]:py-3 [&>section:last-child]:border-b-0">
@@ -491,7 +600,7 @@ function PlanDetail({
             <Chain
               k="计划"
               v={shortId(plan.plan_id, "P-")}
-              extra={order ? `原单 ${shortId(order.order_id, "O-")}` : "原单未生成"}
+              extra={order ? `原单 ${shortId(order.order_id, "O-")}` : mode === "submitted" ? "已生成原单" : "原单未生成"}
               current
             />
           </ol>
@@ -503,7 +612,7 @@ function PlanDetail({
           <div className="rounded-md border border-ok/25 bg-ok/8 px-3 py-2 text-xs text-ok-fg">
             已提交，原单 {shortId(order.order_id, "O-")} · {SEND_STATE[order.send_state]}
           </div>
-        ) : (
+        ) : actionable ? (
           <>
             {confirm.error && (
               <p role="alert" className="rounded-md border border-destructive/35 bg-destructive/12 px-3 py-2 text-2xs text-fail-fg">
@@ -512,13 +621,31 @@ function PlanDetail({
                   : confirm.error.problem.message}
               </p>
             )}
-            <Button variant="primary" size="lg" disabled={expired || confirm.pending} onClick={submit}>
+            <Button variant="primary" size="lg" disabled={confirm.pending} onClick={submit}>
               <Check strokeWidth={2.4} />
               {confirm.pending ? "提交中…" : confirm.uncertain ? "按原身份重试" : "确认此计划"}
             </Button>
           </>
+        ) : (
+          <div
+            className={cn(
+              "rounded-md border px-3 py-2 text-xs",
+              mode === "invalid"
+                ? "border-border-soft bg-overlay/[.02] text-muted-foreground"
+                : "border-info/20 bg-info/8 text-hint",
+            )}
+          >
+            {mode === "invalid"
+              ? `失效原因：${planNote(plan, mode, now)}`
+              : mode === "authorized"
+                ? `${planNote(plan, mode, now)}，不能重复确认。`
+                : "计划已提交，等待原单核对。"}
+          </div>
         )}
-        <p className="text-center text-2xs text-faint">超时未确认将自动失效 · 截止 {beijingTime(plan.deadline)}</p>
+        <p className="text-center text-2xs text-faint">
+          {actionable && "超时未确认将自动失效 · "}
+          截止 {beijingTime(plan.deadline)}
+        </p>
       </div>
     </>
   );
@@ -529,7 +656,7 @@ function OtherDetail({
   wfName,
   unitName,
 }: {
-  item: Exclude<Item, { kind: "plan" }>;
+  item: OtherItem;
   wfName: (id: string) => string;
   unitName: (id: string) => string;
 }) {

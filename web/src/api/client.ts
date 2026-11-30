@@ -46,7 +46,7 @@ async function parse<T>(response: Response): Promise<T> {
   return body as T;
 }
 
-type Query = Record<string, string | number | undefined | null>;
+type Query = Record<string, string | number | boolean | undefined | null>;
 
 function url(path: string, query?: Query): string {
   const params = new URLSearchParams();

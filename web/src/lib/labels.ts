@@ -90,8 +90,8 @@ const RESULT_NOUN: Record<NodeKind, string> = {
   set: "结果",
   sort: "已排序",
   take: "保留",
-  buy: "下单",
-  sell: "卖出",
+  buy: "买入意图",
+  sell: "卖出意图",
 };
 
 /**

@@ -43,6 +43,7 @@ class Operation:
     body: Any = None
     paged: bool = False
     filters: tuple[str, ...] = ()
+    flags: tuple[str, ...] = ()
 
 
 OPERATIONS = (
@@ -106,7 +107,16 @@ OPERATIONS = (
     Operation("P05", "confirm_allocation", "post", "/allocations/{allocation_id}/confirm", forms.AllocationView),
     Operation("P06", "list_batches", "get", "/batches", Page[Batch], paged=True, filters=("run_id",)),
     Operation("P06", "get_batch", "get", "/batches/{batch_id}", Batch),
-    Operation("P06", "list_plans", "get", "/plans", Page[Plan], paged=True, filters=("batch_id", "unit_id", "status")),
+    Operation(
+        "P06",
+        "list_plans",
+        "get",
+        "/plans",
+        Page[Plan],
+        paged=True,
+        filters=("batch_id", "unit_id", "status"),
+        flags=("expired",),
+    ),
     Operation("P06", "get_plan", "get", "/plans/{plan_id}", Plan),
     Operation("P06", "confirm_plan", "post", "/plans/{plan_id}/confirm", Order),
     Operation(
@@ -192,6 +202,7 @@ def openapi_contract() -> dict[str, Any]:
                     {"in": "query", "name": key, "schema": {"type": "integer", "default": default, "minimum": minimum}}
                 )
         params.extend({"in": "query", "name": key, "schema": {"type": "string"}} for key in op.filters)
+        params.extend({"in": "query", "name": key, "schema": {"type": "boolean", "default": False}} for key in op.flags)
         operation = {
             "operationId": op.name,
             "tags": [op.owner],

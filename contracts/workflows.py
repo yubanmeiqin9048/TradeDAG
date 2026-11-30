@@ -299,6 +299,7 @@ class NodeResult:
     problem: Problem | None
     rejected_total: Annotated[int, Field(description="未通过筛选的成员数，仅供分页核对，不属于输出集合")] = 0
     skipped_total: Annotated[int, Field(description="不可计算的成员数，保留原因，不作为筛选不通过或交易意图")] = 0
+    submission_problem: Annotated[Problem | None, Field(description="计算后交接批次受阻的原因")] = None
 
 
 @dataclass(frozen=True)

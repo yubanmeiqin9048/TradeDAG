@@ -63,8 +63,10 @@ export const api = {
   saveTerminal: (key: string, body: TerminalConfiguration) => command<TerminalView>("PUT", "/terminal", key, body),
   connectTerminal: (key: string) => command<TerminalView>("POST", "/terminal/connect", key),
   status: (signal?: AbortSignal) => get<ServiceStatus[]>("/status", undefined, signal),
-  plans: (q: Paging & { status?: Plan["status"]; batch_id?: string; unit_id?: string }, signal?: AbortSignal) =>
-    get<Page<Plan>>("/plans", q, signal),
+  plans: (
+    q: Paging & { status?: Plan["status"]; batch_id?: string; unit_id?: string; expired?: boolean },
+    signal?: AbortSignal,
+  ) => get<Page<Plan>>("/plans", q, signal),
   orders: (
     q: Paging & { plan_id?: string; unit_id?: string; reconciliation?: Order["reconciliation"] },
     signal?: AbortSignal,
@@ -72,6 +74,7 @@ export const api = {
   runs: (q: Paging & { status?: Run["status"] }, signal?: AbortSignal) => get<Page<Run>>("/runs", q, signal),
   workflows: (q: Paging, signal?: AbortSignal) => get<Page<Workflow>>("/workflows", q, signal),
   units: (q: Paging, signal?: AbortSignal) => get<Page<Unit>>("/units", q, signal),
+  batches: (q: Paging & { run_id: string }, signal?: AbortSignal) => get<Page<Batch>>("/batches", q, signal),
   batch: (id: string, signal?: AbortSignal) => get<Batch>(`/batches/${seg(id)}`, undefined, signal),
 
   confirmPlan: (key: string, planId: string) => command<Order>("POST", `/plans/${seg(planId)}/confirm`, key),

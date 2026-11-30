@@ -22,6 +22,9 @@ from contracts.workflows import WorkflowGate
 from .rules import BEIJING, buy_quantity, phase_end, price_at, sell_quantity
 from .store import BATCHES, ORDERS, PLANS
 
+# 超期失效的统一原因；列表筛选与界面展示复用，避免各处文案不一致。
+EXPIRED_REASON = "固定计划已过期"
+
 
 class Planner:
     """
@@ -234,7 +237,7 @@ class Planner:
         for status in ("pending", "authorized"):
             for p in PLANS.select(tx, status=status):
                 if p.deadline <= now:
-                    PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason="固定计划已过期"))
+                    PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason=EXPIRED_REASON))
 
     def invalidate_unsent(self, tx: Connection, workflow_id: str, reason: str) -> None:
         """

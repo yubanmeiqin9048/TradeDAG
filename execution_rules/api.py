@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from contracts.common import Page, Problem, Rejected
 from contracts.execution import Batch, BookedFill, Fill, Order, OrderEvidence, Plan
 
+from .planning import EXPIRED_REASON
 from .service import WorkbenchExecution
 from .store import BATCHES, EVIDENCE, FILLS, ORDERS, PLANS
 
@@ -63,6 +64,7 @@ def router(execution: WorkbenchExecution) -> APIRouter:
         batch_id: str | None = None,
         unit_id: str | None = None,
         status: str | None = None,
+        expired: bool = False,
     ) -> Page[Plan]:
         criteria = {
             k: v
@@ -71,7 +73,14 @@ def router(execution: WorkbenchExecution) -> APIRouter:
         }
         with execution.uow.write() as tx:
             execution._expire(tx, execution.clock.now())
-            return page(PLANS.select(tx, **criteria), offset, limit)
+            if expired:
+                # 只读的最近失效视图：仍返回 invalid 状态，按截止时间倒序便于配合 limit。
+                criteria.pop("status", None)
+                recent = PLANS.select(tx, **criteria, status="invalid", reason=EXPIRED_REASON)
+                plans = tuple(sorted(recent, key=lambda p: p.deadline, reverse=True))
+            else:
+                plans = PLANS.select(tx, **criteria)
+            return page(plans, offset, limit)
 
     api.add_api_route("/plans/{plan_id}", execution.get_plan, methods=["GET"], operation_id="get_plan")
 

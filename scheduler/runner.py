@@ -210,7 +210,12 @@ class Round:
         if intents:
             with svc.uow.read() as tx:
                 permitted = tx.execute("SELECT active AND permitted FROM wf_runs WHERE id=?", (r.run_id,)).fetchone()[0]
-            if permitted and not self.stop.is_set():
+            if self.stop.is_set():
+                raise _Interrupted
+            problem = None
+            if not permitted:
+                problem = Problem("unauthorized", "本轮未获提交授权")
+            else:
                 try:
                     svc.execution.plan_batch(
                         Batch(identity(), r.workflow_id, r.run_id, tuple(intents), self.graph.plan_seconds)
@@ -219,6 +224,15 @@ class Round:
                     # 排队期间控制事务可能已撤回许可，计算历史不因此变为失败。
                     if exc.problem.code not in ("unauthorized", "paused"):
                         raise
+                    problem = exc.problem
+            if problem is not None:
+                for node_id in dict.fromkeys(intent.node_id for intent in intents):
+                    state = self.states[node_id]
+                    self._publish(
+                        replace(state, submission_problem=replace(problem, workflow_id=r.workflow_id, node_id=node_id)),
+                        (),
+                        keep=True,
+                    )
 
     def _finish(self, status) -> None:
         with self.service.uow.write() as tx:
@@ -229,7 +243,7 @@ class Round:
         with self.service.uow.write() as tx:
             if self.stop.is_set() or run_by_id(tx, self.run.run_id).status != "running":
                 raise _Interrupted
-            if state.status in ("succeeded", "partial") and self.service.clock.now() >= state.deadline:
+            if not keep and state.status in ("succeeded", "partial") and self.service.clock.now() >= state.deadline:
                 state = replace(
                     state,
                     status="expired",

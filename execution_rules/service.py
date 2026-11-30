@@ -15,7 +15,7 @@ from contracts.execution import Batch, Order, OrderEvidence, Plan
 from contracts.ledger import AccountSnapshot
 
 from .evidence import apply_evidence, same_observation
-from .planning import Planner
+from .planning import EXPIRED_REASON, Planner
 from .rules import BEIJING, cancellable, phase_end, price_at, sell_quantity
 from .store import BATCHES, EVIDENCE, ORDERS, PLANS
 
@@ -81,16 +81,16 @@ class WorkbenchExecution(Planner):
     ) -> None:
         if tx.execute("SELECT 1 FROM ex_dispute WHERE unit_id=? LIMIT 1", (p.position.unit_id,)).fetchone():
             raise Rejected(Problem("blocked", "本单元有与已结账原单矛盾的券商证据，须核对资产"))
+        if p.status not in ("pending", "authorized"):
+            raise Rejected(Problem("expired", p.reason or "固定计划已失效"))
+        if now >= p.deadline:
+            raise Rejected(Problem("expired", EXPIRED_REASON))
         batch = BATCHES.get(tx, p.batch_id)
         if self.account_submission_check is not None:
             self.account_submission_check(tx, p)
         self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
-        if (
-            p.status not in ("pending", "authorized")
-            or now >= p.deadline
-            or not 0 <= (now - account.received_at).total_seconds() <= 5
-        ):
-            raise Rejected(Problem("expired", p.reason or "计划或账户证据已过期"))
+        if not 0 <= (now - account.received_at).total_seconds() <= 5:
+            raise Rejected(Problem("expired", "账户证据已过期"))
         phase_end(now, p.rule)
         sec = p.position.security
         price, _ = price_at(sec, p.rule, *data, now)
@@ -114,8 +114,10 @@ class WorkbenchExecution(Planner):
             p = PLANS.get(tx, plan_id)
         waiting_for_account = False
         try:
-            if self.clock.now() >= p.deadline or p.status not in ("pending", "authorized"):
+            if p.status not in ("pending", "authorized"):
                 raise Rejected(Problem("expired", p.reason or "固定计划已失效"))
+            if self.clock.now() >= p.deadline:
+                raise Rejected(Problem("expired", EXPIRED_REASON))
             data = self._market_inputs(p.position.security, p.deadline)
             waiting_for_account = True
             account = self.terminal.account(p.deadline)
@@ -150,7 +152,7 @@ class WorkbenchExecution(Planner):
                     )
                     self.ledger.reserve(tx, order.order_id, p, account)
                     waiting_for_account = False
-                    PLANS.put(tx, p.plan_id, replace(p, status="submitted"))
+                    PLANS.put(tx, p.plan_id, replace(p, status="submitted", reason=None))
                     staged = True
             except Exception as exc:
                 if not staged and not isinstance(exc, DatabaseError):
@@ -169,26 +171,21 @@ class WorkbenchExecution(Planner):
                         return orders[0]
                     old = PLANS.get(tx, plan_id)
                     if old.status in ("pending", "authorized"):
-                        retry = (
-                            waiting_for_account
-                            and error.problem.code in ("read_failed", "timeout", "busy")
-                            and self.clock.now() < old.deadline
-                        )
+                        now = self.clock.now()
+                        if now >= old.deadline:
+                            error = Rejected(Problem("expired", EXPIRED_REASON))
+                        retry = waiting_for_account and error.problem.code in ("read_failed", "timeout", "busy")
                         if retry:
                             batch = BATCHES.get(tx, old.batch_id)
                             try:
-                                self.gate.require_submission(tx, batch.workflow_id, batch.run_id, self.clock.now())
+                                self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
                             except Rejected:
                                 retry = False
-                        PLANS.put(
-                            tx,
-                            plan_id,
-                            replace(
-                                old,
-                                status="authorized" if retry else "invalid",
-                                reason="等待有效账户证据" if retry else error.problem.message,
-                            ),
-                        )
+                        if retry:
+                            status, reason = "authorized", "等待有效账户证据"
+                        else:
+                            status, reason = "invalid", error.problem.message
+                        PLANS.put(tx, plan_id, replace(old, status=status, reason=reason))
             if error is exc:
                 raise
             raise error from exc

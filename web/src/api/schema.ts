@@ -1877,6 +1877,11 @@ export interface components {
              * @default 0
              */
             skipped_total: number;
+            /**
+             * @description 计算后交接批次受阻的原因
+             * @default null
+             */
+            submission_problem: components["schemas"]["Problem"] | null;
         };
         /**
          * NodeType
@@ -6434,6 +6439,7 @@ export interface operations {
                 batch_id?: string;
                 unit_id?: string;
                 status?: string;
+                expired?: boolean;
             };
             header?: never;
             path?: never;
