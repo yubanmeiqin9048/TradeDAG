@@ -19,7 +19,8 @@
 
 ## 验证
 
-- 修改 Python 代码后，在项目虚拟环境中运行 `ruff check app contracts execution_rules factors management market portfolio scheduler storage web/__init__.py main.py tests`、相同目标的 `ruff format --check` 和 `ty check`；工作树共用虚拟环境时为 ty 显式指定 `--python`。终端实现及其协议测试在独立 `trading-terminal` 仓库运行。优先修正类型和接口，必要的检查豁免须说明具体原因。
+- 修改宿主 Python 代码后，在项目虚拟环境中运行 `ruff check app contracts execution_rules factors management market portfolio scheduler storage web/__init__.py main.py tests`、相同目标的 `ruff format --check` 和 `ty check`；工作树共用虚拟环境时为 ty 显式指定 `--python`。优先修正类型和接口，必要的检查豁免须说明具体原因。
+- 修改终端插件、插件加载或 `app.terminal_api` 时，查看[插件安装与开发指南](docs/terminal-plugin-development.md)。`xiadan` 实现和协议测试由 `terminals/xiadan/` 独立仓库维护，在宿主虚拟环境中按插件 README 运行检查。
 - 行为变更运行相关 `pytest` 测试；缺陷修复优先补充能复现问题的用例。影响共享模型、成交规则、存储或任务生命周期时，运行完整测试 `pytest -q`。
 - 网络请求测试替换传输层，验证响应校验、超时、压缩及错误脱敏；普通测试不依赖真实外部服务或凭据。
 - Web 修改运行 `npm --prefix web run check`、`npm --prefix web test`、`npm --prefix web run build`，提交 `web/static` 产物；Vite 清理范围只限 static。

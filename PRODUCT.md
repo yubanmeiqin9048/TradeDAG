@@ -12,7 +12,7 @@ React + TypeScript + Tailwind CSS + shadcn/ui（用户指定）。Vite 构建到
 
 ## Users
 
-单一用户：个人 A 股单账户操作者，同时是系统作者。在 Windows 单块宽屏（1920 及以上）上与 xiadan.exe 并用或切换。
+单一用户：个人 A 股单账户操作者，同时是系统作者。在 Windows 单块宽屏（1920 及以上）上与交易终端并用或切换。
 
 - 竞价/开盘盯盘（约 09:15–09:35）：盯来源发布、轮次进度和待确认计划，时间以秒计。
 - 盘中间歇查看：偶尔切回，看成交、预占和异常。
@@ -22,7 +22,7 @@ React + TypeScript + Tailwind CSS + shadcn/ui（用户指定）。Vite 构建到
 
 ## Product Purpose
 
-本机交易工作台：从外部策略候选或交易单元持仓出发，经工作流（筛选、集合、排序、截取、买卖节点）生成固定交易计划，人工确认或自动提交至 xiadan，再沿原单、逐笔成交和核对证据维护单元账本。
+本机交易工作台：从外部策略候选或交易单元持仓出发，经工作流（筛选、集合、排序、截取、买卖节点）生成固定交易计划，人工确认或自动通过终端插件提交至交易终端，再沿原单、逐笔成交和核对证据维护单元账本。
 
 成功：用户在任何时刻打开工作台，第一眼就知道“现在要我做什么”，并且所有可能动钱的动作都有清楚的身份、期限和证据。
 
@@ -41,7 +41,7 @@ React + TypeScript + Tailwind CSS + shadcn/ui（用户指定）。Vite 构建到
 
 ## Capabilities and Constraints
 
-- 后端 API 前缀 `/api/workbench`，68 个操作；合同见 `management/workbench_api.py`（`python -m management.workbench_api` 输出 OpenAPI）。
+- 后端 API 前缀 `/api/workbench`；操作清单以 [HTTP 合同](docs/workbench-contract.md#取得-http-合同)为准。
 - 写操作须带非空 `Idempotency-Key` 与同源 `Origin`；错误正文是 `Problem`（含 code、message 及可选定位字段）。
 - 金额元、价格元/股、数量整股；`Decimal` 以十进制字符串传输，前端不得用浮点做金额运算。
 - 列表分页 `Page(items,total,refreshed_at)`，状态与空集不由页长推断。

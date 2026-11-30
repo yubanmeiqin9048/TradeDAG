@@ -1,32 +1,36 @@
-# 开发终端源码插件
+# 终端插件安装与开发
 
-从[最小离线示例](../examples/terminal_plugins/demo/__init__.py)复制一个目录到独立插件仓库，替换示例操作并实现[插件接口](../app/terminal_api/plugin.py)。示例不具备真实交易能力。源码交付和宿主职责见 [ADR-0002](adr/0002-host-owned-terminal-plugins.md)。
-
-## 编写与验证
-
-1. 以稳定插件身份命名目录，由 `__init__.py` 导出 `Plugin` 类。接口主版本使用已核对兼容性的显式值；不要引用宿主常量自动跟随升级。插件自身版本由插件仓库维护。
-2. 声明配置字段并完成终端专属校验。构造与配置校验只处理本地配置，连接动作放在账户读取中，以便用户先启动工作台、后启动并人工登录终端。配置不用于保存登录密码，异常和日志不回显配置值。
-3. 在下单或撤单的实际原生发送点调用 `context.before_send()`，随后立即发送；准备输入时不要提前申请许可。此位置只能由具体驱动判断，原因见 [ADR-0002](adr/0002-host-owned-terminal-plugins.md)。
-4. 在插件仓库用原生传输替身测试账户核验、原单匹配、事实转换及不完整读取。可用 `ManagedSession(Plugin(config, clock), clock)` 接入宿主管理；公共串行、期限与关闭行为见[会话测试](../tests/test_terminal_session.py)。
-
-在工作台源码根目录使用工作台虚拟环境检查插件目录：
-
-```powershell
-.\.venv\Scripts\python.exe -m app.terminal_api ..\trading-terminal\xiadan
-# 可选配置 JSON 只含字段和值，不带 plugin_id 外层。
-.\.venv\Scripts\python.exe -m app.terminal_api ..\trading-terminal\xiadan --config C:\本机配置\xiadan.json
-```
-
-声明检查不创建会话或操作终端，不能替代驱动行为测试。账户活动测试应覆盖原委托日与成交日不同、跨日同合同号、分页未完、截断和合法空表；只有完整覆盖请求区间的证据才能推进恢复。现金读取失败与身份或持仓读取失败分别测试，避免将有效卖出证据一并丢弃。
+工作台通过宿主的 [`app.terminal_api`](../app/terminal_api/) 加载源码插件，当前接口主版本为 **3**。本工作区使用 `terminals/xiadan/` 中的 `xiadan`（插件版本 3.1.0）；该目录本身是独立 Git 仓库，既是插件开发目录，也是工作台加载的目录。主仓库忽略 `terminals/`，因此只检出主仓库不会取得插件。`xiadan` 的依赖、驱动行为、测试和现场验收状态以 `terminals/xiadan/README.md` 为准。
 
 ## 安装与更新
 
-有额外依赖时，先按插件仓库的依赖文件安装到工作台 Python 环境，再复制整个插件目录到 `terminals/<plugin_id>/`。源码和驱动测试留在独立仓库，运行副本不纳入主仓库版本控制。
+1. 停止工作台。确认受信任的插件源码位于 `terminals/<plugin_id>/`；已有 `terminals/xiadan/` 时直接使用。新工作区需另行放入插件源码或检出其独立仓库。加载会在工作台进程内执行插件代码，备份和其他非插件目录应放在 `terminals/` 之外。
+2. 在工作台源码根目录使用宿主虚拟环境安装插件依赖（如有）并检查声明。以 `xiadan` 为例：
 
-首次安装后重启工作台，在设置页选择插件、填写字段并保存；配置变化重启生效，然后连接已登录终端。人工交易使用手机或另一个客户端，避免与自动化同时操作同一个窗口。
+   ```powershell
+   .\.venv\Scripts\python.exe -m pip install -r terminals\xiadan\requirements.txt
+   .\.venv\Scripts\python.exe -m app.terminal_api terminals\xiadan
+   # 可选配置 JSON 只含字段和值，不带 plugin_id 外层。
+   .\.venv\Scripts\python.exe -m app.terminal_api terminals\xiadan --config C:\本机配置\xiadan.json
+   ```
 
-更新时先停止工作台，把旧插件目录移到加载目录之外留作回退，再复制新的完整目录并重启。接口主版本变化时同时更新宿主和运行副本；不要将新旧文件叠加，也不要在运行中替换。
+3. 启动工作台，在终端设置中选择插件、填写并保存字段。代码、选择或配置变化均要重启；在终端人工登录后，单击“连接／重新连接”。重新连接核验原账户并继续核对原单，不补发结果未知的操作。
 
-无法加载时先检查设置页报告的目录和脱敏原因，再运行上面的声明检查。重新连接应核验原账户并继续核对已有原单；已有数据与未决委托的处理依据见 [ADR-0001](adr/0001-extract-terminal-access.md)。
+在独立仓库中切换或更新版本前先停止工作台并保留回退版本；使用交付目录时，先将旧目录移出加载目录，再放入完整的新目录。接口主版本变化时要同步更新宿主和插件源码。无法加载时，先看设置页提供的脱敏原因，再运行声明检查。该命令不创建会话、不操作终端；检查通过不代表真实终端已验收。
 
-xiadan 的历史补采、表格完整性和现场验收分别由 [#156](https://github.com/yubanmeiqin9048/trading/issues/156)、[#157](https://github.com/yubanmeiqin9048/trading/issues/157)、[#158](https://github.com/yubanmeiqin9048/trading/issues/158) 跟踪。
+## 实现与验证
+
+从[最小离线示例](../examples/terminal_plugins/demo/__init__.py)开始，实现[插件契约](../app/terminal_api/plugin.py)。示例不具备真实交易能力。
+
+1. 用稳定的 `plugin_id` 命名目录，由 `__init__.py` 导出 `Plugin` 类。显式声明已验证兼容的接口主版本，不引用宿主常量自动跟随升级。插件版本在插件仓库独立维护。
+2. 声明配置字段与校验规则。构造和配置校验不连接终端；账户读取时才连接已登录终端。配置不保存登录密码，错误和日志不回显配置值。
+3. 在下单或撤单的实际原生发送点前调用 `context.before_send()`，随后立即发送。准备输入时不提前申请许可；发送结果未知时不重试。宿主串行、期限和关闭规则见 [ADR-0002](adr/0002-host-owned-terminal-plugins.md) 和[会话测试](../tests/test_terminal_session.py)。
+4. 在插件仓库使用原生传输替身核对账户、原单身份、事实转换及不完整读取。账户活动测试应覆盖请求区间、跨日同合同号、原委托日与成交日不同、已知截断和合法空表；仅在证据覆盖请求区间时才能声明完整。现金读取失败与身份或持仓读取失败分别验证。交易职责和数据保留见 [ADR-0001](adr/0001-extract-terminal-access.md)。
+
+工作台测试使用离线插件或终端事实替身，不要求安装真实插件。`xiadan` 测试随独立仓库维护，使用宿主的虚拟环境；在工作台根目录可单独运行：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -c terminals\xiadan\pyproject.toml terminals\xiadan\tests -q
+```
+
+窗口协议、历史完整性口径、Ruff 和类型检查命令见插件 README。离线测试不会连接真实终端；真实券商终端验收另行记录。

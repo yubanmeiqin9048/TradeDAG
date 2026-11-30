@@ -35,10 +35,12 @@
 
 ## 决策依据
 
+- [终端接入与交易业务分开维护](adr/0001-extract-terminal-access.md)
+- [由工作台提供终端接口与公共执行流程](adr/0002-host-owned-terminal-plugins.md)
+- [外部人工成交归属](adr/0003-external-manual-trade-attribution.md)
 - [原单、账本与工作流的事务边界](adr/0004-atomic-workbench-state.md)
 - [不可计算成员与公式输入](adr/0005-incomplete-formula-inputs.md)
 - [共享来源发布与独立轮次消费](adr/0006-shared-source-publications.md)
 - [共享账户证据与固定计划等待](adr/0007-shared-account-evidence.md)
-- [外部人工成交归属](adr/0003-external-manual-trade-attribution.md)
 
-终端适配作者从[插件开发指南](terminal-plugin-development.md)开始。
+安装、更新或开发终端插件时，参见[终端插件安装与开发指南](terminal-plugin-development.md)。

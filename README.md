@@ -9,17 +9,14 @@ Windows、Python 3.12 或更新版本。在源码根目录的 PowerShell 中运�
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e .
-# 需要 xiadan 时，从独立仓库安装额外依赖并复制源码（首次安装）。
-.\.venv\Scripts\python.exe -m pip install -r ..\trading-terminal\xiadan\requirements.txt
-New-Item -ItemType Directory -Force terminals | Out-Null
-Copy-Item -Recurse ..\trading-terminal\xiadan terminals\xiadan
-.\.venv\Scripts\python.exe -m app.terminal_api terminals\xiadan
 .\start-trading.cmd --data-dir 'C:\本机数据\独立工作台'
 ```
 
+只启动工作台不需要终端插件。需要接入交易终端时，先按[插件安装指南](docs/terminal-plugin-development.md#安装与更新)准备本机插件和依赖，再启动工作台。
+
 在浏览器中打开 <http://127.0.0.1:8765>。不指定目录时使用 `%LOCALAPPDATA%\TradingWorkbench`。可用 `--port` 选择未占用端口；不能指定非回环地址或启动多个 worker。已有 `web/static` 产物，无需启动 Node。调试或使用共享虚拟环境时，用其 `python.exe main.py --data-dir ... --port ...`，进入同一正式入口。退出使用 `Ctrl+C`，等待进程结束。不要删除目录同级的 `.目录名.workbench.lock`；锁随进程退出释放。
 
-首次使用新格式空目录起步，重开使用配对的 `workbench.json` 和 `workbench.sqlite3`。源码插件迁移继续使用已有工作台数据目录，仅将其中的 xiadan 路径和核验账号转换为插件配置；工作流、单元归属、账本、预占及原单关联不变。更早的旧系统配置、数据库及 Python 选股代码仍不做兼容迁移。
+首次使用新格式空目录起步，重开使用配对的 `workbench.json` 和 `workbench.sqlite3`。已有工作台数据目录可继续使用：原 xiadan 路径和核验账号可转换为插件配置；数据库版本 1 原子升级至 2，保留工作流、单元归属、账本、预占、账户绑定和原单关联。更早的旧系统配置、数据库及 Python 选股代码仍不做兼容迁移。
 
 ## 从设置到核对
 
@@ -29,15 +26,11 @@ Copy-Item -Recurse ..\trading-terminal\xiadan terminals\xiadan
 4. **运行**：分开核对运行/暂停、单图提交授权、节点人工/自动确认。用已保存的修订触发轮次，查看节点完整成员和历史公式快照。人工确认只针对一张未过期的固定计划；不允许在确认请求中改价、数量或费用。凭据已配或工作流运行成功均不表示券商已受理。
 5. **执行与账本**：沿批次、计划、原单、逐笔成交和核对证据查看稳定身份。发送超时不重发，撤单回显不释放余量，缺成交明细需保留预占。重启关闭全部图的提交授权，中断旧轮、使未发计划失效，不补跑错过的格点；未决原单仍按原身份核对。
 
-## 交易终端口径
+## 交易终端插件
 
-终端源码在独立仓库 `trading-terminal` 维护，`xiadan/` 自行声明版本，再复制到工作台 Git 忽略的 `terminals/xiadan/`。宿主接口位于 `app/terminal_api`，接口主版本为 2；不再安装独立接口包、插件 wheel 或注册 entry point，也不绑定插件源码提交。工作台同进程加载一个插件，串行调用、超时、迟到回报与关闭等待由宿主承担。未复制、加载失败或不兼容时，仅限制终端功能，保留未决委托和预占；不安装窗口驱动也可启动。
+当前工作区的 `xiadan` 插件在 `terminals/xiadan/` 独立 Git 仓库中维护，工作台直接从该目录加载。主仓库不跟踪 `terminals/`；仅检出主仓库也能启动工作台，但需要另行放入插件才能使用终端功能。安装、更新和验证见[终端插件安装与开发指南](docs/terminal-plugin-development.md)。
 
-新增终端见[插件开发指南](docs/terminal-plugin-development.md)和[最小示例](examples/terminal_plugins/demo/__init__.py)。更新时退出工作台，将原运行目录移到加载目录之外留作回退，再复制新的完整插件目录并重启；不要把新旧文件叠加。源码、插件版本和驱动测试仍由独立仓库管理。
-
-- 发送与撤单复用已验证的隐藏 CLI：先点隐藏“清空”并确认输入行为空，再逐字 `WM_CHAR`，核对回显后 `PostMessage` 回车；回显合同号只表示终端接收，不表示券商受理或成交。
-- 读取通过查询树切换页面并发送刷新/复制命令，不抢前台焦点。当日委托表可能没有原委托日期和成交金额，当日成交表可能没有交易市场；成交身份按同日合同号回到当日报单补齐，找不到原单时拒绝，不按代码猜交易所，也不按均价乘股数补金额。
-- 账户身份取窗口明确提供的完整资金账号；脱敏尾号不能绑定账户。当前版本不提供独立“交易日期”字段，“当日委托/当日成交”按北京时间查询日归属，不在跨日后复用前一日表格。
+工作台启动时发现并校验源码插件，只为选中的插件建立一个会话。插件与工作台同进程运行，串行调用、超时、迟到回报与关闭等待由工作台负责。插件缺失、加载失败或接口不兼容时，仅限制终端功能，保留未决委托和预占。插件的具体操作和限制以 `terminals/xiadan/README.md` 为准。
 
 ## API 与开发
 
@@ -70,4 +63,4 @@ npm --prefix web run build
 
 账户快照最多复用 5 秒，页面读取保存结果并显示过期状态，可主动刷新。运行工作流或存在未决原单时，全账户委托及成交由统一任务采集；人工请使用手机或另一个客户端。人工成交按[归属决策](docs/adr/0003-external-manual-trade-attribution.md)自动归属，未分配资产页可查看分摊及规则计算费用。
 
-本版终端接口主版本为 3，须同步安装 xiadan 3.0.0 源码；不热加载已有运行副本。数据库版本 1 会原子升级至 2，保留原单、归属及账户绑定。宿主支持完整历史证据的连续补采与恢复，但当前 xiadan 真实历史采集尚未实现；跨日遗漏时明确阻断相关新委托，待后续历史终端联调提供完整记录，不能仅凭余额解除。
+宿主只有在账户活动证据完整覆盖中断区间且核对成功后，才恢复相关新委托；不能仅凭余额解除限制。当前 `xiadan` 已实现历史区间查询，但真实券商终端尚未完成本次改动的现场验收。
