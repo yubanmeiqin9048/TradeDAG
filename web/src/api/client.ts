@@ -9,7 +9,8 @@ type ProblemSchema = components["schemas"]["Problem"];
 /** 序列化合同列出全部定位字段；客户端构造的 Problem 只保证 code 与 message。 */
 export type Problem = Pick<ProblemSchema, "code" | "message"> & Partial<Omit<ProblemSchema, "code" | "message">>;
 
-const BASE = "/api/workbench";
+/** 工作台 HTTP 根路径；SSE 事件流使用同一前缀下的 /events。 */
+export const API_BASE = "/api/workbench";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -46,7 +47,7 @@ async function parse<T>(response: Response): Promise<T> {
   return body as T;
 }
 
-type Query = Record<string, string | number | undefined | null>;
+type Query = Record<string, string | number | boolean | undefined | null>;
 
 function url(path: string, query?: Query): string {
   const params = new URLSearchParams();
@@ -54,7 +55,7 @@ function url(path: string, query?: Query): string {
     if (value !== undefined && value !== null && value !== "") params.set(key, String(value));
   }
   const qs = params.toString();
-  return `${BASE}${path}${qs ? `?${qs}` : ""}`;
+  return `${API_BASE}${path}${qs ? `?${qs}` : ""}`;
 }
 
 export async function get<T>(path: string, query?: Query, signal?: AbortSignal): Promise<T> {

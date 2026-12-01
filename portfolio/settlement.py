@@ -117,15 +117,16 @@ class Settlement(Book):
         )
 
     def _sell_lots(self, tx: Connection, plan: Plan, fill: Fill) -> Decimal:
+        return self._consume_lots(tx, plan.position, fill.shares, fill.trading_date)
+
+    def _consume_lots(self, tx: Connection, position: PositionKey, shares: int, sold_on: date) -> Decimal:
         eligible = [
-            lot
-            for lot in self.lots(tx, (plan.position.unit_id,))
-            if lot.position == plan.position and lot.trading_date < fill.trading_date
+            lot for lot in self.lots(tx, (position.unit_id,)) if lot.position == position and lot.trading_date < sold_on
         ]
-        if sum(lot.remaining_shares for lot in eligible) < fill.shares:
+        if sum(lot.remaining_shares for lot in eligible) < shares:
             raise Rejected(Problem("insufficient_evidence", "成交日原单元没有足够可卖批次"))
         removed = ZERO
-        needed = fill.shares
+        needed = shares
         for lot in eligible:
             take = min(needed, lot.remaining_shares)
             if not take:

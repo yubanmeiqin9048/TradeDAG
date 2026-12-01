@@ -79,10 +79,10 @@ def _compile(
             if "snapshot" in shapes:
                 raise Rejected(replace(where, message="当前标量不可广播为历史序列"))
             shape = "constant"
-        elif node.op in WINDOWS | {"CROSS", "LONGCROSS", "BARSCOUNT", "LAST_VALUE"}:
+        elif node.op in WINDOWS | {"CROSS", "LONGCROSS", "BARSCOUNT"}:
             if "snapshot" in shapes:
                 raise Rejected(replace(where, message="当前标量不可广播为历史序列"))
-            shape = "snapshot" if node.op == "LAST_VALUE" else "series"
+            shape = "series"
             bars = 1 if node.op == "BARSCOUNT" else max(1, bars)
             if node.op == "CROSS":
                 bars += 1
@@ -115,7 +115,7 @@ def _compile(
                     bars += int(n) - (0 if node.op == "REF" else 1)
         else:
             if "snapshot" in shapes and "series" in shapes:
-                raise Rejected(replace(where, message="历史序列须先用 LAST_VALUE 取末值才能与当前标量组合"))
+                raise Rejected(replace(where, message="历史序列须先用 CONST 固定末值才能与当前标量组合"))
             shape = "series" if "series" in shapes else "snapshot" if "snapshot" in shapes else "constant"
         info[node] = shape, bars, recursive
         return info[node]
@@ -139,23 +139,50 @@ def validate_definition(definition: Definition) -> None:
     _compile(definition, {p.name: p.default for p in definition.parameters})
 
 
-def select(definition: Definition, use: FormulaUse) -> Selection:
+def select(definition: Definition, use: FormulaUse) -> dict[str, Selection]:
     """
-    校验使用处的实际参数及窗口，仅返回选定输出需要的字段名（共享合同属性名）。
+    编译一次并校验全部选定输出，保留共同的表达式节点；未选择的输出不引入输入依赖。
     """
     outputs, info = _compile(definition, use.parameters)
+    names = use.outputs
+    if not names or len(set(names)) != len(names):
+        raise Rejected(Problem("invalid", "须选择至少一个且不重复的输出", formula_id=use.formula_id, field="outputs"))
+    return {name: _select(definition, use, name, outputs, info) for name in names}
+
+
+def dependencies(plans: dict[str, Selection]) -> Dependencies:
+    """
+    合并已选择输出的字段闭包和最低历史根数，供调用方一次固定输入。
+    """
+    deps = [p.deps for p in plans.values()]
+    return Dependencies(
+        tuple(sorted({f for d in deps for f in d.history_fields})),
+        tuple(sorted({f for d in deps for f in d.current_fields})),
+        tuple(sorted({f for d in deps for f in d.position_fields})),
+        max(d.minimum_bars for d in deps),
+        tuple(sorted({f for d in deps for f in d.fact_fields})),
+    )
+
+
+def _select(
+    definition: Definition,
+    use: FormulaUse,
+    name: str,
+    outputs: dict[str, Expr],
+    info: dict[Expr, tuple[str, int, bool]],
+) -> Selection:
     spec = use.inputs
     where = Problem(
         "invalid",
         "公式身份、输出或输入规范不匹配",
         formula_id=definition.formula_id,
-        output=use.output,
+        output=name,
         line=1,
         column=1,
     )
     if (
         use.formula_id != definition.formula_id
-        or use.output not in outputs
+        or name not in outputs
         or spec.period not in {"day", "1m", "5m", "15m", "30m", "60m"}
         or spec.adjustment not in {"none", "forward", "backward"}
         or type(spec.include_in_progress) is not bool
@@ -163,7 +190,7 @@ def select(definition: Definition, use: FormulaUse) -> Selection:
         or spec.window < 1
     ):
         raise Rejected(where)
-    root = outputs[use.output]
+    root = outputs[name]
     _, bars, recursive = info[root]
     if spec.window < bars:
         raise Rejected(

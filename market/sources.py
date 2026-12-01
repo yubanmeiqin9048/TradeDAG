@@ -186,6 +186,7 @@ class GushiSources:
             None if ready else min(state.next_read_at, cutoff),
             state.snapshot_id,
             state.problem,
+            {m.security: m.name for m in state.members if m.name} if ready else {},
         )
 
     def _fetch(self, key: tuple[str, str, str], publishing: bool, budget: Budget, future: Future[Publication]) -> None:
@@ -217,10 +218,17 @@ class GushiSources:
                         if publishing or data.status != "ready"
                         else {}
                     )
+                    names = (
+                        {m.security: m.name for m in prior.members if m.name}
+                        if publishing or data.status != "ready"
+                        else {}
+                    )
                     for security in data.members:
                         observed.setdefault(security, data.received_at)
+                        if security in data.names:
+                            names[security] = data.names[security]
                     members = tuple(
-                        ObservedMember(sec, at)
+                        ObservedMember(sec, at, names.get(sec))
                         for sec, at in sorted(observed.items(), key=lambda m: (m[0].market, m[0].code))
                     )
                     complete = data.status == "ready" and (not publishing or len(set(observed.values())) >= 2)
@@ -271,7 +279,7 @@ class GushiSources:
                 or data["stock_count"] != len(rows)
             ):
                 raise ValueError
-            securities = set()
+            securities: dict[Security, str] = {}
             for row in rows:
                 code = row["stock_code"]
                 market = market_for(code)
@@ -282,13 +290,14 @@ class GushiSources:
                     or not row["stock_name"].strip()
                 ):
                     raise ValueError
-                securities.add(Security(market, code))
+                securities[Security(market, code)] = row["stock_name"].strip()
             return SourceResult(
                 strategy_id,
                 trading_date,
                 "ready",
                 tuple(sorted(securities, key=lambda s: (s.market, s.code))),
                 self.clock.now(),
+                names=securities,
             )
         finally:
             response.close()

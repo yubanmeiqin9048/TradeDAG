@@ -68,8 +68,11 @@ def test_restore_recovers_published_copy_without_overwrite(tmp_path, monkeypatch
     from storage.workbench_settings import Settings
 
     live, dest = tmp_path / "live", tmp_path / "dest"
-    with open_workbench(live, port=9001):
-        pass
+    db = WorkbenchDatabase.initialize(live)
+    with db.write() as tx:
+        tx.execute(
+            "CREATE TABLE wb_restore(backup TEXT, command TEXT, destination TEXT NOT NULL, PRIMARY KEY(backup, command))"
+        )
 
     def reopen():
         db = WorkbenchDatabase.open(live)

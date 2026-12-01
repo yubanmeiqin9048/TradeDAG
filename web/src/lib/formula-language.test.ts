@@ -94,6 +94,8 @@ describe("前端诊断", () => {
   });
   it("不支持的函数", () => {
     expect(messages("X:FOO(C);")).toEqual(["不支持的函数「FOO」"]);
+    expect(messages("X:LAST_VALUE(C);")).toEqual(["不支持的函数「LAST_VALUE」"]);
+    expect(messages("X:DYNAINFO(7)>CONST(MA(C,20));")).toEqual([]);
   });
 });
 

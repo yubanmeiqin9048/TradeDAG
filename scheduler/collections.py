@@ -6,8 +6,8 @@ from dataclasses import replace
 from math import fsum, isfinite
 
 from contracts.common import PositionKey, Subject
-from contracts.formulas import FormulaSnapshot, FormulaUse
-from contracts.workflows import Condition, FilterNode, Member, SetNode, SortNode
+from contracts.formulas import FormulaSnapshot
+from contracts.workflows import Comparison, FilterNode, FormulaCondition, Member, SetNode, SortNode
 from scheduler.store import dump
 
 
@@ -22,36 +22,45 @@ def order_key(subject: Subject) -> tuple[str, str, str]:
 
 def combine(c: SetNode, inputs: dict[str, tuple[Member, ...]]) -> tuple[Member, ...]:
     """
-    合并重复身份的来源和输出，不累加同一持仓数量，不沿用分支评分。
+    按确定存在、确定不存在、不可计算三种状态合并，不沿用分支评分。
+    并集有确定成员即可保留；交集缺任一输入即排除；差集的减数未知不能当不存在。
     """
     groups = {key: {m.subject: m for m in rows} for key, rows in inputs.items()}
-    sets = [set(g) for g in groups.values()]
-    if c.operation == "difference":
-        keys = set(groups[c.primary_node_id or ""]).difference(
-            *(g for k, g in groups.items() if k != c.primary_node_id)
-        )
-    elif c.operation == "intersection":
-        keys = set.intersection(*sets)
-    else:
-        keys = set.union(*sets)
+    keys = set.union(*(set(g) for g in groups.values()))
     rows = []
     for key in sorted(keys, key=order_key):
         matches = [g[key] for g in groups.values() if key in g]
+        valid = [m for m in matches if m.problem is None]
+        unknown = [m for m in matches if m.problem is not None]
+        if c.operation == "difference":
+            primary = groups[c.primary_node_id or ""].get(key)
+            others = [g[key] for k, g in groups.items() if k != c.primary_node_id and key in g]
+            if primary is None or any(m.problem is None for m in others):
+                continue
+        elif c.operation == "intersection":
+            if len(matches) != len(groups):
+                continue
+        elif valid:
+            unknown = []
+        chosen = unknown[0] if unknown else valid[0]
+        # 未知分支的旧输出不得混入由其他分支确定的有效成员。
+        merged = unknown if unknown else valid
         rows.append(
             replace(
-                matches[0],
-                source_ids=tuple(sorted({s for m in matches for s in m.source_ids})),
-                outputs={k: v for m in matches for k, v in m.outputs.items()},
+                chosen,
+                source_ids=tuple(sorted({s for m in merged for s in m.source_ids})),
+                outputs={k: v for m in merged for k, v in m.outputs.items()},
                 conditions=(),
                 score=None,
                 rank=None,
                 sort_node_id=None,
+                name=next((m.name for m in merged if m.name), chosen.name),
             )
         )
     return tuple(rows)
 
 
-def _test(c: Condition, value: float) -> bool:
+def _test(c: Comparison, value: float) -> bool:
     match c.operator:
         case "eq":
             return value == c.threshold
@@ -79,14 +88,15 @@ def evaluate_conditions(
     for m in rows:
         checks = []
         for item in c.conditions:
-            if isinstance(item.value, FormulaUse):
-                value = m.outputs[snapshots[dump(item.value)].snapshot_id]
+            if isinstance(item, FormulaCondition):
+                values = m.outputs[snapshots[dump(item.use)].snapshot_id]
+                matches = [_test(item.comparisons[name], values[name]) for name in item.use.outputs]
+                checks.append(all(matches) if item.combine == "all" else any(matches))
             else:
                 value = m.rank if item.value == "rank" else m.score
-            # analyze 已保证 rank/score 在本路径可用；为空属于不变量破坏，不能以 -O 下消失的 assert 守护。
-            if value is None:
-                raise RuntimeError("筛选条件引用的排名或评分不可用")
-            checks.append(_test(item, value))
+                if value is None:
+                    raise RuntimeError("筛选条件引用的排名或评分不可用")
+                checks.append(_test(item.comparison, value))
         result.append(replace(m, conditions=tuple(checks)))
     return tuple(result)
 
@@ -108,9 +118,9 @@ def rank(
     if not rows:
         return ()
     terms = [t for t in c.terms if t.weight]
-    keys = [snapshots[dump(t.use)].snapshot_id for t in terms]
+    keys = [(snapshots[dump(t.use)].snapshot_id, t.use.outputs[0]) for t in terms]
     ranges = (
-        [(min(m.outputs[k] for m in rows), max(m.outputs[k] for m in rows)) for k in keys]
+        [(min(m.outputs[k[0]][k[1]] for m in rows), max(m.outputs[k[0]][k[1]] for m in rows)) for k in keys]
         if c.method == "weighted"
         else []
     )
@@ -118,7 +128,7 @@ def rank(
     weights = [t.weight / largest for t in terms]
     records = []
     for m in rows:
-        values = [m.outputs[k] for k in keys]
+        values = [m.outputs[k[0]][k[1]] for k in keys]
         score = None
         if c.method == "weighted":
             # 越小越好直接用 (max-x)/(max-min)，不能用 1 减已舍入的比值。

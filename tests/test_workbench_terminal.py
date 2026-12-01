@@ -1,5 +1,5 @@
 """
-用窗口控制替身验证工作台 xiadan 协议，不访问真实窗口或账户。
+用终端事实替身验证工作台账户绑定、原单核对与成交入账。
 """
 
 from dataclasses import replace
@@ -7,66 +7,60 @@ from decimal import Decimal as D
 from pathlib import Path
 
 import pytest
-from trading_terminal_xiadan.commands import CommandContext
-from trading_terminal_xiadan.plugin import XiadanSession
-from trading_terminal_xiadan.win32 import QueryIdentity
 
+from app.terminal_api.session import ManagedSession
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import FeeRule, UnitConfig
 from execution_rules import WorkbenchExecution
+from execution_rules.store import FILLS
 from execution_rules.terminal import WorkbenchTerminal
 from management.workbench_forms import Allocation
 from portfolio import WorkbenchLedger, initialize_schema
-from tests.test_workbench_execution import Clock, Scene
+from tests.terminal_fake import Control, OfflinePlugin, fill_fact, order_fact, position_fact
+from tests.test_workbench_execution import Scene
 
 
-class Control:
-    def __init__(self, clock: Clock):
-        self.clock = clock
-        self.commands: list[str] = []
-        self.orders = (
-            "证券代码\t市场\t操作\t合同编号\t委托日期\t委托数量\t成交数量\t委托价格\t备注\t撤消数量\t成交金额\n"
-        )
-        self.fills = "证券代码\t市场\t操作\t合同编号\t委托日期\t成交日期\t成交编号\t成交数量\t成交金额\n"
-
-    def identity(self, context: CommandContext) -> QueryIdentity:
-        return QueryIdentity("test")
-
-    def balance(self, context: CommandContext) -> str:
-        return "60000"
-
-    def frozen_cash(self, context: CommandContext) -> str:
-        return "0"
-
-    def table(self, page: str, context: CommandContext) -> str:
-        return {"当日委托": self.orders, "当日成交": self.fills, "资金股票": "证券代码\t市场\t股票余额\t可用余额\n"}[
-            page
-        ]
-
-    def send(self, command: str, context: CommandContext) -> str:
-        context.before_send()
-        self.commands.append(command)
-        return "委托编号：0007"
-
-    def close(self) -> None:
-        pass
-
-
-@pytest.mark.parametrize("fee", [None, "--", "无效"])
-def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Path, fee):
+def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Path):
     scene = Scene(tmp_path / "db")
     control = Control(scene.clock)
-    terminal = WorkbenchTerminal(scene.db, scene.clock, XiadanSession("test", scene.clock, control=control))
+    terminal = WorkbenchTerminal(
+        scene.db,
+        scene.clock,
+        ManagedSession(OfflinePlugin({"account_id": "test"}, scene.clock, control=control), scene.clock),
+    )
     ex = WorkbenchExecution(scene.db, scene.gate, scene.books, scene.market, terminal, scene.clock)
     (p,) = ex.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
     o = ex.confirm_plan(p.plan_id)
     assert control.commands == ["buy 600001 10.00 5900 -notip"]
     assert o.external_order_id == "0007" and o.acceptance == "unknown"
-    control.orders += "600001\tSH\t买入\t0007\t20261120\t5900\t100\t10.00\t已报\t0\t995\n"
-    control.fills += "600001\tSH\t买入\t0007\t20261120\t20261120\t0008\t100\t995\n"
-    if fee is not None:
-        header, row = control.fills.splitlines()
-        control.fills = f"{header}\t手续费\n{row}\t{fee}\n"
+    control.orders += (
+        order_fact(
+            "600001",
+            "SH",
+            "买入",
+            "0007",
+            "20261120",
+            quantity="5900",
+            filled="100",
+            price="10.00",
+            status="已报",
+            cancelled="0",
+            amount="995",
+        ),
+    )
+    control.fills += (
+        fill_fact(
+            "600001",
+            "SH",
+            "买入",
+            "0007",
+            "20261120",
+            filled_day="20261120",
+            identity="0008",
+            quantity="100",
+            amount="995",
+        ),
+    )
     o = ex.query_order(o.order_id)
     assert (o.acceptance, o.filled_shares, o.filled_amount, o.calculated_fee) == ("accepted", 100, 995, 5)
     cancelled = ex.cancel_order(o.order_id, "cancel")
@@ -78,13 +72,35 @@ def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Pa
 def test_matching_contract_from_different_account_is_not_evidence(tmp_path: Path, monkeypatch):
     scene = Scene(tmp_path / "db")
     control = Control(scene.clock)
-    terminal = WorkbenchTerminal(scene.db, scene.clock, XiadanSession("test", scene.clock, control=control))
+    terminal = WorkbenchTerminal(
+        scene.db,
+        scene.clock,
+        ManagedSession(OfflinePlugin({"account_id": "test"}, scene.clock, control=control), scene.clock),
+    )
     ex = WorkbenchExecution(scene.db, scene.gate, scene.books, scene.market, terminal, scene.clock)
     (p,) = ex.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
     o = ex.confirm_plan(p.plan_id)
-    control.orders += "600001\tSH\t买入\t0007\t20261120\t5900\t0\t10.00\t已报\t5900\t0\n"
-    monkeypatch.setattr(control, "identity", lambda ctx: QueryIdentity("another"))
-    rebound = WorkbenchTerminal(scene.db, scene.clock, XiadanSession("another", scene.clock, control=control))
+    control.orders += (
+        order_fact(
+            "600001",
+            "SH",
+            "买入",
+            "0007",
+            "20261120",
+            quantity="5900",
+            filled="0",
+            price="10.00",
+            status="已报",
+            cancelled="5900",
+            amount="0",
+        ),
+    )
+    monkeypatch.setattr(control, "identity", lambda ctx: "another")
+    rebound = WorkbenchTerminal(
+        scene.db,
+        scene.clock,
+        ManagedSession(OfflinePlugin({"account_id": "another"}, scene.clock, control=control), scene.clock),
+    )
     reopened = WorkbenchExecution(scene.db, scene.gate, scene.books, scene.market, rebound, scene.clock)
     observed = reopened.query_order(o.order_id)
     assert observed.reconciliation == "needs_evidence" and observed.termination == "unknown"
@@ -96,7 +112,11 @@ def original(tmp_path):
     with scene.db.write() as tx:
         initialize_schema(tx)
     control = Control(scene.clock)
-    terminal = WorkbenchTerminal(scene.db, scene.clock, XiadanSession("test", scene.clock, control=control))
+    terminal = WorkbenchTerminal(
+        scene.db,
+        scene.clock,
+        ManagedSession(OfflinePlugin({"account_id": "test"}, scene.clock, control=control), scene.clock),
+    )
     ledger = WorkbenchLedger(scene.db, scene.market, terminal, scene.clock)
     ex = WorkbenchExecution(scene.db, scene.gate, ledger, scene.market, terminal, scene.clock)
     unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"), "create")
@@ -114,8 +134,34 @@ def original(tmp_path):
 @pytest.mark.parametrize("manual_first", [True, False])
 def test_same_broker_fill_is_booked_once(original, manual_first):
     scene, control, ledger, ex, order, unit = original
-    control.orders += "600001\tSH\t买入\t0007\t20261120\t200\t100\t10.00\t已报\t0\t995\n"
-    control.fills += "600001\tSH\t买入\t0007\t20261120\t20261120\tF1\t100\t995\n"
+    control.orders += (
+        order_fact(
+            "600001",
+            "SH",
+            "买入",
+            "0007",
+            "20261120",
+            quantity="200",
+            filled="100",
+            price="10.00",
+            status="已报",
+            cancelled="0",
+            amount="995",
+        ),
+    )
+    control.fills += (
+        fill_fact(
+            "600001",
+            "SH",
+            "买入",
+            "0007",
+            "20261120",
+            filled_day="20261120",
+            identity="F1",
+            quantity="100",
+            amount="995",
+        ),
+    )
     now = scene.clock.now()
     oid = order.order_id
     proof = OrderEvidence(
@@ -137,22 +183,12 @@ def test_same_broker_fill_is_booked_once(original, manual_first):
         ex.query_order(oid)
         result = ex.reconcile_order(oid, proof)
     assert (result.filled_shares, result.filled_amount, result.termination) == (100, 995, "open")
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
-    from execution_rules.api import router
-
-    app = FastAPI()
-    app.include_router(router(ex))
-    with TestClient(app) as http:
-        response = http.get(f"/api/workbench/orders/{oid}/fills").json()
-    (booked,) = response["items"]
-    assert response["total"] == 1 and booked["broker_fill_id"] == "F1"
-    assert booked["fill_id"] != booked["broker_fill_id"]
     with scene.db.read() as tx:
+        (booked,) = FILLS.select(tx, order_id=oid)
+        assert booked.broker_fill_id == "F1" and booked.fill_id != booked.broker_fill_id
         u = ledger.get_unit(tx, unit.unit_id)
         assert (u.cash, u.reserved_cash, ledger.positions(tx, ())[0].shares) == (1005, 1000, 100)
-        assert ledger.lots(tx, ())[0].fill_id == booked["fill_id"]
+        assert ledger.lots(tx, ())[0].fill_id == booked.fill_id
 
 
 @pytest.mark.parametrize("manual", [False, True])
@@ -178,8 +214,34 @@ def test_inconsistent_partial_amount_preserves_cash_and_reservation(original, ma
         with pytest.raises(Rejected):
             ex.reconcile_order(oid, proof)
     else:
-        control.orders += "600001\tSH\t买入\t0007\t20261120\t200\t100\t10.00\t已报\t0\t400\n"
-        control.fills += "600001\tSH\t买入\t0007\t20261120\t20261120\tF1\t50\t450\n"
+        control.orders += (
+            order_fact(
+                "600001",
+                "SH",
+                "买入",
+                "0007",
+                "20261120",
+                quantity="200",
+                filled="100",
+                price="10.00",
+                status="已报",
+                cancelled="0",
+                amount="400",
+            ),
+        )
+        control.fills += (
+            fill_fact(
+                "600001",
+                "SH",
+                "买入",
+                "0007",
+                "20261120",
+                filled_day="20261120",
+                identity="F1",
+                quantity="50",
+                amount="450",
+            ),
+        )
         assert ex.query_order(oid).filled_shares == 0
     with scene.db.read() as tx:
         u = ledger.get_unit(tx, unit.unit_id)
@@ -187,15 +249,11 @@ def test_inconsistent_partial_amount_preserves_cash_and_reservation(original, ma
 
 
 def test_native_account_keeps_ineligible_holdings_visible(original, monkeypatch):
-    _, control, ledger, *_ = original
-    table = control.table
-    monkeypatch.setattr(
-        control,
-        "table",
-        lambda page, ctx: (
-            table(page, ctx) + ("689009\tSH\t100\t100\n510300\tSH\t200\t200\n" if page == "资金股票" else "")
-        ),
-    )
+    scene, control, ledger, *_ = original
+    from datetime import timedelta
+
+    scene.clock.at += timedelta(seconds=6)
+    control.holdings = (position_fact("689009", "SH", 100, 100), position_fact("510300", "SH", 200, 200))
     assert {h.security.code for h in ledger.unassigned_assets().holdings} == {"689009", "510300"}
 
 
@@ -272,10 +330,12 @@ def test_concurrent_account_wait_consumes_its_own_deadline(tmp_path):
         def identity(self, context):
             entered.set()
             assert release.wait(2)
-            return QueryIdentity("test")
+            return "test"
 
     control = WaitingControl(scene.clock)
-    terminal = WorkbenchTerminal(scene.db, clock, XiadanSession("test", clock, control=control))
+    terminal = WorkbenchTerminal(
+        scene.db, clock, ManagedSession(OfflinePlugin({"account_id": "test"}, clock, control=control), clock)
+    )
     with ThreadPoolExecutor(max_workers=1) as pool:
         first = pool.submit(terminal.account, clock.now() + timedelta(seconds=1))
         assert entered.wait(1)

@@ -3,11 +3,16 @@
 """
 
 from collections.abc import Callable
-from datetime import date, datetime
+from concurrent.futures import Future
+from datetime import date, datetime, timedelta
+from threading import Lock, Thread
 from typing import Literal
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from trading_terminal_api.models import (
+from pydantic import TypeAdapter
+
+from app.terminal_api.context import AccountIdentityError
+from app.terminal_api.models import (
     Exchange,
     ExternalOrderReference,
     OrderStatus,
@@ -16,18 +21,18 @@ from trading_terminal_api.models import (
     Side,
     TerminalCall,
 )
-from trading_terminal_api.models import (
+from app.terminal_api.models import (
     OrderEvidence as TerminalOrderEvidence,
 )
-from trading_terminal_api.models import (
+from app.terminal_api.models import (
     Security as TerminalSecurity,
 )
-from trading_terminal_api.plugin import OrderRequest, TerminalSession
-
+from app.terminal_api.plugin import ActivityEvidence, OrderRequest, QueryEvidence, TerminalSession
 from contracts.common import Clock, Problem, Rejected, Security
 from contracts.execution import Fill, Order, OrderEvidence, Plan
 from contracts.ledger import AccountFreeze, AccountHolding, AccountSnapshot
 from contracts.runtime import UnitOfWork
+from storage.account_state import resource_revision
 
 from .evidence import validate_amounts
 from .rules import BEIJING, cancellable, phase_end
@@ -53,12 +58,16 @@ class CallStop:
 
 class WorkbenchTerminal:
     """
-    同一数据库的终端适配；会话随启动固定，原生调用串行及等待期限由插件负责。
+    同一数据库的终端适配；会话随启动固定，原生调用串行及等待期限由宿主公共会话负责。
     """
 
     def __init__(self, uow: UnitOfWork, clock: Clock, session: TerminalSession | None = None) -> None:
         self.uow, self.clock, self.session = uow, clock, session
         self.observation: tuple[datetime, bool] | None = None
+        self._account_lock = Lock()
+        self._account_future: Future[AccountSnapshot] | None = None
+        self._latest: AccountSnapshot | None = None
+        self._generation = 0
 
     def _session(self) -> TerminalSession:
         if self.session is None:
@@ -95,13 +104,90 @@ class WorkbenchTerminal:
 
     def account(self, deadline: datetime) -> AccountSnapshot:
         """
+        合并在途采集并最多复用五秒；各读取者保留自己的截止期限。
+        """
+        budget = min(5.0, (deadline - self.clock.now()).total_seconds())
+        if budget <= 0:
+            raise Rejected(Problem("timeout", "账户读取期限已届满"))
+        with self.uow.read() as tx:
+            revision = resource_revision(tx)
+        budget = min(budget, (deadline - self.clock.now()).total_seconds())
+        if budget <= 0:
+            raise Rejected(Problem("timeout", "账户读取期限已届满"))
+        with self._account_lock:
+            latest = self._latest
+            now = self.clock.now()
+            if (
+                latest is not None
+                and latest.resource_revision == revision
+                and latest.received_at.astimezone(BEIJING).date() == now.astimezone(BEIJING).date()
+                and 0 <= (now - latest.received_at).total_seconds() <= 5
+            ):
+                return latest
+            if self._account_future is None:
+                future: Future[AccountSnapshot] = Future()
+                self._account_future = future
+                generation = self._generation
+
+                def collect() -> None:
+                    try:
+                        snapshot = self._read_account(now + timedelta(seconds=5), revision)
+                        with self.uow.write() as tx, self._account_lock:
+                            if resource_revision(tx) != revision or generation != self._generation:
+                                raise Rejected(Problem("busy", "账户采集期间资源变化，请重新读取"))
+                            if tx.execute(
+                                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='wb_account'"
+                            ).fetchone():
+                                tx.execute(
+                                    "INSERT INTO wb_account VALUES(?,?)",
+                                    (
+                                        snapshot.account_snapshot_id,
+                                        TypeAdapter(AccountSnapshot).dump_json(snapshot).decode(),
+                                    ),
+                                )
+                            self._latest = snapshot
+                        future.set_result(snapshot)
+                    except Exception as exc:  # noqa: BLE001 — 线程边界将原异常交回所有等待者。
+                        future.set_exception(exc)
+                    finally:
+                        with self._account_lock:
+                            self._account_future = None
+
+                Thread(target=collect, name="account-collection", daemon=True).start()
+            future = self._account_future
+        try:
+            snapshot = future.result(timeout=budget)
+            if self.clock.now() >= deadline:
+                raise Rejected(Problem("timeout", "账户读取期限已届满"))
+            return snapshot
+        except TimeoutError as exc:
+            raise Rejected(Problem("timeout", "等待账户证据超时，原采集继续占用终端槽")) from exc
+
+    def invalidate_account(self) -> None:
+        """
+        重连或明确资源变化后使当前及在途旧证据失效。
+        """
+        with self._account_lock:
+            self._generation += 1
+            self._latest = None
+
+    def _read_account(self, deadline: datetime, revision: int) -> AccountSnapshot:
+        """
         读取外部账户事实并关联已知原单冻结，保留本地资产归属。
         """
         try:
             session = self._session()
             evidence = session.account(self._call(deadline))
             if not evidence.account_id or evidence.account_id != session.account_id:
-                raise ValueError("账户身份不一致")
+                raise Rejected(Problem("blocked", "终端账户身份不一致"))
+            if (
+                evidence.observed_at.utcoffset() is None
+                or not 0 <= (self.clock.now() - evidence.observed_at).total_seconds() <= 5
+                or evidence.observed_at.astimezone(BEIJING).date() != self.clock.now().astimezone(BEIJING).date()
+                or (evidence.available_cash is None) != (evidence.frozen_cash is None)
+                or any(f.order.reference.account_id != session.account_id for f in evidence.freezes)
+            ):
+                raise Rejected(Problem("insufficient_evidence", "账户证据时间、现金或冻结身份不一致"))
             holdings = []
             for position in evidence.positions:
                 market = position.security.exchange.value
@@ -109,7 +195,14 @@ class WorkbenchTerminal:
                     raise ValueError("当前账户含不支持的市场")
                 holdings.append(
                     AccountHolding(
-                        Security(market, position.security.code), position.quantity, position.sellable_quantity
+                        Security(market, position.security.code),
+                        position.quantity,
+                        position.sellable_quantity,
+                        sum(
+                            f.quantity
+                            for f in evidence.freezes
+                            if f.order.security == position.security and f.order.side == Side.SELL
+                        ),
                     )
                 )
             origins = self._origins()
@@ -125,14 +218,22 @@ class WorkbenchTerminal:
                     freezes.append(AccountFreeze(binding[0], frozen.cash, frozen.quantity))
             self._binding(establish=True)
             self.observation = (self.clock.now(), True)
-            return AccountSnapshot(
+            snapshot = AccountSnapshot(
                 uuid4().hex,
                 evidence.observed_at,
                 evidence.available_cash,
                 tuple(holdings),
                 evidence.frozen_cash,
                 tuple(freezes),
+                revision,
             )
+            return snapshot
+        except AccountIdentityError as exc:
+            self.observation = (self.clock.now(), False)
+            raise Rejected(Problem("blocked", "终端原账户或日期核验失败")) from exc
+        except Rejected:
+            self.observation = (self.clock.now(), False)
+            raise
         except Exception as exc:
             self.observation = (self.clock.now(), False)
             raise Rejected(Problem("read_failed", "终端资金、持仓、冻结或原账户核验失败，请检查登录和配置")) from exc
@@ -192,6 +293,8 @@ class WorkbenchTerminal:
             return self._e(order_id, day, None, "not_sent", "原账户绑定或发送时段未通过，未发送")
         try:
             proof = self._session().send(self._request(plan, day), self._call(end, order_id))
+            if proof.status == SendStatus.REJECTED:
+                self.invalidate_account()
             return self._send_evidence(order_id, day, proof)
         except Exception:  # noqa: BLE001 — 插件异常不能证明未发送。
             return self._e(order_id, day, None, "unknown", "未确认终端发送结果")
@@ -200,11 +303,59 @@ class WorkbenchTerminal:
         """
         本地原单关联只由工作台管理；成交去重与金额核对保持原语义。
         """
-        plan, day = self._origin(order)
+        _plan, day = self._origin(order)
         ext = order.external_order_id
         ref = ExternalOrderReference(self._session().account_id, day, ext) if ext else None
         try:
             result = self._session().query(ref, self._call(deadline, order.order_id))
+            return self.order_evidence(order, result)
+        except Exception:  # noqa: BLE001 — 查询失败不足以证明原单终结。
+            return self._e(order.order_id, day, ext, "unknown", "原单或成交未取得一致证据")
+
+    def activity(self, start: date, end: date, deadline: datetime) -> ActivityEvidence:
+        """
+        获取完整覆盖范围并核验账户、日期和逐笔身份。
+        """
+        session = self._session()
+        result = session.activity(start, end, self._call(deadline))
+        if (
+            result.account_id != session.account_id
+            or result.start_date != start
+            or result.end_date != end
+            or not result.complete
+            or result.observed_at.utcoffset() is None
+            or not 0 <= (self.clock.now() - result.observed_at).total_seconds() <= 5
+            or any(
+                o.reference.account_id != session.account_id or not start <= o.reference.order_date <= end
+                for o in result.orders
+            )
+            or any(
+                f.reference.account_id != session.account_id
+                or not start <= f.fill_date <= end
+                or f.reference.order_date > f.fill_date
+                or not f.fill_id
+                or not f.reference.contract_number
+                or f.occurred_at is None
+                or f.occurred_at.utcoffset() is None
+                or f.occurred_at.astimezone(BEIJING).date() != f.fill_date
+                or f.occurred_at > result.observed_at
+                for f in result.fills
+            )
+            or len({o.reference for o in result.orders}) != len(result.orders)
+            or len({(f.reference, f.fill_date, f.fill_id) for f in result.fills}) != len(result.fills)
+        ):
+            raise Rejected(Problem("insufficient_evidence", result.reason or "账户活动覆盖不完整或身份不一致"))
+        self._binding(establish=True)
+        return result
+
+    def order_evidence(self, order: Order, result: QueryEvidence) -> OrderEvidence:
+        """
+        将共享整表中精确匹配的事实转换为原单证据，不再次读取终端。
+        """
+        plan, day = self._origin(order)
+        ext = order.external_order_id
+        ref = ExternalOrderReference(self._session().account_id, day, ext) if ext else None
+        try:
             if result.late_send is not None:
                 return self._send_evidence(order.order_id, day, result.late_send)
             original = result.order
@@ -262,6 +413,7 @@ class WorkbenchTerminal:
         proof = self._session().cancel(
             self._request(plan, day), ref, self._call(deadline, allowed=lambda: cancellable(self.clock.now()))
         )
+        self.invalidate_account()
         if proof.status == SendStatus.NOT_SENT:
             raise Rejected(Problem("unsupported", "撤单在发送点之前停止"))
         if proof.status == SendStatus.REJECTED:

@@ -1,10 +1,13 @@
+import sqlite3
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from storage.workbench import DATABASE_NAME, FormatError, WorkbenchDatabase
+from storage.workbench_revisions import ChangeTopic
 
 
 def test_only_new_empty_directory_can_be_initialized(tmp_path: Path) -> None:
@@ -70,3 +73,67 @@ def test_replaced_database_is_refused_even_by_an_open_handle(tmp_path: Path) -> 
     with pytest.raises(FormatError), first.write() as tx:
         tx.execute("CREATE TABLE unexpected (id TEXT)")
     assert (first.directory / DATABASE_NAME).read_bytes() == replacement
+
+
+def test_upgrade_preserves_legacy_data_and_read_only_verification(tmp_path: Path) -> None:
+    WorkbenchDatabase.initialize(tmp_path)
+    with sqlite3.connect(tmp_path / DATABASE_NAME) as tx:
+        tx.execute("DROP TABLE wb_change_revision")
+        tx.execute("CREATE TABLE original(id TEXT PRIMARY KEY, value TEXT)")
+        tx.execute("INSERT INTO original VALUES('order','preserved')")
+        tx.execute("PRAGMA user_version=1")
+        tx.execute("DROP TABLE wb_account_revision")
+    before = (tmp_path / DATABASE_NAME).read_bytes()
+    verified = WorkbenchDatabase.open(tmp_path, upgrade=False)
+    with verified.read() as tx:
+        assert tx.execute("SELECT value FROM original").fetchone() == ("preserved",)
+    assert (tmp_path / DATABASE_NAME).read_bytes() == before
+    upgraded = WorkbenchDatabase.open(tmp_path)
+    with upgraded.read() as tx:
+        assert tx.execute("PRAGMA user_version").fetchone() == (3,)
+        assert tx.execute("SELECT value FROM original").fetchone() == ("preserved",)
+
+
+def test_change_topics_survive_upgrade_and_only_publish_committed_changes(tmp_path: Path) -> None:
+    def schema(tx: sqlite3.Connection) -> None:
+        tx.execute("CREATE TABLE ex_plan(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
+        tx.execute("CREATE TABLE ex_evidence(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
+
+    WorkbenchDatabase.initialize(tmp_path, schema)
+    with sqlite3.connect(tmp_path / DATABASE_NAME) as tx:
+        tx.execute("DROP TRIGGER ex_plan_change_insert")
+        tx.execute("DROP TRIGGER ex_plan_change_update")
+        tx.execute("DROP TRIGGER ex_plan_change_delete")
+        tx.execute("DROP TRIGGER ex_evidence_change_insert")
+        tx.execute("DROP TRIGGER ex_evidence_change_update")
+        tx.execute("DROP TRIGGER ex_evidence_change_delete")
+        tx.execute("DROP TABLE wb_change_revision")
+        tx.execute("INSERT INTO ex_plan VALUES ('p','before')")
+        tx.execute("PRAGMA user_version=2")
+
+    db = WorkbenchDatabase.open(tmp_path)
+    observed: list[tuple[tuple[str, ...], str]] = []
+
+    def changed(topics: tuple[ChangeTopic, ...]) -> None:
+        with db.read() as tx:
+            observed.append((topics, tx.execute("SELECT body FROM ex_plan WHERE id='p'").fetchone()[0]))
+
+    db = replace(db, on_change=changed)
+    with pytest.raises(RuntimeError), db.write() as tx:
+        tx.execute("UPDATE ex_plan SET body='rolled back'")
+        raise RuntimeError
+    with db.write() as tx:
+        tx.execute("UPDATE ex_plan SET body=body")
+        tx.execute("SAVEPOINT test_observation")
+        tx.execute("INSERT INTO ex_evidence VALUES ('discarded','evidence')")
+        tx.execute("ROLLBACK TO test_observation")
+        tx.execute("RELEASE test_observation")
+    assert observed == []
+
+    with db.write() as tx:
+        assert tx.execute("SELECT body FROM ex_plan").fetchone() == ("before",)
+        tx.execute("UPDATE ex_plan SET body='after'")
+        tx.execute("INSERT INTO ex_evidence VALUES ('e','evidence')")
+    assert len(observed) == 1
+    topics, body = observed[0]
+    assert set(topics) == {"plans", "orders"} and body == "after"

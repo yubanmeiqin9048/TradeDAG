@@ -19,7 +19,31 @@ def test_real_socket_singleton_static_and_shutdown(tmp_path: Path) -> None:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     args = ["--port", str(port), "--data-dir", str(tmp_path / "data")]
-    harness = "import signal,sys; from threading import Thread; from main import main; Thread(target=lambda:(sys.stdin.readline(),signal.raise_signal(signal.SIGBREAK)),daemon=True).start(); sys.exit(main())"
+    harness = """
+import importlib.abc
+import signal
+import sys
+from threading import Thread
+
+import uvicorn
+
+class WithoutTerminalPackages(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split('.')[0] in {'trading_terminal_api', 'trading_terminal_xiadan', 'pywinauto'}:
+            raise ImportError('未安装可选终端包')
+
+sys.meta_path.insert(0, WithoutTerminalPackages())
+from main import main
+run_server = uvicorn.Server.run
+
+def run_with_stop(server, *args, **kwargs):
+    # 入口完成依赖加载及信号注册后才阻塞读取管道，避免卡住 Windows 原生依赖初始化。
+    Thread(target=lambda: (sys.stdin.readline(), signal.raise_signal(signal.SIGBREAK)), daemon=True).start()
+    return run_server(server, *args, **kwargs)
+
+uvicorn.Server.run = run_with_stop
+sys.exit(main())
+"""
     process = subprocess.Popen(
         [sys.executable, "-c", harness, *args],
         cwd=ROOT,
@@ -55,7 +79,15 @@ def test_real_socket_singleton_static_and_shutdown(tmp_path: Path) -> None:
                 timeout=15,
             )
             assert other.returncode == 1 and "占用" in other.stderr.decode("utf-8")
-        assert process.communicate(b"stop\n", timeout=12) is not None and process.returncode == 0
+            with http.stream("GET", "/api/workbench/events") as events:
+                assert events.headers["content-type"].startswith("text/event-stream")
+                assert events.headers["cache-control"] == "no-store"
+                lines = events.iter_lines()
+                assert next(lines) == ": connected"
+                assert next(lines) == ""
+                # 客户端保持订阅时，正式入口仍要正常回收 HTTP、后台线程和数据锁。
+                assert process.communicate(b"stop\n", timeout=12) is not None and process.returncode == 0
+                assert list(lines) == []
     finally:
         if process.poll() is None:
             process.kill()

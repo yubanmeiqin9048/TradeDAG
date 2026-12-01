@@ -14,9 +14,10 @@ from contracts.common import Page, Problem
 from contracts.data import Strategy
 from contracts.execution import Batch, BookedFill, Order, OrderEvidence, Plan
 from contracts.formulas import Definition, FormulaSnapshot, Reference
-from contracts.ledger import AccountSnapshot, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
+from contracts.ledger import AccountSnapshot, ExternalTrade, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
 from contracts.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
 from management import workbench_forms as forms
+from management.workbench_events import EVENTS_OPERATION, EVENTS_PATH
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class Operation:
     body: Any = None
     paged: bool = False
     filters: tuple[str, ...] = ()
+    flags: tuple[str, ...] = ()
 
 
 OPERATIONS = (
@@ -68,6 +70,7 @@ OPERATIONS = (
     Operation("P04", "node_results", "get", "/runs/{run_id}/results", Page[NodeResult], paged=True),
     Operation("P04", "rejected_members", "get", "/results/{result_id}/rejected-members", Page[Member], paged=True),
     Operation("P04", "result_members", "get", "/results/{result_id}/members", Page[Member], paged=True),
+    Operation("P04", "skipped_members", "get", "/results/{result_id}/skipped-members", Page[Member], paged=True),
     Operation("P03", "formula_snapshot", "get", "/snapshots/{snapshot_id}", FormulaSnapshot),
     Operation("P03", "list_formulas", "get", "/formulas", Page[Definition], paged=True),
     Operation("P03", "get_formula", "get", "/formulas/{formula_id}", Definition),
@@ -96,14 +99,25 @@ OPERATIONS = (
         filters=("unit_id", "order_id"),
     ),
     Operation("P05", "account_snapshot", "get", "/account", AccountSnapshot),
+    Operation("P05", "refresh_account", "post", "/account/refresh", AccountSnapshot),
     Operation("P05", "unassigned_assets", "get", "/account/unassigned", forms.Unassigned),
+    Operation("P05", "external_trades", "get", "/account/external-trades", Page[ExternalTrade], paged=True),
     Operation("P05", "get_fee_rule", "get", "/account/fee-rule", FeeRule),
     Operation("P05", "set_fee_rule", "put", "/account/fee-rule", FeeRule, FeeRule),
     Operation("P05", "preview_allocation", "post", "/allocations", forms.AllocationView, forms.Allocation),
     Operation("P05", "confirm_allocation", "post", "/allocations/{allocation_id}/confirm", forms.AllocationView),
     Operation("P06", "list_batches", "get", "/batches", Page[Batch], paged=True, filters=("run_id",)),
     Operation("P06", "get_batch", "get", "/batches/{batch_id}", Batch),
-    Operation("P06", "list_plans", "get", "/plans", Page[Plan], paged=True, filters=("batch_id", "unit_id", "status")),
+    Operation(
+        "P06",
+        "list_plans",
+        "get",
+        "/plans",
+        Page[Plan],
+        paged=True,
+        filters=("batch_id", "unit_id", "status"),
+        flags=("expired",),
+    ),
     Operation("P06", "get_plan", "get", "/plans/{plan_id}", Plan),
     Operation("P06", "confirm_plan", "post", "/plans/{plan_id}/confirm", Order),
     Operation(
@@ -189,6 +203,7 @@ def openapi_contract() -> dict[str, Any]:
                     {"in": "query", "name": key, "schema": {"type": "integer", "default": default, "minimum": minimum}}
                 )
         params.extend({"in": "query", "name": key, "schema": {"type": "string"}} for key in op.filters)
+        params.extend({"in": "query", "name": key, "schema": {"type": "boolean", "default": False}} for key in op.flags)
         operation = {
             "operationId": op.name,
             "tags": [op.owner],
@@ -209,6 +224,19 @@ def openapi_contract() -> dict[str, Any]:
         if op.body is not None:
             operation["requestBody"] = {"required": True, **content(op.body, "validation")}
         paths.setdefault(f"/api/workbench{op.path}", {})[op.method] = operation
+    paths[EVENTS_PATH] = {
+        "get": {
+            "operationId": EVENTS_OPERATION,
+            "tags": ["P08"],
+            "description": '只通知查询变化，不重放历史。`change` 事件的 data 是 JSON 数组，取值为 "plans"、"orders"、"runs"。',
+            "responses": {
+                "200": {
+                    "description": "工作台查询变化事件流",
+                    "content": {"text/event-stream": {"schema": {"type": "string"}}},
+                }
+            },
+        }
+    }
     return {
         "openapi": "3.1.0",
         "info": {"title": "本地交易工作台", "version": "1"},

@@ -17,7 +17,7 @@ from management.workbench_forms import Preset, Trial, TrialValue, Validation
 
 from .language import FINANCIAL_FIELDS
 from .service import FormulaService
-from .validation import select, validate_definition
+from .validation import dependencies, select, validate_definition
 
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1)]
 Offset = Annotated[int, Query(ge=0)]
@@ -34,21 +34,33 @@ def trial_formula(
     subject = trial.subject
     sec = subject.security if isinstance(subject, PositionKey) else subject
     where = Problem(
-        "invalid", "试算输入不合法", formula_id=use.formula_id, output=use.output, subject=subject, line=1, column=1
+        "invalid",
+        "试算输入不合法",
+        formula_id=use.formula_id,
+        output=use.outputs[0] if len(use.outputs) == 1 else None,
+        subject=subject,
+        line=1,
+        column=1,
     )
     try:
         validate_definition(trial.definition)
-        plan = select(trial.definition, use)
-        deps = plan.deps
-        where = replace(
-            where,
-            message="候选不能使用持仓字段",
-            line=plan.root.token.line,
-            column=plan.root.token.column,
-            function=plan.root.op,
-        )
-        if deps.position_fields and not isinstance(subject, PositionKey):
-            raise Rejected(where)
+        plans = select(trial.definition, use)
+        deps = dependencies(plans)
+        if len(plans) == 1:
+            root = next(iter(plans.values())).root
+            where = replace(where, line=root.token.line, column=root.token.column, function=root.op)
+        for output, plan in plans.items():
+            if plan.deps.position_fields and not isinstance(subject, PositionKey):
+                raise Rejected(
+                    replace(
+                        where,
+                        message="候选不能使用持仓字段",
+                        output=output,
+                        line=plan.root.token.line,
+                        column=plan.root.token.column,
+                        function=plan.root.op,
+                    )
+                )
         now = clock.now()
         deadline = now + timedelta(seconds=60)
         facts = None
@@ -87,7 +99,7 @@ def trial_formula(
             FormulaSnapshot("", "", trial.definition, use), FormulaInputs(subject, history, current, position, facts)
         )
         return TrialValue(
-            value=result,
+            outputs=result,
             use=use,
             inputs=tuple(data.stamp for data in (history, current, facts) if data is not None)
             + ((facts.finance_stamp,) if facts and facts.finance_stamp else ()),
@@ -98,7 +110,7 @@ def trial_formula(
             replace(
                 p,
                 formula_id=p.formula_id or use.formula_id,
-                output=p.output or use.output,
+                output=p.output or where.output,
                 subject=subject,
                 line=p.line or where.line,
                 column=p.column or where.column,

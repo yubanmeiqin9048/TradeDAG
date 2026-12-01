@@ -13,6 +13,7 @@ from contracts.formulas import FormulaUse
 from contracts.workflows import (
     BuyNode,
     FilterNode,
+    FormulaCondition,
     Graph,
     Node,
     NodeConfig,
@@ -52,7 +53,7 @@ def uses(config: NodeConfig) -> tuple[FormulaUse, ...]:
     返回全部配置引用（含零权重），供保存校验与轮次快照使用。
     """
     if isinstance(config, FilterNode):
-        return tuple(c.value for c in config.conditions if isinstance(c.value, FormulaUse))
+        return tuple(c.use for c in config.conditions if isinstance(c, FormulaCondition))
     if isinstance(config, SortNode):
         return tuple(t.use for t in config.terms)
     return ()
@@ -147,22 +148,38 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
                 if not c.conditions:
                     invalid("至少需要一个条件", "conditions", k)
                 for cond in c.conditions:
-                    if (cond.value == "score" and not scored) or (cond.value == "rank" and not ranked):
-                        invalid("须有本路径可用的排序依据", "value", k)
-                    if (
-                        not isfinite(cond.threshold)
-                        or (
-                            cond.operator == "between"
-                            and (cond.upper is None or not isfinite(cond.upper) or cond.upper < cond.threshold)
-                        )
-                        or (cond.operator != "between" and cond.upper is not None)
-                    ):
-                        invalid("阈值或闭区间无效", "threshold", k)
+                    if isinstance(cond, FormulaCondition):
+                        if cond.combine not in {"all", "any"}:
+                            invalid("输出组合须为全部或任一满足", "combine", k)
+                        if not cond.use.outputs or len(set(cond.use.outputs)) != len(cond.use.outputs):
+                            invalid("须选择至少一个且不重复的输出", "outputs", k)
+                        if set(cond.comparisons) != set(cond.use.outputs):
+                            invalid("每个选定输出必须且只能配置一条比较规则", "comparisons", k)
+                        comparisons = cond.comparisons.values()
+                    else:
+                        if (cond.value == "score" and not scored) or (cond.value == "rank" and not ranked):
+                            invalid("须有本路径可用的排序依据", "value", k)
+                        comparisons = (cond.comparison,)
+                    for comparison in comparisons:
+                        if (
+                            comparison.operator not in {"eq", "ne", "gt", "ge", "lt", "le", "between"}
+                            or not isfinite(comparison.threshold)
+                            or (
+                                comparison.operator == "between"
+                                and (
+                                    comparison.upper is None
+                                    or not isfinite(comparison.upper)
+                                    or comparison.upper < comparison.threshold
+                                )
+                            )
+                            or (comparison.operator != "between" and comparison.upper is not None)
+                        ):
+                            invalid("阈值或闭区间无效", "comparisons", k)
             elif isinstance(c, SortNode):
                 if (
                     not c.terms
                     or (c.method == "single" and len(c.terms) != 1)
-                    or any(not isfinite(t.weight) or t.weight < 0 for t in c.terms)
+                    or any(len(t.use.outputs) != 1 or not isfinite(t.weight) or t.weight < 0 for t in c.terms)
                     or not any(t.weight > 0 for t in c.terms)
                 ):
                     invalid("排序项、方向或权重无效", "terms", k)

@@ -3,7 +3,7 @@
  * 选中单元的配置、持仓、持仓批次、预占；把未分配资产归属到单元（预览后确认）。
  * 列表底部两个账户级条目：未分配资产、费用规则（对所有单元生效）。
  */
-import { Archive, Plus, X } from "lucide-react";
+import { Archive, Plus, RefreshCw, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import type { ApiError } from "@/api/client";
@@ -178,7 +178,10 @@ export function UnitsPage() {
       </Card>
 
       {viewingUnassigned ? (
-        <UnassignedDetail account={account} unassigned={unassigned} />
+        <div className="flex min-w-0 flex-col gap-4">
+          <UnassignedDetail account={account} unassigned={unassigned} />
+          <ExternalTrades units={all} />
+        </div>
       ) : viewingFee ? (
         fee.data || feeMissing ? (
           <FeeCard key={JSON.stringify(fee.data ?? null)} rule={fee.data} onSaved={fee.refresh} />
@@ -200,10 +203,35 @@ export function UnitsPage() {
   );
 }
 
+function ExternalTrades({ units }: { units: Unit[] }) {
+  const [offset, setOffset] = useState(0);
+  const trades = usePoll((signal) => api.externalTrades({ offset, limit: 50 }, signal), [offset]);
+  return (
+    <Card>
+      <CardHeader title="人工成交归属" hint="费用按账户规则累计计算，非券商实际收费；每笔分摊入账后固定" />
+      <Table head={["成交时间 / 编号", "证券 / 方向", "归属", "股数", "金额", "规则计算费用", "现金变化"]} rows={
+        (trades.data?.items ?? []).flatMap((trade) => trade.allocations.map((part) => [
+          `${beijingDateTime(trade.occurred_at)} / ${trade.fill_id}`,
+          `${trade.security.market}${trade.security.code} ${trade.side === "buy" ? "买入" : "卖出"}`,
+          part.unit_id ? (units.find((unit) => unit.unit_id === part.unit_id)?.config.name ?? part.unit_id) : "未分配",
+          shares(part.shares), yuan(part.amount), yuan(part.calculated_fee), yuan(part.cash_delta),
+        ]))
+      } />
+      <Status poll={trades} empty="尚无已核对入账的人工成交" count={trades.data?.items.length} />
+      <div className="flex justify-end gap-2 p-3">
+        <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>上一页</Button>
+        <Button size="sm" disabled={!trades.data || offset + 50 >= trades.data.total} onClick={() => setOffset(offset + 50)}>下一页</Button>
+      </div>
+    </Card>
+  );
+}
+
 /** 账户概览：账户快照与未分配资产的数字，有待核对差异时整条提示。 */
 function AccountStrip({ account, unassigned }: { account: Poll<Account>; unassigned: Poll<Unassigned> }) {
+  const refresh = useCommand(api.refreshAccount);
   const a = account.data;
   const u = unassigned.data;
+  const expired = a ? Date.now() - new Date(a.received_at).getTime() > 5000 : false;
   const missing = account.error && account.error.problem.code !== "not_found" ? account.error.problem.message : "尚无账户快照";
   return (
     <Card>
@@ -215,19 +243,38 @@ function AccountStrip({ account, unassigned }: { account: Poll<Account>; unassig
           <Figure label="未分配现金" value={u ? yuan(u.cash) : "—"} unit={u && "元"} />
           <Figure label="未分配持仓" value={u ? String(u.holdings.length) : "—"} unit={u && "只"} />
         </div>
-        <div className="flex flex-none flex-col justify-center border-l border-border-soft px-[18px] text-right text-2xs text-faint">
-          <span>账户快照 · 来自下单终端</span>
-          <span className="mt-0.5">
-            {a ? (
-              <span className="text-body">收到于 {beijingDateTime(a.received_at)}</span>
-            ) : account.loading ? (
-              "读取中…"
-            ) : (
-              <span className="text-warn-fg">{missing}</span>
-            )}
-          </span>
+        <div className="flex flex-none items-center gap-3.5 border-l border-border-soft px-[18px] py-3">
+          <div className="text-right text-2xs text-faint">
+            <div className="flex items-center justify-end gap-1.5">
+              <span>账户快照 · 下单终端</span>
+              {expired && <Badge tone="warn">已过期</Badge>}
+            </div>
+            <span className="mt-1 block">
+              {a ? (
+                <span className="text-body">采集于 {beijingDateTime(a.received_at)}</span>
+              ) : account.loading ? (
+                "读取中…"
+              ) : (
+                <span className="text-warn-fg">{missing}</span>
+              )}
+            </span>
+          </div>
+          <Button
+            size="sm"
+            disabled={refresh.pending}
+            onClick={async () => {
+              if (await refresh.run()) {
+                account.refresh();
+                unassigned.refresh();
+              }
+            }}
+          >
+            <RefreshCw className={refresh.pending ? "animate-spin" : undefined} />
+            {refresh.pending ? "采集中…" : "刷新账户"}
+          </Button>
         </div>
       </div>
+      {refresh.error && <ErrorLine error={refresh.error} className="mx-[18px] mb-3" />}
       {!!u?.differences.length && (
         <div className="border-t border-warn/25 bg-warn/8 px-[18px] py-2 text-2xs">
           <span className="font-semibold text-warn-fg">待核对差异 · 受影响交易不得继续：</span>

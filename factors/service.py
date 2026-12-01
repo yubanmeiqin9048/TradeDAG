@@ -18,7 +18,7 @@ from management.workbench_forms import Preset
 
 from .engine import evaluate
 from .samples import SAMPLES
-from .validation import select, validate_definition, validate_parameters
+from .validation import dependencies, select, validate_definition, validate_parameters
 
 DEFINITION = TypeAdapter(Definition)
 SNAPSHOT = TypeAdapter(FormulaSnapshot)
@@ -49,19 +49,19 @@ def _definition(tx: Connection, formula_id: str) -> Definition:
 
 
 def _validate(definition: Definition, use: FormulaUse, context: Literal["candidate", "position"]) -> None:
-    plan = select(definition, use)
-    if plan.deps.position_fields and context != "position":
-        raise Rejected(
-            Problem(
-                "invalid",
-                "候选不能使用持仓字段",
-                formula_id=definition.formula_id,
-                output=use.output,
-                line=plan.root.token.line,
-                column=plan.root.token.column,
-                field=plan.deps.position_fields[0],
+    for output, plan in select(definition, use).items():
+        if plan.deps.position_fields and context != "position":
+            raise Rejected(
+                Problem(
+                    "invalid",
+                    "候选不能使用持仓字段",
+                    formula_id=definition.formula_id,
+                    output=output,
+                    line=plan.root.token.line,
+                    column=plan.root.token.column,
+                    field=plan.deps.position_fields[0],
+                )
             )
-        )
 
 
 class FormulaService:
@@ -95,7 +95,7 @@ class FormulaService:
         """
         返回所选输出的字段闭包与历史根数；递推返回实际 W。
         """
-        return select(definition, use).deps
+        return dependencies(select(definition, use))
 
     def get_snapshot(self, snapshot_id: str) -> FormulaSnapshot:
         """
@@ -151,15 +151,16 @@ class FormulaService:
                 for ref in refs:
                     try:
                         _validate(definition, ref.use, ref.context)
-                        if old_types.get(ref.use.output) != new_types[ref.use.output]:
-                            raise Rejected(
-                                Problem(
-                                    "invalid",
-                                    "被引用输出的类型变更",
-                                    formula_id=definition.formula_id,
-                                    output=ref.use.output,
+                        for output in select(definition, ref.use):
+                            if old_types.get(output) != new_types[output]:
+                                raise Rejected(
+                                    Problem(
+                                        "invalid",
+                                        "被引用输出的类型变更",
+                                        formula_id=definition.formula_id,
+                                        output=output,
+                                    )
                                 )
-                            )
                     except Rejected as exc:
                         raise Rejected(
                             replace(

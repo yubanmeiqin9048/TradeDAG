@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import time
 
 import pytest
@@ -7,13 +8,15 @@ from contracts.data import InputSpec
 from contracts.formulas import FormulaUse
 from contracts.workflows import (
     BuyNode,
-    Condition,
+    Comparison,
     Edge,
     FilterNode,
+    FormulaCondition,
     Graph,
     Node,
     PositionsNode,
     Pricing,
+    ScalarCondition,
     SellNode,
     SetNode,
     SortNode,
@@ -28,7 +31,7 @@ from scheduler.graph import analyze
 SRC = SourceNode("source", "s")
 POS = PositionsNode("positions", ("unit",))
 RULE = TradeRule(1, Pricing("ask", rank=1))
-VALUE = FormulaUse("f", "out", {}, InputSpec("day", "none", False, 1))
+VALUE = FormulaUse("f", ("out",), {}, InputSpec("day", "none", False, 1))
 SORT = SortNode("sort", "single", (SortTerm(VALUE, "descending", 1),))
 JOIN = SetNode("set", "union", None)
 KEEP = TakeNode("take", 1)
@@ -48,7 +51,7 @@ KEEP = TakeNode("take", 1)
         ((SRC, SRC, SetNode("set", "difference", "absent")), ((0, 2), (1, 2)), "2", None),
         ((PositionsNode("positions", ()),), (), "0", None),
         (
-            (SRC, SORT, SRC, JOIN, FilterNode("filter", (Condition("score", "gt", 0),), "all")),
+            (SRC, SORT, SRC, JOIN, FilterNode("filter", (ScalarCondition("score", Comparison("gt", 0, None)),), "all")),
             ((0, 1), (1, 3), (2, 3), (3, 4)),
             "4",
             None,
@@ -87,3 +90,31 @@ def test_take_zero_is_a_valid_empty_selection():
 def test_invalid_automatic_schedule(windows, interval, daily):
     with pytest.raises(Rejected):
         analyze(Graph((), (), windows, interval, daily))
+
+
+@pytest.mark.parametrize(
+    "comparisons",
+    [
+        {},
+        {"甲": Comparison("gt", 0)},
+        {"甲": Comparison("gt", 0), "乙": Comparison("le", 1), "未选": Comparison("eq", 1)},
+        {"甲": Comparison("gt", 0), "乙": Comparison("between", 2, 1)},
+        {"甲": Comparison("gt", 0), "乙": Comparison("le", float("nan"))},
+        {"甲": Comparison("gt", 0), "乙": Comparison("gt", 1, 2)},
+    ],
+)
+def test_each_selected_output_requires_its_own_valid_comparison(comparisons):
+    use = replace(VALUE, outputs=("甲", "乙"))
+    config = FilterNode("filter", (FormulaCondition(use, comparisons, "all"),), "all")
+    graph = Graph((Node("src", 0, 0, True, SRC), Node("filter", 0, 0, True, config)), (Edge("e", "src", "filter"),))
+    with pytest.raises(Rejected) as caught:
+        analyze(graph)
+    assert (caught.value.problem.node_id, caught.value.problem.field) == ("filter", "comparisons")
+
+
+def test_sort_term_cannot_implicitly_choose_one_of_multiple_outputs():
+    config = SortNode("sort", "single", (SortTerm(replace(VALUE, outputs=("甲", "乙")), "descending", 1),))
+    graph = Graph((Node("src", 0, 0, True, SRC), Node("sort", 0, 0, True, config)), (Edge("e", "src", "sort"),))
+    with pytest.raises(Rejected) as caught:
+        analyze(graph)
+    assert caught.value.problem.node_id == "sort"

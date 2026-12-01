@@ -13,6 +13,9 @@ import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
 import {
   emptyUse,
+  defaultComparison,
+  emptyCondition,
+  type Comparison,
   type FormulaUse,
   type InputSpec,
   type NodeConfig,
@@ -34,7 +37,7 @@ type Mode = Pricing["mode"];
 const SELECT =
   "h-8 w-full min-w-0 rounded-md border border-input bg-inset px-1.5 text-xs disabled:opacity-45";
 
-const OPS: [Cond["operator"], string][] = [
+const OPS: [Comparison["operator"], string][] = [
   ["gt", "大于"],
   ["ge", "大于等于"],
   ["lt", "小于"],
@@ -72,7 +75,7 @@ const ADJUST: [InputSpec["adjustment"], string][] = [
 const nameOf = <T extends string>(list: [T, string][], v: T) =>
   list.find(([k]) => k === v)?.[1] ?? v;
 
-const OP_SIGN: Record<Cond["operator"], string> = {
+const OP_SIGN: Record<Comparison["operator"], string> = {
   gt: ">",
   ge: "≥",
   lt: "<",
@@ -88,22 +91,24 @@ function formulaText(use: FormulaUse, formulas: Definition[]): string {
   if (!def) return "未选公式";
   const name = def.name.split(" · ").pop() || def.name;
   const args = def.parameters.map((p) => use.parameters[p.name] ?? p.default);
-  const out = def.outputs.length > 1 && use.output ? `.${use.output}` : "";
+  const output = use.outputs.join("、");
+  const out = def.outputs.length > 1 && output ? `.${output}` : "";
   return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
 }
 
+function comparisonText(comparison: Comparison): string {
+  const rhs = comparison.operator === "between"
+    ? `[${comparison.threshold}, ${comparison.upper ?? comparison.threshold}]`
+    : String(comparison.threshold);
+  return `${OP_SIGN[comparison.operator]} ${rhs}`;
+}
+
 function condText(cond: Cond, formulas: Definition[]): string {
-  const subject =
-    typeof cond.value === "string"
-      ? cond.value === "score"
-        ? "排序得分"
-        : "排序名次"
-      : formulaText(cond.value, formulas);
-  const rhs =
-    cond.operator === "between"
-      ? `[${cond.threshold}, ${cond.upper ?? cond.threshold}]`
-      : String(cond.threshold);
-  return `${subject} ${OP_SIGN[cond.operator]} ${rhs}`;
+  if (cond.kind === "scalar") {
+    return `${cond.value === "score" ? "排序得分" : "排序名次"} ${comparisonText(cond.comparison)}`;
+  }
+  const rules = cond.use.outputs.map((name) => `${name} ${comparisonText(cond.comparisons[name])}`);
+  return `${formulaText(cond.use, formulas)} · ${rules.join(cond.combine === "all" ? " 且 " : " 或 ")}`;
 }
 
 /** 删除第 i 项后，展开项下标的去向。 */
@@ -138,16 +143,19 @@ export function Select<T extends string>({
   onChange,
   placeholder,
   disabled,
+  ariaLabel,
 }: {
   value: T | "";
   options: [T, string][];
   onChange: (v: T) => void;
+  ariaLabel?: string;
   placeholder?: string;
   disabled?: boolean;
 }) {
   return (
     <select
       className={SELECT}
+      aria-label={ariaLabel}
       value={value}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value as T)}
@@ -572,8 +580,7 @@ function FilterForm({
       )}
       {!c.conditions.length && <Empty>尚无条件</Empty>}
       {c.conditions.map((cond, i) => {
-        const source = typeof cond.value === "string" ? cond.value : "formula";
-        const between = cond.operator === "between";
+        const source = cond.kind === "scalar" ? cond.value : "formula";
         return (
           <Item
             key={i}
@@ -601,56 +608,59 @@ function FilterForm({
                 ]}
                 onChange={(v) =>
                   v !== source &&
-                  put(i, { ...cond, value: v === "formula" ? emptyUse() : v })
+                  put(i, v === "formula"
+                    ? emptyCondition()
+                    : { kind: "scalar", value: v, comparison: defaultComparison() })
                 }
               />
             </Field>
-            {typeof cond.value !== "string" && (
-              <FormulaPicker
-                use={cond.value}
-                formulas={formulas}
-                onChange={(value) => put(i, { ...cond, value })}
+            {cond.kind === "formula" ? (
+              <>
+                <FormulaPicker
+                  use={cond.use}
+                  multiple
+                  formulas={formulas}
+                  onChange={(use) => put(i, {
+                    ...cond,
+                    use,
+                    comparisons: Object.fromEntries(use.outputs.map((name) => [
+                      name,
+                      use.formula_id === cond.use.formula_id
+                        ? cond.comparisons[name] ?? defaultComparison()
+                        : defaultComparison(),
+                    ])),
+                  })}
+                />
+                {cond.use.outputs.length > 1 && (
+                  <Field label="所选输出之间" hint="各输出分别设置比较规则；任一输出不可计算时，当前条件不可计算。">
+                    <Segmented
+                      label="输出组合"
+                      value={cond.combine}
+                      options={[["all", "全部满足"], ["any", "任一满足"]]}
+                      onChange={(combine) => put(i, { ...cond, combine })}
+                    />
+                  </Field>
+                )}
+                {cond.use.outputs.map((name) => (
+                  <div key={`${cond.use.formula_id}:${name}`} className="flex flex-col gap-1.5 rounded-md border border-border-soft p-2">
+                    <span className="text-xs font-medium">{name}</span>
+                    <ComparisonForm
+                      label={name}
+                      comparison={cond.comparisons[name]}
+                      onChange={(comparison) => put(i, {
+                        ...cond, comparisons: { ...cond.comparisons, [name]: comparison },
+                      })}
+                    />
+                  </div>
+                ))}
+              </>
+            ) : (
+              <ComparisonForm
+                label={cond.value === "score" ? "排序得分" : "排序名次"}
+                comparison={cond.comparison}
+                onChange={(comparison) => put(i, { ...cond, comparison })}
               />
             )}
-            <div
-              className={cn(
-                "grid gap-2",
-                between ? "grid-cols-[1.3fr_1fr_1fr]" : "grid-cols-[1.3fr_1fr]",
-              )}
-            >
-              <Field label="条件">
-                <Select
-                  value={cond.operator}
-                  options={OPS}
-                  onChange={(operator) =>
-                    put(i, {
-                      ...cond,
-                      operator,
-                      upper:
-                        operator === "between"
-                          ? (cond.upper ?? cond.threshold)
-                          : null,
-                    })
-                  }
-                />
-              </Field>
-              <Field label={between ? "下限" : "阈值"}>
-                <NumberInput
-                  aria-label={between ? "下限" : "阈值"}
-                  value={cond.threshold}
-                  onChange={(threshold) => put(i, { ...cond, threshold })}
-                />
-              </Field>
-              {between && (
-                <Field label="上限">
-                  <NumberInput
-                    aria-label="上限"
-                    value={cond.upper ?? cond.threshold}
-                    onChange={(upper) => put(i, { ...cond, upper })}
-                  />
-                </Field>
-              )}
-            </div>
           </Item>
         );
       })}
@@ -661,7 +671,7 @@ function FilterForm({
             ...c,
             conditions: [
               ...c.conditions,
-              { value: emptyUse(), operator: "gt", threshold: 0, upper: null },
+              emptyCondition(),
             ],
           });
         }}
@@ -669,6 +679,45 @@ function FilterForm({
         添加条件
       </AddButton>
     </>
+  );
+}
+
+function ComparisonForm({ comparison, label, onChange }: {
+  comparison: Comparison;
+  label: string;
+  onChange: (value: Comparison) => void;
+}) {
+  const between = comparison.operator === "between";
+  return (
+    <div className={cn("grid gap-2", between ? "grid-cols-[1.3fr_1fr_1fr]" : "grid-cols-[1.3fr_1fr]")}>
+      <Field label="比较符">
+        <Select
+          ariaLabel={`${label} 比较符`}
+          value={comparison.operator}
+          options={OPS}
+          onChange={(operator) => onChange({
+            ...comparison, operator,
+            upper: operator === "between" ? comparison.upper ?? comparison.threshold : null,
+          })}
+        />
+      </Field>
+      <Field label={between ? "下限" : "阈值"}>
+        <NumberInput
+          aria-label={`${label} ${between ? "下限" : "阈值"}`}
+          value={comparison.threshold}
+          onChange={(threshold) => onChange({ ...comparison, threshold })}
+        />
+      </Field>
+      {between && (
+        <Field label="上限">
+          <NumberInput
+            aria-label={`${label} 上限`}
+            value={comparison.upper ?? comparison.threshold}
+            onChange={(upper) => onChange({ ...comparison, upper })}
+          />
+        </Field>
+      )}
+    </div>
   );
 }
 
@@ -690,6 +739,19 @@ function SortForm({
   type Term = Of<"sort">["terms"][number];
   const put = (i: number, t: Term) =>
     onChange({ ...c, terms: c.terms.map((x, j) => (j === i ? t : x)) });
+  // 同一公式的其他输出批量追加为新排序项：复用第 i 项的公式、参数与 K 线输入，仅替换输出名。
+  const addForOutputs = (i: number, outputs: string[]) => {
+    if (!outputs.length) return;
+    const base = c.terms[i];
+    const added: Term[] = outputs.map((output) => ({
+      ...base,
+      use: { ...base.use, outputs: [output] },
+    }));
+    onChange({
+      ...c,
+      terms: [...c.terms.slice(0, i + 1), ...added, ...c.terms.slice(i + 1)],
+    });
+  };
   const weighted = c.method === "weighted";
   const single = c.method === "single";
   const [open, setOpen] = useState<number | null>(
@@ -743,6 +805,12 @@ function SortForm({
             use={t.use}
             formulas={formulas}
             onChange={(use) => put(i, { ...t, use })}
+            onAddOutputs={
+              c.method !== "single"
+                ? (outputs) => addForOutputs(i, outputs)
+                : undefined
+            }
+            addLabel="排序项"
           />
           <div
             className={cn("grid gap-2", weighted && "grid-cols-[minmax(0,1fr)_80px]")}
@@ -790,25 +858,33 @@ function SortForm({
   );
 }
 
-/** 公式引用：选公式与输出，参数按定义默认值复制后可改；K 线输入折叠为摘要。 */
+/** 筛选在一次引用内勾选输出；排序保留单输出项及批量追加。参数与 K 线输入由引用共用。 */
 function FormulaPicker({
   use,
   onChange,
   formulas,
+  onAddOutputs,
+  addLabel,
+  multiple = false,
 }: {
   use: FormulaUse;
   onChange: (u: FormulaUse) => void;
   formulas: Definition[];
+  multiple?: boolean;
+  onAddOutputs?: (outputs: string[]) => void;
+  addLabel?: string;
 }) {
   const def = formulas.find((f) => f.formula_id === use.formula_id);
+  const [picked, setPicked] = useState<string[]>([]);
   const pick = (id: string) => {
     const d = formulas.find((f) => f.formula_id === id);
+    setPicked([]);
     onChange(
       d
         ? {
             ...use,
             formula_id: id,
-            output: d.outputs[0]?.name ?? "",
+            outputs: d.outputs[0] ? [d.outputs[0].name] : [],
             parameters: Object.fromEntries(
               d.parameters.map((p) => [p.name, p.default]),
             ),
@@ -820,16 +896,20 @@ function FormulaPicker({
   const setInputs = (patch: Partial<InputSpec>) =>
     onChange({ ...use, inputs: { ...inputs, ...patch } });
   const multiOut = (def?.outputs.length ?? 0) > 1;
+  const otherOutputs = (def?.outputs ?? []).filter(
+    (o) => !use.outputs.includes(o.name),
+  );
   return (
     <div className="flex flex-col gap-2">
       <div
         className={cn(
           "grid gap-2",
-          multiOut && "grid-cols-[minmax(0,1fr)_minmax(0,0.7fr)]",
+          multiOut && !multiple && "grid-cols-[minmax(0,1fr)_minmax(0,0.7fr)]",
         )}
       >
         <Field label="公式">
           <Select
+            ariaLabel="公式"
             value={use.formula_id}
             placeholder="选择公式"
             options={formulas
@@ -838,20 +918,78 @@ function FormulaPicker({
             onChange={pick}
           />
         </Field>
-        {multiOut && (
+        {multiOut && !multiple && (
           <Field label="输出">
             <Select
-              value={use.output}
+              value={use.outputs[0] ?? ""}
               placeholder="输出"
               options={(def?.outputs ?? []).map((o) => [
                 o.name,
                 o.kind === "signal" ? `${o.name} · 信号` : o.name,
               ])}
-              onChange={(output) => onChange({ ...use, output })}
+              onChange={(output) => onChange({ ...use, outputs: [output] })}
             />
           </Field>
         )}
       </div>
+      {multiple && def && (
+        <Field label="选择输出" hint="在当前条件内比较所选输出，共用参数和 K 线输入。">
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {def.outputs.map((o) => (
+              <Check
+                key={o.name}
+                label={o.kind === "signal" ? `${o.name} · 信号` : o.name}
+                checked={use.outputs.includes(o.name)}
+                onChange={(checked) =>
+                  onChange({
+                    ...use,
+                    outputs: def.outputs
+                      .map((item) => item.name)
+                      .filter((name) => name === o.name ? checked : use.outputs.includes(name)),
+                  })
+                }
+              />
+            ))}
+          </div>
+        </Field>
+      )}
+      {onAddOutputs && multiOut && otherOutputs.length > 0 && (
+        <div className="flex flex-col gap-1.5 rounded-md border border-dashed border-border-soft p-2">
+          <span className="text-2xs text-muted-foreground">
+            同一公式的其他输出，勾选后一次性追加为新{addLabel ?? "项"}
+          </span>
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {otherOutputs.map((o) => (
+              <Check
+                key={o.name}
+                label={o.kind === "signal" ? `${o.name} · 信号` : o.name}
+                checked={picked.includes(o.name)}
+                onChange={(checked) =>
+                  setPicked((prev) =>
+                    checked
+                      ? [...prev, o.name]
+                      : prev.filter((n) => n !== o.name),
+                  )
+                }
+              />
+            ))}
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-full border-dashed"
+            disabled={!picked.length}
+            onClick={() => {
+              onAddOutputs(picked);
+              setPicked([]);
+            }}
+          >
+            <Plus />
+            追加为新{addLabel ?? "项"}
+            {picked.length > 0 ? `（${picked.length}）` : ""}
+          </Button>
+        </div>
+      )}
       {def && def.parameters.length > 0 && (
         <div className="grid grid-cols-3 gap-2">
           {def.parameters.map((p) => (

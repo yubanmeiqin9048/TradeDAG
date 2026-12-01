@@ -56,7 +56,7 @@ class Round:
         svc = self.service
         r = self.run
         rows: dict[str, tuple[Member, ...]] = {}
-        cache: dict[tuple, float] = {}
+        cache: dict[tuple, dict[str, float]] = {}
         next_read: dict[str, datetime] = {}
         steps = analyze(self.graph)
         trades = {s.node.node_id for s in steps if isinstance(s.node.config, (BuyNode, SellNode))}
@@ -87,9 +87,10 @@ class Round:
                     state = self.states[nid]
                     result: tuple[Member, ...] = ()
                     rejected: tuple[Member, ...] = ()
+                    skipped: tuple[Member, ...] = ()
                     if not step.node.enabled:
                         state = replace(state, status="disabled")
-                    elif any(self.states[i].status != "succeeded" for i in step.parents):
+                    elif any(self.states[i].status not in ("succeeded", "partial") for i in step.parents):
                         state = replace(
                             state, status="blocked", problem=Problem("blocked", "上游未完整成功", node_id=nid)
                         )
@@ -119,15 +120,23 @@ class Round:
                                     (),
                                 )
                                 continue
-                            result = fetched
+                            skipped = tuple(m for m in fetched if m.problem is not None)
+                            result = tuple(m for m in fetched if m.problem is None)
                             self._check(evidence)
                             if isinstance(step.node.config, FilterNode):
                                 passes = all if step.node.config.combine == "all" else any
                                 rejected = tuple(m for m in result if not passes(m.conditions))
                                 result = tuple(m for m in result if passes(m.conditions))
                             state = replace(
-                                state, status="succeeded", total=len(result), rejected_total=len(rejected), problem=None
+                                state,
+                                status="partial" if skipped else "succeeded",
+                                total=len(result),
+                                rejected_total=len(rejected),
+                                skipped_total=len(skipped),
+                                problem=None,
                             )
+                            if skipped and not result and not rejected:
+                                state = replace(state, status="not_computable", problem=skipped[0].problem)
                         except Rejected as exc:
                             p = replace(exc.problem, workflow_id=r.workflow_id, node_id=nid)
                             code = p.code
@@ -142,9 +151,10 @@ class Round:
                             )
                             state = replace(state, status=status, problem=p)
                             result = ()
+                            skipped = ()
                     state = replace(state, deadline=evidence.deadline, inputs=tuple(evidence.stamps.values()))
-                    self._publish(state, result + rejected)
-                    rows[nid] = result
+                    self._publish(state, result + rejected + skipped)
+                    rows[nid] = result + skipped
                     remaining.remove(step)
                     if nid in trades:
                         trades.remove(nid)
@@ -159,7 +169,11 @@ class Round:
                 return
             statuses = {s.status for s in self.states.values()}
             self._finish(
-                "succeeded" if statuses == {"succeeded"} else "partial" if "succeeded" in statuses else "failed"
+                "succeeded"
+                if statuses == {"succeeded"}
+                else "partial"
+                if statuses & {"succeeded", "partial"}
+                else "failed"
             )
         except _Interrupted:
             self._finish("interrupted")
@@ -174,7 +188,7 @@ class Round:
             n = step.node
             cfg = n.config
             state = self.states[n.node_id]
-            if not isinstance(cfg, (BuyNode, SellNode)) or state.status != "succeeded":
+            if not isinstance(cfg, (BuyNode, SellNode)) or state.status not in ("succeeded", "partial"):
                 continue
             if svc.clock.now() >= state.deadline:
                 self._publish(
@@ -183,7 +197,7 @@ class Round:
                     keep=True,
                 )
                 continue
-            for sequence, m in enumerate(rows[n.node_id], 1):
+            for sequence, m in enumerate((m for m in rows[n.node_id] if m.problem is None), 1):
                 if isinstance(cfg, BuyNode) and isinstance(m.subject, Security):
                     pos = PositionKey(cfg.unit_id, m.subject)
                 elif isinstance(cfg, SellNode) and isinstance(m.subject, PositionKey):
@@ -196,7 +210,12 @@ class Round:
         if intents:
             with svc.uow.read() as tx:
                 permitted = tx.execute("SELECT active AND permitted FROM wf_runs WHERE id=?", (r.run_id,)).fetchone()[0]
-            if permitted and not self.stop.is_set():
+            if self.stop.is_set():
+                raise _Interrupted
+            problem = None
+            if not permitted:
+                problem = Problem("unauthorized", "本轮未获提交授权")
+            else:
                 try:
                     svc.execution.plan_batch(
                         Batch(identity(), r.workflow_id, r.run_id, tuple(intents), self.graph.plan_seconds)
@@ -205,6 +224,15 @@ class Round:
                     # 排队期间控制事务可能已撤回许可，计算历史不因此变为失败。
                     if exc.problem.code not in ("unauthorized", "paused"):
                         raise
+                    problem = exc.problem
+            if problem is not None:
+                for node_id in dict.fromkeys(intent.node_id for intent in intents):
+                    state = self.states[node_id]
+                    self._publish(
+                        replace(state, submission_problem=replace(problem, workflow_id=r.workflow_id, node_id=node_id)),
+                        (),
+                        keep=True,
+                    )
 
     def _finish(self, status) -> None:
         with self.service.uow.write() as tx:
@@ -215,12 +243,13 @@ class Round:
         with self.service.uow.write() as tx:
             if self.stop.is_set() or run_by_id(tx, self.run.run_id).status != "running":
                 raise _Interrupted
-            if state.status == "succeeded" and self.service.clock.now() >= state.deadline:
+            if not keep and state.status in ("succeeded", "partial") and self.service.clock.now() >= state.deadline:
                 state = replace(
                     state,
                     status="expired",
                     total=0,
                     rejected_total=0,
+                    skipped_total=0,
                     problem=Problem("expired", "交付时结果已过期", node_id=state.node_id),
                 )
                 rows = ()
@@ -238,7 +267,7 @@ class Round:
             raise Rejected(Problem("expired", "本轮输入已过原期限"))
 
     def _execute(
-        self, s: Step, rows: dict[str, tuple[Member, ...]], cache: dict[tuple, float], e: Evidence
+        self, s: Step, rows: dict[str, tuple[Member, ...]], cache: dict[tuple, dict[str, float]], e: Evidence
     ) -> tuple[Member, ...] | SourceResult:
         svc = self.service
         c = s.node.config
@@ -264,15 +293,26 @@ class Round:
                 raise Rejected(Problem("invalid", "完整来源名单缺少快照身份"))
             e.add(Stamp(data.snapshot_id, data.received_at, None, day, c.strategy_id))
             return tuple(
-                Member(sec, (c.strategy_id,), {}, (), None, None, None, None)
+                Member(sec, (c.strategy_id,), {}, (), None, None, None, None, name=data.names.get(sec))
                 for sec in sorted(set(data.members), key=order_key)
             )
         if isinstance(c, PositionsNode):
             with svc.uow.read() as tx:
                 positions = svc.ledger.positions(tx, c.unit_ids)
             e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.graph.result_seconds)
+            lookup = getattr(svc.market, "cached_name", None)
             return tuple(
-                Member(p.position, (), {}, (), None, None, None, p.shares)
+                Member(
+                    p.position,
+                    (),
+                    {},
+                    (),
+                    None,
+                    None,
+                    None,
+                    p.shares,
+                    name=lookup(p.position.security) if callable(lookup) else None,
+                )
                 for p in sorted(positions, key=lambda p: order_key(p.position))
             )
         if isinstance(c, SetNode):
@@ -291,5 +331,6 @@ class Round:
                 lambda: self._check(e),
             )
         if isinstance(c, TakeNode):
-            return members[: c.count]
+            valid = tuple(m for m in members if m.problem is None)
+            return valid[: c.count] + tuple(m for m in members if m.problem is not None)
         return members

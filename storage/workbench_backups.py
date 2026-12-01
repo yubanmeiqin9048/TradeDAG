@@ -55,7 +55,7 @@ class Backups:
             manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
             if manifest != {**result.model_dump(), "sha256": {name: _digest(folder / name) for name in FILES}}:
                 raise ValueError
-            candidate = WorkbenchDatabase.open(folder)
+            candidate = WorkbenchDatabase.open(folder, upgrade=False)
             Settings(candidate)
             with candidate.read() as tx:
                 if (

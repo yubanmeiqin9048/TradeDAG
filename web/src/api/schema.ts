@@ -308,6 +308,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/results/{result_id}/skipped-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["skipped_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/snapshots/{snapshot_id}": {
         parameters: {
             query?: never;
@@ -564,6 +580,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/account/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["refresh_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/account/unassigned": {
         parameters: {
             query?: never;
@@ -572,6 +604,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["unassigned_assets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/account/external-trades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["external_trades"];
         put?: never;
         post?: never;
         delete?: never;
@@ -820,6 +868,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/terminal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_terminal"];
+        put: operations["configure_terminal"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/terminal/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["connect_terminal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/connections/{connection_id}": {
         parameters: {
             query?: never;
@@ -932,6 +1012,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 只通知查询变化，不重放历史。`change` 事件的 data 是 JSON 数组，取值为 "plans"、"orders"、"runs"。 */
+        get: operations["workbench_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -950,7 +1047,7 @@ export interface components {
         };
         /**
          * AccountHolding
-         * @description 外部账户持有及当前可卖量；不推断单元归属。
+         * @description 外部账户持有及当前可卖量；冻结卖出份额来自逐单证据，用于区分成熟与当日批次。
          */
         AccountHolding: {
             security: components["schemas"]["Security-Output"];
@@ -958,10 +1055,17 @@ export interface components {
             shares: number;
             /** Sellable Shares */
             sellable_shares: number;
+            /**
+             * Frozen Sell Shares
+             * @default 0
+             */
+            frozen_sell_shares: number;
         };
         /**
          * AccountSnapshot
-         * @description 已采集的账户可用资金和持仓；与本地原单预占交叉核对，不重复扣冻结。
+         * @description 已采集的账户可用资金和持仓；现金未知时两个金额均为空，卖出可独立使用持仓。
+         *     resource_revision 是采集前的本地资源版本；预占事务拒绝跨成交或释放的旧证据。
+         *     resource_revision=None 仅用于旧持久化记录及不复用快照的合同适配器；正式终端始终提供版本。
          */
         AccountSnapshot: {
             /** Account Snapshot Id */
@@ -972,16 +1076,21 @@ export interface components {
              */
             received_at: string;
             /** Available Cash */
-            available_cash: string;
+            available_cash: string | null;
             /** Holdings */
             holdings: components["schemas"]["AccountHolding"][];
             /** Frozen Cash */
-            frozen_cash: string;
+            frozen_cash: string | null;
             /**
              * Order Freezes
              * @default []
              */
             order_freezes: components["schemas"]["AccountFreeze"][];
+            /**
+             * Resource Revision
+             * @default null
+             */
+            resource_revision: number | null;
         };
         /**
          * AllocateLot
@@ -1213,25 +1322,29 @@ export interface components {
             rule: components["schemas"]["TradeRule-Output"];
         };
         /**
-         * Condition
-         * @description 对公式、最近一次排序的原分数或原名次作数值判断。
+         * Comparison
+         * @description 一项数值的阈值或闭区间要求；仅 between 使用上限且包含两个端点。
          */
-        Condition: {
-            /** Value */
-            value: components["schemas"]["FormulaUse"] | ("score" | "rank");
+        Comparison: {
             /**
              * Operator
+             * @description 比较运算符
              * @enum {string}
              */
             operator: "eq" | "ne" | "gt" | "ge" | "lt" | "le" | "between";
-            /** Threshold */
+            /**
+             * Threshold
+             * @description 阈值，或闭区间下限；单位与对应输出一致
+             */
             threshold: number;
             /**
              * Upper
+             * @description 闭区间上限；其他运算符必须为空
              * @default null
              */
             upper: number | null;
         };
+        Condition: components["schemas"]["FormulaCondition"] | components["schemas"]["ScalarCondition"];
         /**
          * ConnectionSettings
          * @description 可返回的非秘密连接设置。地址不得内嵌凭据，更新不隐式清除凭据。
@@ -1309,6 +1422,53 @@ export interface components {
             source_node_id: string;
             /** Target Node Id */
             target_node_id: string;
+        };
+        /**
+         * ExternalAllocation
+         * @description 人工成交固定分摊；空单元表示未分配，金额及规则计算费用为元，不是券商实收费用。
+         */
+        ExternalAllocation: {
+            /** Unit Id */
+            unit_id: string;
+            /** Shares */
+            shares: number;
+            /** Amount */
+            amount: string;
+            /** Calculated Fee */
+            calculated_fee: string;
+            /** Cash Delta */
+            cash_delta: string;
+        };
+        /**
+         * ExternalTrade
+         * @description 已核对入账的人工成交及固定归属；原始合同与成交编号保持前导零。
+         */
+        ExternalTrade: {
+            /** Identity */
+            identity: string;
+            /**
+             * Order Date
+             * Format: date
+             */
+            order_date: string;
+            /** Contract Number */
+            contract_number: string;
+            /**
+             * Fill Date
+             * Format: date
+             */
+            fill_date: string;
+            /** Fill Id */
+            fill_id: string;
+            security: components["schemas"]["Security-Output"];
+            side: components["schemas"]["Side"];
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Allocations */
+            allocations: components["schemas"]["ExternalAllocation"][];
         };
         /**
          * FeeRule
@@ -1405,6 +1565,32 @@ export interface components {
             combine: "all" | "any";
         };
         /**
+         * FormulaCondition
+         * @description 同一公式的各个选定输出分别比较，合并为一个条件结果；任一输出不可计算则整个条件不可计算。
+         */
+        FormulaCondition: {
+            /** @description 共用参数与输入的公式引用 */
+            use: components["schemas"]["FormulaUse"];
+            /**
+             * Comparisons
+             * @description 输出名到比较规则，名称必须与引用的输出完全一致
+             */
+            comparisons: {
+                [key: string]: components["schemas"]["Comparison"];
+            };
+            /**
+             * Combine
+             * @description 所选输出全部或任一满足；独立于节点条件组合
+             * @enum {string}
+             */
+            combine: "all" | "any";
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "formula";
+        };
+        /**
          * FormulaSnapshot
          * @description 轮次内固定的公式内容及引用；历史按 snapshot_id 读取而非重算。
          */
@@ -1418,17 +1604,27 @@ export interface components {
         };
         /**
          * FormulaUse
-         * @description 节点保存的选定输出、复制后的实际参数及输入规范。
+         * @description 一次公式引用选择多个命名输出，共用实际参数和输入规范；输出顺序用于展示，不表示排序优先级。
          */
         FormulaUse: {
-            /** Formula Id */
+            /**
+             * Formula Id
+             * @description 公式身份
+             */
             formula_id: string;
-            /** Output */
-            output: string;
-            /** Parameters */
+            /**
+             * Outputs
+             * @description 非空且不重复的选定输出名称
+             */
+            outputs: string[];
+            /**
+             * Parameters
+             * @description 所有输出共用的显式实际参数
+             */
             parameters: {
                 [key: string]: number;
             };
+            /** @description 所有输出共用的行情输入规范 */
             inputs: components["schemas"]["InputSpec"];
         };
         /**
@@ -1583,9 +1779,14 @@ export interface components {
             subject: components["schemas"]["Subject-Output"];
             /** Source Ids */
             source_ids: string[];
-            /** Outputs */
+            /**
+             * Outputs
+             * @description 按公式快照身份及输出名称保存数值，不按当前公式重算
+             */
             outputs: {
-                [key: string]: number;
+                [key: string]: {
+                    [key: string]: number;
+                };
             };
             /** Conditions */
             conditions: boolean[];
@@ -1597,6 +1798,17 @@ export interface components {
             sort_node_id: string | null;
             /** Shares */
             shares: number | null;
+            /**
+             * @description 成员不可计算的原始原因；为空表示有效计算成员
+             * @default null
+             */
+            problem: components["schemas"]["Problem"] | null;
+            /**
+             * Name
+             * @description 证券名称快照；未知时为空
+             * @default null
+             */
+            name: string | null;
         };
         /**
          * Name
@@ -1643,7 +1855,8 @@ export interface components {
         "NodeConfig-Output": components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["FilterNode"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
         /**
          * NodeResult
-         * @description 成功 total=0 是合法空集；其他状态不得消费为成功。成员另按 result_id 分页。
+         * @description succeeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。
+         *     成员另按 result_id 分页；全部不可计算时不得作为合法空集消费。
          */
         NodeResult: {
             /** Result Id */
@@ -1656,7 +1869,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "waiting" | "running" | "succeeded" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed";
+            status: "waiting" | "running" | "succeeded" | "partial" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed";
             /** Total */
             total: number;
             /**
@@ -1675,6 +1888,17 @@ export interface components {
              * @default 0
              */
             rejected_total: number;
+            /**
+             * Skipped Total
+             * @description 不可计算的成员数，保留原因，不作为筛选不通过或交易意图
+             * @default 0
+             */
+            skipped_total: number;
+            /**
+             * @description 计算后交接批次受阻的原因
+             * @default null
+             */
+            submission_problem: components["schemas"]["Problem"] | null;
         };
         /**
          * NodeType
@@ -1887,6 +2111,21 @@ export interface components {
         Page_Definition_: {
             /** Items */
             items: components["schemas"]["Definition"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
+        Page_ExternalTrade_: {
+            /** Items */
+            items: components["schemas"]["ExternalTrade"][];
             /** Total */
             total: number;
             /**
@@ -2503,6 +2742,25 @@ export interface components {
             graph: components["schemas"]["Graph-Input"];
         };
         /**
+         * ScalarCondition
+         * @description 对本路径最近一次排序的原分数或原名次作数值判断。
+         */
+        ScalarCondition: {
+            /**
+             * Value
+             * @description 本路径可用的排序得分或名次
+             * @enum {string}
+             */
+            value: "score" | "rank";
+            /** @description 对得分或名次的比较规则 */
+            comparison: components["schemas"]["Comparison"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "scalar";
+        };
+        /**
          * Security
          * @description 候选按市场和六位代码区分，不使用名称或来源作为身份。
          */
@@ -2562,7 +2820,7 @@ export interface components {
              * @description 服务身份
              * @enum {string}
              */
-            service: "gushi" | "eltdx" | "xiadan" | "calendar" | "scheduler" | "reconciliation";
+            service: "gushi" | "eltdx" | "terminal" | "calendar" | "scheduler" | "reconciliation";
             /**
              * State
              * @description 可用性或日历判定
@@ -2693,6 +2951,142 @@ export interface components {
             count: number;
         };
         /**
+         * TerminalConfiguration
+         * @description 选择一个已安装插件及其有限类型配置，不包含登录密码。
+         */
+        TerminalConfiguration: {
+            /**
+             * Plugin Id
+             * @description 启用的源码目录插件身份；保存后重启应用
+             */
+            plugin_id: string;
+            /**
+             * Values
+             * @description 插件声明的配置字段和值
+             */
+            values: {
+                [key: string]: string | number | boolean;
+            };
+        };
+        /**
+         * TerminalField
+         * @description 插件声明的通用配置字段。
+         */
+        TerminalField: {
+            /**
+             * Key
+             * @description 配置字段身份
+             */
+            key: string;
+            /**
+             * Label
+             * @description 显示名称
+             */
+            label: string;
+            /**
+             * Kind
+             * @description 通用控件类型
+             * @enum {string}
+             */
+            kind: "text" | "path" | "integer" | "boolean" | "choice";
+            /**
+             * Description
+             * @description 填写说明
+             */
+            description: string;
+            /**
+             * Required
+             * @description 是否必填
+             */
+            required: boolean;
+            /**
+             * Choices
+             * @description 可选文本值，仅用于 choice
+             */
+            choices: string[];
+            /**
+             * Default
+             * @description 未填写时采用的默认值；空表示没有默认值
+             * @default null
+             */
+            default: string | number | boolean | null;
+        };
+        /**
+         * TerminalPluginView
+         * @description 启动时发现的插件；不可加载的插件不阻止其他工作台功能。
+         */
+        TerminalPluginView: {
+            /**
+             * Plugin Id
+             * @description 源码目录声明的插件身份
+             */
+            plugin_id: string;
+            /**
+             * Name
+             * @description 插件名称
+             */
+            name: string;
+            /**
+             * Version
+             * @description 插件自身版本；无法加载时为空
+             */
+            version: string | null;
+            /**
+             * Api Version
+             * @description 插件接口主版本；无法加载时为空
+             */
+            api_version: number | null;
+            /**
+             * Available
+             * @description 接口兼容且成功加载
+             */
+            available: boolean;
+            /**
+             * Reason
+             * @description 不可用原因，不回显驱动异常
+             */
+            reason: string | null;
+            /**
+             * Fields
+             * @description 插件配置字段
+             */
+            fields: components["schemas"]["TerminalField"][];
+        };
+        /**
+         * TerminalView
+         * @description 已保存配置及当前运行会话状态。
+         */
+        TerminalView: {
+            /** @description 已保存的插件配置 */
+            configuration: components["schemas"]["TerminalConfiguration"];
+            /**
+             * Plugins
+             * @description 本次启动发现的插件
+             */
+            plugins: components["schemas"]["TerminalPluginView"][];
+            /**
+             * State
+             * @description 最近连接核验结果
+             * @enum {string}
+             */
+            state: "available" | "limited" | "failed" | "unknown";
+            /**
+             * Reason
+             * @description 受限原因或操作说明
+             */
+            reason: string | null;
+            /**
+             * Checked At
+             * @description 最近账户核验时间
+             */
+            checked_at: string | null;
+            /**
+             * Restart Required
+             * @description 保存配置与本次加载配置是否不同
+             */
+            restart_required: boolean;
+        };
+        /**
          * TradeRule
          * @description 主节点确定优先级、确认方式、定价和允许时段，卖出不改变持仓归属。
          */
@@ -2770,10 +3164,12 @@ export interface components {
          */
         TrialValue: {
             /**
-             * Value
-             * @description 双精度计算值，信号只能为零或一
+             * Outputs
+             * @description 选定输出名到双精度计算值；信号只能为零或一
              */
-            value: number;
+            outputs: {
+                [key: string]: number;
+            };
             /** @description 本次实际输入规范及参数 */
             use: components["schemas"]["FormulaUse"];
             /**
@@ -2805,9 +3201,9 @@ export interface components {
             account_snapshot_id: string;
             /**
              * Cash
-             * @description 未分配现金，元
+             * @description 未分配现金，元；现金证据不可用时为空
              */
-            cash: string;
+            cash: string | null;
             /**
              * Holdings
              * @description 未分配持仓，股
@@ -4247,6 +4643,67 @@ export interface operations {
             };
         };
     };
+    skipped_members: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                result_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Member_"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     formula_snapshot: {
         parameters: {
             query?: never;
@@ -5460,6 +5917,64 @@ export interface operations {
             };
         };
     };
+    refresh_account: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSnapshot"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     unassigned_assets: {
         parameters: {
             query?: never;
@@ -5476,6 +5991,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Unassigned"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    external_trades: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ExternalTrade_"];
                 };
             };
             /** @description 身份不存在 */
@@ -5882,6 +6456,7 @@ export interface operations {
                 batch_id?: string;
                 unit_id?: string;
                 status?: string;
+                expired?: boolean;
             };
             header?: never;
             path?: never;
@@ -6536,6 +7111,182 @@ export interface operations {
             };
         };
     };
+    get_terminal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalView"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    configure_terminal: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TerminalConfiguration"];
+            };
+        };
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalView"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    connect_terminal: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalView"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     configure_connection: {
         parameters: {
             query?: never;
@@ -7075,6 +7826,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    workbench_events: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 工作台查询变化事件流 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
                 };
             };
         };

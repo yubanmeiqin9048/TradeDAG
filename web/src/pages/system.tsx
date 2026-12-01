@@ -15,6 +15,7 @@ import { useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { beijingTime, shortId } from "@/lib/format";
 import { SERVICE, SERVICE_STATE } from "@/lib/labels";
+import { TerminalSettings } from "./terminal-settings";
 
 const CONNECTION_HINT: Record<ConnectionView["connection_id"], [string, string, string]> = {
   gushi: ["选股来源", "来源地址", "https://…"],
@@ -29,58 +30,58 @@ export function SystemPage() {
   const refresh = useCommand(api.refreshStatus);
 
   return (
-    <div className="grid grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] items-stretch gap-4 px-6 py-5">
-      <Card className="min-w-0">
+    <div className="grid grid-cols-2 items-stretch gap-4 px-6 py-5">
+      <Card className="flex min-w-0 flex-col">
         <CardHeader title="连接" hint="地址不含秘密；凭据单独保存，保存后不再显示" />
         <div className="divide-y divide-border-soft">
-          {(connections.data ?? []).map((c) => (
+          {(connections.data ?? []).filter((c) => c.connection_id !== "xiadan").map((c) => (
             <ConnectionRow key={`${c.connection_id}:${c.endpoint}`} view={c} onSaved={() => (connections.refresh(), status.refresh())} />
           ))}
           <Empty poll={connections} empty="没有可配置的连接" />
         </div>
       </Card>
 
-      <div className="flex min-w-0 flex-col gap-4">
-        <Card>
-          <CardHeader
-            title="服务状态"
-            hint="已配置凭据不代表连接可用，以检查结果为准"
-            aside={
-              <Button
-                size="sm"
-                disabled={refresh.pending}
-                onClick={async () => {
-                  if (await refresh.run()) status.refresh();
-                }}
-              >
-                <RefreshCw className={refresh.pending ? "animate-spin" : undefined} />
-                {refresh.pending ? "检查中…" : "立即检查"}
-              </Button>
-            }
-          />
-          <ErrorLine error={refresh.error} className="mx-4 mt-3" />
-          <ul className="px-4 py-1">
-            {(status.data ?? []).map((s) => {
-              const [label, tone] = SERVICE_STATE[s.state];
-              return (
-                <li key={s.service} className="flex h-11 items-center gap-3 border-b border-border-soft last:border-b-0">
-                  <span className="w-16 flex-none text-xs font-medium text-body">{SERVICE[s.service]}</span>
-                  <span className="min-w-0 flex-1 truncate text-2xs text-faint">{s.reason ?? "—"}</span>
-                  <span className="w-24 flex-none text-right text-2xs text-faint">
-                    {s.checked_at ? `检查于 ${beijingTime(s.checked_at)}` : "尚未检查"}
-                  </span>
-                  <Badge tone={tone} className="w-16 flex-none justify-center">
-                    {label}
-                  </Badge>
-                </li>
-              );
-            })}
-          </ul>
-          <Empty poll={status} empty="没有服务状态" />
-        </Card>
+      <Card className="flex min-w-0 flex-col">
+        <CardHeader
+          title="服务状态"
+          hint="已配置凭据不代表连接可用，以检查结果为准"
+          aside={
+            <Button
+              size="sm"
+              disabled={refresh.pending}
+              onClick={async () => {
+                if (await refresh.run()) status.refresh();
+              }}
+            >
+              <RefreshCw className={refresh.pending ? "animate-spin" : undefined} />
+              {refresh.pending ? "检查中…" : "立即检查"}
+            </Button>
+          }
+        />
+        <ErrorLine error={refresh.error} className="mx-4 mt-3" />
+        <ul className="px-4 py-1">
+          {(status.data ?? []).map((s) => {
+            const [label, tone] = SERVICE_STATE[s.state];
+            return (
+              <li key={s.service} className="flex h-11 items-center gap-3 border-b border-border-soft last:border-b-0">
+                <span className="w-16 flex-none text-xs font-medium text-body">{SERVICE[s.service]}</span>
+                <span className="min-w-0 flex-1 truncate text-2xs text-faint">{s.reason ?? "—"}</span>
+                <span className="w-24 flex-none text-right text-2xs text-faint">
+                  {s.checked_at ? `检查于 ${beijingTime(s.checked_at)}` : "尚未检查"}
+                </span>
+                <Badge tone={tone} className="w-16 flex-none justify-center">
+                  {label}
+                </Badge>
+              </li>
+            );
+          })}
+        </ul>
+        <Empty poll={status} empty="没有服务状态" />
+      </Card>
 
-        <BackupCard poll={backups} />
-      </div>
+      <TerminalSettings />
+
+      <BackupCard poll={backups} />
     </div>
   );
 }
@@ -174,7 +175,7 @@ function BackupCard({ poll }: { poll: ReturnType<typeof usePoll<Awaited<ReturnTy
   const [restored, setRestored] = useState<Restored>();
 
   return (
-    <Card className="flex flex-1 flex-col">
+    <Card className="flex min-w-0 flex-col">
       <CardHeader
         title="备份"
         hint="恢复只写入隔离的空目录，不覆盖当前数据"

@@ -2,7 +2,7 @@
  * 执行与核对：按核对状态浏览原单；选中原单查看发送/受理/终态/撤单、已入账成交与证据，
  * 可按原身份查询、请求撤单、补录券商证据。证据身份按一次补录意图生成，重试沿用，成功后才更换。
  */
-import { Plus, X } from "lucide-react";
+import { FileSearch, Plus, Receipt, X, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { newCommandKey, type ApiError } from "@/api/client";
@@ -52,24 +52,34 @@ const FACT: Record<EvidenceInput["fact"], string> = {
 
 const FILTERS: (Order["reconciliation"] | "all")[] = ["needs_evidence", "tracking", "reconciled", "all"];
 
+/** 订阅服务端变更主题：连接可用时由事件触发重读，连接不可用时退回原有轮询。 */
+const PLAN_CHANGES = { topics: ["plans"] } as const;
+const ORDER_CHANGES = { topics: ["orders"] } as const;
+
 export function ExecutionPage() {
   const [filter, setFilter] = useState<Order["reconciliation"] | "all">("needs_evidence");
   const orders = usePoll(
     (s) => api.orders({ reconciliation: filter === "all" ? undefined : filter, limit: 200 }, s),
     [filter],
+    ORDER_CHANGES,
   );
   const [selected, setSelected] = useState<string>();
   const list = orders.data?.items ?? [];
   const current = list.find((o) => o.order_id === selected) ?? list[0];
 
   return (
-    <div className="grid grid-cols-[400px_minmax(0,1fr)] items-start gap-4 px-6 py-5">
+    <div className="grid grid-cols-[320px_minmax(0,1fr)] items-start gap-4 px-6 py-5">
       {/* 导航栏吸顶、最多一屏高：内容少时按内容收缩，内容多时在栏内滚动，不强行撑满。 */}
       <aside className="sticky top-5 flex max-h-[calc(100vh-100px)] flex-col">
       <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <CardHeader
-          title="原单"
-          hint="结果未知的原单不重发，只按原身份查询"
+          title={
+            <>
+              原单
+              <Count n={orders.data?.total ?? 0} />
+            </>
+          }
+          hint="结果未知不重发，只按原身份查询"
           aside={orders.data && `读取于 ${beijingTime(orders.data.refreshed_at)}`}
         />
         <div className="grid grid-cols-4 gap-1 border-b p-2">
@@ -140,14 +150,16 @@ export function ExecutionPage() {
 
 function OrderDetail({ order, onChanged }: { order: Order; onChanged: () => void }) {
   const id = order.order_id;
-  const plan = usePoll((s) => api.plan(order.plan_id, s), [order.plan_id]);
-  const fills = usePoll((s) => api.fills(id, { limit: 200 }, s), [id]);
-  const evidence = usePoll((s) => api.evidence(id, { limit: 200 }, s), [id]);
+  const plan = usePoll((s) => api.plan(order.plan_id, s), [order.plan_id], PLAN_CHANGES);
+  const fills = usePoll((s) => api.fills(id, { limit: 200 }, s), [id], ORDER_CHANGES);
+  const evidence = usePoll((s) => api.evidence(id, { limit: 200 }, s), [id], ORDER_CHANGES);
   const query = useCommand(api.queryOrder);
   const cancel = useCommand(api.cancelOrder);
   const [recording, setRecording] = useState(order.reconciliation === "needs_evidence");
   const [label, tone] = RECON[order.reconciliation];
   const p = plan.data;
+  const fillItems = fills.data?.items ?? [];
+  const evidenceItems = evidence.data?.items ?? [];
   const cancellable = order.termination === "open" && (order.cancel_state === "none" || order.cancel_state === "rejected");
   const changed = () => (onChanged(), fills.refresh(), evidence.refresh());
 
@@ -221,25 +233,49 @@ function OrderDetail({ order, onChanged }: { order: Order; onChanged: () => void
         <ErrorLine error={query.error ?? cancel.error} className="mx-[18px] mb-3" />
       </Card>
 
+      {/* 两张明细卡等高：内容各自在卡内滚动，空状态居中，避免一侧撑高、另一侧留下大片空白。 */}
       <div className="grid grid-cols-2 gap-4">
-        <Card>
-          <CardHeader title="已入账成交" hint="核对后计入单元持仓与资金" />
-          <Table
-            head={["成交编号", "交易日", "股数", "金额"]}
-            rows={(fills.data?.items ?? []).map((f) => [
-              <span key="f" className="font-mono" title={f.fill_id}>
-                {f.broker_fill_id ?? shortId(f.fill_id, "F-")}
-              </span>,
-              f.trading_date,
-              shares(f.shares),
-              yuan(f.amount),
-            ])}
-          />
-          <Status poll={fills} empty="尚无入账成交" count={fills.data?.items.length} />
-        </Card>
-        <Card>
+        <Card className="flex h-80 flex-col overflow-hidden">
           <CardHeader
-            title="证据"
+            title={
+              <>
+                已入账成交
+                <Count n={fills.data?.total ?? 0} />
+              </>
+            }
+            hint="核对后计入单元持仓与资金"
+          />
+          {fillItems.length ? (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <Table
+                head={["成交编号", "交易日", "股数", "金额"]}
+                rows={fillItems.map((f) => [
+                  <span key="f" className="font-mono" title={f.fill_id}>
+                    {f.broker_fill_id ?? shortId(f.fill_id, "F-")}
+                  </span>,
+                  f.trading_date,
+                  shares(f.shares),
+                  yuan(f.amount),
+                ])}
+              />
+            </div>
+          ) : (
+            <PanelEmpty
+              poll={fills}
+              icon={Receipt}
+              title="尚无入账成交"
+              hint="补录券商证据并核对后，成交会出现在这里"
+            />
+          )}
+        </Card>
+        <Card className="flex h-80 flex-col overflow-hidden">
+          <CardHeader
+            title={
+              <>
+                证据
+                <Count n={evidence.data?.total ?? 0} />
+              </>
+            }
             hint="券商回报、终端截图等来源的观察记录"
             aside={
               !recording && (
@@ -250,12 +286,20 @@ function OrderDetail({ order, onChanged }: { order: Order; onChanged: () => void
               )
             }
           />
-          <ul>
-            {(evidence.data?.items ?? []).map((e) => (
-              <EvidenceLine key={e.evidence_id} e={e} />
-            ))}
-          </ul>
-          <Status poll={evidence} empty="尚无证据" count={evidence.data?.items.length} />
+          {evidenceItems.length ? (
+            <ul className="min-h-0 flex-1 overflow-y-auto">
+              {evidenceItems.map((e) => (
+                <EvidenceLine key={e.evidence_id} e={e} />
+              ))}
+            </ul>
+          ) : (
+            <PanelEmpty
+              poll={evidence}
+              icon={FileSearch}
+              title="尚无证据"
+              hint={recording ? "在下方补录券商回报或终端截图" : "点右上角「补录」记录券商回报或终端截图"}
+            />
+          )}
         </Card>
       </div>
 
@@ -276,10 +320,10 @@ function OrderDetail({ order, onChanged }: { order: Order; onChanged: () => void
 function EvidenceLine({ e }: { e: Evidence }) {
   return (
     <li className="border-b border-border-soft px-4 py-2.5 last:border-b-0">
-      <div className="flex items-center gap-2 text-xs">
-        <b className="font-semibold">{FACT[e.fact]}</b>
-        <span className="text-2xs text-faint">{e.trading_date}</span>
-        <span className="ml-auto text-2xs text-faint">观察于 {beijingDateTime(e.observed_at)}</span>
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
+        <b className="font-semibold whitespace-nowrap">{FACT[e.fact]}</b>
+        <span className="whitespace-nowrap text-2xs text-faint">{e.trading_date}</span>
+        <span className="ml-auto whitespace-nowrap text-2xs text-faint">观察于 {beijingDateTime(e.observed_at)}</span>
       </div>
       <p className="mt-0.5 truncate text-2xs text-muted-foreground">
         累计 {e.cumulative_shares ?? UNKNOWN} 股 · {e.cumulative_amount ? `${yuan(e.cumulative_amount)} 元` : "金额未知"}
@@ -469,6 +513,47 @@ function Figure({ label, value, unit, big }: { label: string; value: string; uni
         {value}
         {unit && <em className="ml-0.5 text-2xs font-normal text-faint not-italic">{unit}</em>}
       </b>
+    </div>
+  );
+}
+
+/** 卡片头里的条目数，与交易单元、待处理队列的计数样式一致。 */
+function Count({ n }: { n: number }) {
+  return (
+    <span className="inline-grid h-[17px] min-w-[18px] place-items-center rounded-[5px] border bg-overlay/5 px-1.5 text-2xs font-medium text-muted-foreground">
+      {n}
+    </span>
+  );
+}
+
+/** 卡片空态：居中说明没有记录和下一步操作；读取中、读取失败也占同一位置，避免布局跳动。 */
+function PanelEmpty({
+  poll,
+  icon: Icon,
+  title,
+  hint,
+}: {
+  poll: { error: ApiError | undefined; loading: boolean };
+  icon: LucideIcon;
+  title: string;
+  hint: string;
+}) {
+  if (poll.loading || poll.error) {
+    return (
+      <p className="grid min-h-0 flex-1 place-items-center px-4 text-2xs text-faint">
+        {poll.loading ? "读取中…" : <span className="text-warn-fg">{poll.error?.problem.message}</span>}
+      </p>
+    );
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 text-center">
+      <span className="grid size-9 place-items-center rounded-lg border bg-inset text-faint">
+        <Icon className="size-4" strokeWidth={1.6} />
+      </span>
+      <div>
+        <p className="text-xs font-medium text-muted-foreground">{title}</p>
+        <p className="mt-0.5 text-2xs text-faint">{hint}</p>
+      </div>
     </div>
   );
 }

@@ -2,6 +2,7 @@
 工作台离线主线。只在 HTTP、SDK 原生响应、窗口控件和时钟边界替换外部世界。
 """
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
@@ -13,29 +14,24 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
-import pytest
 from fastapi.testclient import TestClient
-from trading_terminal_xiadan.plugin import XiadanPlugin, XiadanSession
 
-from app.host import open_workbench
+from app.host import _schema, open_workbench
+from execution_rules.store import PLANS
+from management.workbench_events import ChangeFeed
 from storage.workbench import WorkbenchDatabase
+from storage.workbench_settings import Settings
+from tests.terminal_fake import Control, OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_workbench_data import payload
 from tests.test_workbench_execution import Clock
-from tests.test_workbench_xiadan import Control
 
 BASE = "http://127.0.0.1:9001"
 
 
 class Window(Control):
-    holdings = ""
-
-    def table(self, page, context):
-        result = super().table(page, context)
-        return result + self.holdings if page == "资金股票" else result
-
-    def send(self, command, context):
-        super().send(command, context)
-        return "委托编号：" + (command.split()[-1] if command.startswith("cancel ") else f"{len(self.commands):04d}")
+    def send(self, request, context):
+        self.contract = f"{len(self.commands) + 1:04d}"
+        return super().send(request, context)
 
 
 class Scene:
@@ -45,11 +41,11 @@ class Scene:
         self.window = Window(self.clock)
         window = self.window
 
-        class OfflinePlugin(XiadanPlugin):
-            def create(self, config, clock):
-                return XiadanSession(str(config["account_id"]), clock, control=window)
+        class ScenePlugin(OfflinePlugin):
+            def __init__(self, config, clock):
+                super().__init__(config, clock, control=window)
 
-        self.plugin = OfflinePlugin()
+        self.plugin = ScenePlugin
         self.auction_codes = ["000001", "000002", "000001"]
         self.pending = set()
         self.requests = []
@@ -71,10 +67,10 @@ class Scene:
         self.sdk.limits.special.return_value = Row(
             start_index=0, count=2, records=[record(c, limit_up_price=11, limit_down_price=9) for c in codes]
         )
-        with self.open():
-            self.call("PUT", "connections/gushi/credential", {"secret": "offline"})
-            self.call("PUT", "connections/xiadan", {"endpoint": str(path.parent / "xiadan.exe")})
-            self.call("PUT", "connections/xiadan/credential", {"secret": "test"})
+        settings = Settings(WorkbenchDatabase.initialize(path, _schema))
+        settings.update("gushi", "secret", "offline", "source", "credential")
+        settings.update("xiadan", "endpoint", str(path.parent / "xiadan.exe"), "terminal", "configure")
+        settings.update("xiadan", "secret", "test", "account", "credential")
 
     def source(self, request):
         key = request.url.params["strategy"]
@@ -86,7 +82,7 @@ class Scene:
         return httpx.Response(200, json=result)
 
     @contextmanager
-    def open(self, path=None):
+    def open(self, path=None, *, change_feed: ChangeFeed | None = None):
         with (
             open_workbench(
                 path or self.path,
@@ -95,6 +91,7 @@ class Scene:
                 transport=httpx.MockTransport(self.source),
                 client=self.sdk,
                 terminal_plugins=(self.plugin,),
+                change_feed=change_feed,
             ) as app,
             TestClient(
                 app, base_url=BASE + "/api/workbench/", client=("127.0.0.1", 1122), headers={"Origin": BASE}
@@ -117,7 +114,7 @@ class Scene:
             {"commission_rate": "0.001", "minimum_commission": "5", "buy_tax_rate": "0", "sell_tax_rate": "0.001"},
         )
         unit = self.call("POST", "units", {"name": name, "max_holdings": 2, "allocation": "equal_batch"})["unit_id"]
-        account = self.call("GET", "account")
+        account = self.call("POST", "account/refresh")
         aid = self.call(
             "POST",
             "allocations",
@@ -171,7 +168,7 @@ class Scene:
         )
         return {
             "formula_id": "value",
-            "output": "值",
+            "outputs": ["值"],
             "parameters": {},
             "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
         }
@@ -186,6 +183,56 @@ def trade(unit=None, priority=0, confirmation="manual"):
     return {"kind": "buy", "unit_id": unit, "rule": rule} if unit else {"kind": "sell", "rule": rule}
 
 
+def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    db = WorkbenchDatabase.open(scene.path)
+    feed = ChangeFeed()
+    with scene.open(change_feed=feed) as s:
+        unit = s.setup_unit("到期测试", 6000)
+        wid, rev = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
+        s.run(wid, rev)
+        with db.read() as tx:
+            plans = PLANS.select(tx, status="pending")
+        assert plans
+
+        async def observe_expiry() -> None:
+            stream = feed.stream()
+            try:
+                assert await anext(stream) == ": connected\n\n"
+                s.clock.at = max(plan.deadline for plan in plans)
+                change = await asyncio.wait_for(anext(stream), timeout=3)
+                assert change == 'event: change\ndata: ["plans"]\n\n'
+                with db.read() as tx:
+                    for plan in plans:
+                        saved = PLANS.get(tx, plan.plan_id)
+                        assert (saved.status, saved.reason) == ("invalid", "固定计划已过期")
+                assert not s.window.commands
+            finally:
+                await stream.aclose()
+
+        asyncio.run(observe_expiry())
+
+
+def test_unauthorized_trade_round_records_why_no_plan_was_created(tmp_path: Path):
+    scene = Scene(tmp_path / "live")
+    with scene.open() as s:
+        unit = s.setup_unit("候选单元", 6000)
+        wid, rev = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
+        s.call("PUT", f"workflows/{wid}/authorization", {"authorized": False})
+
+        rid = s.run(wid, rev)
+        result = next(r for r in s.call("GET", f"runs/{rid}/results")["items"] if r["node_id"] == "buy")
+        assert (result["status"], result["total"], result["problem"]) == ("succeeded", 2, None)
+        assert result["submission_problem"]["code"] == "unauthorized"
+        assert s.call("GET", f"results/{result['result_id']}/members")["total"] == 2
+        assert s.call("GET", f"batches?run_id={rid}")["total"] == 0
+        assert not s.window.commands
+
+        s.call("PUT", f"workflows/{wid}/authorization", {"authorized": True})
+        states = s.call("GET", f"runs/{rid}/results")["items"]
+        assert next(r for r in states if r["node_id"] == "buy")["submission_problem"] == result["submission_problem"]
+
+
 def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
     scene = Scene(tmp_path / "live")
     with scene.open() as s:
@@ -197,7 +244,14 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
             "union": {"kind": "set", "operation": "union", "primary_node_id": None},
             "filter": {
                 "kind": "filter",
-                "conditions": [{"value": use, "operator": "ge", "threshold": 10}],
+                "conditions": [
+                    {
+                        "kind": "formula",
+                        "use": use,
+                        "comparisons": {"值": {"operator": "ge", "threshold": 10}},
+                        "combine": "all",
+                    }
+                ],
                 "combine": "all",
             },
             "sort": {
@@ -249,7 +303,7 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
 def test_two_units_sell_partial_duplicate_and_late_fill(tmp_path: Path):
     scene = Scene(tmp_path / "live")
     with scene.open() as s:
-        s.window.holdings = "000001\tSZ\t500\t500\n"
+        s.window.holdings = (position_fact("000001", "SZ", "500", "500"),)
 
         def lot(n, amount, day):
             return [
@@ -280,17 +334,67 @@ def test_two_units_sell_partial_duplicate_and_late_fill(tmp_path: Path):
         order = s.call("POST", "plans/" + plans[a]["plan_id"] + "/confirm")
         oid = "orders/" + order["order_id"]
         assert s.window.commands == ["sell 000001 10.00 300 -notip"]
-        header = s.window.orders
-        row = "000001\tSZ\t卖出\t0001\t20261120\t300\t"
-        s.window.orders = header + row + "100\t10.00\t已报\t0\t1000\n"
-        s.window.fills += "000001\tSZ\t卖出\t0001\t20261120\t20261120\tf1\t100\t1000\n"
+        s.window.orders = (
+            order_fact(
+                "000001",
+                "SZ",
+                "卖出",
+                "0001",
+                "20261120",
+                quantity="300",
+                filled="100",
+                price="10.00",
+                status="已报",
+                cancelled="0",
+                amount="1000",
+            ),
+        )
+        s.window.fills += (
+            fill_fact(
+                "000001",
+                "SZ",
+                "卖出",
+                "0001",
+                "20261120",
+                filled_day="20261120",
+                identity="f1",
+                quantity="100",
+                amount="1000",
+            ),
+        )
         for _ in range(2):
             assert s.call("POST", oid + "/query")["filled_shares"] == 100
         assert Decimal(s.call("GET", "units/" + a)["cash"]) == 994
         assert s.call("POST", oid + "/cancel")["cancel_state"] == "requested"
-        s.window.orders = header + row + "200\t10.00\t已撤\t100\t2000\n"
+        s.window.orders = (
+            order_fact(
+                "000001",
+                "SZ",
+                "卖出",
+                "0001",
+                "20261120",
+                quantity="300",
+                filled="200",
+                price="10.00",
+                status="已撤",
+                cancelled="100",
+                amount="2000",
+            ),
+        )
         assert s.call("POST", oid + "/query")["reconciliation"] == "needs_evidence"
-        s.window.fills += "000001\tSZ\t卖出\t0001\t20261120\t20261120\tf2\t100\t1000\n"
+        s.window.fills += (
+            fill_fact(
+                "000001",
+                "SZ",
+                "卖出",
+                "0001",
+                "20261120",
+                filled_day="20261120",
+                identity="f2",
+                quantity="100",
+                amount="1000",
+            ),
+        )
         final = s.call("POST", oid + "/query")
         assert final["reconciliation"] == "reconciled" and Decimal(final["calculated_fee"]) == 7
         assert s.call("GET", oid + "/fills")["total"] == 2
@@ -302,26 +406,15 @@ def test_two_units_sell_partial_duplicate_and_late_fill(tmp_path: Path):
         ] == [(100, 0, 8), (200, 0, 11)]
 
 
-@pytest.mark.parametrize("final_first", [True, False])
-@pytest.mark.parametrize(("side", "detail_amount"), [("卖出", 5000), ("卖出", 600), ("买入", 450)])
-def test_final_amount_constrains_partial_details_across_reports(tmp_path: Path, side, detail_amount, final_first):
+def test_conflicting_fill_api_returns_invalid_without_changing_assets(tmp_path: Path) -> None:
+    """
+    保留一条 HTTP 冲突映射和回滚接线检查；金额及顺序组合在服务层验证。
+    """
     scene = Scene(tmp_path / "live")
     with scene.open() as s:
-        if side == "卖出":
-            s.window.holdings = "000001\tSZ\t200\t200\n"
-            lot = {
-                "security": {"market": "SZ", "code": "000001"},
-                "shares": 200,
-                "amount": 1800,
-                "fee": 0,
-                "bought": "2026-11-19",
-            }
-            unit = s.setup_unit("卖方", 0, [lot])
-            nodes = {"input": {"kind": "positions", "unit_ids": [unit]}, "trade": trade()}
-        else:
-            s.auction_codes = ["000001"]
-            unit = s.setup_unit("买方", 2005)
-            nodes = {"input": source("auction_long"), "trade": trade(unit)}
+        s.auction_codes = ["000001"]
+        unit = s.setup_unit("买方", 2005)
+        nodes = {"input": source("auction_long"), "trade": trade(unit)}
         s.run(*s.graph(nodes, [("input", "trade")]))
         (plan,) = s.call("GET", "plans")["items"]
         assert plan["shares"] == 200 and Decimal(plan["limit_price"]) == 10
@@ -333,7 +426,7 @@ def test_final_amount_constrains_partial_details_across_reports(tmp_path: Path, 
             "trading_date": "2026-11-20",
             "fill_id": "F1",
             "shares": 50,
-            "amount": detail_amount,
+            "amount": 450,
         }
         detail = {
             "order_id": oid,
@@ -347,7 +440,21 @@ def test_final_amount_constrains_partial_details_across_reports(tmp_path: Path, 
             "cancelled_shares": None,
             "fills": [fill],
         }
-        final_row = f"000001\tSZ\t{side}\t0001\t20261120\t200\t200\t10\t已成\t0\t2000\n"
+        final_row = (
+            order_fact(
+                "000001",
+                "SZ",
+                "买入",
+                "0001",
+                "20261120",
+                quantity=200,
+                filled=200,
+                price=10,
+                status="已成",
+                cancelled=0,
+                amount=2000,
+            ),
+        )
 
         def state():
             return (
@@ -356,17 +463,11 @@ def test_final_amount_constrains_partial_details_across_reports(tmp_path: Path, 
                 [s.call("GET", key)["items"] for key in ("lots", "positions", "reservations", path + "/fills")],
             )
 
-        if final_first:
-            s.window.orders += final_row
-            observed = s.call("POST", path + "/query")
-            assert (observed["reconciliation"], observed["filled_shares"]) == ("needs_evidence", 0)
-            action, body = "evidence", {"json": detail}
-        else:
-            assert s.call("POST", path + "/evidence", detail)["filled_shares"] == 50
-            s.window.orders += final_row
-            action, body = "query", {}
+        s.window.orders += final_row
+        observed = s.call("POST", path + "/query")
+        assert (observed["reconciliation"], observed["filled_shares"]) == ("needs_evidence", 0)
         before = state()
-        response = s.http.post(f"{path}/{action}", headers={"Idempotency-Key": "conflict"}, **body)
+        response = s.http.post(f"{path}/evidence", headers={"Idempotency-Key": "conflict"}, json=detail)
         assert response.status_code == 422 and response.json()["code"] == "invalid"
         assert state() == before
 

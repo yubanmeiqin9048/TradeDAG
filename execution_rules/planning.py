@@ -15,12 +15,15 @@ from pydantic import TypeAdapter
 from contracts.common import Clock, PositionKey, Problem, Rejected, Security, Side
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.execution import Batch, Intent, Plan, TradingTerminal
-from contracts.ledger import AccountSnapshot, Ledger
+from contracts.ledger import AccountSnapshot, Ledger, submission_blockers
 from contracts.runtime import UnitOfWork
 from contracts.workflows import WorkflowGate
 
 from .rules import BEIJING, buy_quantity, phase_end, price_at, sell_quantity
 from .store import BATCHES, ORDERS, PLANS
+
+# 超期失效的统一原因；列表筛选与界面展示复用，避免各处文案不一致。
+EXPIRED_REASON = "固定计划已过期"
 
 
 class Planner:
@@ -138,7 +141,8 @@ class Planner:
         disputed = {row[0] for row in tx.execute("SELECT DISTINCT unit_id FROM ex_dispute")}
         for (pos, side), sources in groups.items():
             u = units.get(pos.unit_id)
-            if not u or u.archived or u.blockers or pos.unit_id in disputed or (pos, side) in busy:
+            blockers = () if u is None else submission_blockers(u.blockers, side)
+            if not u or u.archived or blockers or pos.unit_id in disputed or (pos, side) in busy:
                 continue
             if side == "buy":
                 if (
@@ -150,7 +154,7 @@ class Planner:
                 selected[u.unit_id] += 1
             chosen.append(sources)
         fee = self.ledger.fee_rule(tx)
-        account_cash = self.ledger.available_cash(tx, account)
+        account_cash = self.ledger.available_cash(tx, account) if account.available_cash is not None else None
         sold: Counter[Security] = Counter()
         plans = []
         try:
@@ -198,6 +202,8 @@ class Planner:
                 amount = price * shares
                 cost = self.ledger.cumulative_fee(fee, side, amount)
                 if side == "buy":
+                    if account_cash is None:
+                        raise Rejected(Problem("read_failed", "买入等待有效现金证据"))
                     if amount + cost > account_cash:
                         raise Rejected(Problem("insufficient_assets", "账户可用资金不足"))
                     account_cash -= amount + cost
@@ -231,7 +237,7 @@ class Planner:
         for status in ("pending", "authorized"):
             for p in PLANS.select(tx, status=status):
                 if p.deadline <= now:
-                    PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason="固定计划已过期"))
+                    PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason=EXPIRED_REASON))
 
     def invalidate_unsent(self, tx: Connection, workflow_id: str, reason: str) -> None:
         """

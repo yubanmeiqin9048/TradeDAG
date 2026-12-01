@@ -452,12 +452,12 @@ function OutRow({ o, readOnly, onChange }: { o: Out; readOnly: boolean; onChange
   if (readOnly)
     return (
       <>
-        {/* 名称与类型并排，避免徽标被推到行尾、中间留出大片空白。 */}
-        <span className="col-span-2 flex h-8 items-center gap-2">
-          <span className="truncate font-mono text-xs text-body">{o.name}</span>
-          <span title={KIND_HINT[o.kind]}>
-            <Badge tone={o.kind === "signal" ? "live" : "mute"}>{o.kind === "signal" ? "信号" : "数值"}</Badge>
-          </span>
+        {/* 名称与类型各占一列，和表头共用栅格，避免徽标紧跟名称导致与「类型」列错位。 */}
+        <span className="flex h-8 items-center truncate font-mono text-xs text-body" title={o.name}>
+          {o.name}
+        </span>
+        <span className="flex h-8 items-center" title={KIND_HINT[o.kind]}>
+          <Badge tone={o.kind === "signal" ? "live" : "mute"}>{o.kind === "signal" ? "信号" : "数值"}</Badge>
         </span>
       </>
     );
@@ -504,7 +504,7 @@ function TrialCard({ def }: { def: Definition }) {
           const parameters = Object.fromEntries(def.parameters.map((p) => [p.name, params[p.name] ?? p.default]));
           const r = await trial.run({
             definition: def,
-            use: { formula_id: def.formula_id, output: outName, parameters, inputs },
+            use: { formula_id: def.formula_id, outputs: [outName], parameters, inputs },
             subject: { market, code },
           });
           if (r) setResult(r);
@@ -595,7 +595,7 @@ function TrialCard({ def }: { def: Definition }) {
                 {code} · {outName}
               </span>
               <b className="font-mono text-[17px] font-semibold">
-                {kind === "signal" ? (result.value ? "1 · 触发" : "0 · 未触发") : result.value}
+                {kind === "signal" ? (result.outputs[result.use.outputs[0]] ? "1 · 触发" : "0 · 未触发") : result.outputs[result.use.outputs[0]]}
               </b>
               <span className="truncate text-2xs text-faint">
                 输入 {result.inputs.map((s) => `${s.source} ${s.trading_date}`).join("；") || "—"}
@@ -691,7 +691,7 @@ function ReferencesCard({ formulaId }: { formulaId: string }) {
               {shortId(r.revision_id, "r-")} · {r.node_id}
             </span>
             <span className="ml-auto text-2xs text-muted-foreground">
-              {r.use.output} · {PERIOD[r.use.inputs.period]} · {r.context === "candidate" ? "候选" : "持仓"}
+              {r.use.outputs.join("、")} · {PERIOD[r.use.inputs.period]} · {r.context === "candidate" ? "候选" : "持仓"}
             </span>
           </li>
         ))}

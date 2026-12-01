@@ -10,11 +10,22 @@ from decimal import Decimal
 from sqlite3 import Connection
 from typing import TYPE_CHECKING, Literal, Protocol
 
-from .common import PositionKey, Security
+from .common import PositionKey, Security, Side
 from .formulas import PositionContext
 
 if TYPE_CHECKING:
     from .execution import Fill, Plan
+
+
+CASH_UNAVAILABLE = "现金证据暂不可用"
+CASH_DEFICIT = "账户资金少于已归属现金"
+
+
+def submission_blockers(blockers: tuple[str, ...], side: Side) -> tuple[str, ...]:
+    """
+    旧账本差异原因原文保留兼容；现金差异仅限制买入，两处准入共享同一口径。
+    """
+    return tuple(reason for reason in blockers if side == "buy" or reason not in (CASH_UNAVAILABLE, CASH_DEFICIT))
 
 
 @dataclass(frozen=True)
@@ -86,12 +97,43 @@ class FeeRule:
 @dataclass(frozen=True)
 class AccountHolding:
     """
-    外部账户持有及当前可卖量；不推断单元归属。
+    外部账户持有及当前可卖量；冻结卖出份额来自逐单证据，用于区分成熟与当日批次。
     """
 
     security: Security
     shares: int
     sellable_shares: int
+    frozen_sell_shares: int = 0
+
+
+@dataclass(frozen=True)
+class ExternalAllocation:
+    """
+    人工成交固定分摊；空单元表示未分配，金额及规则计算费用为元，不是券商实收费用。
+    """
+
+    unit_id: str
+    shares: int
+    amount: Decimal
+    calculated_fee: Decimal
+    cash_delta: Decimal
+
+
+@dataclass(frozen=True)
+class ExternalTrade:
+    """
+    已核对入账的人工成交及固定归属；原始合同与成交编号保持前导零。
+    """
+
+    identity: str
+    order_date: date
+    contract_number: str
+    fill_date: date
+    fill_id: str
+    security: Security
+    side: Side
+    occurred_at: datetime
+    allocations: tuple[ExternalAllocation, ...]
 
 
 @dataclass(frozen=True)
@@ -108,15 +150,18 @@ class AccountFreeze:
 @dataclass(frozen=True)
 class AccountSnapshot:
     """
-    已采集的账户可用资金和持仓；与本地原单预占交叉核对，不重复扣冻结。
+    已采集的账户可用资金和持仓；现金未知时两个金额均为空，卖出可独立使用持仓。
+    resource_revision 是采集前的本地资源版本；预占事务拒绝跨成交或释放的旧证据。
+    resource_revision=None 仅用于旧持久化记录及不复用快照的合同适配器；正式终端始终提供版本。
     """
 
     account_snapshot_id: str
     received_at: datetime
-    available_cash: Decimal
+    available_cash: Decimal | None
     holdings: tuple[AccountHolding, ...]
-    frozen_cash: Decimal
+    frozen_cash: Decimal | None
     order_freezes: tuple[AccountFreeze, ...] = ()
+    resource_revision: int | None = None
 
 
 @dataclass(frozen=True)

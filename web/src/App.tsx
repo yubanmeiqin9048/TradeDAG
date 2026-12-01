@@ -1,4 +1,5 @@
 import { NAV, Shell } from "@/components/shell";
+import { LiveProvider } from "@/hooks/use-live";
 import { useRoute } from "@/hooks/use-route";
 import { ExecutionPage } from "@/pages/execution";
 import { FormulasPage } from "@/pages/formulas";
@@ -11,22 +12,24 @@ import { WorkflowsPage } from "@/pages/workflows";
 export function App() {
   const route = useRoute();
   return (
-    <Shell route={route}>
-      {route === "pending" ? (
-        <PendingPage />
-      ) : route === "system" ? (
-        <SystemPage />
-      ) : route === "units" ? (
-        <UnitsPage />
-      ) : route === "execution" ? (
-        <ExecutionPage />
-      ) : route === "workflows" ? (
-        <WorkflowsPage />
-      ) : route === "formulas" ? (
-        <FormulasPage />
-      ) : (
-        <Placeholder title={NAV.find((n) => n.id === route)?.label ?? ""} />
-      )}
-    </Shell>
+    <LiveProvider>
+      <Shell route={route}>
+        {route === "pending" ? (
+          <PendingPage />
+        ) : route === "system" ? (
+          <SystemPage />
+        ) : route === "units" ? (
+          <UnitsPage />
+        ) : route === "execution" ? (
+          <ExecutionPage />
+        ) : route === "workflows" ? (
+          <WorkflowsPage />
+        ) : route === "formulas" ? (
+          <FormulasPage />
+        ) : (
+          <Placeholder title={NAV.find((n) => n.id === route)?.label ?? ""} />
+        )}
+      </Shell>
+    </LiveProvider>
   );
 }

@@ -8,6 +8,7 @@ from pydantic import TypeAdapter
 
 from contracts.common import Problem, Rejected
 from contracts.execution import Batch, BookedFill, Order, OrderEvidence, Plan
+from storage.account_state import install_resource_triggers
 
 
 class Records[T]:
@@ -82,3 +83,4 @@ def initialize_schema(tx: Connection) -> None:
     tx.execute(
         "CREATE TABLE IF NOT EXISTS ex_decision(batch_id TEXT REFERENCES ex_batch(id),intent_id TEXT,reason TEXT NOT NULL,basis TEXT NOT NULL,PRIMARY KEY(batch_id,intent_id))"
     )
+    install_resource_triggers(tx)

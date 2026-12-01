@@ -15,12 +15,24 @@ from pydantic import TypeAdapter
 from contracts.common import Clock, Problem, Rejected, market_for
 from contracts.data import MarketData
 from contracts.execution import Plan, TradingTerminal
-from contracts.ledger import AccountHolding, AccountSnapshot, FeeRule, Reservation, Unit, UnitConfig
+from contracts.ledger import (
+    CASH_DEFICIT,
+    CASH_UNAVAILABLE,
+    AccountHolding,
+    AccountSnapshot,
+    FeeRule,
+    Reservation,
+    Unit,
+    UnitConfig,
+    submission_blockers,
+)
 from contracts.runtime import UnitOfWork
 from management.workbench_forms import Allocation, AllocationView, Unassigned
+from storage.account_state import resource_revision
 
 from .book import BEIJING, ZERO
-from .settlement import Settlement, check_rule
+from .external import ExternalSettlement
+from .settlement import check_rule
 
 
 def _json(value: object) -> str:
@@ -36,7 +48,7 @@ def _check_config(config: UnitConfig) -> None:
         raise Rejected(Problem("invalid", "单元名称、名额或分配方式无效"))
 
 
-class WorkbenchLedger(Settlement):
+class WorkbenchLedger(ExternalSettlement):
     """
     账户证据与日历由组装方注入；构造时不访问终端或数据库。
     """
@@ -55,6 +67,7 @@ class WorkbenchLedger(Settlement):
         self.terminal = terminal
         self.clock = clock
         self.unit_references = unit_references
+        self.invalidate_account: Callable[[], None] | None = None
 
     def _replay[T](self, tx: Connection, op: str, target: str, key: str, body: object, model: type[T]) -> T | None:
         if not key.strip():
@@ -185,10 +198,13 @@ class WorkbenchLedger(Settlement):
         units = self.units(tx, ())
         owned_cash = sum((u.cash for u in units), ZERO)
         differences = defaultdict(list)
-        if account.available_cash + account.frozen_cash < owned_cash:
+        if account.available_cash is None or account.frozen_cash is None:
+            for u in units:
+                differences[u.unit_id].append(CASH_UNAVAILABLE)
+        elif account.available_cash + account.frozen_cash < owned_cash:
             for u in units:
                 if u.cash:
-                    differences[u.unit_id].append("账户资金少于已归属现金")
+                    differences[u.unit_id].append(CASH_DEFICIT)
         cash = max(ZERO, cash - sum((u.cash - u.reserved_cash for u in units), ZERO))
         owned = Counter()
         owned_sellable = Counter()
@@ -208,12 +224,14 @@ class WorkbenchLedger(Settlement):
         )
         return Unassigned(
             account_snapshot_id=account.account_snapshot_id,
-            cash=cash,
+            cash=cash if account.available_cash is not None else None,
             holdings=holdings,
             differences=tuple(sorted({reason for reasons in differences.values() for reason in reasons})),
         ), differences
 
     def _observe(self, tx: Connection, snapshot: AccountSnapshot, posting_number: int | None = None) -> Unassigned:
+        if snapshot.resource_revision is not None and snapshot.resource_revision != resource_revision(tx):
+            raise Rejected(Problem("busy", "账户证据之后有资源变化，请重新读取"))
         if posting_number is not None and posting_number != self._posting_number(tx):
             raise Rejected(Problem("busy", "账户采集期间有新成交入账，请重新读取"))
         assets, differences = self._assets(tx, snapshot)
@@ -240,6 +258,43 @@ class WorkbenchLedger(Settlement):
             self._observe(tx, *snapshot)
         return snapshot[0]
 
+    def latest_account(self) -> AccountSnapshot:
+        """
+        页面只读最近保存的证据，未采集时明确返回缺失，不触发终端。
+        """
+        with self.uow.read() as tx:
+            row = tx.execute("SELECT snapshot FROM wb_account ORDER BY rowid DESC LIMIT 1").fetchone()
+        if row is None:
+            raise Rejected(Problem("read_failed", "尚无账户快照，请主动刷新"))
+        return TypeAdapter(AccountSnapshot).validate_json(row[0])
+
+    def refresh_account(self) -> AccountSnapshot:
+        """
+        主动刷新使旧缓存失效，然后采集并保存新事实。
+        """
+        if self.invalidate_account is not None:
+            self.invalidate_account()
+        return self.account_snapshot()
+
+    def latest_unassigned(self) -> Unassigned:
+        """
+        使用已保存账户事实展示未分配资产，陈旧时间由账户快照一并展示。
+        """
+        snapshot = self.latest_account()
+        with self.uow.read() as tx:
+            return self._assets(tx, snapshot)[0]
+
+    def reconcile_differences(self, tx: Connection, account: AccountSnapshot) -> None:
+        """
+        成交归属完成后按同事务最新账本重算差异，解除已经配平的旧单元阻断。
+        """
+        _, differences = self._assets(tx, account)
+        tx.execute("DELETE FROM wb_difference")
+        tx.executemany(
+            "INSERT INTO wb_difference VALUES(?,?)",
+            ((uid, reason) for uid, reasons in differences.items() for reason in reasons),
+        )
+
     def unassigned_assets(self) -> Unassigned:
         """
         对新取得的账户快照与所有单元作差，不按外部余额改写单元现金。
@@ -255,6 +310,8 @@ class WorkbenchLedger(Settlement):
             raise Rejected(Problem("blocked", "单元已归档或有待核对资产差异"))
         if not request.cash and not request.lots:
             raise Rejected(Problem("invalid", "归属必须指定现金或批次"))
+        if assets.cash is None:
+            raise Rejected(Problem("read_failed", "归属等待有效现金证据"))
         if request.cash > assets.cash:
             raise Rejected(Problem("insufficient_assets", "未分配现金不足"))
         holdings = {h.security: h for h in assets.holdings}
@@ -363,6 +420,29 @@ class WorkbenchLedger(Settlement):
                         str(lot.fee),
                     ),
                 )
+            baseline = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
+            if baseline:
+                remaining_cash = Decimal(baseline[0]) - request.cash
+                if remaining_cash < 0:
+                    raise Rejected(Problem("blocked", "归属超出已核对未分配现金，请重新同步账户"))
+                tx.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(remaining_cash),))
+                for lot in request.lots:
+                    remaining = lot.shares
+                    rows = tx.execute(
+                        "SELECT id,shares FROM wb_external_lot WHERE market=? AND code=? AND (bought<?)=? AND shares>0 ORDER BY bought,rowid",
+                        (
+                            lot.security.market,
+                            lot.security.code,
+                            self.clock.now().astimezone(BEIJING).date().isoformat(),
+                            int(lot.bought < self.clock.now().astimezone(BEIJING).date()),
+                        ),
+                    ).fetchall()
+                    for lid, quantity in rows:
+                        take = min(remaining, quantity)
+                        tx.execute("UPDATE wb_external_lot SET shares=shares-? WHERE id=?", (take, lid))
+                        remaining -= take
+                    if remaining:
+                        raise Rejected(Problem("blocked", "归属超出已核对未分配批次"))
             tx.execute(
                 "UPDATE wb_allocation SET status='confirmed',confirmed_snapshot=? WHERE id=?",
                 (fresh[0].account_snapshot_id, allocation_id),
@@ -421,7 +501,8 @@ class WorkbenchLedger(Settlement):
             raise Rejected(Problem("invalid", "固定计划预估费用与规则不符"))
         self._observe(tx, account)
         unit = self.get_unit(tx, key)
-        if unit.archived or unit.blockers:
+        blockers = submission_blockers(unit.blockers, side)
+        if unit.archived or blockers:
             raise Rejected(Problem("blocked", "单元已归档或存在待核对差异"))
         rs = [r for r in self.reservations(tx, ()) if r.status == "active" and r.position.security == pos.security]
         if any((r.shares > 0) == (side == "buy") for r in rs):

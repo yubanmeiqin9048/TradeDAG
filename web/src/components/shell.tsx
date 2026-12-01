@@ -46,7 +46,9 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
   const now = useNow();
   const theme = useTheme();
   const status = usePoll((signal) => api.status(signal), []);
-  const pending = usePoll((signal) => api.plans({ status: "pending", limit: 1 }, signal), []);
+  const pending = usePoll((signal) => api.plans({ status: "pending", limit: 1 }, signal), [], {
+    topics: ["plans"],
+  });
   const calendar = status.data?.find((s) => s.service === "calendar");
   const tradeDay = calendar?.state === "open" ? true : calendar?.state === "closed" ? false : undefined;
   const [sessionLabel, sessionTone] = session(beijingSeconds(new Date(now)), tradeDay);

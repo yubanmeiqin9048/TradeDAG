@@ -6,6 +6,7 @@ import {
   removeNode,
   validate,
   type DraftNode,
+  type Comparison,
   type Graph,
   type NodeConfig,
 } from "./graph";
@@ -22,7 +23,7 @@ const edge = (a: string, b: string) => ({
   source_node_id: a,
   target_node_id: b,
 });
-const use = { ...emptyUse(), formula_id: "f", output: "o" };
+const use = { ...emptyUse(), formula_id: "f", outputs: ["o"] };
 
 function chain(): Graph {
   return {
@@ -38,7 +39,7 @@ function chain(): Graph {
         kind: "filter",
         combine: "all",
         conditions: [
-          { value: "rank", operator: "le", threshold: 3, upper: null },
+          { kind: "scalar", value: "rank", comparison: { operator: "le", threshold: 3, upper: null } },
         ],
       }),
       node("take", { kind: "take", count: 2 }),
@@ -54,8 +55,45 @@ function chain(): Graph {
 }
 
 describe("图本地校验", () => {
+  it("多输出条件不拆项，空选择和重复输出在保存前被拒绝", () => {
+    const g = chain();
+    const selection = { ...use, outputs: ["甲", "乙"] };
+    g.nodes[2] = node("flt", {
+      kind: "filter", combine: "any", conditions: [{
+        kind: "formula", use: selection, comparisons: {
+          甲: { operator: "gt", threshold: 0, upper: null },
+          乙: { operator: "between", threshold: -1, upper: 1 },
+        }, combine: "all",
+      }],
+    });
+    expect(validate(g)).toEqual([]);
+    for (const outputs of [[], ["甲", "甲"]]) {
+      selection.outputs = outputs;
+      expect(validate(g)).toContainEqual({ message: "须选择公式与输出", field: "use", node_id: "flt" });
+    }
+  });
+
   it("合法链路无问题", () => {
     expect(validate(chain())).toEqual([]);
+  });
+
+  it("比较规则须覆盖每个输出，且分别校验范围", () => {
+    const g = chain();
+    const rules: Record<string, Comparison>[] = [
+      { 甲: { operator: "gt" as const, threshold: 0, upper: null } },
+      {
+        甲: { operator: "gt" as const, threshold: 0, upper: null },
+        乙: { operator: "between" as const, threshold: 2, upper: 1 },
+      },
+    ];
+    for (const comparisons of rules) {
+      g.nodes[2] = node("flt", {
+        kind: "filter", combine: "all", conditions: [{
+          kind: "formula", use: { ...use, outputs: ["甲", "乙"] }, comparisons, combine: "any",
+        }],
+      });
+      expect(validate(g).some((issue) => issue.node_id === "flt" && issue.field === "comparisons")).toBe(true);
+    }
   });
 
   it("逐条件排序不提供得分", () => {
@@ -64,7 +102,7 @@ describe("图本地校验", () => {
       kind: "filter",
       combine: "all",
       conditions: [
-        { value: "score", operator: "gt", threshold: 0, upper: null },
+        { kind: "scalar", value: "score", comparison: { operator: "gt", threshold: 0, upper: null } },
       ],
     });
     expect(validate(g)).toEqual([

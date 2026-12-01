@@ -2,10 +2,10 @@
 本机工作台正式装配：一个时钟、一套传输与同一 SQLite 工作单元。
 """
 
-import time
 from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, DatabaseError, OperationalError
 from threading import Event, Lock, Thread
@@ -17,21 +17,24 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from trading_terminal_api.plugin import TerminalPlugin
 
 from app.data_directory import DataDirectory
+from app.terminal_api.plugin import SystemClock, TerminalPlugin
 from app.terminal_plugins import TerminalPlugins
 from app.workbench import ProductionFactory, assemble
 from contracts.common import Clock, Problem, Rejected
 from contracts.errors import StorageUnavailable
 from execution_rules import WorkbenchExecution
 from execution_rules.api import router as execution_router
+from execution_rules.collection import AccountCollection
 from execution_rules.store import initialize_schema as execution_schema
 from factors.api import create_router as formula_router
 from factors.service import FormulaService, initialize_tables
 from management.web import mount_web
 from management.workbench_admin import router as admin_router
 from management.workbench_api import openapi_contract
+from management.workbench_events import ChangeFeed
+from management.workbench_events import router as events_router
 from management.workbench_forms import ServiceStatus
 from management.workbench_http import contract_body, local_only
 from market.api import router as source_router
@@ -47,24 +50,6 @@ from scheduler.store import create_tables
 from storage.workbench import FormatError, WorkbenchDatabase
 from storage.workbench_backups import Backups
 from storage.workbench_settings import ConnectionId, Settings
-
-
-class SystemClock:
-    """
-    生产时钟提供带时区墙钟与单调秒数。
-    """
-
-    def now(self) -> datetime:
-        """
-        读取 UTC 时点。
-        """
-        return datetime.now(UTC)
-
-    def monotonic(self) -> float:
-        """
-        读取单调秒数。
-        """
-        return time.monotonic()
 
 
 def _schema(tx: Connection) -> None:
@@ -89,14 +74,18 @@ def open_workbench(
     clock: Clock | None = None,
     transport: httpx.BaseTransport | None = None,
     client: Any = None,
-    terminal_plugins: tuple[TerminalPlugin, ...] | None = None,
+    terminal_plugins: tuple[type[TerminalPlugin], ...] | None = None,
+    terminal_directory: Path | None = None,
+    change_feed: ChangeFeed | None = None,
 ) -> Generator[FastAPI]:
     """
     仅空目录初始化；在目录独占期间装配真实服务，测试可传入原生传输与时钟。
     """
     clock = clock or SystemClock()
+    feed = change_feed if change_feed is not None else ChangeFeed()
     with ExitStack() as stack:
         directory = stack.enter_context(DataDirectory(directory)).path
+        stack.callback(feed.close)
         if (directory / "manifest.json").exists():
             raise FormatError("备份不是运行现场，请先隔离恢复")
         db = (
@@ -104,6 +93,7 @@ def open_workbench(
             if any(directory.iterdir())
             else WorkbenchDatabase.initialize(directory, _schema)
         )
+        db = replace(db, on_change=feed.publish)
         settings = Settings(db)
         endpoint, token = settings.parameters("gushi")
         server, _ = settings.parameters("eltdx")
@@ -114,7 +104,7 @@ def open_workbench(
             stack.callback(client.close)
         market = EltdxMarket(clock, client=client)
         stack.callback(market.drain)
-        plugins = TerminalPlugins(settings, db, clock, plugins=terminal_plugins)
+        plugins = TerminalPlugins(settings, db, clock, plugins=terminal_plugins, directory=terminal_directory)
         terminal = plugins.terminal
         stack.callback(terminal.close)
 
@@ -126,6 +116,10 @@ def open_workbench(
         execution = cast(WorkbenchExecution, services.execution)
         ledger = cast(WorkbenchLedger, services.ledger)
         formulas = cast(FormulaService, services.formulas)
+        collection = AccountCollection(execution, ledger, terminal)
+        ledger.invalidate_account = terminal.invalidate_account
+        execution.collect_account = collection.collect
+        execution.account_submission_check = collection.require_submission
         stack.callback(workflows.close)
         workflows.recover(clock.now().astimezone(BEIJING).date())
         execution.recover()
@@ -137,7 +131,18 @@ def open_workbench(
 
         def worker_status() -> tuple[ServiceStatus, ...]:
             with lock:
-                return tuple(workers.values())
+                result = dict(workers)
+            with db.read() as tx:
+                row = tx.execute("SELECT checked,reason FROM wb_collection WHERE id=1").fetchone()
+                blockers = [r[0] for r in tx.execute("SELECT DISTINCT reason FROM wb_collection_blocker")]
+            if row and (row[1] or blockers):
+                result["reconciliation"] = ServiceStatus(
+                    service="reconciliation",
+                    state="limited",
+                    reason=row[1] or "；".join(blockers),
+                    checked_at=datetime.fromisoformat(row[0]) if row[0] else None,
+                )
+            return tuple(result.values())
 
         def run_periodically(name: Worker, action, seconds: float) -> None:
             while not stop.wait(seconds):
@@ -159,9 +164,25 @@ def open_workbench(
                     return
 
         def tick() -> None:
-            workflows.tick(clock.now())
+            now = clock.now()
+            workflows.tick(now)
+            execution.expire_due_plans(now)
 
-        for name, action, seconds in (("scheduler", tick, 0.25), ("reconciliation", execution.track_open, 5.0)):
+        def reconcile() -> None:
+            with db.read() as tx:
+                active = tx.execute(
+                    "SELECT 1 FROM wf_workflows WHERE json_extract(data,'$.paused')=0 AND json_extract(data,'$.archived')=0 LIMIT 1"
+                ).fetchone()
+                pending = tx.execute(
+                    "SELECT 1 FROM ex_order WHERE json_extract(body,'$.reconciliation') != 'reconciled' LIMIT 1"
+                ).fetchone()
+                waiting = tx.execute(
+                    "SELECT 1 FROM ex_plan WHERE json_extract(body,'$.status')='authorized' LIMIT 1"
+                ).fetchone()
+            if active or pending or waiting:
+                execution.track_open()
+
+        for name, action, seconds in (("scheduler", tick, 0.25), ("reconciliation", reconcile, 5.0)):
             with lock:
                 workers[name] = ServiceStatus(service=name, state="unknown", reason="尚未执行周期任务", checked_at=None)
             worker = Thread(target=run_periodically, args=(name, action, seconds), name="workbench-" + name)
@@ -180,13 +201,14 @@ def open_workbench(
                 observation,
                 worker_status,
                 plugins,
-                execution.track_open,
+                collection.reconnect,
             ),
             source_router(sources, clock),
             formula_router(formulas, market, ledger, clock),
             workflow_router(workflows),
             ledger_router(ledger),
             execution_router(execution),
+            events_router(feed),
         ):
             app.include_router(router)
 

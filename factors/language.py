@@ -61,7 +61,6 @@ ARITY = {
     "ABS": 1,
     "MIN": 2,
     "MAX": 2,
-    "LAST_VALUE": 1,
     "CONST": 1,
     "SUM": 2,
     "COUNT": 2,

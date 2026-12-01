@@ -1811,6 +1811,94 @@
         }
       }
     },
+    "/api/workbench/results/{result_id}/skipped-members": {
+      "get": {
+        "operationId": "skipped_members",
+        "tags": [
+          "P04"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "result_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Member_"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/snapshots/{snapshot_id}": {
       "get": {
         "operationId": "formula_snapshot",
@@ -3455,6 +3543,77 @@
         }
       }
     },
+    "/api/workbench/account/refresh": {
+      "post": {
+        "operationId": "refresh_account",
+        "tags": [
+          "P05"
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSnapshot"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/account/unassigned": {
       "get": {
         "operationId": "unassigned_assets",
@@ -3469,6 +3628,86 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Unassigned"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/account/external-trades": {
+      "get": {
+        "operationId": "external_trades",
+        "tags": [
+          "P05"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ExternalTrade_"
                 }
               }
             }
@@ -4017,6 +4256,14 @@
             "name": "status",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expired",
+            "schema": {
+              "type": "boolean",
+              "default": false
             }
           }
         ],
@@ -4879,6 +5126,217 @@
         }
       }
     },
+    "/api/workbench/terminal": {
+      "get": {
+        "operationId": "get_terminal",
+        "tags": [
+          "P08"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TerminalView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "configure_terminal",
+        "tags": [
+          "P08"
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TerminalView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TerminalConfiguration"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/terminal/connect": {
+      "post": {
+        "operationId": "connect_terminal",
+        "tags": [
+          "P08"
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TerminalView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/connections/{connection_id}": {
       "put": {
         "operationId": "configure_connection",
@@ -5588,6 +6046,27 @@
           }
         }
       }
+    },
+    "/api/workbench/events": {
+      "get": {
+        "operationId": "workbench_events",
+        "tags": [
+          "P08"
+        ],
+        "description": "只通知查询变化，不重放历史。`change` 事件的 data 是 JSON 数组，取值为 \"plans\"、\"orders\"、\"runs\"。",
+        "responses": {
+          "200": {
+            "description": "工作台查询变化事件流",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5617,7 +6096,7 @@
         "type": "object"
       },
       "AccountHolding": {
-        "description": "外部账户持有及当前可卖量；不推断单元归属。",
+        "description": "外部账户持有及当前可卖量；冻结卖出份额来自逐单证据，用于区分成熟与当日批次。",
         "properties": {
           "security": {
             "$ref": "#/components/schemas/Security-Output"
@@ -5628,6 +6107,11 @@
           },
           "sellable_shares": {
             "title": "Sellable Shares",
+            "type": "integer"
+          },
+          "frozen_sell_shares": {
+            "default": 0,
+            "title": "Frozen Sell Shares",
             "type": "integer"
           }
         },
@@ -5640,7 +6124,7 @@
         "type": "object"
       },
       "AccountSnapshot": {
-        "description": "已采集的账户可用资金和持仓；与本地原单预占交叉核对，不重复扣冻结。",
+        "description": "已采集的账户可用资金和持仓；现金未知时两个金额均为空，卖出可独立使用持仓。\nresource_revision 是采集前的本地资源版本；预占事务拒绝跨成交或释放的旧证据。\nresource_revision=None 仅用于旧持久化记录及不复用快照的合同适配器；正式终端始终提供版本。",
         "properties": {
           "account_snapshot_id": {
             "title": "Account Snapshot Id",
@@ -5652,8 +6136,15 @@
             "type": "string"
           },
           "available_cash": {
-            "title": "Available Cash",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Cash"
           },
           "holdings": {
             "items": {
@@ -5663,8 +6154,15 @@
             "type": "array"
           },
           "frozen_cash": {
-            "title": "Frozen Cash",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frozen Cash"
           },
           "order_freezes": {
             "default": [],
@@ -5673,6 +6171,18 @@
             },
             "title": "Order Freezes",
             "type": "array"
+          },
+          "resource_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Resource Revision"
           }
         },
         "required": [
@@ -6062,25 +6572,11 @@
         "title": "BuyNode",
         "type": "object"
       },
-      "Condition": {
-        "description": "对公式、最近一次排序的原分数或原名次作数值判断。",
+      "Comparison": {
+        "description": "一项数值的阈值或闭区间要求；仅 between 使用上限且包含两个端点。",
         "properties": {
-          "value": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FormulaUse"
-              },
-              {
-                "enum": [
-                  "score",
-                  "rank"
-                ],
-                "type": "string"
-              }
-            ],
-            "title": "Value"
-          },
           "operator": {
+            "description": "比较运算符",
             "enum": [
               "eq",
               "ne",
@@ -6094,6 +6590,7 @@
             "type": "string"
           },
           "threshold": {
+            "description": "阈值，或闭区间下限；单位与对应输出一致",
             "title": "Threshold",
             "type": "number"
           },
@@ -6107,16 +6604,33 @@
               }
             ],
             "default": null,
+            "description": "闭区间上限；其他运算符必须为空",
             "title": "Upper"
           }
         },
         "required": [
-          "value",
           "operator",
           "threshold"
         ],
-        "title": "Condition",
+        "title": "Comparison",
         "type": "object"
+      },
+      "Condition": {
+        "discriminator": {
+          "mapping": {
+            "formula": "#/components/schemas/FormulaCondition",
+            "scalar": "#/components/schemas/ScalarCondition"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/FormulaCondition"
+          },
+          {
+            "$ref": "#/components/schemas/ScalarCondition"
+          }
+        ]
       },
       "ConnectionSettings": {
         "additionalProperties": false,
@@ -6252,6 +6766,98 @@
           "target_node_id"
         ],
         "title": "Edge",
+        "type": "object"
+      },
+      "ExternalAllocation": {
+        "description": "人工成交固定分摊；空单元表示未分配，金额及规则计算费用为元，不是券商实收费用。",
+        "properties": {
+          "unit_id": {
+            "title": "Unit Id",
+            "type": "string"
+          },
+          "shares": {
+            "title": "Shares",
+            "type": "integer"
+          },
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "calculated_fee": {
+            "title": "Calculated Fee",
+            "type": "string"
+          },
+          "cash_delta": {
+            "title": "Cash Delta",
+            "type": "string"
+          }
+        },
+        "required": [
+          "unit_id",
+          "shares",
+          "amount",
+          "calculated_fee",
+          "cash_delta"
+        ],
+        "title": "ExternalAllocation",
+        "type": "object"
+      },
+      "ExternalTrade": {
+        "description": "已核对入账的人工成交及固定归属；原始合同与成交编号保持前导零。",
+        "properties": {
+          "identity": {
+            "title": "Identity",
+            "type": "string"
+          },
+          "order_date": {
+            "format": "date",
+            "title": "Order Date",
+            "type": "string"
+          },
+          "contract_number": {
+            "title": "Contract Number",
+            "type": "string"
+          },
+          "fill_date": {
+            "format": "date",
+            "title": "Fill Date",
+            "type": "string"
+          },
+          "fill_id": {
+            "title": "Fill Id",
+            "type": "string"
+          },
+          "security": {
+            "$ref": "#/components/schemas/Security-Output"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "allocations": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalAllocation"
+            },
+            "title": "Allocations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "identity",
+          "order_date",
+          "contract_number",
+          "fill_date",
+          "fill_id",
+          "security",
+          "side",
+          "occurred_at",
+          "allocations"
+        ],
+        "title": "ExternalTrade",
         "type": "object"
       },
       "FeeRule-Input": {
@@ -6461,6 +7067,45 @@
         "title": "FilterNode",
         "type": "object"
       },
+      "FormulaCondition": {
+        "description": "同一公式的各个选定输出分别比较，合并为一个条件结果；任一输出不可计算则整个条件不可计算。",
+        "properties": {
+          "use": {
+            "$ref": "#/components/schemas/FormulaUse",
+            "description": "共用参数与输入的公式引用"
+          },
+          "comparisons": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Comparison"
+            },
+            "description": "输出名到比较规则，名称必须与引用的输出完全一致",
+            "title": "Comparisons",
+            "type": "object"
+          },
+          "combine": {
+            "description": "所选输出全部或任一满足；独立于节点条件组合",
+            "enum": [
+              "all",
+              "any"
+            ],
+            "title": "Combine",
+            "type": "string"
+          },
+          "kind": {
+            "const": "formula",
+            "default": "formula",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "use",
+          "comparisons",
+          "combine"
+        ],
+        "title": "FormulaCondition",
+        "type": "object"
+      },
       "FormulaSnapshot": {
         "description": "轮次内固定的公式内容及引用；历史按 snapshot_id 读取而非重算。",
         "properties": {
@@ -6489,30 +7134,38 @@
         "type": "object"
       },
       "FormulaUse": {
-        "description": "节点保存的选定输出、复制后的实际参数及输入规范。",
+        "description": "一次公式引用选择多个命名输出，共用实际参数和输入规范；输出顺序用于展示，不表示排序优先级。",
         "properties": {
           "formula_id": {
+            "description": "公式身份",
             "title": "Formula Id",
             "type": "string"
           },
-          "output": {
-            "title": "Output",
-            "type": "string"
+          "outputs": {
+            "description": "非空且不重复的选定输出名称",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Outputs",
+            "type": "array"
           },
           "parameters": {
             "additionalProperties": {
               "type": "number"
             },
+            "description": "所有输出共用的显式实际参数",
             "title": "Parameters",
             "type": "object"
           },
           "inputs": {
-            "$ref": "#/components/schemas/InputSpec"
+            "$ref": "#/components/schemas/InputSpec",
+            "description": "所有输出共用的行情输入规范"
           }
         },
         "required": [
           "formula_id",
-          "output",
+          "outputs",
           "parameters",
           "inputs"
         ],
@@ -6812,8 +7465,12 @@
           },
           "outputs": {
             "additionalProperties": {
-              "type": "number"
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
             },
+            "description": "按公式快照身份及输出名称保存数值，不按当前公式重算",
             "title": "Outputs",
             "type": "object"
           },
@@ -6867,6 +7524,31 @@
               }
             ],
             "title": "Shares"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "成员不可计算的原始原因；为空表示有效计算成员"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "证券名称快照；未知时为空",
+            "title": "Name"
           }
         },
         "required": [
@@ -7022,7 +7704,7 @@
         ]
       },
       "NodeResult": {
-        "description": "成功 total=0 是合法空集；其他状态不得消费为成功。成员另按 result_id 分页。",
+        "description": "succeeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。\n成员另按 result_id 分页；全部不可计算时不得作为合法空集消费。",
         "properties": {
           "result_id": {
             "title": "Result Id",
@@ -7041,6 +7723,7 @@
               "waiting",
               "running",
               "succeeded",
+              "partial",
               "disabled",
               "read_failed",
               "not_computable",
@@ -7091,6 +7774,24 @@
             "description": "未通过筛选的成员数，仅供分页核对，不属于输出集合",
             "title": "Rejected Total",
             "type": "integer"
+          },
+          "skipped_total": {
+            "default": 0,
+            "description": "不可计算的成员数，保留原因，不作为筛选不通过或交易意图",
+            "title": "Skipped Total",
+            "type": "integer"
+          },
+          "submission_problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "计算后交接批次受阻的原因"
           }
         },
         "required": [
@@ -7569,6 +8270,34 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/Definition"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "title": "Refreshed At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "type": "object"
+      },
+      "Page_ExternalTrade_": {
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalTrade"
             },
             "title": "Items",
             "type": "array"
@@ -8816,6 +9545,36 @@
         "title": "SaveGraph",
         "type": "object"
       },
+      "ScalarCondition": {
+        "description": "对本路径最近一次排序的原分数或原名次作数值判断。",
+        "properties": {
+          "value": {
+            "description": "本路径可用的排序得分或名次",
+            "enum": [
+              "score",
+              "rank"
+            ],
+            "title": "Value",
+            "type": "string"
+          },
+          "comparison": {
+            "$ref": "#/components/schemas/Comparison",
+            "description": "对得分或名次的比较规则"
+          },
+          "kind": {
+            "const": "scalar",
+            "default": "scalar",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "comparison"
+        ],
+        "title": "ScalarCondition",
+        "type": "object"
+      },
       "Security-Input": {
         "additionalProperties": false,
         "description": "候选按市场和六位代码区分，不使用名称或来源作为身份。",
@@ -8910,7 +9669,7 @@
             "enum": [
               "gushi",
               "eltdx",
-              "xiadan",
+              "terminal",
               "calendar",
               "scheduler",
               "reconciliation"
@@ -9193,6 +9952,261 @@
         "title": "TakeNode",
         "type": "object"
       },
+      "TerminalConfiguration": {
+        "additionalProperties": false,
+        "description": "选择一个已安装插件及其有限类型配置，不包含登录密码。",
+        "properties": {
+          "plugin_id": {
+            "description": "启用的源码目录插件身份；保存后重启应用",
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "description": "插件声明的配置字段和值",
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "values"
+        ],
+        "title": "TerminalConfiguration",
+        "type": "object"
+      },
+      "TerminalField": {
+        "additionalProperties": false,
+        "description": "插件声明的通用配置字段。",
+        "properties": {
+          "key": {
+            "description": "配置字段身份",
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "description": "显示名称",
+            "title": "Label",
+            "type": "string"
+          },
+          "kind": {
+            "description": "通用控件类型",
+            "enum": [
+              "text",
+              "path",
+              "integer",
+              "boolean",
+              "choice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "description": {
+            "description": "填写说明",
+            "title": "Description",
+            "type": "string"
+          },
+          "required": {
+            "description": "是否必填",
+            "title": "Required",
+            "type": "boolean"
+          },
+          "choices": {
+            "description": "可选文本值，仅用于 choice",
+            "items": {
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "未填写时采用的默认值；空表示没有默认值",
+            "title": "Default"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "kind",
+          "description",
+          "required",
+          "choices"
+        ],
+        "title": "TerminalField",
+        "type": "object"
+      },
+      "TerminalPluginView": {
+        "additionalProperties": false,
+        "description": "启动时发现的插件；不可加载的插件不阻止其他工作台功能。",
+        "properties": {
+          "plugin_id": {
+            "description": "源码目录声明的插件身份",
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "插件名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "插件自身版本；无法加载时为空",
+            "title": "Version"
+          },
+          "api_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "插件接口主版本；无法加载时为空",
+            "title": "Api Version"
+          },
+          "available": {
+            "description": "接口兼容且成功加载",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "不可用原因，不回显驱动异常",
+            "title": "Reason"
+          },
+          "fields": {
+            "description": "插件配置字段",
+            "items": {
+              "$ref": "#/components/schemas/TerminalField"
+            },
+            "title": "Fields",
+            "type": "array"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "name",
+          "version",
+          "api_version",
+          "available",
+          "reason",
+          "fields"
+        ],
+        "title": "TerminalPluginView",
+        "type": "object"
+      },
+      "TerminalView": {
+        "additionalProperties": false,
+        "description": "已保存配置及当前运行会话状态。",
+        "properties": {
+          "configuration": {
+            "$ref": "#/components/schemas/TerminalConfiguration",
+            "description": "已保存的插件配置"
+          },
+          "plugins": {
+            "description": "本次启动发现的插件",
+            "items": {
+              "$ref": "#/components/schemas/TerminalPluginView"
+            },
+            "title": "Plugins",
+            "type": "array"
+          },
+          "state": {
+            "description": "最近连接核验结果",
+            "enum": [
+              "available",
+              "limited",
+              "failed",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "受限原因或操作说明",
+            "title": "Reason"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近账户核验时间",
+            "title": "Checked At"
+          },
+          "restart_required": {
+            "description": "保存配置与本次加载配置是否不同",
+            "title": "Restart Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "configuration",
+          "plugins",
+          "state",
+          "reason",
+          "checked_at",
+          "restart_required"
+        ],
+        "title": "TerminalView",
+        "type": "object"
+      },
       "TradeRule-Input": {
         "description": "主节点确定优先级、确认方式、定价和允许时段，卖出不改变持仓归属。",
         "properties": {
@@ -9306,10 +10320,13 @@
         "additionalProperties": false,
         "description": "试算使用的实际口径和采集依据。",
         "properties": {
-          "value": {
-            "description": "双精度计算值，信号只能为零或一",
-            "title": "Value",
-            "type": "number"
+          "outputs": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "选定输出名到双精度计算值；信号只能为零或一",
+            "title": "Outputs",
+            "type": "object"
           },
           "use": {
             "$ref": "#/components/schemas/FormulaUse",
@@ -9325,7 +10342,7 @@
           }
         },
         "required": [
-          "value",
+          "outputs",
           "use",
           "inputs"
         ],
@@ -9358,9 +10375,16 @@
             "type": "string"
           },
           "cash": {
-            "description": "未分配现金，元",
-            "title": "Cash",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "未分配现金，元；现金证据不可用时为空",
+            "title": "Cash"
           },
           "holdings": {
             "description": "未分配持仓，股",

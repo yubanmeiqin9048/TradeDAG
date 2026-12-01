@@ -8,7 +8,7 @@ from datetime import timedelta
 from sqlite3 import Connection
 from typing import Literal
 
-from contracts.common import Clock, Page, Problem, Rejected
+from contracts.common import Clock, Page, PositionKey, Problem, Rejected
 from contracts.data import MarketData, Sources
 from contracts.execution import Execution
 from contracts.formulas import Formulas
@@ -294,20 +294,37 @@ class WorkflowCommands:
             run_by_id(tx, rid)
             return self._page(tx, NodeResult, "wf_results WHERE run=?", (rid,), "rowid", offset, limit)
 
-    def members(self, result_id: str, offset: int = 0, limit: int = 50, *, rejected: bool = False) -> Page[Member]:
+    def members(
+        self, result_id: str, offset: int = 0, limit: int = 50, *, rejected: bool = False, skipped: bool = False
+    ) -> Page[Member]:
         """
-        按持久化结果原顺序分页，不重新抓取或计算。
+        分别读取有效、未通过或不可计算成员的持久化分页，不重新抓取或计算。
         """
         with self.uow.read() as tx:
             state = result_by_id(tx, result_id)
-            # 同次发布先存输出，再存未通过的判断；两个分页集合各自保持原顺序。
-            comparison = ">=" if rejected else "<"
-            return self._page(
+            if rejected and skipped:
+                raise Rejected(Problem("invalid", "不可同时选择未通过和不可计算成员"))
+            # 同次发布依次存输出、未通过、不可计算，各自保持原顺序。
+            start = state.total + state.rejected_total if skipped else state.total if rejected else 0
+            count = state.skipped_total if skipped else state.rejected_total if rejected else state.total
+            page = self._page(
                 tx,
                 Member,
-                f"wf_members WHERE result=? AND ordinal {comparison} ?",
-                (result_id, state.total),
+                "wf_members WHERE result=? AND ordinal>=? AND ordinal<?",
+                (result_id, start, start + count),
                 "ordinal",
                 offset,
                 limit,
             )
+            lookup = getattr(self.market, "cached_name", None)
+            if not callable(lookup) or all(m.name for m in page.items):
+                return page
+            enriched = []
+            for m in page.items:
+                if m.name:
+                    enriched.append(m)
+                else:
+                    sec = m.subject.security if isinstance(m.subject, PositionKey) else m.subject
+                    resolved = lookup(sec)
+                    enriched.append(replace(m, name=resolved) if isinstance(resolved, str) and resolved else m)
+            return replace(page, items=tuple(enriched))

@@ -73,6 +73,7 @@ def test_gushi_decodes_gzip_validates_and_orders_distinct_candidates(source_fact
     source = source_factory(clock, token="private", transport=httpx.MockTransport(send))
     result = source.candidates("auction_long", START.date(), END + timedelta(minutes=1))
     assert (result.status, result.members, result.received_at) == ("ready", (Security("SH", "688001"), STOCK), END)
+    assert result.names == {Security("SH", "688001"): "样本", STOCK: "样本"}
     assert result.snapshot_id
 
 

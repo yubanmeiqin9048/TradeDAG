@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt, StrictStr
 
 from contracts.common import Security, Subject
 from contracts.data import Stamp
@@ -90,7 +90,7 @@ class TrialValue(Form):
     试算使用的实际口径和采集依据。
     """
 
-    value: float = Field(description="双精度计算值，信号只能为零或一")
+    outputs: dict[str, float] = Field(description="选定输出名到双精度计算值；信号只能为零或一")
     use: FormulaUse = Field(description="本次实际输入规范及参数")
     inputs: tuple[Stamp, ...] = Field(description="已固定输入的采集依据")
 
@@ -134,7 +134,7 @@ class Unassigned(Form):
     """
 
     account_snapshot_id: str = Field(description="账户证据身份")
-    cash: Decimal = Field(description="未分配现金，元")
+    cash: Decimal | None = Field(description="未分配现金，元；现金证据不可用时为空")
     holdings: tuple[AccountHolding, ...] = Field(description="未分配持仓，股")
     differences: tuple[str, ...] = Field(description="待核对差异，受影响交易不得继续")
 
@@ -184,8 +184,8 @@ class TerminalConfiguration(Form):
     选择一个已安装插件及其有限类型配置，不包含登录密码。
     """
 
-    plugin_id: str = Field(description="启用的 entry point 身份；保存后重启应用")
-    values: dict[str, str | int | bool] = Field(description="插件声明的配置字段和值")
+    plugin_id: str = Field(description="启用的源码目录插件身份；保存后重启应用")
+    values: dict[str, StrictStr | StrictInt | StrictBool] = Field(description="插件声明的配置字段和值")
 
 
 class TerminalField(Form):
@@ -199,6 +199,7 @@ class TerminalField(Form):
     description: str = Field(description="填写说明")
     required: bool = Field(description="是否必填")
     choices: tuple[str, ...] = Field(description="可选文本值，仅用于 choice")
+    default: str | int | bool | None = Field(default=None, description="未填写时采用的默认值；空表示没有默认值")
 
 
 class TerminalPluginView(Form):
@@ -206,8 +207,10 @@ class TerminalPluginView(Form):
     启动时发现的插件；不可加载的插件不阻止其他工作台功能。
     """
 
-    plugin_id: str = Field(description="安装包声明的插件身份")
+    plugin_id: str = Field(description="源码目录声明的插件身份")
     name: str = Field(description="插件名称")
+    version: str | None = Field(description="插件自身版本；无法加载时为空")
+    api_version: int | None = Field(description="插件接口主版本；无法加载时为空")
     available: bool = Field(description="接口兼容且成功加载")
     reason: str | None = Field(description="不可用原因，不回显驱动异常")
     fields: tuple[TerminalField, ...] = Field(description="插件配置字段")

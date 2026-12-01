@@ -1,190 +1,127 @@
 """
-通过宿主 HTTP 边界验证插件缺失时仍可编辑，账户读取不会伪装成空账户。
+通过插件、执行和账本服务验证旧配置恢复、未知委托与预占保留。
 """
 
-from types import SimpleNamespace
+import json
+from collections.abc import Generator
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
-from app.host import open_workbench
-
-
-def test_missing_plugin_keeps_workbench_available(tmp_path, monkeypatch):
-    monkeypatch.setattr("importlib.metadata.entry_points", lambda **kwargs: ())
-    with (
-        open_workbench(tmp_path, port=9001) as app,
-        TestClient(app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 3214)) as http,
-    ):
-        terminal = http.get("/api/workbench/terminal")
-        assert terminal.status_code == 200
-        assert terminal.json()["state"] == "limited"
-        assert terminal.json()["plugins"] == []
-        assert http.get("/api/workbench/formulas").json()["total"] == 23
-        assert http.get("/api/workbench/account").status_code == 503
+from app.terminal_plugins import TerminalPlugins
+from contracts.common import Rejected
+from contracts.execution import Batch
+from contracts.ledger import UnitConfig
+from execution_rules import WorkbenchExecution
+from portfolio import WorkbenchLedger, initialize_schema
+from storage.workbench_settings import Settings
+from tests.terminal_fake import Control, OfflinePlugin
+from tests.test_workbench_execution import Scene
+from tests.test_workbench_ledger import RULE, allocate
 
 
-@pytest.mark.parametrize("failure", ["load", "version", "duplicate"])
-def test_broken_plugin_is_visible_without_preventing_startup(tmp_path, monkeypatch, failure):
-    from trading_terminal_xiadan.plugin import XiadanPlugin
+@contextmanager
+def _services(
+    scene: Scene, control: Control, *, available: bool = True
+) -> Generator[tuple[TerminalPlugins, WorkbenchLedger, WorkbenchExecution]]:
+    class Plugin(OfflinePlugin):
+        def __init__(self, config, clock):
+            super().__init__(config, clock, control=control)
 
-    plugin = XiadanPlugin()
-    if failure == "version":
-        plugin.api_version = 99
-
-    def load():
-        if failure == "load":
-            raise RuntimeError("private-configuration")
-        return plugin
-
-    entry = SimpleNamespace(name="xiadan", load=load)
-    monkeypatch.setattr(
-        "importlib.metadata.entry_points", lambda **kwargs: (entry,) * (2 if failure == "duplicate" else 1)
-    )
-    with (
-        open_workbench(tmp_path, port=9001) as app,
-        TestClient(app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 3214)) as http,
-    ):
-        result = http.get("/api/workbench/terminal")
-        assert result.json()["state"] == "limited"
-        assert all(not plugin["available"] for plugin in result.json()["plugins"])
-        assert "private-configuration" not in result.text
-        assert http.get("/api/workbench/formulas").status_code == 200
+    plugins = TerminalPlugins(Settings(scene.db), scene.db, scene.clock, plugins=(Plugin,) if available else ())
+    try:
+        ledger = WorkbenchLedger(scene.db, scene.market, plugins.terminal, scene.clock)
+        execution = WorkbenchExecution(scene.db, scene.gate, ledger, scene.market, plugins.terminal, scene.clock)
+        execution.recover()
+        yield plugins, ledger, execution
+    finally:
+        plugins.terminal.close()
 
 
-def test_legacy_configuration_reconnects_and_preserves_unit_after_restart(tmp_path):
-    import json
+@pytest.fixture
+def terminal_setup(tmp_path: Path) -> tuple[Scene, Control]:
+    """
+    仅创建插件、执行和账本所需数据，不加载 Web、工作流或行情 SDK。
+    """
+    scene = Scene(tmp_path / "db")
+    with scene.db.write() as tx:
+        initialize_schema(tx)
+    settings = Settings(scene.db)
+    settings.update("xiadan", "endpoint", str(tmp_path / "xiadan.exe"), "path", "configure")
+    settings.update("xiadan", "secret", "test", "account", "credential")
+    return scene, Control(scene.clock)
 
-    from tests.test_workbench_journeys import Scene
 
-    scene = Scene(tmp_path / "live")
-    with scene.open() as s:
-        unit = s.setup_unit("原单元", "2005")
-        before = s.call("GET", f"units/{unit}")
-        backup = s.call("POST", "backups")["backup_id"]
-        s.call("POST", f"backups/{backup}/verify")
-    path = scene.path / "workbench.json"
+def test_legacy_configuration_reconnects_and_preserves_unit_after_restart(terminal_setup) -> None:
+    """
+    旧连接配置迁移后仍核验账户身份，重连不能改写既有交易单元。
+    """
+    scene, control = terminal_setup
+    with _services(scene, control) as (_, ledger, _):
+        unit = ledger.create_unit(UnitConfig("原单元", 2, "equal_batch"), "create")
+        allocate(ledger, unit.unit_id, 2005)
+        with scene.db.read() as tx:
+            before = ledger.get_unit(tx, unit.unit_id)
+    path = scene.db.directory / "workbench.json"
     document = json.loads(path.read_text(encoding="utf-8"))
     document.pop("terminal")
     path.write_text(json.dumps(document), encoding="utf-8")
-    with scene.open() as s:
-        view = s.call("GET", "terminal")
-        assert view["configuration"] == {
+    with _services(scene, control) as (plugins, ledger, _):
+        assert plugins.view().configuration.model_dump() == {
             "plugin_id": "xiadan",
-            "values": {"path": str(tmp_path / "xiadan.exe"), "account_id": "test"},
+            "values": {"path": str(scene.db.directory.parent / "xiadan.exe"), "account_id": "test"},
         }
-        s.window.identity = lambda ctx: (_ for _ in ()).throw(RuntimeError("尚未登录"))
-        assert s.http.post("terminal/connect", headers={"Idempotency-Key": "first"}).status_code == 503
-        from trading_terminal_xiadan.win32 import QueryIdentity
-
-        s.window.identity = lambda ctx: QueryIdentity("test")
-        assert s.call("POST", "terminal/connect")["state"] == "available"
-        assert s.call("GET", f"units/{unit}") == before
-        s.window.identity = lambda ctx: QueryIdentity("other")
-        assert s.http.post("terminal/connect", headers={"Idempotency-Key": "other"}).status_code == 503
-        assert s.window.commands == []
-
-
-def test_installed_entry_point_and_dynamic_configuration_survive_restart(tmp_path, monkeypatch):
-    from trading_terminal_api.plugin import ConfigField
-    from trading_terminal_xiadan.plugin import XiadanPlugin, XiadanSession
-
-    from tests.test_workbench_execution import Clock
-    from tests.test_workbench_xiadan import Control
-
-    clock = Clock()
-    control = Control(clock)
-
-    class DemoPlugin(XiadanPlugin):
-        plugin_id = "demo"
-        name = "测试插件"
-        fields: tuple[ConfigField, ...] = (
-            ConfigField("venue", "营业部", "text", "营业部名称"),
-            ConfigField("count", "次数", "integer", "整次数"),
-            ConfigField("enabled", "启用", "boolean", "是否启用"),
-            ConfigField("mode", "模式", "choice", "选择模式", choices=("A", "B")),
-        )
-
-        def validate(self, config):
-            if config["venue"] != "示例":
-                raise ValueError("private-value")
-
-        def create(self, config, clock):
-            return XiadanSession("test", clock, control=control)
-
-    with (
-        open_workbench(tmp_path, port=9001) as app,
-        TestClient(app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 3214)) as http,
-    ):
-        assert any(
-            p["plugin_id"] == "xiadan" and p["available"] for p in http.get("/api/workbench/terminal").json()["plugins"]
-        )
-    entry = SimpleNamespace(name="demo", load=DemoPlugin)
-    monkeypatch.setattr("importlib.metadata.entry_points", lambda **kwargs: (entry,))
-    base = "http://127.0.0.1:9001"
-    configuration = {"plugin_id": "demo", "values": {"venue": "示例", "count": 2, "enabled": False, "mode": "A"}}
-    for restart in (False, True):
-        with (
-            open_workbench(tmp_path, port=9001, clock=clock) as app,
-            TestClient(
-                app,
-                base_url=base + "/api/workbench/",
-                client=("127.0.0.1", 3214),
-                headers={"Origin": base, "Idempotency-Key": "configure"},
-            ) as http,
-        ):
-            if restart:
-                view = http.get("terminal").json()
-                assert view["configuration"] == configuration and not view["restart_required"]
-                assert http.post("terminal/connect").json()["state"] == "available"
-            else:
-                bad = {"plugin_id": "demo", "values": {**configuration["values"], "venue": "private-value"}}
-                response = http.put("terminal", json=bad)
-                assert response.status_code == 422 and "private-value" not in response.text
-                assert http.put("terminal", json=configuration).json()["restart_required"] is True
-                assert http.post("terminal/connect").status_code == 409
-                assert http.put("terminal", json=configuration).status_code == 200
-                changed = {"plugin_id": "demo", "values": {**configuration["values"], "count": 3}}
-                assert http.put("terminal", json=changed).status_code == 409
-                assert http.put("terminal", json=changed, headers={"Idempotency-Key": "second"}).status_code == 200
-                replay = http.put("terminal", json=configuration)
-                assert replay.json()["configuration"] == configuration
-                assert http.get("terminal").json()["configuration"] == changed
-                http.put("terminal", json=configuration, headers={"Idempotency-Key": "third"})
-                assert http.post("backups").status_code == 200
+        control.identity = lambda ctx: (_ for _ in ()).throw(RuntimeError("尚未登录"))
+        with pytest.raises(Rejected) as rejected:
+            plugins.connect()
+        assert rejected.value.problem.code == "read_failed"
+        control.identity = lambda ctx: "test"
+        assert plugins.connect().state == "available"
+        with scene.db.read() as tx:
+            assert ledger.get_unit(tx, unit.unit_id) == before
+        control.identity = lambda ctx: "other"
+        with pytest.raises(Rejected) as rejected:
+            plugins.connect()
+        assert rejected.value.problem.code == "read_failed"
+        assert control.commands == []
 
 
-def test_unknown_send_preserves_reservation_through_reconnect_and_missing_plugin(tmp_path, monkeypatch):
-    from tests.test_workbench_journeys import Scene, source, trade
-
-    scene = Scene(tmp_path / "live")
-    with scene.open() as s:
-        unit = s.setup_unit("原单元", "6000")
-        workflow = s.graph({"source": source("morning_star"), "buy": trade(unit)}, [("source", "buy")])
-        s.run(*workflow)
-        plan = s.call("GET", "plans")["items"][0]
-        send = s.window.send
+def test_unknown_send_preserves_reservation_through_reconnect_and_missing_plugin(terminal_setup, monkeypatch) -> None:
+    """
+    已发送但无回报的原单在重连、缺插件和再次打开后仍保留占用，不重发。
+    """
+    scene, control = terminal_setup
+    with _services(scene, control) as (plugins, ledger, execution):
+        unit = ledger.create_unit(UnitConfig("原单元", 2, "equal_batch"), "create")
+        ledger.set_fee_rule(RULE, "fees")
+        allocate(ledger, unit.unit_id, 6000)
+        intent = scene.intent("600001", "buy", 0)
+        intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
+        (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
+        send = control.send
 
         def lost_reply(command, context):
             send(command, context)
             raise TimeoutError("已发送但回报丢失")
 
-        monkeypatch.setattr(s.window, "send", lost_reply)
-        order = s.call("POST", f"plans/{plan['plan_id']}/confirm")
-        assert order["external_order_id"] is None and order["termination"] == "unknown"
-        reserves = s.call("GET", "reservations")["items"]
+        monkeypatch.setattr(control, "send", lost_reply)
+        order = execution.confirm_plan(plan.plan_id)
+        assert order.external_order_id is None and order.termination == "unknown"
+        with scene.db.read() as tx:
+            reserves = ledger.reservations(tx, ())
         assert reserves
-        assert s.call("POST", "terminal/connect")["state"] == "available"
-        assert s.call("POST", f"plans/{plan['plan_id']}/confirm")["order_id"] == order["order_id"]
-        assert s.call("GET", "reservations")["items"] == reserves
-    with (
-        open_workbench(scene.path, port=9001, clock=scene.clock, client=scene.sdk, terminal_plugins=()) as app,
-        TestClient(app, base_url="http://127.0.0.1:9001/api/workbench/", client=("127.0.0.1", 3214)) as http,
-    ):
-        assert http.get("terminal").json()["state"] == "limited"
-        assert http.get("reservations").json()["items"] == reserves
-        assert http.get(f"orders/{order['order_id']}").json()["termination"] == "unknown"
-    with scene.open() as s:
-        s.call("POST", "terminal/connect")
-        assert s.call("GET", "reservations")["items"] == reserves
-    assert len(scene.window.commands) == 1
+        assert plugins.connect().state == "available"
+        assert execution.confirm_plan(plan.plan_id).order_id == order.order_id
+        with scene.db.read() as tx:
+            assert ledger.reservations(tx, ()) == reserves
+    for available in (False, True):
+        with _services(scene, control, available=available) as (plugins, ledger, execution):
+            assert (plugins.connect() if available else plugins.view()).state == (
+                "available" if available else "limited"
+            )
+            with scene.db.read() as tx:
+                assert ledger.reservations(tx, ()) == reserves
+            assert execution.get_order(order.order_id).termination == "unknown"
+    assert len(control.commands) == 1

@@ -1,0 +1,262 @@
+"""
+插件 API 主版本为 3；每次调用使用一个单调时钟截止时间，禁止内部重试发送。
+"""
+
+from __future__ import annotations
+
+import time
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import TYPE_CHECKING, Literal, Protocol
+
+from .models import (
+    AccountPosition,
+    ExternalOrderReference,
+    FillEvidence,
+    OrderEvidence,
+    Security,
+    SendEvidence,
+    Side,
+    TerminalCall,
+)
+
+if TYPE_CHECKING:
+    from .context import CommandContext
+
+API_VERSION = 3
+type ConfigValue = str | int | bool
+
+
+class Clock(Protocol):
+    """
+    宿主注入的时钟，墙钟必须带时区。
+    """
+
+    def now(self) -> datetime:
+        """
+        返回带时区墙钟。
+        """
+        ...
+
+    def monotonic(self) -> float:
+        """
+        返回单调时钟秒数。
+        """
+        ...
+
+
+class SystemClock:
+    """
+    独立调用插件时可用的系统时钟。
+    """
+
+    def now(self) -> datetime:
+        """
+        返回 UTC 时点。
+        """
+        return datetime.now(UTC)
+
+    def monotonic(self) -> float:
+        """
+        返回单调秒数。
+        """
+        return time.monotonic()
+
+
+@dataclass(frozen=True)
+class ConfigField:
+    """
+    有限通用表单类型；首版不采集登录密码。宿主处理类型、必填与默认值。
+    """
+
+    key: str
+    label: str
+    kind: Literal["text", "path", "integer", "boolean", "choice"]
+    description: str
+    required: bool = True
+    choices: tuple[str, ...] = ()
+    default: ConfigValue | None = None
+
+
+@dataclass(frozen=True)
+class OrderRequest:
+    """
+    固定限价委托；数量为股、价格为元，不含调用方计划或单元身份。
+    """
+
+    account_id: str
+    order_date: date
+    security: Security
+    side: Side
+    limit_price: Decimal
+    quantity: int
+
+
+@dataclass(frozen=True)
+class OrderFreeze:
+    """
+    终端逐单冻结事实；资金为元，数量为股，尚未关联本地委托。
+    """
+
+    order: OrderEvidence
+    cash: Decimal
+    quantity: int
+
+
+@dataclass(frozen=True)
+class AccountEvidence:
+    """
+    同一已核验账户快照；现金读取失败时两个金额同时为空，身份或持仓失败仍抛异常。
+    """
+
+    account_id: str
+    observed_at: datetime
+    available_cash: Decimal | None
+    frozen_cash: Decimal | None
+    positions: tuple[AccountPosition, ...]
+    freezes: tuple[OrderFreeze, ...]
+
+
+@dataclass(frozen=True)
+class QueryEvidence:
+    """
+    精确外部身份的查询；late_send 是同一不透明请求标识的迟到发送回报。
+    """
+
+    order: OrderEvidence | None = None
+    fills: tuple[FillEvidence, ...] = ()
+    late_send: SendEvidence | None = None
+
+
+@dataclass(frozen=True)
+class ActivityEvidence:
+    """
+    全账户委托成交及连续覆盖范围（含首尾日期）；不完整的结果不能推进恢复进度。
+    """
+
+    account_id: str
+    start_date: date
+    end_date: date
+    observed_at: datetime
+    orders: tuple[OrderEvidence, ...]
+    fills: tuple[FillEvidence, ...]
+    complete: bool
+    reason: str | None = None
+
+
+class TerminalSession(Protocol):
+    """
+    单调用程序使用的会话；构造不得启动终端、登录或发送。close 不退出终端。
+    """
+
+    account_id: str
+
+    def activity(self, start_date: date, end_date: date, call: TerminalCall) -> ActivityEvidence:
+        """
+        读取完整账户活动；超出历史能力时明确拒绝，不返回伪完整空集。
+        """
+        ...
+
+    def account(self, call: TerminalCall) -> AccountEvidence:
+        """
+        连接已登录终端，核验账户并读取完整资金持仓快照。
+        """
+        ...
+
+    def send(self, request: OrderRequest, call: TerminalCall) -> SendEvidence:
+        """
+        单次发送；不能证明未发送时必须返回 unknown，禁止自动补发。
+        """
+        ...
+
+    def query(self, reference: ExternalOrderReference | None, call: TerminalCall) -> QueryEvidence:
+        """
+        只按精确身份查询；缺引用时只能取同 request_id 的迟到回报，不能猜配。
+        """
+        ...
+
+    def cancel(self, request: OrderRequest, reference: ExternalOrderReference, call: TerminalCall) -> SendEvidence:
+        """
+        核验原单后单次撤单；受理撤单不代表原单余量已撤。
+        """
+        ...
+
+    def close(self) -> None:
+        """
+        等待在途调用结束并释放资源，不退出用户终端。
+        """
+        ...
+
+
+class TerminalPlugin(ABC):
+    """
+    目录 __init__.py 以 Plugin 导出的终端适配类；构造只保存配置，不操作终端。
+    """
+
+    api_version: int
+    plugin_id: str
+    name: str
+    version: str
+    fields: tuple[ConfigField, ...] = ()
+
+    @abstractmethod
+    def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
+        """
+        未实现历史或全表采集的插件必须明确报能力不足。
+        """
+        raise NotImplementedError("终端未提供完整账户活动采集能力")
+
+    def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+        self.config, self.clock = dict(config), clock
+
+    @classmethod
+    def validate(cls, config: dict[str, ConfigValue]) -> None:
+        """
+        可补充终端专属配置校验；非法时抛 ValueError，不连接终端。
+        """
+        return
+
+    @property
+    @abstractmethod
+    def account_id(self) -> str:
+        """
+        返回用于绑定与核验的完整账户身份。
+        """
+        ...
+
+    @abstractmethod
+    def account(self, context: CommandContext) -> AccountEvidence:
+        """
+        连接人工登录的终端并核验账户，读取失败抛异常，不返回空账户。
+        """
+        ...
+
+    @abstractmethod
+    def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
+        """
+        单次下单；实际发送前必须调用 context.before_send()，禁止内部重试。
+        """
+        ...
+
+    @abstractmethod
+    def query(self, reference: ExternalOrderReference, context: CommandContext) -> QueryEvidence:
+        """
+        仅查询精确原单及成交事实；未知结果不猜配，不补发。
+        """
+        ...
+
+    @abstractmethod
+    def cancel(self, request: OrderRequest, reference: ExternalOrderReference, context: CommandContext) -> SendEvidence:
+        """
+        核对原单后单次撤单；实际发送前必须调用 context.before_send()。
+        """
+        ...
+
+    @abstractmethod
+    def close(self) -> None:
+        """
+        释放插件资源，不退出用户终端；宿主已等待原生调用退出，可重复调用。
+        """
+        ...

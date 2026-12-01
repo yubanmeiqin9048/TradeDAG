@@ -16,6 +16,8 @@ export type Batch = S["Batch"];
 export type Pricing = S["Pricing-Output"];
 export type ConnectionView = S["ConnectionView"];
 export type ConnectionId = ConnectionView["connection_id"];
+export type TerminalView = S["TerminalView"];
+export type TerminalConfiguration = S["TerminalConfiguration"];
 export type AccountSnapshot = S["AccountSnapshot"];
 export type Unassigned = S["Unassigned"];
 export type FeeRule = S["FeeRule-Output"];
@@ -57,9 +59,14 @@ type Paging = { offset?: number; limit?: number };
 const seg = encodeURIComponent;
 
 export const api = {
+  terminal: (signal?: AbortSignal) => get<TerminalView>("/terminal", undefined, signal),
+  saveTerminal: (key: string, body: TerminalConfiguration) => command<TerminalView>("PUT", "/terminal", key, body),
+  connectTerminal: (key: string) => command<TerminalView>("POST", "/terminal/connect", key),
   status: (signal?: AbortSignal) => get<ServiceStatus[]>("/status", undefined, signal),
-  plans: (q: Paging & { status?: Plan["status"]; batch_id?: string; unit_id?: string }, signal?: AbortSignal) =>
-    get<Page<Plan>>("/plans", q, signal),
+  plans: (
+    q: Paging & { status?: Plan["status"]; batch_id?: string; unit_id?: string; expired?: boolean },
+    signal?: AbortSignal,
+  ) => get<Page<Plan>>("/plans", q, signal),
   orders: (
     q: Paging & { plan_id?: string; unit_id?: string; reconciliation?: Order["reconciliation"] },
     signal?: AbortSignal,
@@ -67,6 +74,7 @@ export const api = {
   runs: (q: Paging & { status?: Run["status"] }, signal?: AbortSignal) => get<Page<Run>>("/runs", q, signal),
   workflows: (q: Paging, signal?: AbortSignal) => get<Page<Workflow>>("/workflows", q, signal),
   units: (q: Paging, signal?: AbortSignal) => get<Page<Unit>>("/units", q, signal),
+  batches: (q: Paging & { run_id: string }, signal?: AbortSignal) => get<Page<Batch>>("/batches", q, signal),
   batch: (id: string, signal?: AbortSignal) => get<Batch>(`/batches/${seg(id)}`, undefined, signal),
 
   confirmPlan: (key: string, planId: string) => command<Order>("POST", `/plans/${seg(planId)}/confirm`, key),
@@ -90,7 +98,9 @@ export const api = {
   refreshStatus: (key: string) => command<ServiceStatus[]>("POST", "/status/refresh", key),
 
   account: (signal?: AbortSignal) => get<AccountSnapshot>("/account", undefined, signal),
+  refreshAccount: (key: string) => command<AccountSnapshot>("POST", "/account/refresh", key),
   unassigned: (signal?: AbortSignal) => get<Unassigned>("/account/unassigned", undefined, signal),
+  externalTrades: (q: Paging, signal?: AbortSignal) => get<Page<S["ExternalTrade"]>>("/account/external-trades", q, signal),
   feeRule: (signal?: AbortSignal) => get<FeeRule>("/account/fee-rule", undefined, signal),
   saveFeeRule: (key: string, rule: FeeRule) => command<FeeRule>("PUT", "/account/fee-rule", key, rule),
 
@@ -129,8 +139,8 @@ export const api = {
     command<Run>("POST", `/workflows/${seg(id)}/runs`, key, { revision_id: revisionId }),
   runResults: (id: string, q: Paging, signal?: AbortSignal) =>
     get<Page<NodeResult>>(`/runs/${seg(id)}/results`, q, signal),
-  members: (id: string, rejected: boolean, q: Paging, signal?: AbortSignal) =>
-    get<Page<Member>>(`/results/${seg(id)}/${rejected ? "rejected-members" : "members"}`, q, signal),
+  members: (id: string, kind: "members" | "rejected-members" | "skipped-members", q: Paging, signal?: AbortSignal) =>
+    get<Page<Member>>(`/results/${seg(id)}/${kind}`, q, signal),
   snapshot: (id: string, signal?: AbortSignal) =>
     get<FormulaSnapshot>(`/snapshots/${seg(id)}`, undefined, signal),
 

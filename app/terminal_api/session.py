@@ -1,0 +1,136 @@
+"""
+宿主统一串行调用、总期限、迟到回报和关闭等待；超时不会中断原生驱动。
+"""
+
+from collections.abc import Callable
+from concurrent.futures import Future
+from datetime import date
+from threading import Lock, Thread
+
+from .context import BeforeSendError, CommandContext
+from .models import ExternalOrderReference, SendEvidence, SendStatus, TerminalCall
+from .plugin import AccountEvidence, ActivityEvidence, Clock, OrderRequest, QueryEvidence, TerminalPlugin
+
+
+class ManagedSession:
+    """
+    包装一个适配器；超时仍持有操作槽，直到原生调用完成，不自动重发。
+    """
+
+    def __init__(self, adapter: TerminalPlugin, clock: Clock) -> None:
+        self.adapter, self.clock = adapter, clock
+        self.account_id = adapter.account_id
+        self._slot = Lock()
+        self._late_lock = Lock()
+        self._late: dict[str, SendEvidence] = {}
+        self._closed = False
+        self._released = False
+
+    def _call[T](
+        self, call: TerminalCall, work: Callable[[CommandContext], T], *, late: Callable[[T], None] | None = None
+    ) -> T:
+        ctx = CommandContext(call, self.clock, lambda: not self._closed)
+        budget = ctx.remaining()
+        if budget <= 0 or not self._slot.acquire(timeout=budget):
+            raise BeforeSendError("终端等待已到期，未跨发送点")
+        result: Future[T] = Future()
+
+        def run() -> None:
+            try:
+                ctx.check()
+                result.set_result(work(ctx))
+            except BeforeSendError as exc:
+                result.set_exception(TimeoutError("跨过发送点后不能证明未发") if ctx.dispatched else exc)
+            except Exception as exc:  # noqa: BLE001 — 驱动异常须交回调用者，不能丢失发送点认知。
+                result.set_exception(exc)
+            finally:
+                self._slot.release()
+
+        Thread(target=run, name="terminal-call", daemon=True).start()
+        try:
+            return result.result(timeout=ctx.remaining())
+        except TimeoutError:
+            if late is not None:
+
+                def collect(done: Future[T]) -> None:
+                    if done.exception() is None:
+                        late(done.result())
+
+                result.add_done_callback(collect)
+            if not ctx.expire():
+                raise BeforeSendError("已收回发送许可，确定未跨发送点") from None
+            raise
+
+    def account(self, call: TerminalCall) -> AccountEvidence:
+        """
+        在总期限内串行连接、核验并读取账户。
+        """
+        return self._call(call, self.adapter.account)
+
+    def activity(self, start_date: date, end_date: date, call: TerminalCall) -> ActivityEvidence:
+        """
+        在同一串行槽内采集账户活动，历史失败不降级为当日数据。
+        """
+        return self._call(call, lambda ctx: self.adapter.activity(start_date, end_date, ctx))
+
+    def _action(
+        self,
+        call: TerminalCall,
+        work: Callable[[CommandContext], SendEvidence],
+        reference: ExternalOrderReference | None = None,
+        *,
+        remember: bool = False,
+    ) -> SendEvidence:
+        def once(context: CommandContext) -> SendEvidence:
+            proof = work(context)
+            if not context.dispatched and proof.status != SendStatus.NOT_SENT:
+                return SendEvidence(SendStatus.UNKNOWN, reference, "驱动未提供发送点证据")
+            if context.dispatched and proof.status == SendStatus.NOT_SENT:
+                return SendEvidence(SendStatus.UNKNOWN, reference, "跨发送点后不能证明未发送")
+            return proof
+
+        def late(proof: SendEvidence) -> None:
+            if call.request_id:
+                with self._late_lock:
+                    self._late[call.request_id] = proof
+
+        try:
+            return self._call(call, once, late=late if remember else None)
+        except BeforeSendError:
+            return SendEvidence(SendStatus.NOT_SENT, reference, "在发送点之前停止，未发送")
+        except Exception:  # noqa: BLE001 — 未知动作只能查询核对，不能回显驱动异常或补发。
+            return SendEvidence(SendStatus.UNKNOWN, reference, "未确认终端动作结果")
+
+    def send(self, request: OrderRequest, call: TerminalCall) -> SendEvidence:
+        """
+        单次下单，迟到结果仅按原 request_id 提供给查询者。
+        """
+        return self._action(call, lambda ctx: self.adapter.send(request, ctx), remember=True)
+
+    def query(self, reference: ExternalOrderReference | None, call: TerminalCall) -> QueryEvidence:
+        """
+        优先取同一请求的迟到发送证据，缺少外部身份时不调用驱动猜配。
+        """
+        with self._late_lock:
+            late = self._late.pop(call.request_id, None)
+        if late is not None:
+            return QueryEvidence(late_send=late)
+        if reference is None:
+            return QueryEvidence()
+        return self._call(call, lambda ctx: self.adapter.query(reference, ctx))
+
+    def cancel(self, request: OrderRequest, reference: ExternalOrderReference, call: TerminalCall) -> SendEvidence:
+        """
+        单次撤单，超时后由原单查询核对，不自动补发。
+        """
+        return self._action(call, lambda ctx: self.adapter.cancel(request, reference, ctx), reference)
+
+    def close(self) -> None:
+        """
+        撤销新发送许可，等待在途调用退出后释放资源；可重复关闭。
+        """
+        self._closed = True
+        with self._slot:
+            if not self._released:
+                self._released = True
+                self.adapter.close()
