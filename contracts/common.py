@@ -122,6 +122,7 @@ class Problem:
     parameter: str | None = None
     entry_id: Annotated[str | None, Field(description="发生问题的触发入口")] = None
     current_run_id: Annotated[str | None, Field(description="入口繁忙时指向正在运行的轮次")] = None
+    revision_id: Annotated[str | None, Field(description="读取失败或不存在的工作流修订身份")] = None
 
 
 class Rejected(Exception):

@@ -2808,6 +2808,12 @@ export interface components {
              */
             current_run_id: string | null;
             /**
+             * Revision Id
+             * @description 读取失败或不存在的工作流修订身份
+             * @default null
+             */
+            revision_id: string | null;
+            /**
              * @description 已经取得发送资格的原单及当前核对进度
              * @default null
              */
@@ -3094,6 +3100,12 @@ export interface components {
              * @default null
              */
             current_run_id: string | null;
+            /**
+             * Revision Id
+             * @description 读取失败或不存在的工作流修订身份
+             * @default null
+             */
+            revision_id: string | null;
         };
         /**
          * Reference
