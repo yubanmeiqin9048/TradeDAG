@@ -157,9 +157,13 @@ def open_workbench(
             return tuple(result.values())
 
         def run_periodically(
-            name: Worker, action: Callable[[], datetime | Literal["idle"] | None], seconds: float
+            name: Worker, action: Callable[[], datetime | Literal["idle"] | None], seconds: float, wake: Event
         ) -> None:
-            while not stop.wait(seconds):
+            while not stop.is_set():
+                wake.wait(seconds)
+                wake.clear()
+                if stop.is_set():
+                    return
                 state, reason = "available", None
                 checked_at = None
                 try:
@@ -211,9 +215,13 @@ def open_workbench(
         for name, action, seconds in (("scheduler", tick, 0.25), ("reconciliation", reconcile, 5.0)):
             with lock:
                 workers[name] = ServiceStatus(service=name, state="unknown", reason="尚未执行周期任务", checked_at=None)
-            worker = Thread(target=run_periodically, args=(name, action, seconds), name="workbench-" + name)
+            wake = Event()
+            if name == "reconciliation":
+                execution.notify_authorized_plans = wake.set
+            worker = Thread(target=run_periodically, args=(name, action, seconds, wake), name="workbench-" + name)
             worker.start()
             stack.callback(worker.join)
+            stack.callback(wake.set)
             stack.callback(stop.set)
         app = FastAPI(dependencies=[Depends(contract_body)], docs_url=None, redoc_url=None)
         app.openapi = openapi_contract

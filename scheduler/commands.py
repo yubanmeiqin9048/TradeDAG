@@ -142,6 +142,7 @@ class WorkflowCommands:
                 )
                 current.discard(node.node_id)
         for entry_id in current:
+            self._revoke_entry(tx, wid, entry_id, "入口已删除")
             self._interrupt(tx, wid, entry_id)
             tx.execute("DELETE FROM wf_entries WHERE workflow=? AND entry=?", (wid, entry_id))
 
@@ -221,10 +222,31 @@ class WorkflowCommands:
                 (paused, self.clock.now().astimezone(BEIJING).isoformat(), wid, entry_id, paused),
             )
             if paused:
+                self._revoke_entry(tx, wid, entry_id, "入口已暂停")
                 self._interrupt(tx, wid, entry_id)
             return Entry(entry_id, row[0], paused, bool(row[1]))
 
         return self._command(f"entry-{action}", dump((wid, entry_id)), key, None, Entry, apply)
+
+    def authorize_entry(self, wid: str, entry_id: str, authorized: bool, key: str) -> Entry:
+        """
+        修改入口提交许可，保持计算控制状态；重复请求返回原回执。
+        """
+
+        def apply(tx: Connection) -> Entry:
+            if workflow(tx, wid).archived:
+                raise Rejected(Problem("paused", "归档图须先恢复", wid, entry_id=entry_id))
+            row = tx.execute(
+                "SELECT name,paused FROM wf_entries WHERE workflow=? AND entry=?", (wid, entry_id)
+            ).fetchone()
+            if row is None:
+                raise Rejected(Problem("not_found", "未找到入口", wid, entry_id=entry_id))
+            tx.execute("UPDATE wf_entries SET authorized=? WHERE workflow=? AND entry=?", (authorized, wid, entry_id))
+            if not authorized:
+                self._revoke_entry(tx, wid, entry_id, "入口已撤销提交授权")
+            return Entry(entry_id, row[0], bool(row[1]), authorized)
+
+        return self._command("entry-authorization", dump((wid, entry_id)), key, authorized, Entry, apply)
 
     def create(self, name: str, key: str) -> Workflow:
         """
@@ -337,6 +359,16 @@ class WorkflowCommands:
             return w
 
         return self._command(action, wid, key, value, Workflow, apply)
+
+    def _revoke_entry(self, tx: Connection, wid: str, entry_id: str, reason: str) -> None:
+        # 已完成计算的轮次也可能还有待确认计划。按原轮身份失效，保留同图其他入口。
+        withdrawn = tx.execute(
+            "UPDATE wf_runs SET permitted=0 WHERE workflow=? AND entry=? AND permitted=1 RETURNING id",
+            (wid, entry_id),
+        )
+        run_ids = frozenset(rid for (rid,) in withdrawn)
+        if run_ids:
+            self.execution.invalidate_unsent(tx, wid, reason, run_ids=run_ids)
 
     def _interrupt(self, tx: Connection, wid: str, entry_id: str | None = None) -> None:
         sql = "SELECT data FROM wf_runs WHERE workflow=? AND active=1"

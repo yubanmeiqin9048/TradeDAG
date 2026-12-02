@@ -126,7 +126,9 @@ def test_auto_plan_applies_price_phase_and_original_lifetime(tmp_path: Path) -> 
     scene = Scene(tmp_path / "db")
     rule = TradeRule(1, Pricing("ask", 2), "auto")
     (plan,) = scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 1, rule),), 17))
-    assert plan.limit_price == 11 and plan.status == "submitted" and len(scene.terminal.sent) == 1
+    assert plan.limit_price == 11 and plan.status == "authorized" and not scene.terminal.sent
+    scene.execution.track_open()
+    assert scene.execution.get_plan(plan.plan_id).status == "submitted" and len(scene.terminal.sent) == 1
     assert plan.deadline == scene.clock.at + timedelta(seconds=17)
     scene.clock.at = scene.clock.at.replace(hour=15)
     assert scene.execution.plan_batch(Batch("closed", "w", "closed-run", (scene.intent("600002", "n", 1, rule),))) == ()

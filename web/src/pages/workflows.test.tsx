@@ -381,6 +381,10 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
     control=[{...control[0],paused:false,next_scheduled_at:NOW,latest_skip:skip,skip_count:1}];
     return control[0];
   });
+  const authorize = vi.spyOn(api, "authorizeEntry").mockImplementation(async (_key, _wid, _entry, authorized) => {
+    control = [{ ...control[0], authorized }];
+    return control[0];
+  });
   const trigger = vi.spyOn(api,"triggerRun").mockImplementation(async (_key,wid,entry_id,revision_id)=>{
     selected = { ...RUN, workflow_id: wid, entry_id, revision_id, node_ids: ["src"] };
     return selected;
@@ -411,6 +415,12 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   expect(row.getByText(/每 45 秒/)).toBeInTheDocument();
   expect(row.getByText(/13:01:05/)).toBeInTheDocument();
   expect(row.getByRole("button",{name:"立即运行"})).toBeDisabled();
+  fireEvent.click(row.getByRole("button", { name: "授权入口提交" }));
+  await waitFor(() => expect(authorize).toHaveBeenCalledWith(expect.any(String), "graph", entryId, true));
+  expect(await row.findByRole("button", { name: "撤销入口授权" })).toBeEnabled();
+  expect(row.getByRole("button", { name: "立即运行" })).toBeDisabled();
+  fireEvent.click(row.getByRole("button", { name: "撤销入口授权" }));
+  await waitFor(() => expect(authorize).toHaveBeenCalledWith(expect.any(String), "graph", entryId, false));
   fireEvent.click(row.getByRole("button",{name:"恢复入口"}));
   await waitFor(()=>expect(row.getByRole("button",{name:"立即运行"})).toBeEnabled());
   expect(row.getByText(/下次预定.*09:30:00/)).toBeInTheDocument();

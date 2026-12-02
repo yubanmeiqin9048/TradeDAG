@@ -447,6 +447,7 @@ function WorkflowDetail({
   const busyRunId = trigger.error?.problem.current_run_id;
   const entries = usePoll((s) => api.entries(id, s), [id, wf.revision_id]);
   const entryAction = useCommand(api.entryAction);
+  const entryAuthorization = useCommand(api.authorizeEntry);
   const [form, setForm] = useState<"rename" | "copy">();
   const kindName = (kind: string) =>
     nodeTypes.data?.find((t) => t.kind === kind)?.name ?? kind;
@@ -506,7 +507,7 @@ function WorkflowDetail({
     if (
       !wf.authorized &&
       !window.confirm(
-        `授权「${wf.name}」提交原单？授权后自动确认的计划会直接提交。`,
+        `授权「${wf.name}」提交原单？已获入口授权的新轮次可生成计划，自动提交节点可直接发送。`,
       )
     )
       return;
@@ -635,7 +636,7 @@ function WorkflowDetail({
             <dd className={cn("font-medium", TONE_TEXT[schedTone])}>{sched}</dd>
           </div>
           <div>
-            <dt>提交授权</dt>
+            <dt>整图提交授权</dt>
             <dd className={cn("font-medium", TONE_TEXT[authTone])}>{auth}</dd>
           </div>
         </dl>
@@ -649,6 +650,11 @@ function WorkflowDetail({
                 if (await entryAction.run(id, entry.entry_id, action)) entries.refresh();
               }}>
                 {entry.paused ? "恢复入口" : "暂停入口"}
+              </Button>
+              <Button size="sm" disabled={wf.archived || entryAuthorization.pending} onClick={async () => {
+                if (await entryAuthorization.run(id, entry.entry_id, !entry.authorized)) entries.refresh();
+              }}>
+                {entry.authorized ? "撤销入口授权" : "授权入口提交"}
               </Button>
               <Button size="sm" disabled={wf.archived || wf.paused || entry.paused || trigger.pending} onClick={async () => {
                 const run = await trigger.run(id, entry.entry_id, wf.revision_id);
@@ -703,7 +709,7 @@ function WorkflowDetail({
           </p>
         )}
         <ErrorLine
-          error={action.error ?? authorize.error ?? entryAction.error ?? trigger.error}
+          error={action.error ?? authorize.error ?? entryAction.error ?? entryAuthorization.error ?? trigger.error}
           className="mx-[18px] my-3"
         />
       </Card>

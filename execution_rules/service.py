@@ -27,28 +27,21 @@ class WorkbenchExecution(Planner):
     同一实例处理账户内批次与原单；构造不探测终端。所有外部 I/O 在事务外。
     """
 
+    notify_authorized_plans: Callable[[], None] | None = None
     collect_account: Callable[[], tuple[Order, ...]] | None = None
     account_submission_check: Callable[[Connection, Plan], None] | None = None
 
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]:
         """
-        固定完整批次，只为首次生成且主节点为自动的计划尝试一次提交。
+        固定完整批次后唤醒原单工作线程。入口轮次无需等待自动计划发送或受理。
         """
         with self._turn(batch):
             if self.collect_account is not None:
                 self.collect_account()
             plans, new = self._plan(batch)
-            if new:
-                for plan in plans:
-                    if plan.status == "authorized":
-                        try:
-                            self.confirm_plan(plan.plan_id)
-                        except Rejected as exc:
-                            if exc.problem.code == "commit_unknown":
-                                raise
-                with self.uow.read() as tx:
-                    return PLANS.select(tx, batch_id=batch.batch_id)
-            return plans
+        if new and self.notify_authorized_plans is not None and any(p.status == "authorized" for p in plans):
+            self.notify_authorized_plans()
+        return plans
 
     def expire_due_plans(self, now: datetime) -> None:
         """

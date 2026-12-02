@@ -151,11 +151,15 @@ class SubmissionGate:
         r = run_by_id(tx, run_id)
         if w.archived or w.paused:
             raise Rejected(Problem("paused", "工作流已暂停或归档"))
-        if (
-            r.workflow_id != workflow_id
-            or not w.authorized
-            or not tx.execute("SELECT permitted FROM wf_runs WHERE id=?", (run_id,)).fetchone()[0]
-        ):
-            raise Rejected(Problem("unauthorized", "本轮未获提交授权"))
+        entry = tx.execute(
+            "SELECT e.paused,e.authorized,r.permitted FROM wf_runs r "
+            "JOIN wf_entries e ON e.workflow=r.workflow AND e.entry=r.entry "
+            "WHERE r.id=? AND r.workflow=?",
+            (run_id, workflow_id),
+        ).fetchone()
+        if entry is None or not w.authorized or not entry[1] or not entry[2]:
+            raise Rejected(Problem("unauthorized", "本轮未获提交授权", workflow_id, entry_id=r.entry_id))
+        if entry[0]:
+            raise Rejected(Problem("paused", "入口已暂停", workflow_id, entry_id=r.entry_id))
         if now >= r.deadline or r.status not in ("running", "succeeded", "partial"):
             raise Rejected(Problem("expired", "轮次依据已失效"))
