@@ -9,7 +9,7 @@ from sqlite3 import Connection
 from threading import Event, RLock, Thread
 from typing import Literal
 
-from contracts.common import Clock, Problem, Rejected
+from contracts.common import Clock, Problem, Rejected, deadline_after
 from contracts.data import MarketData, Sources
 from contracts.execution import Execution
 from contracts.formulas import Formulas, FormulaSnapshot
@@ -151,7 +151,7 @@ class WorkflowService(WorkflowCommands):
             entry.plan_seconds,
             trigger_id,
             now,
-            now + timedelta(seconds=entry.run_seconds),
+            deadline_after(now, entry.run_seconds),
             None,
             "running",
             scheduled_at,

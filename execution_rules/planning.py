@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from json import dumps
 from sqlite3 import Connection
 from threading import Condition
@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter
 
-from contracts.common import Clock, PositionKey, Problem, Rejected, Security, Side
+from contracts.common import Clock, PositionKey, Problem, Rejected, Security, Side, deadline_after
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.execution import Batch, Intent, Plan, TradingTerminal
 from contracts.ledger import AccountSnapshot, Ledger, submission_blockers
@@ -195,7 +195,7 @@ class Planner:
                 end = min(
                     phase_end(now, main.rule),
                     min(i.deadline for i in sources),
-                    now + timedelta(seconds=batch.plan_seconds),
+                    deadline_after(now, batch.plan_seconds),
                 )
                 data = inputs[sec]
                 if isinstance(data, Problem):

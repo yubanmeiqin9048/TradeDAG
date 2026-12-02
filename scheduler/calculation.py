@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from math import isfinite
 from threading import Condition
 
-from contracts.common import PositionKey, Problem, Rejected, Security, Subject
+from contracts.common import PositionKey, Problem, Rejected, Security, Subject, deadline_after
 from contracts.data import History, InputSpec, Quote, SecurityFacts, Stamp
 from contracts.formulas import FormulaInputs, FormulaSnapshot, PositionContext
 from contracts.workflows import FilterNode, Member, SortNode
@@ -58,7 +58,7 @@ class Evidence:
         """
         self.stamps[stamp.input_id] = stamp
         if ttl is not None:
-            self.deadline = min(self.deadline, stamp.received_at + timedelta(seconds=ttl))
+            self.deadline = min(self.deadline, deadline_after(stamp.received_at, ttl))
 
 
 def calculate(

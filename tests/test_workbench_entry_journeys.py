@@ -306,6 +306,45 @@ def test_shared_positions_use_admitting_entry_deadlines(tmp_path: Path) -> None:
         assert plan["deadline"] == manual["deadline"]
 
 
+def test_long_entry_durations_still_obey_the_submission_phase(tmp_path: Path) -> None:
+    with Scene(tmp_path / "live").open() as s:
+        s.window.holdings = (position_fact("000001", "SZ", "300", "300"),)
+        unit = s.setup_unit(
+            "按交易阶段截止",
+            0,
+            [
+                {
+                    "security": {"market": "SZ", "code": "000001"},
+                    "shares": 300,
+                    "amount": 2700,
+                    "fee": 0,
+                    "bought": "2026-11-19",
+                }
+            ],
+        )
+        seconds = 10**12
+        wid, rev = s.graph(
+            {
+                "entry": {
+                    "kind": "trigger",
+                    "name": "持仓检查",
+                    "schedule": {"mode": "manual"},
+                    "run_seconds": seconds,
+                    "result_seconds": seconds,
+                    "plan_seconds": seconds,
+                },
+                "p": {"kind": "positions", "unit_ids": [unit]},
+                "sell": trade(),
+            },
+            [("p", "sell")],
+        )
+        rid = s.run(wid, rev)
+        run = s.call("GET", f"runs/{rid}")
+        assert (run["run_seconds"], run["result_seconds"], run["plan_seconds"]) == (seconds, seconds, seconds)
+        (plan,) = s.call("GET", "plans?status=pending")["items"]
+        assert datetime.fromisoformat(plan["deadline"]).time().isoformat() == "11:30:00"
+
+
 @pytest.mark.parametrize("publishes", [True, False])
 def test_source_wait_deadline_and_completed_result_deadline(tmp_path: Path, publishes: bool) -> None:
     scene = Scene(tmp_path / "live")
