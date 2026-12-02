@@ -18,7 +18,7 @@ py -3 -m venv "$env:LOCALAPPDATA\tradingworkbench-venv"
 
 可用 `--data-dir` 指定本机数据目录，用 `--port` 选择未占用的回环监听端口。已有 `web/static` 产物，无需启动 Node。调试或使用其他虚拟环境时，可用其 `python.exe main.py` 进入同一正式入口。退出使用 `Ctrl+C`，等待进程结束。不要删除目录同级的 `.目录名.workbench.lock`，锁随进程退出释放。
 
-首次从空目录启动时会创建配对的 `workbench.json` 和 `workbench.sqlite3`，重启时继续使用这一对文件。已有数据可用 `--data-dir` 指定原目录，例如 PowerShell 命令 `.\start-trading.cmd --data-dir (Join-Path $PWD 'config')`。已有工作台的原 xiadan 路径和核验账号可转换为插件配置；数据库版本 1 或 2 原子升级至 3，保留单元归属、账本、预占、账户绑定和原单关联。旧版本保存的筛选条件与公式引用不再兼容当前格式，相关修订和历史结果需要重建。更早的旧系统配置、数据库及 Python 选股代码仍不做兼容迁移。
+首次从空目录启动时会创建配对的 `workbench.json` 和 `workbench.sqlite3`，重启时继续使用这一对文件。已有数据可用 `--data-dir` 指定原目录，例如 PowerShell 命令 `.\start-trading.cmd --data-dir (Join-Path $PWD 'config')`。入口工作流使用新的数据库格式。打开旧整图数据库或其备份会报格式错误并保留原文件。需要试用新版时，用 `--data-dir` 指向另一个空目录。恢复当前格式的备份时，选择独立的空目录；完成后可用同一启动命令指定该目录。
 
 ## 从设置到核对
 
