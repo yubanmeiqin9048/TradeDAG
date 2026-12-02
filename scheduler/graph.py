@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from math import isfinite
 from typing import Literal, NoReturn
 
-from contracts.common import Problem, Rejected
+from contracts.common import EntryImpact, Problem, Rejected
 from contracts.formulas import FormulaUse
 from contracts.workflows import (
     BuyNode,
@@ -23,6 +23,7 @@ from contracts.workflows import (
     SourceNode,
     TakeNode,
     TriggerNode,
+    Workflow,
 )
 from scheduler.schedules import schedule_error
 
@@ -256,3 +257,44 @@ def entry_steps(ordered: tuple[Step, ...], roots: set[str]) -> tuple[Step, ...]:
             reachable.add(step.node.node_id)
             selected.append(step)
     return tuple(selected)
+
+
+def entry_scopes(graph: Graph, ordered: tuple[Step, ...]) -> dict[str, tuple[TriggerNode, tuple[Step, ...]]]:
+    """
+    按稳定入口身份返回该入口的设置及实际覆盖的节点。
+    """
+    starts: dict[str, set[str]] = {}
+    for edge in graph.edges:
+        if edge.kind == "start":
+            starts.setdefault(edge.source_node_id, set()).add(edge.target_node_id)
+    return {
+        node.node_id: (node.config, entry_steps(ordered, starts[node.node_id]))
+        for node in graph.nodes
+        if isinstance(node.config, TriggerNode)
+    }
+
+
+def _execution_basis(steps: tuple[Step, ...]) -> tuple:
+    # 画布坐标和连线标识不参与计算。保留节点的执行顺序及汇合输入顺序。
+    return tuple((s.node.node_id, s.node.enabled, s.node.config, s.parents) for s in steps)
+
+
+def revision_impact(w: Workflow, previous: Graph, graph: Graph, ordered: tuple[Step, ...]) -> tuple[EntryImpact, ...]:
+    """
+    比较保存前后每个入口的设置与所覆盖的计算路径，删除入口以原名称定位。
+    """
+    before = entry_scopes(previous, analyze(previous))
+    after = entry_scopes(graph, ordered)
+    changes = []
+    for eid, (config, steps) in after.items():
+        if eid in before:
+            old, old_steps = before[eid]
+            if old == config and _execution_basis(old_steps) == _execution_basis(steps):
+                continue
+        changes.append(EntryImpact(w.workflow_id, w.name, eid, config.name, "updated" if eid in before else "created"))
+    changes.extend(
+        EntryImpact(w.workflow_id, w.name, eid, config.name, "deleted")
+        for eid, (config, _) in before.items()
+        if eid not in after
+    )
+    return tuple(changes)

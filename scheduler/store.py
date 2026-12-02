@@ -12,10 +12,10 @@ from uuid import uuid4
 from pydantic import TypeAdapter
 from pydantic_core import to_jsonable_python
 
-from contracts.common import Problem, Rejected
+from contracts.common import EntryImpact, Problem, Rejected
 from contracts.formulas import Reference
 from contracts.workflows import NodeResult, Revision, Run, Workflow
-from scheduler.graph import analyze, unit_ids, uses
+from scheduler.graph import analyze, entry_scopes, unit_ids, uses
 
 
 def create_tables(tx: Connection) -> None:
@@ -119,13 +119,25 @@ class WorkflowReferences:
         """
         返回所有保存引用，归档不删除公式依据。
         """
-        return tuple(
-            Reference(r.workflow_id, r.revision_id, s.node.node_id, s.context, u)
-            for r in _current(tx)
-            for s in analyze(r.graph)
-            for u in uses(s.node.config)
-            if u.formula_id == formula_id
-        )
+        references = []
+        for r in _current(tx):
+            steps = analyze(r.graph)
+            matches = [(s, u) for s in steps for u in uses(s.node.config) if u.formula_id == formula_id]
+            if not matches:
+                continue
+            name = workflow(tx, r.workflow_id).name
+            coverage: dict[str, list[EntryImpact]] = {}
+            for eid, (config, scope) in entry_scopes(r.graph, steps).items():
+                entry = EntryImpact(r.workflow_id, name, eid, config.name, "updated")
+                for step in scope:
+                    coverage.setdefault(step.node.node_id, []).append(entry)
+            references.extend(
+                Reference(
+                    r.workflow_id, r.revision_id, s.node.node_id, s.context, u, tuple(coverage.get(s.node.node_id, ()))
+                )
+                for s, u in matches
+            )
+        return tuple(references)
 
     def unit_references(self, tx: Connection, unit_id: str) -> tuple[str, ...]:
         """

@@ -10,7 +10,7 @@ from typing import Any
 from pydantic import TypeAdapter
 from pydantic.json_schema import JsonSchemaMode
 
-from contracts.common import Page, Problem
+from contracts.common import EntryImpact, Page, Problem
 from contracts.data import Strategy
 from contracts.execution import (
     Batch,
@@ -22,9 +22,20 @@ from contracts.execution import (
     PlanningSkip,
     PlanResources,
 )
-from contracts.formulas import Definition, FormulaSnapshot, Reference
+from contracts.formulas import Definition, FormulaSnapshot, Reference, SavedFormula
 from contracts.ledger import AccountSnapshot, ExternalTrade, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
-from contracts.workflows import Entry, EntryOverview, Graph, Member, NodeResult, Revision, Run, ScheduleSkip, Workflow
+from contracts.workflows import (
+    Entry,
+    EntryOverview,
+    Graph,
+    Member,
+    NodeResult,
+    Revision,
+    Run,
+    SavedRevision,
+    ScheduleSkip,
+    Workflow,
+)
 from management import workbench_forms as forms
 from management.workbench_events import EVENTS_OPERATION, EVENTS_PATH
 
@@ -71,7 +82,15 @@ OPERATIONS = (
     ),
     Operation("P04", "set_authorization", "put", "/workflows/{workflow_id}/authorization", Workflow, forms.Permission),
     Operation("P04", "validate_graph", "post", "/workflows/{workflow_id}/validate", forms.Validation, Graph),
-    Operation("P04", "save_revision", "post", "/workflows/{workflow_id}/revisions", Revision, SaveGraph),
+    Operation("P04", "save_revision", "post", "/workflows/{workflow_id}/revisions", SavedRevision, SaveGraph),
+    Operation(
+        "P04",
+        "preview_revision_impact",
+        "post",
+        "/workflows/{workflow_id}/revision-impact",
+        tuple[EntryImpact, ...],
+        SaveGraph,
+    ),
     Operation("P04", "get_revision", "get", "/workflows/{workflow_id}/revisions/{revision_id}", Revision),
     Operation("P04", "list_entries", "get", "/workflows/{workflow_id}/entries", tuple[EntryOverview, ...]),
     Operation(
@@ -105,7 +124,8 @@ OPERATIONS = (
     Operation("P03", "get_formula", "get", "/formulas/{formula_id}", Definition),
     Operation("P03", "validate_formula", "post", "/formulas/validate", forms.Validation, Definition),
     Operation("P03", "trial_formula", "post", "/formulas/trial", forms.TrialValue, forms.Trial),
-    Operation("P03", "save_formula", "put", "/formulas/{formula_id}", Definition, Definition),
+    Operation("P03", "save_formula", "put", "/formulas/{formula_id}", SavedFormula, Definition),
+    Operation("P03", "preview_formula_impact", "get", "/formulas/{formula_id}/impact", tuple[EntryImpact, ...]),
     Operation("P03", "archive_formula", "post", "/formulas/{formula_id}/archive", Definition),
     Operation("P03", "formula_references", "get", "/formulas/{formula_id}/references", Page[Reference], paged=True),
     Operation("P03", "list_presets", "get", "/formulas/{formula_id}/presets", Page[forms.Preset], paged=True),

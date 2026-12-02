@@ -8,7 +8,7 @@ from datetime import timedelta
 from sqlite3 import Connection
 from typing import Literal
 
-from contracts.common import Clock, Page, PositionKey, Problem, Rejected
+from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rejected
 from contracts.data import MarketData, Sources
 from contracts.execution import Execution
 from contracts.formulas import Formulas
@@ -22,13 +22,14 @@ from contracts.workflows import (
     NodeResult,
     Revision,
     Run,
+    SavedRevision,
     ScheduleSkip,
     SourceNode,
     TriggerNode,
     UncheckedRange,
     Workflow,
 )
-from scheduler.graph import analyze, unit_ids, uses
+from scheduler.graph import Step, analyze, revision_impact, unit_ids, uses
 from scheduler.schedules import BEIJING, next_slot
 from scheduler.store import dump, identity, load, result_by_id, revision, run_by_id, workflow
 
@@ -82,8 +83,9 @@ class WorkflowCommands:
             tx.execute("INSERT INTO wf_commands VALUES (?,?,?,?,?)", (op, target, key, dump(body), dump(result)))
             return result
 
-    def _validate(self, tx: Connection, wid: str, g: Graph) -> None:
-        for step in analyze(g):
+    def _validate(self, tx: Connection, wid: str, g: Graph) -> tuple[Step, ...]:
+        steps = analyze(g)
+        for step in steps:
             n = step.node
             ids = unit_ids(n.config)
             if ids and {u.unit_id for u in self.ledger.units(tx, ids) if not u.archived} != set(ids):
@@ -93,6 +95,7 @@ class WorkflowCommands:
                     self.formulas.validate_use(tx, u, step.context)
                 except Rejected as exc:
                     raise Rejected(replace(exc.problem, workflow_id=wid, node_id=n.node_id)) from exc
+        return steps
 
     def _validate_sources(self, wid: str, graph: Graph) -> None:
         nodes = [(n.node_id, n.config.strategy_id) for n in graph.nodes if isinstance(n.config, SourceNode)]
@@ -131,7 +134,9 @@ class WorkflowCommands:
                 tx.execute(
                     "INSERT INTO wf_entries (workflow,entry,name,paused,authorized,config,eligible_after) "
                     "VALUES (?,?,?,1,0,?,?) ON CONFLICT(workflow,entry) DO UPDATE SET "
-                    "name=excluded.name, config=excluded.config, eligible_after=excluded.eligible_after",
+                    "name=excluded.name, config=excluded.config, eligible_after=CASE "
+                    "WHEN json_extract(excluded.config,'$.schedule')=json_extract(wf_entries.config,'$.schedule') "
+                    "THEN wf_entries.eligible_after ELSE excluded.eligible_after END",
                     (
                         wid,
                         node.node_id,
@@ -273,7 +278,7 @@ class WorkflowCommands:
 
         return self._command("copy", wid, key, name, Workflow, apply)
 
-    def save(self, wid: str, expected_revision_id: str, graph: Graph, key: str) -> Revision:
+    def save(self, wid: str, expected_revision_id: str, graph: Graph, key: str) -> SavedRevision:
         """
         事务内检查预期修订、引用及完整图；保存不影响已开始的轮次。
         """
@@ -288,12 +293,13 @@ class WorkflowCommands:
         if not replay:
             self._validate_sources(wid, graph)
 
-        def apply(tx: Connection) -> Revision:
+        def apply(tx: Connection) -> SavedRevision:
             w = workflow(tx, wid)
             _expected(w, expected_revision_id)
             if w.archived:
                 raise Rejected(Problem("paused", "归档图不可修改"))
-            self._validate(tx, wid, graph)
+            steps = self._validate(tx, wid, graph)
+            impact = revision_impact(w, revision(tx, wid, expected_revision_id).graph, graph, steps)
             self._sync_entries(tx, wid, graph)
             r = Revision(wid, identity(), graph)
             tx.execute("INSERT INTO wf_revisions VALUES (?,?,?)", (r.revision_id, wid, dump(r)))
@@ -301,9 +307,18 @@ class WorkflowCommands:
                 "UPDATE wf_workflows SET revision=?,data=? WHERE id=?",
                 (r.revision_id, dump(replace(w, revision_id=r.revision_id)), wid),
             )
-            return r
+            return SavedRevision(wid, r.revision_id, graph, impact)
 
-        return self._command("save", wid, key, (expected_revision_id, graph), Revision, apply)
+        return self._command("save", wid, key, (expected_revision_id, graph), SavedRevision, apply)
+
+    def preview_impact(self, wid: str, expected_revision_id: str, graph: Graph) -> tuple[EntryImpact, ...]:
+        """
+        与编辑器底稿比较入口覆盖，不发起外部读取或写入修订。
+        """
+        with self.uow.read() as tx:
+            w = workflow(tx, wid)
+            _expected(w, expected_revision_id)
+            return revision_impact(w, revision(tx, wid, expected_revision_id).graph, graph, analyze(graph))
 
     def control(
         self,

@@ -10,7 +10,7 @@ from typing import Annotated, Literal, Protocol
 
 from pydantic import Field
 
-from .common import PositionKey, Subject
+from .common import EntryImpact, PositionKey, Subject
 from .data import History, InputSpec, Quote, SecurityFacts
 
 
@@ -52,6 +52,16 @@ class Definition:
 
 
 @dataclass(frozen=True)
+class SavedFormula:
+    """
+    同一事务保存的定义及当时引用它的入口。
+    """
+
+    definition: Annotated[Definition, Field(description="本次命令保存的公式定义")]
+    affected_entries: Annotated[tuple[EntryImpact, ...], Field(description="下一轮使用新公式快照的入口，按身份去重")]
+
+
+@dataclass(frozen=True)
 class FormulaUse:
     """
     一次公式引用选择多个命名输出，共用实际参数和输入规范；输出顺序用于展示，不表示排序优先级。
@@ -74,6 +84,7 @@ class Reference:
     node_id: str
     context: Literal["candidate", "position"]
     use: FormulaUse
+    entries: Annotated[tuple[EntryImpact, ...], Field(description="覆盖此引用的入口，未连接子图为空")] = ()
 
 
 @dataclass(frozen=True)

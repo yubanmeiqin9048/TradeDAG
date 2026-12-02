@@ -10,7 +10,7 @@ from typing import Annotated, Literal, Protocol
 
 from pydantic import ConfigDict, Field, with_config
 
-from .common import Problem, Subject
+from .common import EntryImpact, Problem, Subject
 from .data import Stamp
 from .formulas import FormulaUse
 
@@ -348,6 +348,15 @@ class Revision:
     workflow_id: str
     revision_id: str
     graph: Graph
+
+
+@dataclass(frozen=True)
+class SavedRevision(Revision):
+    """
+    保存命令的回执，记录相对预期修订发生变化的入口。
+    """
+
+    affected_entries: Annotated[tuple[EntryImpact, ...], Field(description="按入口列出本次保存的影响")]
 
 
 @dataclass(frozen=True)

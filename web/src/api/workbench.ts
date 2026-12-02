@@ -40,6 +40,7 @@ export type TrialValue = S["TrialValue"];
 export type InputSpec = S["InputSpec"];
 export type Strategy = S["Strategy"];
 export type Entry = S["Entry"];
+export type EntryImpact = S["EntryImpact"];
 export type EntryOverview = S["EntryOverview"];
 export type ScheduleSkip = S["ScheduleSkip"];
 export type Revision = S["Revision"];
@@ -114,7 +115,8 @@ export const api = {
   saveFeeRule: (key: string, rule: FeeRule) => command<FeeRule>("PUT", "/account/fee-rule", key, rule),
 
   formulas: (q: Paging, signal?: AbortSignal) => get<Page<Definition>>("/formulas", q, signal),
-  saveFormula: (key: string, def: Definition) => command<Definition>("PUT", `/formulas/${seg(def.formula_id)}`, key, def),
+  saveFormula: (key: string, def: Definition) => command<S["SavedFormula"]>("PUT", `/formulas/${seg(def.formula_id)}`, key, def),
+  formulaImpact: (id: string) => get<EntryImpact[]>(`/formulas/${seg(id)}/impact`),
   validateFormula: (key: string, def: Definition) => command<{ valid: boolean }>("POST", "/formulas/validate", key, def),
   trialFormula: (key: string, body: Trial) => command<TrialValue>("POST", "/formulas/trial", key, body),
   archiveFormula: (key: string, id: string) => command<Definition>("POST", `/formulas/${seg(id)}/archive`, key),
@@ -142,7 +144,9 @@ export const api = {
   validateGraph: (key: string, id: string, graph: GraphInput) =>
     command<{ valid: boolean }>("POST", `/workflows/${seg(id)}/validate`, key, graph),
   saveRevision: (key: string, id: string, body: SaveGraph) =>
-    command<Revision>("POST", `/workflows/${seg(id)}/revisions`, key, body),
+    command<S["SavedRevision"]>("POST", `/workflows/${seg(id)}/revisions`, key, body),
+  revisionImpact: (key: string, id: string, body: SaveGraph) =>
+    command<EntryImpact[]>("POST", `/workflows/${seg(id)}/revision-impact`, key, body),
   workflowRuns: (id: string, q: Paging, signal?: AbortSignal) => get<Page<Run>>(`/workflows/${seg(id)}/runs`, q, signal),
   entries: (id: string, signal?: AbortSignal) => get<EntryOverview[]>(`/workflows/${seg(id)}/entries`, undefined, signal),
   entrySkips: (id: string, entry: string, q: Paging, signal?: AbortSignal) =>

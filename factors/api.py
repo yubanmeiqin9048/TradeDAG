@@ -9,9 +9,9 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Header, Query
 
-from contracts.common import Clock, Page, PositionKey, Problem, Rejected
+from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rejected
 from contracts.data import MarketData
-from contracts.formulas import Definition, FormulaInputs, FormulaSnapshot, Reference
+from contracts.formulas import Definition, FormulaInputs, FormulaSnapshot, Reference, SavedFormula
 from contracts.ledger import Ledger
 from management.workbench_forms import Preset, Trial, TrialValue, Validation
 
@@ -150,7 +150,7 @@ def create_router(service: FormulaService, market: MarketData, ledger: Ledger, c
         return service.get_formula(formula_id)
 
     @router.put("/formulas/{formula_id}", operation_id="save_formula")
-    def save(formula_id: str, body: Definition, key: Key) -> Definition:
+    def save(formula_id: str, body: Definition, key: Key) -> SavedFormula:
         if formula_id != body.formula_id:
             raise Rejected(Problem("invalid", "路径与正文的公式身份不一致", formula_id=formula_id))
         return service.save_formula(body, key)
@@ -162,6 +162,10 @@ def create_router(service: FormulaService, market: MarketData, ledger: Ledger, c
     @router.get("/formulas/{formula_id}/references", operation_id="formula_references")
     def references(formula_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Reference]:
         return page(service.references(formula_id), offset, limit)
+
+    @router.get("/formulas/{formula_id}/impact", operation_id="preview_formula_impact")
+    def preview_formula_impact(formula_id: str) -> tuple[EntryImpact, ...]:
+        return service.preview_impact(formula_id)
 
     @router.get("/formulas/{formula_id}/presets", operation_id="list_presets")
     def presets(formula_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Preset]:

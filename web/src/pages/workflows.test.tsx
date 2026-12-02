@@ -370,7 +370,8 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
       schedule:entry.config.schedule,next_scheduled_at:null,schedule_problem:null,current_run_id:null,
       last_unchecked:null,latest_skip:null,skip_count:0}];
     rev={...rev,revision_id:"r2",graph:{nodes:[source,{...entry,config:entry.config}],edges:body.graph.edges}};
-    return rev;
+    return {...rev, affected_entries: [{workflow_id:"graph", workflow_name:wf.name,
+      entry_id:entry.node_id, entry_name:"开盘检查", change:"created" as const}]};
   });
   save.mockRejectedValueOnce(new ApiError(422, {
     code: "invalid", message: "来源策略不在目录中", node_id: "src", field: "strategy_id",
@@ -404,10 +405,15 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   const port=screen.getByTitle("拖到来源或持仓建立启动连线");
   fireEvent.pointerDown(port);
   fireEvent.pointerUp(screen.getByText("竞价长龙",{exact:true}));
+  const confirm = vi.spyOn(window, "confirm");
   fireEvent.click(screen.getByRole("button",{name:"保存为新修订"}));
   expect(await screen.findByText(/后端：来源策略不在目录中/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "保存为新修订" }));
   await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  const impact = within(await screen.findByRole("region", {name: "已保存的入口影响"}));
+  expect(impact.getByText(/开盘检查/)).toBeInTheDocument();
+  expect(impact.getByText(/暂停且未授权/)).toBeInTheDocument();
+  expect(confirm).not.toHaveBeenCalled();
   const entryId=control[0].entry_id;
   expect(rev.graph.edges).toMatchObject([{kind:"start",source_node_id:entryId,target_node_id:"src"}]);
   fireEvent.click(screen.getByRole("button",{name:"关闭"}));

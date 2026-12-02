@@ -3,13 +3,14 @@
  * 内置公式（builtin- 前缀）只读，可复制为新公式后修改。
  */
 import { Copy, Plus, X } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import { FormulaEditor } from "@/components/formula-editor";
 import { analyzeFormula } from "@/lib/formula-language";
 
 import { newCommandKey, type ApiError } from "@/api/client";
-import { api, type Definition, type InputSpec, type TrialValue } from "@/api/workbench";
+import { api, type Definition, type EntryImpact, type InputSpec, type TrialValue } from "@/api/workbench";
+import { EntryImpactPreview, EntryImpactSummary } from "@/components/entry-impact";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -102,11 +103,13 @@ export function FormulasPage() {
   const formulas = usePoll((s) => api.formulas({ limit: 500 }, s), []);
   const [selected, setSelected] = useState<string>();
   const [draft, setDraft] = useState<Definition>();
+  const [lastSaved, setLastSaved] = useState<Definition>();
   const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const all = formulas.data?.items ?? [];
   const list = all.filter((d) => (showArchived || !d.archived) && (!query || d.name.includes(query.trim())));
-  const current = draft ?? all.find((d) => d.formula_id === selected) ?? list[0];
+  const current = draft ?? all.find((d) => d.formula_id === selected)
+    ?? (lastSaved?.formula_id === selected ? lastSaved : undefined) ?? list[0];
 
   const open = (d: Definition) => (setDraft(undefined), setSelected(d.formula_id));
   const startNew = (from?: Definition) =>
@@ -191,7 +194,7 @@ export function FormulasPage() {
           isNew={!!draft}
           onCopy={() => startNew(current)}
           onCancelNew={() => setDraft(undefined)}
-          onSaved={(d) => (setDraft(undefined), setSelected(d.formula_id), formulas.refresh())}
+          onSaved={(d) => (setLastSaved(d), setDraft(undefined), setSelected(d.formula_id), formulas.refresh())}
           onArchived={formulas.refresh}
         />
       ) : (
@@ -219,6 +222,8 @@ function FormulaDetail({
   const readOnly = !isNew && (isBuiltin(def) || !!def.archived);
   const [d, setD] = useState<Definition>(def);
   const [validated, setValidated] = useState<string>();
+  const [receipt, setReceipt] = useState<{ draft: string; entries: EntryImpact[] }>();
+  const preview = useCallback(() => api.formulaImpact(def.formula_id), [def.formula_id]);
   const remembered = useRef({ params: new Map<string, Param>(), outs: new Map<string, Out>() });
   const save = useCommand(api.saveFormula);
   const validate = useCommand(api.validateFormula);
@@ -227,7 +232,8 @@ function FormulaDetail({
   const problem = (validate.error ?? save.error)?.problem;
   const textProblem = problem && !problem.parameter && !problem.field ? problem : null;
   const snapshot = JSON.stringify(d);
-  const dirty = isNew || snapshot !== JSON.stringify(def);
+  const savedDraft = receipt?.draft === snapshot;
+  const dirty = !savedDraft && (isNew || snapshot !== JSON.stringify(def));
   const names = [...d.parameters.map((p) => p.name), ...d.outputs.map((o) => o.name)].map((n) => n.trim());
   const complete =
     d.name.trim() !== "" &&
@@ -388,7 +394,10 @@ function FormulaDetail({
                 disabled={!complete || !dirty || save.pending}
                 onClick={async () => {
                   const saved = await save.run(d);
-                  if (saved) onSaved(saved);
+                  if (saved) {
+                    setReceipt({ draft: snapshot, entries: saved.affected_entries });
+                    onSaved(saved.definition);
+                  }
                 }}
               >
                 {save.pending ? "保存中…" : save.uncertain ? "按原身份重试" : "保存公式"}
@@ -396,6 +405,8 @@ function FormulaDetail({
             </div>
           </div>
         )}
+        {savedDraft && receipt && <EntryImpactSummary entries={receipt.entries} saved />}
+        {dirty && !isNew && !readOnly && <EntryImpactPreview load={preview} />}
       </Card>
 
       <TrialCard def={d} />

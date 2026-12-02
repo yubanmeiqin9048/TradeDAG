@@ -1079,7 +1079,99 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Revision"
+                  "$ref": "#/components/schemas/SavedRevision"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveGraph"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/workflows/{workflow_id}/revision-impact": {
+      "post": {
+        "operationId": "preview_revision_impact",
+        "tags": [
+          "P04"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntryImpact"
+                  }
                 }
               }
             }
@@ -2598,7 +2690,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Definition"
+                  "$ref": "#/components/schemas/SavedFormula"
                 }
               }
             }
@@ -2812,6 +2904,79 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Trial"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/formulas/{formula_id}/impact": {
+      "get": {
+        "operationId": "preview_formula_impact",
+        "tags": [
+          "P03"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "formula_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntryImpact"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
               }
             }
           }
@@ -7528,6 +7693,50 @@
         "title": "Entry",
         "type": "object"
       },
+      "EntryImpact": {
+        "description": "定位一次图或公式保存影响的入口，同名入口按工作流和节点身份区分。",
+        "properties": {
+          "workflow_id": {
+            "description": "入口所属工作流身份",
+            "title": "Workflow Id",
+            "type": "string"
+          },
+          "workflow_name": {
+            "description": "保存时的工作流名称",
+            "title": "Workflow Name",
+            "type": "string"
+          },
+          "entry_id": {
+            "description": "跨修订稳定的入口身份",
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "entry_name": {
+            "description": "入口名称，删除时使用原名称",
+            "title": "Entry Name",
+            "type": "string"
+          },
+          "change": {
+            "description": "新增、后续轮次依据改变或删除入口",
+            "enum": [
+              "created",
+              "updated",
+              "deleted"
+            ],
+            "title": "Change",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workflow_id",
+          "workflow_name",
+          "entry_id",
+          "entry_name",
+          "change"
+        ],
+        "title": "EntryImpact",
+        "type": "object"
+      },
       "EntryOverview": {
         "description": "当前修订的调度规则和严格晚于查询时刻的下次预定时间。",
         "properties": {
@@ -10638,6 +10847,15 @@
           },
           "use": {
             "$ref": "#/components/schemas/FormulaUse"
+          },
+          "entries": {
+            "default": [],
+            "description": "覆盖此引用的入口，未连接子图为空",
+            "items": {
+              "$ref": "#/components/schemas/EntryImpact"
+            },
+            "title": "Entries",
+            "type": "array"
           }
         },
         "required": [
@@ -10896,6 +11114,61 @@
           "graph"
         ],
         "title": "SaveGraph",
+        "type": "object"
+      },
+      "SavedFormula": {
+        "description": "同一事务保存的定义及当时引用它的入口。",
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/Definition",
+            "description": "本次命令保存的公式定义"
+          },
+          "affected_entries": {
+            "description": "下一轮使用新公式快照的入口，按身份去重",
+            "items": {
+              "$ref": "#/components/schemas/EntryImpact"
+            },
+            "title": "Affected Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "definition",
+          "affected_entries"
+        ],
+        "title": "SavedFormula",
+        "type": "object"
+      },
+      "SavedRevision": {
+        "description": "保存命令的回执，记录相对预期修订发生变化的入口。",
+        "properties": {
+          "workflow_id": {
+            "title": "Workflow Id",
+            "type": "string"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/Graph-Output"
+          },
+          "affected_entries": {
+            "description": "按入口列出本次保存的影响",
+            "items": {
+              "$ref": "#/components/schemas/EntryImpact"
+            },
+            "title": "Affected Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "workflow_id",
+          "revision_id",
+          "graph",
+          "affected_entries"
+        ],
+        "title": "SavedRevision",
         "type": "object"
       },
       "ScalarCondition": {

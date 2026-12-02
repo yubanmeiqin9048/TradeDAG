@@ -6,8 +6,19 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, Query
 
-from contracts.common import Page
-from contracts.workflows import Entry, EntryOverview, Graph, Member, NodeResult, Revision, Run, ScheduleSkip, Workflow
+from contracts.common import EntryImpact, Page
+from contracts.workflows import (
+    Entry,
+    EntryOverview,
+    Graph,
+    Member,
+    NodeResult,
+    Revision,
+    Run,
+    SavedRevision,
+    ScheduleSkip,
+    Workflow,
+)
 from management.workbench_api import SaveGraph
 from management.workbench_forms import Name, NodeType, Permission, Trigger, Validation
 from scheduler.service import WorkflowService
@@ -79,8 +90,12 @@ def router(service: WorkflowService) -> APIRouter:
         return Validation(valid=True)
 
     @api.post("/workflows/{workflow_id}/revisions", operation_id="save_revision")
-    def save_revision(workflow_id: str, body: SaveGraph, key: Key) -> Revision:
+    def save_revision(workflow_id: str, body: SaveGraph, key: Key) -> SavedRevision:
         return service.save(workflow_id, body.expected_revision_id, body.graph, key)
+
+    @api.post("/workflows/{workflow_id}/revision-impact", operation_id="preview_revision_impact")
+    def preview_revision_impact(workflow_id: str, body: SaveGraph, key: Key) -> tuple[EntryImpact, ...]:
+        return service.preview_impact(workflow_id, body.expected_revision_id, body.graph)
 
     @api.get("/workflows/{workflow_id}/revisions/{revision_id}", operation_id="get_revision")
     def get_revision(workflow_id: str, revision_id: str) -> Revision:

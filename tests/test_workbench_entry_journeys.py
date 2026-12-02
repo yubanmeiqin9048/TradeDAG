@@ -5,6 +5,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Barrier
 from time import monotonic, sleep
 
 import pytest
@@ -148,6 +149,172 @@ def test_closed_trading_date_is_recorded_in_manual_source_result(tmp_path: Path)
         (result,) = s.call("GET", f"runs/{run['run_id']}/results")["items"]
         assert "交易日" in result["problem"]["message"]
         assert not s.requests
+
+
+def test_graph_save_identifies_changed_shared_paths_and_entry_lifecycle(tmp_path: Path):
+    with Scene(tmp_path / "live").open() as s:
+        s.pending.add("auction_long")
+        wid, rev = s.graph(
+            {"shared": source("auction_long"), "other": source("morning_star")},
+            [],
+            entries={"one": ["shared"], "two": ["shared"], "three": ["other"]},
+        )
+        path = f"workflows/{wid}"
+        active = s.run(wid, rev, wait=False, entry="two")
+        graph = s.call("GET", f"{path}/revisions/{rev}")["graph"]
+        shared = next(n for n in graph["nodes"] if n["node_id"] == "shared")
+        shared["config"]["strategy_id"] = "morning_star"
+        graph["nodes"] = [n for n in graph["nodes"] if n["node_id"] != "two"]
+        graph["edges"] = [e for e in graph["edges"] if e["source_node_id"] != "two"]
+        graph["nodes"].append(node("four", {"kind": "trigger", "name": "副本"}))
+        graph["edges"].append(edge("four", "shared", "start"))
+        body = {"expected_revision_id": rev, "graph": graph}
+        preview = s.call("POST", path + "/revision-impact", body)
+        assert s.call("GET", f"runs/{active}")["status"] == "running"
+        saved = s.call("POST", path + "/revisions", body)
+        assert preview == saved["affected_entries"]
+        assert {(i["entry_id"], i["change"]) for i in saved["affected_entries"]} == {
+            ("one", "updated"),
+            ("two", "deleted"),
+            ("four", "created"),
+        }
+        assert s.call("GET", f"runs/{active}")["status"] == "interrupted"
+        assert {(e["entry_id"], e["paused"], e["authorized"]) for e in s.call("GET", path + "/entries")} == {
+            ("one", False, True),
+            ("three", False, True),
+            ("four", True, False),
+        }
+
+
+def test_formula_save_fixes_all_current_entries_and_preserves_old_run_and_plan(tmp_path: Path):
+    with Scene(tmp_path / "live").open() as s:
+        unit = s.setup_unit("交易", 6000)
+        use = s.formula("1")
+        sort = {"kind": "sort", "method": "single", "terms": [{"use": use, "direction": "descending", "weight": 1}]}
+        nodes = {
+            "source": source("auction_long"),
+            "sort": sort,
+            "buy": trade(unit),
+            "observer": source("morning_star"),
+            "take": {"kind": "take", "count": 1},
+        }
+        wid, rev = s.graph(
+            nodes,
+            [("source", "sort"), ("sort", "take"), ("take", "buy")],
+            entries={"one": ["source", "observer"], "two": ["source"], "other": ["observer"]},
+        )
+        second, _ = s.graph({"src": source("auction_long"), "again": sort}, [("src", "again")])
+        # 同一轮的交易路径已产生计划，独立观察路径仍在等待来源。
+        s.pending.add("morning_star")
+        rid = s.run(wid, rev, wait=False, entry="one")
+        until = monotonic() + 8
+        while not (plans := s.call("GET", "plans")["items"]) and monotonic() < until:
+            sleep(0.025)
+        (plan,) = plans
+        run = s.call("GET", f"runs/{rid}")
+        assert run["status"] == "running" and plan["status"] == "pending"
+        path = f"workflows/{wid}"
+        graph = s.call("GET", f"{path}/revisions/{rev}")["graph"]
+        next(n for n in graph["nodes"] if n["node_id"] == "take")["config"]["count"] = 2
+        saved = s.call("POST", path + "/revisions", {"expected_revision_id": rev, "graph": graph})
+        assert {i["entry_id"] for i in saved["affected_entries"]} == {"one", "two"}
+        definition = s.call("GET", "formulas/value")
+        formula_preview = s.call("GET", "formulas/value/impact")
+        definition["text"] = "值:2;"
+        headers = {"Idempotency-Key": "change-value"}
+        response = s.http.put("formulas/value", json=definition, headers=headers)
+        assert response.is_success
+        receipt = response.json()
+        assert formula_preview == receipt["affected_entries"]
+        assert sorted((i["workflow_id"], i["entry_id"]) for i in receipt["affected_entries"]) == sorted(
+            [
+                (wid, "one"),
+                (wid, "two"),
+                (second, "entry"),
+            ]
+        )
+        assert s.call("GET", f"plans/{plan['plan_id']}") == plan
+        assert s.call("GET", f"runs/{rid}") == run
+        assert s.call("GET", path + "/runs")["total"] == 1
+        new_run = s.run(wid, saved["revision_id"], entry="two")
+        for run_id, expected_text, expected_revision in (
+            (rid, "值:1;", rev),
+            (new_run, "值:2;", saved["revision_id"]),
+        ):
+            result = next(r for r in s.call("GET", f"runs/{run_id}/results")["items"] if r["node_id"] == "sort")
+            (snapshot,) = result["snapshot_ids"]
+            assert s.call("GET", f"snapshots/{snapshot}")["definition"]["text"] == expected_text
+            assert s.call("GET", f"runs/{run_id}")["revision_id"] == expected_revision
+        # 第二张图删除所有节点后，同一公式保存回执仍定位到当时的入口。
+        other = s.call("GET", f"workflows/{second}")
+        s.call(
+            "POST",
+            f"workflows/{second}/revisions",
+            {
+                "expected_revision_id": other["revision_id"],
+                "graph": {"nodes": [], "edges": []},
+            },
+        )
+        assert s.http.put("formulas/value", json=definition, headers=headers).json() == receipt
+        assert {(i["workflow_id"], i["entry_id"]) for i in s.call("GET", "formulas/value/impact")} == {
+            (wid, "one"),
+            (wid, "two"),
+        }
+        graph["nodes"] = [n for n in graph["nodes"] if n["node_id"] != "one"]
+        graph["edges"] = [e for e in graph["edges"] if e["source_node_id"] != "one"]
+        deleted = s.call("POST", path + "/revisions", {"expected_revision_id": saved["revision_id"], "graph": graph})
+        assert [(i["entry_id"], i["change"]) for i in deleted["affected_entries"]] == [("one", "deleted")]
+        assert s.call("GET", f"runs/{rid}")["status"] == "interrupted"
+        assert s.call("GET", f"plans/{plan['plan_id']}")["status"] == "invalid"
+        assert not s.window.commands
+
+
+def test_competing_http_revisions_and_start_observe_one_complete_graph(tmp_path: Path):
+    with Scene(tmp_path / "live").open() as s:
+        use = s.formula("8")
+        sort = {"kind": "sort", "method": "single", "terms": [{"use": use, "direction": "ascending", "weight": 1}]}
+        wid, rev = s.graph({"source": source("auction_long")}, [])
+        path = f"workflows/{wid}"
+        start_path = path + "/entries/entry/runs"
+        original = s.call("GET", f"{path}/revisions/{rev}")["graph"]
+        barrier = Barrier(3)
+
+        def submit(operation):
+            barrier.wait(timeout=10)
+            headers = {"Idempotency-Key": operation}
+            if operation == "start":
+                return s.http.post(start_path, json={"revision_id": rev}, headers=headers)
+            graph = {
+                "nodes": [*original["nodes"], node(operation, sort)],
+                "edges": [*original["edges"], edge("source", operation, "data")],
+            }
+            return s.http.post(path + "/revisions", json={"expected_revision_id": rev, "graph": graph}, headers=headers)
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            start, first, second = pool.map(submit, ["start", "sort-a", "sort-b"])
+        winner, loser = sorted([first, second], key=lambda response: response.status_code)
+        assert winner.is_success and loser.status_code == 409
+        saved = winner.json()
+        conflict = loser.json()
+        assert (
+            conflict["code"],
+            conflict["workflow_id"],
+            conflict["expected_revision_id"],
+            conflict["current_revision_id"],
+        ) == ("revision_conflict", wid, rev, saved["revision_id"])
+        if start.is_success:
+            run = start.json()
+            s.wait_run(run["run_id"])
+            assert run["revision_id"] == rev and run["node_ids"] == ["source"]
+            assert all(not r["snapshot_ids"] for r in s.call("GET", f"runs/{run['run_id']}/results")["items"])
+        else:
+            assert start.status_code == 409 and start.json()["current_revision_id"] == saved["revision_id"]
+        rid = s.run(wid, saved["revision_id"])
+        sort_id = winner.request.headers["Idempotency-Key"]
+        result = next(r for r in s.call("GET", f"runs/{rid}/results")["items"] if r["node_id"] == sort_id)
+        (snapshot,) = result["snapshot_ids"]
+        assert s.call("GET", f"snapshots/{snapshot}")["definition"]["text"] == "值:8;"
+        assert s.call("GET", f"runs/{rid}")["node_ids"] == ["source", sort_id]
 
 
 @pytest.mark.parametrize("automatic", [False, True])
