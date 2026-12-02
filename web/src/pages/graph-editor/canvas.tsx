@@ -7,7 +7,7 @@ import { Maximize, Minus, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { isStart, isTerminal, type Graph } from "@/lib/graph";
+import { connectionKind, isStart, isTerminal, type Graph } from "@/lib/graph";
 import type { Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
@@ -20,7 +20,7 @@ const MAX_ZOOM = 1.5;
 
 export type Selection = { node: string } | { edge: string } | undefined;
 
-/** 叠加在节点右上角的轮次结果。 */
+/** 在节点右上角标记参与状态。 */
 export type Overlay = { label: string; tone: Tone; count?: string; title?: string };
 
 const snap = (v: number) => Math.max(0, Math.round(v / GRID) * GRID);
@@ -61,7 +61,7 @@ export function Canvas({
   selection: Selection;
   /** 有本地或后端问题的节点与连线标识。 */
   flagged: Set<string>;
-  /** 选定轮次中各节点的结果；未选轮次时为空。 */
+  /** 当前草稿中未参与运行的节点。 */
   overlay?: Map<string, Overlay>;
   onSelect: (s: Selection) => void;
   onMove: (id: string, x: number, y: number) => void;
@@ -226,6 +226,7 @@ export function Canvas({
                       d={d}
                       fill="none"
                       strokeWidth={on ? 2.5 : 1.75}
+                      strokeDasharray={e.kind === "start" ? "6 3" : undefined}
                       className={cn(
                         bad
                           ? "stroke-destructive"
@@ -268,7 +269,7 @@ export function Canvas({
                     !n.enabled && "opacity-50",
                     bad && "border-destructive/70",
                     on && "ring-2 ring-primary/70",
-                    link && link.from !== n.node_id && !isStart(kind) && "border-primary/60",
+                    link && link.from !== n.node_id && connectionKind(byId.get(link.from)!.config.kind,kind) && "border-primary/60",
                   )}
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -280,7 +281,7 @@ export function Canvas({
                     link && link.from !== n.node_id && onConnect(link.from, n.node_id)
                   }
                 >
-                  {!isStart(kind) && (
+                  {kind !== "trigger" && (
                     <span className="absolute top-1/2 -left-[6px] size-3 -translate-y-1/2 rounded-full border-2 border-input bg-inset" />
                   )}
                   <span className="flex items-center gap-1.5 text-xs font-semibold">
@@ -309,7 +310,7 @@ export function Canvas({
                   )}
                   {!isTerminal(kind) && (
                     <span
-                      title="拖到另一节点建立连线"
+                      title={kind === "trigger" ? "拖到来源或持仓建立启动连线" : "拖到下游节点建立数据连线"}
                       className="absolute top-1/2 -right-[7px] size-3.5 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-primary bg-primary/40 hover:bg-primary"
                       onPointerDown={(e) => {
                         e.stopPropagation();

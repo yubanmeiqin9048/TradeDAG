@@ -18,7 +18,8 @@ const node = (node_id: string, config: NodeConfig): DraftNode => ({
   enabled: true,
   config,
 });
-const edge = (a: string, b: string) => ({
+const edge = (a: string, b: string, kind: "start" | "data" = "data") => ({
+  kind,
   edge_id: `${a}>${b}`,
   source_node_id: a,
   target_node_id: b,
@@ -175,14 +176,22 @@ describe("图本地校验", () => {
     ]);
   });
 
-  it("每日时刻须在窗口内", () => {
-    const g = {
-      ...chain(),
-      windows: [{ start: "09:30", end: "10:00:00" }],
-      daily_times: ["10:00:00"],
-    };
-    expect(validate(g)).toEqual([
-      { message: "每日时刻须唯一且在窗口内", field: "daily_times" },
-    ]);
-  });
+
+});
+
+it("入口只能连接起点，且须覆盖汇合所需的每个输入", () => {
+  const g: Graph = {
+    nodes: [
+      node("entry", defaultConfig("trigger")),
+      node("a", { kind: "source", strategy_id: "first" }),
+      node("b", { kind: "source", strategy_id: "second" }),
+      node("join", { kind: "set", operation: "union", primary_node_id: null }),
+    ],
+    edges: [edge("entry","a","start"), edge("a","join"), edge("b","join")],
+  };
+  expect(validate(g)).toContainEqual(expect.objectContaining({ entry_id:"entry", node_id:"join", edge_id:"b>join" }));
+  g.edges.push(edge("entry","b","start"));
+  expect(validate(g)).toEqual([]);
+  g.edges.push(edge("entry","join","start"));
+  expect(validate(g)).toContainEqual(expect.objectContaining({ edge_id:"entry>join" }));
 });

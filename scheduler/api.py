@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header, Query
 
 from contracts.common import Page
-from contracts.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
+from contracts.workflows import Entry, Graph, Member, NodeResult, Revision, Run, Workflow
 from management.workbench_api import SaveGraph
 from management.workbench_forms import Name, NodeType, Permission, Trigger, Validation
 from scheduler.service import WorkflowService
@@ -29,6 +29,7 @@ def router(service: WorkflowService) -> APIRouter:
         return tuple(
             NodeType(kind=k, name=n, input_types=ins)
             for k, n, ins in (
+                ("trigger", "触发入口", ()),
                 ("source", "选股来源", ()),
                 ("positions", "读取持仓", ()),
                 ("filter", "筛选", both),
@@ -85,9 +86,21 @@ def router(service: WorkflowService) -> APIRouter:
     def get_revision(workflow_id: str, revision_id: str) -> Revision:
         return service.get_revision(workflow_id, revision_id)
 
-    @api.post("/workflows/{workflow_id}/runs", operation_id="trigger_run")
-    def trigger_run(workflow_id: str, body: Trigger, key: Key) -> Run:
-        return service.trigger(workflow_id, body.revision_id, key, "manual")
+    @api.get("/workflows/{workflow_id}/entries", operation_id="list_entries")
+    def list_entries(workflow_id: str) -> tuple[Entry, ...]:
+        return service.list_entries(workflow_id)
+
+    @api.post("/workflows/{workflow_id}/entries/{entry_id}/pause", operation_id="pause_entry")
+    def pause_entry(workflow_id: str, entry_id: str, key: Key) -> Entry:
+        return service.control_entry(workflow_id, entry_id, "pause", key)
+
+    @api.post("/workflows/{workflow_id}/entries/{entry_id}/resume", operation_id="resume_entry")
+    def resume_entry(workflow_id: str, entry_id: str, key: Key) -> Entry:
+        return service.control_entry(workflow_id, entry_id, "resume", key)
+
+    @api.post("/workflows/{workflow_id}/entries/{entry_id}/runs", operation_id="trigger_run")
+    def trigger_run(workflow_id: str, entry_id: str, body: Trigger, key: Key) -> Run:
+        return service.trigger(workflow_id, entry_id, body.revision_id, key)
 
     @api.get("/workflows/{workflow_id}/runs", operation_id="list_runs")
     def list_runs(workflow_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Run]:

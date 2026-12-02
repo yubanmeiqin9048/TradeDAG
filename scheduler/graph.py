@@ -4,7 +4,6 @@
 
 from collections import deque
 from dataclasses import dataclass
-from itertools import pairwise
 from math import isfinite
 from typing import Literal, NoReturn
 
@@ -23,6 +22,7 @@ from contracts.workflows import (
     SortNode,
     SourceNode,
     TakeNode,
+    TriggerNode,
 )
 
 type Context = Literal["candidate", "position"]
@@ -72,21 +72,6 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
     """
     按拓扑次序返回可独立执行的节点；无效图抛出带位置的拒绝。
     """
-    if min(graph.run_seconds, graph.result_seconds, graph.plan_seconds) <= 0:
-        invalid("期限须为正秒数", "deadline")
-    if any(w.start.tzinfo or w.end.tzinfo or w.start.microsecond or w.end.microsecond for w in graph.windows):
-        invalid("窗口须为北京时间的整秒", "windows")
-    windows = sorted(graph.windows, key=lambda w: w.start)
-    if any(w.start >= w.end for w in windows) or any(a.end > b.start for a, b in pairwise(windows)):
-        invalid("北京时间窗口须递增且不重叠", "windows")
-    if graph.interval_seconds is not None and (graph.interval_seconds <= 0 or graph.daily_times):
-        invalid("固定间隔须为正，且不能与每日时刻并用", "interval_seconds")
-    if (graph.interval_seconds or graph.daily_times) and not windows:
-        invalid("自动触发须配置窗口", "windows")
-    if len(set(graph.daily_times)) != len(graph.daily_times) or any(
-        t.tzinfo or t.microsecond or not any(w.start <= t < w.end for w in windows) for t in graph.daily_times
-    ):
-        invalid("每日时刻须唯一且在窗口内", "daily_times")
     nodes: dict[str, Node] = {}
     for n in graph.nodes:
         if not n.node_id.strip() or n.node_id in nodes:
@@ -96,6 +81,7 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
         nodes[n.node_id] = n
     parents: dict[str, list[str]] = {k: [] for k in nodes}
     children: dict[str, list[str]] = {k: [] for k in nodes}
+    starts: dict[str, set[str]] = {k: set() for k, n in nodes.items() if isinstance(n.config, TriggerNode)}
     edges = set()
     for e in graph.edges:
         a, b = e.source_node_id, e.target_node_id
@@ -108,9 +94,16 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
             or isinstance(nodes[a].config, (BuyNode, SellNode))
         ):
             invalid("无效、重复连线或交易节点非终点", "edges", edge=e.edge_id)
+        edges.add(e.edge_id)
+        if e.kind == "start":
+            if a not in starts or not isinstance(nodes[b].config, (SourceNode, PositionsNode)) or b in starts[a]:
+                invalid("启动连线必须由入口指向一个不同的来源或持仓起点", "edges", b, e.edge_id)
+            starts[a].add(b)
+            continue
+        if e.kind != "data" or a in starts or b in starts or isinstance(nodes[b].config, (SourceNode, PositionsNode)):
+            invalid("数据连线须连接起点下游的数据节点", "edges", b, e.edge_id)
         parents[b].append(a)
         children[a].append(b)
-        edges.add(e.edge_id)
     degree = {k: len(v) for k, v in parents.items()}
     queue = deque(k for k in nodes if not degree[k])
     steps: dict[str, Step] = {}
@@ -121,7 +114,14 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
         ins = parents[k]
         context: Context = "candidate"
         ranked = scored = False
-        if isinstance(c, (SourceNode, PositionsNode)):
+        if isinstance(c, TriggerNode):
+            if not c.name.strip():
+                invalid("须填写入口名称", "name", k)
+            if not starts[k]:
+                invalid("入口须连接来源或持仓起点", "edges", k)
+            if not n.enabled:
+                invalid("请通过暂停控制停用入口", "enabled", k)
+        elif isinstance(c, (SourceNode, PositionsNode)):
             if ins:
                 invalid("起点不能有输入", "edges", k)
             if isinstance(c, SourceNode):
@@ -220,4 +220,36 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
                 queue.append(child)
     if len(steps) != len(nodes):
         invalid("图中不能有循环", "edges", next(k for k in nodes if k not in steps))
-    return tuple(steps.values())
+    ordered = tuple(s for s in steps.values() if not isinstance(s.node.config, TriggerNode))
+    incoming = {(e.source_node_id, e.target_node_id): e.edge_id for e in graph.edges}
+    for entry_id, roots in starts.items():
+        scope = entry_steps(ordered, roots)
+        covered_ids = {step.node.node_id for step in scope}
+        for step in scope:
+            for parent in step.parents:
+                if parent not in covered_ids:
+                    nid = step.node.node_id
+                    raise Rejected(
+                        Problem(
+                            "invalid",
+                            f"入口 {entry_id} 缺少来自 {parent} 的输入",
+                            entry_id=entry_id,
+                            node_id=nid,
+                            edge_id=incoming[parent, nid],
+                            field="edges",
+                        )
+                    )
+    return ordered
+
+
+def entry_steps(ordered: tuple[Step, ...], roots: set[str]) -> tuple[Step, ...]:
+    """
+    从启动连线目标沿数据依赖取得入口覆盖的拓扑序列。
+    """
+    reachable = roots.copy()
+    selected = []
+    for step in ordered:
+        if step.node.node_id in reachable or any(parent in reachable for parent in step.parents):
+            reachable.add(step.node.node_id)
+            selected.append(step)
+    return tuple(selected)

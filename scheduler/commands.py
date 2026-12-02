@@ -14,7 +14,7 @@ from contracts.execution import Execution
 from contracts.formulas import Formulas
 from contracts.ledger import Ledger
 from contracts.runtime import UnitOfWork
-from contracts.workflows import Graph, Member, NodeResult, Revision, Run, SourceNode, Workflow
+from contracts.workflows import Entry, Graph, Member, NodeResult, Revision, Run, SourceNode, TriggerNode, Workflow
 from scheduler.graph import analyze, unit_ids, uses
 from scheduler.store import dump, identity, load, result_by_id, revision, run_by_id, workflow
 
@@ -107,7 +107,55 @@ class WorkflowCommands:
             "INSERT INTO wf_revisions VALUES (?,?,?)",
             (w.revision_id, w.workflow_id, dump(Revision(w.workflow_id, w.revision_id, graph))),
         )
+        self._sync_entries(tx, w.workflow_id, graph)
         return w
+
+    def _sync_entries(self, tx: Connection, wid: str, graph: Graph) -> None:
+        current = {row[0] for row in tx.execute("SELECT entry FROM wf_entries WHERE workflow=?", (wid,))}
+        for node in graph.nodes:
+            if isinstance(node.config, TriggerNode):
+                tx.execute(
+                    "INSERT INTO wf_entries VALUES (?,?,?,1,0) ON CONFLICT(workflow,entry) DO UPDATE SET name=excluded.name",
+                    (wid, node.node_id, node.config.name),
+                )
+                current.discard(node.node_id)
+        for entry_id in current:
+            self._interrupt(tx, wid, entry_id)
+            tx.execute("DELETE FROM wf_entries WHERE workflow=? AND entry=?", (wid, entry_id))
+
+    def list_entries(self, wid: str) -> tuple[Entry, ...]:
+        """
+        返回当前已保存修订中的入口控制。
+        """
+        with self.uow.read() as tx:
+            workflow(tx, wid)
+            return tuple(
+                Entry(e, n, bool(p), bool(a))
+                for e, n, p, a in tx.execute(
+                    "SELECT entry,name,paused,authorized FROM wf_entries WHERE workflow=? ORDER BY rowid", (wid,)
+                )
+            )
+
+    def control_entry(self, wid: str, entry_id: str, action: Literal["pause", "resume"], key: str) -> Entry:
+        """
+        暂停只中断该入口的活动轮次，重放命令返回原回执。
+        """
+
+        def apply(tx: Connection) -> Entry:
+            if workflow(tx, wid).archived:
+                raise Rejected(Problem("paused", "归档图须先恢复", wid, entry_id=entry_id))
+            row = tx.execute(
+                "SELECT name,authorized FROM wf_entries WHERE workflow=? AND entry=?", (wid, entry_id)
+            ).fetchone()
+            if row is None:
+                raise Rejected(Problem("not_found", "未找到入口", wid, entry_id=entry_id))
+            paused = action == "pause"
+            tx.execute("UPDATE wf_entries SET paused=? WHERE workflow=? AND entry=?", (paused, wid, entry_id))
+            if paused:
+                self._interrupt(tx, wid, entry_id)
+            return Entry(entry_id, row[0], paused, bool(row[1]))
+
+        return self._command(f"entry-{action}", dump((wid, entry_id)), key, None, Entry, apply)
 
     def create(self, name: str, key: str) -> Workflow:
         """
@@ -119,14 +167,20 @@ class WorkflowCommands:
         """
         复制当前修订，不继承许可、运行或历史。
         """
-        return self._command(
-            "copy",
-            wid,
-            key,
-            name,
-            Workflow,
-            lambda tx: self._new(tx, name, revision(tx, wid, workflow(tx, wid).revision_id).graph),
-        )
+
+        def apply(tx: Connection) -> Workflow:
+            graph = revision(tx, wid, workflow(tx, wid).revision_id).graph
+            entries = {n.node_id: identity() for n in graph.nodes if isinstance(n.config, TriggerNode)}
+            copied = Graph(
+                tuple(replace(n, node_id=entries[n.node_id]) if n.node_id in entries else n for n in graph.nodes),
+                tuple(
+                    replace(e, source_node_id=entries[e.source_node_id]) if e.kind == "start" else e
+                    for e in graph.edges
+                ),
+            )
+            return self._new(tx, name, copied)
+
+        return self._command("copy", wid, key, name, Workflow, apply)
 
     def save(self, wid: str, expected_revision_id: str, graph: Graph, key: str) -> Revision:
         """
@@ -149,6 +203,7 @@ class WorkflowCommands:
             if w.archived:
                 raise Rejected(Problem("paused", "归档图不可修改"))
             self._validate(tx, wid, graph)
+            self._sync_entries(tx, wid, graph)
             r = Revision(wid, identity(), graph)
             tx.execute("INSERT INTO wf_revisions VALUES (?,?,?)", (r.revision_id, wid, dump(r)))
             tx.execute(
@@ -185,6 +240,7 @@ class WorkflowCommands:
                     raise Rejected(Problem("busy", "图未归档"))
                 self._validate(tx, wid, revision(tx, wid, w.revision_id).graph)
                 w = replace(w, archived=False, paused=True, authorized=False)
+                tx.execute("UPDATE wf_entries SET paused=1,authorized=0 WHERE workflow=?", (wid,))
             elif action == "authorization":
                 if not isinstance(value, bool):
                     raise Rejected(Problem("invalid", "须明确提交许可"))
@@ -208,8 +264,10 @@ class WorkflowCommands:
 
         return self._command(action, wid, key, value, Workflow, apply)
 
-    def _interrupt(self, tx: Connection, wid: str) -> None:
-        for (data,) in tx.execute("SELECT data FROM wf_runs WHERE workflow=? AND active=1", (wid,)).fetchall():
+    def _interrupt(self, tx: Connection, wid: str, entry_id: str | None = None) -> None:
+        sql = "SELECT data FROM wf_runs WHERE workflow=? AND active=1"
+        rows = tx.execute(sql, (wid,)) if entry_id is None else tx.execute(sql + " AND entry=?", (wid, entry_id))
+        for (data,) in rows.fetchall():
             r = load(Run, data)
             self._end(tx, r, "interrupted")
 

@@ -212,6 +212,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/workflows/{workflow_id}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_entries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["pause_entry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resume_entry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["trigger_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/workflows/{workflow_id}/runs": {
         parameters: {
             query?: never;
@@ -221,7 +285,7 @@ export interface paths {
         };
         get: operations["list_runs"];
         put?: never;
-        post: operations["trigger_run"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1422,6 +1486,38 @@ export interface components {
             source_node_id: string;
             /** Target Node Id */
             target_node_id: string;
+            /**
+             * Kind
+             * @description 启动连线或数据依赖
+             * @enum {string}
+             */
+            kind: "start" | "data";
+        };
+        /**
+         * Entry
+         * @description 当前修订中一个触发入口的名称及运行控制。
+         */
+        Entry: {
+            /**
+             * Entry Id
+             * @description 跨修订保持的触发节点身份
+             */
+            entry_id: string;
+            /**
+             * Name
+             * @description 入口名称
+             */
+            name: string;
+            /**
+             * Paused
+             * @description 是否暂停接纳新轮
+             */
+            paused: boolean;
+            /**
+             * Authorized
+             * @description 是否允许新轮提交
+             */
+            authorized: boolean;
         };
         /**
          * ExternalAllocation
@@ -1629,83 +1725,23 @@ export interface components {
         };
         /**
          * Graph
-         * @description 整图一次保存，整轮、实时结果和未发计划的最长时长分别以秒计。
+         * @description 整图保存的节点与连接。启动和数据连接有各自的目标约束。
          */
         "Graph-Input": {
             /** Nodes */
             nodes: components["schemas"]["Node-Input"][];
             /** Edges */
             edges: components["schemas"]["Edge"][];
-            /**
-             * Windows
-             * @default []
-             */
-            windows: components["schemas"]["Window"][];
-            /**
-             * Interval Seconds
-             * @default null
-             */
-            interval_seconds: number | null;
-            /**
-             * Daily Times
-             * @default []
-             */
-            daily_times: string[];
-            /**
-             * Run Seconds
-             * @default 300
-             */
-            run_seconds: number;
-            /**
-             * Result Seconds
-             * @default 60
-             */
-            result_seconds: number;
-            /**
-             * Plan Seconds
-             * @default 60
-             */
-            plan_seconds: number;
         };
         /**
          * Graph
-         * @description 整图一次保存，整轮、实时结果和未发计划的最长时长分别以秒计。
+         * @description 整图保存的节点与连接。启动和数据连接有各自的目标约束。
          */
         "Graph-Output": {
             /** Nodes */
             nodes: components["schemas"]["Node-Output"][];
             /** Edges */
             edges: components["schemas"]["Edge"][];
-            /**
-             * Windows
-             * @default []
-             */
-            windows: components["schemas"]["Window"][];
-            /**
-             * Interval Seconds
-             * @default null
-             */
-            interval_seconds: number | null;
-            /**
-             * Daily Times
-             * @default []
-             */
-            daily_times: string[];
-            /**
-             * Run Seconds
-             * @default 300
-             */
-            run_seconds: number;
-            /**
-             * Result Seconds
-             * @default 60
-             */
-            result_seconds: number;
-            /**
-             * Plan Seconds
-             * @default 60
-             */
-            plan_seconds: number;
         };
         /**
          * InputSpec
@@ -1851,8 +1887,8 @@ export interface components {
             enabled: boolean;
             config: components["schemas"]["NodeConfig-Output"];
         };
-        "NodeConfig-Input": components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["FilterNode"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
-        "NodeConfig-Output": components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["FilterNode"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
+        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["FilterNode"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
+        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["FilterNode"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
         /**
          * NodeResult
          * @description succeeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。
@@ -2614,6 +2650,18 @@ export interface components {
              * @default null
              */
             parameter: string | null;
+            /**
+             * Entry Id
+             * @description 发生问题的触发入口
+             * @default null
+             */
+            entry_id: string | null;
+            /**
+             * Current Run Id
+             * @description 入口繁忙时指向正在运行的轮次
+             * @default null
+             */
+            current_run_id: string | null;
         };
         /**
          * Reference
@@ -2712,6 +2760,31 @@ export interface components {
             workflow_id: string;
             /** Revision Id */
             revision_id: string;
+            /**
+             * Entry Id
+             * @description 发起本轮的入口身份
+             */
+            entry_id: string;
+            /**
+             * Node Ids
+             * @description 本轮覆盖的数据节点，按拓扑序排列
+             */
+            node_ids: string[];
+            /**
+             * Run Seconds
+             * @description 接纳时固定的最长轮次秒数
+             */
+            run_seconds: number;
+            /**
+             * Result Seconds
+             * @description 接纳时固定的实时结果有效秒数
+             */
+            result_seconds: number;
+            /**
+             * Plan Seconds
+             * @description 接纳时固定的计划有效秒数
+             */
+            plan_seconds: number;
             /** Trigger Id */
             trigger_id: string;
             /**
@@ -3190,6 +3263,22 @@ export interface components {
             revision_id: string;
         };
         /**
+         * TriggerNode
+         * @description 手动启动入口，节点身份跨修订保持。
+         */
+        TriggerNode: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "trigger";
+            /**
+             * Name
+             * @description 画布显示的入口名称
+             */
+            name: string;
+        };
+        /**
          * Unassigned
          * @description 尚未归属的资产及外部账户差异。
          */
@@ -3260,22 +3349,6 @@ export interface components {
              * @constant
              */
             valid: true;
-        };
-        /**
-         * Window
-         * @description 北京时间左闭右开窗口。
-         */
-        Window: {
-            /**
-             * Start
-             * Format: time
-             */
-            start: string;
-            /**
-             * End
-             * Format: time
-             */
-            end: string;
         };
         /**
          * Workflow
@@ -4217,12 +4290,9 @@ export interface operations {
             };
         };
     };
-    list_runs: {
+    list_entries: {
         parameters: {
-            query?: {
-                offset?: number;
-                limit?: number;
-            };
+            query?: never;
             header?: never;
             path: {
                 workflow_id: string;
@@ -4237,7 +4307,129 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Page_Run_"];
+                    "application/json": components["schemas"]["Entry"][];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pause_entry: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                workflow_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Entry"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resume_entry: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                workflow_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Entry"];
                 };
             };
             /** @description 身份不存在 */
@@ -4286,6 +4478,7 @@ export interface operations {
             };
             path: {
                 workflow_id: string;
+                entry_id: string;
             };
             cookie?: never;
         };
@@ -4302,6 +4495,67 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_runs: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Run_"];
                 };
             };
             /** @description 身份不存在 */

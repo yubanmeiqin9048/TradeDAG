@@ -86,10 +86,10 @@ def test_partial_branch_merges_only_proven_members(workflow_setup, operation, va
     filters = _filters()
     graph = Graph(
         (*filters.nodes[:2], _n("join", SetNode("set", operation, "src" if operation == "difference" else None))),
-        (filters.edges[0], Edge("a-join", "src", "join"), Edge("b-join", "first", "join")),
+        (filters.edges[0], Edge("a-join", "src", "join", "data"), Edge("b-join", "first", "join", "data")),
     )
     wid, revision = _ready(svc, graph)
-    run = svc.trigger(wid, revision, "merge", "manual")
+    run = svc.trigger(wid, "entry", revision, "merge")
     _finished(svc, run.run_id)
     join = next(n for n in svc.results(run.run_id).items if n.node_id == "join")
     assert join.status == status and join.skipped_total == skipped
@@ -124,10 +124,10 @@ def test_difference_does_not_reintroduce_skipped_member_and_api_keeps_reason(wor
     graph = _filters()
     graph = Graph(
         (*graph.nodes, _n("difference", SetNode("set", "difference", "src"))),
-        (*graph.edges, Edge("c", "src", "difference"), Edge("d", "again", "difference")),
+        (*graph.edges, Edge("c", "src", "difference", "data"), Edge("d", "again", "difference", "data")),
     )
     wid, revision = _ready(svc, graph)
-    run = svc.trigger(wid, revision, "difference", "manual")
+    run = svc.trigger(wid, "entry", revision, "difference")
     _finished(svc, run.run_id)
     states = {n.node_id: n for n in svc.results(run.run_id).items}
     # 首次筛选有确定未通过者，第二次只有未知成员，因此阻断差集而不推导不存在。
@@ -181,7 +181,7 @@ def test_input_collection_only_skips_member_scoped_missing_data(workflow_setup, 
 
     market.quote.side_effect = quote
     wid, revision = _ready(svc, _filters())
-    run = svc.trigger(wid, revision, "collection", "manual")
+    run = svc.trigger(wid, "entry", revision, "collection")
     _finished(svc, run.run_id)
     first = svc.results(run.run_id).items[1]
     assert first.status == ("partial" if scoped else "not_computable")
@@ -224,7 +224,7 @@ def test_dynainfo_limit_read_failure_blocks_node_but_missing_limit_only_skips_me
 
     market.quote.side_effect = quote
     wid, revision = _ready(svc, _filters())
-    run = svc.trigger(wid, revision, "limits", "manual")
+    run = svc.trigger(wid, "entry", revision, "limits")
     _finished(svc, run.run_id)
     states = {n.node_id: n for n in svc.results(run.run_id).items}
     first = states["first"]

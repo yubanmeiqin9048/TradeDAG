@@ -5,7 +5,9 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import Annotated, Literal, Protocol
+
+from pydantic import Field
 
 
 class Clock(Protocol):
@@ -105,6 +107,8 @@ class Problem:
     column: int | None = None
     function: str | None = None
     parameter: str | None = None
+    entry_id: Annotated[str | None, Field(description="发生问题的触发入口")] = None
+    current_run_id: Annotated[str | None, Field(description="入口繁忙时指向正在运行的轮次")] = None
 
 
 class Rejected(Exception):

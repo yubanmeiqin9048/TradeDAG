@@ -15,7 +15,7 @@ from contracts.data import Strategy
 from contracts.execution import Batch, BookedFill, Order, OrderEvidence, Plan
 from contracts.formulas import Definition, FormulaSnapshot, Reference
 from contracts.ledger import AccountSnapshot, ExternalTrade, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
-from contracts.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
+from contracts.workflows import Entry, Graph, Member, NodeResult, Revision, Run, Workflow
 from management import workbench_forms as forms
 from management.workbench_events import EVENTS_OPERATION, EVENTS_PATH
 
@@ -63,7 +63,10 @@ OPERATIONS = (
     Operation("P04", "validate_graph", "post", "/workflows/{workflow_id}/validate", forms.Validation, Graph),
     Operation("P04", "save_revision", "post", "/workflows/{workflow_id}/revisions", Revision, SaveGraph),
     Operation("P04", "get_revision", "get", "/workflows/{workflow_id}/revisions/{revision_id}", Revision),
-    Operation("P04", "trigger_run", "post", "/workflows/{workflow_id}/runs", Run, forms.Trigger),
+    Operation("P04", "list_entries", "get", "/workflows/{workflow_id}/entries", tuple[Entry, ...]),
+    Operation("P04", "pause_entry", "post", "/workflows/{workflow_id}/entries/{entry_id}/pause", Entry),
+    Operation("P04", "resume_entry", "post", "/workflows/{workflow_id}/entries/{entry_id}/resume", Entry),
+    Operation("P04", "trigger_run", "post", "/workflows/{workflow_id}/entries/{entry_id}/runs", Run, forms.Trigger),
     Operation("P04", "list_runs", "get", "/workflows/{workflow_id}/runs", Page[Run], paged=True),
     Operation("P04", "list_all_runs", "get", "/runs", Page[Run], paged=True, filters=("status",)),
     Operation("P04", "get_run", "get", "/runs/{run_id}", Run),

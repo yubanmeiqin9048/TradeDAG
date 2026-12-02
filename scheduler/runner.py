@@ -13,7 +13,6 @@ from contracts.formulas import FormulaSnapshot
 from contracts.workflows import (
     BuyNode,
     FilterNode,
-    Graph,
     Member,
     NodeResult,
     PositionsNode,
@@ -27,7 +26,7 @@ from contracts.workflows import (
 from scheduler.calculation import BEIJING, Evidence, calculate
 from scheduler.collections import combine, order_key
 from scheduler.commands import WorkflowCommands
-from scheduler.graph import Step, analyze
+from scheduler.graph import Step
 from scheduler.store import dump, identity, run_by_id
 
 
@@ -43,7 +42,7 @@ class Round:
 
     service: WorkflowCommands
     run: Run
-    graph: Graph
+    steps: tuple[Step, ...]
     snapshots: dict[str, FormulaSnapshot]
     states: dict[str, NodeResult]
     stop: Event
@@ -58,7 +57,7 @@ class Round:
         rows: dict[str, tuple[Member, ...]] = {}
         cache: dict[tuple, dict[str, float]] = {}
         next_read: dict[str, datetime] = {}
-        steps = analyze(self.graph)
+        steps = self.steps
         trades = {s.node.node_id for s in steps if isinstance(s.node.config, (BuyNode, SellNode))}
         required = trades.copy()
         for step in reversed(steps):
@@ -218,7 +217,7 @@ class Round:
             else:
                 try:
                     svc.execution.plan_batch(
-                        Batch(identity(), r.workflow_id, r.run_id, tuple(intents), self.graph.plan_seconds)
+                        Batch(identity(), r.workflow_id, r.run_id, tuple(intents), self.run.plan_seconds)
                     )
                 except Rejected as exc:
                     # 排队期间控制事务可能已撤回许可，计算历史不因此变为失败。
@@ -273,6 +272,15 @@ class Round:
         c = s.node.config
         now = svc.clock.now()
         day = self.run.started_at.astimezone(BEIJING).date()
+        if isinstance(c, (SourceNode, PositionsNode)):
+            trading = svc.market.trading_day(day)
+            if trading != "open":
+                raise Rejected(
+                    Problem(
+                        "read_failed" if trading == "unknown" else "blocked",
+                        "无法确认本次交易日" if trading == "unknown" else "今日不是交易日",
+                    )
+                )
         if isinstance(c, SourceNode):
             cutoff = min(e.deadline, self.source_deadlines.get(s.node.node_id, e.deadline))
             if now >= cutoff:
@@ -299,7 +307,7 @@ class Round:
         if isinstance(c, PositionsNode):
             with svc.uow.read() as tx:
                 positions = svc.ledger.positions(tx, c.unit_ids)
-            e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.graph.result_seconds)
+            e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.run.result_seconds)
             lookup = getattr(svc.market, "cached_name", None)
             return tuple(
                 Member(
@@ -327,7 +335,7 @@ class Round:
                 self.snapshots,
                 cache,
                 e,
-                self.graph.result_seconds,
+                self.run.result_seconds,
                 lambda: self._check(e),
             )
         if isinstance(c, TakeNode):

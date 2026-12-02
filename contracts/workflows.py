@@ -3,16 +3,26 @@ P04 工作流、修订、轮次及完整节点结果的稳定合同。配置关�
 """
 
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import datetime
 from decimal import Decimal
 from sqlite3 import Connection
 from typing import Annotated, Literal, Protocol
 
-from pydantic import Field
+from pydantic import ConfigDict, Field, with_config
 
 from .common import Problem, Subject
 from .data import Stamp
 from .formulas import FormulaUse
+
+
+@dataclass(frozen=True)
+class TriggerNode:
+    """
+    手动启动入口，节点身份跨修订保持。
+    """
+
+    kind: Literal["trigger"]
+    name: Annotated[str, Field(description="画布显示的入口名称")]
 
 
 @dataclass(frozen=True)
@@ -174,7 +184,9 @@ class SellNode:
     rule: TradeRule
 
 
-type NodeConfig = SourceNode | PositionsNode | FilterNode | SetNode | SortNode | TakeNode | BuyNode | SellNode
+type NodeConfig = (
+    TriggerNode | SourceNode | PositionsNode | FilterNode | SetNode | SortNode | TakeNode | BuyNode | SellNode
+)
 
 
 @dataclass(frozen=True)
@@ -199,32 +211,18 @@ class Edge:
     edge_id: str
     source_node_id: str
     target_node_id: str
+    kind: Annotated[Literal["start", "data"], Field(description="启动连线或数据依赖")]
 
 
-@dataclass(frozen=True)
-class Window:
-    """
-    北京时间左闭右开窗口。
-    """
-
-    start: time
-    end: time
-
-
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class Graph:
     """
-    整图一次保存，整轮、实时结果和未发计划的最长时长分别以秒计。
+    整图保存的节点与连接。启动和数据连接有各自的目标约束。
     """
 
     nodes: tuple[Node, ...]
     edges: tuple[Edge, ...]
-    windows: tuple[Window, ...] = ()
-    interval_seconds: int | None = None
-    daily_times: tuple[time, ...] = ()
-    run_seconds: int = 300
-    result_seconds: int = 60
-    plan_seconds: int = 60
 
 
 @dataclass(frozen=True)
@@ -239,6 +237,18 @@ class Workflow:
     paused: bool
     authorized: bool
     archived: bool
+
+
+@dataclass(frozen=True)
+class Entry:
+    """
+    当前修订中一个触发入口的名称及运行控制。
+    """
+
+    entry_id: Annotated[str, Field(description="跨修订保持的触发节点身份")]
+    name: Annotated[str, Field(description="入口名称")]
+    paused: Annotated[bool, Field(description="是否暂停接纳新轮")]
+    authorized: Annotated[bool, Field(description="是否允许新轮提交")]
 
 
 @dataclass(frozen=True)
@@ -261,6 +271,11 @@ class Run:
     run_id: str
     workflow_id: str
     revision_id: str
+    entry_id: Annotated[str, Field(description="发起本轮的入口身份")]
+    node_ids: Annotated[tuple[str, ...], Field(description="本轮覆盖的数据节点，按拓扑序排列")]
+    run_seconds: Annotated[int, Field(description="接纳时固定的最长轮次秒数")]
+    result_seconds: Annotated[int, Field(description="接纳时固定的实时结果有效秒数")]
+    plan_seconds: Annotated[int, Field(description="接纳时固定的计划有效秒数")]
     trigger_id: str
     started_at: datetime
     deadline: datetime

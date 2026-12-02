@@ -26,7 +26,6 @@ import {
   type Member,
   type NodeResult,
   type Plan,
-  type Revision,
   type Run,
   type Strategy,
   type Unit,
@@ -390,6 +389,9 @@ function WorkflowDetail({
   const action = useCommand(api.workflowAction);
   const authorize = useCommand(api.authorizeWorkflow);
   const trigger = useCommand(api.triggerRun);
+  const busyRunId = trigger.error?.problem.current_run_id;
+  const entries = usePoll((s) => api.entries(id, s), [id, wf.revision_id]);
+  const entryAction = useCommand(api.entryAction);
   const [form, setForm] = useState<"rename" | "copy">();
   const kindName = (kind: string) =>
     nodeTypes.data?.find((t) => t.kind === kind)?.name ?? kind;
@@ -411,10 +413,10 @@ function WorkflowDetail({
         : Promise.resolve(undefined),
     [id, wf.revision_id, currentRun?.revision_id],
   );
-  const runGraph =
-    currentRun && currentRun.revision_id !== wf.revision_id
-      ? runRevision.data?.graph
-      : graph;
+  const basis = currentRun?.revision_id === wf.revision_id ? revision : runRevision;
+  const runGraph = currentRun && basis.data && !basis.error && basis.data.revision_id === currentRun.revision_id
+    ? basis.data.graph
+    : undefined;
   const runOrder = runGraph
     ? new Map(
         layers(runGraph.nodes, runGraph.edges)
@@ -531,19 +533,6 @@ function WorkflowDetail({
                 >
                   {wf.authorized ? "撤销提交授权" : "授权提交"}
                 </Button>
-                <span aria-hidden className="mx-1 h-5 w-px bg-border" />
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={trigger.pending || wf.paused}
-                  onClick={async () => {
-                    const run = await trigger.run(id, wf.revision_id);
-                    if (run) (runs.refresh(), go(id, run.run_id));
-                  }}
-                >
-                  <Play />
-                  {trigger.pending ? "触发中…" : "立即运行"}
-                </Button>
               </>
             )}
             <MoreMenu
@@ -574,7 +563,7 @@ function WorkflowDetail({
           </div>
         </div>
 
-        <dl className="grid grid-cols-[auto_auto_minmax(0,1fr)_auto] border-t border-border-soft text-xs [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-0.5 [&>div]:px-[18px] [&>div]:py-2.5 [&>div+div]:border-l [&>div+div]:border-border-soft [&_dt]:text-2xs [&_dt]:text-faint">
+        <dl className="grid grid-cols-2 border-t border-border-soft text-xs [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-0.5 [&>div]:px-[18px] [&>div]:py-2.5 [&>div+div]:border-l [&>div+div]:border-border-soft [&_dt]:text-2xs [&_dt]:text-faint">
           <div>
             <dt>调度</dt>
             <dd className={cn("font-medium", TONE_TEXT[schedTone])}>{sched}</dd>
@@ -583,22 +572,32 @@ function WorkflowDetail({
             <dt>提交授权</dt>
             <dd className={cn("font-medium", TONE_TEXT[authTone])}>{auth}</dd>
           </div>
-          <div>
-            <dt>触发</dt>
-            <dd className="truncate text-body">
-              {graph ? scheduleText(graph) : "读取中…"}
-            </dd>
-          </div>
-          <div>
-            <dt>时限</dt>
-            <dd className="font-mono text-body tabular-nums">
-              {graph
-                ? `轮次 ${graph.run_seconds}s · 计划确认 ${graph.plan_seconds}s`
-                : "—"}
-            </dd>
-          </div>
         </dl>
-
+        <div className="border-t px-[18px] py-2">
+          {entries.data?.map(entry => (
+            <section key={entry.entry_id} aria-label={entry.name} className="flex flex-wrap items-center gap-3 py-1.5 text-xs">
+              <strong>{entry.name}</strong>
+              <span>仅手动 · {entry.paused ? "已暂停" : "可运行"} · {entry.authorized ? "已授权" : "未授权"}</span>
+              <Button size="sm" disabled={wf.archived || entryAction.pending} onClick={async () => {
+                const action = entry.paused ? "resume" : "pause";
+                if (await entryAction.run(id, entry.entry_id, action)) entries.refresh();
+              }}>
+                {entry.paused ? "恢复入口" : "暂停入口"}
+              </Button>
+              <Button size="sm" disabled={wf.archived || wf.paused || entry.paused || trigger.pending} onClick={async () => {
+                const run = await trigger.run(id, entry.entry_id, wf.revision_id);
+                if (run) {
+                  runs.refresh();
+                  go(id, run.run_id);
+                }
+              }}>
+                <Play />立即运行
+              </Button>
+            </section>
+          ))}
+          <Status poll={entries} empty="尚无入口，可在编辑图中添加" count={entries.data?.length} />
+          {busyRunId && <Button size="sm" onClick={() => go(id, busyRunId)}>查看活动轮次</Button>}
+        </div>
         {form && (
           <div className="max-w-md border-t bg-inset/60 px-[18px] py-3">
             <p className="mb-2 text-2xs text-faint">
@@ -635,7 +634,7 @@ function WorkflowDetail({
           </p>
         )}
         <ErrorLine
-          error={action.error ?? authorize.error ?? trigger.error}
+          error={action.error ?? authorize.error ?? entryAction.error ?? trigger.error}
           className="mx-[18px] my-3"
         />
       </Card>
@@ -680,11 +679,11 @@ function WorkflowDetail({
         </Card>
       )}
 
-      {editing ? null : currentRun ? (
+      {editing ? null : currentRun && !runGraph ? <Card><Status poll={currentRun.revision_id === wf.revision_id ? revision : runRevision} count={0} empty="原修订不可读取" /></Card> : currentRun && runGraph ? (
         <RunDetail
           key={currentRun.run_id}
           run={currentRun}
-          nodes={runGraph?.nodes ?? graph?.nodes ?? []}
+          nodes={runGraph.nodes}
           order={runOrder}
           stale={currentRun.revision_id !== wf.revision_id}
           kindName={kindName}
@@ -697,19 +696,6 @@ function WorkflowDetail({
       )}
     </Layout>
   );
-}
-
-function scheduleText(g: Revision["graph"]): string {
-  const times = g.daily_times ?? [];
-  const windows = g.windows ?? [];
-  const parts = [
-    times.length ? `每日 ${times.join("、")}` : null,
-    g.interval_seconds ? `每 ${g.interval_seconds} 秒` : null,
-    windows.length
-      ? `时段 ${windows.map((w) => `${w.start}–${w.end}`).join("、")}`
-      : null,
-  ].filter(Boolean);
-  return parts.length ? parts.join(" · ") : "未设置自动触发，仅手动运行";
 }
 
 /**
@@ -824,6 +810,7 @@ function conditionLabel(
 function nodeSummary(n: GraphNode, catalog: NodeCatalog): string {
   const c = n.config;
   switch (c.kind) {
+    case "trigger": return c.name;
     case "source":
       return `策略 ${strategyLabel(c.strategy_id, catalog)}`;
     case "positions":
@@ -893,6 +880,7 @@ function nodeConfigDetails(
   if (!node) return null;
   const c = node.config;
   switch (c.kind) {
+    case "trigger": return {heading:"触发入口",items:[c.name]};
     case "source":
       return { heading: "选股来源", items: [`策略：${strategyLabel(c.strategy_id, catalog)}`] };
     case "positions":
@@ -1076,7 +1064,7 @@ function RunList({
                           : undefined
                       }
                     >
-                      {r.revision_id !== revisionId &&
+                      {r.entry_id} {r.revision_id !== revisionId &&
                         shortId(r.revision_id, "r-")}
                     </span>
                     <Badge tone={tone} dot={tone === "live"}>
@@ -1133,7 +1121,8 @@ export function RunDetail({
     (s) => api.runResults(run.run_id, { limit: 200 }, s),
     [run.run_id],
   );
-  const hasTrades = nodes.some((n) => n.config.kind === "buy" || n.config.kind === "sell");
+  const entry = nodes.find(n=>n.node_id===run.entry_id)?.config;
+  const hasTrades = nodes.some((n) => run.node_ids.includes(n.node_id) && (n.config.kind === "buy" || n.config.kind === "sell"));
   const execution = usePoll(async (signal) => {
     if (!hasTrades) return undefined;
     const { items: [batch] } = await api.batches({ run_id: run.run_id, limit: 1 }, signal);
@@ -1175,7 +1164,7 @@ export function RunDetail({
       <CardHeader
         title={
           <>
-            轮次 <span className="font-mono">{shortId(run.run_id, "#")}</span>
+            入口 {entry?.kind==="trigger" ? entry.name : run.entry_id} · 轮次 <span className="font-mono">{shortId(run.run_id, "#")}</span>
             <Badge tone={tone} dot={tone === "live"}>
               {hasTrades && (run.status === "succeeded" || run.status === "partial") ? `计算${label}` : label}
             </Badge>
@@ -1333,6 +1322,7 @@ function memberTabLabel(
   if (tab === "skipped-members") return `不可计算 ${result.skipped_total ?? 0}`;
   if (tab === "rejected-members") return `未通过 ${result.rejected_total ?? 0}`;
   const noun: Record<GraphNode["config"]["kind"], string> = {
+    trigger: "入口",
     source: "候选",
     positions: "持仓",
     filter: "通过",

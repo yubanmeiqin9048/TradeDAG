@@ -5,7 +5,7 @@
 from contextlib import AbstractContextManager
 from datetime import date, datetime
 from sqlite3 import Connection
-from typing import Literal, Protocol
+from typing import Protocol
 
 from contracts.common import Clock
 from contracts.data import MarketData, Sources
@@ -26,12 +26,10 @@ class UnitOfWork(Protocol):
 
 class WorkflowControl(Protocol):
     """
-    P04 供管理、定时触发及恢复入口调用；请求重试沿用 trigger_id。只调度未来格点。
+    供宿主接纳入口轮次、检查期限和恢复控制。请求重试沿用 trigger_id。
     """
 
-    def trigger(
-        self, workflow_id: str, revision_id: str, trigger_id: str, kind: Literal["manual", "scheduled"]
-    ) -> Run: ...
+    def trigger(self, workflow_id: str, entry_id: str, revision_id: str, trigger_id: str) -> Run: ...
     def tick(self, now: datetime) -> None: ...
     def recover(self, trading_date: date) -> None: ...
 

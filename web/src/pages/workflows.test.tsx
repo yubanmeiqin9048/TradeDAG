@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
@@ -10,7 +10,7 @@ import {
   type Plan,
   type Run,
 } from "@/api/workbench";
-import { RunDetail, type NodeCatalog } from "./workflows";
+import { RunDetail, WorkflowsPage, type NodeCatalog } from "./workflows";
 
 const NOW = "2026-11-29T01:30:00+00:00";
 
@@ -18,6 +18,7 @@ const RUN: Run = {
   run_id: "run-0001",
   workflow_id: "wf-1",
   revision_id: "rev-1",
+  entry_id:"entry-1", node_ids:["n-filter","n-sort"], run_seconds:300, result_seconds:60, plan_seconds:60,
   trigger_id: "trig-1",
   started_at: NOW,
   deadline: "2026-11-29T01:35:00+00:00",
@@ -238,7 +239,7 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
       result_id: "res-buy", run_id: RUN.run_id, node_id: node.node_id, status: "succeeded", total: 1,
       rejected_total: 0, skipped_total: 0, deadline: RUN.deadline, inputs: [], snapshot_ids: [], problem: null,
       submission_problem: {
-        code: "unauthorized", message: "本轮未获提交授权", workflow_id: RUN.workflow_id, node_id: node.node_id,
+        entry_id: RUN.entry_id, current_run_id: null, code: "unauthorized", message: "本轮未获提交授权", workflow_id: RUN.workflow_id, node_id: node.node_id,
         expected_revision_id: null, current_revision_id: null, edge_id: null, field: null, formula_id: null,
         output: null, subject: null, line: null, column: null, function: null, parameter: null,
       },
@@ -248,7 +249,7 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
   });
   vi.spyOn(api, "batches").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
 
-  render(<RunDetail run={RUN} nodes={[node]} order={new Map()} stale={false} kindName={(k) => k} catalog={CATALOG} />);
+  render(<RunDetail run={{...RUN,node_ids:[node.node_id]}} nodes={[node]} order={new Map()} stale={false} kindName={(k) => k} catalog={CATALOG} />);
 
   expect(await screen.findByText("未提交 · 本轮未获提交授权")).toBeInTheDocument();
   expect(screen.getByText("意图已计算")).toBeInTheDocument();
@@ -319,11 +320,67 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
   });
   vi.spyOn(api, "plans").mockResolvedValue({ items: plans, total: plans.length, refreshed_at: NOW });
 
-  render(<RunDetail run={RUN} nodes={nodes} order={new Map()} stale={false} kindName={(k) => k} catalog={CATALOG} />);
+  render(<RunDetail run={{...RUN,node_ids:nodes.map(n=>n.node_id)}} nodes={nodes} order={new Map()} stale={false} kindName={(k) => k} catalog={CATALOG} />);
 
   expect(await screen.findAllByText("待人工确认（1）")).toHaveLength(2);
   expect(screen.getByText(/未提交 · 计划已失效：固定计划已过期（1）.*已生成原单（1）/)).toBeInTheDocument();
   expect(screen.getByText("计算成功")).toBeInTheDocument();
   expect(screen.getAllByText("意图已计算")).toHaveLength(3);
   expect(screen.getByText("卖出意图 2")).toBeInTheDocument();
+});
+
+it("从画布连接一个新入口，保存后手动运行并查看归属", async () => {
+  const wf = {workflow_id:"graph", name:"同图检查", revision_id:"r1", paused:false, authorized:false, archived:false};
+  const source: GraphNode = {node_id:"src", x:280, y:40, enabled:true, config:{kind:"source",strategy_id:"auction_long"}};
+  const page = <T,>(items: T[]) => ({items,total:items.length,refreshed_at:NOW});
+  let rev: Awaited<ReturnType<typeof api.revision>> = {workflow_id:wf.workflow_id,revision_id:"r1",graph:{nodes:[source],edges:[]}};
+  let control: Awaited<ReturnType<typeof api.entries>> = [];
+  let history: Run[] = [];
+  vi.spyOn(api,"workflows").mockImplementation(async()=>page([{...wf,revision_id:rev.revision_id}]));
+  vi.spyOn(api,"revision").mockImplementation(async()=>rev);
+  vi.spyOn(api,"entries").mockImplementation(async()=>control);
+  vi.spyOn(api,"workflowRuns").mockImplementation(async()=>page(history));
+  vi.spyOn(api,"units").mockResolvedValue(page([]));
+  vi.spyOn(api,"strategies").mockResolvedValue(page(CATALOG.strategies));
+  vi.spyOn(api,"formulas").mockResolvedValue(page([]));
+  vi.spyOn(api,"runResults").mockResolvedValue(page([]));
+  vi.spyOn(api,"nodeTypes").mockResolvedValue([
+    {kind:"trigger",name:"触发入口",input_types:[]}, {kind:"source",name:"选股来源",input_types:[]},
+  ]);
+  const save = vi.spyOn(api,"saveRevision").mockImplementation(async (_key,_wid,body)=>{
+    const entry = body.graph.nodes.find(n=>n.config.kind==="trigger")!;
+    control=[{entry_id:entry.node_id,name:"开盘检查",paused:true,authorized:false}];
+    rev={...rev,revision_id:"r2",graph:{nodes:[source,{...entry,config:{kind:"trigger",name:"开盘检查"}}],edges:body.graph.edges}};
+    return rev;
+  });
+  vi.spyOn(api,"entryAction").mockImplementation(async ()=>{
+    control=[{...control[0],paused:false}];
+    return control[0];
+  });
+  const trigger = vi.spyOn(api,"triggerRun").mockImplementation(async (_key,wid,entry_id,revision_id)=>{
+    history=[{...RUN,workflow_id:wid,entry_id,revision_id,node_ids:["src"]}];
+    return history[0];
+  });
+  HTMLElement.prototype.scrollTo = vi.fn();
+  window.location.hash="#/workflows/graph/edit";
+  render(<WorkflowsPage/>);
+  fireEvent.click(await screen.findByRole("button",{name:"触发入口"}));
+  fireEvent.change(screen.getByRole("textbox",{name:"入口名称"}),{target:{value:"开盘检查"}});
+  expect(screen.getByRole("button",{name:"保存为新修订"})).toBeDisabled();
+  const port=screen.getByTitle("拖到来源或持仓建立启动连线");
+  fireEvent.pointerDown(port);
+  fireEvent.pointerUp(screen.getByText("竞价长龙",{exact:true}));
+  fireEvent.click(screen.getByRole("button",{name:"保存为新修订"}));
+  await waitFor(()=>expect(save).toHaveBeenCalledOnce());
+  const entryId=control[0].entry_id;
+  expect(rev.graph.edges).toMatchObject([{kind:"start",source_node_id:entryId,target_node_id:"src"}]);
+  fireEvent.click(screen.getByRole("button",{name:"关闭"}));
+  const row = within(await screen.findByRole("region",{name:"开盘检查"}));
+  expect(row.getByRole("button",{name:"立即运行"})).toBeDisabled();
+  fireEvent.click(row.getByRole("button",{name:"恢复入口"}));
+  await waitFor(()=>expect(row.getByRole("button",{name:"立即运行"})).toBeEnabled());
+  fireEvent.click(row.getByRole("button",{name:"立即运行"}));
+  await waitFor(()=>expect(trigger).toHaveBeenCalledWith(expect.any(String),"graph",entryId,"r2"));
+  expect(await screen.findByText(/入口 开盘检查 · 轮次/)).toBeInTheDocument();
+  window.location.hash="";
 });

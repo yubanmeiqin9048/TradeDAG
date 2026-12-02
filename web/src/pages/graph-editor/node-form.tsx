@@ -383,6 +383,8 @@ export function NodeForm({
 }) {
   const c = config;
   switch (c.kind) {
+    case "trigger":
+      return <Field label="入口名称" hint="仅手动运行"><Input aria-label="入口名称" value={c.name} onChange={event => onChange({...c,name:event.target.value})}/></Field>;
     case "source":
       return (
         <Field
