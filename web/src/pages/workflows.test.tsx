@@ -8,6 +8,7 @@ import {
   type Member,
   type NodeResult,
   type Plan,
+  type Revision,
   type Run,
 } from "@/api/workbench";
 import { ApiError } from "@/api/client";
@@ -40,16 +41,15 @@ const CATALOG: NodeCatalog = {
       blockers: [],
     },
   ],
-  formulas: [
-    {
-      formula_id: "f1",
-      name: "技术 · 涨幅",
-      text: "涨幅:1;",
-      parameters: [{ name: "N", kind: "integer", default: 5, minimum: 1, maximum: 60 }],
-      outputs: [{ name: "涨幅", kind: "number" }],
-      archived: false,
-    },
-  ],
+};
+
+const FORMULA: FormulaSnapshot["definition"] = {
+  formula_id: "f1",
+  name: "技术 · 涨幅",
+  text: "涨幅:1;",
+  parameters: [{ name: "N", kind: "integer", default: 5, minimum: 1, maximum: 60 }],
+  outputs: [{ name: "涨幅", kind: "number" }],
+  archived: false,
 };
 
 const FILTER_NODE: GraphNode = {
@@ -102,7 +102,7 @@ const SORT_NODE: GraphNode = {
 const SNAP: FormulaSnapshot = {
   snapshot_id: "snap-1",
   run_id: RUN.run_id,
-  definition: CATALOG.formulas[0],
+  definition: FORMULA,
   use: {
     formula_id: "f1",
     outputs: ["涨幅"],
@@ -113,6 +113,93 @@ const SNAP: FormulaSnapshot = {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+function historyPage() {
+  const page = <T,>(items: T[]) => ({ items, total: items.length, refreshed_at: NOW });
+  const old = { ...RUN, entry_id: "alpha", node_ids: ["shared"] };
+  const recent = { ...old, run_id: "run-0002", entry_id: "beta", revision_id: "rev-2" };
+  const shared: GraphNode = { node_id: "shared", x: 280, y: 40, enabled: true, config: { kind: "source", strategy_id: "auction_long" } };
+  const entry = (id: string, name: string, y: number): GraphNode => ({
+    node_id: id, x: 16, y, enabled: true, config: { kind: "trigger", name },
+  });
+  const start = (id: string) => ({ edge_id: id, source_node_id: id, target_node_id: "shared", kind: "start" as const });
+  const original: Revision = {
+    workflow_id: old.workflow_id, revision_id: old.revision_id,
+    graph: { nodes: [entry("alpha", "原始入口", 48), entry("beta", "备用入口", 136), shared], edges: [start("alpha"), start("beta")] },
+  };
+  const current: Revision = {
+    workflow_id: recent.workflow_id, revision_id: recent.revision_id,
+    graph: { nodes: [entry("beta", "新版入口", 40), shared], edges: [start("beta")] },
+  };
+  vi.spyOn(api, "workflows").mockResolvedValue(page([{
+    workflow_id: old.workflow_id, name: "两轮历史", revision_id: current.revision_id,
+    paused: true, authorized: false, archived: false,
+  }]));
+  const revision = vi.spyOn(api, "revision").mockImplementation(async (_, id) => id === old.revision_id ? original : current);
+  vi.spyOn(api, "workflowRuns").mockResolvedValue(page([recent, old]));
+  vi.spyOn(api, "run").mockImplementation(async id => id === old.run_id ? old : recent);
+  vi.spyOn(api, "entries").mockResolvedValue([]);
+  vi.spyOn(api, "formulas").mockResolvedValue(page([]));
+  vi.spyOn(api, "units").mockResolvedValue(page([]));
+  vi.spyOn(api, "strategies").mockResolvedValue(page(CATALOG.strategies));
+  vi.spyOn(api, "nodeTypes").mockResolvedValue([
+    {kind: "trigger", name: "触发入口", input_types: []}, {kind: "source", name: "选股来源", input_types: []},
+  ]);
+  vi.spyOn(api, "runResults").mockImplementation(async id => page([{
+    run_id: id, result_id: id + "-result", node_id: "shared", status: "succeeded",
+    total: id === old.run_id ? 3 : 7, rejected_total: 0, skipped_total: 0,
+    deadline: RUN.deadline, inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
+  }]));
+  HTMLElement.prototype.scrollTo = vi.fn();
+  window.location.hash = "#/workflows/wf-1/runs/run-0001";
+  return { revision, original, current };
+}
+
+it("从历史轮次切换入口时画布、未参与节点和共享结果均取自所选轮次，编辑使用当前草稿", async () => {
+  historyPage();
+  render(<WorkflowsPage />);
+  const oldCanvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
+  expect(oldCanvas.getByText("原始入口")).toBeInTheDocument();
+  expect(oldCanvas.getByText("备用入口")).toBeInTheDocument();
+  expect(oldCanvas.getByText("未参与本轮")).toBeInTheDocument();
+  expect(await oldCanvas.findByText("候选 3")).toBeInTheDocument();
+  expect(screen.queryByText("新版入口")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /beta/ }));
+  await waitFor(() => expect(screen.queryByText("原始入口")).not.toBeInTheDocument());
+  const recentCanvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
+  expect(await recentCanvas.findByText("候选 7")).toBeInTheDocument();
+  expect(recentCanvas.getByText("新版入口")).toBeInTheDocument();
+  expect(screen.queryByText("候选 3")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /alpha/ }));
+  await screen.findByText("原始入口");
+  fireEvent.click(screen.getByRole("button", { name: "编辑图" }));
+  await screen.findByText("新版入口");
+  fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "入口名称" }), { target: { value: "正在编辑" } });
+  expect(screen.getByText("正在编辑")).toBeInTheDocument();
+  expect(screen.queryByText("候选 3")).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "轮次原修订画布" })).not.toBeInTheDocument();
+});
+
+it("原修订读取失败时指出轮次与修订，切换到可读轮次才显示画布", async () => {
+  const { revision, current } = historyPage();
+  revision.mockImplementation(async (_, id) => {
+    if (id === current.revision_id) return current;
+    throw new ApiError(503, { code: "read_failed", message: "数据库读取失败" });
+  });
+  render(<WorkflowsPage />);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("run-0001");
+  expect(alert).toHaveTextContent("rev-1");
+  expect(alert).toHaveTextContent("数据库读取失败");
+  expect(screen.queryByRole("region", { name: "轮次原修订画布" })).not.toBeInTheDocument();
+  expect(screen.queryByText("新版入口")).not.toBeInTheDocument();
+  expect(screen.queryByRole("table", { name: "本轮节点结果" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /beta/ }));
+  const canvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
+  expect(await canvas.findByText("候选 7")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("轮次结果面板按节点条件差异化展示，并以股票名称（代码）形式显示成员", async () => {
@@ -190,19 +277,18 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
   render(
     <RunDetail
       run={RUN}
-      nodes={[FILTER_NODE, SORT_NODE]}
-      order={new Map([[FILTER_NODE.node_id, 0], [SORT_NODE.node_id, 1]])}
-      stale={false}
+      graph={{ nodes: [FILTER_NODE, SORT_NODE], edges: [] }}
       kindName={(k) => ({ filter: "筛选", sort: "排序" }[k] ?? k)}
       catalog={CATALOG}
     />,
   );
 
-  expect(await screen.findByText("1 个条件 · 全部满足")).toBeInTheDocument();
-  expect(screen.getByText("加权 · 1 项")).toBeInTheDocument();
+  const table = within(screen.getByRole("table", { name: "本轮节点结果" }));
+  expect(await table.findByText("1 个条件 · 全部满足")).toBeInTheDocument();
+  expect(table.getByText("加权 · 1 项")).toBeInTheDocument();
 
   // 展开筛选节点：展示筛选条件规则、通过/未通过/不可计算切页、条件列和股票名称（代码）
-  fireEvent.click(screen.getByText("1 个条件 · 全部满足"));
+  fireEvent.click(table.getByText("1 个条件 · 全部满足"));
   expect(await screen.findByText("浦发银行")).toBeInTheDocument();
   expect(screen.getByText("（SH600000）")).toBeInTheDocument();
   expect(screen.getByText("筛选条件（全部满足）")).toBeInTheDocument();
@@ -213,13 +299,59 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
   expect(screen.getByText("条件（全部）")).toBeInTheDocument();
 
   // 切换到排序节点：展示排序规则（加权）、名次与综合分列、方向与权重提示，不出现“未通过”切页
-  fireEvent.click(screen.getByText("加权 · 1 项"));
+  fireEvent.click(table.getByText("加权 · 1 项"));
   expect(await screen.findByText("排序规则（加权）")).toBeInTheDocument();
   expect(screen.getByText("1. 涨幅(5) ↓降序 · 权重 2")).toBeInTheDocument();
   expect(screen.getByText("名次")).toBeInTheDocument();
   expect(screen.getByText("综合分")).toBeInTheDocument();
   expect(screen.getByText("↓ 权2")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /未通过/ })).not.toBeInTheDocument();
+});
+
+it("历史公式快照读取失败时保留原始原因及成员数值", async () => {
+  const result: NodeResult = {
+    result_id: "filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, status: "succeeded",
+    total: 1, rejected_total: 0, skipped_total: 0, deadline: RUN.deadline, inputs: [],
+    snapshot_ids: [SNAP.snapshot_id], problem: null, submission_problem: null,
+  };
+  vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "members").mockResolvedValue({ items: [{
+    subject: { market: "SZ", code: "000001" }, name: "平安银行", source_ids: [], conditions: [true],
+    outputs: { [SNAP.snapshot_id]: { 涨幅: 6.8 } }, score: null, rank: null, sort_node_id: null, shares: null, problem: null,
+  }], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "snapshot").mockRejectedValue(new ApiError(503, { code: "read_failed", message: "快照读取失败" }));
+  render(<RunDetail run={RUN} graph={{ nodes: [FILTER_NODE], edges: [] }} kindName={k => k} catalog={CATALOG} />);
+  fireEvent.click(await screen.findByRole("row", { name: /1 个条件/ }));
+  expect(await screen.findByText(/快照读取失败/)).toBeInTheDocument();
+  expect(screen.getByText("6.8")).toBeInTheDocument();
+  expect(screen.queryByText("1. 涨幅(5) > 3")).not.toBeInTheDocument();
+});
+
+it("翻页读取所选节点的成员，切换结果类别从第一页开始", async () => {
+  const result: NodeResult = {
+    result_id: "filter-page", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, status: "succeeded",
+    total: 101, rejected_total: 1, skipped_total: 0, deadline: RUN.deadline, inputs: [], snapshot_ids: [],
+    problem: null, submission_problem: null,
+  };
+  vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
+  const stock = (i: number): Member => ({
+    subject: { market: "SZ", code: String(i).padStart(6, "0") }, name: `成员${i}`, source_ids: [],
+    conditions: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null,
+  });
+  const members = Array.from({length: 101}, (_, i) => stock(i + 1));
+  vi.spyOn(api, "members").mockImplementation(async (_, kind, { offset = 0, limit = 100 }) => {
+    const items = kind === "members" ? members : [stock(202)];
+    return { items: items.slice(offset, offset + limit), total: items.length, refreshed_at: NOW };
+  });
+  render(<RunDetail run={RUN} graph={{ nodes: [FILTER_NODE], edges: [] }} kindName={k => k} catalog={CATALOG} />);
+  fireEvent.click(await screen.findByRole("row", { name: /1 个条件/ }));
+  await screen.findByText("成员1");
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  expect(await screen.findByText("成员101")).toBeInTheDocument();
+  expect(screen.queryByText("成员1")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "未通过 1" }));
+  expect(await screen.findByText("成员202")).toBeInTheDocument();
+  expect(screen.queryByText("成员101")).not.toBeInTheDocument();
 });
 
 const RULE: Plan["rule"] = {
@@ -241,7 +373,7 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
       rejected_total: 0, skipped_total: 0, deadline: RUN.deadline, inputs: [], snapshot_ids: [], problem: null,
       submission_problem: {
         entry_id: RUN.entry_id, current_run_id: null, code: "unauthorized", message: "本轮未获提交授权", workflow_id: RUN.workflow_id, node_id: node.node_id,
-        expected_revision_id: null, current_revision_id: null, edge_id: null, field: null, formula_id: null,
+        expected_revision_id: null, current_revision_id: null, revision_id: null, edge_id: null, field: null, formula_id: null,
         output: null, subject: null, line: null, column: null, function: null, parameter: null,
       },
     }],
@@ -250,10 +382,10 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
   });
   vi.spyOn(api, "batches").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
 
-  render(<RunDetail run={{...RUN,node_ids:[node.node_id]}} nodes={[node]} order={new Map()} stale={false} kindName={(k) => k} catalog={CATALOG} />);
+  render(<RunDetail run={{...RUN,node_ids:[node.node_id]}} graph={{nodes:[node],edges:[]}} kindName={(k) => k} catalog={CATALOG} />);
 
   expect(await screen.findByText("未提交 · 本轮未获提交授权")).toBeInTheDocument();
-  expect(screen.getByText("意图已计算")).toBeInTheDocument();
+  expect(within(screen.getByRole("table")).getByText("意图已计算")).toBeInTheDocument();
   expect(screen.queryByText("成功", { exact: true })).not.toBeInTheDocument();
 });
 
@@ -329,13 +461,14 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
     total: 2, refreshed_at: NOW,
   });
 
-  render(<RunDetail run={{...RUN,node_ids:nodes.map(n=>n.node_id)}} nodes={nodes} order={new Map()} stale={false} kindName={(k) => k} catalog={CATALOG} />);
+  render(<RunDetail run={{...RUN,node_ids:nodes.map(n=>n.node_id)}} graph={{nodes,edges:[]}} kindName={(k) => k} catalog={CATALOG} />);
 
   expect(await screen.findAllByText("待人工确认（1）")).toHaveLength(2);
   expect(screen.getByText(/未提交 · 计划已失效：固定计划已过期（1）.*已生成原单（1）/)).toBeInTheDocument();
   expect(screen.getByText("计算成功")).toBeInTheDocument();
-  expect(screen.getAllByText("意图已计算")).toHaveLength(3);
-  expect(screen.getByText("卖出意图 2")).toBeInTheDocument();
+  const table = within(screen.getByRole("table"));
+  expect(table.getAllByText("意图已计算")).toHaveLength(3);
+  expect(table.getByText("卖出意图 2")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /已有同向计划/ })).toHaveAttribute("href", "#/pending/plans/previous-plan");
   expect(screen.getByRole("link", { name: /已有反向未决原单/ })).toHaveAttribute("href", "#/execution/orders/original-order");
 });

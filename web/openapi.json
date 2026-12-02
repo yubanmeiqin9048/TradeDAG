@@ -9576,6 +9576,19 @@
             "description": "入口繁忙时指向正在运行的轮次",
             "title": "Current Run Id"
           },
+          "revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "读取失败或不存在的工作流修订身份",
+            "title": "Revision Id"
+          },
           "order": {
             "anyOf": [
               {
@@ -10177,6 +10190,19 @@
             "default": null,
             "description": "入口繁忙时指向正在运行的轮次",
             "title": "Current Run Id"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "读取失败或不存在的工作流修订身份",
+            "title": "Revision Id"
           }
         },
         "required": [

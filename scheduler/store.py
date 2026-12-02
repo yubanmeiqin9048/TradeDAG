@@ -9,7 +9,7 @@ from sqlite3 import Connection
 from typing import Any
 from uuid import uuid4
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 from pydantic_core import to_jsonable_python
 
 from contracts.common import Problem, Rejected
@@ -83,9 +83,19 @@ def workflow(tx: Connection, wid: str) -> Workflow:
 
 def revision(tx: Connection, wid: str, rid: str) -> Revision:
     """
-    读取属于指定图的不可变修订。
+    读取属于指定图的不可变修订。缺失和无法解析分别返回可定位的拒绝原因。
     """
-    return one(tx, Revision, "SELECT data FROM wf_revisions WHERE id=? AND workflow=?", (rid, wid))
+    row = tx.execute("SELECT data FROM wf_revisions WHERE id=? AND workflow=?", (rid, wid)).fetchone()
+    if row is None:
+        raise Rejected(Problem("not_found", "未找到指定工作流的修订", workflow_id=wid, revision_id=rid))
+    unreadable = Problem("read_failed", "工作流修订内容无法读取", workflow_id=wid, revision_id=rid)
+    try:
+        saved = load(Revision, row[0])
+    except ValidationError as exc:
+        raise Rejected(unreadable) from exc
+    if (saved.workflow_id, saved.revision_id) != (wid, rid):
+        raise Rejected(unreadable)
+    return saved
 
 
 def run_by_id(tx: Connection, rid: str) -> Run:
