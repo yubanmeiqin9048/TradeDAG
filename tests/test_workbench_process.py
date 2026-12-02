@@ -11,6 +11,8 @@ from time import monotonic, sleep
 
 import httpx
 
+from storage.workbench import CONFIG_NAME, DATABASE_NAME
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -18,7 +20,10 @@ def test_real_socket_singleton_static_and_shutdown(tmp_path: Path) -> None:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    args = ["--port", str(port), "--data-dir", str(tmp_path / "data")]
+    home = tmp_path / "user profile"
+    directory = home / ".config" / "tradingworkbench"
+    args = ["--port", str(port)]
+    env = {**os.environ, "PYTHONUTF8": "1", "USERPROFILE": str(home), "LOCALAPPDATA": str(home / "AppData/Local")}
     harness = """
 import importlib.abc
 import signal
@@ -47,7 +52,7 @@ sys.exit(main())
     process = subprocess.Popen(
         [sys.executable, "-c", harness, *args],
         cwd=ROOT,
-        env={**os.environ, "PYTHONUTF8": "1"},
+        env=env,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -65,6 +70,7 @@ sys.exit(main())
                         raise
                     sleep(0.1)
             assert page.content == (ROOT / "web/static/index.html").read_bytes()
+            assert (directory / CONFIG_NAME).is_file() and (directory / DATABASE_NAME).is_file()
             for asset in (ROOT / "web/static/assets").iterdir():
                 assert http.get("/assets/" + asset.name).content == asset.read_bytes()
                 assert http.get("/api/workbench/formulas").json()["total"] == 23
@@ -73,7 +79,9 @@ sys.exit(main())
                 http.post("/api/workbench/backups", headers={"Origin": "http://elsewhere.invalid"}).status_code == 403
             )
             other = subprocess.run(
-                [sys.executable, "-X", "utf8", str(ROOT / "main.py"), *args],
+                [sys.executable, str(ROOT / "main.py"), *args, "--data-dir", str(directory)],
+                cwd=ROOT,
+                env=env,
                 capture_output=True,
                 check=False,
                 timeout=15,

@@ -7,16 +7,18 @@ Windows 单账户工作台。按[工作台规格 #116](https://github.com/yubanm
 Windows、Python 3.12 或更新版本。在源码根目录的 PowerShell 中运行：
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e .
-.\start-trading.cmd --data-dir 'C:\本机数据\独立工作台'
+py -3 -m venv "$env:LOCALAPPDATA\tradingworkbench-venv"
+& "$env:LOCALAPPDATA\tradingworkbench-venv\Scripts\python.exe" -m pip install -e .
+.\start-trading.cmd
 ```
 
 只启动工作台不需要终端插件。需要接入交易终端时，先按[插件安装指南](docs/terminal-plugin-development.md#安装与更新)准备本机插件和依赖，再启动工作台。
 
-在浏览器中打开 <http://127.0.0.1:8765>。不指定目录时使用 `%LOCALAPPDATA%\TradingWorkbench`。可用 `--port` 选择未占用端口；不能指定非回环地址或启动多个 worker。已有 `web/static` 产物，无需启动 Node。调试或使用共享虚拟环境时，用其 `python.exe main.py --data-dir ... --port ...`，进入同一正式入口。退出使用 `Ctrl+C`，等待进程结束。不要删除目录同级的 `.目录名.workbench.lock`；锁随进程退出释放。
+在浏览器中打开 <http://127.0.0.1:8765>。默认数据目录是 `%USERPROFILE%\.config\tradingworkbench`。启动脚本优先使用上面创建的用户虚拟环境，也支持现有的项目 `.venv`。如果程序目录被 Windows 标为低完整性，请使用用户虚拟环境，以便 Python 写入用户数据目录。
 
-首次使用新格式空目录起步，重开使用配对的 `workbench.json` 和 `workbench.sqlite3`。已有工作台数据目录可继续使用：原 xiadan 路径和核验账号可转换为插件配置；数据库版本 1 或 2 原子升级至 3，保留单元归属、账本、预占、账户绑定和原单关联。旧版本保存的筛选条件与公式引用不再兼容当前格式，相关修订和历史结果需要重建。更早的旧系统配置、数据库及 Python 选股代码仍不做兼容迁移。
+可用 `--data-dir` 指定本机数据目录，用 `--port` 选择未占用的回环监听端口。已有 `web/static` 产物，无需启动 Node。调试或使用其他虚拟环境时，可用其 `python.exe main.py` 进入同一正式入口。退出使用 `Ctrl+C`，等待进程结束。不要删除目录同级的 `.目录名.workbench.lock`，锁随进程退出释放。
+
+首次从空目录启动时会创建配对的 `workbench.json` 和 `workbench.sqlite3`，重启时继续使用这一对文件。已有数据可用 `--data-dir` 指定原目录，例如 PowerShell 命令 `.\start-trading.cmd --data-dir (Join-Path $PWD 'config')`。已有工作台的原 xiadan 路径和核验账号可转换为插件配置；数据库版本 1 或 2 原子升级至 3，保留单元归属、账本、预占、账户绑定和原单关联。旧版本保存的筛选条件与公式引用不再兼容当前格式，相关修订和历史结果需要重建。更早的旧系统配置、数据库及 Python 选股代码仍不做兼容迁移。
 
 ## 从设置到核对
 

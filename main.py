@@ -3,7 +3,6 @@ Windows 源码入口：在同一运行生命周期内恢复核心、开放本机
 """
 
 import argparse
-import os
 import signal
 import sqlite3
 import sys
@@ -27,7 +26,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     只启动新格式工作台；退出 HTTP 和后台任务后才释放数据锁。
     """
     parser = _Parser(description="启动本机交易工作台", allow_abbrev=False)
-    parser.add_argument("--data-dir", type=Path, help="独立的新格式本机数据目录")
+    parser.add_argument(
+        "--data-dir", type=Path, help="新格式本机数据目录，默认使用用户目录下的 .config/tradingworkbench"
+    )
     parser.add_argument("--port", type=int, default=8765, help="本机回环监听端口，默认 8765")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
@@ -47,9 +48,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             feed.close()
             await super().shutdown(sockets)
 
-    directory = (
-        args.data_dir or Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "TradingWorkbench"
-    )
+    directory = args.data_dir or Path.home() / ".config" / "tradingworkbench"
     try:
         with open_workbench(directory, port=args.port, change_feed=feed) as app:
             server = _Server(
@@ -69,6 +68,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     except (StorageUnavailable, FormatError) as exc:
         print(str(exc), file=sys.stderr)
+    except PermissionError:
+        print(f"无法写入工作台数据目录 {directory}，请检查目录和启动进程的写入权限。", file=sys.stderr)
     except (OSError, sqlite3.Error, ValueError):
         print("工作台启动失败，请核对目录、配对配置及端口。", file=sys.stderr)
     return 1

@@ -9,6 +9,8 @@ web/node_modules/
 *.sqlite3
 *.sqlite3-*
 .trading.toml
+/config/
+/.config.workbench.lock
 
 web/*.tsbuildinfo
 .windows-validation/

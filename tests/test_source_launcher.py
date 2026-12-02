@@ -2,6 +2,7 @@
 从独立工作目录运行 Windows 源码脚本，不使用真实账户或业务目录。
 """
 
+import os
 import shutil
 import subprocess
 import sys
@@ -77,11 +78,13 @@ def test_source_launcher_checks_existing_venv_and_forwards_data_directory(tmp_pa
         encoding="utf-8",
     )
     data_dir = tmp_path / "isolated data"
+    local_app_data = tmp_path / "local app data"
 
     def launch() -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["cmd.exe", "/d", "/c", "call", str(launcher), "--data-dir", str(data_dir)],
             cwd=tmp_path,
+            env={**os.environ, "LOCALAPPDATA": str(local_app_data)},
             capture_output=True,
             encoding="utf-8",
             timeout=15,
@@ -89,7 +92,7 @@ def test_source_launcher_checks_existing_venv_and_forwards_data_directory(tmp_pa
         )
 
     missing_venv = launch()
-    assert missing_venv.returncode == 1 and ".venv" in missing_venv.stdout
+    assert missing_venv.returncode == 1 and "未找到工作台虚拟环境" in missing_venv.stdout
     assert not data_dir.exists()
 
     venv = source / ".venv"
@@ -99,9 +102,18 @@ def test_source_launcher_checks_existing_venv_and_forwards_data_directory(tmp_pa
     assert not data_dir.exists()
 
     packages = sysconfig.get_path("purelib")
-    (venv / "Lib" / "site-packages" / "project-test.pth").write_text(
-        f"import site; site.addsitedir({packages!r})\n", encoding="utf-8"
-    )
+    project_dependencies = Path("Lib/site-packages/project-test.pth")
+    dependency_path = f"import site; site.addsitedir({packages!r})\n"
+    (venv / project_dependencies).write_text(dependency_path, encoding="utf-8")
     ready = launch()
     assert ready.returncode == 17, (ready.stdout, ready.stderr)
+    assert data_dir.is_dir()
+
+    data_dir.rmdir()
+    (venv / project_dependencies).unlink()
+    user_venv = local_app_data / "tradingworkbench-venv"
+    EnvBuilder(with_pip=False).create(user_venv)
+    (user_venv / project_dependencies).write_text(dependency_path, encoding="utf-8")
+    preferred = launch()
+    assert preferred.returncode == 17, (preferred.stdout, preferred.stderr)
     assert data_dir.is_dir()

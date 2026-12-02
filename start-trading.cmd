@@ -2,7 +2,8 @@
 setlocal
 chcp 65001 >nul
 set "python=%~dp0.venv\Scripts\python.exe"
-if not exist "%python%" echo 未找到项目虚拟环境 .venv，请按项目说明准备依赖后再启动。
+if defined LOCALAPPDATA if exist "%LOCALAPPDATA%\tradingworkbench-venv\Scripts\python.exe" set "python=%LOCALAPPDATA%\tradingworkbench-venv\Scripts\python.exe"
+if not exist "%python%" echo 未找到工作台虚拟环境，请按项目说明准备依赖后再启动。
 if not exist "%python%" exit /b 1
 "%python%" -I -c "import sys; sys.exit(1) if sys.version_info < (3, 12) else None; import exchange_calendars, eltdx, fastapi, httpx, pydantic, tzdata, uvicorn" >nul 2>&1
 set "probe_result=%errorlevel%"
