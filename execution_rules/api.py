@@ -79,8 +79,9 @@ def router(execution: WorkbenchExecution) -> APIRouter:
                 criteria.update(status="invalid", reason=EXPIRED_REASON)
             plans = PLANS.select(tx, **criteria)
             if criteria.get("status") == "invalid":
-                # 待处理页面按原截止时间查看最近失效计划，包含人工取消；分页前排序。
-                plans = tuple(sorted(reversed(plans), key=lambda p: p.deadline, reverse=True))
+                # 分页前按原截止时间排列。截止相同的计划先展示较晚生成的一张。
+                newest_first = reversed(plans)
+                plans = tuple(sorted(newest_first, key=lambda p: p.deadline, reverse=True))
             return page(plans, offset, limit)
 
     api.add_api_route("/plans/{plan_id}", execution.get_plan, methods=["GET"], operation_id="get_plan")
