@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import time, timedelta
+from datetime import timedelta
 from threading import Event
 from time import monotonic, sleep
 
@@ -7,11 +7,11 @@ import pytest
 
 from contracts.common import Rejected, Security
 from contracts.data import SourceResult
-from contracts.workflows import Edge, Graph, Node, SetNode, SourceNode, Window
+from contracts.workflows import Edge, Graph, Node, SetNode, SourceNode
 from scheduler.service import WorkflowService
 from scheduler.store import SubmissionGate
 from storage.workbench import WorkbenchDatabase
-from tests.test_workbench_workflows_service import _finished, _ready
+from tests.test_workbench_workflows_service import _finished, _ready, _with_entry
 
 
 def _node(key, strategy):
@@ -47,16 +47,22 @@ def test_pending_waits_per_round_without_blocking_another_graph(workflow_setup):
 
     sources.candidates.side_effect = read
     wid, rev = _ready(svc, Graph((_node("n", "wait"),), ()))
-    run = svc.trigger(wid, rev, "first", "manual")
+    run = svc.trigger(wid, rev, "entry", "first")
     _wait(lambda: len(calls) == 1)
     other = svc.create("第二张图", "other")
-    r = svc.save(other.workflow_id, other.revision_id, Graph((_node("z", "once"),), ()), "s")
+    other_graph, other_trigger = _with_entry(Graph((_node("z", "once"),), ()))
+    r = svc.save(other.workflow_id, other.revision_id, other_graph, "s")
     svc.control(other.workflow_id, "resume", "start")
+    svc.resume_trigger(other.workflow_id, other_trigger.trigger_id, "start-entry")
     assert (
-        _finished(svc, svc.trigger(other.workflow_id, r.revision_id, "another", "manual").run_id).status == "succeeded"
+        _finished(
+            svc,
+            svc.trigger(other.workflow_id, r.revision_id, other_trigger.trigger_id, "another").run_id,
+        ).status
+        == "succeeded"
     )
     with pytest.raises(Rejected) as busy:
-        svc.trigger(wid, rev, "cannot_queue", "manual")
+        svc.trigger(wid, rev, "entry", "cannot_queue")
     assert busy.value.problem.code == "busy"
     clock.now.return_value = now + timedelta(seconds=9)
     assert svc.get_run(run.run_id).status == "running"
@@ -85,7 +91,7 @@ def test_pending_check_time_passed_during_handoff_is_rechecked_with_original_cut
 
     sources.candidates.side_effect = read
     wid, rev = _ready(svc, Graph((_node("n", "wait"),), ()))
-    run = svc.trigger(wid, rev, "first", "manual")
+    run = svc.trigger(wid, rev, "entry", "first")
     assert _finished(svc, run.run_id).status == "succeeded"
     assert sources.candidates.call_count == 2
 
@@ -115,10 +121,10 @@ def test_late_read_and_failed_join_never_deliver_partial_members(workflow_setup)
         svc,
         Graph(
             (_node("a", "a"), _node("b", "late"), Node("c", 0, 0, True, SetNode("set", "union", None))),
-            (Edge("1", "a", "c"), Edge("2", "b", "c")),
+            (Edge("1", "a", "c", "data"), Edge("2", "b", "c", "data")),
         ),
     )
-    r = svc.trigger(wid, rev, "x", "manual")
+    r = svc.trigger(wid, rev, "entry", "x")
     assert seq.wait(2)
     clock.now.return_value = now + timedelta(minutes=3)
     resume.set()
@@ -142,7 +148,7 @@ def test_archiving_interrupts_and_restore_cannot_revive_permissions(workflow_set
 
     sources.candidates.side_effect = read
     wid, rev = _ready(svc, Graph((_node("a", "a"),), ()))
-    r = svc.trigger(wid, rev, "t", "manual")
+    r = svc.trigger(wid, rev, "entry", "t")
     assert entered.wait(2)
     with db.read() as tx:
         SubmissionGate().require_submission(tx, wid, r.run_id, clock.now())
@@ -160,7 +166,7 @@ def test_archiving_interrupts_and_restore_cannot_revive_permissions(workflow_set
     assert execution.invalidate_unsent.call_count == 2
 
 
-def test_restart_uses_same_database_and_skips_old_grid(workflow_setup):
+def test_restart_uses_same_database_without_replaying_previous_entry(workflow_setup):
     svc, db, sources, market, formulas, ledger, execution, clock = workflow_setup
     now = clock.now()
     entered = Event()
@@ -172,10 +178,9 @@ def test_restart_uses_same_database_and_skips_old_grid(workflow_setup):
         return SourceResult(s, d, "ready", (), clock.now(), snapshot_id="source-snapshot")
 
     sources.candidates.side_effect = read
-    wid, rev = _ready(svc, Graph((_node("a", "a"),), (), (Window(time(9, 27), time(9, 28)),), 10))
-    svc.tick(now)
+    wid, rev = _ready(svc, Graph((_node("a", "a"),), ()))
+    first = svc.trigger(wid, rev, "entry", "first")
     assert entered.wait(2)
-    svc.tick(now + timedelta(seconds=10))
     assert svc.list_runs(wid).total == 1
     reopened = WorkflowService(
         WorkbenchDatabase.open(db.directory), sources, market, formulas, ledger, execution, clock
@@ -184,23 +189,20 @@ def test_restart_uses_same_database_and_skips_old_grid(workflow_setup):
         clock.now.return_value = now + timedelta(seconds=30)
         reopened.recover(now.date())
         release.set()
-        reopened.tick(clock.now())
-        reopened.tick(clock.now() + timedelta(seconds=1))
         (old,) = reopened.list_runs(wid).items
         assert (
-            old.status == "interrupted"
+            old.run_id == first.run_id
+            and old.status == "interrupted"
             and not reopened.get_workflow(wid).authorized
             and not reopened.get_workflow(wid).paused
         )
         clock.now.return_value = now + timedelta(seconds=50)
-        reopened.tick(clock.now())
-        latest = reopened.list_runs(wid).items[0]
+        latest = reopened.trigger(wid, rev, "entry", "manual-after-restart")
         assert (
             latest.revision_id == rev
             and latest.run_id != old.run_id
             and _finished(reopened, latest.run_id).status == "succeeded"
         )
-        reopened.tick(now + timedelta(seconds=60))
         assert reopened.list_runs(wid).total == 2
     finally:
         release.set()
@@ -223,21 +225,21 @@ def test_concurrent_revision_only_one_wins(workflow_setup):
     assert sorted(revisions) == sorted([svc.get_workflow(w.workflow_id).revision_id, "revision_conflict"])
 
 
-def test_scheduled_admission_cannot_bypass_trade_day_or_window(workflow_setup):
-    svc, _, _, market, *_, clock = workflow_setup
-    now = clock.now()
-    wid, rev = _ready(svc, Graph((_node("a", "a"),), (), (Window(time(9, 27), time(9, 28)),), 10))
-    market.trading_day.return_value = "unknown"
-    with pytest.raises(Rejected) as unknown:
-        svc.trigger(wid, rev, "auto", "scheduled")
-    assert unknown.value.problem.code == "read_failed"
-    market.trading_day.return_value = "closed"
-    with pytest.raises(Rejected):
-        svc.trigger(wid, rev, "closed", "scheduled")
-    market.trading_day.return_value = "open"
-    clock.now.return_value = now + timedelta(minutes=1)
-    with pytest.raises(Rejected):
-        svc.trigger(wid, rev, "late", "scheduled")
+def test_manual_entry_admission_honors_graph_and_entry_pause(workflow_setup):
+    svc, *_ = workflow_setup
+    wid, rev = _ready(svc, Graph((_node("a", "a"),), ()))
+    svc.control(wid, "pause", "pause-graph")
+    with pytest.raises(Rejected) as paused_graph:
+        svc.trigger(wid, rev, "entry", "paused-graph")
+    assert paused_graph.value.problem.code == "paused"
+    svc.control(wid, "resume", "resume-graph")
+    svc.pause_trigger(wid, "entry", "pause-entry")
+    with pytest.raises(Rejected) as paused_entry:
+        svc.trigger(wid, rev, "entry", "paused-entry")
+    assert paused_entry.value.problem.code == "paused"
+    with pytest.raises(Rejected) as missing:
+        svc.trigger(wid, rev, "not-this-entry", "missing-entry")
+    assert (missing.value.problem.code, missing.value.problem.trigger_id) == ("not_found", "not-this-entry")
     assert svc.list_runs(wid).total == 0
 
 
@@ -272,8 +274,11 @@ def test_batch_waits_for_trade_paths_not_unrelated_source(workflow_setup):
         Node("x", 0, 0, True, buy),
         Node("y", 0, 0, True, buy),
     )
-    wid, rev = _ready(svc, Graph(nodes, (Edge("1", "a", "x"), Edge("2", "b", "y"))))
-    r = svc.trigger(wid, rev, "go", "manual")
+    wid, rev = _ready(
+        svc,
+        Graph(nodes, (Edge("1", "a", "x", "data"), Edge("2", "b", "y", "data"))),
+    )
+    r = svc.trigger(wid, rev, "entry", "go")
     _wait(lambda: any(n.node_id == "x" and n.status == "succeeded" for n in svc.results(r.run_id).items))
     assert not execution.plan_batch.called
     clock.now.return_value = now + timedelta(seconds=10)
@@ -303,16 +308,13 @@ def test_shared_publication_survives_one_workflow_pause_and_is_fixed_per_new_rou
     svc.sources = source
 
     def create(key):
-        w = svc.create(key, key)
-        rev = svc.save(w.workflow_id, w.revision_id, Graph((_node("src", "auction_long"),), ()), "save")
-        svc.control(w.workflow_id, "resume", "resume")
-        return w.workflow_id, rev.revision_id
+        return _ready(svc, Graph((_node("src", "auction_long"),), ()), key, f"create-{key}")
 
     try:
         first, first_rev = create("first")
         second, second_rev = create("second")
-        a = svc.trigger(first, first_rev, "a", "manual")
-        b = svc.trigger(second, second_rev, "b", "manual")
+        a = svc.trigger(first, first_rev, "entry", "a")
+        b = svc.trigger(second, second_rev, "entry", "b")
         _wait(
             lambda: (
                 len(calls) == 1
@@ -333,7 +335,7 @@ def test_shared_publication_survives_one_workflow_pause_and_is_fixed_per_new_rou
         assert complete.deadline == b.deadline > now + timedelta(minutes=3)
         svc.control(first, "resume", "again")
         clock.now.return_value = now + timedelta(seconds=20)
-        fresh = svc.trigger(first, first_rev, "new", "manual")
+        fresh = svc.trigger(first, first_rev, "entry", "new")
         assert _finished(svc, fresh.run_id).status == "succeeded"
         reused = svc.results(fresh.run_id).items[0]
         assert reused.result_id != complete.result_id and reused.inputs == complete.inputs
@@ -361,7 +363,7 @@ def test_source_cutoff_does_not_switch_waiting_round_to_after_window_read(workfl
     svc.sources = source
     try:
         wid, rev = _ready(svc, Graph((_node("src", "auction_long"),), ()))
-        run = svc.trigger(wid, rev, "first", "manual")
+        run = svc.trigger(wid, rev, "entry", "first")
         _wait(
             lambda: (
                 len(calls) == 1
@@ -373,7 +375,7 @@ def test_source_cutoff_does_not_switch_waiting_round_to_after_window_read(workfl
         assert _finished(svc, run.run_id).status == "failed"
         result = svc.results(run.run_id).items[0]
         assert result.status == "timed_out" and result.total == 0 and len(calls) == 1
-        new = svc.trigger(wid, rev, "after", "manual")
+        new = svc.trigger(wid, rev, "entry", "after")
         assert _finished(svc, new.run_id).status == "succeeded"
         assert svc.results(new.run_id).items[0].total == 1 and len(calls) == 2
     finally:

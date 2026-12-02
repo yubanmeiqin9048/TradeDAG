@@ -84,7 +84,7 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
             _n("difference", SetNode("set", "difference", "both")),
         ),
         tuple(
-            Edge(str(i), a, b)
+            Edge(str(i), a, b, "data")
             for i, (a, b) in enumerate(
                 [
                     ("both", "join"),
@@ -98,7 +98,6 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
                 ]
             )
         ),
-        result_seconds=40,
     )
     wid, rev = _ready(svc, g)
     with db.read() as tx:
@@ -106,7 +105,7 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
         assert view.unit_references(tx, "u1") == (wid,)
         (ref,) = view.references(tx, "unused")
         assert (ref.revision_id, ref.node_id, ref.context) == (rev, "sort", "position")
-    r = svc.trigger(wid, rev, "x", "manual")
+    r = svc.trigger(wid, rev, "entry", "x")
     assert _finished(svc, r.run_id).status == "succeeded"
     states = {s.node_id: s for s in svc.results(r.run_id).items}
     assert [m.shares for m in svc.members(states["intersection"].result_id).items] == [100]
@@ -133,7 +132,7 @@ def _filters():
     )
     return Graph(
         (_n("src", SourceNode("source", "s")), _n("first", config), _n("again", config)),
-        (Edge("a", "src", "first"), Edge("b", "first", "again")),
+        (Edge("a", "src", "first", "data"), Edge("b", "first", "again", "data")),
     )
 
 
@@ -146,9 +145,9 @@ def test_same_snapshot_and_fixed_inputs_reused_only_within_one_round(workflow_se
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
     formulas.evaluate.return_value = {"out": 1}
     wid, rev = _ready(svc, _filters())
-    r1 = svc.trigger(wid, rev, "1", "manual")
+    r1 = svc.trigger(wid, rev, "entry", "1")
     assert _finished(svc, r1.run_id).status == "succeeded"
-    r2 = svc.trigger(wid, rev, "2", "manual")
+    r2 = svc.trigger(wid, rev, "entry", "2")
     assert _finished(svc, r2.run_id).status == "succeeded"
     assert formulas.evaluate.call_count == 2 and formulas.snapshot.call_count == 2
     assert svc.results(r1.run_id).items[-1].snapshot_ids != (svc.results(r2.run_id).items[-1].snapshot_ids)
@@ -172,7 +171,7 @@ def test_member_failure_continues_and_records_evidence(workflow_setup, code):
 
     formulas.evaluate.side_effect = evaluate
     wid, rev = _ready(svc, _filters())
-    r = svc.trigger(wid, rev, "x", "manual")
+    r = svc.trigger(wid, rev, "entry", "x")
     _finished(svc, r.run_id)
     _, partial, downstream = svc.results(r.run_id).items
     assert partial.status == downstream.status == "partial"
@@ -201,7 +200,7 @@ def test_all_members_incomputable_blocks_downstream(workflow_setup):
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
     formulas.evaluate.side_effect = Rejected(Problem("missing_input", "缺少现价"))
     wid, rev = _ready(svc, _filters())
-    run = svc.trigger(wid, rev, "all-missing", "manual")
+    run = svc.trigger(wid, rev, "entry", "all-missing")
     _finished(svc, run.run_id)
     _, failed, blocked = svc.results(run.run_id).items
     assert failed.status == "not_computable" and failed.skipped_total == 1 and failed.total == 0
@@ -260,10 +259,14 @@ def test_partial_sort_take_sell_uses_only_valid_positions(workflow_setup):
             _n("take", TakeNode("take", 1)),
             _n("sell", SellNode("sell", TradeRule(0, Pricing("bid", rank=1)))),
         ),
-        (Edge("a", "positions", "sort"), Edge("b", "sort", "take"), Edge("c", "take", "sell")),
+        (
+            Edge("a", "positions", "sort", "data"),
+            Edge("b", "sort", "take", "data"),
+            Edge("c", "take", "sell", "data"),
+        ),
     )
     wid, rev = _ready(svc, graph)
-    run = svc.trigger(wid, rev, "partial-sale", "manual")
+    run = svc.trigger(wid, rev, "entry", "partial-sale")
     assert _finished(svc, run.run_id).status == "partial"
     states = {n.node_id: n for n in svc.results(run.run_id).items}
     (member,) = svc.members(states["sell"].result_id).items
@@ -278,10 +281,10 @@ def test_snapshot_failure_rolls_back_entire_trigger(workflow_setup):
     wid, rev = _ready(svc, _filters())
     formulas.snapshot.side_effect = Rejected(Problem("missing_input", "快照失败"))
     with pytest.raises(Rejected):
-        svc.trigger(wid, rev, "retry", "manual")
+        svc.trigger(wid, rev, "entry", "retry")
     assert svc.list_runs(wid).total == 0
     formulas.snapshot.side_effect = _snap
-    assert svc.trigger(wid, rev, "retry", "manual").revision_id == rev
+    assert svc.trigger(wid, rev, "entry", "retry").revision_id == rev
 
 
 @pytest.mark.parametrize("field", ["last", "low"])
@@ -315,15 +318,17 @@ def test_serial_formula_slot_and_original_queue_expiry(workflow_setup, field: st
         return {"out": 1}
 
     formulas.evaluate.side_effect = evaluate
-    wid, rev = _ready(svc, replace(_filters(), result_seconds=5))
+    wid, rev = _ready(svc, _filters())
     w = svc.copy(wid, "另一图", "copy")
     svc.control(w.workflow_id, "resume", "resume")
+    copied_trigger = next(item.trigger_id for item in w.triggers)
+    svc.resume_trigger(w.workflow_id, copied_trigger, "resume-entry")
     try:
-        a = svc.trigger(wid, rev, "a", "manual")
+        a = svc.trigger(wid, rev, "entry", "a")
         assert entered.wait(2)
-        b = svc.trigger(w.workflow_id, w.revision_id, "b", "manual")
+        b = svc.trigger(w.workflow_id, w.revision_id, copied_trigger, "b")
         assert queued.wait(2)
-        clock.now.return_value = now + timedelta(seconds=5)
+        clock.now.return_value = now + timedelta(seconds=61)
         assert _finished(svc, b.run_id).status == "partial"
         assert svc.results(b.run_id).items[1].status == "expired" and calls == [a.run_id]
     finally:
@@ -354,10 +359,10 @@ def test_disabling_authorization_while_batch_queues_does_not_fail_computation(wo
                 _n("p", PositionsNode("positions", ("u1",))),
                 _n("s", SellNode("sell", TradeRule(1, Pricing("bid", rank=1)))),
             ),
-            (Edge("e", "p", "s"),),
+            (Edge("e", "p", "s", "data"),),
         ),
     )
-    r = svc.trigger(wid, rev, "x", "manual")
+    r = svc.trigger(wid, rev, "entry", "x")
     try:
         assert queued.wait(2)
         svc.control(wid, "authorization", "off", False)
@@ -414,14 +419,17 @@ def test_multi_output_condition_combines_before_other_conditions(workflow_setup,
         ),
         outer,
     )
-    graph = Graph((_n("src", SourceNode("source", "s")), _n("filter", config)), (Edge("e", "src", "filter"),))
+    graph = Graph(
+        (_n("src", SourceNode("source", "s")), _n("filter", config)),
+        (Edge("e", "src", "filter", "data"),),
+    )
     sources.candidates.side_effect = lambda s, d, deadline: SourceResult(
         s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
     )
     wid, revision = _ready(svc, graph)
     saved = svc.get_revision(wid, revision).graph.nodes[1].config
     assert saved == config and len(saved.conditions) == 2
-    run = svc.trigger(wid, revision, "run", "manual")
+    run = svc.trigger(wid, revision, "entry", "run")
     assert _finished(svc, run.run_id).status == "succeeded"
     state = next(s for s in svc.results(run.run_id).items if s.node_id == "filter")
     assert (state.total, state.rejected_total) == (int(expected), int(not expected))
@@ -469,13 +477,13 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
     )
     graph = Graph(
         (_n("src", SourceNode("source", "s")), _n("first", config), _n("again", config)),
-        (Edge("a", "src", "first"), Edge("b", "first", "again")),
+        (Edge("a", "src", "first", "data"), Edge("b", "first", "again", "data")),
     )
     sources.candidates.side_effect = lambda s, d, deadline: SourceResult(
         s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot", names={SEC: "浦发银行"}
     )
     wid, revision = _ready(svc, graph)
-    run = svc.trigger(wid, revision, "run", "manual")
+    run = svc.trigger(wid, revision, "entry", "run")
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
     svc.formulas.evaluate.assert_called_once()

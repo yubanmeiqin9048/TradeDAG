@@ -95,6 +95,8 @@ class Problem:
     workflow_id: str | None = None
     expected_revision_id: str | None = None
     current_revision_id: str | None = None
+    trigger_id: str | None = None
+    current_run_id: str | None = None
     node_id: str | None = None
     edge_id: str | None = None
     field: str | None = None

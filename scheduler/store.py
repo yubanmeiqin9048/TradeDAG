@@ -9,7 +9,7 @@ from sqlite3 import Connection
 from typing import Any
 from uuid import uuid4
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 from pydantic_core import to_jsonable_python
 
 from contracts.common import Problem, Rejected
@@ -26,8 +26,8 @@ def create_tables(tx: Connection) -> None:
         "CREATE TABLE wf_workflows (id TEXT PRIMARY KEY, revision TEXT NOT NULL, data TEXT NOT NULL)",
         "CREATE TABLE wf_revisions (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), data TEXT NOT NULL)",
         "CREATE TABLE wf_commands (operation TEXT, target TEXT, key TEXT, request TEXT NOT NULL, response TEXT NOT NULL, PRIMARY KEY(operation,target,key))",
-        "CREATE TABLE wf_runs (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), revision TEXT NOT NULL REFERENCES wf_revisions(id), kind TEXT NOT NULL, trigger TEXT NOT NULL, active INTEGER NOT NULL, permitted INTEGER NOT NULL, data TEXT NOT NULL, UNIQUE(workflow,kind,trigger))",
-        "CREATE UNIQUE INDEX wf_one_active ON wf_runs(workflow) WHERE active=1",
+        "CREATE TABLE wf_runs (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), revision TEXT NOT NULL REFERENCES wf_revisions(id), trigger_id TEXT NOT NULL, trigger_key TEXT NOT NULL, active INTEGER NOT NULL, permitted INTEGER NOT NULL, data TEXT NOT NULL, UNIQUE(workflow,trigger_id,trigger_key))",
+        "CREATE UNIQUE INDEX wf_one_active_entry ON wf_runs(workflow,trigger_id) WHERE active=1",
         "CREATE TABLE wf_results (id TEXT PRIMARY KEY, run TEXT NOT NULL REFERENCES wf_runs(id), node TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(run,node))",
         "CREATE TABLE wf_members (result TEXT NOT NULL REFERENCES wf_results(id), ordinal INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(result,ordinal))",
     ):
@@ -59,7 +59,10 @@ def load[T](model: type[T], data: str) -> T:
     """
     按共享类型恢复业务资源，不执行数据库内代码。
     """
-    return _adapter(model).validate_json(data)
+    try:
+        return _adapter(model).validate_json(data)
+    except ValidationError as exc:
+        raise Rejected(Problem("unsupported", "已保存的工作流数据格式不受支持；原数据保持不变")) from exc
 
 
 def one[T](tx: Connection, model: type[T], sql: str, args: tuple) -> T:
@@ -144,13 +147,13 @@ class SubmissionGate:
         """
         w = workflow(tx, workflow_id)
         r = run_by_id(tx, run_id)
-        if w.archived or w.paused:
+        trigger = next((item for item in w.triggers if item.trigger_id == r.trigger_id), None)
+        if w.archived or w.paused or trigger is None or trigger.paused:
             raise Rejected(Problem("paused", "工作流已暂停或归档"))
         if (
             r.workflow_id != workflow_id
-            or not w.authorized
             or not tx.execute("SELECT permitted FROM wf_runs WHERE id=?", (run_id,)).fetchone()[0]
         ):
-            raise Rejected(Problem("unauthorized", "本轮未获提交授权"))
+            raise Rejected(Problem("unauthorized", "本轮未获提交授权", trigger_id=r.trigger_id))
         if now >= r.deadline or r.status not in ("running", "succeeded", "partial"):
             raise Rejected(Problem("expired", "轮次依据已失效"))

@@ -21,10 +21,10 @@ import { RESULT_STATUS, RUN_STATUS, resultCountText } from "@/lib/labels";
 import {
   blankGraph,
   defaultConfig,
+  edgeKind,
   isStart,
   isTerminal,
   newId,
-  normTime,
   removeEdge,
   removeNode,
   validate,
@@ -36,23 +36,10 @@ import { cn } from "@/lib/utils";
 
 import { Canvas, type Overlay, type Selection } from "./canvas";
 import { NodeForm, type Catalog } from "./node-form";
-import { ScheduleForm } from "./schedule-form";
 
 /** 修订读回的图与保存输入结构一致（价格读回为字符串，保存同样接受），补齐缺省字段即可作底稿。 */
 function toDraft(r: Revision): Graph {
   return { ...blankGraph(), ...(structuredClone(r.graph) as unknown as Graph) };
-}
-
-/** 提交前把时刻规整为 HH:MM:SS；不合法的原样提交，由本地校验先拦下。 */
-function forSubmit(g: Graph): Graph {
-  return {
-    ...g,
-    windows: (g.windows ?? []).map((w) => ({
-      start: normTime(w.start) ?? w.start,
-      end: normTime(w.end) ?? w.end,
-    })),
-    daily_times: (g.daily_times ?? []).map((t) => normTime(t) ?? t),
-  };
 }
 
 const SET_NAME = {
@@ -100,6 +87,10 @@ export function GraphEditor({
   const [baseline, setBaseline] = useState(() => JSON.stringify(base));
   const [sel, setSel] = useState<Selection>();
   const [checked, setChecked] = useState<string>();
+  const [checkedScopes, setCheckedScopes] = useState<{
+    trigger_scopes: [string, string[]][];
+    unscoped_node_ids: string[];
+  }>();
   const strategies = usePoll((s) => api.strategies({ limit: 100 }, s), []);
   const units = usePoll((s) => api.units({ limit: 100 }, s), []);
   const formulas = usePoll((s) => api.formulas({ limit: 100 }, s), []);
@@ -159,6 +150,7 @@ export function GraphEditor({
   const update = (g: Graph) => {
     setGraph(g);
     setChecked(undefined);
+    setCheckedScopes(undefined);
     check.reset();
     save.reset();
   };
@@ -167,6 +159,8 @@ export function GraphEditor({
     const c = graph.nodes.find((n) => n.node_id === id)?.config;
     if (!c) return "";
     switch (c.kind) {
+      case "trigger":
+        return c.name;
       case "source":
         return (
           catalog.strategies.find((s) => s.strategy_id === c.strategy_id)
@@ -190,6 +184,8 @@ export function GraphEditor({
         );
       case "sell":
         return "沿用原单元";
+      default:
+        return "";
     }
   };
 
@@ -211,7 +207,13 @@ export function GraphEditor({
       graph.edges.some((e) => e.source_node_id === a && e.target_node_id === b)
     )
       return;
-    const edge = { edge_id: newId("e"), source_node_id: a, target_node_id: b };
+    const sourceKind = graph.nodes.find((n) => n.node_id === a)!.config.kind;
+    const edge = {
+      edge_id: newId("e"),
+      source_node_id: a,
+      target_node_id: b,
+      kind: edgeKind(sourceKind),
+    };
     update({ ...graph, edges: [...graph.edges, edge] });
     setSel({ edge: edge.edge_id });
   };
@@ -248,12 +250,16 @@ export function GraphEditor({
   });
 
   const runCheck = async () => {
-    if (await check.run(wf.workflow_id, forSubmit(graph))) setChecked(json);
+    const result = await check.run(wf.workflow_id, graph);
+    if (result) {
+      setChecked(json);
+      setCheckedScopes(result);
+    }
   };
   const runSave = async () => {
     const saved = await save.run(wf.workflow_id, {
       expected_revision_id: revId,
-      graph: forSubmit(graph),
+      graph,
     });
     if (!saved) return;
     setRevId(saved.revision_id);
@@ -364,7 +370,7 @@ export function GraphEditor({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b bg-muted/40 px-4 py-2">
         {(
           [
-            ["来源", (k: NodeKind) => isStart(k)],
+            ["入口/来源", (k: NodeKind) => isStart(k)],
             ["处理", (k: NodeKind) => !isStart(k) && !isTerminal(k)],
             ["下单", (k: NodeKind) => isTerminal(k)],
           ] as const
@@ -509,16 +515,38 @@ export function GraphEditor({
               </Button>
             </>
           ) : null}
-          {/* 未选中时显示整图的触发设置；常驻挂载，切换选中不丢触发方式的本地状态。 */}
+          {/* 入口由显式节点表达；这里展示后端校验得到的运行范围。 */}
           <div className={cn("flex flex-col gap-3", (node || edge) && "hidden")}>
             <div className="flex flex-col gap-0.5 border-b pb-2.5">
-              <h3 className="text-sm font-semibold">触发与时限</h3>
+              <h3 className="text-sm font-semibold">入口与运行范围</h3>
               <p className="text-2xs text-faint">
-                整张图的设置。点选节点编辑其配置，点画布空白处回到这里；拖动节点右侧端口到另一节点建立连线；Delete
-                删除选中项。
+                添加触发入口后，从入口拖线到来源或持仓起点。多个入口可连接同一起点并分别手动运行；未接入口的完整子图会标为未参与。
               </p>
             </div>
-            <ScheduleForm graph={graph} onChange={update} />
+            {checkedScopes ? (
+              <div className="flex flex-col gap-2">
+                {checkedScopes.trigger_scopes.map(([triggerId, nodeIds]) => (
+                  <div key={triggerId} className="rounded-md border border-border-soft px-2.5 py-2">
+                    <p className="text-xs font-medium">
+                      {graph.nodes.find((n) => n.config.kind === "trigger" && n.config.trigger_id === triggerId)
+                        ?.config.kind === "trigger"
+                        ? (graph.nodes.find((n) => n.config.kind === "trigger" && n.config.trigger_id === triggerId)!.config as Extract<NodeConfig, { kind: "trigger" }>).name
+                        : triggerId}
+                    </p>
+                    <p className="mt-1 text-2xs text-muted-foreground">运行 {nodeIds.length} 个节点</p>
+                  </div>
+                ))}
+                {checkedScopes.unscoped_node_ids.length > 0 && (
+                  <div className="rounded-md border border-dashed px-2.5 py-2 text-2xs text-muted-foreground">
+                    未参与运行：{checkedScopes.unscoped_node_ids.map(label).join("、")}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="rounded-md border border-dashed px-3 py-2.5 text-center text-2xs text-faint">
+                后端校验通过后显示各入口覆盖范围。
+              </p>
+            )}
           </div>
         </aside>
       </div>

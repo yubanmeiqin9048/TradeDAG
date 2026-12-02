@@ -1,14 +1,15 @@
 from contracts.workflows import Graph, Node, SourceNode
 from management.workbench_api import openapi_contract
-from tests.test_workbench_workflows_service import _finished
+from tests.test_workbench_workflows_service import _finished, _ready
 
 
 def _workflow(service, name):
-    w = service.create(name, f"create-{name}")
-    graph = Graph((Node("a", 0, 0, True, SourceNode("source", "a")),), ())
-    rev = service.save(w.workflow_id, w.revision_id, graph, f"save-{name}").revision_id
-    service.control(w.workflow_id, "resume", f"resume-{name}")
-    return w.workflow_id, rev
+    return _ready(
+        service,
+        Graph((Node("a", 0, 0, True, SourceNode("source", "a")),), ()),
+        name,
+        f"create-{name}",
+    )
 
 
 def test_runs_across_workflows_newest_first_and_filtered_by_status(workflow_setup):
@@ -16,7 +17,7 @@ def test_runs_across_workflows_newest_first_and_filtered_by_status(workflow_setu
     runs = []
     for name in ("甲", "乙"):
         wid, rev = _workflow(service, name)
-        runs.append(_finished(service, service.trigger(wid, rev, f"t-{name}", "manual").run_id))
+        runs.append(_finished(service, service.trigger(wid, rev, "entry", f"t-{name}").run_id))
     page = service.list_all_runs()
     assert page.total == 2 and [r.run_id for r in page.items] == [runs[1].run_id, runs[0].run_id]
     status = runs[0].status

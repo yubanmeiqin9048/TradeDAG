@@ -7,7 +7,7 @@ import { Maximize, Minus, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { isStart, isTerminal, type Graph } from "@/lib/graph";
+import { canConnectKind, isStart, isTerminal, type Graph } from "@/lib/graph";
 import type { Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
@@ -211,6 +211,7 @@ export function Canvas({
                 const on =
                   selection && "edge" in selection && selection.edge === e.edge_id;
                 const bad = flagged.has(e.edge_id);
+                const launch = e.kind === "launch";
                 const d = curve(a.x + NODE_W, a.y + NODE_H / 2, b.x, b.y + NODE_H / 2);
                 return (
                   <g
@@ -231,8 +232,11 @@ export function Canvas({
                           ? "stroke-destructive"
                           : on
                             ? "stroke-primary"
-                            : "stroke-muted-foreground",
+                            : launch
+                              ? "stroke-info"
+                              : "stroke-muted-foreground",
                       )}
+                      strokeDasharray={launch ? "5 3" : undefined}
                     />
                   </g>
                 );
@@ -268,7 +272,10 @@ export function Canvas({
                     !n.enabled && "opacity-50",
                     bad && "border-destructive/70",
                     on && "ring-2 ring-primary/70",
-                    link && link.from !== n.node_id && !isStart(kind) && "border-primary/60",
+                    link &&
+                      link.from !== n.node_id &&
+                      canConnectKind(byId.get(link.from)!.config.kind, kind) &&
+                      "border-primary/60",
                   )}
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -277,7 +284,10 @@ export function Canvas({
                     onSelect({ node: n.node_id });
                   }}
                   onPointerUp={() =>
-                    link && link.from !== n.node_id && onConnect(link.from, n.node_id)
+                    link &&
+                    link.from !== n.node_id &&
+                    canConnectKind(byId.get(link.from)!.config.kind, kind) &&
+                    onConnect(link.from, n.node_id)
                   }
                 >
                   {!isStart(kind) && (

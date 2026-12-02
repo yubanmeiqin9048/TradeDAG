@@ -14,8 +14,19 @@ from contracts.execution import Execution
 from contracts.formulas import Formulas
 from contracts.ledger import Ledger
 from contracts.runtime import UnitOfWork
-from contracts.workflows import Graph, Member, NodeResult, Revision, Run, SourceNode, Workflow
-from scheduler.graph import analyze, unit_ids, uses
+from contracts.workflows import (
+    Graph,
+    GraphSummary,
+    Member,
+    NodeResult,
+    Revision,
+    Run,
+    SourceNode,
+    TriggerControl,
+    TriggerNode,
+    Workflow,
+)
+from scheduler.graph import analyze, summary, unit_ids, uses
 from scheduler.store import dump, identity, load, result_by_id, revision, run_by_id, workflow
 
 
@@ -88,7 +99,7 @@ class WorkflowCommands:
                 if strategy not in catalog:
                     raise Rejected(Problem("invalid", "来源策略不在目录中", wid, node_id=nid, field="strategy_id"))
 
-    def validate(self, wid: str, graph: Graph) -> None:
+    def validate(self, wid: str, graph: Graph) -> GraphSummary:
         """
         仅验证草稿，不改变当前修订。
         """
@@ -96,11 +107,25 @@ class WorkflowCommands:
         with self.uow.read() as tx:
             workflow(tx, wid)
             self._validate(tx, wid, graph)
+            return summary(graph)
 
-    def _new(self, tx: Connection, name: str, graph: Graph) -> Workflow:
+    def _new(self, tx: Connection, name: str, graph: Graph, *, copied: bool = False) -> Workflow:
         if not name.strip():
             raise Rejected(Problem("invalid", "名称不能为空", field="name"))
-        w = Workflow(identity(), name, identity(), True, False, False)
+        if copied:
+            nodes = []
+            for node in graph.nodes:
+                if isinstance(node.config, TriggerNode):
+                    new_id = identity()
+                    node = replace(node, config=replace(node.config, trigger_id=new_id))
+                nodes.append(node)
+            graph = replace(graph, nodes=tuple(nodes))
+        controls = tuple(
+            TriggerControl(node.config.trigger_id, node.config.name, True, False)
+            for node in graph.nodes
+            if isinstance(node.config, TriggerNode)
+        )
+        w = Workflow(identity(), name, identity(), True, False, False, controls)
         self._validate(tx, w.workflow_id, graph)
         tx.execute("INSERT INTO wf_workflows VALUES (?,?,?)", (w.workflow_id, w.revision_id, dump(w)))
         tx.execute(
@@ -125,7 +150,7 @@ class WorkflowCommands:
             key,
             name,
             Workflow,
-            lambda tx: self._new(tx, name, revision(tx, wid, workflow(tx, wid).revision_id).graph),
+            lambda tx: self._new(tx, name, revision(tx, wid, workflow(tx, wid).revision_id).graph, copied=True),
         )
 
     def save(self, wid: str, expected_revision_id: str, graph: Graph, key: str) -> Revision:
@@ -150,10 +175,20 @@ class WorkflowCommands:
                 raise Rejected(Problem("paused", "归档图不可修改"))
             self._validate(tx, wid, graph)
             r = Revision(wid, identity(), graph)
+            saved_names = {
+                node.config.trigger_id: node.config.name for node in graph.nodes if isinstance(node.config, TriggerNode)
+            }
+            previous = {control.trigger_id: control for control in w.triggers}
+            controls = tuple(
+                replace(previous[trigger_id], name=saved_names[trigger_id])
+                if trigger_id in previous
+                else TriggerControl(trigger_id, saved_names[trigger_id], True, False)
+                for trigger_id in saved_names
+            )
             tx.execute("INSERT INTO wf_revisions VALUES (?,?,?)", (r.revision_id, wid, dump(r)))
             tx.execute(
                 "UPDATE wf_workflows SET revision=?,data=? WHERE id=?",
-                (r.revision_id, dump(replace(w, revision_id=r.revision_id)), wid),
+                (r.revision_id, dump(replace(w, revision_id=r.revision_id, triggers=controls)), wid),
             )
             return r
 
@@ -207,6 +242,53 @@ class WorkflowCommands:
             return w
 
         return self._command(action, wid, key, value, Workflow, apply)
+
+    def pause_trigger(self, wid: str, trigger_id: str, key: str) -> Workflow:
+        """
+        暂停一个入口并中断其活动轮次，其他入口及共享来源不受影响。
+        """
+
+        def apply(tx: Connection) -> Workflow:
+            w = workflow(tx, wid)
+            if w.archived:
+                raise Rejected(Problem("paused", "归档图须先恢复", workflow_id=wid, trigger_id=trigger_id))
+            controls = tuple(
+                replace(control, paused=True) if control.trigger_id == trigger_id else control for control in w.triggers
+            )
+            if controls == w.triggers and not any(item.trigger_id == trigger_id for item in w.triggers):
+                raise Rejected(Problem("not_found", "未找到触发入口", workflow_id=wid, trigger_id=trigger_id))
+            for (data,) in tx.execute(
+                "SELECT data FROM wf_runs WHERE workflow=? AND trigger_id=? AND active=1", (wid, trigger_id)
+            ).fetchall():
+                self._end(tx, load(Run, data), "interrupted")
+            w = replace(w, triggers=controls)
+            tx.execute("UPDATE wf_workflows SET data=? WHERE id=?", (dump(w), wid))
+            return w
+
+        return self._command("pause_trigger", wid, key, trigger_id, Workflow, apply)
+
+    def resume_trigger(self, wid: str, trigger_id: str, key: str) -> Workflow:
+        """
+        恢复一个入口的新轮接纳；整图暂停时入口恢复也不会启动轮次。
+        """
+
+        def apply(tx: Connection) -> Workflow:
+            w = workflow(tx, wid)
+            if w.archived:
+                raise Rejected(Problem("paused", "归档图须先恢复", workflow_id=wid, trigger_id=trigger_id))
+            if not any(control.trigger_id == trigger_id for control in w.triggers):
+                raise Rejected(Problem("not_found", "未找到触发入口", workflow_id=wid, trigger_id=trigger_id))
+            w = replace(
+                w,
+                triggers=tuple(
+                    replace(control, paused=False) if control.trigger_id == trigger_id else control
+                    for control in w.triggers
+                ),
+            )
+            tx.execute("UPDATE wf_workflows SET data=? WHERE id=?", (dump(w), wid))
+            return w
+
+        return self._command("resume_trigger", wid, key, trigger_id, Workflow, apply)
 
     def _interrupt(self, tx: Connection, wid: str) -> None:
         for (data,) in tx.execute("SELECT data FROM wf_runs WHERE workflow=? AND active=1", (wid,)).fetchall():

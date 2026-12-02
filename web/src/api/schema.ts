@@ -228,6 +228,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/workflows/{workflow_id}/triggers/{trigger_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["pause_trigger"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/triggers/{trigger_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resume_trigger"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/runs": {
         parameters: {
             query?: never;
@@ -1454,6 +1486,11 @@ export interface components {
             source_node_id: string;
             /** Target Node Id */
             target_node_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "launch" | "data";
         };
         /**
          * ExternalAllocation
@@ -1661,83 +1698,48 @@ export interface components {
         };
         /**
          * Graph
-         * @description 整图一次保存，整轮、实时结果和未发计划的最长时长分别以秒计。
+         * @description 整图一次保存；显式触发节点通过启动连线选择本轮起点，后续只沿数据连线推进。
          */
         "Graph-Input": {
             /** Nodes */
             nodes: components["schemas"]["Node-Input"][];
             /** Edges */
             edges: components["schemas"]["Edge"][];
-            /**
-             * Windows
-             * @default []
-             */
-            windows: components["schemas"]["Window"][];
-            /**
-             * Interval Seconds
-             * @default null
-             */
-            interval_seconds: number | null;
-            /**
-             * Daily Times
-             * @default []
-             */
-            daily_times: string[];
-            /**
-             * Run Seconds
-             * @default 300
-             */
-            run_seconds: number;
-            /**
-             * Result Seconds
-             * @default 60
-             */
-            result_seconds: number;
-            /**
-             * Plan Seconds
-             * @default 60
-             */
-            plan_seconds: number;
         };
         /**
          * Graph
-         * @description 整图一次保存，整轮、实时结果和未发计划的最长时长分别以秒计。
+         * @description 整图一次保存；显式触发节点通过启动连线选择本轮起点，后续只沿数据连线推进。
          */
         "Graph-Output": {
             /** Nodes */
             nodes: components["schemas"]["Node-Output"][];
             /** Edges */
             edges: components["schemas"]["Edge"][];
+        };
+        /**
+         * GraphValidation
+         * @description 图校验通过后的入口范围及未参与运行节点，供编辑器即时标示。
+         */
+        GraphValidation: {
             /**
-             * Windows
-             * @default []
+             * Valid
+             * @description 整份输入合法，尚未保存或提交
+             * @constant
              */
-            windows: components["schemas"]["Window"][];
+            valid: true;
             /**
-             * Interval Seconds
-             * @default null
+             * Trigger Scopes
+             * @description 入口身份及本轮覆盖节点
              */
-            interval_seconds: number | null;
+            trigger_scopes: [
+                string,
+                string[]
+            ][];
             /**
-             * Daily Times
-             * @default []
+             * Unscoped Node Ids
+             * @description 未连接任何入口、本轮不参与的节点
              */
-            daily_times: string[];
-            /**
-             * Run Seconds
-             * @default 300
-             */
-            run_seconds: number;
-            /**
-             * Result Seconds
-             * @default 60
-             */
-            result_seconds: number;
-            /**
-             * Plan Seconds
-             * @default 60
-             */
-            plan_seconds: number;
+            unscoped_node_ids: string[];
         };
         /**
          * InputSpec
@@ -1883,8 +1885,8 @@ export interface components {
             enabled: boolean;
             config: components["schemas"]["NodeConfig-Output"];
         };
-        "NodeConfig-Input": components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["FilterNode"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
-        "NodeConfig-Output": components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["FilterNode"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
+        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["FilterNode"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
+        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["FilterNode"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
         /**
          * NodeResult
          * @description succeeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。
@@ -1901,7 +1903,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "waiting" | "running" | "succeeded" | "partial" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed";
+            status: "waiting" | "running" | "succeeded" | "partial" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed" | "not_participating";
             /** Total */
             total: number;
             /**
@@ -2664,6 +2666,16 @@ export interface components {
              */
             current_revision_id: string | null;
             /**
+             * Trigger Id
+             * @default null
+             */
+            trigger_id: string | null;
+            /**
+             * Current Run Id
+             * @default null
+             */
+            current_run_id: string | null;
+            /**
              * Node Id
              * @default null
              */
@@ -2799,7 +2811,7 @@ export interface components {
         };
         /**
          * Run
-         * @description 同触发重复请求返回原 run_id。
+         * @description 同入口重复命令返回原 run_id；轮次固定原修订、入口范围、接纳时刻和期限策略。
          */
         Run: {
             /** Run Id */
@@ -2810,6 +2822,8 @@ export interface components {
             revision_id: string;
             /** Trigger Id */
             trigger_id: string;
+            /** Trigger Key */
+            trigger_key: string;
             /**
              * Started At
              * Format: date-time
@@ -2827,6 +2841,14 @@ export interface components {
              * @enum {string}
              */
             status: "running" | "succeeded" | "partial" | "failed" | "timed_out" | "interrupted";
+            /** Scope Node Ids */
+            scope_node_ids: string[];
+            /** Run Seconds */
+            run_seconds: number;
+            /** Result Seconds */
+            result_seconds: number;
+            /** Plan Seconds */
+            plan_seconds: number;
         };
         /**
          * SaveGraph
@@ -3284,6 +3306,40 @@ export interface components {
              * @description 界面展示的已保存修订，不接受草稿
              */
             revision_id: string;
+            /**
+             * Trigger Id
+             * @description 稳定触发入口身份
+             */
+            trigger_id: string;
+        };
+        /**
+         * TriggerControl
+         * @description 一个触发入口的控制状态；本阶段入口提交授权固定为否。
+         */
+        TriggerControl: {
+            /** Trigger Id */
+            trigger_id: string;
+            /** Name */
+            name: string;
+            /** Paused */
+            paused: boolean;
+            /** Authorized */
+            authorized: boolean;
+        };
+        /**
+         * TriggerNode
+         * @description 手动运行入口；入口身份跨修订保持，名称只用于展示。
+         */
+        TriggerNode: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "trigger";
+            /** Trigger Id */
+            trigger_id: string;
+            /** Name */
+            name: string;
         };
         /**
          * Unassigned
@@ -3358,22 +3414,6 @@ export interface components {
             valid: true;
         };
         /**
-         * Window
-         * @description 北京时间左闭右开窗口。
-         */
-        Window: {
-            /**
-             * Start
-             * Format: time
-             */
-            start: string;
-            /**
-             * End
-             * Format: time
-             */
-            end: string;
-        };
-        /**
          * Workflow
          * @description 当前保存身份及控制状态；暂停、授权和归档分别表达。
          */
@@ -3390,6 +3430,11 @@ export interface components {
             authorized: boolean;
             /** Archived */
             archived: boolean;
+            /**
+             * Triggers
+             * @default []
+             */
+            triggers: components["schemas"]["TriggerControl"][];
         };
     };
     responses: never;
@@ -4149,7 +4194,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Validation"];
+                    "application/json": components["schemas"]["GraphValidation"];
                 };
             };
             /** @description 身份不存在 */
@@ -4398,6 +4443,128 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pause_trigger: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                workflow_id: string;
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Workflow"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resume_trigger: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                workflow_id: string;
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Workflow"];
                 };
             };
             /** @description 身份不存在 */

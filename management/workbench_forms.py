@@ -44,6 +44,15 @@ class Trigger(Form):
     """
 
     revision_id: str = Field(description="界面展示的已保存修订，不接受草稿")
+    trigger_id: str = Field(min_length=1, description="稳定触发入口身份")
+
+
+class TriggerControl(Form):
+    """
+    入口暂停或恢复只定位稳定入口身份。
+    """
+
+    trigger_id: str = Field(min_length=1, description="稳定触发入口身份")
 
 
 class NodeType(Form):
@@ -62,6 +71,15 @@ class Validation(Form):
     """
 
     valid: Literal[True] = Field(description="整份输入合法，尚未保存或提交")
+
+
+class GraphValidation(Validation):
+    """
+    图校验通过后的入口范围及未参与运行节点，供编辑器即时标示。
+    """
+
+    trigger_scopes: tuple[tuple[str, tuple[str, ...]], ...] = Field(description="入口身份及本轮覆盖节点")
+    unscoped_node_ids: tuple[str, ...] = Field(description="未连接任何入口、本轮不参与的节点")
 
 
 class Preset(Form):

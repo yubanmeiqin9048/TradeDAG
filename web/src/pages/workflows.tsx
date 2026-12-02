@@ -27,7 +27,6 @@ import {
   type NodeResult,
   type Plan,
   type PlanDecision,
-  type Revision,
   type Run,
   type Strategy,
   type Unit,
@@ -363,7 +362,7 @@ function MoreMenu({
   );
 }
 
-function WorkflowDetail({
+export function WorkflowDetail({
   wf,
   runId,
   editing,
@@ -389,6 +388,7 @@ function WorkflowDetail({
   const formulas = usePoll((s) => api.formulas({ limit: 200 }, s), []);
   const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id]);
   const action = useCommand(api.workflowAction);
+  const entryAction = useCommand(api.workflowTriggerAction);
   const authorize = useCommand(api.authorizeWorkflow);
   const trigger = useCommand(api.triggerRun);
   const [form, setForm] = useState<"rename" | "copy">();
@@ -446,6 +446,19 @@ function WorkflowDetail({
     if (await authorize.run(id, !wf.authorized)) onChanged();
   };
 
+  const toggleEntry = async (triggerId: string, paused: boolean) => {
+    if (await entryAction.run(id, triggerId, paused ? "resume" : "pause"))
+      onChanged();
+  };
+
+  const runEntry = async (triggerId: string) => {
+    const run = await trigger.run(id, wf.revision_id, triggerId);
+    if (run) {
+      runs.refresh();
+      go(id, run.run_id);
+    }
+  };
+
   // 轮次列表占满导航栏剩余高度，在栏内滚动。
   const runsCard = (
     <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -466,6 +479,7 @@ function WorkflowDetail({
       />
       <RunList
         runs={runList}
+        triggers={wf.triggers}
         currentId={currentRun?.run_id}
         revisionId={wf.revision_id}
         onSelect={(r) => go(id, r)}
@@ -533,18 +547,6 @@ function WorkflowDetail({
                   {wf.authorized ? "撤销提交授权" : "授权提交"}
                 </Button>
                 <span aria-hidden className="mx-1 h-5 w-px bg-border" />
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={trigger.pending || wf.paused}
-                  onClick={async () => {
-                    const run = await trigger.run(id, wf.revision_id);
-                    if (run) (runs.refresh(), go(id, run.run_id));
-                  }}
-                >
-                  <Play />
-                  {trigger.pending ? "触发中…" : "立即运行"}
-                </Button>
               </>
             )}
             <MoreMenu
@@ -577,7 +579,7 @@ function WorkflowDetail({
 
         <dl className="grid grid-cols-[auto_auto_minmax(0,1fr)_auto] border-t border-border-soft text-xs [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-0.5 [&>div]:px-[18px] [&>div]:py-2.5 [&>div+div]:border-l [&>div+div]:border-border-soft [&_dt]:text-2xs [&_dt]:text-faint">
           <div>
-            <dt>调度</dt>
+            <dt>运行控制</dt>
             <dd className={cn("font-medium", TONE_TEXT[schedTone])}>{sched}</dd>
           </div>
           <div>
@@ -585,20 +587,89 @@ function WorkflowDetail({
             <dd className={cn("font-medium", TONE_TEXT[authTone])}>{auth}</dd>
           </div>
           <div>
-            <dt>触发</dt>
-            <dd className="truncate text-body">
-              {graph ? scheduleText(graph) : "读取中…"}
-            </dd>
+            <dt>入口</dt>
+            <dd className="text-body">{wf.triggers.length} 个独立入口</dd>
           </div>
           <div>
-            <dt>时限</dt>
-            <dd className="font-mono text-body tabular-nums">
-              {graph
-                ? `轮次 ${graph.run_seconds}s · 计划确认 ${graph.plan_seconds}s`
-                : "—"}
-            </dd>
+            <dt>本轮固定策略</dt>
+            <dd className="font-mono text-body tabular-nums">300s · 60s · 60s</dd>
           </div>
         </dl>
+
+        <section className="border-t border-border-soft">
+          <div className="flex items-center justify-between px-[18px] pt-3 pb-2">
+            <h3 className="text-xs font-semibold">触发入口</h3>
+            <span className="text-2xs text-faint">
+              本阶段仅手动运行，入口尚未获得提交授权
+            </span>
+          </div>
+          {wf.triggers.length ? (
+            <ul className="divide-y divide-border-soft border-t border-border-soft">
+              {wf.triggers.map((entry) => {
+                const [entryTone, entryClass] = entry.paused
+                  ? (["已暂停", "text-warn-fg"] as const)
+                  : (["可手动运行", "text-ok-fg"] as const);
+                const busy = runList.some(
+                  (run) =>
+                    run.trigger_id === entry.trigger_id && run.status === "running",
+                );
+                return (
+                  <li
+                    key={entry.trigger_id}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-[18px] py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-xs font-medium">
+                          {entry.name}
+                        </span>
+                        <span className={cn("text-2xs", entryClass)}>
+                          {entryTone}
+                        </span>
+                        {busy && <Badge tone="live" dot>有轮次运行中</Badge>}
+                      </div>
+                      <p
+                        className="mt-0.5 truncate font-mono text-2xs text-faint"
+                        title={entry.trigger_id}
+                      >
+                        {shortId(entry.trigger_id, "T-")} · 未授权提交
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        disabled={entryAction.pending || wf.archived}
+                        onClick={() => toggleEntry(entry.trigger_id, entry.paused)}
+                      >
+                        {entry.paused ? <Play /> : <Pause />}
+                        {entry.paused ? "恢复入口" : "暂停入口"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={
+                          trigger.pending ||
+                          entryAction.pending ||
+                          wf.paused ||
+                          wf.archived ||
+                          entry.paused
+                        }
+                        onClick={() => runEntry(entry.trigger_id)}
+                      >
+                        <Play />
+                        {trigger.pending ? "触发中…" : "立即运行"}
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="border-t border-border-soft px-[18px] py-3 text-2xs text-faint">
+              当前修订没有触发入口。编辑图并添加入口后才能手动运行。
+            </p>
+          )}
+        </section>
 
         {form && (
           <div className="max-w-md border-t bg-inset/60 px-[18px] py-3">
@@ -636,7 +707,12 @@ function WorkflowDetail({
           </p>
         )}
         <ErrorLine
-          error={action.error ?? authorize.error ?? trigger.error}
+          error={
+            action.error ??
+            authorize.error ??
+            entryAction.error ??
+            trigger.error
+          }
           className="mx-[18px] my-3"
         />
       </Card>
@@ -685,6 +761,10 @@ function WorkflowDetail({
         <RunDetail
           key={currentRun.run_id}
           run={currentRun}
+          triggerName={
+            wf.triggers.find((entry) => entry.trigger_id === currentRun.trigger_id)
+              ?.name
+          }
           nodes={runGraph?.nodes ?? graph?.nodes ?? []}
           order={runOrder}
           stale={currentRun.revision_id !== wf.revision_id}
@@ -698,19 +778,6 @@ function WorkflowDetail({
       )}
     </Layout>
   );
-}
-
-function scheduleText(g: Revision["graph"]): string {
-  const times = g.daily_times ?? [];
-  const windows = g.windows ?? [];
-  const parts = [
-    times.length ? `每日 ${times.join("、")}` : null,
-    g.interval_seconds ? `每 ${g.interval_seconds} 秒` : null,
-    windows.length
-      ? `时段 ${windows.map((w) => `${w.start}–${w.end}`).join("、")}`
-      : null,
-  ].filter(Boolean);
-  return parts.length ? parts.join(" · ") : "未设置自动触发，仅手动运行";
 }
 
 /**
@@ -825,6 +892,8 @@ function conditionLabel(
 function nodeSummary(n: GraphNode, catalog: NodeCatalog): string {
   const c = n.config;
   switch (c.kind) {
+    case "trigger":
+      return c.name;
     case "source":
       return `策略 ${strategyLabel(c.strategy_id, catalog)}`;
     case "positions":
@@ -894,6 +963,8 @@ function nodeConfigDetails(
   if (!node) return null;
   const c = node.config;
   switch (c.kind) {
+    case "trigger":
+      return { heading: "触发入口", items: [`名称：${c.name}`, "本阶段仅手动运行"] };
     case "source":
       return { heading: "选股来源", items: [`策略：${strategyLabel(c.strategy_id, catalog)}`] };
     case "positions":
@@ -1026,11 +1097,13 @@ function duration(run: Run): string {
 
 function RunList({
   runs,
+  triggers,
   currentId,
   revisionId,
   onSelect,
 }: {
   runs: Run[];
+  triggers: Workflow["triggers"];
   currentId?: string;
   revisionId: string;
   onSelect: (runId: string) => void;
@@ -1053,6 +1126,9 @@ function RunList({
             {g.runs.map((r) => {
               const [label, tone] = RUN_STATUS[r.status];
               const on = r.run_id === currentId;
+              const trigger = triggers.find(
+                (entry) => entry.trigger_id === r.trigger_id,
+              );
               return (
                 <li key={r.run_id}>
                   <button
@@ -1069,16 +1145,15 @@ function RunList({
                     <span className="font-mono text-2xs text-faint tabular-nums">
                       {duration(r)}
                     </span>
-                    <span
-                      className="truncate font-mono text-2xs text-faint"
-                      title={
-                        r.revision_id !== revisionId
-                          ? `旧修订 ${r.revision_id}`
-                          : undefined
-                      }
-                    >
-                      {r.revision_id !== revisionId &&
-                        shortId(r.revision_id, "r-")}
+                    <span className="min-w-0" title={r.trigger_id}>
+                      <span className="block truncate text-2xs text-body">
+                        {trigger?.name ?? shortId(r.trigger_id, "T-")}
+                      </span>
+                      {r.revision_id !== revisionId && (
+                        <span className="block truncate font-mono text-2xs text-faint">
+                          旧修订 {shortId(r.revision_id, "r-")}
+                        </span>
+                      )}
                     </span>
                     <Badge tone={tone} dot={tone === "live"}>
                       {label}
@@ -1139,6 +1214,7 @@ function blockerLink(blocker: PlanDecision["blocker"]): { href: string; label: s
 
 export function RunDetail({
   run,
+  triggerName,
   nodes,
   order,
   stale,
@@ -1146,6 +1222,7 @@ export function RunDetail({
   catalog,
 }: {
   run: Run;
+  triggerName?: string;
   nodes: GraphNode[];
   /** 该轮次修订的管线顺序；缺失节点排在最后。 */
   order: Map<string, number>;
@@ -1215,7 +1292,7 @@ export function RunDetail({
             </Badge>
           </>
         }
-        hint={`${beijingTime(run.started_at)} 开始 · 截止 ${beijingTime(run.deadline)}${run.ended_at ? ` · ${beijingTime(run.ended_at)} 结束` : ""}`}
+        hint={`入口 ${triggerName ?? shortId(run.trigger_id, "T-")} · ${beijingTime(run.started_at)} 开始 · 截止 ${beijingTime(run.deadline)}${run.ended_at ? ` · ${beijingTime(run.ended_at)} 结束` : ""}`}
         aside={
           stale && (
             <span className="font-mono" title={run.revision_id}>
@@ -1402,6 +1479,7 @@ function memberTabLabel(
     take: "保留",
     buy: "买入意图",
     sell: "卖出意图",
+    trigger: "入口",
   };
   return `${nodeKind ? noun[nodeKind] : "保留"} ${result.total}`;
 }
@@ -1853,7 +1931,9 @@ function ErrorLine({
     >
       {error.problem.code === "commit_unknown"
         ? "未收到回应，结果未知。再次操作会沿用同一身份。"
-        : error.problem.message}
+        : error.problem.current_run_id
+          ? `${error.problem.message} 当前轮次 ${error.problem.current_run_id}`
+          : error.problem.message}
     </p>
   );
 }

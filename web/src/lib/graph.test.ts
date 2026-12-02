@@ -1,6 +1,7 @@
 import {
   blankGraph,
   defaultConfig,
+  edgeKind,
   emptyUse,
   removeEdge,
   removeNode,
@@ -22,6 +23,13 @@ const edge = (a: string, b: string) => ({
   edge_id: `${a}>${b}`,
   source_node_id: a,
   target_node_id: b,
+  kind: "data" as const,
+});
+const launch = (a: string, b: string) => ({
+  edge_id: `launch:${a}>${b}`,
+  source_node_id: a,
+  target_node_id: b,
+  kind: "launch" as const,
 });
 const use = { ...emptyUse(), formula_id: "f", outputs: ["o"] };
 
@@ -44,17 +52,29 @@ function chain(): Graph {
       }),
       node("take", { kind: "take", count: 2 }),
       node("buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig),
+      node("trig", { kind: "trigger", trigger_id: "trig-1", name: "买入" }),
     ],
     edges: [
       edge("src", "sort"),
       edge("sort", "flt"),
       edge("flt", "take"),
       edge("take", "buy"),
+      launch("trig", "src"),
     ],
   };
 }
 
 describe("图本地校验", () => {
+  it("可创建独立触发入口，并按来源类型生成启动或数据连线", () => {
+    const trigger = defaultConfig("trigger");
+    expect(trigger.kind).toBe("trigger");
+    if (trigger.kind !== "trigger") throw new Error("触发配置类型错误");
+    expect(trigger.trigger_id).toMatch(/^trigger-/);
+    expect(trigger.name).toBe("新入口");
+    expect(edgeKind("trigger")).toBe("launch");
+    expect(edgeKind("source")).toBe("data");
+  });
+
   it("多输出条件不拆项，空选择和重复输出在保存前被拒绝", () => {
     const g = chain();
     const selection = { ...use, outputs: ["甲", "乙"] };
@@ -175,14 +195,60 @@ describe("图本地校验", () => {
     ]);
   });
 
-  it("每日时刻须在窗口内", () => {
-    const g = {
-      ...chain(),
-      windows: [{ start: "09:30", end: "10:00:00" }],
-      daily_times: ["10:00:00"],
-    };
-    expect(validate(g)).toEqual([
-      { message: "每日时刻须唯一且在窗口内", field: "daily_times" },
-    ]);
+  it("触发入口只允许启动来源或持仓，后续必须使用数据连线", () => {
+    const g = chain();
+    g.edges = g.edges.map((e) =>
+      e.kind === "launch" ? { ...e, kind: "data" as const } : e,
+    );
+    expect(validate(g)).toContainEqual({
+      message: "触发入口只使用启动连线",
+      field: "edges",
+      edge_id: "launch:trig>src",
+    });
+
+    const badLaunch = chain();
+    badLaunch.edges = badLaunch.edges.map((e) =>
+      e.kind === "launch" ? { ...e, target_node_id: "sort" } : e,
+    );
+    expect(validate(badLaunch)).toContainEqual({
+      message: "启动连线只能从触发入口指向一个或多个来源/持仓起点",
+      field: "edges",
+      edge_id: "launch:trig>src",
+      trigger_id: "trig-1",
+    });
+  });
+
+  it("多个入口可分别连接同一起点，未接入口的完整子图允许保存", () => {
+    const shared = chain();
+    shared.nodes.push(
+      node("trig-2", { kind: "trigger", trigger_id: "trig-2", name: "复核" }),
+      node("spare", { kind: "source", strategy_id: "s2" }),
+    );
+    shared.edges.push(launch("trig-2", "src"));
+    expect(validate(shared)).toEqual([]);
+    expect(shared.edges.filter((e) => e.kind === "launch" && e.target_node_id === "src")).toHaveLength(2);
+  });
+
+  it("入口覆盖范围缺少汇合输入时定位入口、节点与连线", () => {
+    const g = chain();
+    g.nodes.push(
+      node("src-2", { kind: "source", strategy_id: "s2" }),
+      node("merge", { kind: "set", operation: "union", primary_node_id: null }),
+      node("take-2", { kind: "take", count: 1 }),
+      node("trig-2", { kind: "trigger", trigger_id: "trig-2", name: "第二条" }),
+    );
+    g.edges.push(
+      edge("src", "merge"),
+      edge("src-2", "merge"),
+      edge("merge", "take-2"),
+      launch("trig-2", "src-2"),
+    );
+    expect(validate(g)).toContainEqual({
+      message: "汇合节点缺少本入口覆盖的必需输入",
+      field: "edges",
+      node_id: "merge",
+      edge_id: "src>merge",
+      trigger_id: "trig-2",
+    });
   });
 });

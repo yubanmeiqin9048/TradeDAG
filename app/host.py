@@ -182,7 +182,7 @@ def open_workbench(
 
         def tick() -> None:
             now = clock.now()
-            workflows.tick(now)
+            workflows.expire(now)
             execution.expire_due_plans(now)
 
         def reconcile() -> Literal["idle"] | None:

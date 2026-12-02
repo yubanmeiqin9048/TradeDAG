@@ -3,16 +3,27 @@ P04 工作流、修订、轮次及完整节点结果的稳定合同。配置关�
 """
 
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import datetime
 from decimal import Decimal
 from sqlite3 import Connection
 from typing import Annotated, Literal, Protocol
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from .common import Problem, Subject
 from .data import Stamp
 from .formulas import FormulaUse
+
+
+@dataclass(frozen=True)
+class TriggerNode:
+    """
+    手动运行入口；入口身份跨修订保持，名称只用于展示。
+    """
+
+    kind: Literal["trigger"]
+    trigger_id: str
+    name: str
 
 
 @dataclass(frozen=True)
@@ -174,7 +185,9 @@ class SellNode:
     rule: TradeRule
 
 
-type NodeConfig = SourceNode | PositionsNode | FilterNode | SetNode | SortNode | TakeNode | BuyNode | SellNode
+type NodeConfig = (
+    TriggerNode | SourceNode | PositionsNode | FilterNode | SetNode | SortNode | TakeNode | BuyNode | SellNode
+)
 
 
 @dataclass(frozen=True)
@@ -199,32 +212,50 @@ class Edge:
     edge_id: str
     source_node_id: str
     target_node_id: str
-
-
-@dataclass(frozen=True)
-class Window:
-    """
-    北京时间左闭右开窗口。
-    """
-
-    start: time
-    end: time
+    kind: Literal["launch", "data"]
 
 
 @dataclass(frozen=True)
 class Graph:
     """
-    整图一次保存，整轮、实时结果和未发计划的最长时长分别以秒计。
+    整图一次保存；显式触发节点通过启动连线选择本轮起点，后续只沿数据连线推进。
     """
 
     nodes: tuple[Node, ...]
     edges: tuple[Edge, ...]
-    windows: tuple[Window, ...] = ()
-    interval_seconds: int | None = None
-    daily_times: tuple[time, ...] = ()
-    run_seconds: int = 300
-    result_seconds: int = 60
-    plan_seconds: int = 60
+    __pydantic_config__ = ConfigDict(extra="forbid")
+
+
+@dataclass(frozen=True)
+class TriggerScope:
+    """
+    一个触发入口可实际推进的节点范围；包含入口节点本身及其可达数据节点。
+    """
+
+    trigger_id: str
+    node_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class GraphSummary:
+    """
+    保存校验得到的入口范围和未连接入口的完整配置子图。
+    """
+
+    triggers: tuple[TriggerScope, ...]
+    unscoped_node_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class TriggerControl:
+    """
+    一个触发入口的控制状态；本阶段入口提交授权固定为否。
+    """
+
+    trigger_id: str
+    name: str
+    paused: bool
+    authorized: bool
 
 
 @dataclass(frozen=True)
@@ -239,6 +270,7 @@ class Workflow:
     paused: bool
     authorized: bool
     archived: bool
+    triggers: tuple[TriggerControl, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -250,22 +282,28 @@ class Revision:
     workflow_id: str
     revision_id: str
     graph: Graph
+    __pydantic_config__ = ConfigDict(extra="forbid")
 
 
 @dataclass(frozen=True)
 class Run:
     """
-    同触发重复请求返回原 run_id。
+    同入口重复命令返回原 run_id；轮次固定原修订、入口范围、接纳时刻和期限策略。
     """
 
     run_id: str
     workflow_id: str
     revision_id: str
     trigger_id: str
+    trigger_key: str
     started_at: datetime
     deadline: datetime
     ended_at: datetime | None
     status: Literal["running", "succeeded", "partial", "failed", "timed_out", "interrupted"]
+    scope_node_ids: tuple[str, ...]
+    run_seconds: int
+    result_seconds: int
+    plan_seconds: int
 
 
 @dataclass(frozen=True)
@@ -291,6 +329,7 @@ class NodeResult:
         "expired",
         "interrupted",
         "failed",
+        "not_participating",
     ]
     total: int
     deadline: datetime

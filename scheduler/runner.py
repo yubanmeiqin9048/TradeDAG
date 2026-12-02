@@ -23,6 +23,7 @@ from contracts.workflows import (
     SortNode,
     SourceNode,
     TakeNode,
+    TriggerNode,
 )
 from scheduler.calculation import BEIJING, Evidence, calculate
 from scheduler.collections import combine, order_key
@@ -58,7 +59,11 @@ class Round:
         rows: dict[str, tuple[Member, ...]] = {}
         cache: dict[tuple, dict[str, float]] = {}
         next_read: dict[str, datetime] = {}
-        steps = analyze(self.graph)
+        steps = tuple(
+            step
+            for step in analyze(self.graph)
+            if step.node.node_id in r.scope_node_ids and not isinstance(step.node.config, TriggerNode)
+        )
         trades = {s.node.node_id for s in steps if isinstance(s.node.config, (BuyNode, SellNode))}
         required = trades.copy()
         for step in reversed(steps):
@@ -217,9 +222,7 @@ class Round:
                 problem = Problem("unauthorized", "本轮未获提交授权")
             else:
                 try:
-                    svc.execution.plan_batch(
-                        Batch(identity(), r.workflow_id, r.run_id, tuple(intents), self.graph.plan_seconds)
-                    )
+                    svc.execution.plan_batch(Batch(identity(), r.workflow_id, r.run_id, tuple(intents), r.plan_seconds))
                 except Rejected as exc:
                     # 排队期间控制事务可能已撤回许可，计算历史不因此变为失败。
                     if exc.problem.code not in ("unauthorized", "paused"):
@@ -299,7 +302,7 @@ class Round:
         if isinstance(c, PositionsNode):
             with svc.uow.read() as tx:
                 positions = svc.ledger.positions(tx, c.unit_ids)
-            e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.graph.result_seconds)
+            e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.run.result_seconds)
             lookup = getattr(svc.market, "cached_name", None)
             return tuple(
                 Member(
@@ -327,7 +330,7 @@ class Round:
                 self.snapshots,
                 cache,
                 e,
-                self.graph.result_seconds,
+                self.run.result_seconds,
                 lambda: self._check(e),
             )
         if isinstance(c, TakeNode):

@@ -126,17 +126,41 @@ class Scene:
     def graph(self, nodes, edges):
         w = self.call("POST", "workflows", {"name": "离线图"})
         path = "workflows/" + w["workflow_id"]
+        graph_nodes = [{"node_id": k, "x": 0, "y": 0, "enabled": True, "config": v} for k, v in nodes.items()]
+        graph_nodes.append(
+            {
+                "node_id": "__trigger",
+                "x": -200,
+                "y": 0,
+                "enabled": True,
+                "config": {"kind": "trigger", "trigger_id": "entry", "name": "离线入口"},
+            }
+        )
+        starts = [key for key, config in nodes.items() if config["kind"] in ("source", "positions")]
+        graph_edges = [
+            {"edge_id": str(i), "source_node_id": a, "target_node_id": b, "kind": "data"}
+            for i, (a, b) in enumerate(edges)
+        ] + [
+            {
+                "edge_id": f"launch-{key}",
+                "source_node_id": "__trigger",
+                "target_node_id": key,
+                "kind": "launch",
+            }
+            for key in starts
+        ]
         graph = {
-            "nodes": [{"node_id": k, "x": 0, "y": 0, "enabled": True, "config": v} for k, v in nodes.items()],
-            "edges": [{"edge_id": str(i), "source_node_id": a, "target_node_id": b} for i, (a, b) in enumerate(edges)],
+            "nodes": graph_nodes,
+            "edges": graph_edges,
         }
         rev = self.call("POST", path + "/revisions", {"expected_revision_id": w["revision_id"], "graph": graph})
         self.call("POST", path + "/resume")
+        self.call("POST", path + "/triggers/entry/resume")
         self.call("PUT", path + "/authorization", {"authorized": True})
         return w["workflow_id"], rev["revision_id"]
 
     def run(self, w, rev, wait=True):
-        rid = self.call("POST", f"workflows/{w}/runs", {"revision_id": rev})["run_id"]
+        rid = self.call("POST", f"workflows/{w}/runs", {"revision_id": rev, "trigger_id": "entry"})["run_id"]
         if wait:
             self.wait_run(rid)
         return rid
@@ -178,9 +202,141 @@ def source(key):
     return {"kind": "source", "strategy_id": key}
 
 
+def take(count=10):
+    return {"kind": "take", "count": count}
+
+
 def trade(unit=None, priority=0, confirmation="manual"):
     rule = {"priority": priority, "confirmation": confirmation, "pricing": {"mode": "fixed", "price": "10"}}
     return {"kind": "buy", "unit_id": unit, "rule": rule} if unit else {"kind": "sell", "rule": rule}
+
+
+def test_manual_entries_run_independently_and_isolate_source_waits(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.pending.add("auction_long")
+    with scene.open() as s:
+        unit = s.setup_unit("共享起点", 6000)
+        created = s.call("POST", "workflows", {"name": "双入口图"})
+        path = "workflows/" + created["workflow_id"]
+        nodes = {
+            "trigger-a": {"kind": "trigger", "trigger_id": "entry-a", "name": "甲入口"},
+            "trigger-b": {"kind": "trigger", "trigger_id": "entry-b", "name": "乙入口"},
+            "shared": {"kind": "positions", "unit_ids": [unit]},
+            "pending": source("auction_long"),
+            "fast": source("morning_star"),
+            "take-shared-a": take(),
+            "take-shared-b": take(),
+            "take-pending": take(),
+            "take-fast": take(),
+            "isolated": source("auction_long"),
+        }
+        pairs = [
+            ("trigger-a", "shared", "launch"),
+            ("trigger-a", "pending", "launch"),
+            ("trigger-b", "shared", "launch"),
+            ("trigger-b", "fast", "launch"),
+            ("shared", "take-shared-a", "data"),
+            ("shared", "take-shared-b", "data"),
+            ("pending", "take-pending", "data"),
+            ("fast", "take-fast", "data"),
+        ]
+        graph = {
+            "nodes": [
+                {"node_id": node_id, "x": 0, "y": 0, "enabled": True, "config": config}
+                for node_id, config in nodes.items()
+            ],
+            "edges": [
+                {"edge_id": f"edge-{i}", "source_node_id": a, "target_node_id": b, "kind": kind}
+                for i, (a, b, kind) in enumerate(pairs)
+            ],
+        }
+        saved = s.call(
+            "POST",
+            path + "/revisions",
+            {"expected_revision_id": created["revision_id"], "graph": graph},
+        )
+        s.call("POST", path + "/resume")
+        s.call("POST", path + "/triggers/entry-a/resume")
+        s.call("POST", path + "/triggers/entry-b/resume")
+
+        bad_graph = {
+            "nodes": [
+                {
+                    "node_id": "bad-trigger",
+                    "x": 0,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {"kind": "trigger", "trigger_id": "bad", "name": "错误入口"},
+                },
+                {
+                    "node_id": "bad-source",
+                    "x": 0,
+                    "y": 0,
+                    "enabled": True,
+                    "config": source("morning_star"),
+                },
+                {"node_id": "bad-take", "x": 0, "y": 0, "enabled": True, "config": take()},
+            ],
+            "edges": [
+                {
+                    "edge_id": "bad-launch",
+                    "source_node_id": "bad-trigger",
+                    "target_node_id": "bad-source",
+                    "kind": "launch",
+                }
+            ],
+        }
+        rejected = s.http.post(
+            path + "/revisions",
+            headers={"Idempotency-Key": "bad-save"},
+            json={"expected_revision_id": saved["revision_id"], "graph": bad_graph},
+        )
+        assert rejected.status_code == 422
+        assert (rejected.json()["code"], rejected.json()["node_id"]) == ("invalid", "bad-take"), rejected.json()
+        assert s.call("GET", path)["revision_id"] == saved["revision_id"]
+
+        first = s.http.post(
+            path + "/runs",
+            headers={"Idempotency-Key": "manual-a"},
+            json={"revision_id": saved["revision_id"], "trigger_id": "entry-a"},
+        )
+        assert first.status_code == 200
+        retried = s.http.post(
+            path + "/runs",
+            headers={"Idempotency-Key": "manual-a"},
+            json={"revision_id": saved["revision_id"], "trigger_id": "entry-a"},
+        )
+        assert retried.json() == first.json()
+
+        second = s.http.post(
+            path + "/runs",
+            headers={"Idempotency-Key": "manual-b"},
+            json={"revision_id": saved["revision_id"], "trigger_id": "entry-b"},
+        )
+        assert second.status_code == 200
+        first_run, second_run = first.json(), second.json()
+        assert first_run["run_id"] != second_run["run_id"]
+        assert {"trigger-a", "shared", "pending", "take-shared-a", "take-pending"} <= set(first_run["scope_node_ids"])
+        assert {"trigger-b", "shared", "fast", "take-shared-b", "take-fast"} <= set(second_run["scope_node_ids"])
+        assert "pending" not in second_run["scope_node_ids"]
+
+        s.wait_run(second_run["run_id"])
+        assert s.call("GET", "runs/" + first_run["run_id"])["status"] == "running"
+        busy = s.http.post(
+            path + "/runs",
+            headers={"Idempotency-Key": "manual-a-busy"},
+            json={"revision_id": saved["revision_id"], "trigger_id": "entry-a"},
+        )
+        assert busy.status_code == 409
+        assert (busy.json()["trigger_id"], busy.json()["current_run_id"]) == ("entry-a", first_run["run_id"])
+
+        first_results = s.call("GET", f"runs/{first_run['run_id']}/results")["items"]
+        second_results = s.call("GET", f"runs/{second_run['run_id']}/results")["items"]
+        assert all(item["run_id"] == first_run["run_id"] for item in first_results)
+        assert all(item["run_id"] == second_run["run_id"] for item in second_results)
+        assert next(item for item in first_results if item["node_id"] == "isolated")["status"] == "not_participating"
+        assert next(item for item in second_results if item["node_id"] == "isolated")["status"] == "not_participating"
+        assert "isolated" not in scene.requests
 
 
 def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) -> None:

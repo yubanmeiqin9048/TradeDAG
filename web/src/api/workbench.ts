@@ -43,6 +43,7 @@ export type Strategy = S["Strategy"];
 export type Revision = S["Revision"];
 export type GraphNode = S["Node-Output"];
 export type GraphInput = S["Graph-Input"];
+export type GraphValidation = S["GraphValidation"];
 export type SaveGraph = S["SaveGraph"];
 export type NodeResult = S["NodeResult"];
 export type Member = S["Member"];
@@ -137,12 +138,14 @@ export const api = {
   revision: (wid: string, rid: string, signal?: AbortSignal) =>
     get<Revision>(`/workflows/${seg(wid)}/revisions/${seg(rid)}`, undefined, signal),
   validateGraph: (key: string, id: string, graph: GraphInput) =>
-    command<{ valid: boolean }>("POST", `/workflows/${seg(id)}/validate`, key, graph),
+    command<GraphValidation>("POST", `/workflows/${seg(id)}/validate`, key, graph),
   saveRevision: (key: string, id: string, body: SaveGraph) =>
     command<Revision>("POST", `/workflows/${seg(id)}/revisions`, key, body),
   workflowRuns: (id: string, q: Paging, signal?: AbortSignal) => get<Page<Run>>(`/workflows/${seg(id)}/runs`, q, signal),
-  triggerRun: (key: string, id: string, revisionId: string) =>
-    command<Run>("POST", `/workflows/${seg(id)}/runs`, key, { revision_id: revisionId }),
+  triggerRun: (key: string, id: string, revisionId: string, triggerId: string) =>
+    command<Run>("POST", `/workflows/${seg(id)}/runs`, key, { revision_id: revisionId, trigger_id: triggerId }),
+  workflowTriggerAction: (key: string, id: string, triggerId: string, action: "pause" | "resume") =>
+    command<Workflow>("POST", `/workflows/${seg(id)}/triggers/${seg(triggerId)}/${action}`, key),
   runResults: (id: string, q: Paging, signal?: AbortSignal) =>
     get<Page<NodeResult>>(`/runs/${seg(id)}/results`, q, signal),
   members: (id: string, kind: "members" | "rejected-members" | "skipped-members", q: Paging, signal?: AbortSignal) =>

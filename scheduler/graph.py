@@ -4,7 +4,6 @@
 
 from collections import deque
 from dataclasses import dataclass
-from itertools import pairwise
 from math import isfinite
 from typing import Literal, NoReturn
 
@@ -15,6 +14,7 @@ from contracts.workflows import (
     FilterNode,
     FormulaCondition,
     Graph,
+    GraphSummary,
     Node,
     NodeConfig,
     PositionsNode,
@@ -23,16 +23,24 @@ from contracts.workflows import (
     SortNode,
     SourceNode,
     TakeNode,
+    TriggerNode,
+    TriggerScope,
 )
 
 type Context = Literal["candidate", "position"]
 
 
-def invalid(message: str, field: str, node: str | None = None, edge: str | None = None) -> NoReturn:
+def invalid(
+    message: str,
+    field: str,
+    node: str | None = None,
+    edge: str | None = None,
+    trigger: str | None = None,
+) -> NoReturn:
     """
     拒绝草稿并保留画布定位信息。
     """
-    raise Rejected(Problem("invalid", message, node_id=node, edge_id=edge, field=field))
+    raise Rejected(Problem("invalid", message, trigger_id=trigger, node_id=node, edge_id=edge, field=field))
 
 
 @dataclass(frozen=True)
@@ -68,49 +76,97 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
     return (config.unit_id,) if isinstance(config, BuyNode) else ()
 
 
+def _entry_summary(graph: Graph, steps: tuple[Step, ...]) -> GraphSummary:
+    """
+    从每个启动连线求数据可达范围，并拒绝依赖其他入口输入的汇合节点。
+    """
+    nodes = {node.node_id: node for node in graph.nodes}
+    children: dict[str, list[str]] = {node_id: [] for node_id in nodes}
+    edge_by_pair: dict[tuple[str, str], str] = {}
+    launches: dict[str, list[str]] = {}
+    trigger_of_node: dict[str, str] = {}
+    for node in graph.nodes:
+        if isinstance(node.config, TriggerNode):
+            launches[node.config.trigger_id] = []
+            trigger_of_node[node.node_id] = node.config.trigger_id
+    for edge in graph.edges:
+        if edge.kind == "launch":
+            launches[trigger_of_node[edge.source_node_id]].append(edge.target_node_id)
+        else:
+            children[edge.source_node_id].append(edge.target_node_id)
+            edge_by_pair[(edge.source_node_id, edge.target_node_id)] = edge.edge_id
+
+    scopes: list[TriggerScope] = []
+    covered: set[str] = set()
+    for trigger_node_id, trigger_id in trigger_of_node.items():
+        reached = {trigger_node_id}
+        queue = deque(launches[trigger_id])
+        while queue:
+            node_id = queue.popleft()
+            if node_id in reached:
+                continue
+            reached.add(node_id)
+            queue.extend(children[node_id])
+        covered.update(reached)
+        for step in steps:
+            if step.node.node_id not in reached or isinstance(step.node.config, (SourceNode, PositionsNode)):
+                continue
+            missing = next((parent for parent in step.parents if parent not in reached), None)
+            if missing is not None:
+                invalid(
+                    "汇合节点缺少本入口覆盖的必需输入",
+                    "edges",
+                    node=step.node.node_id,
+                    edge=edge_by_pair[(missing, step.node.node_id)],
+                    trigger=trigger_id,
+                )
+        scopes.append(TriggerScope(trigger_id, tuple(node_id for node_id in nodes if node_id in reached)))
+    return GraphSummary(tuple(scopes), tuple(node_id for node_id in nodes if node_id not in covered))
+
+
 def analyze(graph: Graph) -> tuple[Step, ...]:
     """
     按拓扑次序返回可独立执行的节点；无效图抛出带位置的拒绝。
     """
-    if min(graph.run_seconds, graph.result_seconds, graph.plan_seconds) <= 0:
-        invalid("期限须为正秒数", "deadline")
-    if any(w.start.tzinfo or w.end.tzinfo or w.start.microsecond or w.end.microsecond for w in graph.windows):
-        invalid("窗口须为北京时间的整秒", "windows")
-    windows = sorted(graph.windows, key=lambda w: w.start)
-    if any(w.start >= w.end for w in windows) or any(a.end > b.start for a, b in pairwise(windows)):
-        invalid("北京时间窗口须递增且不重叠", "windows")
-    if graph.interval_seconds is not None and (graph.interval_seconds <= 0 or graph.daily_times):
-        invalid("固定间隔须为正，且不能与每日时刻并用", "interval_seconds")
-    if (graph.interval_seconds or graph.daily_times) and not windows:
-        invalid("自动触发须配置窗口", "windows")
-    if len(set(graph.daily_times)) != len(graph.daily_times) or any(
-        t.tzinfo or t.microsecond or not any(w.start <= t < w.end for w in windows) for t in graph.daily_times
-    ):
-        invalid("每日时刻须唯一且在窗口内", "daily_times")
     nodes: dict[str, Node] = {}
+    trigger_ids: set[str] = set()
     for n in graph.nodes:
         if not n.node_id.strip() or n.node_id in nodes:
             invalid("节点标识为空或重复", "node_id", n.node_id)
         if not isfinite(n.x) or not isfinite(n.y):
             invalid("画布坐标必须是有限数值", "x" if not isfinite(n.x) else "y", n.node_id)
+        if isinstance(n.config, TriggerNode):
+            if not n.config.trigger_id.strip() or n.config.trigger_id in trigger_ids or not n.config.name.strip():
+                invalid("入口身份须非空且唯一，名称不能为空", "trigger_id", n.node_id)
+            trigger_ids.add(n.config.trigger_id)
         nodes[n.node_id] = n
     parents: dict[str, list[str]] = {k: [] for k in nodes}
     children: dict[str, list[str]] = {k: [] for k in nodes}
     edges = set()
+    launches: dict[str, list[str]] = {}
     for e in graph.edges:
         a, b = e.source_node_id, e.target_node_id
-        if (
-            not e.edge_id.strip()
-            or e.edge_id in edges
-            or a not in nodes
-            or b not in nodes
-            or a in parents[b]
-            or isinstance(nodes[a].config, (BuyNode, SellNode))
-        ):
-            invalid("无效、重复连线或交易节点非终点", "edges", edge=e.edge_id)
-        parents[b].append(a)
-        children[a].append(b)
+        if not e.edge_id.strip() or e.edge_id in edges or a not in nodes or b not in nodes:
+            invalid("无效或重复连线", "edges", edge=e.edge_id)
+        source = nodes[a].config
+        target = nodes[b].config
+        if e.kind == "launch":
+            if not isinstance(source, TriggerNode) or not isinstance(target, (SourceNode, PositionsNode)):
+                invalid("启动连线只能从触发入口指向来源或持仓起点", "edges", edge=e.edge_id)
+            if b in launches.setdefault(a, []):
+                invalid("同一起点不能被同一入口重复启动", "edges", edge=e.edge_id)
+            launches[a].append(b)
+        else:
+            if isinstance(source, TriggerNode) or isinstance(target, TriggerNode):
+                invalid("触发入口只使用启动连线", "edges", edge=e.edge_id)
+            if a in parents[b] or isinstance(source, (BuyNode, SellNode)):
+                invalid("无效、重复连线或交易节点非终点", "edges", edge=e.edge_id)
+            parents[b].append(a)
+            children[a].append(b)
         edges.add(e.edge_id)
+    for node in graph.nodes:
+        if isinstance(node.config, TriggerNode) and not launches.get(node.node_id):
+            invalid("触发入口须连接至少一个来源或持仓起点", "edges", node=node.node_id, trigger=node.config.trigger_id)
     degree = {k: len(v) for k, v in parents.items()}
     queue = deque(k for k in nodes if not degree[k])
     steps: dict[str, Step] = {}
@@ -121,7 +177,10 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
         ins = parents[k]
         context: Context = "candidate"
         ranked = scored = False
-        if isinstance(c, (SourceNode, PositionsNode)):
+        if isinstance(c, TriggerNode):
+            if ins:
+                invalid("触发入口不能接收数据输入", "edges", k)
+        elif isinstance(c, (SourceNode, PositionsNode)):
             if ins:
                 invalid("起点不能有输入", "edges", k)
             if isinstance(c, SourceNode):
@@ -220,4 +279,13 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
                 queue.append(child)
     if len(steps) != len(nodes):
         invalid("图中不能有循环", "edges", next(k for k in nodes if k not in steps))
-    return tuple(steps.values())
+    ordered = tuple(steps.values())
+    _entry_summary(graph, ordered)
+    return ordered
+
+
+def summary(graph: Graph) -> GraphSummary:
+    """
+    完整校验图并返回各入口范围及未参与运行的节点。
+    """
+    return _entry_summary(graph, analyze(graph))

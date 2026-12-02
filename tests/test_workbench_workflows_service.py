@@ -1,7 +1,7 @@
 import pytest
 
 from contracts.common import Rejected
-from contracts.workflows import Graph, Node, SourceNode
+from contracts.workflows import Edge, Graph, Node, PositionsNode, SourceNode, TriggerNode
 
 
 def test_revision_retry_and_conflict(workflow_setup):
@@ -18,7 +18,7 @@ def test_revision_retry_and_conflict(workflow_setup):
     assert service.get_revision(w.workflow_id, w.revision_id).graph.nodes == ()
 
 
-def test_stored_source_revision_ignores_old_polling_fields_without_rewriting_history(workflow_setup):
+def test_stored_source_revision_rejects_unsupported_graph_fields_without_rewriting_history(workflow_setup):
     import json
 
     service, db, *_ = workflow_setup
@@ -29,10 +29,10 @@ def test_stored_source_revision_ignores_old_polling_fields_without_rewriting_his
         stored = json.dumps(old)
         tx.execute("UPDATE wf_revisions SET data=? WHERE id=?", (stored, rid))
 
-    revision = service.get_revision(wid, rid)
-    assert revision.graph.nodes[0].config == SourceNode("source", "first")
-    run = service.trigger(wid, rid, "old-revision", "manual")
-    assert _finished(service, run.run_id).status == "succeeded"
+    with pytest.raises(Rejected) as rejected:
+        service.get_revision(wid, rid)
+    assert rejected.value.problem.code == "unsupported"
+    assert rejected.value.problem.message == "已保存的工作流数据格式不受支持；原数据保持不变"
     with db.read() as tx:
         assert tx.execute("SELECT data FROM wf_revisions WHERE id=?", (rid,)).fetchone()[0] == stored
 
@@ -49,11 +49,28 @@ def _finished(service, rid):
     pytest.fail("轮次未结束")
 
 
-def _ready(service, graph):
-    w = service.create("图", "create")
+def _with_entry(graph):
+    trigger = next((node.config for node in graph.nodes if isinstance(node.config, TriggerNode)), None)
+    if trigger is None:
+        trigger = TriggerNode("trigger", "entry", "测试入口")
+        starts = tuple(node.node_id for node in graph.nodes if isinstance(node.config, (SourceNode, PositionsNode)))
+        graph = Graph(
+            nodes=(*graph.nodes, Node("__trigger", -200, 0, True, trigger)),
+            edges=(
+                *graph.edges,
+                *(Edge(f"__launch-{node_id}", "__trigger", node_id, "launch") for node_id in starts),
+            ),
+        )
+    return graph, trigger
+
+
+def _ready(service, graph, name="图", create_key="create"):
+    graph, trigger = _with_entry(graph)
+    w = service.create(name, create_key)
     wid = w.workflow_id
     r = service.save(wid, w.revision_id, graph, "save")
     service.control(wid, "resume", "resume")
+    service.resume_trigger(wid, trigger.trigger_id, "resume-trigger")
     service.control(wid, "authorization", "on", True)
     return wid, r.revision_id
 
@@ -76,6 +93,7 @@ def test_complete_batch_and_historical_original_rank(workflow_setup):
         SortTerm,
         TakeNode,
         TradeRule,
+        TriggerNode,
     )
 
     service, _, sources, _, formulas, ledger, execution, clock = workflow_setup
@@ -100,16 +118,20 @@ def test_complete_batch_and_historical_original_rank(workflow_setup):
         TakeNode("take", 2),
         FilterNode("filter", (ScalarCondition("rank", Comparison("eq", 2, None)),), "all"),
         BuyNode("buy", "unit", TradeRule(0, Pricing("ask", rank=1))),
+        TriggerNode("trigger", "entry", "入口"),
     ]
     graph = Graph(
         tuple(Node(str(i), 0, 0, True, c) for i, c in enumerate(cfg)),
         tuple(
-            Edge(str(i), str(a), str(b)) for i, (a, b) in enumerate([(0, 2), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6)])
+            [
+                Edge(str(i), str(a), str(b), "data")
+                for i, (a, b) in enumerate([(0, 2), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6)])
+            ]
+            + [Edge("launch-a", "7", "0", "launch"), Edge("launch-b", "7", "1", "launch")]
         ),
-        plan_seconds=17,
     )
     wid, rev = _ready(service, graph)
-    run = service.trigger(wid, rev, "t", "manual")
+    run = service.trigger(wid, rev, "entry", "manual")
     assert _finished(service, run.run_id).status == "succeeded"
     result = service.results(run.run_id).items[-1]
     (member,) = service.members(result.result_id).items
@@ -132,9 +154,9 @@ def test_complete_batch_and_historical_original_rank(workflow_setup):
     assert rejected.items[0].outputs and service.members(filtered.result_id, 1, 1, rejected=True).items == ()
     assert service.members(filtered.result_id).items == (member,)
     (batch,) = execution.plan_batch.call_args.args
-    assert batch.plan_seconds == 17 and batch.intents[0].deadline == run.deadline
+    assert batch.intents[0].deadline == run.deadline
     assert batch.intents[0].result_id == result.result_id
-    assert service.trigger(wid, rev, "t", "manual").run_id == run.run_id and execution.plan_batch.call_count == 1
+    assert service.trigger(wid, rev, "entry", "manual").run_id == run.run_id and execution.plan_batch.call_count == 1
 
 
 def test_management_routes_use_contract_and_persist_idempotency(workflow_setup):
@@ -157,7 +179,7 @@ def test_management_routes_use_contract_and_persist_idempotency(workflow_setup):
     assert data["paused"] and not data["authorized"]
     assert client.post(url, headers=headers, json={"name": "测试图"}).json() == data
     assert client.get(url).json()["items"] == [data]
-    assert len(client.get("/api/workbench/node-types").json()) == 8
+    assert len(client.get("/api/workbench/node-types").json()) == 9
 
 
 def test_nonfinite_draft_is_located_and_does_not_replace_revision(workflow_setup):

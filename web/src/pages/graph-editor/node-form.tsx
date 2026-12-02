@@ -383,6 +383,19 @@ export function NodeForm({
 }) {
   const c = config;
   switch (c.kind) {
+    case "trigger":
+      return (
+        <Section title="手动入口">
+          <Field label="入口名称" hint="名称可修改；入口身份跨修订保持，复制图时生成新身份。">
+            <Input
+              aria-label="入口名称"
+              value={c.name}
+              onChange={(e) => onChange({ ...c, name: e.target.value })}
+            />
+          </Field>
+          <p className="font-mono text-2xs text-faint">入口 {c.trigger_id}</p>
+        </Section>
+      );
     case "source":
       return (
         <Field

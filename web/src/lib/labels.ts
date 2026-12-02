@@ -49,6 +49,7 @@ export const RESULT_STATUS: Record<NodeResult["status"], [string, Tone]> = {
   expired: ["已过期", "mute"],
   interrupted: ["中断", "warn"],
   failed: ["失败", "fail"],
+  not_participating: ["未参与运行", "mute"],
 };
 
 export const SEND_STATE: Record<Order["send_state"], string> = {
@@ -93,6 +94,7 @@ const RESULT_NOUN: Record<NodeKind, string> = {
   take: "保留",
   buy: "买入意图",
   sell: "卖出意图",
+  trigger: "入口",
 };
 
 /**

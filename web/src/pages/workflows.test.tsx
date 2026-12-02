@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
@@ -9,9 +9,11 @@ import {
   type NodeResult,
   type Plan,
   type PlanDecision,
+  type Revision,
   type Run,
+  type Workflow,
 } from "@/api/workbench";
-import { RunDetail, type NodeCatalog } from "./workflows";
+import { RunDetail, WorkflowDetail, type NodeCatalog } from "./workflows";
 
 const NOW = "2026-11-29T01:30:00+00:00";
 
@@ -20,10 +22,15 @@ const RUN: Run = {
   workflow_id: "wf-1",
   revision_id: "rev-1",
   trigger_id: "trig-1",
+  trigger_key: "manual:one",
   started_at: NOW,
   deadline: "2026-11-29T01:35:00+00:00",
   ended_at: "2026-11-29T01:30:05+00:00",
   status: "succeeded",
+  scope_node_ids: ["n-filter", "n-sort"],
+  run_seconds: 300,
+  result_seconds: 60,
+  plan_seconds: 60,
 };
 
 const CATALOG: NodeCatalog = {
@@ -240,6 +247,7 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
       rejected_total: 0, skipped_total: 0, deadline: RUN.deadline, inputs: [], snapshot_ids: [], problem: null,
       submission_problem: {
         code: "unauthorized", message: "本轮未获提交授权", workflow_id: RUN.workflow_id, node_id: node.node_id,
+        trigger_id: RUN.trigger_id, current_run_id: null,
         expected_revision_id: null, current_revision_id: null, edge_id: null, field: null, formula_id: null,
         output: null, subject: null, line: null, column: null, function: null, parameter: null,
       },
@@ -254,6 +262,87 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
   expect(await screen.findByText("未提交 · 本轮未获提交授权")).toBeInTheDocument();
   expect(screen.getByText("意图已计算")).toBeInTheDocument();
   expect(screen.queryByText("成功", { exact: true })).not.toBeInTheDocument();
+});
+
+it("轮次详情标明入口并将未覆盖节点显示为未参与运行", async () => {
+  const results = vi.spyOn(api, "runResults").mockResolvedValue({
+    items: [
+      {
+        result_id: "res-filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id,
+        status: "not_participating", total: 0, rejected_total: 0, skipped_total: 0,
+        deadline: RUN.deadline, inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
+
+  render(
+    <RunDetail
+      run={RUN}
+      triggerName="买入路径"
+      nodes={[FILTER_NODE]}
+      order={new Map([[FILTER_NODE.node_id, 0]])}
+      stale={false}
+      kindName={(k) => ({ filter: "筛选" }[k] ?? k)}
+      catalog={CATALOG}
+    />,
+  );
+
+  expect(screen.getByText(/入口 买入路径/)).toBeInTheDocument();
+  expect(await screen.findByText("未参与运行")).toBeInTheDocument();
+  expect(results).toHaveBeenCalledWith(RUN.run_id, { limit: 200 }, expect.any(AbortSignal));
+});
+
+it("每个入口的手动运行命令携带自己的稳定触发身份", async () => {
+  const workflow: Workflow = {
+    workflow_id: "wf-2",
+    name: "双入口流程",
+    revision_id: "rev-2",
+    paused: false,
+    authorized: false,
+    archived: false,
+    triggers: [
+      { trigger_id: "entry-a", name: "甲入口", paused: false, authorized: false },
+      { trigger_id: "entry-b", name: "乙入口", paused: false, authorized: false },
+    ],
+  };
+  const revision: Revision = {
+    workflow_id: workflow.workflow_id,
+    revision_id: workflow.revision_id,
+    graph: { nodes: [], edges: [] },
+  };
+  const empty = { items: [], total: 0, refreshed_at: NOW };
+  vi.spyOn(api, "revision").mockResolvedValue(revision);
+  vi.spyOn(api, "nodeTypes").mockResolvedValue([]);
+  vi.spyOn(api, "strategies").mockResolvedValue(empty);
+  vi.spyOn(api, "units").mockResolvedValue(empty);
+  vi.spyOn(api, "formulas").mockResolvedValue(empty);
+  vi.spyOn(api, "workflowRuns").mockResolvedValue(empty);
+  const triggerRun = vi.spyOn(api, "triggerRun").mockResolvedValue({
+    ...RUN,
+    run_id: "run-entry-b",
+    workflow_id: workflow.workflow_id,
+    revision_id: workflow.revision_id,
+    trigger_id: "entry-b",
+  });
+
+  render(
+    <WorkflowDetail
+      wf={workflow}
+      editing={false}
+      onChanged={() => undefined}
+      nav={<div />}
+    />,
+  );
+
+  const entry = (await screen.findByText("乙入口")).closest("li");
+  expect(entry).not.toBeNull();
+  fireEvent.click(within(entry!).getByRole("button", { name: "立即运行" }));
+  await waitFor(() =>
+    expect(triggerRun).toHaveBeenCalledWith(expect.any(String), workflow.workflow_id, workflow.revision_id, "entry-b"),
+  );
+  await waitFor(() => expect(window.location.hash).toBe("#/workflows/wf-2/runs/run-entry-b"));
 });
 
 it("买卖节点区分计算和执行，合并计划也显示在参与节点上", async () => {

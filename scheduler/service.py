@@ -1,5 +1,5 @@
 """
-整图触发与生命周期。每活动轮只有一个推进线程，新触发绝不排队。
+入口触发与生命周期。每个入口最多一个活动轮次，不同入口独立推进且新触发绝不排队。
 """
 
 import logging
@@ -14,28 +14,20 @@ from contracts.execution import Execution
 from contracts.formulas import Formulas, FormulaSnapshot
 from contracts.ledger import Ledger
 from contracts.runtime import UnitOfWork
-from contracts.workflows import Graph, NodeResult, Run, Workflow
-from scheduler.calculation import BEIJING
+from contracts.workflows import NodeResult, Run, TriggerNode, Workflow
 from scheduler.commands import WorkflowCommands, _expected
-from scheduler.graph import analyze, uses
+from scheduler.graph import analyze, summary, uses
 from scheduler.runner import Round
 from scheduler.store import dump, identity, load, revision, run_by_id, workflow
 
-
-def _due(g: Graph, now: datetime) -> bool:
-    current = now.time()
-    for window in g.windows:
-        if window.start <= current < window.end:
-            if g.interval_seconds:
-                start = datetime.combine(now.date(), window.start, BEIJING)
-                return (now - start).total_seconds() % g.interval_seconds == 0
-            return current in g.daily_times
-    return False
+DEFAULT_RUN_SECONDS = 300
+DEFAULT_RESULT_SECONDS = 60
+DEFAULT_PLAN_SECONDS = 60
 
 
 class WorkflowService(WorkflowCommands):
     """
-    工作台单进程运行器。构造不启动调度；由宿主调用 recover、逐秒 tick，退出时 close。
+    工作台单进程运行器。构造不启动调度；由宿主调用 recover、定期 expire，退出时 close。
     """
 
     def __init__(
@@ -52,98 +44,131 @@ class WorkflowService(WorkflowCommands):
         self._lock = RLock()
         self._workers: dict[str, tuple[Thread, Event]] = {}
         self._closed = False
-        self._last_tick: datetime | None = None
 
-    def trigger(self, workflow_id: str, revision_id: str, trigger_id: str, kind: Literal["manual", "scheduled"]) -> Run:
+    def trigger(self, workflow_id: str, revision_id: str, trigger_id: str, key: str) -> Run:
         """
-        原子接纳轮次并固定所有公式。重试返回原轮；手动可在窗口外但不可绕过暂停。
+        原子接纳入口轮次并固定所有依据。重试返回原轮；手动启动不要求自动窗口。
         """
-        slot = None
-        if kind == "scheduled":
-            with self.uow.read() as tx:
-                prior = tx.execute(
-                    "SELECT data FROM wf_runs WHERE workflow=? AND kind=? AND trigger=?",
-                    (workflow_id, kind, trigger_id),
-                ).fetchone()
-            if prior:
-                r = load(Run, prior[0])
-                if r.revision_id != revision_id:
-                    raise Rejected(
-                        Problem(
-                            "revision_conflict", "同一触发身份不可更改修订", workflow_id, revision_id, r.revision_id
-                        )
-                    )
-                return r
-            slot = self.clock.now().astimezone(BEIJING).replace(microsecond=0)
-            trading = self.market.trading_day(slot.date())
-            if trading == "unknown":
-                raise Rejected(Problem("read_failed", "无法判定本次交易日"))
-            if trading != "open":
-                raise Rejected(Problem("blocked", "休市日不自动运行"))
-        return self._admit(workflow_id, revision_id, trigger_id, kind, slot)
+        return self._admit(workflow_id, revision_id, trigger_id, key)
 
     def _admit(
         self,
         workflow_id: str,
         revision_id: str,
         trigger_id: str,
-        kind: Literal["manual", "scheduled"],
-        slot: datetime | None,
+        key: str,
     ) -> Run:
         if not trigger_id.strip():
             raise Rejected(Problem("invalid", "触发身份不能为空"))
+        if not key.strip():
+            raise Rejected(Problem("invalid", "请求身份不能为空", trigger_id=trigger_id))
         with self._lock:
             if self._closed:
                 raise Rejected(Problem("paused", "调度器已关闭"))
             with self.uow.write() as tx:
                 prior = tx.execute(
-                    "SELECT data FROM wf_runs WHERE workflow=? AND kind=? AND trigger=?",
-                    (workflow_id, kind, trigger_id),
+                    "SELECT data FROM wf_runs WHERE workflow=? AND trigger_id=? AND trigger_key=?",
+                    (workflow_id, trigger_id, key),
                 ).fetchone()
                 if prior:
                     r = load(Run, prior[0])
                     if r.revision_id != revision_id:
                         raise Rejected(
                             Problem(
-                                "revision_conflict",
-                                "同一触发身份不可改用另一修订",
-                                workflow_id,
-                                revision_id,
-                                r.revision_id,
+                                "busy",
+                                "同一请求身份不能更改入口或修订",
+                                workflow_id=workflow_id,
+                                expected_revision_id=revision_id,
+                                current_revision_id=r.revision_id,
+                                trigger_id=trigger_id,
+                                current_run_id=r.run_id,
                             )
                         )
                     return r
                 w = workflow(tx, workflow_id)
                 _expected(w, revision_id)
                 if w.archived or w.paused:
-                    raise Rejected(Problem("paused", "图已暂停或归档"))
-                if tx.execute("SELECT 1 FROM wf_runs WHERE workflow=? AND active=1", (workflow_id,)).fetchone():
-                    raise Rejected(Problem("busy", "同图已有进行中轮次"))
+                    raise Rejected(Problem("paused", "图已暂停或归档", workflow_id=workflow_id, trigger_id=trigger_id))
+                control = next((item for item in w.triggers if item.trigger_id == trigger_id), None)
+                if control is None:
+                    raise Rejected(
+                        Problem("not_found", "未找到触发入口", workflow_id=workflow_id, trigger_id=trigger_id)
+                    )
+                if control.paused:
+                    raise Rejected(Problem("paused", "入口已暂停", workflow_id=workflow_id, trigger_id=trigger_id))
+                active = tx.execute(
+                    "SELECT data FROM wf_runs WHERE workflow=? AND trigger_id=? AND active=1",
+                    (workflow_id, trigger_id),
+                ).fetchone()
+                if active:
+                    current = load(Run, active[0])
+                    raise Rejected(
+                        Problem(
+                            "busy",
+                            "该入口已有进行中轮次",
+                            workflow_id=workflow_id,
+                            trigger_id=trigger_id,
+                            current_run_id=current.run_id,
+                        )
+                    )
                 g = revision(tx, workflow_id, revision_id).graph
                 steps = analyze(g)
                 now = self.clock.now()
                 rid = identity()
-                if slot is not None and (now.astimezone(BEIJING).replace(microsecond=0) != slot or not _due(g, slot)):
-                    raise Rejected(Problem("blocked", "不在当前调度格点"))
-                if not steps:
-                    raise Rejected(Problem("invalid", "空图没有可运行节点"))
+                graph_summary = summary(g)
+                scope = next((item for item in graph_summary.triggers if item.trigger_id == trigger_id), None)
+                if scope is None:
+                    raise Rejected(
+                        Problem("not_found", "修订中没有该入口", workflow_id=workflow_id, trigger_id=trigger_id)
+                    )
+                scoped_steps = tuple(
+                    step
+                    for step in steps
+                    if step.node.node_id in scope.node_ids and not isinstance(step.node.config, TriggerNode)
+                )
+                if not scoped_steps:
+                    raise Rejected(
+                        Problem("invalid", "入口没有可运行节点", workflow_id=workflow_id, trigger_id=trigger_id)
+                    )
                 r = Run(
                     rid,
                     workflow_id,
                     revision_id,
                     trigger_id,
+                    key,
                     now,
-                    now + timedelta(seconds=g.run_seconds),
+                    now + timedelta(seconds=DEFAULT_RUN_SECONDS),
                     None,
                     "running",
+                    scope.node_ids,
+                    DEFAULT_RUN_SECONDS,
+                    DEFAULT_RESULT_SECONDS,
+                    DEFAULT_PLAN_SECONDS,
                 )
                 snapshots: dict[str, FormulaSnapshot] = {}
                 states: dict[str, NodeResult] = {}
                 tx.execute(
                     "INSERT INTO wf_runs VALUES (?,?,?,?,?,?,?,?)",
-                    (rid, workflow_id, revision_id, kind, trigger_id, 1, int(w.authorized), dump(r)),
+                    (rid, workflow_id, revision_id, trigger_id, key, 1, 0, dump(r)),
                 )
-                for s in steps:
+                for node in g.nodes:
+                    if node.node_id in scope.node_ids or isinstance(node.config, TriggerNode):
+                        continue
+                    state = NodeResult(
+                        identity(),
+                        rid,
+                        node.node_id,
+                        "not_participating",
+                        0,
+                        r.deadline,
+                        (),
+                        (),
+                        None,
+                    )
+                    tx.execute(
+                        "INSERT INTO wf_results VALUES (?,?,?,?)", (state.result_id, rid, node.node_id, dump(state))
+                    )
+                for s in scoped_steps:
                     keys = []
                     for u in uses(s.node.config):
                         k = dump(u)
@@ -192,44 +217,41 @@ class WorkflowService(WorkflowCommands):
                             stop.set()
             return w
 
-    def tick(self, now: datetime) -> None:
+    def pause_trigger(self, wid: str, trigger_id: str, key: str) -> Workflow:
         """
-        处理当前北京时间秒的格点，不回放上次 tick 后错过的时刻。未知日历显式拒绝。
+        中断目标入口的活动轮次，但不停止同图其他入口的推进线程。
         """
-        at = now.astimezone(BEIJING).replace(microsecond=0)
         with self._lock:
-            if self._closed or self._last_tick is not None and at <= self._last_tick:
-                return
-            self._last_tick = at
-            with self.uow.write() as tx:
-                for (data,) in tx.execute("SELECT data FROM wf_runs WHERE active=1").fetchall():
-                    r = load(Run, data)
-                    if now >= r.deadline:
-                        self._end(tx, r, "timed_out")
-                        if r.run_id in self._workers:
-                            self._workers[r.run_id][1].set()
-                due = []
-                for (data,) in tx.execute("SELECT data FROM wf_workflows ORDER BY id"):
-                    w = load(Workflow, data)
-                    if not w.paused and not w.archived and _due(revision(tx, w.workflow_id, w.revision_id).graph, at):
-                        due.append(w)
-            if not due:
-                return
-            trading = self.market.trading_day(at.date())
-            if trading == "unknown":
-                raise Rejected(Problem("read_failed", "无法判定本次交易日"))
-            if trading == "closed":
-                return
-            for w in due:
-                try:
-                    self._admit(w.workflow_id, w.revision_id, at.isoformat(), "scheduled", at)
-                except Rejected as exc:
-                    if exc.problem.code not in ("busy", "revision_conflict", "paused", "blocked"):
-                        raise
+            w = super().pause_trigger(wid, trigger_id, key)
+            with self.uow.read() as tx:
+                for run_id, (_, stop) in self._workers.items():
+                    run = run_by_id(tx, run_id)
+                    if run.workflow_id == wid and run.trigger_id == trigger_id and run.status == "interrupted":
+                        stop.set()
+            return w
+
+    def resume_trigger(self, wid: str, trigger_id: str, key: str) -> Workflow:
+        """
+        恢复入口仅影响后续接纳，不重放暂停前的等待轮次。
+        """
+        with self._lock:
+            return super().resume_trigger(wid, trigger_id, key)
+
+    def expire(self, now: datetime) -> None:
+        """
+        宿主周期只使已到期限的活动轮次超时，不接纳或补跑任何触发。
+        """
+        with self._lock, self.uow.write() as tx:
+            for (data,) in tx.execute("SELECT data FROM wf_runs WHERE active=1").fetchall():
+                run = load(Run, data)
+                if now >= run.deadline:
+                    self._end(tx, run, "timed_out")
+                    if run.run_id in self._workers:
+                        self._workers[run.run_id][1].set()
 
     def recover(self, trading_date: date) -> None:
         """
-        重启只恢复未来调度；原单另由执行方核对，不因业务日期切换而释放。
+        重启中断活动轮次、清空提交许可并保留入口控制配置；不补跑历史触发。
         """
         with self._lock, self.uow.write() as tx:
             for _, stop in self._workers.values():
@@ -239,10 +261,19 @@ class WorkflowService(WorkflowCommands):
                 self._interrupt(tx, w.workflow_id)
                 self.execution.invalidate_unsent(tx, w.workflow_id, "重启")
                 tx.execute(
-                    "UPDATE wf_workflows SET data=? WHERE id=?", (dump(replace(w, authorized=False)), w.workflow_id)
+                    "UPDATE wf_workflows SET data=? WHERE id=?",
+                    (
+                        dump(
+                            replace(
+                                w,
+                                authorized=False,
+                                triggers=tuple(replace(trigger, authorized=False) for trigger in w.triggers),
+                            )
+                        ),
+                        w.workflow_id,
+                    ),
                 )
             tx.execute("UPDATE wf_runs SET permitted=0")
-            self._last_tick = self.clock.now().astimezone(BEIJING).replace(microsecond=0)
 
     def close(self) -> None:
         """

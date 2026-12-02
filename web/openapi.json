@@ -990,7 +990,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Validation"
+                  "$ref": "#/components/schemas/GraphValidation"
                 }
               }
             }
@@ -1343,6 +1343,180 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Page_Run_"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/workflows/{workflow_id}/triggers/{trigger_id}/pause": {
+      "post": {
+        "operationId": "pause_trigger",
+        "tags": [
+          "P04"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "trigger_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workflow"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/workflows/{workflow_id}/triggers/{trigger_id}/resume": {
+      "post": {
+        "operationId": "resume_trigger",
+        "tags": [
+          "P04"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "trigger_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workflow"
                 }
               }
             }
@@ -6910,12 +7084,21 @@
           "target_node_id": {
             "title": "Target Node Id",
             "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "launch",
+              "data"
+            ],
+            "title": "Kind",
+            "type": "string"
           }
         },
         "required": [
           "edge_id",
           "source_node_id",
-          "target_node_id"
+          "target_node_id",
+          "kind"
         ],
         "title": "Edge",
         "type": "object"
@@ -7325,7 +7508,7 @@
         "type": "object"
       },
       "Graph-Input": {
-        "description": "整图一次保存，整轮、实时结果和未发计划的最长时长分别以秒计。",
+        "description": "整图一次保存；显式触发节点通过启动连线选择本轮起点，后续只沿数据连线推进。",
         "properties": {
           "nodes": {
             "items": {
@@ -7340,50 +7523,6 @@
             },
             "title": "Edges",
             "type": "array"
-          },
-          "windows": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/Window"
-            },
-            "title": "Windows",
-            "type": "array"
-          },
-          "interval_seconds": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Interval Seconds"
-          },
-          "daily_times": {
-            "default": [],
-            "items": {
-              "format": "time",
-              "type": "string"
-            },
-            "title": "Daily Times",
-            "type": "array"
-          },
-          "run_seconds": {
-            "default": 300,
-            "title": "Run Seconds",
-            "type": "integer"
-          },
-          "result_seconds": {
-            "default": 60,
-            "title": "Result Seconds",
-            "type": "integer"
-          },
-          "plan_seconds": {
-            "default": 60,
-            "title": "Plan Seconds",
-            "type": "integer"
           }
         },
         "required": [
@@ -7394,7 +7533,7 @@
         "type": "object"
       },
       "Graph-Output": {
-        "description": "整图一次保存，整轮、实时结果和未发计划的最长时长分别以秒计。",
+        "description": "整图一次保存；显式触发节点通过启动连线选择本轮起点，后续只沿数据连线推进。",
         "properties": {
           "nodes": {
             "items": {
@@ -7409,50 +7548,6 @@
             },
             "title": "Edges",
             "type": "array"
-          },
-          "windows": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/Window"
-            },
-            "title": "Windows",
-            "type": "array"
-          },
-          "interval_seconds": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Interval Seconds"
-          },
-          "daily_times": {
-            "default": [],
-            "items": {
-              "format": "time",
-              "type": "string"
-            },
-            "title": "Daily Times",
-            "type": "array"
-          },
-          "run_seconds": {
-            "default": 300,
-            "title": "Run Seconds",
-            "type": "integer"
-          },
-          "result_seconds": {
-            "default": 60,
-            "title": "Result Seconds",
-            "type": "integer"
-          },
-          "plan_seconds": {
-            "default": 60,
-            "title": "Plan Seconds",
-            "type": "integer"
           }
         },
         "required": [
@@ -7460,6 +7555,54 @@
           "edges"
         ],
         "title": "Graph",
+        "type": "object"
+      },
+      "GraphValidation": {
+        "additionalProperties": false,
+        "description": "图校验通过后的入口范围及未参与运行节点，供编辑器即时标示。",
+        "properties": {
+          "valid": {
+            "const": true,
+            "description": "整份输入合法，尚未保存或提交",
+            "title": "Valid",
+            "type": "boolean"
+          },
+          "trigger_scopes": {
+            "description": "入口身份及本轮覆盖节点",
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Trigger Scopes",
+            "type": "array"
+          },
+          "unscoped_node_ids": {
+            "description": "未连接任何入口、本轮不参与的节点",
+            "items": {
+              "type": "string"
+            },
+            "title": "Unscoped Node Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "valid",
+          "trigger_scopes",
+          "unscoped_node_ids"
+        ],
+        "title": "GraphValidation",
         "type": "object"
       },
       "InputSpec": {
@@ -7802,6 +7945,9 @@
       "NodeConfig-Input": {
         "anyOf": [
           {
+            "$ref": "#/components/schemas/TriggerNode"
+          },
+          {
             "$ref": "#/components/schemas/SourceNode"
           },
           {
@@ -7829,6 +7975,9 @@
       },
       "NodeConfig-Output": {
         "anyOf": [
+          {
+            "$ref": "#/components/schemas/TriggerNode"
+          },
           {
             "$ref": "#/components/schemas/SourceNode"
           },
@@ -7883,7 +8032,8 @@
               "timed_out",
               "expired",
               "interrupted",
-              "failed"
+              "failed",
+              "not_participating"
             ],
             "title": "Status",
             "type": "string"
@@ -9473,6 +9623,30 @@
             "default": null,
             "title": "Current Revision Id"
           },
+          "trigger_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Trigger Id"
+          },
+          "current_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Current Run Id"
+          },
           "node_id": {
             "anyOf": [
               {
@@ -9754,7 +9928,7 @@
         "type": "object"
       },
       "Run": {
-        "description": "同触发重复请求返回原 run_id。",
+        "description": "同入口重复命令返回原 run_id；轮次固定原修订、入口范围、接纳时刻和期限策略。",
         "properties": {
           "run_id": {
             "title": "Run Id",
@@ -9770,6 +9944,10 @@
           },
           "trigger_id": {
             "title": "Trigger Id",
+            "type": "string"
+          },
+          "trigger_key": {
+            "title": "Trigger Key",
             "type": "string"
           },
           "started_at": {
@@ -9805,6 +9983,25 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "scope_node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scope Node Ids",
+            "type": "array"
+          },
+          "run_seconds": {
+            "title": "Run Seconds",
+            "type": "integer"
+          },
+          "result_seconds": {
+            "title": "Result Seconds",
+            "type": "integer"
+          },
+          "plan_seconds": {
+            "title": "Plan Seconds",
+            "type": "integer"
           }
         },
         "required": [
@@ -9812,10 +10009,15 @@
           "workflow_id",
           "revision_id",
           "trigger_id",
+          "trigger_key",
           "started_at",
           "deadline",
           "ended_at",
-          "status"
+          "status",
+          "scope_node_ids",
+          "run_seconds",
+          "result_seconds",
+          "plan_seconds"
         ],
         "title": "Run",
         "type": "object"
@@ -10651,12 +10853,73 @@
             "description": "界面展示的已保存修订，不接受草稿",
             "title": "Revision Id",
             "type": "string"
+          },
+          "trigger_id": {
+            "description": "稳定触发入口身份",
+            "minLength": 1,
+            "title": "Trigger Id",
+            "type": "string"
           }
         },
         "required": [
-          "revision_id"
+          "revision_id",
+          "trigger_id"
         ],
         "title": "Trigger",
+        "type": "object"
+      },
+      "TriggerControl": {
+        "description": "一个触发入口的控制状态；本阶段入口提交授权固定为否。",
+        "properties": {
+          "trigger_id": {
+            "title": "Trigger Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "authorized": {
+            "title": "Authorized",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "trigger_id",
+          "name",
+          "paused",
+          "authorized"
+        ],
+        "title": "TriggerControl",
+        "type": "object"
+      },
+      "TriggerNode": {
+        "description": "手动运行入口；入口身份跨修订保持，名称只用于展示。",
+        "properties": {
+          "kind": {
+            "const": "trigger",
+            "title": "Kind",
+            "type": "string"
+          },
+          "trigger_id": {
+            "title": "Trigger Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "trigger_id",
+          "name"
+        ],
+        "title": "TriggerNode",
         "type": "object"
       },
       "Unassigned": {
@@ -10797,27 +11060,6 @@
         "title": "Validation",
         "type": "object"
       },
-      "Window": {
-        "description": "北京时间左闭右开窗口。",
-        "properties": {
-          "start": {
-            "format": "time",
-            "title": "Start",
-            "type": "string"
-          },
-          "end": {
-            "format": "time",
-            "title": "End",
-            "type": "string"
-          }
-        },
-        "required": [
-          "start",
-          "end"
-        ],
-        "title": "Window",
-        "type": "object"
-      },
       "Workflow": {
         "description": "当前保存身份及控制状态；暂停、授权和归档分别表达。",
         "properties": {
@@ -10844,6 +11086,14 @@
           "archived": {
             "title": "Archived",
             "type": "boolean"
+          },
+          "triggers": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TriggerControl"
+            },
+            "title": "Triggers",
+            "type": "array"
           }
         },
         "required": [
