@@ -12,7 +12,7 @@ from pydantic.json_schema import JsonSchemaMode
 
 from contracts.common import Page, Problem
 from contracts.data import Strategy
-from contracts.execution import Batch, BookedFill, Order, OrderEvidence, Plan
+from contracts.execution import Batch, BookedFill, Order, OrderEvidence, Plan, PlanCancellationConflict
 from contracts.formulas import Definition, FormulaSnapshot, Reference
 from contracts.ledger import AccountSnapshot, ExternalTrade, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
 from contracts.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
@@ -45,6 +45,7 @@ class Operation:
     paged: bool = False
     filters: tuple[str, ...] = ()
     flags: tuple[str, ...] = ()
+    conflict: type[Problem] = Problem
 
 
 OPERATIONS = (
@@ -120,6 +121,7 @@ OPERATIONS = (
     ),
     Operation("P06", "get_plan", "get", "/plans/{plan_id}", Plan),
     Operation("P06", "confirm_plan", "post", "/plans/{plan_id}/confirm", Order),
+    Operation("P06", "cancel_plan", "post", "/plans/{plan_id}/cancel", Plan, conflict=PlanCancellationConflict),
     Operation(
         "P06",
         "list_orders",
@@ -169,7 +171,10 @@ def openapi_contract() -> dict[str, Any]:
     """
     返回可序列化的 OpenAPI 3.1 文档，供前端替身、各线真实路由与集成验证共用。
     """
-    adapters: dict[tuple[Any, JsonSchemaMode], TypeAdapter[Any]] = {(Problem, "serialization"): TypeAdapter(Problem)}
+    adapters: dict[tuple[Any, JsonSchemaMode], TypeAdapter[Any]] = {
+        (Problem, "serialization"): TypeAdapter(Problem),
+        (PlanCancellationConflict, "serialization"): TypeAdapter(PlanCancellationConflict),
+    }
     for op in OPERATIONS:
         adapters[op.response, "serialization"] = TypeAdapter(op.response)
         if op.body is not None:
@@ -211,7 +216,7 @@ def openapi_contract() -> dict[str, Any]:
             "responses": {
                 "200": {"description": "已完成", **content(op.response)},
                 **{
-                    code: {"description": label, **content(Problem)}
+                    code: {"description": label, **content(op.conflict if code == "409" else Problem)}
                     for code, label in [
                         ("404", "身份不存在"),
                         ("409", "状态或修订冲突"),

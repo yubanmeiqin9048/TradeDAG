@@ -6,6 +6,7 @@ from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, DatabaseError, OperationalError
 from threading import Event, Lock, Thread
@@ -63,7 +64,7 @@ def _schema(tx: Connection) -> None:
 
 
 def _problem(problem: Problem, status: int) -> JSONResponse:
-    return JSONResponse(jsonable_encoder(problem), status_code=status)
+    return JSONResponse(jsonable_encoder(problem, custom_encoder={Decimal: str}), status_code=status)
 
 
 @contextmanager

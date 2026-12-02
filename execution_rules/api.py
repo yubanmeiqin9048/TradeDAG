@@ -76,10 +76,11 @@ def router(execution: WorkbenchExecution) -> APIRouter:
             if expired:
                 # 只读的最近失效视图：仍返回 invalid 状态，按截止时间倒序便于配合 limit。
                 criteria.pop("status", None)
-                recent = PLANS.select(tx, **criteria, status="invalid", reason=EXPIRED_REASON)
-                plans = tuple(sorted(recent, key=lambda p: p.deadline, reverse=True))
-            else:
-                plans = PLANS.select(tx, **criteria)
+                criteria.update(status="invalid", reason=EXPIRED_REASON)
+            plans = PLANS.select(tx, **criteria)
+            if criteria.get("status") == "invalid":
+                # 待处理页面按原截止时间查看最近失效计划，包含人工取消；分页前排序。
+                plans = tuple(sorted(reversed(plans), key=lambda p: p.deadline, reverse=True))
             return page(plans, offset, limit)
 
     api.add_api_route("/plans/{plan_id}", execution.get_plan, methods=["GET"], operation_id="get_plan")
@@ -87,6 +88,10 @@ def router(execution: WorkbenchExecution) -> APIRouter:
     @api.post("/plans/{plan_id}/confirm", operation_id="confirm_plan", dependencies=[Depends(_no_body)])
     def confirm_plan(plan_id: str, key: Key) -> Order:
         return execution.confirm_plan(plan_id)
+
+    @api.post("/plans/{plan_id}/cancel", operation_id="cancel_plan", dependencies=[Depends(_no_body)])
+    def cancel_plan(plan_id: str, key: Key) -> Plan:
+        return execution.cancel_plan(plan_id)
 
     @api.get("/orders", operation_id="list_orders")
     def list_orders(

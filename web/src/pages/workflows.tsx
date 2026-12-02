@@ -1154,7 +1154,7 @@ export function RunDetail({
       offset += page.items.length;
       if (offset >= page.total || !page.items.length) return plansByNode;
     }
-  }, [run.run_id, hasTrades]);
+  }, [run.run_id, hasTrades], { topics: ["plans", "runs"] });
   const [selected, setSelected] = useState<string>();
   const list = [...(results.data?.items ?? [])].sort(
     (a, b) =>
