@@ -59,13 +59,13 @@ export function Canvas({
   kindName: (kind: string) => string;
   summary: (nodeId: string) => string;
   selection: Selection;
-  /** 有本地或后端问题的节点与连线标识。 */
-  flagged: Set<string>;
-  /** 当前草稿中未参与运行的节点。 */
+  /** 草稿校验定位到的节点与连线。 */
+  flagged?: Set<string>;
+  /** 草稿可达性或指定轮次的结果标记。 */
   overlay?: Map<string, Overlay>;
-  onSelect: (s: Selection) => void;
-  onMove: (id: string, x: number, y: number) => void;
-  onConnect: (source: string, target: string) => void;
+  onSelect?: (s: Selection) => void;
+  onMove?: (id: string, x: number, y: number) => void;
+  onConnect?: (source: string, target: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
@@ -78,9 +78,14 @@ export function Canvas({
     st: number;
     moved: boolean;
   }>();
-  const byId = new Map(graph.nodes.map((n) => [n.node_id, n]));
-  const width = Math.max(720, ...graph.nodes.map((n) => n.x + NODE_W + PAD));
-  const height = Math.max(360, ...graph.nodes.map((n) => n.y + NODE_H + PAD));
+  const left = Math.min(0, ...graph.nodes.map(n => n.x));
+  const top = Math.min(0, ...graph.nodes.map(n => n.y));
+  const nodes = left || top
+    ? graph.nodes.map(n => ({ ...n, x: n.x - left, y: n.y - top }))
+    : graph.nodes;
+  const byId = new Map(nodes.map((n) => [n.node_id, n]));
+  const width = Math.max(720, ...nodes.map((n) => n.x + NODE_W + PAD));
+  const height = Math.max(360, ...nodes.map((n) => n.y + NODE_H + PAD));
 
   /** 指针位置换算为图坐标（已除去缩放）。 */
   const at = (e: PointerEvent) => {
@@ -107,11 +112,11 @@ export function Canvas({
 
   const fit = () => {
     const el = ref.current;
-    if (!el || !graph.nodes.length) return;
-    const x0 = Math.min(...graph.nodes.map((n) => n.x)) - 24;
-    const y0 = Math.min(...graph.nodes.map((n) => n.y)) - 24;
-    const x1 = Math.max(...graph.nodes.map((n) => n.x)) + NODE_W + 24;
-    const y1 = Math.max(...graph.nodes.map((n) => n.y)) + NODE_H + 24;
+    if (!el || !nodes.length || !el.clientWidth || !el.clientHeight) return;
+    const x0 = Math.min(...nodes.map((n) => n.x)) - 24;
+    const y0 = Math.min(...nodes.map((n) => n.y)) - 24;
+    const x1 = Math.max(...nodes.map((n) => n.x)) + NODE_W + 24;
+    const y1 = Math.max(...nodes.map((n) => n.y)) + NODE_H + 24;
     const z = Math.min(
       1,
       clamp(Math.min(el.clientWidth / (x1 - x0), el.clientHeight / (y1 - y0))),
@@ -145,7 +150,7 @@ export function Canvas({
   }, [zoom]);
 
   const end = () => {
-    if (pan && !pan.moved) onSelect(undefined);
+    if (pan && !pan.moved) onSelect?.(undefined);
     setDrag(undefined);
     setLink(undefined);
     setPan(undefined);
@@ -169,7 +174,7 @@ export function Canvas({
             return;
           }
           const p = at(e);
-          if (drag) onMove(drag.id, snap(p.x - drag.dx), snap(p.y - drag.dy));
+          if (drag) onMove?.(drag.id, snap(p.x - drag.dx), snap(p.y - drag.dy));
           else if (link) setLink({ ...link, x: p.x, y: p.y });
         }}
         onPointerUp={end}
@@ -210,15 +215,15 @@ export function Canvas({
                 if (!a || !b) return null;
                 const on =
                   selection && "edge" in selection && selection.edge === e.edge_id;
-                const bad = flagged.has(e.edge_id);
+                const bad = flagged?.has(e.edge_id);
                 const d = curve(a.x + NODE_W, a.y + NODE_H / 2, b.x, b.y + NODE_H / 2);
                 return (
                   <g
                     key={e.edge_id}
-                    className="pointer-events-auto cursor-pointer"
+                    className={onConnect ? "pointer-events-auto cursor-pointer" : undefined}
                     onPointerDown={(ev) => {
                       ev.stopPropagation();
-                      onSelect({ edge: e.edge_id });
+                      onSelect?.({ edge: e.edge_id });
                     }}
                   >
                     <path d={d} stroke="transparent" strokeWidth={12} fill="none" />
@@ -252,18 +257,19 @@ export function Canvas({
                   );
                 })()}
             </svg>
-            {graph.nodes.map((n) => {
+            {nodes.map((n) => {
               const kind = n.config.kind;
               const on =
                 selection && "node" in selection && selection.node === n.node_id;
-              const bad = flagged.has(n.node_id);
+              const bad = flagged?.has(n.node_id);
               const res = overlay?.get(n.node_id);
               return (
                 <div
                   key={n.node_id}
                   style={{ left: n.x, top: n.y, width: NODE_W, height: NODE_H }}
                   className={cn(
-                    "absolute flex cursor-grab touch-none flex-col justify-center gap-0.5 rounded-md border border-input bg-card pr-3 pl-4 shadow-md shadow-black/30 select-none hover:border-muted-foreground/60 active:cursor-grabbing",
+                    "absolute flex touch-none flex-col justify-center gap-0.5 rounded-md border border-input bg-card pr-3 pl-4 shadow-md shadow-black/30 select-none",
+                    onMove && "cursor-grab hover:border-muted-foreground/60 active:cursor-grabbing",
                     "before:absolute before:inset-y-2 before:left-1.5 before:w-[3px] before:rounded-full before:content-['']",
                     stripe(kind),
                     !n.enabled && "opacity-50",
@@ -273,12 +279,14 @@ export function Canvas({
                   )}
                   onPointerDown={(e) => {
                     e.stopPropagation();
-                    const p = at(e);
-                    setDrag({ id: n.node_id, dx: p.x - n.x, dy: p.y - n.y });
-                    onSelect({ node: n.node_id });
+                    if (onMove) {
+                      const p = at(e);
+                      setDrag({ id: n.node_id, dx: p.x - n.x, dy: p.y - n.y });
+                    }
+                    onSelect?.({ node: n.node_id });
                   }}
                   onPointerUp={() =>
-                    link && link.from !== n.node_id && onConnect(link.from, n.node_id)
+                    link && link.from !== n.node_id && onConnect?.(link.from, n.node_id)
                   }
                 >
                   {kind !== "trigger" && (
@@ -308,7 +316,7 @@ export function Canvas({
                       </Badge>
                     </span>
                   )}
-                  {!isTerminal(kind) && (
+                  {onConnect && !isTerminal(kind) && (
                     <span
                       title={kind === "trigger" ? "拖到来源或持仓建立启动连线" : "拖到下游节点建立数据连线"}
                       className="absolute top-1/2 -right-[7px] size-3.5 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-primary bg-primary/40 hover:bg-primary"
@@ -324,7 +332,7 @@ export function Canvas({
             })}
           </div>
         </div>
-        {!graph.nodes.length && (
+        {!graph.nodes.length && onConnect && (
           <p className="pointer-events-none absolute inset-0 grid place-items-center text-xs text-faint">
             从上方添加节点，再从节点右侧端口拖线连接
           </p>
