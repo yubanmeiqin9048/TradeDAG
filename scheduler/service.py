@@ -19,8 +19,8 @@ from contracts.workflows import (
     Entry,
     Graph,
     NodeResult,
-    Revision,
     Run,
+    SavedRevision,
     ScheduleSkip,
     TriggerNode,
     UncheckedRange,
@@ -225,7 +225,7 @@ class WorkflowService(WorkflowCommands):
             self._wake_interrupted()
         return result
 
-    def save(self, wid: str, expected_revision_id: str, graph: Graph, key: str) -> Revision:
+    def save(self, wid: str, expected_revision_id: str, graph: Graph, key: str) -> SavedRevision:
         """
         保存新修订，唤醒因入口删除而中断的等待轮次。
         """

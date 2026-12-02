@@ -63,7 +63,11 @@ def test_history_keeps_original_revision_formula_and_members_after_reopen(tmp_pa
             run_path = f"runs/{run['run_id']}"
             history = s.call("GET", run_path)
             assert (history["entry_id"], history["revision_id"]) == (run["entry_id"], rev["revision_id"])
-            assert s.call("GET", f"{revisions}/{history['revision_id']}") == rev
+            assert s.call("GET", f"{revisions}/{history['revision_id']}") == {
+                "workflow_id": w["workflow_id"],
+                "revision_id": rev["revision_id"],
+                "graph": rev["graph"],
+            }
             results = s.call("GET", run_path + "/results")["items"]
             assert {r["node_id"] for r in results} == set(history["node_ids"]) == {"shared", "sort"}
             result = next(r for r in results if r["node_id"] == "sort")

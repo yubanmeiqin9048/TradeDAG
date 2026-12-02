@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import timedelta
 from threading import Event
 from time import monotonic, sleep
@@ -7,7 +8,7 @@ import pytest
 
 from contracts.common import Rejected, Security
 from contracts.data import SourceResult
-from contracts.workflows import Edge, Graph, ManualSchedule, Node, SetNode, SourceNode, TriggerNode
+from contracts.workflows import DailySchedule, Edge, Graph, ManualSchedule, Node, SetNode, SourceNode, TriggerNode
 from scheduler.service import WorkflowService
 from scheduler.store import SubmissionGate
 from storage.workbench import WorkbenchDatabase
@@ -224,6 +225,24 @@ def test_concurrent_revision_only_one_wins(workflow_setup):
     with ThreadPoolExecutor(2) as pool:
         revisions = list(pool.map(save, ["1", "2"]))
     assert sorted(revisions) == sorted([svc.get_workflow(w.workflow_id).revision_id, "revision_conflict"])
+
+
+def test_saving_layout_during_scheduled_second_preserves_entry_eligibility(workflow_setup):
+    svc, *_, clock = workflow_setup
+    wid, rev = _ready(svc, Graph((_node("source", "once"),), ()))
+    graph = svc.get_revision(wid, rev).graph
+    entry, src = graph.nodes
+    assert isinstance(entry.config, TriggerNode)
+    due = clock.now() + timedelta(seconds=5)
+    schedule = DailySchedule("daily", due.strftime("%H:%M:%S"))
+    graph = replace(graph, nodes=(replace(entry, config=replace(entry.config, schedule=schedule)), src))
+    scheduled = svc.save(wid, rev, graph, "setup")
+    clock.now.return_value = due
+    saved = svc.save(wid, scheduled.revision_id, replace(graph, nodes=(graph.nodes[0], replace(src, x=80))), "layout")
+    assert saved.affected_entries == ()
+    svc.tick(due)
+    (run,) = svc.list_runs(wid).items
+    assert (run.revision_id, run.entry_id, run.scheduled_at) == (saved.revision_id, "entry", due)
 
 
 def test_unauthorized_trade_results_appear_while_observer_waits(workflow_setup):

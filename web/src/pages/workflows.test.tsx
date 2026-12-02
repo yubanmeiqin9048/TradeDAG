@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import {
   api,
+  type EntryImpact,
   type FormulaSnapshot,
   type GraphNode,
   type Member,
@@ -12,6 +13,7 @@ import {
   type Run,
 } from "@/api/workbench";
 import { ApiError } from "@/api/client";
+import { GraphEditor } from "./graph-editor";
 import { RunDetail, WorkflowsPage, type NodeCatalog } from "./workflows";
 
 const NOW = "2026-11-29T01:30:00+00:00";
@@ -527,7 +529,8 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
       schedule:entry.config.schedule,next_scheduled_at:null,schedule_problem:null,current_run_id:null,
       last_unchecked:null,latest_skip:null,skip_count:0}];
     rev={...rev,revision_id:"r2",graph:{nodes:[source,{...entry,config:entry.config}],edges:body.graph.edges}};
-    return rev;
+    return {...rev, affected_entries: [{workflow_id:"graph", workflow_name:wf.name,
+      entry_id:entry.node_id, entry_name:"开盘检查", change:"created" as const}]};
   });
   save.mockRejectedValueOnce(new ApiError(422, {
     code: "invalid", message: "来源策略不在目录中", node_id: "src", field: "strategy_id",
@@ -570,10 +573,15 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   const port=screen.getByTitle("拖到来源或持仓建立启动连线");
   fireEvent.pointerDown(port);
   fireEvent.pointerUp(screen.getByText("竞价长龙",{exact:true}));
+  const confirm = vi.spyOn(window, "confirm");
   fireEvent.click(screen.getByRole("button",{name:"保存为新修订"}));
   expect(await screen.findByText(/后端：来源策略不在目录中/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "保存为新修订" }));
   await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  const impact = within(await screen.findByRole("region", {name: "已保存的入口影响"}));
+  expect(impact.getByText(/开盘检查/)).toBeInTheDocument();
+  expect(impact.getByText(/暂停且未授权/)).toBeInTheDocument();
+  expect(confirm).not.toHaveBeenCalled();
   const entryId=control[0].entry_id;
   expect(rev.graph.edges).toMatchObject([{kind:"start",source_node_id:entryId,target_node_id:"src"}]);
   fireEvent.click(screen.getByRole("button",{name:"关闭"}));
@@ -596,4 +604,44 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   await waitFor(()=>expect(trigger).toHaveBeenCalledWith(expect.any(String),"graph",entryId,"r2"));
   expect(await screen.findByText(/入口 开盘检查 · 轮次/)).toBeInTheDocument();
   window.location.hash="";
+});
+
+it("复制入口并删除原入口时，在同一次保存前说明两者的运行影响", async () => {
+  const wf = { workflow_id: "w", name: "盘中", revision_id: "r", paused: false, authorized: true, archived: false };
+  const source: GraphNode = { node_id: "src", x: 240, y: 0, enabled: true,
+    config: { kind: "source", strategy_id: "auction_long" } };
+  const entry: GraphNode = { node_id: "original", x: 0, y: 0, enabled: true,
+    config: { kind: "trigger", name: "观察", schedule: { mode: "manual" }, run_seconds: 300, result_seconds: 60, plan_seconds: 60 } };
+  const edge = { edge_id: "start", kind: "start" as const, source_node_id: "original", target_node_id: "src" };
+  const revision = { workflow_id: "w", revision_id: "r", graph: { nodes: [entry, source], edges: [edge] } };
+  const empty = { items: [], total: 0, refreshed_at: NOW };
+  vi.spyOn(api, "units").mockResolvedValue(empty);
+  vi.spyOn(api, "strategies").mockResolvedValue(empty);
+  vi.spyOn(api, "formulas").mockResolvedValue(empty);
+  const affected: EntryImpact[] = [
+    { workflow_id: "w", workflow_name: "盘中", entry_id: "original", entry_name: "观察", change: "deleted" },
+    { workflow_id: "w", workflow_name: "盘中", entry_id: "copy", entry_name: "观察 副本", change: "created" },
+  ];
+  vi.spyOn(api, "revisionImpact").mockResolvedValue(affected);
+  const save = vi.spyOn(api, "saveRevision").mockResolvedValue({ ...revision, revision_id: "r2", affected_entries: affected });
+  const authorize = vi.spyOn(api, "authorizeEntry");
+  const confirm = vi.spyOn(window, "confirm");
+  render(<GraphEditor wf={wf} revision={revision} nodeTypes={[]} onSaved={() => {}} onClose={() => {}} />);
+  fireEvent.pointerDown(screen.getByText("观察", { exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "复制入口" }));
+  fireEvent.pointerDown(screen.getByText("观察", { exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "删除节点" }));
+  const preview = within(await screen.findByRole("region", { name: "保存影响预览" }));
+  expect(preview.getByText(/中断活动轮次并使未发送计划失效/)).toBeInTheDocument();
+  expect(preview.getByText(/暂停且未授权/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "保存为新修订" }));
+  expect(await screen.findByRole("region", { name: "已保存的入口影响" })).toBeInTheDocument();
+  expect(save).toHaveBeenCalledTimes(1);
+  const { graph, expected_revision_id } = save.mock.calls[0][2];
+  const copy = graph.nodes.find(n => n.config.kind === "trigger")!;
+  expect(copy.node_id).not.toBe("original");
+  expect(graph.edges).toMatchObject([{ kind: "start", source_node_id: copy.node_id, target_node_id: "src" }]);
+  expect(expected_revision_id).toBe("r");
+  expect(authorize).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
 });

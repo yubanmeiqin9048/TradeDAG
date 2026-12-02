@@ -3,14 +3,17 @@
  * 后端校验不落库，保存带预期修订，他人先存时返回 revision_conflict，不覆盖。
  */
 import { Plus, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   api,
+  type EntryImpact,
   type NodeType,
   type Revision,
   type Workflow,
 } from "@/api/workbench";
+import { newCommandKey } from "@/api/client";
+import { EntryImpactPreview, EntryImpactSummary } from "@/components/entry-impact";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -87,6 +90,10 @@ export function GraphEditor({
   const [graph, setGraph] = useState(base);
   // 保存后留在编辑器：底稿修订与“已保存”基线由编辑器自己推进，不随父组件重挂载。
   const [revId, setRevId] = useState(revision.revision_id);
+  const [savedImpact, setSavedImpact] = useState<EntryImpact[]>();
+  const preview = useCallback(() => api.revisionImpact(newCommandKey(), wf.workflow_id, {
+    expected_revision_id: revId, graph,
+  }), [wf.workflow_id, revId, graph]);
   const [baseline, setBaseline] = useState(() => JSON.stringify(base));
   const [sel, setSel] = useState<Selection>();
   const [checked, setChecked] = useState<string>();
@@ -249,6 +256,7 @@ export function GraphEditor({
     });
     if (!saved) return;
     setRevId(saved.revision_id);
+    setSavedImpact(saved.affected_entries);
     setBaseline(json);
     setChecked(json);
     onSaved();
@@ -315,12 +323,14 @@ export function GraphEditor({
           </div>
         }
       />
+      {dirty && issues.length === 0 && <EntryImpactPreview load={preview} />}
+      {!dirty && savedImpact && <EntryImpactSummary entries={savedImpact} saved />}
       {(issues.length > 0 || problem) && (
         <ul className="flex flex-col gap-1 border-b bg-destructive/5 px-4 py-2.5">
           {problem && (
             <li className="text-2xs text-fail-fg">
               {conflict
-                ? "保存前已有新修订，本草稿未写入。关闭编辑器载入最新修订后再改。"
+                ? `预期修订 ${revId}，当前修订 ${problem.current_revision_id}。关闭编辑器载入最新修订后再改。`
                 : `后端：${problem.message}`}
               {problem.field && !conflict && (
                 <span className="ml-1.5 font-mono text-faint">

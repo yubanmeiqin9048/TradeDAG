@@ -10,6 +10,19 @@ from typing import Annotated, Literal, Protocol
 from pydantic import Field
 
 
+@dataclass(frozen=True)
+class EntryImpact:
+    """
+    定位一次图或公式保存影响的入口，同名入口按工作流和节点身份区分。
+    """
+
+    workflow_id: Annotated[str, Field(description="入口所属工作流身份")]
+    workflow_name: Annotated[str, Field(description="保存时的工作流名称")]
+    entry_id: Annotated[str, Field(description="跨修订稳定的入口身份")]
+    entry_name: Annotated[str, Field(description="入口名称，删除时使用原名称")]
+    change: Annotated[Literal["created", "updated", "deleted"], Field(description="新增、后续轮次依据改变或删除入口")]
+
+
 class Clock(Protocol):
     """
     注入带时区墙钟和单调时钟，构造及读取不启动后台工作。

@@ -196,6 +196,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/workflows/{workflow_id}/revision-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview_revision_impact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/workflows/{workflow_id}/revisions/{revision_id}": {
         parameters: {
             query?: never;
@@ -494,6 +510,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["trial_formula"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/formulas/{formula_id}/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["preview_formula_impact"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1612,6 +1644,38 @@ export interface components {
              * @description 是否允许新轮提交
              */
             authorized: boolean;
+        };
+        /**
+         * EntryImpact
+         * @description 定位一次图或公式保存影响的入口，同名入口按工作流和节点身份区分。
+         */
+        EntryImpact: {
+            /**
+             * Workflow Id
+             * @description 入口所属工作流身份
+             */
+            workflow_id: string;
+            /**
+             * Workflow Name
+             * @description 保存时的工作流名称
+             */
+            workflow_name: string;
+            /**
+             * Entry Id
+             * @description 跨修订稳定的入口身份
+             */
+            entry_id: string;
+            /**
+             * Entry Name
+             * @description 入口名称，删除时使用原名称
+             */
+            entry_name: string;
+            /**
+             * Change
+             * @description 新增、后续轮次依据改变或删除入口
+             * @enum {string}
+             */
+            change: "created" | "updated" | "deleted";
         };
         /**
          * EntryOverview
@@ -3060,6 +3124,12 @@ export interface components {
              */
             context: "candidate" | "position";
             use: components["schemas"]["FormulaUse"];
+            /**
+             * Entries
+             * @description 覆盖此引用的入口，未连接子图为空
+             * @default []
+             */
+            entries: components["schemas"]["EntryImpact"][];
         };
         /**
          * Reservation
@@ -3199,6 +3269,35 @@ export interface components {
             /** Expected Revision Id */
             expected_revision_id: string;
             graph: components["schemas"]["Graph-Input"];
+        };
+        /**
+         * SavedFormula
+         * @description 同一事务保存的定义及当时引用它的入口。
+         */
+        SavedFormula: {
+            /** @description 本次命令保存的公式定义 */
+            definition: components["schemas"]["Definition"];
+            /**
+             * Affected Entries
+             * @description 下一轮使用新公式快照的入口，按身份去重
+             */
+            affected_entries: components["schemas"]["EntryImpact"][];
+        };
+        /**
+         * SavedRevision
+         * @description 保存命令的回执，记录相对预期修订发生变化的入口。
+         */
+        SavedRevision: {
+            /** Workflow Id */
+            workflow_id: string;
+            /** Revision Id */
+            revision_id: string;
+            graph: components["schemas"]["Graph-Output"];
+            /**
+             * Affected Entries
+             * @description 按入口列出本次保存的影响
+             */
+            affected_entries: components["schemas"]["EntryImpact"][];
         };
         /**
          * ScalarCondition
@@ -4664,7 +4763,71 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Revision"];
+                    "application/json": components["schemas"]["SavedRevision"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    preview_revision_impact: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveGraph"];
+            };
+        };
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryImpact"][];
                 };
             };
             /** @description 身份不存在 */
@@ -5757,7 +5920,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Definition"];
+                    "application/json": components["schemas"]["SavedFormula"];
                 };
             };
             /** @description 身份不存在 */
@@ -5882,6 +6045,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TrialValue"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    preview_formula_impact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                formula_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryImpact"][];
                 };
             };
             /** @description 身份不存在 */
