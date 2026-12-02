@@ -38,7 +38,7 @@ export function newId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
 }
 
-/** 空图；调度来源是显式入口节点。 */
+/** 空图；运行来源是显式入口节点。 */
 export function blankGraph(): Graph {
   return { nodes: [], edges: [] };
 }
@@ -345,7 +345,10 @@ export function validate(g: Graph): Issue[] {
     }
     pairs.add(pair);
     if (e.kind === "launch") {
-      if (src.config.kind !== "trigger" || !isStart(target.config.kind)) {
+      if (
+        src.config.kind !== "trigger" ||
+        (target.config.kind !== "source" && target.config.kind !== "positions")
+      ) {
         out.push({
           message: "启动连线只能从触发入口指向一个或多个来源/持仓起点",
           field: "edges",

@@ -142,6 +142,7 @@ export const api = {
   saveRevision: (key: string, id: string, body: SaveGraph) =>
     command<Revision>("POST", `/workflows/${seg(id)}/revisions`, key, body),
   workflowRuns: (id: string, q: Paging, signal?: AbortSignal) => get<Page<Run>>(`/workflows/${seg(id)}/runs`, q, signal),
+  run: (id: string, signal?: AbortSignal) => get<Run>(`/runs/${seg(id)}`, undefined, signal),
   triggerRun: (key: string, id: string, revisionId: string, triggerId: string) =>
     command<Run>("POST", `/workflows/${seg(id)}/runs`, key, { revision_id: revisionId, trigger_id: triggerId }),
   workflowTriggerAction: (key: string, id: string, triggerId: string, action: "pause" | "resume") =>

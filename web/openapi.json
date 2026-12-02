@@ -6851,6 +6851,7 @@
         "type": "object"
       },
       "BuyNode-Input": {
+        "additionalProperties": false,
         "description": "终止候选路径，引用唯一交易单元。",
         "properties": {
           "kind": {
@@ -6875,6 +6876,7 @@
         "type": "object"
       },
       "BuyNode-Output": {
+        "additionalProperties": false,
         "description": "终止候选路径，引用唯一交易单元。",
         "properties": {
           "kind": {
@@ -6899,6 +6901,7 @@
         "type": "object"
       },
       "Comparison": {
+        "additionalProperties": false,
         "description": "一项数值的阈值或闭区间要求；仅 between 使用上限且包含两个端点。",
         "properties": {
           "operator": {
@@ -7071,6 +7074,7 @@
         "type": "object"
       },
       "Edge": {
+        "additionalProperties": false,
         "description": "有向依赖边，两端均为本图节点标识。",
         "properties": {
           "edge_id": {
@@ -7371,6 +7375,7 @@
         "type": "object"
       },
       "FilterNode": {
+        "additionalProperties": false,
         "description": "筛选保留输入顺序与原排序依据。",
         "properties": {
           "kind": {
@@ -7403,6 +7408,7 @@
         "type": "object"
       },
       "FormulaCondition": {
+        "additionalProperties": false,
         "description": "同一公式的各个选定输出分别比较，合并为一个条件结果；任一输出不可计算则整个条件不可计算。",
         "properties": {
           "use": {
@@ -7469,6 +7475,7 @@
         "type": "object"
       },
       "FormulaUse": {
+        "additionalProperties": false,
         "description": "一次公式引用选择多个命名输出，共用实际参数和输入规范；输出顺序用于展示，不表示排序优先级。",
         "properties": {
           "formula_id": {
@@ -7508,6 +7515,7 @@
         "type": "object"
       },
       "Graph-Input": {
+        "additionalProperties": false,
         "description": "整图一次保存；显式触发节点通过启动连线选择本轮起点，后续只沿数据连线推进。",
         "properties": {
           "nodes": {
@@ -7533,6 +7541,7 @@
         "type": "object"
       },
       "Graph-Output": {
+        "additionalProperties": false,
         "description": "整图一次保存；显式触发节点通过启动连线选择本轮起点，后续只沿数据连线推进。",
         "properties": {
           "nodes": {
@@ -7606,6 +7615,7 @@
         "type": "object"
       },
       "InputSpec": {
+        "additionalProperties": false,
         "description": "实际 K 线选择；window 为根数，递推时含显式固定的 W。",
         "properties": {
           "period": {
@@ -7877,6 +7887,7 @@
         "type": "object"
       },
       "Node-Input": {
+        "additionalProperties": false,
         "description": "稳定节点标识、画布坐标及配置；坐标不决定优先级。",
         "properties": {
           "node_id": {
@@ -7910,6 +7921,7 @@
         "type": "object"
       },
       "Node-Output": {
+        "additionalProperties": false,
         "description": "稳定节点标识、画布坐标及配置；坐标不决定优先级。",
         "properties": {
           "node_id": {
@@ -9380,6 +9392,7 @@
         "type": "object"
       },
       "PositionsNode": {
+        "additionalProperties": false,
         "description": "读取所选单元的持仓，保留原归属。",
         "properties": {
           "kind": {
@@ -9440,6 +9453,7 @@
         "type": "object"
       },
       "Pricing-Input": {
+        "additionalProperties": false,
         "description": "盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。\n参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。",
         "properties": {
           "mode": {
@@ -9502,6 +9516,7 @@
         "type": "object"
       },
       "Pricing-Output": {
+        "additionalProperties": false,
         "description": "盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。\n参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。",
         "properties": {
           "mode": {
@@ -9905,6 +9920,7 @@
         "type": "object"
       },
       "Revision": {
+        "additionalProperties": false,
         "description": "保存后的整图依据；轮次固定此身份。",
         "properties": {
           "workflow_id": {
@@ -10041,6 +10057,7 @@
         "type": "object"
       },
       "ScalarCondition": {
+        "additionalProperties": false,
         "description": "对本路径最近一次排序的原分数或原名次作数值判断。",
         "properties": {
           "value": {
@@ -10118,6 +10135,7 @@
         "type": "object"
       },
       "SellNode-Input": {
+        "additionalProperties": false,
         "description": "终止持仓路径，意图沿用原单元。",
         "properties": {
           "kind": {
@@ -10137,6 +10155,7 @@
         "type": "object"
       },
       "SellNode-Output": {
+        "additionalProperties": false,
         "description": "终止持仓路径，意图沿用原单元。",
         "properties": {
           "kind": {
@@ -10222,6 +10241,7 @@
         "type": "object"
       },
       "SetNode": {
+        "additionalProperties": false,
         "description": "集合运算；差集明确主输入节点。",
         "properties": {
           "kind": {
@@ -10266,6 +10286,7 @@
         "type": "string"
       },
       "SortNode": {
+        "additionalProperties": false,
         "description": "单项、逐条件或当前完整集合归一化加权。",
         "properties": {
           "kind": {
@@ -10299,6 +10320,7 @@
         "type": "object"
       },
       "SortTerm": {
+        "additionalProperties": false,
         "description": "排序因子、方向和非负权重；权重为零不触发计算。",
         "properties": {
           "use": {
@@ -10326,6 +10348,7 @@
         "type": "object"
       },
       "SourceNode": {
+        "additionalProperties": false,
         "description": "选择外部策略；发布、计批及轮询规则由来源模块管理。",
         "properties": {
           "kind": {
@@ -10429,6 +10452,7 @@
         ]
       },
       "TakeNode": {
+        "additionalProperties": false,
         "description": "按当前顺序取前 count 项。",
         "properties": {
           "kind": {
@@ -10704,6 +10728,7 @@
         "type": "object"
       },
       "TradeRule-Input": {
+        "additionalProperties": false,
         "description": "主节点确定优先级、确认方式、定价和允许时段，卖出不改变持仓归属。",
         "properties": {
           "priority": {
@@ -10746,6 +10771,7 @@
         "type": "object"
       },
       "TradeRule-Output": {
+        "additionalProperties": false,
         "description": "主节点确定优先级、确认方式、定价和允许时段，卖出不改变持仓归属。",
         "properties": {
           "priority": {
@@ -10898,6 +10924,7 @@
         "type": "object"
       },
       "TriggerNode": {
+        "additionalProperties": false,
         "description": "手动运行入口；入口身份跨修订保持，名称只用于展示。",
         "properties": {
           "kind": {

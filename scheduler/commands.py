@@ -179,6 +179,14 @@ class WorkflowCommands:
                 node.config.trigger_id: node.config.name for node in graph.nodes if isinstance(node.config, TriggerNode)
             }
             previous = {control.trigger_id: control for control in w.triggers}
+            removed = set(previous) - set(saved_names)
+            if removed:
+                placeholders = ",".join("?" for _ in removed)
+                for (data,) in tx.execute(
+                    f"SELECT data FROM wf_runs WHERE workflow=? AND trigger_id IN ({placeholders}) AND active=1",
+                    (wid, *removed),
+                ).fetchall():
+                    self._end(tx, load(Run, data), "interrupted")
             controls = tuple(
                 replace(previous[trigger_id], name=saved_names[trigger_id])
                 if trigger_id in previous

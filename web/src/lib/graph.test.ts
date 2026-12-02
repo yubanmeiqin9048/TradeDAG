@@ -1,5 +1,6 @@
 import {
   blankGraph,
+  canConnectKind,
   defaultConfig,
   edgeKind,
   emptyUse,
@@ -227,6 +228,21 @@ describe("图本地校验", () => {
     shared.edges.push(launch("trig-2", "src"));
     expect(validate(shared)).toEqual([]);
     expect(shared.edges.filter((e) => e.kind === "launch" && e.target_node_id === "src")).toHaveLength(2);
+  });
+
+  it("触发入口只能启动来源或持仓，不能启动另一个入口", () => {
+    expect(canConnectKind("trigger", "trigger")).toBe(false);
+    const g = chain();
+    g.nodes.push(node("trig-2", { kind: "trigger", trigger_id: "trig-2", name: "第二入口" }));
+    g.edges = g.edges.map((e) =>
+      e.kind === "launch" ? { ...e, target_node_id: "trig-2" } : e,
+    );
+    expect(validate(g)).toContainEqual({
+      message: "启动连线只能从触发入口指向一个或多个来源/持仓起点",
+      field: "edges",
+      edge_id: "launch:trig>src",
+      trigger_id: "trig-1",
+    });
   });
 
   it("入口覆盖范围缺少汇合输入时定位入口、节点与连线", () => {

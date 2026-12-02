@@ -22,7 +22,7 @@ from scheduler.store import SubmissionGate, WorkflowReferences
 @dataclass(frozen=True)
 class Workbench:
     """
-    供管理路由与调度调用的业务服务，同一装配共享单库、时钟和各有界资源。
+    供管理路由与手动工作流运行调用的业务服务，同一装配共享单库、时钟和各有界资源。
     """
 
     workflows: WorkflowControl
@@ -42,7 +42,7 @@ def assemble(
     factory: ServiceFactory,
 ) -> Workbench:
     """
-    接受已打开的新库和显式适配器，仅连接依赖。宿主负责恢复、调度和收尾。
+    接受已打开的新库和显式适配器，仅连接依赖。宿主负责恢复、过期收尾和停机。
     """
     formulas = factory.formulas(uow, factory.references(uow))
     ledger = factory.ledger(uow, market, terminal, clock)

@@ -1,5 +1,5 @@
 /**
- * 工作流：窄侧栏列表；详情头部集中表达调度、提交授权、触发与时限，操作按风险分层；
+ * 工作流：窄侧栏列表；详情头部集中表达运行控制、提交授权、触发与时限，操作按风险分层；
  * 当前修订按连线拓扑排成横向管线（可进入图编辑器保存为新修订）；
  * 轮次按北京日期分组，默认选中最新一轮，节点结果沿管线顺序展示并可展开成员。
  * 深链：#/workflows/{workflow_id}/runs/{run_id}、#/workflows/{workflow_id}/edit。
@@ -85,10 +85,10 @@ function go(workflow?: string, run?: string, edit = false) {
   window.location.hash = `#/workflows${workflow ? `/${workflow}${tail}` : ""}`;
 }
 
-/** 调度状态与提交授权分开表达（PRODUCT 原则 4）。 */
-function scheduleState(w: Workflow): [string, Tone] {
+/** 工作流启停状态与提交授权分开表达（PRODUCT 原则 4）。 */
+function workflowState(w: Workflow): [string, Tone] {
   if (w.archived) return ["已归档", "mute"];
-  return w.paused ? ["已暂停", "warn"] : ["调度中", "ok"];
+  return w.paused ? ["已暂停", "warn"] : ["可运行", "ok"];
 }
 
 function authState(w: Workflow): [string, Tone] {
@@ -141,7 +141,7 @@ export function WorkflowsPage() {
         <ul className="min-h-0 overflow-y-auto">
           {list.map((w) => {
             const on = current?.workflow_id === w.workflow_id;
-            const [sched, schedTone] = scheduleState(w);
+            const [sched, schedTone] = workflowState(w);
             const [auth, authTone] = authState(w);
             return (
               <li key={w.workflow_id}>
@@ -400,36 +400,68 @@ export function WorkflowDetail({
     formulas: formulas.data?.items ?? [],
   };
   const graph = revision.data?.graph;
-  const columns = graph ? layers(graph.nodes, graph.edges) : [];
-  const order = new Map(columns.flat().map((n, i) => [n.node_id, i]));
   const runList = runs.data?.items ?? [];
-  // 无深链时默认看最新一轮（列表按开始时间倒序）。
-  const currentRun = runList.find((r) => r.run_id === runId) ?? runList[0];
-  const runRevision = usePoll(
+  const listedRun = runId
+    ? runList.find((run) => run.run_id === runId)
+    : undefined;
+  // 深链可能指向最近 50 轮之外的轮次，按身份补读一次。
+  const linkedRun = usePoll(
     (s) =>
-      currentRun && currentRun.revision_id !== wf.revision_id
-        ? api.revision(id, currentRun.revision_id, s)
+      runId && !runs.loading && !listedRun
+        ? api.run(runId, s)
         : Promise.resolve(undefined),
-    [id, wf.revision_id, currentRun?.revision_id],
+    [runId, runs.loading, listedRun?.run_id],
   );
+  const loadedLinkedRun = linkedRun.data?.run_id === runId ? linkedRun.data : undefined;
+  // 无深链时默认看最新一轮（列表按开始时间倒序）。
+  const currentRun = listedRun ?? loadedLinkedRun ?? (runId ? undefined : runList[0]);
+  const usesCurrentRevision = currentRun?.revision_id === wf.revision_id;
+  const runRevisionKey = currentRun
+    ? `${currentRun.run_id}:${currentRun.revision_id}`
+    : "";
+  const [activeRunRevisionKey, setActiveRunRevisionKey] = useState("");
+  const runRevision = usePoll(
+    (s) => {
+      if (!currentRun || usesCurrentRevision) return Promise.resolve(undefined);
+      setActiveRunRevisionKey(runRevisionKey);
+      return api.revision(id, currentRun.revision_id, s);
+    },
+    [id, wf.revision_id, currentRun?.revision_id, runRevisionKey, usesCurrentRevision],
+  );
+  const loadedRunRevision =
+    runRevision.data?.revision_id === currentRun?.revision_id
+      ? runRevision.data
+      : undefined;
   const runGraph =
-    currentRun && currentRun.revision_id !== wf.revision_id
-      ? runRevision.data?.graph
-      : graph;
-  const runOrder = runGraph
-    ? new Map(
-        layers(runGraph.nodes, runGraph.edges)
-          .flat()
-          .map((n, i) => [n.node_id, i]),
-      )
-    : order;
-  const [sched, schedTone] = scheduleState(wf);
+    currentRun && usesCurrentRevision ? graph : loadedRunRevision?.graph;
+  const runColumns = runGraph ? layers(runGraph.nodes, runGraph.edges) : [];
+  const runOrder = new Map(
+    runColumns.flat().map((node, index) => [node.node_id, index]),
+  );
+  const runGraphError = currentRun
+    ? usesCurrentRevision
+      ? revision.error
+      : activeRunRevisionKey === runRevisionKey
+        ? runRevision.error
+        : undefined
+    : undefined;
+  const runTrigger = runGraph?.nodes.find(
+    (node) =>
+      node.config.kind === "trigger" &&
+      node.config.trigger_id === currentRun?.trigger_id,
+  );
+  const runTriggerName =
+    runTrigger?.config.kind === "trigger"
+      ? runTrigger.config.name
+      : wf.triggers.find((entry) => entry.trigger_id === currentRun?.trigger_id)
+          ?.name;
+  const [sched, schedTone] = workflowState(wf);
   const [auth, authTone] = authState(wf);
 
   const act = async (a: "archive" | "restore" | "pause" | "resume") => {
     if (
       a === "archive" &&
-      !window.confirm(`归档「${wf.name}」？归档后不再按计划触发。`)
+      !window.confirm(`归档「${wf.name}」？归档后不能开始新轮次。`)
     )
       return;
     if (await action.run(id, a)) onChanged();
@@ -534,7 +566,7 @@ export function WorkflowDetail({
                   onClick={() => act(wf.paused ? "resume" : "pause")}
                 >
                   {wf.paused ? <Play /> : <Pause />}
-                  {wf.paused ? "恢复调度" : "暂停调度"}
+                  {wf.paused ? "恢复工作流" : "暂停工作流"}
                 </Button>
                 <Button
                   size="sm"
@@ -698,12 +730,12 @@ export function WorkflowDetail({
         )}
         {wf.paused && !wf.archived && (
           <p className="border-t border-warn/25 bg-warn/8 px-[18px] py-2 text-2xs text-warn-fg">
-            已暂停：不按计划触发，也不能立即运行。点「恢复调度」后可运行。
+            已暂停：不能开始新轮次。点「恢复工作流」后可立即运行。
           </p>
         )}
         {wf.archived && (
           <p className="border-t border-border-soft px-[18px] py-2 text-2xs text-muted-foreground">
-            已归档：不触发、不能编辑图。点「恢复工作流」后可继续使用。
+            已归档：不能开始新轮次或编辑图。点「恢复工作流」后可继续使用。
           </p>
         )}
         <ErrorLine
@@ -729,11 +761,15 @@ export function WorkflowDetail({
       ) : (
         <Card>
           <CardHeader
-            title="流程"
+            title={currentRun ? "原修订图" : "流程"}
             hint={
-              graph
-                ? `${graph.nodes.length} 个节点 · ${graph.edges.length} 条连线 · 按连线顺序排列`
-                : "当前修订的图（只读）"
+              currentRun && runGraph
+                ? `${runGraph.nodes.length} 个节点 · ${runGraph.edges.length} 条连线 · 轮次 ${shortId(currentRun.run_id, "#")} 的原修订 ${shortId(currentRun.revision_id, "r-")}`
+                : currentRun
+                  ? "正在读取该轮原修订"
+                  : graph
+                    ? `${graph.nodes.length} 个节点 · ${graph.edges.length} 条连线 · 按连线顺序排列`
+                    : "当前修订的图（只读）"
             }
             aside={
               <Button
@@ -746,26 +782,44 @@ export function WorkflowDetail({
               </Button>
             }
           />
-          {columns.length > 0 && (
-            <Pipeline columns={columns} kindName={kindName} catalog={catalog} />
+          {currentRun && runGraphError ? (
+            <p
+              role="alert"
+              className="border-t border-destructive/35 bg-destructive/12 px-[18px] py-3 text-2xs text-fail-fg"
+            >
+              原修订读取失败：{runGraphError.problem.message}
+            </p>
+          ) : (
+            <>
+              {runColumns.length > 0 && (
+                <Pipeline
+                  columns={runColumns}
+                  kindName={kindName}
+                  catalog={catalog}
+                />
+              )}
+              {!currentRun || usesCurrentRevision || activeRunRevisionKey === runRevisionKey ? (
+                <Status
+                  poll={currentRun && !usesCurrentRevision ? runRevision : revision}
+                  empty={
+                    currentRun
+                      ? "该轮原修订没有节点"
+                      : "该修订还没有节点 · 点「编辑图」添加"
+                  }
+                  count={currentRun ? runGraph?.nodes.length : graph?.nodes.length}
+                />
+              ) : null}
+            </>
           )}
-          <Status
-            poll={revision}
-            empty="该修订还没有节点 · 点「编辑图」添加"
-            count={graph?.nodes.length}
-          />
         </Card>
       )}
 
-      {editing ? null : currentRun ? (
+      {editing ? null : currentRun && runGraph ? (
         <RunDetail
           key={currentRun.run_id}
           run={currentRun}
-          triggerName={
-            wf.triggers.find((entry) => entry.trigger_id === currentRun.trigger_id)
-              ?.name
-          }
-          nodes={runGraph?.nodes ?? graph?.nodes ?? []}
+          triggerName={runTriggerName}
+          nodes={runGraph.nodes}
           order={runOrder}
           stale={currentRun.revision_id !== wf.revision_id}
           kindName={kindName}

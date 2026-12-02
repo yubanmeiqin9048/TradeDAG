@@ -26,7 +26,7 @@ def create_tables(tx: Connection) -> None:
         "CREATE TABLE wf_workflows (id TEXT PRIMARY KEY, revision TEXT NOT NULL, data TEXT NOT NULL)",
         "CREATE TABLE wf_revisions (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), data TEXT NOT NULL)",
         "CREATE TABLE wf_commands (operation TEXT, target TEXT, key TEXT, request TEXT NOT NULL, response TEXT NOT NULL, PRIMARY KEY(operation,target,key))",
-        "CREATE TABLE wf_runs (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), revision TEXT NOT NULL REFERENCES wf_revisions(id), trigger_id TEXT NOT NULL, trigger_key TEXT NOT NULL, active INTEGER NOT NULL, permitted INTEGER NOT NULL, data TEXT NOT NULL, UNIQUE(workflow,trigger_id,trigger_key))",
+        "CREATE TABLE wf_runs (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), revision TEXT NOT NULL REFERENCES wf_revisions(id), trigger_id TEXT NOT NULL, trigger_key TEXT NOT NULL, active INTEGER NOT NULL, permitted INTEGER NOT NULL, data TEXT NOT NULL, UNIQUE(workflow,trigger_key))",
         "CREATE UNIQUE INDEX wf_one_active_entry ON wf_runs(workflow,trigger_id) WHERE active=1",
         "CREATE TABLE wf_results (id TEXT PRIMARY KEY, run TEXT NOT NULL REFERENCES wf_runs(id), node TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(run,node))",
         "CREATE TABLE wf_members (result TEXT NOT NULL REFERENCES wf_results(id), ordinal INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(result,ordinal))",

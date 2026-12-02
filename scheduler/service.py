@@ -67,12 +67,12 @@ class WorkflowService(WorkflowCommands):
                 raise Rejected(Problem("paused", "调度器已关闭"))
             with self.uow.write() as tx:
                 prior = tx.execute(
-                    "SELECT data FROM wf_runs WHERE workflow=? AND trigger_id=? AND trigger_key=?",
-                    (workflow_id, trigger_id, key),
+                    "SELECT data FROM wf_runs WHERE workflow=? AND trigger_key=?",
+                    (workflow_id, key),
                 ).fetchone()
                 if prior:
                     r = load(Run, prior[0])
-                    if r.revision_id != revision_id:
+                    if r.revision_id != revision_id or r.trigger_id != trigger_id:
                         raise Rejected(
                             Problem(
                                 "busy",

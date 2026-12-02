@@ -339,6 +339,182 @@ def test_manual_entries_run_independently_and_isolate_source_waits(tmp_path: Pat
         assert "isolated" not in scene.requests
 
 
+def test_run_history_keeps_original_basis_after_entry_removal_and_reopen(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    requests_before_history: list[str]
+    commands_before_history: list[str]
+    with scene.open() as s:
+        use = s.formula("DYNAINFO(7)")
+        created = s.call("POST", "workflows", {"name": "历史图"})
+        path = "workflows/" + created["workflow_id"]
+        graph_a = {
+            "nodes": [
+                {
+                    "node_id": "trigger-a",
+                    "x": 0,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {"kind": "trigger", "trigger_id": "entry-a", "name": "甲入口"},
+                },
+                {
+                    "node_id": "trigger-b",
+                    "x": 0,
+                    "y": 100,
+                    "enabled": True,
+                    "config": {"kind": "trigger", "trigger_id": "entry-b", "name": "乙入口"},
+                },
+                {"node_id": "shared", "x": 100, "y": 50, "enabled": True, "config": source("auction_long")},
+                {
+                    "node_id": "filter-a",
+                    "x": 200,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "filter",
+                        "conditions": [
+                            {
+                                "kind": "formula",
+                                "use": use,
+                                "comparisons": {"值": {"operator": "ge", "threshold": 10}},
+                                "combine": "all",
+                            }
+                        ],
+                        "combine": "all",
+                    },
+                },
+                {
+                    "node_id": "filter-b",
+                    "x": 200,
+                    "y": 100,
+                    "enabled": True,
+                    "config": {
+                        "kind": "filter",
+                        "conditions": [
+                            {
+                                "kind": "formula",
+                                "use": use,
+                                "comparisons": {"值": {"operator": "ge", "threshold": 10}},
+                                "combine": "all",
+                            }
+                        ],
+                        "combine": "all",
+                    },
+                },
+                {"node_id": "unused", "x": 100, "y": 300, "enabled": True, "config": source("morning_star")},
+            ],
+            "edges": [
+                {"edge_id": "launch-a", "source_node_id": "trigger-a", "target_node_id": "shared", "kind": "launch"},
+                {"edge_id": "launch-b", "source_node_id": "trigger-b", "target_node_id": "shared", "kind": "launch"},
+                {"edge_id": "data-a", "source_node_id": "shared", "target_node_id": "filter-a", "kind": "data"},
+                {"edge_id": "data-b", "source_node_id": "shared", "target_node_id": "filter-b", "kind": "data"},
+            ],
+        }
+        saved_a = s.call(
+            "POST", path + "/revisions", {"expected_revision_id": created["revision_id"], "graph": graph_a}
+        )
+        stored_a = s.call("GET", path + "/revisions/" + saved_a["revision_id"])
+        s.call("POST", path + "/resume")
+        s.call("POST", path + "/triggers/entry-a/resume")
+        s.call("POST", path + "/triggers/entry-b/resume")
+        run_a = s.call("POST", path + "/runs", {"revision_id": saved_a["revision_id"], "trigger_id": "entry-a"})
+        s.wait_run(run_a["run_id"])
+        run_b = s.call("POST", path + "/runs", {"revision_id": saved_a["revision_id"], "trigger_id": "entry-b"})
+        s.wait_run(run_b["run_id"])
+
+        results_a = s.call("GET", f"runs/{run_a['run_id']}/results?offset=0&limit=2")
+        results_b = s.call("GET", f"runs/{run_b['run_id']}/results?offset=0&limit=20")
+        assert results_a["total"] == 4 and len(results_a["items"]) == 2
+        state_a = {item["node_id"]: item for item in results_a["items"]}
+        remaining_a = s.call("GET", f"runs/{run_a['run_id']}/results?offset=2&limit=2")["items"]
+        state_a.update({item["node_id"]: item for item in remaining_a})
+        state_b = {item["node_id"]: item for item in results_b["items"]}
+        assert state_a["unused"]["status"] == "not_participating"
+        assert state_b["unused"]["status"] == "not_participating"
+        assert state_a["shared"]["result_id"] != state_b["shared"]["result_id"]
+        assert state_a["shared"]["run_id"] == run_a["run_id"]
+        assert state_b["shared"]["run_id"] == run_b["run_id"]
+        snapshot_id = state_a["filter-a"]["snapshot_ids"][0]
+        original_snapshot = s.call("GET", "snapshots/" + snapshot_id)
+        assert original_snapshot["run_id"] == run_a["run_id"]
+
+        # 保存新草稿并删除甲入口；旧轮仍指向保存时的整图修订和公式快照。
+        graph_b = {
+            "nodes": [
+                {
+                    "node_id": "trigger-b",
+                    "x": 0,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {"kind": "trigger", "trigger_id": "entry-b", "name": "乙入口"},
+                },
+                {"node_id": "draft", "x": 100, "y": 0, "enabled": True, "config": source("morning_star")},
+            ],
+            "edges": [
+                {"edge_id": "launch-b", "source_node_id": "trigger-b", "target_node_id": "draft", "kind": "launch"},
+            ],
+        }
+        saved_b = s.call(
+            "POST", path + "/revisions", {"expected_revision_id": saved_a["revision_id"], "graph": graph_b}
+        )
+        s.call(
+            "PUT",
+            "formulas/value",
+            {
+                "formula_id": "value",
+                "name": "测试值",
+                "text": "值:CONST(1);",
+                "parameters": [],
+                "outputs": [{"name": "值", "kind": "number"}],
+            },
+        )
+        assert s.call("GET", "snapshots/" + snapshot_id) == original_snapshot
+
+        listed = s.call("GET", path + "/runs")["items"]
+        assert {item["run_id"]: item["revision_id"] for item in listed} == {
+            run_a["run_id"]: saved_a["revision_id"],
+            run_b["run_id"]: saved_a["revision_id"],
+        }
+        historical = s.call("GET", path + "/revisions/" + saved_a["revision_id"])
+        trigger_names = {
+            node["config"]["trigger_id"]: node["config"]["name"]
+            for node in historical["graph"]["nodes"]
+            if node["config"]["kind"] == "trigger"
+        }
+        assert trigger_names == {"entry-a": "甲入口", "entry-b": "乙入口"}
+        current = s.call("GET", path)
+        assert current["revision_id"] == saved_b["revision_id"]
+        assert [item["trigger_id"] for item in current["triggers"]] == ["entry-b"]
+        requests_before_history = scene.requests.copy()
+        commands_before_history = scene.window.commands.copy()
+
+    # 重开真实宿主后，历史轮次、原修订、结果和公式依据仍从 SQLite 恢复。
+    with scene.open() as reopened:
+        run = reopened.call("GET", "runs/" + run_a["run_id"])
+        revision = reopened.call("GET", f"workflows/{run['workflow_id']}/revisions/{run['revision_id']}")
+        results = reopened.call("GET", f"runs/{run['run_id']}/results?offset=0&limit=20")
+        filter_result = next(item for item in results["items"] if item["node_id"] == "filter-a")
+        members = reopened.call("GET", f"results/{filter_result['result_id']}/members?offset=0&limit=1")
+        assert run["revision_id"] == revision["revision_id"] == saved_a["revision_id"]
+        assert run["trigger_id"] == "entry-a"
+        assert revision == stored_a
+        assert members["total"] == filter_result["total"] == 2 and len(members["items"]) == 1
+        assert reopened.call("GET", "snapshots/" + snapshot_id) == original_snapshot
+        assert reopened.requests == requests_before_history
+        assert reopened.window.commands == commands_before_history
+
+        # 原修订损坏必须作为明确错误返回，不能让调用方改用当前草稿。
+        db = WorkbenchDatabase.open(scene.path)
+        with db.write() as tx:
+            tx.execute(
+                "UPDATE wf_revisions SET data=? WHERE id=?",
+                ('{"workflow_id":"broken","revision_id":"broken","graph":{}}', saved_a["revision_id"]),
+            )
+        unavailable = reopened.http.get(f"workflows/{run['workflow_id']}/revisions/{saved_a['revision_id']}")
+        assert unavailable.status_code == 422
+        assert unavailable.json()["code"] == "unsupported"
+        assert unavailable.json()["message"] == "已保存的工作流数据格式不受支持；原数据保持不变"
+
+
 def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "live")
     db = WorkbenchDatabase.open(scene.path)

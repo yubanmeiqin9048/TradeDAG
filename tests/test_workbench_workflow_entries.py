@@ -188,6 +188,77 @@ def test_same_entry_is_busy_while_another_entry_runs_and_command_retry_wins(work
     assert service.get_run(second.run_id).status == "running"
 
 
+def test_same_command_key_cannot_change_entry(workflow_setup):
+    service, *_ = workflow_setup
+    workflow = service.create("命令身份", "create")
+    graph = Graph(
+        (
+            Node("trigger-a", 0, 0, True, TriggerNode("trigger", "entry-a", "甲")),
+            Node("trigger-b", 0, 80, True, TriggerNode("trigger", "entry-b", "乙")),
+            Node("source", 200, 40, True, SourceNode("source", "first")),
+        ),
+        (
+            Edge("launch-a", "trigger-a", "source", "launch"),
+            Edge("launch-b", "trigger-b", "source", "launch"),
+        ),
+    )
+    revision = service.save(workflow.workflow_id, workflow.revision_id, graph, "save")
+    service.control(workflow.workflow_id, "resume", "resume-workflow")
+    service.resume_trigger(workflow.workflow_id, "entry-a", "resume-a")
+    service.resume_trigger(workflow.workflow_id, "entry-b", "resume-b")
+    first = service.trigger(workflow.workflow_id, revision.revision_id, "entry-a", "same-key")
+
+    with pytest.raises(Rejected) as changed:
+        service.trigger(workflow.workflow_id, revision.revision_id, "entry-b", "same-key")
+
+    assert (changed.value.problem.code, changed.value.problem.trigger_id, changed.value.problem.current_run_id) == (
+        "busy",
+        "entry-b",
+        first.run_id,
+    )
+
+
+def test_saving_removed_entry_interrupts_only_its_active_run(workflow_setup):
+    service, _, sources, *_, clock = workflow_setup
+    sources.candidates.side_effect = lambda strategy, day, deadline: SourceResult(
+        strategy,
+        day,
+        "pending",
+        (),
+        clock.now(),
+        deadline,
+        next_check_at=clock.now() + timedelta(seconds=1),
+    )
+    workflow = service.create("删除入口", "create")
+    graph = Graph(
+        (
+            Node("trigger-a", 0, 0, True, TriggerNode("trigger", "entry-a", "保留")),
+            Node("trigger-b", 0, 80, True, TriggerNode("trigger", "entry-b", "删除")),
+            Node("source", 200, 40, True, SourceNode("source", "first")),
+        ),
+        (
+            Edge("launch-a", "trigger-a", "source", "launch"),
+            Edge("launch-b", "trigger-b", "source", "launch"),
+        ),
+    )
+    revision = service.save(workflow.workflow_id, workflow.revision_id, graph, "save")
+    service.control(workflow.workflow_id, "resume", "resume-workflow")
+    service.resume_trigger(workflow.workflow_id, "entry-a", "resume-a")
+    service.resume_trigger(workflow.workflow_id, "entry-b", "resume-b")
+    kept = service.trigger(workflow.workflow_id, revision.revision_id, "entry-a", "run-a")
+    removed = service.trigger(workflow.workflow_id, revision.revision_id, "entry-b", "run-b")
+
+    without_b = Graph(
+        tuple(node for node in graph.nodes if node.node_id != "trigger-b"),
+        tuple(edge for edge in graph.edges if edge.edge_id != "launch-b"),
+    )
+    service.save(workflow.workflow_id, revision.revision_id, without_b, "save-without-b")
+
+    assert service.get_run(removed.run_id).status == "interrupted"
+    assert service.get_run(kept.run_id).status == "running"
+    assert [control.trigger_id for control in service.get_workflow(workflow.workflow_id).triggers] == ["entry-a"]
+
+
 def test_unauthorized_trade_result_keeps_reason_and_never_plans(workflow_setup):
     service, _, sources, _, _, ledger, execution, clock = workflow_setup
     security = Security("SH", "600000")
