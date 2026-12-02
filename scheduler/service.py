@@ -32,10 +32,6 @@ from scheduler.runner import Round
 from scheduler.schedules import BEIJING, slot_on_day
 from scheduler.store import dump, identity, load, revision, run_by_id, workflow
 
-DEFAULT_RUN_SECONDS = 300
-DEFAULT_RESULT_SECONDS = 60
-DEFAULT_PLAN_SECONDS = 60
-
 
 class WorkflowService(WorkflowCommands):
     """
@@ -137,6 +133,7 @@ class WorkflowService(WorkflowCommands):
     ) -> Round:
         workflow_id, revision_id = w.workflow_id, w.revision_id
         g = revision(tx, workflow_id, revision_id).graph
+        entry = next(n.config for n in g.nodes if n.node_id == entry_id and isinstance(n.config, TriggerNode))
         steps = entry_steps(
             analyze(g),
             {e.target_node_id for e in g.edges if e.kind == "start" and e.source_node_id == entry_id},
@@ -149,12 +146,12 @@ class WorkflowService(WorkflowCommands):
             revision_id,
             entry_id,
             tuple(s.node.node_id for s in steps),
-            DEFAULT_RUN_SECONDS,
-            DEFAULT_RESULT_SECONDS,
-            DEFAULT_PLAN_SECONDS,
+            entry.run_seconds,
+            entry.result_seconds,
+            entry.plan_seconds,
             trigger_id,
             now,
-            now + timedelta(seconds=DEFAULT_RUN_SECONDS),
+            now + timedelta(seconds=entry.run_seconds),
             None,
             "running",
             scheduled_at,

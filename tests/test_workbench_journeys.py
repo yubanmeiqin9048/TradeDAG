@@ -158,16 +158,17 @@ class Scene:
             self.wait_run(rid)
         return rid
 
-    def wait_run(self, rid: str, expected_status: str = "succeeded") -> None:
+    def wait_run(self, rid: str, expected_status: str = "succeeded", *, advance_clock: bool = True) -> None:
         """
-        等待后台轮次时按真实耗时推进模拟钟，使来源重试可达；其他步骤仍由场景显式控时。
+        等待后台轮次时默认按真实耗时推进模拟钟，使来源重试可达；精确截止断言可固定当前时刻。
         """
         previous = monotonic()
         end = previous + 15
         while (r := self.call("GET", f"runs/{rid}"))["status"] == "running" and monotonic() < end:
             sleep(0.015)
             current = monotonic()
-            self.clock.at += timedelta(seconds=current - previous)
+            if advance_clock:
+                self.clock.at += timedelta(seconds=current - previous)
             previous = current
         assert r["status"] == expected_status, (r, self.call("GET", f"runs/{rid}/results"))
 

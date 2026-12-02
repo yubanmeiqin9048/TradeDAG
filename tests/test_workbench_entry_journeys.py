@@ -3,23 +3,59 @@
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic, sleep
 
 import pytest
 
+from tests.terminal_fake import position_fact
 from tests.test_workbench_journeys import Scene, source, trade
 
 
 def node(node_id, config):
     if config["kind"] == "trigger":
-        config = {"schedule": {"mode": "manual"}, **config}
+        config = {
+            "schedule": {"mode": "manual"},
+            "run_seconds": 300,
+            "result_seconds": 60,
+            "plan_seconds": 60,
+            **config,
+        }
     return {"node_id": node_id, "config": config, "x": 0, "y": 0, "enabled": True}
 
 
 def edge(a, b, kind):
     return {"edge_id": f"{a}-{b}", "source_node_id": a, "target_node_id": b, "kind": kind}
+
+
+def test_entry_duration_settings_round_trip_and_reject_nonpositive_values(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    defaults = {"run_seconds": 300, "result_seconds": 60, "plan_seconds": 60}
+    custom = {"run_seconds": 93, "result_seconds": 27, "plan_seconds": 14}
+    with scene.open() as s:
+        wid, first = s.graph({"s": source("morning_star")}, [])
+        path = f"workflows/{wid}/revisions"
+        graph = s.call("GET", f"{path}/{first}")["graph"]
+        config = graph["nodes"][0]["config"]
+        assert {field: config[field] for field in defaults} == defaults
+        config.update(custom)
+        for field, seconds in custom.items():
+            for value in (0, -1, 1.5):
+                config[field] = value
+                rejected = s.http.post(
+                    path,
+                    json={"expected_revision_id": first, "graph": graph},
+                    headers={"Idempotency-Key": f"{field}-{value}"},
+                )
+                assert rejected.status_code == 422
+                assert rejected.json()["code"] == "invalid"
+            config[field] = seconds
+        revision = s.call("POST", path, {"expected_revision_id": first, "graph": graph})
+    with scene.open() as s:
+        assert s.call("GET", f"{path}/{revision['revision_id']}")["graph"] == graph
+        assert s.call("GET", f"{path}/{first}")["graph"]["nodes"][0]["config"] == {**config, **defaults}
 
 
 def test_entry_cannot_borrow_another_input(tmp_path: Path):
@@ -197,6 +233,216 @@ def _wait_for_tick(s: Scene, at: datetime) -> None:
             return
         sleep(0.025)
     raise AssertionError(f"宿主未检查 {at}")
+
+
+def test_shared_positions_use_admitting_entry_deadlines(tmp_path: Path) -> None:
+    with Scene(tmp_path / "live").open() as s:
+        s.window.holdings = (position_fact("000001", "SZ", "300", "300"),)
+        unit = s.setup_unit(
+            "共享持仓",
+            0,
+            [
+                {
+                    "security": {"market": "SZ", "code": "000001"},
+                    "shares": 300,
+                    "amount": 2700,
+                    "fee": 0,
+                    "bought": "2026-11-19",
+                }
+            ],
+        )
+        schedule = {"mode": "interval", "seconds": 1, "windows": [{"start": "10:00:01", "end": "10:00:02"}]}
+        wid, rev = s.graph(
+            {
+                "manual": {
+                    "kind": "trigger",
+                    "name": "手动",
+                    "schedule": {"mode": "manual"},
+                    "run_seconds": 17,
+                    "result_seconds": 50,
+                    "plan_seconds": 21,
+                },
+                "auto": {
+                    "kind": "trigger",
+                    "name": "自动",
+                    "schedule": schedule,
+                    "run_seconds": 70,
+                    "result_seconds": 23,
+                    "plan_seconds": 48,
+                },
+                "positions": {"kind": "positions", "unit_ids": [unit]},
+                "sell": trade(),
+            },
+            [("positions", "sell")],
+            entries={"manual": ["positions"], "auto": ["positions"]},
+        )
+        start = s.clock.at
+        actual = start + timedelta(seconds=1, milliseconds=350)
+        _wait_for_tick(s, actual)
+        (auto,) = s.call("GET", f"workflows/{wid}/runs")["items"]
+        s.wait_run(auto["run_id"], advance_clock=False)
+        assert auto["entry_id"] == "auto"
+        assert (
+            auto["started_at"] == actual.isoformat()
+            and auto["deadline"] == (actual + timedelta(seconds=70)).isoformat()
+        )
+        assert (auto["result_seconds"], auto["plan_seconds"]) == (23, 48)
+        positions = next(
+            r for r in s.call("GET", f"runs/{auto['run_id']}/results")["items"] if r["node_id"] == "positions"
+        )
+        observed = datetime.fromisoformat(positions["inputs"][0]["received_at"])
+        assert positions["deadline"] == (observed + timedelta(seconds=23)).isoformat()
+        (plan,) = s.call("GET", "plans?status=pending")["items"]
+        assert plan["deadline"] == positions["deadline"]
+
+        s.clock.at = start + timedelta(seconds=25)
+        rid = s.run(wid, rev, entry="manual")
+        manual = s.call("GET", f"runs/{rid}")
+        positions = next(r for r in s.call("GET", f"runs/{rid}/results")["items"] if r["node_id"] == "positions")
+        assert (manual["run_seconds"], manual["result_seconds"], manual["plan_seconds"]) == (17, 50, 21)
+        assert manual["deadline"] == positions["deadline"] == (start + timedelta(seconds=42)).isoformat()
+        (plan,) = s.call("GET", "plans?status=pending")["items"]
+        assert plan["deadline"] == manual["deadline"]
+
+
+@pytest.mark.parametrize("publishes", [True, False])
+def test_source_wait_deadline_and_completed_result_deadline(tmp_path: Path, publishes: bool) -> None:
+    scene = Scene(tmp_path / "live")
+    start = scene.clock.at.replace(hour=9, minute=29, second=40)
+    scene.clock.at = start
+    scene.auction_codes = ["000001"]
+    cutoff = start + timedelta(seconds=20)
+    with scene.open() as s:
+        wid, rev = s.graph(
+            {
+                "entry": {"kind": "trigger", "name": "发布", "schedule": {"mode": "manual"}, "run_seconds": 80},
+                "src": source("auction_long"),
+                "take": {"kind": "take", "count": 1},
+            },
+            [("src", "take")],
+        )
+        rid = s.run(wid, rev, wait=False)
+
+        def results(run):
+            return {r["node_id"]: r for r in s.call("GET", f"runs/{run}/results")["items"]}
+
+        until = monotonic() + 8
+        while monotonic() < until and results(rid)["src"]["deadline"] != cutoff.isoformat():
+            sleep(0.02)
+        waiting = results(rid)["src"]
+        assert (waiting["status"], waiting["deadline"]) == ("waiting", cutoff.isoformat())
+        if publishes:
+            s.auction_codes.append("000002")
+            s.clock.at = start + timedelta(seconds=10)
+            s.wait_run(rid)
+            ready = results(rid)
+            assert ready["src"]["total"] == 2
+            assert ready["src"]["deadline"] == ready["take"]["deadline"] == (start + timedelta(seconds=80)).isoformat()
+            stamp = ready["src"]["inputs"][0]
+            assert datetime.fromisoformat(stamp["received_at"]) < cutoff
+        else:
+            s.clock.at = cutoff
+            s.wait_run(rid, expected_status="failed")
+            failed = results(rid)["src"]
+            assert failed["problem"]["code"] == "timeout"
+            assert failed["deadline"] == cutoff.isoformat()
+        s.clock.at = cutoff + timedelta(seconds=5)
+        s.auction_codes = []
+        fresh = results(s.run(wid, rev))["src"]
+        if publishes:
+            assert fresh["inputs"] == [stamp] and fresh["total"] == 2
+        else:
+            assert fresh["status"] == "succeeded" and fresh["total"] == 0
+            assert datetime.fromisoformat(fresh["inputs"][0]["received_at"]) > cutoff
+
+
+def test_waiting_confirmation_expires_on_original_plan_deadline_after_save(tmp_path: Path, monkeypatch) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    with scene.open() as s:
+        start = s.clock.at
+        unit = s.setup_unit("确认期限", 6000)
+        s.pending.add("auction_long")
+        wid, rev = s.graph(
+            {
+                "entry": {
+                    "kind": "trigger",
+                    "name": "买入检查",
+                    "run_seconds": 80,
+                    "result_seconds": 36,
+                    "plan_seconds": 25,
+                    "schedule": {
+                        "mode": "interval",
+                        "seconds": 1,
+                        "windows": [{"start": "10:00:01", "end": "10:00:03"}],
+                    },
+                },
+                "src": source("auction_long"),
+                "buy": trade(unit),
+            },
+            [("src", "buy")],
+        )
+        _wait_for_tick(s, start + timedelta(seconds=1))
+        (run,) = s.call("GET", f"workflows/{wid}/runs")["items"]
+        _wait_for_tick(s, start + timedelta(seconds=2))
+        assert s.call("GET", f"workflows/{wid}/entries")[0]["latest_skip"]["current_run_id"] == run["run_id"]
+        revision_path = f"workflows/{wid}/revisions"
+        graph = s.call("GET", f"{revision_path}/{rev}")["graph"]
+        config = next(n["config"] for n in graph["nodes"] if n["node_id"] == "entry")
+        config.update(run_seconds=44, result_seconds=9, plan_seconds=7)
+        new_rev = s.call("POST", revision_path, {"expected_revision_id": rev, "graph": graph})["revision_id"]
+        s.pending.clear()
+        generated = start + timedelta(seconds=15)
+        s.clock.at = generated
+        s.wait_run(run["run_id"], advance_clock=False)
+        (plan,) = s.call("GET", "plans")["items"]
+        assert plan["deadline"] == (generated + timedelta(seconds=25)).isoformat()
+        path = f"plans/{plan['plan_id']}"
+        (batch,) = s.call("GET", f"batches?run_id={run['run_id']}")["items"]
+        assert batch["plan_seconds"] == 25 and batch["intents"][0]["deadline"] == run["deadline"]
+        proof = s.call("GET", f"runs/{run['run_id']}/results")["items"]
+
+        duplicate = s.run(wid, new_rev)
+        (batch,) = s.call("GET", f"batches?run_id={duplicate}")["items"]
+        (skip,) = s.call("GET", f"batches/{batch['batch_id']}/skips")["items"]
+        assert batch["plan_seconds"] == 7 and skip["blocking_plan_id"] == plan["plan_id"]
+        assert s.call("GET", path) == plan
+
+        s.clock.at = generated + timedelta(seconds=6)
+        account = scene.plugin.account
+
+        def unreadable_cash(plugin, context):
+            return replace(account(plugin, context), available_cash=None, frozen_cash=None)
+
+        monkeypatch.setattr(scene.plugin, "account", unreadable_cash)
+        confirmed = s.http.post(path + "/confirm", headers={"Idempotency-Key": "confirm"})
+        assert confirmed.json()["code"] == "read_failed"
+        assert s.call("GET", path) == {**plan, "status": "authorized", "reason": "等待有效账户证据"}
+        s.clock.at = generated + timedelta(seconds=25)
+        monkeypatch.setattr(scene.plugin, "account", account)
+        assert s.call("GET", path) == {**plan, "status": "invalid", "reason": "固定计划已过期"}
+        assert s.call("GET", f"runs/{run['run_id']}/results")["items"] == proof
+        assert s.call("GET", "orders")["total"] == 0 and not s.window.commands
+
+
+def test_short_round_ends_source_wait_at_its_own_deadline(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.clock.at = scene.clock.at.replace(hour=9, minute=26)
+    with scene.open() as s:
+        wid, rev = s.graph(
+            {
+                "entry": {"kind": "trigger", "name": "发布前检查", "schedule": {"mode": "manual"}, "run_seconds": 12},
+                "src": source("auction_long"),
+            },
+            [],
+        )
+        rid = s.run(wid, rev, wait=False)
+        s.clock.at += timedelta(seconds=12)
+        s.wait_run(rid, expected_status="timed_out", advance_clock=False)
+        (result,) = s.call("GET", f"runs/{rid}/results")["items"]
+        assert result["deadline"] == s.clock.at.isoformat()
+        assert result["status"] == "timed_out" and result["problem"]["code"] == "timeout"
+        assert "轮次" in result["problem"]["message"] and not s.requests
 
 
 def test_daily_entry_runs_at_its_beijing_second(tmp_path: Path):

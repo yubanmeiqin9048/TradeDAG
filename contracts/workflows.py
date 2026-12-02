@@ -69,6 +69,11 @@ class TriggerNode:
     kind: Literal["trigger"]
     name: Annotated[str, Field(description="画布显示的入口名称")]
     schedule: Annotated[EntrySchedule, Field(description="入口独立调度规则")]
+    run_seconds: Annotated[int, Field(gt=0, strict=True, description="从实际接纳起算的最长轮次秒数")] = 300
+    result_seconds: Annotated[int, Field(gt=0, strict=True, description="从实时证据采集时点起算的有效秒数")] = 60
+    plan_seconds: Annotated[
+        int, Field(gt=0, strict=True, description="从计划生成起算的有效秒数，受更早的输入和轮次截止限制")
+    ] = 60
 
 
 @dataclass(frozen=True)

@@ -85,10 +85,16 @@ export function defaultRule(): TradeRule {
   };
 }
 
+export const ENTRY_DURATIONS = [
+  { key: "run_seconds", label: "最长轮次", hint: "从实际接纳本轮起算" },
+  { key: "result_seconds", label: "实时结果有效期", hint: "从实时输入的原始采集时点起算" },
+  { key: "plan_seconds", label: "计划有效期", hint: "从计划生成起算，输入或轮次较早到期时提前截止" },
+] as const;
+
 export function defaultConfig(kind: NodeKind): NodeConfig {
   switch (kind) {
     case "trigger":
-      return { kind, name: "手动入口", schedule: {mode:"manual"} };
+      return { kind, name: "手动入口", schedule: {mode:"manual"}, run_seconds: 300, result_seconds: 60, plan_seconds: 60 };
     case "source":
       return { kind, strategy_id: "" };
     case "positions":
@@ -361,6 +367,9 @@ export function validate(g: Graph): Issue[] {
     let step: Step = { context: "candidate", ranked: false, scored: false };
     if (c.kind === "trigger") {
       if (!c.name.trim()) at("须填写入口名称", "name");
+      for (const { key, label } of ENTRY_DURATIONS) {
+        if (!Number.isSafeInteger(c[key]) || c[key] <= 0) at(`${label}须为正整数秒`, key);
+      }
       if (!n.enabled) at("请通过暂停控制停用入口", "enabled");
       const schedule = c.schedule;
       if (schedule.mode === "daily" && !schedule.at) at("请填写每日指定时刻", "schedule");

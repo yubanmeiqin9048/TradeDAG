@@ -232,6 +232,28 @@ const RULE: Plan["rule"] = {
   pre_submit: false,
 };
 
+it("轮次详情按实际截止显示来源超时原因和本轮固定期限", async () => {
+  const node: GraphNode = {
+    node_id: "source", x: 0, y: 0, enabled: true, config: {kind: "source", strategy_id: "auction_long"},
+  };
+  const run: Run = {...RUN, status: "failed", run_seconds: 180, result_seconds: 41, plan_seconds: 19,
+    started_at: "2026-11-29T01:29:00Z", deadline: "2026-11-29T01:32:00Z", node_ids: [node.node_id]};
+  vi.spyOn(api, "runResults").mockResolvedValue({
+    items: [{
+      result_id: "source-result", run_id: run.run_id, node_id: node.node_id, status: "timed_out",
+      total: 0, rejected_total: 0, skipped_total: 0, deadline: NOW, inputs: [], snapshot_ids: [], submission_problem: null,
+      problem: {code: "timeout", message: "已到来源等待截止时间", workflow_id: run.workflow_id, node_id: node.node_id,
+        entry_id: run.entry_id, current_run_id: null, expected_revision_id: null, current_revision_id: null, edge_id: null,
+        field: null, formula_id: null, output: null, subject: null, line: null, column: null, function: null, parameter: null},
+    }], total: 1, refreshed_at: NOW,
+  });
+  render(<RunDetail run={run} nodes={[node]} order={new Map()} stale kindName={k => k} catalog={CATALOG} />);
+  const row = within(await screen.findByRole("row", {name: /已到来源等待截止时间/}));
+  expect(row.getByText("截止 09:30:00")).toBeInTheDocument();
+  expect(screen.getByText(/截止 09:32:00/)).toBeInTheDocument();
+  expect(screen.getByText(/最长轮次 180 秒 · 实时结果 41 秒 · 计划 19 秒/)).toBeInTheDocument();
+});
+
 it("未授权时买入节点显示没有提交及其原因", async () => {
   const node: GraphNode = {
     node_id: "buy", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_id: "u1", rule: RULE },
@@ -362,6 +384,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   const save = vi.spyOn(api,"saveRevision").mockImplementation(async (_key,_wid,body)=>{
     const entry = body.graph.nodes.find(n=>n.config.kind==="trigger")!;
     if (entry.config.kind !== "trigger") throw new Error("缺少入口");
+    expect(entry.config).toMatchObject({run_seconds: 90, result_seconds: 25, plan_seconds: 18});
     expect(entry.config.schedule).toEqual({
       mode:"interval", seconds:45,
       windows:[{start:"09:30:00",end:"11:30:00"},{start:"13:01:05",end:"15:00:00"}],
@@ -395,6 +418,15 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   render(<WorkflowsPage/>);
   fireEvent.click(await screen.findByRole("button",{name:"触发入口"}));
   fireEvent.change(screen.getByRole("textbox",{name:"入口名称"}),{target:{value:"开盘检查"}});
+  for (const [label, initial, value] of [
+    ["最长轮次（秒）", 300, 90], ["实时结果有效期（秒）", 60, 25], ["计划有效期（秒）", 60, 18],
+  ] as const) {
+    const input = screen.getByRole("spinbutton", {name: label});
+    expect(input).toHaveValue(initial);
+    fireEvent.change(input, {target: {value: "0"}});
+    expect(screen.getByText(`${label.replace("（秒）", "")}须为正整数秒`)).toBeInTheDocument();
+    fireEvent.change(input, {target: {value: String(value)}});
+  }
   fireEvent.change(screen.getByLabelText("调度模式"), {target:{value:"daily"}});
   fireEvent.change(screen.getByLabelText("每日指定时刻"), {target:{value:"09:35:07"}});
   fireEvent.change(screen.getByLabelText("调度模式"), {target:{value:"interval"}});
