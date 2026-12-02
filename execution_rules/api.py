@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 
 from contracts.common import Page, Problem, Rejected
-from contracts.execution import Batch, BookedFill, Fill, Order, OrderEvidence, Plan
+from contracts.execution import Batch, BookedFill, Fill, Order, OrderEvidence, Plan, PlanCancellation
 
 from .planning import EXPIRED_REASON
 from .service import WorkbenchExecution
@@ -87,6 +87,10 @@ def router(execution: WorkbenchExecution) -> APIRouter:
     @api.post("/plans/{plan_id}/confirm", operation_id="confirm_plan", dependencies=[Depends(_no_body)])
     def confirm_plan(plan_id: str, key: Key) -> Order:
         return execution.confirm_plan(plan_id)
+
+    @api.post("/plans/{plan_id}/cancel", operation_id="cancel_plan", dependencies=[Depends(_no_body)])
+    def cancel_plan(plan_id: str, key: Key) -> PlanCancellation:
+        return execution.cancel_plan(plan_id, key)
 
     @api.get("/orders", operation_id="list_orders")
     def list_orders(

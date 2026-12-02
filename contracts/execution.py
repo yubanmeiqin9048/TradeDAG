@@ -69,6 +69,24 @@ class Plan:
 
 
 @dataclass(frozen=True)
+class PlanCancellation:
+    """
+    取消固定计划的稳定结果；可能已发送时必须定位已有原单，不能表达为撤销成功。
+    """
+
+    plan_id: Annotated[str, Field(description="被取消的固定计划身份")]
+    outcome: Annotated[
+        Literal["cancelled", "already_cancelled", "possibly_sent"],
+        Field(description="本次取消事务的裁决结果"),
+    ]
+    order_id: Annotated[
+        str | None,
+        Field(description="计划已经固定原单时的原单身份；尚未生成原单时为空"),
+    ]
+    reason: Annotated[str, Field(description="结果原因；重复请求沿用首次取消或既有失效原因")]
+
+
+@dataclass(frozen=True)
 class Order:
     """
     本地原单身份在发送前固定；发送认知、受理、终结和撤单分别表达。

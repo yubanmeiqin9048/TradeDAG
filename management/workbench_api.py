@@ -12,7 +12,7 @@ from pydantic.json_schema import JsonSchemaMode
 
 from contracts.common import Page, Problem
 from contracts.data import Strategy
-from contracts.execution import Batch, BookedFill, Order, OrderEvidence, Plan
+from contracts.execution import Batch, BookedFill, Order, OrderEvidence, Plan, PlanCancellation
 from contracts.formulas import Definition, FormulaSnapshot, Reference
 from contracts.ledger import AccountSnapshot, ExternalTrade, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
 from contracts.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
@@ -120,6 +120,7 @@ OPERATIONS = (
     ),
     Operation("P06", "get_plan", "get", "/plans/{plan_id}", Plan),
     Operation("P06", "confirm_plan", "post", "/plans/{plan_id}/confirm", Order),
+    Operation("P06", "cancel_plan", "post", "/plans/{plan_id}/cancel", PlanCancellation),
     Operation(
         "P06",
         "list_orders",

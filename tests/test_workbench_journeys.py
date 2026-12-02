@@ -213,6 +213,50 @@ def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) 
         asyncio.run(observe_expiry())
 
 
+def test_cancel_plan_is_idempotent_keeps_history_and_unblocks_a_later_round(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    with scene.open() as s:
+        unit = s.setup_unit("取消测试", 6000)
+        graph = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
+        first_run = s.run(*graph)
+        first_batch = s.call("GET", f"batches?run_id={first_run}")["items"][0]
+        initial = s.call("GET", "plans?batch_id=" + first_batch["batch_id"])["items"]
+        assert len(initial) == 2
+        first = initial[0]
+        other = initial[1]
+
+        blocked_run = s.run(*graph)
+        assert s.call("GET", f"batches?run_id={blocked_run}")["total"] == 1
+        assert s.call("GET", "plans")["total"] == 2
+
+        headers = {"Idempotency-Key": "cancel-plan-once"}
+        cancelled = s.http.post(f"plans/{first['plan_id']}/cancel", headers=headers)
+        assert cancelled.status_code == 200
+        result = cancelled.json()
+        assert result == {
+            "plan_id": first["plan_id"],
+            "outcome": "cancelled",
+            "order_id": None,
+            "reason": "用户已取消计划",
+        }
+        assert s.http.post(f"plans/{first['plan_id']}/cancel", headers=headers).json() == result
+        repeated = s.http.post(f"plans/{first['plan_id']}/cancel", headers={"Idempotency-Key": "cancel-plan-twice"})
+        assert repeated.status_code == 200
+        assert repeated.json()["outcome"] == "already_cancelled"
+        assert repeated.json()["order_id"] is None
+
+        saved = s.call("GET", "plans/" + first["plan_id"])
+        assert (saved["status"], saved["reason"]) == ("invalid", "用户已取消计划")
+        assert s.call("GET", "plans/" + other["plan_id"])["status"] == "pending"
+        later_run = s.run(*graph)
+        later_batch = s.call("GET", f"batches?run_id={later_run}")["items"][0]
+        (later,) = s.call("GET", "plans?batch_id=" + later_batch["batch_id"])["items"]
+        assert later["plan_id"] != first["plan_id"] and later["status"] == "pending"
+        assert (later["position"], later["side"]) == (first["position"], first["side"])
+        assert s.call("GET", "plans")["total"] == 3
+        assert not s.window.commands
+
+
 def test_unauthorized_trade_round_records_why_no_plan_was_created(tmp_path: Path):
     scene = Scene(tmp_path / "live")
     with scene.open() as s:

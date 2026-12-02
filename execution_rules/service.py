@@ -9,15 +9,19 @@ from decimal import Decimal
 from sqlite3 import Connection, DatabaseError
 from uuid import uuid4
 
+from pydantic import TypeAdapter
+
 from contracts.common import Problem, Rejected
 from contracts.data import Quote, SecurityFacts
-from contracts.execution import Batch, Order, OrderEvidence, Plan
+from contracts.execution import Batch, Order, OrderEvidence, Plan, PlanCancellation
 from contracts.ledger import AccountSnapshot
 
 from .evidence import apply_evidence, same_observation
-from .planning import EXPIRED_REASON, Planner
+from .planning import CANCELLED_REASON, EXPIRED_REASON, Planner
 from .rules import BEIJING, cancellable, phase_end, price_at, sell_quantity
 from .store import BATCHES, EVIDENCE, ORDERS, PLANS
+
+PLAN_CANCELLATIONS = TypeAdapter(PlanCancellation)
 
 
 class WorkbenchExecution(Planner):
@@ -208,6 +212,37 @@ class WorkbenchExecution(Planner):
             return self.query_order(order.order_id)
         result = self.reconcile_order(order.order_id, evidence)
         return self.query_order(order.order_id) if result.reconciliation == "needs_evidence" else result
+
+    def cancel_plan(self, plan_id: str, key: str) -> PlanCancellation:
+        """
+        在确认的同一事务边界内取消未发计划；已有原单时只指向原单，不撤销、不释放、不重发。
+        """
+        with self.uow.write() as tx:
+            stored = tx.execute(
+                "SELECT body FROM ex_command WHERE action='cancel_plan' AND target=? AND key=?",
+                (plan_id, key),
+            ).fetchone()
+            if stored is not None:
+                return PLAN_CANCELLATIONS.validate_json(stored[0])
+
+            plan = PLANS.get(tx, plan_id)
+            self._expire(tx, self.clock.now())
+            plan = PLANS.get(tx, plan_id)
+            orders = ORDERS.select(tx, plan_id=plan_id)
+            if orders:
+                result = PlanCancellation(
+                    plan_id, "possibly_sent", orders[0].order_id, "原计划已生成原单，请按原单核对"
+                )
+            elif plan.status in ("pending", "authorized"):
+                result = PlanCancellation(plan_id, "cancelled", None, CANCELLED_REASON)
+                PLANS.put(tx, plan_id, replace(plan, status="invalid", reason=CANCELLED_REASON))
+            else:
+                result = PlanCancellation(plan_id, "already_cancelled", None, plan.reason or "固定计划已失效")
+            tx.execute(
+                "INSERT INTO ex_command VALUES ('cancel_plan',?,?,?)",
+                (plan_id, key, PLAN_CANCELLATIONS.dump_json(result).decode()),
+            )
+            return result
 
     def _observe(self, order_id: str, evidence: OrderEvidence) -> Order:
         # 已结账的单元不能直接重扣。保存矛盾回报与单元门禁必须在同一事务。

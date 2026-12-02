@@ -24,6 +24,8 @@ from .store import BATCHES, ORDERS, PLANS
 
 # 超期失效的统一原因；列表筛选与界面展示复用，避免各处文案不一致。
 EXPIRED_REASON = "固定计划已过期"
+# 用户取消与工作流失效分开记录，保留可核对的计划历史。
+CANCELLED_REASON = "用户已取消计划"
 
 
 class Planner:

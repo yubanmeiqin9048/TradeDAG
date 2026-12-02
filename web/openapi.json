@@ -4470,6 +4470,85 @@
         }
       }
     },
+    "/api/workbench/plans/{plan_id}/cancel": {
+      "post": {
+        "operationId": "cancel_plan",
+        "tags": [
+          "P06"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanCancellation"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/orders": {
       "get": {
         "operationId": "list_orders",
@@ -8864,6 +8943,51 @@
           "reason"
         ],
         "title": "Plan",
+        "type": "object"
+      },
+      "PlanCancellation": {
+        "description": "取消固定计划的稳定结果；可能已发送时必须定位已有原单，不能表达为撤销成功。",
+        "properties": {
+          "plan_id": {
+            "description": "被取消的固定计划身份",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "本次取消事务的裁决结果",
+            "enum": [
+              "cancelled",
+              "already_cancelled",
+              "possibly_sent"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "计划已经固定原单时的原单身份；尚未生成原单时为空",
+            "title": "Order Id"
+          },
+          "reason": {
+            "description": "结果原因；重复请求沿用首次取消或既有失效原因",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_id",
+          "outcome",
+          "order_id",
+          "reason"
+        ],
+        "title": "PlanCancellation",
         "type": "object"
       },
       "Position": {

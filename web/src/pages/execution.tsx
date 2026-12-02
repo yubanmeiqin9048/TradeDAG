@@ -3,7 +3,7 @@
  * 可按原身份查询、请求撤单、补录券商证据。证据身份按一次补录意图生成，重试沿用，成功后才更换。
  */
 import { FileSearch, Plus, Receipt, X, type LucideIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { newCommandKey, type ApiError } from "@/api/client";
 import { api, type Evidence, type EvidenceInput, type Order } from "@/api/workbench";
@@ -52,20 +52,44 @@ const FACT: Record<EvidenceInput["fact"], string> = {
 
 const FILTERS: (Order["reconciliation"] | "all")[] = ["needs_evidence", "tracking", "reconciled", "all"];
 
+/** 从 hash 精确取出原单身份，供待处理页的可能已发送结果直接定位原单。 */
+export function executionOrderId(hash: string): string | undefined {
+  const match = /^#\/execution\/([^/]+)$/.exec(hash);
+  if (!match) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return undefined;
+  }
+}
+
 /** 订阅服务端变更主题：连接可用时由事件触发重读，连接不可用时退回原有轮询。 */
 const PLAN_CHANGES = { topics: ["plans"] } as const;
 const ORDER_CHANGES = { topics: ["orders"] } as const;
 
 export function ExecutionPage() {
-  const [filter, setFilter] = useState<Order["reconciliation"] | "all">("needs_evidence");
+  const deepLinked = executionOrderId(window.location.hash);
+  const [filter, setFilter] = useState<Order["reconciliation"] | "all">(deepLinked ? "all" : "needs_evidence");
   const orders = usePoll(
     (s) => api.orders({ reconciliation: filter === "all" ? undefined : filter, limit: 200 }, s),
     [filter],
     ORDER_CHANGES,
   );
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string | undefined>(deepLinked);
   const list = orders.data?.items ?? [];
   const current = list.find((o) => o.order_id === selected) ?? list[0];
+
+  useEffect(() => {
+    const selectFromHash = () => {
+      const orderId = executionOrderId(window.location.hash);
+      if (orderId) {
+        setFilter("all");
+        setSelected(orderId);
+      }
+    };
+    window.addEventListener("hashchange", selectFromHash);
+    return () => window.removeEventListener("hashchange", selectFromHash);
+  }, []);
 
   return (
     <div className="grid grid-cols-[320px_minmax(0,1fr)] items-start gap-4 px-6 py-5">

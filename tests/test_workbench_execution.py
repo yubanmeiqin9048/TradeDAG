@@ -2,11 +2,13 @@
 通过新库、可控时钟和外部合同替身验证同批计划与原单；不连接真实账户。
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 from pathlib import Path
 from sqlite3 import Connection
+from threading import Event
 from typing import Literal
 
 import pytest
@@ -192,6 +194,84 @@ def test_confirm_persists_possible_send_and_never_replays_after_restart(scene):
     reopened.recover()
     assert reopened.confirm_plan(p.plan_id).order_id == order.order_id
     assert scene.terminal.sent == [order.order_id]
+
+
+def test_cancel_wins_race_before_confirmation_write(scene):
+    """取消先提交后，已经完成外部读取的确认必须失效且不得生成原单或发送。"""
+    (plan,) = scene.execution.plan_batch(Batch("batch", "graph", "run", (scene.intent("600001", "main", 1),)))
+    read, release = Event(), Event()
+    account = scene.terminal.account
+
+    def paused_account(deadline):
+        snapshot = account(deadline)
+        read.set()
+        assert release.wait(2)
+        return snapshot
+
+    scene.terminal.account = paused_account
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        confirmation = workers.submit(scene.execution.confirm_plan, plan.plan_id)
+        assert read.wait(2)
+        result = scene.execution.cancel_plan(plan.plan_id, "cancel-wins")
+        release.set()
+        with pytest.raises(Rejected):
+            confirmation.result(2)
+
+    saved = scene.execution.get_plan(plan.plan_id)
+    assert (result.outcome, result.order_id, result.reason) == ("cancelled", None, "用户已取消计划")
+    assert (saved.status, saved.reason) == ("invalid", "用户已取消计划")
+    with scene.db.read() as tx:
+        assert tx.execute("SELECT * FROM ex_order").fetchall() == []
+    assert scene.terminal.sent == []
+
+
+def test_send_wins_race_and_cancel_points_to_the_existing_order(scene):
+    """原单事务先提交后，取消只能返回可能已发送并保留原单、预占和唯一发送身份。"""
+    (plan,) = scene.execution.plan_batch(Batch("batch", "graph", "run", (scene.intent("600001", "main", 1),)))
+    entered, release = Event(), Event()
+    send = scene.terminal.send
+
+    staged: dict[str, str] = {}
+
+    def paused_send(order_id, saved_plan, deadline):
+        staged["order_id"] = order_id
+        entered.set()
+        assert release.wait(2)
+        return send(order_id, saved_plan, deadline)
+
+    scene.terminal.send = paused_send
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        confirmation = workers.submit(scene.execution.confirm_plan, plan.plan_id)
+        assert entered.wait(2)
+        order = scene.execution.get_order(staged["order_id"])
+        result = scene.execution.cancel_plan(plan.plan_id, "send-wins")
+        same = scene.execution.cancel_plan(plan.plan_id, "send-wins")
+        different = scene.execution.cancel_plan(plan.plan_id, "send-wins-again")
+        release.set()
+        confirmation.result(2)
+
+    saved = scene.execution.get_plan(plan.plan_id)
+    assert (result.outcome, result.order_id) == ("possibly_sent", order.order_id)
+    assert same == result
+    assert (different.outcome, different.order_id) == ("possibly_sent", order.order_id)
+    assert (saved.status, saved.reason) == ("submitted", None)
+    assert scene.execution.get_order(order.order_id) == order
+    with scene.db.read() as tx:
+        assert tx.execute("SELECT id FROM ledger_events WHERE kind='预占'").fetchall() == [(order.order_id,)]
+    assert scene.terminal.sent == [order.order_id]
+
+
+def test_cancel_expired_plan_preserves_reason_and_never_revives_it(scene):
+    (plan,) = scene.execution.plan_batch(Batch("batch", "graph", "run", (scene.intent("600001", "main", 1),)))
+    scene.clock.at = plan.deadline
+
+    result = scene.execution.cancel_plan(plan.plan_id, "cancel-expired")
+
+    assert (result.outcome, result.order_id, result.reason) == ("already_cancelled", None, "固定计划已过期")
+    saved = scene.execution.get_plan(plan.plan_id)
+    assert (saved.status, saved.reason) == ("invalid", "固定计划已过期")
+    assert scene.execution.cancel_plan(plan.plan_id, "cancel-expired") == result
+    assert scene.terminal.sent == []
 
 
 @pytest.mark.parametrize("change", ["cash", "authorization", "time", "unit"])

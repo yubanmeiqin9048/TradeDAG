@@ -29,6 +29,8 @@ const WAITING: Plan = {
   reason: "等待有效账户证据",
 };
 
+const PENDING: Plan = { ...WAITING, plan_id: "pending-plan", status: "pending", reason: "已规划" };
+
 const EXPIRED: Plan = {
   ...WAITING,
   plan_id: "expired-plan",
@@ -39,24 +41,84 @@ const EXPIRED: Plan = {
 
 const page = <T,>(items: T[]) => ({ items, total: items.length, refreshed_at: EXPIRED.deadline });
 
-afterEach(() => vi.restoreAllMocks());
-
-it("等待账户证据和最近过期的计划均可查阅，但不能确认", async () => {
-  vi.spyOn(api, "plans").mockImplementation(async (q) => page(q.expired ? [EXPIRED] : q.status === "authorized" ? [WAITING] : []));
+function mockReads(pending: Plan[] = [], waiting: Plan[] = [], expired: Plan[] = [EXPIRED]) {
+  vi.spyOn(api, "plans").mockImplementation(async (q) =>
+    page(q.expired ? expired : q.status === "authorized" ? waiting : pending),
+  );
   vi.spyOn(api, "orders").mockResolvedValue(page([]));
   vi.spyOn(api, "runs").mockResolvedValue(page([]));
   vi.spyOn(api, "units").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
   vi.spyOn(api, "status").mockResolvedValue([]);
-  vi.spyOn(api, "batch").mockResolvedValue({ batch_id: "batch", workflow_id: "wf", run_id: "run", intents: [], plan_seconds: 60 });
+  vi.spyOn(api, "batch").mockResolvedValue({
+    batch_id: "batch",
+    workflow_id: "wf",
+    run_id: "run",
+    intents: [],
+    plan_seconds: 60,
+  });
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+it("待确认计划同时提供确认与取消操作", async () => {
+  mockReads([PENDING]);
+  vi.spyOn(api, "plan").mockResolvedValue(PENDING);
+
+  render(<PendingPage />);
+
+  const detail = within(screen.getByRole("complementary"));
+  expect(await detail.findByRole("button", { name: "确认此计划" })).toBeInTheDocument();
+  expect(detail.getByRole("button", { name: "取消计划" })).toBeInTheDocument();
+});
+
+it("待发送计划可取消并展示计划失效原因", async () => {
+  mockReads([], [WAITING], []);
+  vi.spyOn(api, "plan").mockResolvedValue(WAITING);
+  const cancel = vi.spyOn(api, "cancelPlan").mockResolvedValue({
+    plan_id: WAITING.plan_id,
+    outcome: "cancelled",
+    order_id: null,
+    reason: "用户已取消计划",
+  });
+
+  render(<PendingPage />);
+
+  const detail = within(screen.getByRole("complementary"));
+  fireEvent.click(await detail.findByRole("button", { name: "取消计划" }));
+  expect(await detail.findByText("计划已取消")).toBeInTheDocument();
+  expect(detail.getByText("用户已取消计划")).toBeInTheDocument();
+  expect(cancel).toHaveBeenCalledWith(expect.any(String), WAITING.plan_id);
+  expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
+});
+
+it("可能已发送的计划显示警告并链接到精确原单", async () => {
+  mockReads([], [WAITING], []);
+  vi.spyOn(api, "plan").mockResolvedValue(WAITING);
+  vi.spyOn(api, "cancelPlan").mockResolvedValue({
+    plan_id: WAITING.plan_id,
+    outcome: "possibly_sent",
+    order_id: "order-1",
+    reason: "原计划已生成原单，请按原单核对",
+  });
+
+  render(<PendingPage />);
+
+  const detail = within(screen.getByRole("complementary"));
+  fireEvent.click(await detail.findByRole("button", { name: "取消计划" }));
+  expect(await detail.findByText("计划可能已发送，未取消成功")).toBeInTheDocument();
+  expect(detail.queryByText("计划已取消")).not.toBeInTheDocument();
+  expect(detail.getByRole("link", { name: /定位原单/ })).toHaveAttribute("href", "#/execution/order-1");
+});
+
+it("最近过期的计划只读展示且不再提供取消或确认", async () => {
+  mockReads([], [], [EXPIRED]);
   vi.spyOn(api, "plan").mockResolvedValue(EXPIRED);
 
   render(<PendingPage />);
 
   const detail = within(screen.getByRole("complementary"));
-  expect(await detail.findByText(/等待有效账户证据，不能重复确认/)).toBeInTheDocument();
-  expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("row", { name: /已失效.*固定计划已过期/ }));
   expect(await detail.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
+  expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
 });

@@ -1,12 +1,21 @@
 /**
  * 待处理首屏：回答“现在要我做什么”。
  * 汇总待确认计划、等待账户证据的计划、结果未知原单、需补证据原单、失败或超时轮次和最近失效计划；
- * 只有待确认计划在右侧提供确认入口，等待与失效状态只读展示。
+ * 待确认计划提供确认与取消入口，待发送计划提供取消入口，失效与提交状态只读展示。
  */
 import { AlertTriangle, Check, Clock, FileSearch, Lock, XCircle } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 
-import { api, type Order, type Plan, type Run, type ServiceStatus, type Unit, type Workflow } from "@/api/workbench";
+import {
+  api,
+  type Order,
+  type Plan,
+  type PlanCancellation,
+  type Run,
+  type ServiceStatus,
+  type Unit,
+  type Workflow,
+} from "@/api/workbench";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -188,7 +197,7 @@ export function PendingPage() {
                 </span>
               </>
             }
-            hint="待确认计划按截止时间升序 · 等待与最近失效计划只读"
+            hint="待确认计划按截止时间升序 · 待确认与待发送计划可取消"
             aside={
               readErrors ? (
                 <span className="text-warn-fg">{readErrors} 项读取失败，显示上次数据</span>
@@ -242,7 +251,7 @@ export function PendingPage() {
           <footer className="flex h-11 flex-none items-center justify-between border-t px-4 text-2xs text-faint">
             <span>
               共 {items.length} 项 · <b className="font-medium text-muted-foreground">{plans.length} 项待确认</b>
-              ，仅待确认计划可在右侧详情提交
+              ，待确认计划可在右侧提交，待确认与待发送计划可取消
             </span>
             <span>计划内容只读 · 确认不可改价改量</span>
           </footer>
@@ -519,16 +528,28 @@ function PlanDetail({
 }) {
   const batch = usePoll((s) => api.batch(plan.batch_id, s), [plan.batch_id]);
   const confirm = useCommand(api.confirmPlan);
+  const cancelPlan = useCommand(api.cancelPlan);
   const [order, setOrder] = useState<Order>();
+  const [cancellation, setCancellation] = useState<PlanCancellation>();
   const left = secondsLeft(plan.deadline, now);
   const actionable = mode === "pending" && left > 0;
+  const cancellable = (mode === "pending" || mode === "authorized") && left > 0;
   const manual = plan.rule.confirmation === "manual";
   const [label, tone, dot] = planBadge(plan, mode, now);
+  const commandError = confirm.error ?? cancelPlan.error;
 
   const submit = async () => {
     const result = await confirm.run(plan.plan_id);
     if (result) {
       setOrder(result);
+      onDone();
+    }
+  };
+
+  const cancel = async () => {
+    const result = await cancelPlan.run(plan.plan_id);
+    if (result) {
+      setCancellation(result);
       onDone();
     }
   };
@@ -618,23 +639,70 @@ function PlanDetail({
       </div>
 
       <div className="flex flex-none flex-col gap-2 border-t px-[18px] pt-3 pb-3.5">
-        {order ? (
+        {cancellation ? (
+          <div
+            role="status"
+            className={cn(
+              "rounded-md border px-3 py-2 text-xs",
+              cancellation.outcome === "possibly_sent"
+                ? "border-warn/30 bg-warn/8 text-warn-fg"
+                : "border-border-soft bg-overlay/[.02] text-muted-foreground",
+            )}
+          >
+            <p className="font-medium">
+              {cancellation.outcome === "possibly_sent"
+                ? "计划可能已发送，未取消成功"
+                : cancellation.outcome === "already_cancelled"
+                  ? "计划此前已失效"
+                  : "计划已取消"}
+            </p>
+            <p className="mt-0.5 text-2xs">{cancellation.reason}</p>
+            {cancellation.order_id && (
+              <a
+                href={`#/execution/${encodeURIComponent(cancellation.order_id)}`}
+                className="mt-1 inline-block text-2xs font-medium text-info hover:underline"
+              >
+                定位原单 {shortId(cancellation.order_id, "O-")} 并继续核对 →
+              </a>
+            )}
+          </div>
+        ) : order ? (
           <div className="rounded-md border border-ok/25 bg-ok/8 px-3 py-2 text-xs text-ok-fg">
             已提交，原单 {shortId(order.order_id, "O-")} · {SEND_STATE[order.send_state]}
+            <a href={`#/execution/${encodeURIComponent(order.order_id)}`} className="ml-1 text-info hover:underline">
+              继续核对 →
+            </a>
           </div>
-        ) : actionable ? (
+        ) : actionable || cancellable ? (
           <>
-            {confirm.error && (
+            {commandError && (
               <p role="alert" className="rounded-md border border-destructive/35 bg-destructive/12 px-3 py-2 text-2xs text-fail-fg">
-                {confirm.error.problem.code === "commit_unknown"
-                  ? "未收到回应，结果未知。再次点击会用同一身份核对，不会重复下单。"
-                  : confirm.error.problem.message}
+                {confirm.error
+                  ? confirm.error.problem.code === "commit_unknown"
+                    ? "未收到回应，结果未知。再次点击会用同一身份核对，不会重复下单。"
+                    : confirm.error.problem.message
+                  : commandError.problem.message}
               </p>
             )}
-            <Button variant="primary" size="lg" disabled={confirm.pending} onClick={submit}>
-              <Check strokeWidth={2.4} />
-              {confirm.pending ? "提交中…" : confirm.uncertain ? "按原身份重试" : "确认此计划"}
-            </Button>
+            <div className={cn("grid gap-2", actionable && cancellable && "grid-cols-[1.25fr_1fr]")}>
+              {actionable && (
+                <Button variant="primary" size="lg" disabled={confirm.pending || cancelPlan.pending} onClick={submit}>
+                  <Check strokeWidth={2.4} />
+                  {confirm.pending ? "提交中…" : confirm.uncertain ? "按原身份重试" : "确认此计划"}
+                </Button>
+              )}
+              {cancellable && (
+                <Button
+                  variant={actionable ? "secondary" : "primary"}
+                  size="lg"
+                  disabled={confirm.pending || cancelPlan.pending}
+                  onClick={cancel}
+                >
+                  <XCircle />
+                  {cancelPlan.pending ? "取消中…" : cancelPlan.uncertain ? "按原身份重试" : "取消计划"}
+                </Button>
+              )}
+            </div>
           </>
         ) : (
           <div

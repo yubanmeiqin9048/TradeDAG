@@ -8,6 +8,7 @@ type S = components["schemas"];
 
 export type ServiceStatus = S["ServiceStatus"];
 export type Plan = S["Plan"];
+export type PlanCancellation = S["PlanCancellation"];
 export type Order = S["Order"];
 export type Run = S["Run"];
 export type Unit = S["Unit"];
@@ -78,6 +79,8 @@ export const api = {
   batch: (id: string, signal?: AbortSignal) => get<Batch>(`/batches/${seg(id)}`, undefined, signal),
 
   confirmPlan: (key: string, planId: string) => command<Order>("POST", `/plans/${seg(planId)}/confirm`, key),
+  cancelPlan: (key: string, planId: string) =>
+    command<PlanCancellation>("POST", `/plans/${seg(planId)}/cancel`, key),
   queryOrder: (key: string, orderId: string) => command<Order>("POST", `/orders/${seg(orderId)}/query`, key),
   cancelOrder: (key: string, orderId: string) => command<Order>("POST", `/orders/${seg(orderId)}/cancel`, key),
   order: (id: string, signal?: AbortSignal) => get<Order>(`/orders/${seg(id)}`, undefined, signal),
