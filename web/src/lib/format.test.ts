@@ -1,4 +1,4 @@
-import { UNKNOWN, beijingTime, decimal, secondsLeft, yuan } from "./format";
+import { UNKNOWN, beijingTime, decimal, decimalMultiply, decimalSubtract, secondsLeft, yuan } from "./format";
 
 describe("展示格式", () => {
   it("十进制字符串分组且只补零不取整", () => {
@@ -11,6 +11,12 @@ describe("展示格式", () => {
   it("缺值显示未知而不是零", () => {
     expect(yuan(null)).toBe(UNKNOWN);
     expect(beijingTime(undefined)).toBe(UNKNOWN);
+  });
+
+  it("计划金额和实际可用资金按十进制精确计算", () => {
+    expect(yuan(decimalMultiply("10.005", 6000))).toBe("60,030.00");
+    expect(yuan(decimalSubtract("100000", "60000.50"))).toBe("39,999.50");
+    expect(decimalMultiply(null, 1)).toBe(UNKNOWN);
   });
 
   it("按北京时间显示时刻", () => {

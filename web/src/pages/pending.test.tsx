@@ -59,7 +59,10 @@ function mockReads(pending: Plan[] = [], waiting: Plan[] = [], expired: Plan[] =
   });
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.location.hash = "";
+});
 
 it("待确认计划同时提供确认与取消操作", async () => {
   mockReads([PENDING]);
@@ -121,4 +124,39 @@ it("最近过期的计划只读展示且不再提供取消或确认", async () =
   expect(await detail.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
+});
+
+it("计划深链同时展示计划金额和单元实际可用资金", async () => {
+  const linked = { ...WAITING, plan_id: "linked-plan", shares: 6000 };
+  window.location.hash = "#/pending?plan=linked-plan";
+  vi.spyOn(api, "plans").mockImplementation(async (q) =>
+    page(q.status === "authorized" ? [linked] : []),
+  );
+  vi.spyOn(api, "orders").mockResolvedValue(page([]));
+  vi.spyOn(api, "runs").mockResolvedValue(page([]));
+  vi.spyOn(api, "units").mockResolvedValue(
+    page([{
+      unit_id: "u1",
+      config: { name: "甲单元", max_holdings: 3, allocation: "equal_batch" },
+      archived: false,
+      cash: "100000",
+      reserved_cash: "40000",
+      occupied_slots: 0,
+      blockers: [],
+    }]),
+  );
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  vi.spyOn(api, "status").mockResolvedValue([]);
+  vi.spyOn(api, "batch").mockResolvedValue({
+    batch_id: "batch", workflow_id: "wf", run_id: "run", intents: [], plan_seconds: 60,
+  });
+  vi.spyOn(api, "plan").mockResolvedValue(linked);
+
+  render(<PendingPage />);
+
+  const detail = within(await screen.findByRole("complementary"));
+  const amount = await detail.findByText("计划金额");
+  expect(within(amount.parentElement!).getByText("60,000.00")).toBeInTheDocument();
+  const available = detail.getByText("可用");
+  expect(within(available.parentElement!).getByText("60,000.00")).toBeInTheDocument();
 });

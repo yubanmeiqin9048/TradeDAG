@@ -4212,6 +4212,79 @@
         }
       }
     },
+    "/api/workbench/batches/{batch_id}/decisions": {
+      "get": {
+        "operationId": "batch_decisions",
+        "tags": [
+          "P06"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PlanDecision"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/plans": {
       "get": {
         "operationId": "list_plans",
@@ -8945,6 +9018,30 @@
         "title": "Plan",
         "type": "object"
       },
+      "PlanBlocker": {
+        "description": "阻止固定计划生成的具体有效计划或未决原单，供查询与页面跳转。",
+        "properties": {
+          "kind": {
+            "enum": [
+              "plan",
+              "order"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "id": {
+            "description": "阻挡计划或原单的稳定身份",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "PlanBlocker",
+        "type": "object"
+      },
       "PlanCancellation": {
         "description": "取消固定计划的稳定结果；可能已发送时必须定位已有原单，不能表达为撤销成功。",
         "properties": {
@@ -8988,6 +9085,78 @@
           "reason"
         ],
         "title": "PlanCancellation",
+        "type": "object"
+      },
+      "PlanDecision": {
+        "description": "一轮交易意图是否生成计划的固定记录；失败原因与阻挡身份在接纳事务内保存。",
+        "properties": {
+          "batch_id": {
+            "title": "Batch Id",
+            "type": "string"
+          },
+          "intent_id": {
+            "title": "Intent Id",
+            "type": "string"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "position": {
+            "$ref": "#/components/schemas/PositionKey-Output"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "problem_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem Code"
+          },
+          "blocker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanBlocker"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
+          }
+        },
+        "required": [
+          "batch_id",
+          "intent_id",
+          "node_id",
+          "position",
+          "side",
+          "reason",
+          "problem_code",
+          "blocker",
+          "plan_id"
+        ],
+        "title": "PlanDecision",
         "type": "object"
       },
       "Position": {

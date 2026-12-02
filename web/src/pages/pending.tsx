@@ -4,7 +4,7 @@
  * 待确认计划提供确认与取消入口，待发送计划提供取消入口，失效与提交状态只读展示。
  */
 import { AlertTriangle, Check, Clock, FileSearch, Lock, XCircle } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import {
   api,
@@ -22,7 +22,17 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { useCommand } from "@/hooks/use-command";
 import { useNow } from "@/hooks/use-now";
 import { usePoll } from "@/hooks/use-poll";
-import { UNKNOWN, beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
+import {
+  UNKNOWN,
+  beijingTime,
+  decimal,
+  decimalMultiply,
+  decimalSubtract,
+  secondsLeft,
+  shares,
+  shortId,
+  yuan,
+} from "@/lib/format";
 import { RUN_STATUS, SEND_STATE, SERVICE, SERVICE_STATE, SIDE, pricingText, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
@@ -34,6 +44,7 @@ type Item =
   | { kind: "run"; id: string; run: Run };
 
 type OtherItem = Exclude<Item, { plan: Plan }>;
+type Selection = { id: string; plan?: Plan; linked?: "plan" | "order" };
 
 const LIMIT = 200;
 const EXPIRED_LIMIT = 6;
@@ -98,10 +109,29 @@ function usePending() {
   return { plans, waiting, expired, tracking, evidence, failed, timedOut, recent, units, workflows, status };
 }
 
+function pendingSelection(): Selection | undefined {
+  const query = window.location.hash.split("?")[1];
+  if (!query) return;
+  const params = new URLSearchParams(query);
+  const plan = params.get("plan");
+  if (plan) return { id: plan, linked: "plan" };
+  const order = params.get("order");
+  return order ? { id: order, linked: "order" } : undefined;
+}
+
 export function PendingPage() {
   const now = useNow();
   const d = usePending();
-  const [selection, setSelection] = useState<{ id: string; plan?: Plan }>();
+  const [selection, setSelection] = useState<Selection | undefined>(pendingSelection);
+
+  useEffect(() => {
+    const onHash = () => {
+      const linked = pendingSelection();
+      if (linked) setSelection(linked);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
 
   const unitName = useMemo(() => {
     const map = new Map<string, Unit>((d.units.data?.items ?? []).map((u) => [u.unit_id, u]));
@@ -114,7 +144,10 @@ export function PendingPage() {
 
   // 选中计划单独读取，列表轮询后计划移出待确认或最近失效分页时仍保留同一计划的反馈。
   const tracked = usePoll<Plan | undefined>(
-    (s) => (selection?.plan ? api.plan(selection.id, s) : Promise.resolve(undefined)),
+    (s) =>
+      selection?.plan || selection?.linked === "plan"
+        ? api.plan(selection.id, s)
+        : Promise.resolve(undefined),
     [selection?.id],
     PLAN_CHANGES,
   );
@@ -152,10 +185,17 @@ export function PendingPage() {
     ...evidence.map((order) => ({ kind: "evidence" as const, id: order.order_id, order })),
     ...planItems.filter((item) => item.kind === "invalid"),
   ];
-  const fallback = selection?.plan ? (liveSelected ?? selection.plan) : undefined;
+  const fallbackPlan = selection?.plan
+    ? (liveSelected ?? selection.plan)
+    : selection?.linked === "plan"
+      ? liveSelected
+      : undefined;
+  const fallback = fallbackPlan
+    ? { kind: planMode(fallbackPlan, now), id: fallbackPlan.plan_id, plan: fallbackPlan }
+    : undefined;
   const current =
     items.find((i) => i.id === selection?.id) ??
-    (fallback ? { kind: planMode(fallback, now), id: fallback.plan_id, plan: fallback } : undefined) ??
+    fallback ??
     items[0];
   const readErrors = Object.values(d).filter((p) => p.error).length;
   const refreshed = d.plans.data?.refreshed_at;
@@ -588,7 +628,8 @@ function PlanDetail({
           {batch.data ? wfName(batch.data.workflow_id) : "读取批次…"} · {unit?.config.name ?? UNKNOWN} · 截止{" "}
           {beijingTime(plan.deadline)}
         </p>
-        <div className="mt-3 grid grid-cols-3 border-t border-border-soft pt-3 [&>div+div]:border-l [&>div+div]:border-border-soft [&>div+div]:pl-3">
+        <div className="mt-3 grid grid-cols-4 border-t border-border-soft pt-3 [&>div+div]:border-l [&>div+div]:border-border-soft [&>div+div]:pl-3">
+          <Stat label="计划金额" value={yuan(decimalMultiply(plan.limit_price, plan.shares))} unit="元" />
           <Stat label="限价" value={decimal(plan.limit_price)} unit="元/股" />
           <Stat label="数量" value={shares(plan.shares)} unit="股" />
           <Stat label="预估费用" value={yuan(plan.estimated_fee)} unit="元" />
@@ -613,10 +654,11 @@ function PlanDetail({
         </section>
         {unit && (
           <section>
-            <SectionTitle>单元资金 · {unit.config.name}</SectionTitle>
-            <div className="grid grid-cols-3 gap-px overflow-hidden rounded-md border bg-border-soft [&>div]:bg-inset [&>div]:px-2.5 [&>div]:py-1.5">
+            <SectionTitle tag="计划不预占">单元实际资源 · {unit.config.name}</SectionTitle>
+            <div className="grid grid-cols-4 gap-px overflow-hidden rounded-md border bg-border-soft [&>div]:bg-inset [&>div]:px-2.5 [&>div]:py-1.5">
               <Stat label="现金" value={yuan(unit.cash)} small />
               <Stat label="预占" value={yuan(unit.reserved_cash)} small />
+              <Stat label="可用" value={yuan(decimalSubtract(unit.cash, unit.reserved_cash))} small />
               <Stat label="名额" value={`${unit.occupied_slots}/${unit.config.max_holdings}`} small />
             </div>
           </section>

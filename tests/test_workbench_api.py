@@ -54,3 +54,11 @@ def test_confirmation_returns_an_identifiable_original_order_not_a_fill(api: dic
         "cancel_state",
         "filled_shares",
     } <= properties.keys()
+
+
+def test_batch_decisions_expose_non_generation_reason_and_linkable_blocker(api: dict[str, Any]) -> None:
+    operation = api["paths"]["/api/workbench/batches/{batch_id}/decisions"]["get"]
+    assert operation["operationId"] == "batch_decisions"
+    schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
+    decision = api["components"]["schemas"][schema["items"]["$ref"].split("/")[-1]]
+    assert {"reason", "problem_code", "blocker", "plan_id"} <= decision["properties"].keys()

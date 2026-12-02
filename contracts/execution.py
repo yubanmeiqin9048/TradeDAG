@@ -69,6 +69,33 @@ class Plan:
 
 
 @dataclass(frozen=True)
+class PlanBlocker:
+    """
+    阻止固定计划生成的具体有效计划或未决原单，供查询与页面跳转。
+    """
+
+    kind: Literal["plan", "order"]
+    id: Annotated[str, Field(description="阻挡计划或原单的稳定身份")]
+
+
+@dataclass(frozen=True)
+class PlanDecision:
+    """
+    一轮交易意图是否生成计划的固定记录；失败原因与阻挡身份在接纳事务内保存。
+    """
+
+    batch_id: str
+    intent_id: str
+    node_id: str
+    position: PositionKey
+    side: Side
+    reason: str
+    problem_code: str | None
+    blocker: PlanBlocker | None
+    plan_id: str | None
+
+
+@dataclass(frozen=True)
 class PlanCancellation:
     """
     取消固定计划的稳定结果；可能已发送时必须定位已有原单，不能表达为撤销成功。
@@ -157,6 +184,7 @@ class Execution(Protocol):
     """
 
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]: ...
+    def decisions(self, batch_id: str) -> tuple[PlanDecision, ...]: ...
     def invalidate_unsent(self, tx: Connection, workflow_id: str, reason: str) -> None: ...
 
 

@@ -8,7 +8,16 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 
 from contracts.common import Page, Problem, Rejected
-from contracts.execution import Batch, BookedFill, Fill, Order, OrderEvidence, Plan, PlanCancellation
+from contracts.execution import (
+    Batch,
+    BookedFill,
+    Fill,
+    Order,
+    OrderEvidence,
+    Plan,
+    PlanCancellation,
+    PlanDecision,
+)
 
 from .planning import EXPIRED_REASON
 from .service import WorkbenchExecution
@@ -56,6 +65,10 @@ def router(execution: WorkbenchExecution) -> APIRouter:
     def get_batch(batch_id: str) -> Batch:
         with execution.uow.read() as tx:
             return BATCHES.get(tx, batch_id)
+
+    @api.get("/batches/{batch_id}/decisions", operation_id="batch_decisions")
+    def batch_decisions(batch_id: str) -> tuple[PlanDecision, ...]:
+        return execution.decisions(batch_id)
 
     @api.get("/plans", operation_id="list_plans")
     def list_plans(

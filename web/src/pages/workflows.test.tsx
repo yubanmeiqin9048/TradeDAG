@@ -8,6 +8,7 @@ import {
   type Member,
   type NodeResult,
   type Plan,
+  type PlanDecision,
   type Run,
 } from "@/api/workbench";
 import { RunDetail, type NodeCatalog } from "./workflows";
@@ -318,6 +319,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
     refreshed_at: NOW,
   });
   vi.spyOn(api, "plans").mockResolvedValue({ items: plans, total: plans.length, refreshed_at: NOW });
+  vi.spyOn(api, "batchDecisions").mockResolvedValue([]);
 
   render(<RunDetail run={RUN} nodes={nodes} order={new Map()} stale={false} kindName={(k) => k} catalog={CATALOG} />);
 
@@ -326,4 +328,42 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
   expect(screen.getByText("计算成功")).toBeInTheDocument();
   expect(screen.getAllByText("意图已计算")).toHaveLength(3);
   expect(screen.getByText("卖出意图 2")).toBeInTheDocument();
+});
+
+it("未生成计划时显示冲突原因并链接到阻挡计划", async () => {
+  const node: GraphNode = {
+    node_id: "sell", x: 0, y: 0, enabled: true, config: { kind: "sell", rule: { ...RULE, confirmation: "auto" } },
+  };
+  const result: NodeResult = {
+    result_id: "res-sell", run_id: RUN.run_id, node_id: node.node_id, status: "succeeded", total: 1,
+    rejected_total: 0, skipped_total: 0, deadline: RUN.deadline, inputs: [], snapshot_ids: [], problem: null,
+    submission_problem: null,
+  };
+  const position = { unit_id: "sell-unit", security: { market: "SH" as const, code: "600001" } };
+  const decision: PlanDecision = {
+    batch_id: "batch-sell", intent_id: "intent-sell", node_id: "sell", position, side: "sell",
+    reason: "已有反向计划", problem_code: "blocked", blocker: { kind: "plan", id: "existing-plan" }, plan_id: null,
+  };
+  vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "batches").mockResolvedValue({
+    items: [{
+      batch_id: "batch-sell", workflow_id: RUN.workflow_id, run_id: RUN.run_id, plan_seconds: 60,
+      intents: [{
+        intent_id: "intent-sell", result_id: result.result_id, node_id: "sell", sequence: 1,
+        position, side: "sell", rule: node.config.kind === "sell" ? node.config.rule : RULE, deadline: RUN.deadline,
+      }],
+    }],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "batchDecisions").mockResolvedValue([decision]);
+
+  render(<RunDetail run={RUN} nodes={[node]} order={new Map()} stale={false} kindName={(k) => k} catalog={CATALOG} />);
+
+  expect(await screen.findByText(/未生成计划 · 已有反向计划/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /计划 P-EXIS/ })).toHaveAttribute(
+    "href",
+    "#/pending?plan=existing-plan",
+  );
 });

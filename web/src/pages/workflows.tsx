@@ -26,6 +26,7 @@ import {
   type Member,
   type NodeResult,
   type Plan,
+  type PlanDecision,
   type Revision,
   type Run,
   type Strategy,
@@ -1100,17 +1101,40 @@ const PLAN_OUTCOME: Record<Plan["status"], string> = {
   submitted: "已生成原单",
 };
 
-function tradeOutcome(run: Run, result: NodeResult, plans: Plan[]): string {
+function decisionSummary(decisions: PlanDecision[], plans: Plan[]): string {
+  const grouped = new Map<string, number>();
+  for (const decision of decisions) {
+    if (decision.plan_id) continue;
+    grouped.set(decision.reason, (grouped.get(decision.reason) ?? 0) + 1);
+  }
+  const blocked = [...grouped].map(([reason, count]) => `${reason}（${count}）`).join("；");
+  if (!blocked) return "";
+  return `${plans.length ? "；" : "未生成计划 · "}${blocked}`;
+}
+
+function tradeOutcome(run: Run, result: NodeResult, plans: Plan[], decisions: PlanDecision[]): string {
   if (result.submission_problem) return `未提交 · ${result.submission_problem.message}`;
   if (!result.total) return "无交易意图";
-  if (!plans.length) return run.status === "running" ? "尚未生成计划" : "未生成计划";
+  const blocked = decisionSummary(decisions, plans);
+  if (!plans.length) {
+    if (blocked) return blocked;
+    return run.status === "running" ? "尚未生成计划" : "未生成计划";
+  }
 
   const counts = new Map<string, number>();
   for (const plan of plans) {
     const label = plan.reason ? `${PLAN_OUTCOME[plan.status]}：${plan.reason}` : PLAN_OUTCOME[plan.status];
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
-  return [...counts].map(([label, count]) => `${label}（${count}）`).join("；");
+  return [...counts].map(([label, count]) => `${label}（${count}）`).join("；") + blocked;
+}
+
+function blockerLink(blocker: PlanDecision["blocker"]): { href: string; label: string } | undefined {
+  if (!blocker) return;
+  return {
+    href: `#/pending?${blocker.kind}=${encodeURIComponent(blocker.id)}`,
+    label: `${blocker.kind === "plan" ? "计划" : "原单"} ${shortId(blocker.id, blocker.kind === "plan" ? "P-" : "O-")}`,
+  };
 }
 
 export function RunDetail({
@@ -1137,7 +1161,9 @@ export function RunDetail({
   const execution = usePoll(async (signal) => {
     if (!hasTrades) return undefined;
     const { items: [batch] } = await api.batches({ run_id: run.run_id, limit: 1 }, signal);
-    if (!batch) return new Map<string, Plan[]>();
+    if (!batch) {
+      return { plansByNode: new Map<string, Plan[]>(), decisionsByNode: new Map<string, PlanDecision[]>() };
+    }
     const nodeByIntent = new Map(batch.intents.map((intent) => [intent.intent_id, intent.node_id]));
     const plansByNode = new Map<string, Plan[]>();
     let offset = 0;
@@ -1152,8 +1178,16 @@ export function RunDetail({
         }
       }
       offset += page.items.length;
-      if (offset >= page.total || !page.items.length) return plansByNode;
+      if (offset >= page.total || !page.items.length) break;
     }
+    const decisions = await api.batchDecisions(batch.batch_id, signal);
+    const decisionsByNode = new Map<string, PlanDecision[]>();
+    for (const decision of decisions) {
+      const items = decisionsByNode.get(decision.node_id) ?? [];
+      items.push(decision);
+      decisionsByNode.set(decision.node_id, items);
+    }
+    return { plansByNode, decisionsByNode };
   }, [run.run_id, hasTrades]);
   const [selected, setSelected] = useState<string>();
   const list = [...(results.data?.items ?? [])].sort(
@@ -1208,10 +1242,23 @@ export function RunDetail({
             const node = nodeOf(r.node_id);
             const kind = node?.config.kind;
             const trade = kind === "buy" || kind === "sell";
+            const decisions = execution.data?.decisionsByNode.get(r.node_id) ?? [];
+            const blockers = [...new Map(
+              decisions
+                .filter((decision) => !decision.plan_id && decision.blocker)
+                .map((decision) => [decision.blocker!.kind + decision.blocker!.id, decision.blocker]),
+            ).values()]
+              .map(blockerLink)
+              .filter((link): link is { href: string; label: string } => !!link);
             let outcome = r.problem?.message;
             if (trade && known) {
               if (r.submission_problem || !r.total || execution.data) {
-                outcome = tradeOutcome(run, r, execution.data?.get(r.node_id) ?? []);
+                outcome = tradeOutcome(
+                  run,
+                  r,
+                  execution.data?.plansByNode.get(r.node_id) ?? [],
+                  decisions,
+                );
                 if (execution.error && !r.submission_problem && r.total) outcome += " · 刷新失败，显示上次记录";
               } else {
                 outcome = execution.error ? "执行进度读取失败" : "读取执行进度…";
@@ -1296,6 +1343,20 @@ export function RunDetail({
                   title={outcome}
                 >
                   {outcome ?? "—"}
+                  {blockers.length > 0 && (
+                    <span className="ml-1 inline-flex gap-1.5">
+                      {blockers.map((link) => (
+                        <a
+                          key={link.href}
+                          href={link.href}
+                          onClick={(event) => event.stopPropagation()}
+                          className="font-medium text-info hover:underline"
+                        >
+                          {link.label}
+                        </a>
+                      ))}
+                    </span>
+                  )}
                 </td>
               </tr>,
               on && (

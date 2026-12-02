@@ -708,6 +708,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/batches/{batch_id}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["batch_decisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/plans": {
         parameters: {
             query?: never;
@@ -2429,6 +2445,22 @@ export interface components {
             reason: string | null;
         };
         /**
+         * PlanBlocker
+         * @description 阻止固定计划生成的具体有效计划或未决原单，供查询与页面跳转。
+         */
+        PlanBlocker: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "plan" | "order";
+            /**
+             * Id
+             * @description 阻挡计划或原单的稳定身份
+             */
+            id: string;
+        };
+        /**
          * PlanCancellation
          * @description 取消固定计划的稳定结果；可能已发送时必须定位已有原单，不能表达为撤销成功。
          */
@@ -2454,6 +2486,27 @@ export interface components {
              * @description 结果原因；重复请求沿用首次取消或既有失效原因
              */
             reason: string;
+        };
+        /**
+         * PlanDecision
+         * @description 一轮交易意图是否生成计划的固定记录；失败原因与阻挡身份在接纳事务内保存。
+         */
+        PlanDecision: {
+            /** Batch Id */
+            batch_id: string;
+            /** Intent Id */
+            intent_id: string;
+            /** Node Id */
+            node_id: string;
+            position: components["schemas"]["PositionKey-Output"];
+            side: components["schemas"]["Side"];
+            /** Reason */
+            reason: string;
+            /** Problem Code */
+            problem_code: string | null;
+            blocker: components["schemas"]["PlanBlocker"] | null;
+            /** Plan Id */
+            plan_id: string | null;
         };
         /**
          * Position
@@ -6451,6 +6504,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Batch"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    batch_decisions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanDecision"][];
                 };
             };
             /** @description 身份不存在 */

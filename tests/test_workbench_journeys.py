@@ -271,10 +271,59 @@ def test_unauthorized_trade_round_records_why_no_plan_was_created(tmp_path: Path
         assert s.call("GET", f"results/{result['result_id']}/members")["total"] == 2
         assert s.call("GET", f"batches?run_id={rid}")["total"] == 0
         assert not s.window.commands
-
         s.call("PUT", f"workflows/{wid}/authorization", {"authorized": True})
         states = s.call("GET", f"runs/{rid}/results")["items"]
         assert next(r for r in states if r["node_id"] == "buy")["submission_problem"] == result["submission_problem"]
+
+
+def test_http_rounds_keep_existing_plan_and_expose_cross_unit_reverse_blocker(tmp_path: Path):
+    scene = Scene(tmp_path / "live")
+    scene.window.holdings = (position_fact("000001", "SZ", "500", "500"),)
+    with scene.open() as s:
+        buy_unit = s.setup_unit("买入单元", 30000)
+        sell_unit = s.setup_unit(
+            "卖出单元",
+            1,
+            [
+                {
+                    "security": {"market": "SZ", "code": "000001"},
+                    "shares": 500,
+                    "amount": "5000",
+                    "fee": "0",
+                    "bought": "2026-11-18",
+                }
+            ],
+        )
+        first, first_rev = s.graph(
+            {"source": source("auction_long"), "buy": trade(buy_unit)},
+            [("source", "buy")],
+        )
+        first_run = s.run(first, first_rev)
+        (first_batch,) = s.call("GET", f"batches?run_id={first_run}")["items"]
+        first_plans = s.call("GET", f"plans?batch_id={first_batch['batch_id']}")["items"]
+        assert first_plans and all(p["status"] == "pending" for p in first_plans)
+        original = next(p for p in first_plans if p["position"]["security"]["code"] == "000001")
+
+        second, second_rev = s.graph(
+            {"positions": {"kind": "positions", "unit_ids": [sell_unit]}, "sell": trade()},
+            [("positions", "sell")],
+        )
+        second_run = s.run(second, second_rev)
+        (second_batch,) = s.call("GET", f"batches?run_id={second_run}")["items"]
+        assert s.call("GET", f"plans?batch_id={second_batch['batch_id']}")["total"] == 0
+        decisions = s.call("GET", f"batches/{second_batch['batch_id']}/decisions")
+        (decision,) = decisions
+        assert decision["reason"] == "已有反向计划"
+        assert decision["problem_code"] == "blocked"
+        assert decision["blocker"] == {"kind": "plan", "id": original["plan_id"]}
+        assert decision["plan_id"] is None
+        assert s.call("GET", f"plans/{original['plan_id']}") == original
+
+        unit = s.call("GET", f"units/{buy_unit}")
+        plan_amount = Decimal(original["limit_price"]) * original["shares"]
+        assert plan_amount > 0
+        assert Decimal(unit["reserved_cash"]) == 0
+        assert Decimal(unit["cash"]) - Decimal(unit["reserved_cash"]) >= plan_amount
 
 
 def test_reconciliation_status_uses_last_successful_collection_time(tmp_path: Path) -> None:
