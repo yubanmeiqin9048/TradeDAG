@@ -4,7 +4,7 @@
  */
 import type { components } from "./schema";
 
-type ProblemSchema = components["schemas"]["Problem"];
+type ProblemSchema = components["schemas"]["PlanCancellationConflict"];
 
 /** 序列化合同列出全部定位字段；客户端构造的 Problem 只保证 code 与 message。 */
 export type Problem = Pick<ProblemSchema, "code" | "message"> & Partial<Omit<ProblemSchema, "code" | "message">>;

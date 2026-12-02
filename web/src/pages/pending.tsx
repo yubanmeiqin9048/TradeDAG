@@ -1,7 +1,7 @@
 /**
  * 待处理首屏：回答“现在要我做什么”。
  * 汇总待确认计划、等待账户证据的计划、结果未知原单、需补证据原单、失败或超时轮次和最近失效计划；
- * 只有待确认计划在右侧提供确认入口，等待与失效状态只读展示。
+ * 用户可确认待确认计划，也可取消尚未发送的计划。
  */
 import { AlertTriangle, Check, Clock, FileSearch, Lock, XCircle } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
@@ -27,7 +27,7 @@ type Item =
 type OtherItem = Exclude<Item, { plan: Plan }>;
 
 const LIMIT = 200;
-const EXPIRED_LIMIT = 6;
+const INVALID_LIMIT = 6;
 
 /** 订阅服务端变更主题：连接可用时由事件触发重读，连接不可用时退回原有轮询。 */
 const PLAN_CHANGES = { topics: ["plans"] } as const;
@@ -73,7 +73,7 @@ function planNote(plan: Plan, mode: PlanMode, now: number): string {
 function usePending() {
   const plans = usePoll((s) => api.plans({ status: "pending", limit: LIMIT }, s), [], PLAN_CHANGES);
   const waiting = usePoll((s) => api.plans({ status: "authorized", limit: LIMIT }, s), [], PLAN_CHANGES);
-  const expired = usePoll((s) => api.plans({ expired: true, limit: EXPIRED_LIMIT }, s), [], PLAN_CHANGES);
+  const expired = usePoll((s) => api.plans({ status: "invalid", limit: INVALID_LIMIT }, s), [], PLAN_CHANGES);
   const tracking = usePoll((s) => api.orders({ reconciliation: "tracking", limit: LIMIT }, s), [], ORDER_CHANGES);
   const evidence = usePoll(
     (s) => api.orders({ reconciliation: "needs_evidence", limit: LIMIT }, s),
@@ -124,13 +124,13 @@ export function PendingPage({ planId }: { planId?: string }) {
   const liveSelected = tracked.data?.plan_id === selection?.id ? tracked.data : undefined;
   // 三个列表独立轮询，同一计划可能短暂同时出现在旧响应和失效结果中；按 plan_id 合并，保留更晚状态。
   const planById = new Map<string, Plan>();
-  for (const plan of [...plans, ...waiting, ...expired]) {
+  for (const plan of [selection?.plan, ...plans, ...waiting, ...expired, liveSelected]) {
+    if (!plan) continue;
     const previous = planById.get(plan.plan_id);
     if (!previous || PLAN_STATUS_ORDER[plan.status] >= PLAN_STATUS_ORDER[previous.status]) {
       planById.set(plan.plan_id, plan);
     }
   }
-  if (liveSelected) planById.set(liveSelected.plan_id, liveSelected);
   const planItems: Item[] = [...planById.values()]
     .map((plan) => ({ kind: planMode(plan, now), id: plan.plan_id, plan }))
     .sort((a, b) => {
@@ -190,7 +190,7 @@ export function PendingPage({ planId }: { planId?: string }) {
                 </span>
               </>
             }
-            hint="待确认计划按截止时间升序 · 等待与最近失效计划只读"
+            hint="待确认计划按截止时间升序"
             aside={
               readErrors ? (
                 <span className="text-warn-fg">{readErrors} 项读取失败，显示上次数据</span>
@@ -303,9 +303,9 @@ export function PendingPage({ planId }: { planId?: string }) {
             now={now}
             unit={d.units.data?.items.find((u) => u.unit_id === current.plan.position.unit_id)}
             wfName={wfName}
-            onDone={() => {
-              // 即便详情是自动选中的，提交后也固定到该计划，继续展示提交结果而不是跳到下一项。
-              setSelection({ id: current.id, plan: current.plan });
+            onStart={() => setSelection({ id: current.id, plan: current.plan })}
+            onDone={(result) => {
+              if (result) setSelection((selected) => selected?.id === result.plan_id ? { id: result.plan_id, plan: result } : selected);
               d.plans.refresh();
               d.waiting.refresh();
               d.expired.refresh();
@@ -508,10 +508,11 @@ function UnitLine({ unit }: { unit: Unit }) {
 
 function PlanDetail({
   plan,
-  mode,
+  mode: planState,
   now,
   unit,
   wfName,
+  onStart,
   onDone,
 }: {
   plan: Plan;
@@ -519,19 +520,30 @@ function PlanDetail({
   now: number;
   unit: Unit | undefined;
   wfName: (id: string) => string;
-  onDone: () => void;
+  onStart: () => void;
+  onDone: (plan?: Plan) => void;
 }) {
   const batch = usePoll((s) => api.batch(plan.batch_id, s), [plan.batch_id]);
   const resources = usePoll((s) => api.planResources(plan.plan_id, s), [plan.plan_id]);
   const available = resources.data;
   const confirm = useCommand(api.confirmPlan);
-  const [order, setOrder] = useState<Order>();
+  const cancel = useCommand(api.cancelPlan);
+  const [confirmedOrder, setOrder] = useState<Order>();
+  const submitted = planState === "submitted";
+  const original = usePoll(
+    async (signal) => submitted ? (await api.orders({ plan_id: plan.plan_id, limit: 1 }, signal)).items[0] : undefined,
+    [plan.plan_id, submitted],
+    ORDER_CHANGES,
+  );
+  const order = original.data ?? cancel.error?.problem.order ?? confirmedOrder;
+  const mode = order ? "submitted" : planState;
   const left = secondsLeft(plan.deadline, now);
   const actionable = mode === "pending" && left > 0;
   const manual = plan.rule.confirmation === "manual";
   const [label, tone, dot] = planBadge(plan, mode, now);
 
   const submit = async () => {
+    onStart();
     const result = await confirm.run(plan.plan_id);
     if (result) {
       setOrder(result);
@@ -633,8 +645,11 @@ function PlanDetail({
 
       <div className="flex flex-none flex-col gap-2 border-t px-[18px] pt-3 pb-3.5">
         {order ? (
-          <div className="rounded-md border border-ok/25 bg-ok/8 px-3 py-2 text-xs text-ok-fg">
-            已提交，原单 {shortId(order.order_id, "O-")} · {SEND_STATE[order.send_state]}
+          <div className="rounded-md border px-3 py-2 text-xs">
+            原单 {shortId(order.order_id, "O-")} · {SEND_STATE[order.send_state]}
+            <a href={`#/execution/orders/${encodeURIComponent(order.order_id)}`} className="ml-2 text-info hover:underline">
+              查看原单
+            </a>
           </div>
         ) : actionable ? (
           <>
@@ -645,7 +660,7 @@ function PlanDetail({
                   : confirm.error.problem.message}
               </p>
             )}
-            <Button variant="primary" size="lg" disabled={confirm.pending} onClick={submit}>
+            <Button variant="primary" size="lg" disabled={confirm.pending || cancel.pending} onClick={submit}>
               <Check strokeWidth={2.4} />
               {confirm.pending ? "提交中…" : confirm.uncertain ? "按原身份重试" : "确认此计划"}
             </Button>
@@ -665,6 +680,17 @@ function PlanDetail({
                 ? `${planNote(plan, mode, now)}，不能重复确认。`
                 : "计划已提交，等待原单核对。"}
           </div>
+        )}
+        {cancel.error && (
+          <p role="alert" className="text-xs text-fail-fg">{cancel.error.problem.message}</p>
+        )}
+        {!order && (mode === "pending" || mode === "authorized") && left > 0 && (
+          <Button disabled={confirm.pending || cancel.pending} onClick={async () => {
+            onStart();
+            onDone(await cancel.run(plan.plan_id));
+          }}>
+            {cancel.pending ? "取消中…" : cancel.uncertain ? "按原身份重试取消" : "取消计划"}
+          </Button>
         )}
         <p className="text-center text-2xs text-faint">
           {actionable && "超时未确认将自动失效 · "}

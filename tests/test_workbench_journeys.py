@@ -342,6 +342,53 @@ def test_reconciliation_status_uses_last_successful_collection_time(tmp_path: Pa
         assert datetime.fromisoformat(status["checked_at"]) == collected_at
 
 
+def test_cancelling_one_plan_allows_only_future_rounds_to_plan_it_again(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    with scene.open() as s:
+        unit = s.setup_unit("取消计划", 6000)
+        wid, rev = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
+        s.run(wid, rev)
+        first, other = s.call("GET", "plans?status=pending")["items"]
+        blocked_run = s.run(wid, rev)
+        (blocked_batch,) = s.call("GET", f"batches?run_id={blocked_run}")["items"]
+        blocked_plans = "plans?batch_id=" + blocked_batch["batch_id"]
+        assert s.call("GET", blocked_plans)["total"] == 0
+
+        path = "plans/" + first["plan_id"]
+        key = {"Idempotency-Key": "cancel-first"}
+        for headers in (key, key, {"Idempotency-Key": "cancel-again"}):
+            response = s.http.post(path + "/cancel", headers=headers)
+            assert response.status_code == 200
+            assert response.json() == {**first, "status": "invalid", "reason": "用户已取消计划"}
+        assert s.call("GET", path) == response.json()
+        assert s.call("GET", "plans?status=invalid&limit=1")["items"] == [response.json()]
+        assert s.call("GET", "plans?status=pending")["items"] == [other]
+        assert s.http.post(path + "/confirm", headers=key).status_code == 409
+        assert s.call("GET", "orders")["total"] == 0
+        assert not s.window.commands
+
+        new_run = s.run(wid, rev)
+        (new_batch,) = s.call("GET", f"batches?run_id={new_run}")["items"]
+        (fresh,) = s.call("GET", "plans?batch_id=" + new_batch["batch_id"])["items"]
+        assert fresh["position"] == first["position"] and fresh["plan_id"] != first["plan_id"]
+        assert s.call("GET", blocked_plans)["total"] == 0
+        sent_path = "plans/" + other["plan_id"]
+        order = s.call("POST", sent_path + "/confirm")
+        reservations = s.call("GET", "reservations?order_id=" + order["order_id"])["items"]
+        assert reservations and reservations[0]["status"] == "active"
+        for _ in range(2):
+            refused = s.http.post(sent_path + "/cancel", headers=key)
+            assert refused.status_code == 409
+            assert refused.json()["code"] == "blocked"
+            assert refused.json()["order"] == s.call("GET", "orders/" + order["order_id"])
+            assert refused.json()["order"]["cancel_state"] == "none"
+        assert s.call("GET", "reservations?order_id=" + order["order_id"])["items"] == reservations
+        assert s.call("POST", sent_path + "/confirm")["order_id"] == order["order_id"]
+        assert len(s.window.commands) == 1
+        latest = s.call("POST", "plans/" + fresh["plan_id"] + "/cancel")
+        assert s.call("GET", "plans?status=invalid&limit=1")["items"] == [latest]
+
+
 def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
     scene = Scene(tmp_path / "live")
     with scene.open() as s:

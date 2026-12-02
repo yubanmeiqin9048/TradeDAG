@@ -10,7 +10,7 @@ import { UnitsPage } from "@/pages/units";
 import { WorkflowsPage } from "@/pages/workflows";
 
 export function App() {
-  const { route, planId, orderId } = useRoute();
+  const { route, planId } = useRoute();
   return (
     <LiveProvider>
       <Shell route={route}>
@@ -21,7 +21,7 @@ export function App() {
         ) : route === "units" ? (
           <UnitsPage />
         ) : route === "execution" ? (
-          <ExecutionPage key={orderId} orderId={orderId} />
+          <ExecutionPage />
         ) : route === "workflows" ? (
           <WorkflowsPage />
         ) : route === "formulas" ? (

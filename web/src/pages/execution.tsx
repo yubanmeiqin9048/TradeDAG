@@ -3,7 +3,7 @@
  * 可按原身份查询、请求撤单、补录券商证据。证据身份按一次补录意图生成，重试沿用，成功后才更换。
  */
 import { FileSearch, Plus, Receipt, X, type LucideIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { newCommandKey, type ApiError } from "@/api/client";
 import { api, type Evidence, type EvidenceInput, type Order } from "@/api/workbench";
@@ -56,20 +56,36 @@ const FILTERS: (Order["reconciliation"] | "all")[] = ["needs_evidence", "trackin
 const PLAN_CHANGES = { topics: ["plans"] } as const;
 const ORDER_CHANGES = { topics: ["orders"] } as const;
 
-export function ExecutionPage({ orderId }: { orderId?: string }) {
-  const [filter, setFilter] = useState<Order["reconciliation"] | "all">("needs_evidence");
+function linkedOrder(): string | undefined {
+  const match = /^#\/execution\/orders\/([^/]+)$/.exec(window.location.hash);
+  if (!match) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return undefined;
+  }
+}
+
+export function ExecutionPage() {
+  const [selected, setSelected] = useState(linkedOrder);
+  useEffect(() => {
+    const onChange = () => setSelected(linkedOrder());
+    window.addEventListener("hashchange", onChange);
+    return () => window.removeEventListener("hashchange", onChange);
+  }, []);
+  const [filter, setFilter] = useState<Order["reconciliation"] | "all">(selected ? "all" : "needs_evidence");
   const orders = usePoll(
     (s) => api.orders({ reconciliation: filter === "all" ? undefined : filter, limit: 200 }, s),
     [filter],
     ORDER_CHANGES,
   );
-  const [selected, setSelected] = useState(orderId);
-  const linked = usePoll(
-    (s) => orderId && selected === orderId ? api.order(orderId, s) : Promise.resolve(undefined),
-    [orderId, selected], ORDER_CHANGES,
+  const detail = usePoll(
+    (signal) => selected ? api.order(selected, signal) : Promise.resolve(undefined),
+    [selected],
+    ORDER_CHANGES,
   );
   const list = orders.data?.items ?? [];
-  const current = orderId && selected === orderId ? linked.data : list.find((o) => o.order_id === selected) ?? list[0];
+  const current = selected ? (detail.data?.order_id === selected ? detail.data : undefined) : list[0];
 
   return (
     <div className="grid grid-cols-[320px_minmax(0,1fr)] items-start gap-4 px-6 py-5">
@@ -91,7 +107,10 @@ export function ExecutionPage({ orderId }: { orderId?: string }) {
             <button
               key={f}
               aria-pressed={filter === f}
-              onClick={() => (setFilter(f), setSelected(undefined))}
+              onClick={() => {
+                setFilter(f);
+                window.location.hash = "#/execution";
+              }}
               className={cn(
                 "h-7 rounded-[5px] text-2xs text-muted-foreground transition-colors hover:text-foreground",
                 filter === f && "bg-secondary font-medium text-foreground shadow-[inset_0_0_0_1px_var(--input)]",
@@ -109,7 +128,7 @@ export function ExecutionPage({ orderId }: { orderId?: string }) {
             return (
               <li key={o.order_id}>
                 <button
-                  onClick={() => setSelected(o.order_id)}
+                  onClick={() => { window.location.hash = `#/execution/orders/${encodeURIComponent(o.order_id)}`; }}
                   aria-current={on || undefined}
                   className={cn(
                     "block w-full border-b border-border-soft px-4 py-2.5 text-left hover:bg-overlay/[.02]",
@@ -142,11 +161,11 @@ export function ExecutionPage({ orderId }: { orderId?: string }) {
       </aside>
 
       {current ? (
-        <OrderDetail key={current.order_id} order={current} onChanged={() => { orders.refresh(); linked.refresh(); }} />
+        <OrderDetail key={current.order_id} order={current} onChanged={() => { orders.refresh(); detail.refresh(); }} />
       ) : (
         <Card className="grid h-64 place-items-center text-xs text-faint">
-          {orderId && selected === orderId ? linked.error?.problem.message ?? "正在读取指定原单…" :
-            orders.loading ? "读取中…" : "确认计划生成原单后，在这里跟踪执行与核对"}
+          {selected ? (detail.error?.problem.message ?? "读取原单中…")
+            : orders.loading ? "读取中…" : "确认计划生成原单后，在这里跟踪执行与核对"}
         </Card>
       )}
     </div>

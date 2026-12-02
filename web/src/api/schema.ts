@@ -788,6 +788,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/plans/{plan_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancel_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/orders": {
         parameters: {
             query?: never;
@@ -2458,6 +2474,86 @@ export interface components {
             status: "pending" | "authorized" | "invalid" | "submitted";
             /** Reason */
             reason: string | null;
+        };
+        /**
+         * PlanCancellationConflict
+         * @description 拒绝取消计划时的状态。已有原单时附上事务内读到的原单，以便按原身份继续核对。
+         */
+        PlanCancellationConflict: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "invalid" | "not_found" | "revision_conflict" | "reference_conflict" | "busy" | "paused" | "unauthorized" | "expired" | "timeout" | "read_failed" | "unsupported" | "missing_input" | "history_short" | "warmup_short" | "division_by_zero" | "overflow" | "insufficient_assets" | "insufficient_evidence" | "commit_unknown" | "format_mismatch" | "blocked";
+            /** Message */
+            message: string;
+            /**
+             * Workflow Id
+             * @default null
+             */
+            workflow_id: string | null;
+            /**
+             * Expected Revision Id
+             * @default null
+             */
+            expected_revision_id: string | null;
+            /**
+             * Current Revision Id
+             * @default null
+             */
+            current_revision_id: string | null;
+            /**
+             * Node Id
+             * @default null
+             */
+            node_id: string | null;
+            /**
+             * Edge Id
+             * @default null
+             */
+            edge_id: string | null;
+            /**
+             * Field
+             * @default null
+             */
+            field: string | null;
+            /**
+             * Formula Id
+             * @default null
+             */
+            formula_id: string | null;
+            /**
+             * Output
+             * @default null
+             */
+            output: string | null;
+            /** @default null */
+            subject: components["schemas"]["Subject-Output"] | null;
+            /**
+             * Line
+             * @default null
+             */
+            line: number | null;
+            /**
+             * Column
+             * @default null
+             */
+            column: number | null;
+            /**
+             * Function
+             * @default null
+             */
+            function: string | null;
+            /**
+             * Parameter
+             * @default null
+             */
+            parameter: string | null;
+            /**
+             * @description 已经取得发送资格的原单及当前核对进度
+             * @default null
+             */
+            order: components["schemas"]["Order"] | null;
         };
         /**
          * PlanResources
@@ -6840,6 +6936,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancel_plan: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanCancellationConflict"];
                 };
             };
             /** @description 输入或证据不合法 */

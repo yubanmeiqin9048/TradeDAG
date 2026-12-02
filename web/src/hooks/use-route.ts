@@ -9,7 +9,6 @@ function parse(hash: string) {
   return {
     route,
     planId: id === "pending" && collection === "plans" ? resourceId : undefined,
-    orderId: id === "execution" && collection === "orders" ? resourceId : undefined,
   };
 }
 

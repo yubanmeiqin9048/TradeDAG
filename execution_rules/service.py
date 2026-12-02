@@ -11,13 +11,15 @@ from uuid import uuid4
 
 from contracts.common import Problem, Rejected
 from contracts.data import Quote, SecurityFacts
-from contracts.execution import Batch, Order, OrderEvidence, Plan
+from contracts.execution import Batch, Order, OrderEvidence, Plan, PlanCancellationConflict
 from contracts.ledger import AccountSnapshot
 
 from .evidence import apply_evidence, same_observation
 from .planning import EXPIRED_REASON, Planner
 from .rules import BEIJING, cancellable, phase_end, price_at, sell_quantity
 from .store import BATCHES, EVIDENCE, ORDERS, PLANS
+
+CANCELLED_REASON = "用户已取消计划"
 
 
 class WorkbenchExecution(Planner):
@@ -71,6 +73,24 @@ class WorkbenchExecution(Planner):
                 self._expire(tx, self.clock.now())
                 return PLANS.get(tx, plan_id)
         return p
+
+    def cancel_plan(self, plan_id: str) -> Plan:
+        """
+        取消指定未发计划。已取消的计划按原身份返回相同结果；若发送已取得原单，拒绝时返回原单进度。
+        """
+        with self.uow.write() as tx:
+            plan = PLANS.get(tx, plan_id)
+            orders = ORDERS.select(tx, plan_id=plan_id)
+            if orders:
+                raise Rejected(PlanCancellationConflict("blocked", "已生成原单，请继续核对或申请撤单", order=orders[0]))
+            if plan.status in ("pending", "authorized"):
+                reason = EXPIRED_REASON if self.clock.now() >= plan.deadline else CANCELLED_REASON
+                plan = replace(plan, status="invalid", reason=reason)
+                PLANS.put(tx, plan_id, plan)
+            if plan.status == "invalid" and plan.reason == CANCELLED_REASON:
+                return plan
+        # 即使取消被拒绝，也先提交刚刚确认的到期事实。
+        raise Rejected(PlanCancellationConflict("expired", plan.reason or "固定计划已失效"))
 
     def get_order(self, order_id: str) -> Order:
         """

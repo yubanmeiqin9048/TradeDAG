@@ -1172,7 +1172,7 @@ export function RunDetail({
       skipsByNode.set(intent.node_id, group);
     }
     return { plansByNode, skipsByNode };
-  }, [run.run_id, hasTrades]);
+  }, [run.run_id, hasTrades], { topics: ["plans", "runs"] });
   const [selected, setSelected] = useState<string>();
   const list = [...(results.data?.items ?? [])].sort(
     (a, b) =>
