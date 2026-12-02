@@ -145,6 +145,8 @@ export const api = {
   entries: (id: string, signal?: AbortSignal) => get<Entry[]>(`/workflows/${seg(id)}/entries`, undefined, signal),
   entryAction: (key: string, id: string, entry: string, action: "pause" | "resume") =>
     command<Entry>("POST", `/workflows/${seg(id)}/entries/${seg(entry)}/${action}`, key),
+  authorizeEntry: (key: string, id: string, entry: string, authorized: boolean) =>
+    command<Entry>("PUT", `/workflows/${seg(id)}/entries/${seg(entry)}/authorization`, key, { authorized }),
   triggerRun: (key: string, id: string, entry: string, revisionId: string) =>
     command<Run>("POST", `/workflows/${seg(id)}/entries/${seg(entry)}/runs`, key, { revision_id: revisionId }),
   run: (id: string, signal?: AbortSignal) => get<Run>(`/runs/${seg(id)}`, undefined, signal),

@@ -98,6 +98,10 @@ def router(service: WorkflowService) -> APIRouter:
     def resume_entry(workflow_id: str, entry_id: str, key: Key) -> Entry:
         return service.control_entry(workflow_id, entry_id, "resume", key)
 
+    @api.put("/workflows/{workflow_id}/entries/{entry_id}/authorization", operation_id="set_entry_authorization")
+    def entry_authorization(workflow_id: str, entry_id: str, body: Permission, key: Key) -> Entry:
+        return service.authorize_entry(workflow_id, entry_id, body.authorized, key)
+
     @api.post("/workflows/{workflow_id}/entries/{entry_id}/runs", operation_id="trigger_run")
     def trigger_run(workflow_id: str, entry_id: str, body: Trigger, key: Key) -> Run:
         return service.trigger(workflow_id, entry_id, body.revision_id, key)

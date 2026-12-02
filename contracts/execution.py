@@ -179,7 +179,9 @@ class Execution(Protocol):
     """
 
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]: ...
-    def invalidate_unsent(self, tx: Connection, workflow_id: str, reason: str) -> None: ...
+    def invalidate_unsent(
+        self, tx: Connection, workflow_id: str, reason: str, *, run_ids: frozenset[str] | None = None
+    ) -> None: ...
 
 
 class TradingTerminal(Protocol):

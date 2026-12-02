@@ -8,12 +8,14 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from threading import Event
 from time import monotonic, sleep
 from types import SimpleNamespace as Row
 from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app.host import _schema, open_workbench
@@ -123,20 +125,35 @@ class Scene:
         self.call("POST", f"allocations/{aid}/confirm")
         return unit
 
-    def graph(self, nodes, edges):
+    def graph(self, nodes, edges, *, entries=None):
         w = self.call("POST", "workflows", {"name": "离线图"})
         path = "workflows/" + w["workflow_id"]
+        if entries is None:
+            entries = {"entry": [key for key, config in nodes.items() if config["kind"] in ("source", "positions")]}
+        triggers = {entry: {"kind": "trigger", "name": entry} for entry in entries}
+        nodes = {**triggers, **nodes}
         graph = {
             "nodes": [{"node_id": k, "x": 0, "y": 0, "enabled": True, "config": v} for k, v in nodes.items()],
-            "edges": [{"edge_id": str(i), "source_node_id": a, "target_node_id": b} for i, (a, b) in enumerate(edges)],
+            "edges": [
+                {"edge_id": f"{entry}-{root}", "source_node_id": entry, "target_node_id": root, "kind": "start"}
+                for entry, roots in entries.items()
+                for root in roots
+            ]
+            + [
+                {"edge_id": str(i), "source_node_id": a, "target_node_id": b, "kind": "data"}
+                for i, (a, b) in enumerate(edges)
+            ],
         }
         rev = self.call("POST", path + "/revisions", {"expected_revision_id": w["revision_id"], "graph": graph})
         self.call("POST", path + "/resume")
         self.call("PUT", path + "/authorization", {"authorized": True})
+        for entry in entries:
+            self.call("POST", f"{path}/entries/{entry}/resume")
+            self.call("PUT", f"{path}/entries/{entry}/authorization", {"authorized": True})
         return w["workflow_id"], rev["revision_id"]
 
-    def run(self, w, rev, wait=True):
-        rid = self.call("POST", f"workflows/{w}/runs", {"revision_id": rev})["run_id"]
+    def run(self, w, rev, wait=True, *, entry="entry"):
+        rid = self.call("POST", f"workflows/{w}/entries/{entry}/runs", {"revision_id": rev})["run_id"]
         if wait:
             self.wait_run(rid)
         return rid
@@ -146,7 +163,7 @@ class Scene:
         等待后台轮次时按真实耗时推进模拟钟，使来源重试可达；其他步骤仍由场景显式控时。
         """
         previous = monotonic()
-        end = previous + 5
+        end = previous + 15
         while (r := self.call("GET", f"runs/{rid}"))["status"] == "running" and monotonic() < end:
             sleep(0.015)
             current = monotonic()
@@ -329,6 +346,265 @@ def test_unauthorized_trade_round_records_why_no_plan_was_created(tmp_path: Path
         s.call("PUT", f"workflows/{wid}/authorization", {"authorized": True})
         states = s.call("GET", f"runs/{rid}/results")["items"]
         assert next(r for r in states if r["node_id"] == "buy")["submission_problem"] == result["submission_problem"]
+
+
+def test_entry_controls_invalidate_only_owned_unsent_plans(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    with scene.open() as s:
+        unit = s.setup_unit("同图交易", 6000)
+        wid, rev = s.graph(
+            {"a": source("auction_long"), "b": source("morning_star"), "one": trade(unit), "two": trade(unit)},
+            [("a", "one"), ("b", "two")],
+            entries={"first": ["a"], "second": ["b"]},
+        )
+        path = f"workflows/{wid}"
+        first = path + "/entries/first"
+
+        def plan(entry, revision):
+            rid = s.run(wid, revision, entry=entry)
+            (batch,) = s.call("GET", f"batches?run_id={rid}")["items"]
+            (pending,) = s.call("GET", f"plans?batch_id={batch['batch_id']}")["items"]
+            return "plans/" + pending["plan_id"]
+
+        original = plan("first", rev)
+        other = plan("second", rev)
+        s.call("PUT", first + "/authorization", {"authorized": False})
+        assert s.call("GET", original)["status"] == "invalid"
+        s.call("PUT", first + "/authorization", {"authorized": True})
+        assert s.call("GET", original)["status"] == "invalid"
+        before_pause = plan("first", rev)
+        assert s.call("POST", first + "/pause")["authorized"]
+        assert s.call("GET", before_pause)["status"] == "invalid"
+        s.call("POST", first + "/resume")
+        before_delete = plan("first", rev)
+        graph = s.call("GET", path + "/revisions/" + rev)["graph"]
+        saved = s.call("POST", path + "/revisions", {"expected_revision_id": rev, "graph": graph})
+        assert all(e["authorized"] and not e["paused"] for e in s.call("GET", path + "/entries"))
+        assert s.call("GET", before_delete)["status"] == "pending"
+        graph["nodes"] = [n for n in graph["nodes"] if n["node_id"] != "first"]
+        graph["edges"] = [e for e in graph["edges"] if e["source_node_id"] != "first"]
+        s.call("POST", path + "/revisions", {"expected_revision_id": saved["revision_id"], "graph": graph})
+        assert s.call("GET", before_delete)["status"] == "invalid"
+        assert s.call("GET", other)["status"] == "pending"
+        s.call("POST", other + "/confirm")
+        assert len(s.window.commands) == 1
+
+
+def test_reauthorizing_during_planning_cannot_restore_old_round(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    with scene.open() as s:
+        unit = s.setup_unit("许可重验", 6000)
+        wid, rev = s.graph({"s": source("auction_long"), "buy": trade(unit)}, [("s", "buy")])
+        started, resume = Event(), Event()
+        snapshot = s.sdk.quotes.get_snapshots.side_effect
+
+        def delayed_quote(symbols):
+            started.set()
+            assert resume.wait(10)
+            return snapshot(symbols)
+
+        s.sdk.quotes.get_snapshots.side_effect = delayed_quote
+        rid = s.run(wid, rev, wait=False)
+        try:
+            assert started.wait(8)
+            auth = f"workflows/{wid}/entries/entry/authorization"
+            s.call("PUT", auth, {"authorized": False})
+            s.call("PUT", auth, {"authorized": True})
+        finally:
+            resume.set()
+        s.wait_run(rid)
+        result = next(r for r in s.call("GET", f"runs/{rid}/results")["items"] if r["node_id"] == "buy")
+        assert s.call("GET", "plans")["total"] == 0
+        assert result["total"] == 1 and result["submission_problem"]["code"] == "unauthorized"
+        assert s.call("GET", f"batches?run_id={rid}")["total"] == 0
+        s.run(wid, rev)
+        assert s.call("GET", "plans")["total"] == 1
+
+
+def test_auto_round_finishes_while_terminal_send_is_pending(tmp_path: Path, monkeypatch) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    with scene.open() as s:
+        unit = s.setup_unit("自动提交", 6000)
+        wid, rev = s.graph({"s": source("auction_long"), "buy": trade(unit, confirmation="auto")}, [("s", "buy")])
+        started, resume = Event(), Event()
+        send = s.window.send
+
+        def delayed_send(*args):
+            started.set()
+            assert resume.wait(15)
+            return send(*args)
+
+        monkeypatch.setattr(s.window, "send", delayed_send)
+        rid = s.run(wid, rev, wait=False)
+        try:
+            assert started.wait(8)
+            s.wait_run(rid)
+            (order,) = s.call("GET", "orders")["items"]
+            assert order["send_state"] == "possibly_sent"
+        finally:
+            resume.set()
+
+
+@pytest.mark.parametrize("action", ["delete", "revoke"])
+@pytest.mark.parametrize("send_first", [False, True])
+def test_entry_control_races_fixed_plan_confirmation(tmp_path: Path, monkeypatch, action, send_first) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    with scene.open() as s:
+        unit = s.setup_unit("原单裁决", 6000)
+        wid, rev = s.graph({"s": source("auction_long"), "buy": trade(unit)}, [("s", "buy")])
+        s.run(wid, rev)
+        (plan,) = s.call("GET", "plans")["items"]
+        url = "plans/" + plan["plan_id"]
+        s.clock.at += timedelta(seconds=6)
+        started, resume = Event(), Event()
+        # 分别停在外部报价和终端发送，强制控制命令先于或晚于原单预占提交。
+        if send_first:
+            boundary, attribute = s.window, "send"
+        else:
+            boundary, attribute = s.sdk.quotes.get_snapshots, "side_effect"
+        original = getattr(boundary, attribute)
+
+        def delayed(*args):
+            started.set()
+            assert resume.wait(10)
+            return original(*args)
+
+        monkeypatch.setattr(boundary, attribute, delayed)
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            sent = worker.submit(s.http.post, url + "/confirm", headers={"Idempotency-Key": "send"})
+            try:
+                assert started.wait(8)
+                path = f"workflows/{wid}"
+                if action == "revoke":
+                    auth = path + "/entries/entry/authorization"
+                    s.call("PUT", auth, {"authorized": False})
+                    s.call("PUT", auth, {"authorized": True})
+                else:
+                    graph = s.call("GET", path + "/revisions/" + rev)["graph"]
+                    saved = s.call(
+                        "POST", path + "/revisions", {"expected_revision_id": rev, "graph": {"nodes": [], "edges": []}}
+                    )
+                    s.call("POST", path + "/revisions", {"expected_revision_id": saved["revision_id"], "graph": graph})
+                    entry = path + "/entries/entry"
+                    assert not s.call("POST", entry + "/resume")["authorized"]
+                    s.call("PUT", entry + "/authorization", {"authorized": True})
+            finally:
+                resume.set()
+            response = sent.result(timeout=10)
+        if send_first:
+            assert response.status_code == 200
+            oid = response.json()["order_id"]
+            assert s.call("POST", url + "/confirm")["order_id"] == oid
+            assert s.call("GET", f"reservations?order_id={oid}")["total"] == 1
+            assert len(s.window.commands) == 1
+        else:
+            assert response.status_code == 409 and s.call("GET", url)["status"] == "invalid"
+            assert s.call("GET", "reservations")["total"] == s.call("GET", "orders")["total"] == 0
+            assert not s.window.commands
+
+
+def test_buy_waits_while_sell_hands_off_successful_paths_before_observer(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.window.holdings = (position_fact("000001", "SZ", 300, 300),)
+    with scene.open() as s:
+        unit = s.setup_unit(
+            "同图买卖",
+            6000,
+            [
+                {
+                    "security": {"market": "SZ", "code": "000001"},
+                    "shares": 300,
+                    "amount": 2700,
+                    "fee": 0,
+                    "bought": "2026-11-19",
+                }
+            ],
+        )
+        s.pending.update(("morning_star", "half_past_ten"))
+        invalid = s.formula("1/0")
+        graph = s.graph(
+            {
+                "source": source("morning_star"),
+                "buy": trade(unit),
+                "positions": {"kind": "positions", "unit_ids": [unit]},
+                "sell": trade(),
+                "filter": {
+                    "kind": "filter",
+                    "combine": "all",
+                    "conditions": [
+                        {
+                            "kind": "formula",
+                            "use": invalid,
+                            "comparisons": {"值": {"operator": "gt", "threshold": 0}},
+                            "combine": "all",
+                        }
+                    ],
+                },
+                "filtered": trade(),
+                "observer": source("half_past_ten"),
+            },
+            [("source", "buy"), ("positions", "sell"), ("positions", "filter"), ("filter", "filtered")],
+            entries={"buy-entry": ["source"], "sell-entry": ["positions", "observer"]},
+        )
+        buy = s.run(*graph, entry="buy-entry", wait=False)
+        sell = s.run(*graph, entry="sell-entry", wait=False)
+        until = monotonic() + 8
+        while not (items := s.call("GET", f"batches?run_id={sell}")["items"]) and monotonic() < until:
+            sleep(0.02)
+        (batch,) = items
+        assert {i["node_id"] for i in batch["intents"]} == {"sell"}
+        states = {r["node_id"]: r["status"] for r in s.call("GET", f"runs/{sell}/results")["items"]}
+        assert states["filtered"] == "blocked" and states["filter"] == "not_computable"
+        assert s.call("GET", f"runs/{buy}")["status"] == s.call("GET", f"runs/{sell}")["status"] == "running"
+        s.pending.remove("morning_star")
+        s.clock.at += timedelta(seconds=10)
+        s.wait_run(buy)
+        (other,) = s.call("GET", f"batches?run_id={buy}")["items"]
+        assert [i["side"] for i in other["intents"]] == ["buy"]
+        plans = s.call("GET", "plans")["items"]
+        assert {(p["side"], p["batch_id"]) for p in plans} == {("buy", other["batch_id"]), ("sell", batch["batch_id"])}
+        s.clock.at += timedelta(seconds=301)
+        s.wait_run(sell, "timed_out")
+        assert s.call("GET", f"batches?run_id={sell}")["total"] == 1
+
+
+def test_restart_and_backup_reset_both_permissions_and_archive_restores_paused(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    restored = tmp_path / "restored"
+    with scene.open() as s:
+        unit = s.setup_unit("恢复", 6000)
+        wid, rev = s.graph({"s": source("auction_long"), "buy": trade(unit)}, [("s", "buy")])
+        path = f"workflows/{wid}"
+        entry = path + "/entries/entry"
+        before = s.run(wid, rev)
+        (plan,) = s.call("GET", "plans")["items"]
+        assert plan["status"] == "pending"
+        saved = s.call("POST", "backups")["backup_id"]
+        s.call("POST", f"backups/{saved}/restore", {"directory": str(restored)})
+        assert s.call("GET", "plans/" + plan["plan_id"])["status"] == "pending"
+    for directory in (restored, scene.path):
+        with scene.open(directory) as s:
+            workflow = s.call("GET", path)
+            (control,) = s.call("GET", path + "/entries")
+            assert not (workflow["paused"] or workflow["authorized"] or control["paused"] or control["authorized"])
+            assert s.call("GET", "plans/" + plan["plan_id"])["status"] == "invalid"
+            assert s.call("GET", f"runs/{before}")["entry_id"] == "entry"
+            after = s.run(wid, rev)
+            assert s.call("GET", f"batches?run_id={after}")["total"] == 0
+            s.call("PUT", path + "/authorization", {"authorized": True})
+            s.call("PUT", entry + "/authorization", {"authorized": True})
+            s.run(wid, rev)
+            assert s.call("GET", "plans?status=pending")["total"] == 1
+            s.call("POST", path + "/archive")
+            wf = s.call("POST", path + "/restore")
+            (control,) = s.call("GET", path + "/entries")
+            assert wf["paused"] and not wf["authorized"] and control["paused"] and not control["authorized"]
+            assert s.call("GET", "plans?status=pending")["total"] == 0
 
 
 def test_reconciliation_status_uses_last_successful_collection_time(tmp_path: Path) -> None:
@@ -628,22 +904,28 @@ def test_conflicting_fill_api_returns_invalid_without_changing_assets(tmp_path: 
         assert state() == before
 
 
-def test_waiting_graph_does_not_block_competing_plans_and_restart_only_queries_original(tmp_path: Path):
+def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_original(tmp_path: Path):
     scene = Scene(tmp_path / "live")
     with scene.open() as s:
         unit = s.setup_unit("共享", 6000)
         s.pending.add("morning_star")
-        waiting = s.graph({"src": source("morning_star"), "buy": trade(unit)}, [("src", "buy")])
-        ready = s.graph(
-            {"a": source("auction_long"), "take": {"kind": "take", "count": 1}, "buy": trade(unit)},
-            [("a", "take"), ("take", "buy")],
+        graph = s.graph(
+            {
+                "slow_src": source("morning_star"),
+                "slow_buy": trade(unit),
+                "fast_src": source("auction_long"),
+                "take": {"kind": "take", "count": 1},
+                "fast_buy": trade(unit),
+            },
+            [("slow_src", "slow_buy"), ("fast_src", "take"), ("take", "fast_buy")],
+            entries={"waiting": ["slow_src"], "ready": ["fast_src"]},
         )
-        expired = s.run(*waiting, wait=False)
+        expired = s.run(*graph, entry="waiting", wait=False)
         s.clock.at += timedelta(seconds=301)
         s.wait_run(expired, "timed_out")
         assert not s.window.commands
-        observing = s.run(*waiting, wait=False)
-        first = s.run(*ready)
+        observing = s.run(*graph, entry="waiting", wait=False)
+        first = s.run(*graph, entry="ready")
         assert s.call("GET", f"runs/{observing}")["status"] == "running"
         s.pending.clear()
         s.clock.at += timedelta(seconds=10)
@@ -686,8 +968,8 @@ def test_waiting_graph_does_not_block_competing_plans_and_restart_only_queries_o
         copy = tmp_path / "restored"
         s.call("POST", f"backups/{saved}/restore", {"directory": str(copy)})
         assert s.call("GET", f"runs/{wrun}")["status"] == "running"
-        s.call("POST", f"workflows/{ready[0]}/pause")
-        s.call("PUT", f"workflows/{ready[0]}/authorization", {"authorized": False})
+        s.call("POST", f"workflows/{graph[0]}/entries/ready/pause")
+        s.call("PUT", f"workflows/{graph[0]}/entries/ready/authorization", {"authorized": False})
         assert s.call("GET", f"reservations?order_id={oid}")["items"] == original
     for directory in [copy, scene.path]:
         with scene.open(directory) as s:
@@ -697,9 +979,17 @@ def test_waiting_graph_does_not_block_competing_plans_and_restart_only_queries_o
                     == publications
                 )
             assert s.call("GET", f"runs/{wrun}")["status"] == "interrupted"
-            for wid, _ in [waiting, ready]:
+            for wid, _ in [graph, restart_wait]:
                 assert not s.call("GET", f"workflows/{wid}")["authorized"]
-            assert {r["run_id"] for r in s.call("GET", f"workflows/{ready[0]}/runs")["items"]} == {first}
+                entries = s.call("GET", f"workflows/{wid}/entries")
+                assert entries and all(not entry["authorized"] for entry in entries)
+            runs = s.call("GET", f"workflows/{graph[0]}/runs")["items"]
+            assert {r["run_id"] for r in runs if r["entry_id"] == "ready"} == {first}
+            historical = s.call("GET", f"runs/{first}")
+            assert historical["revision_id"] == graph[1] and historical["entry_id"] == "ready"
+            assert set(historical["node_ids"]) == {"fast_src", "take", "fast_buy"}
+            revision = s.call("GET", f"workflows/{graph[0]}/revisions/{graph[1]}")
+            assert any(n["node_id"] == "waiting" for n in revision["graph"]["nodes"])
             assert s.call("GET", "plans/" + loser)["status"] == "invalid"
             assert s.call("GET", f"reservations?order_id={oid}")["items"] == original
             assert s.call("GET", f"orders/{oid}/evidence")["total"] >= 2

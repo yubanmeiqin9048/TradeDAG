@@ -109,6 +109,7 @@ class Planner:
             existing = self._existing(tx, batch)
             if existing is not None:
                 return existing, False
+            self.gate.require_submission(tx, batch.workflow_id, batch.run_id, self.clock.now())
             BATCHES.put(tx, batch.batch_id, batch)
             if not account:
                 self._record_decision(tx, batch, batch.intents, "交易意图已到期")
@@ -181,12 +182,6 @@ class Planner:
         account_cash = self.ledger.available_cash(tx, account) if account.available_cash is not None else None
         sold: Counter[Security] = Counter()
         plans = []
-        try:
-            self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
-        except Rejected as exc:
-            gate_reason = exc.problem.message
-        else:
-            gate_reason = None
         for sources in chosen:
             main = sources[0]
             pos, side = main.position, main.side
@@ -247,8 +242,8 @@ class Planner:
                     main.rule,
                     (*ids, account.account_snapshot_id),
                     end,
-                    "invalid" if gate_reason else "pending" if main.rule.confirmation == "manual" else "authorized",
-                    gate_reason,
+                    "pending" if main.rule.confirmation == "manual" else "authorized",
+                    None,
                 )
                 PLANS.put(tx, plan.plan_id, plan)
                 plans.append(plan)
@@ -271,14 +266,16 @@ class Planner:
                 if p.deadline <= now:
                     PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason=EXPIRED_REASON))
 
-    def invalidate_unsent(self, tx: Connection, workflow_id: str, reason: str) -> None:
+    def invalidate_unsent(
+        self, tx: Connection, workflow_id: str, reason: str, *, run_ids: frozenset[str] | None = None
+    ) -> None:
         """
         与暂停、关闭授权同事务失效；不影响已经持久化的原单。
         """
-        for batch in BATCHES.select(tx, workflow_id=workflow_id):
-            for p in PLANS.select(tx, batch_id=batch.batch_id):
-                if p.status in ("pending", "authorized"):
-                    PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason=reason))
+        for p in PLANS.select(tx, status="pending") + PLANS.select(tx, status="authorized"):
+            batch = BATCHES.get(tx, p.batch_id)
+            if batch.workflow_id == workflow_id and (run_ids is None or batch.run_id in run_ids):
+                PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason=reason))
 
     def unit_references(self, tx: Connection, unit_id: str) -> tuple[str, ...]:
         """
