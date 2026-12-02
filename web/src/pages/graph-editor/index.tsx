@@ -86,7 +86,7 @@ export function GraphEditor({
   }, [revision]);
   const [graph, setGraph] = useState(base);
   // 保存后留在编辑器：底稿修订与“已保存”基线由编辑器自己推进，不随父组件重挂载。
-  const [revId, setRevId] = useState(wf.revision_id);
+  const [revId, setRevId] = useState(revision.revision_id);
   const [baseline, setBaseline] = useState(() => JSON.stringify(base));
   const [sel, setSel] = useState<Selection>();
   const [checked, setChecked] = useState<string>();
