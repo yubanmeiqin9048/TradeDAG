@@ -67,7 +67,7 @@ export function SystemPage() {
                 <span className="w-16 flex-none text-xs font-medium text-body">{SERVICE[s.service]}</span>
                 <span className="min-w-0 flex-1 truncate text-2xs text-faint">{s.reason ?? "—"}</span>
                 <span className="w-24 flex-none text-right text-2xs text-faint">
-                  {s.checked_at ? `检查于 ${beijingTime(s.checked_at)}` : "尚未检查"}
+                  {s.checked_at ? `检查于 ${beijingTime(s.checked_at)}` : s.state === "idle" ? "—" : "尚未检查"}
                 </span>
                 <Badge tone={tone} className="w-16 flex-none justify-center">
                   {label}

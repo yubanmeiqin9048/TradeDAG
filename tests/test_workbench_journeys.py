@@ -5,7 +5,7 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from time import monotonic, sleep
@@ -231,6 +231,17 @@ def test_unauthorized_trade_round_records_why_no_plan_was_created(tmp_path: Path
         s.call("PUT", f"workflows/{wid}/authorization", {"authorized": True})
         states = s.call("GET", f"runs/{rid}/results")["items"]
         assert next(r for r in states if r["node_id"] == "buy")["submission_problem"] == result["submission_problem"]
+
+
+def test_reconciliation_status_uses_last_successful_collection_time(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    with scene.open() as s:
+        collected_at = scene.clock.now()
+        s.call("POST", "terminal/connect")
+        scene.clock.at += timedelta(seconds=1)
+        status = next(v for v in s.call("GET", "status") if v["service"] == "reconciliation")
+        assert status["state"] == "available" and status["reason"] is None
+        assert datetime.fromisoformat(status["checked_at"]) == collected_at
 
 
 def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):

@@ -9678,12 +9678,13 @@
             "type": "string"
           },
           "state": {
-            "description": "可用性或日历判定",
+            "description": "可用性、空闲状态或日历判定",
             "enum": [
               "available",
               "limited",
               "failed",
               "unknown",
+              "idle",
               "open",
               "closed"
             ],
@@ -9712,7 +9713,7 @@
                 "type": "null"
               }
             ],
-            "description": "脱敏后的受限原因",
+            "description": "脱敏后的状态说明",
             "title": "Reason"
           }
         },

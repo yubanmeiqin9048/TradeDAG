@@ -2823,10 +2823,10 @@ export interface components {
             service: "gushi" | "eltdx" | "terminal" | "calendar" | "scheduler" | "reconciliation";
             /**
              * State
-             * @description 可用性或日历判定
+             * @description 可用性、空闲状态或日历判定
              * @enum {string}
              */
-            state: "available" | "limited" | "failed" | "unknown" | "open" | "closed";
+            state: "available" | "limited" | "failed" | "unknown" | "idle" | "open" | "closed";
             /**
              * Checked At
              * @description 最近检查时间；未检查为空
@@ -2834,7 +2834,7 @@ export interface components {
             checked_at: string | null;
             /**
              * Reason
-             * @description 脱敏后的受限原因
+             * @description 脱敏后的状态说明
              */
             reason: string | null;
         };

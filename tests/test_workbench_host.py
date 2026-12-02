@@ -99,14 +99,17 @@ def test_backup_restore_locked_directory_returns_busy_and_can_retry(tmp_path: Pa
         assert http.post(f"backups/{backup}/restore", json={"directory": str(target)}).is_success
 
 
-def test_tracking_resumes_after_one_transient_sqlite_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_tracking_is_idle_without_work_and_resumes_after_sqlite_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """
-    逐次触发真实后台核对，验证锁错误状态及下一周期恢复。
+    逐次触发后台核对，验证空闲、锁错误及下一周期恢复的状态。
     """
     import sqlite3
     from threading import Event, Semaphore, current_thread
 
     from execution_rules import WorkbenchExecution
+    from tests.test_workbench_workflows_lifecycle import _wait
 
     original = WorkbenchExecution.track_open
     locked, resumed = Event(), Event()
@@ -144,6 +147,19 @@ def test_tracking_resumes_after_one_transient_sqlite_lock(tmp_path: Path, monkey
         open_workbench(tmp_path, port=9001) as app,
         TestClient(app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 3214)) as http,
     ):
+
+        def reconciliation_status() -> dict[str, str | None]:
+            return next(s for s in http.get("/api/workbench/status").json() if s["service"] == "reconciliation")
+
+        cycles.release()
+        _wait(lambda: reconciliation_status()["state"] == "idle")
+        assert reconciliation_status() == {
+            "service": "reconciliation",
+            "state": "idle",
+            "reason": "暂无核对任务",
+            "checked_at": None,
+        }
+        assert not locked.is_set()
         created = http.post(
             "/api/workbench/workflows",
             json={"name": "采集测试"},
@@ -155,23 +171,9 @@ def test_tracking_resumes_after_one_transient_sqlite_lock(tmp_path: Path, monkey
         )
         cycles.release()
         assert locked.wait(2)
-        from tests.test_workbench_workflows_lifecycle import _wait
-
-        def reason():
-            return next(
-                (s["reason"] for s in http.get("/api/workbench/status").json() if s["service"] == "reconciliation"),
-                None,
-            )
-
-        _wait(lambda: reason() == "数据库暂时被锁，下周期读取最新状态")
+        _wait(lambda: reconciliation_status()["reason"] == "数据库暂时被锁，下周期读取最新状态")
         cycles.release()
         assert resumed.wait(2)
-        # 线程恢复后仍没有终端插件，采集状态应准确报告能力不足而非可用。
-        _wait(
-            lambda: any(
-                s["service"] == "reconciliation"
-                and s["state"] == "limited"
-                and s["reason"] != "数据库暂时被锁，下周期读取最新状态"
-                for s in http.get("/api/workbench/status").json()
-            )
-        )
+        _wait(lambda: reconciliation_status()["reason"] == "终端插件不可用，请检查插件设置并连接")
+        status = reconciliation_status()
+        assert status["state"] == "limited" and status["checked_at"] is None

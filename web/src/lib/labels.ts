@@ -22,6 +22,7 @@ export const SERVICE_STATE: Record<ServiceStatus["state"], [string, Tone]> = {
   limited: ["受限", "warn"],
   failed: ["失败", "fail"],
   unknown: ["未知", "mute"],
+  idle: ["空闲", "mute"],
   open: ["交易日", "ok"],
   closed: ["非交易日", "mute"],
 };

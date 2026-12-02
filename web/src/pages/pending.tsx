@@ -721,7 +721,7 @@ function OtherDetail({
 
 /** 无待办时的右栏：列出影响下单的服务条件，受限项带脱敏原因。 */
 function Readiness({ status }: { status: ServiceStatus[] | undefined }) {
-  const blocked = (status ?? []).filter((s) => s.state !== "available" && s.state !== "open");
+  const blocked = (status ?? []).filter((s) => s.state !== "available" && s.state !== "open" && s.state !== "idle");
   return (
     <div className="flex flex-1 flex-col">
       <div className="flex-none border-b px-[18px] pt-4 pb-3.5">

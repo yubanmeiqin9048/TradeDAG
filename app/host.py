@@ -2,7 +2,7 @@
 本机工作台正式装配：一个时钟、一套传输与同一 SQLite 工作单元。
 """
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -132,23 +132,35 @@ def open_workbench(
         def worker_status() -> tuple[ServiceStatus, ...]:
             with lock:
                 result = dict(workers)
+            status = result["reconciliation"]
+            if status.state not in ("available", "unknown"):
+                return tuple(result.values())
             with db.read() as tx:
                 row = tx.execute("SELECT checked,reason FROM wb_collection WHERE id=1").fetchone()
                 blockers = [r[0] for r in tx.execute("SELECT DISTINCT reason FROM wb_collection_blocker")]
-            if row and (row[1] or blockers):
+            if blockers or (row and row[1]):
                 result["reconciliation"] = ServiceStatus(
                     service="reconciliation",
                     state="limited",
-                    reason=row[1] or "；".join(blockers),
-                    checked_at=datetime.fromisoformat(row[0]) if row[0] else None,
+                    reason=(row[1] if row else None) or "；".join(blockers),
+                    checked_at=None,
+                )
+            elif row and row[0]:
+                result["reconciliation"] = status.model_copy(
+                    update={"state": "available", "reason": None, "checked_at": datetime.fromisoformat(row[0])}
+                )
+            elif status.state == "available":
+                result["reconciliation"] = status.model_copy(
+                    update={"state": "unknown", "reason": "等待账户活动采集与核对"}
                 )
             return tuple(result.values())
 
-        def run_periodically(name: Worker, action, seconds: float) -> None:
+        def run_periodically(name: Worker, action: Callable[[], Literal["idle"] | None], seconds: float) -> None:
             while not stop.wait(seconds):
                 state, reason = "available", None
                 try:
-                    action()
+                    if action() == "idle":
+                        state, reason = "idle", "暂无核对任务"
                 except Rejected:
                     state, reason = "limited", "本次动作被拒绝，下周期重新核对"
                 except OperationalError as exc:
@@ -159,7 +171,12 @@ def open_workbench(
                 except Exception:  # noqa: BLE001 — 后台边界公开故障并停止，不重试不明异常或回显账户信息。
                     state, reason = "failed", "后台任务异常停止，请检查现场"
                 with lock:
-                    workers[name] = ServiceStatus(service=name, state=state, reason=reason, checked_at=clock.now())
+                    workers[name] = ServiceStatus(
+                        service=name,
+                        state=state,
+                        reason=reason,
+                        checked_at=clock.now() if name == "scheduler" else None,
+                    )
                 if state == "failed":
                     return
 
@@ -168,7 +185,7 @@ def open_workbench(
             workflows.tick(now)
             execution.expire_due_plans(now)
 
-        def reconcile() -> None:
+        def reconcile() -> Literal["idle"] | None:
             with db.read() as tx:
                 active = tx.execute(
                     "SELECT 1 FROM wf_workflows WHERE json_extract(data,'$.paused')=0 AND json_extract(data,'$.archived')=0 LIMIT 1"
@@ -179,8 +196,10 @@ def open_workbench(
                 waiting = tx.execute(
                     "SELECT 1 FROM ex_plan WHERE json_extract(body,'$.status')='authorized' LIMIT 1"
                 ).fetchone()
-            if active or pending or waiting:
-                execution.track_open()
+            if not (active or pending or waiting):
+                return "idle"
+            execution.track_open()
+            return None
 
         for name, action, seconds in (("scheduler", tick, 0.25), ("reconciliation", reconcile, 5.0)):
             with lock:

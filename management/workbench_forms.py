@@ -172,11 +172,11 @@ class ServiceStatus(Form):
     service: Literal["gushi", "eltdx", "terminal", "calendar", "scheduler", "reconciliation"] = Field(
         description="服务身份"
     )
-    state: Literal["available", "limited", "failed", "unknown", "open", "closed"] = Field(
-        description="可用性或日历判定"
+    state: Literal["available", "limited", "failed", "unknown", "idle", "open", "closed"] = Field(
+        description="可用性、空闲状态或日历判定"
     )
     checked_at: datetime | None = Field(description="最近检查时间；未检查为空")
-    reason: str | None = Field(description="脱敏后的受限原因")
+    reason: str | None = Field(description="脱敏后的状态说明")
 
 
 class TerminalConfiguration(Form):
