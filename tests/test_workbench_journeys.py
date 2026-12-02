@@ -183,6 +183,76 @@ def trade(unit=None, priority=0, confirmation="manual"):
     return {"kind": "buy", "unit_id": unit, "rule": rule} if unit else {"kind": "sell", "rule": rule}
 
 
+def test_pending_buy_blocks_other_workflow_and_unit_until_expiry(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    scene.window.holdings = (position_fact("000001", "SZ", "300", "300"),)
+    with scene.open() as s:
+        buyer = s.setup_unit("买方单元", 6000)
+        seller = s.setup_unit(
+            "卖方单元",
+            0,
+            [
+                {
+                    "security": {"market": "SZ", "code": "000001"},
+                    "shares": 300,
+                    "amount": 2700,
+                    "fee": 0,
+                    "bought": "2026-11-19",
+                }
+            ],
+        )
+        buy = s.graph({"s": source("auction_long"), "buy": trade(buyer)}, [("s", "buy")])
+        sell = s.graph({"p": {"kind": "positions", "unit_ids": [seller]}, "sell": trade()}, [("p", "sell")])
+        s.run(*buy)
+        (original,) = s.call("GET", "plans")["items"]
+        for graph, reason in ((sell, "反向"), (buy, "同向")):
+            run = s.run(*graph)
+            (batch,) = s.call("GET", f"batches?run_id={run}")["items"]
+            assert s.call("GET", f"plans?batch_id={batch['batch_id']}")["items"] == []
+            (skip,) = s.call("GET", f"batches/{batch['batch_id']}/skips")["items"]
+            assert reason in skip["reason"]
+            assert (skip["intent_id"], skip["blocking_plan_id"], skip["blocking_order_id"]) == (
+                batch["intents"][0]["intent_id"],
+                original["plan_id"],
+                None,
+            )
+        mixed = s.graph(
+            {
+                "s": source("auction_long"),
+                "buy": trade(buyer),
+                "p": {"kind": "positions", "unit_ids": [seller]},
+                "sell": trade(),
+            },
+            [("s", "buy"), ("p", "sell")],
+        )
+        (batch,) = s.call("GET", f"batches?run_id={s.run(*mixed)}")["items"]
+        skips = {v["intent_id"]: v for v in s.call("GET", f"batches/{batch['batch_id']}/skips")["items"]}
+        by_side = {i["side"]: skips[i["intent_id"]] for i in batch["intents"]}
+        assert "本批" in by_side["buy"]["reason"] and by_side["buy"]["blocking_plan_id"] is None
+        assert by_side["sell"]["blocking_plan_id"] == original["plan_id"]
+        assert s.call("GET", "plans")["items"] == [original]
+        assert s.call("GET", "reservations")["total"] == 0
+        s.clock.at = datetime.fromisoformat(original["deadline"])
+        assert s.call("GET", "plans?status=pending")["total"] == 0
+        s.run(*sell)
+        (new,) = s.call("GET", "plans?status=pending")["items"]
+        assert new["side"] == "sell" and new["position"]["unit_id"] == seller
+        assert not s.window.commands
+
+        order = s.call("POST", f"plans/{new['plan_id']}/confirm")
+        oid = order["order_id"]
+        s.clock.at = datetime.fromisoformat(new["deadline"]) + timedelta(seconds=1)
+        assert s.call("POST", f"orders/{oid}/query")["termination"] == "unknown"
+        for graph, reason in ((buy, "反向"), (sell, "同向")):
+            (batch,) = s.call("GET", f"batches?run_id={s.run(*graph)}")["items"]
+            (skip,) = s.call("GET", f"batches/{batch['batch_id']}/skips")["items"]
+            assert reason in skip["reason"]
+            assert (skip["blocking_order_id"], skip["blocking_plan_id"]) == (oid, None)
+            assert s.call("GET", f"plans?batch_id={batch['batch_id']}")["total"] == 0
+        assert len(s.window.commands) == 1
+
+
 def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "live")
     db = WorkbenchDatabase.open(scene.path)
@@ -211,6 +281,34 @@ def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) 
                 await stream.aclose()
 
         asyncio.run(observe_expiry())
+
+
+def test_plans_show_amount_and_spendable_resources_then_recheck_at_send(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.window.available_cash = Decimal(100000)
+    scene.auction_codes = ["000001"]
+    with scene.open() as s:
+        unit = s.setup_unit("同一笔资金", 60060)
+        for strategy in ("auction_long", "morning_star"):
+            s.run(*s.graph({"s": source(strategy), "b": trade(unit)}, [("s", "b")]))
+        first, second = s.call("GET", "plans?status=pending")["items"]
+        assert {p["position"]["security"]["code"] for p in (first, second)} == {"000001", "000002"}
+        for plan in (first, second):
+            view = s.call("GET", f"plans/{plan['plan_id']}/resources")
+            assert Decimal(view["plan_amount"]) == 60000
+            assert Decimal(view["account_available_cash"]) == 100000
+            assert Decimal(view["unit_available_cash"]) == 60060
+            assert view["available_slots"] == 2
+        assert s.call("GET", "reservations")["total"] == 0
+        s.call("POST", f"plans/{first['plan_id']}/confirm")
+        path = f"plans/{second['plan_id']}"
+        view = s.call("GET", path + "/resources")
+        assert Decimal(view["account_available_cash"]) == 39940
+        assert Decimal(view["unit_available_cash"]) == 0 and view["available_slots"] == 1
+        rejected = s.http.post(path + "/confirm", headers={"Idempotency-Key": "second"})
+        assert rejected.status_code == 409 and rejected.json()["code"] == "insufficient_assets"
+        assert s.call("GET", path) == {**second, "status": "invalid", "reason": rejected.json()["message"]}
+        assert s.call("GET", "orders")["total"] == 1 and len(s.window.commands) == 1
 
 
 def test_unauthorized_trade_round_records_why_no_plan_was_created(tmp_path: Path):

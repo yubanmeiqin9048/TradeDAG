@@ -38,6 +38,7 @@ class Control:
     def __init__(self, clock: Clock) -> None:
         self.clock = clock
         self.account_id = "test"
+        self.available_cash = Decimal(60000)
         self.commands: list[str] = []
         self.orders: tuple[OrderEvidence, ...] = ()
         self.fills: tuple[FillEvidence, ...] = ()
@@ -94,7 +95,9 @@ class OfflinePlugin(TerminalPlugin):
         """
         if self.control.identity(context) != self.account_id:
             raise BeforeSendError("账户不一致")
-        return AccountEvidence(self.account_id, self.clock.now(), Decimal(60000), Decimal(0), self.control.holdings, ())
+        return AccountEvidence(
+            self.account_id, self.clock.now(), self.control.available_cash, Decimal(0), self.control.holdings, ()
+        )
 
     def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
         """

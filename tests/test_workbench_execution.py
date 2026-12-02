@@ -13,7 +13,7 @@ import pytest
 
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
 from contracts.data import BookLevel, MarketData, Quote, SecurityFacts, Stamp
-from contracts.execution import Batch, Fill, Intent, Order, OrderEvidence, Plan
+from contracts.execution import Batch, Fill, Intent, Order, OrderEvidence, Plan, PlanResources
 from contracts.ledger import AccountSnapshot, FeeRule, Ledger, Position, Reservation, Unit, UnitConfig
 from contracts.workflows import Pricing, TradeRule
 from execution_rules import WorkbenchExecution, initialize_schema
@@ -67,6 +67,12 @@ class Books(Ledger):
 
     def positions(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Position, ...]:
         return self.holdings
+
+    def plan_resources(self, tx: Connection, plan: Plan) -> PlanResources:
+        """
+        本替身只验证规划和发送；展示接口由真实账本的 HTTP 旅程覆盖。
+        """
+        raise AssertionError("执行计划不应读取页面资源视图")
 
     def context(self, *args, **kwargs):
         raise AssertionError("规划不应计算公式上下文")

@@ -13,6 +13,7 @@ export type Run = S["Run"];
 export type Unit = S["Unit"];
 export type Workflow = S["Workflow"];
 export type Batch = S["Batch"];
+export type PlanningSkip = S["PlanningSkip"];
 export type Pricing = S["Pricing-Output"];
 export type ConnectionView = S["ConnectionView"];
 export type ConnectionId = ConnectionView["connection_id"];
@@ -77,6 +78,10 @@ export const api = {
   units: (q: Paging, signal?: AbortSignal) => get<Page<Unit>>("/units", q, signal),
   batches: (q: Paging & { run_id: string }, signal?: AbortSignal) => get<Page<Batch>>("/batches", q, signal),
   batch: (id: string, signal?: AbortSignal) => get<Batch>(`/batches/${seg(id)}`, undefined, signal),
+  batchSkips: (id: string, q: Paging, signal?: AbortSignal) =>
+    get<Page<PlanningSkip>>(`/batches/${seg(id)}/skips`, q, signal),
+  planResources: (id: string, signal?: AbortSignal) =>
+    get<S["PlanResources"]>(`/plans/${seg(id)}/resources`, undefined, signal),
 
   confirmPlan: (key: string, planId: string) => command<Order>("POST", `/plans/${seg(planId)}/confirm`, key),
   cancelPlan: (key: string, planId: string) => command<Plan>("POST", `/plans/${seg(planId)}/cancel`, key),

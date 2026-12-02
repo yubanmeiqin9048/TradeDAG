@@ -10,12 +10,12 @@ import { UnitsPage } from "@/pages/units";
 import { WorkflowsPage } from "@/pages/workflows";
 
 export function App() {
-  const route = useRoute();
+  const { route, planId } = useRoute();
   return (
     <LiveProvider>
       <Shell route={route}>
         {route === "pending" ? (
-          <PendingPage />
+          <PendingPage key={planId} planId={planId} />
         ) : route === "system" ? (
           <SystemPage />
         ) : route === "units" ? (

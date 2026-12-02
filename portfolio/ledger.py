@@ -14,7 +14,7 @@ from pydantic import TypeAdapter
 
 from contracts.common import Clock, Problem, Rejected, market_for
 from contracts.data import MarketData
-from contracts.execution import Plan, TradingTerminal
+from contracts.execution import Plan, PlanResources, TradingTerminal
 from contracts.ledger import (
     CASH_DEFICIT,
     CASH_UNAVAILABLE,
@@ -263,10 +263,37 @@ class WorkbenchLedger(ExternalSettlement):
         页面只读最近保存的证据，未采集时明确返回缺失，不触发终端。
         """
         with self.uow.read() as tx:
-            row = tx.execute("SELECT snapshot FROM wb_account ORDER BY rowid DESC LIMIT 1").fetchone()
-        if row is None:
+            account = self._latest_account(tx)
+        if account is None:
             raise Rejected(Problem("read_failed", "尚无账户快照，请主动刷新"))
-        return TypeAdapter(AccountSnapshot).validate_json(row[0])
+        return account
+
+    def _latest_account(self, tx: Connection) -> AccountSnapshot | None:
+        row = tx.execute("SELECT snapshot FROM wb_account ORDER BY rowid DESC LIMIT 1").fetchone()
+        return TypeAdapter(AccountSnapshot).validate_json(row[0]) if row else None
+
+    def plan_resources(self, tx: Connection, plan: Plan) -> PlanResources:
+        """
+        返回固定计划金额及当前单元、账户可用资源；账户快照与账本版本不一致时留空。
+        """
+        pos = plan.position
+        unit = self.get_unit(tx, pos.unit_id)
+        holding = next((p for p in self.positions(tx, (pos.unit_id,)) if p.position == pos), None)
+        account = self._latest_account(tx)
+        cash = sellable = None
+        if account and account.resource_revision in (None, resource_revision(tx)):
+            available, shares = self._resources(tx, account)
+            cash = available if account.available_cash is not None else None
+            sellable = shares.get(pos.security, 0)
+        return PlanResources(
+            plan.limit_price * plan.shares,
+            max(ZERO, unit.cash - unit.reserved_cash),
+            holding.sellable_shares if holding else 0,
+            max(0, unit.config.max_holdings - unit.occupied_slots),
+            account.received_at if account else None,
+            cash,
+            sellable,
+        )
 
     def refresh_account(self) -> AccountSnapshot:
         """

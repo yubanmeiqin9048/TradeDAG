@@ -25,7 +25,9 @@ import {
   type GraphNode,
   type Member,
   type NodeResult,
+  type Page,
   type Plan,
+  type PlanningSkip,
   type Run,
   type Strategy,
   type Unit,
@@ -1117,6 +1119,15 @@ function tradeOutcome(run: Run, result: NodeResult, plans: Plan[]): string {
   return [...counts].map(([label, count]) => `${label}（${count}）`).join("；");
 }
 
+async function allPages<T>(load: (offset: number) => Promise<Page<T>>): Promise<T[]> {
+  const items: T[] = [];
+  while (true) {
+    const page = await load(items.length);
+    items.push(...page.items);
+    if (!page.items.length || items.length >= page.total) return items;
+  }
+}
+
 export function RunDetail({
   run,
   nodes,
@@ -1142,23 +1153,30 @@ export function RunDetail({
   const execution = usePoll(async (signal) => {
     if (!hasTrades) return undefined;
     const { items: [batch] } = await api.batches({ run_id: run.run_id, limit: 1 }, signal);
-    if (!batch) return new Map<string, Plan[]>();
-    const nodeByIntent = new Map(batch.intents.map((intent) => [intent.intent_id, intent.node_id]));
     const plansByNode = new Map<string, Plan[]>();
-    let offset = 0;
-    while (true) {
-      const page = await api.plans({ batch_id: batch.batch_id, offset, limit: 200 }, signal);
-      for (const plan of page.items) {
-        const nodeIds = new Set(plan.intent_ids.map((id) => nodeByIntent.get(id) ?? plan.main_node_id));
-        for (const nodeId of nodeIds) {
-          const plans = plansByNode.get(nodeId) ?? [];
-          plans.push(plan);
-          plansByNode.set(nodeId, plans);
-        }
+    const skipsByNode = new Map<string, (PlanningSkip & { code: string })[]>();
+    if (!batch) return { plansByNode, skipsByNode };
+    const intents = new Map(batch.intents.map((intent) => [intent.intent_id, intent]));
+    const [plans, skips] = await Promise.all([
+      allPages((offset) => api.plans({ batch_id: batch.batch_id, offset, limit: 200 }, signal)),
+      allPages((offset) => api.batchSkips(batch.batch_id, { offset, limit: 200 }, signal)),
+    ]);
+    for (const plan of plans) {
+      const nodeIds = new Set(plan.intent_ids.map((id) => intents.get(id)?.node_id ?? plan.main_node_id));
+      for (const nodeId of nodeIds) {
+        const group = plansByNode.get(nodeId) ?? [];
+        group.push(plan);
+        plansByNode.set(nodeId, group);
       }
-      offset += page.items.length;
-      if (offset >= page.total || !page.items.length) return plansByNode;
     }
+    for (const skip of skips) {
+      const intent = intents.get(skip.intent_id);
+      if (!intent) continue;
+      const group = skipsByNode.get(intent.node_id) ?? [];
+      group.push({ ...skip, code: intent.position.security.code });
+      skipsByNode.set(intent.node_id, group);
+    }
+    return { plansByNode, skipsByNode };
   }, [run.run_id, hasTrades], { topics: ["plans", "runs"] });
   const [selected, setSelected] = useState<string>();
   const list = [...(results.data?.items ?? [])].sort(
@@ -1216,7 +1234,7 @@ export function RunDetail({
             let outcome = r.problem?.message;
             if (trade && known) {
               if (r.submission_problem || !r.total || execution.data) {
-                outcome = tradeOutcome(run, r, execution.data?.get(r.node_id) ?? []);
+                outcome = tradeOutcome(run, r, execution.data?.plansByNode.get(r.node_id) ?? []);
                 if (execution.error && !r.submission_problem && r.total) outcome += " · 刷新失败，显示上次记录";
               } else {
                 outcome = execution.error ? "执行进度读取失败" : "读取执行进度…";
@@ -1301,6 +1319,18 @@ export function RunDetail({
                   title={outcome}
                 >
                   {outcome ?? "—"}
+                  {execution.data?.skipsByNode.get(r.node_id)?.map((skip) => {
+                    const id = skip.blocking_plan_id ?? skip.blocking_order_id;
+                    const label = `${skip.code} · 跳过 · ${skip.reason}`;
+                    return id ? (
+                      <a key={skip.intent_id}
+                        href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
+                        className="block text-info hover:underline" title={id}
+                        onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                        {label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}
+                      </a>
+                    ) : <span key={skip.intent_id} className="block">{label}</span>;
+                  })}
                 </td>
               </tr>,
               on && (

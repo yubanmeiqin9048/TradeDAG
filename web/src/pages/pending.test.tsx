@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { App } from "@/App";
 import { ApiError } from "@/api/client";
 import { api, type Order, type Plan } from "@/api/workbench";
 import { ExecutionPage } from "./execution";
@@ -48,6 +49,21 @@ const ORIGINAL: Order = {
 };
 
 afterEach(() => vi.restoreAllMocks());
+
+it("从阻挡链接直接查看已离开队列的固定计划与可用资金", async () => {
+  window.location.hash = "#/pending/plans/expired-plan";
+  mockQueue([]);
+  vi.mocked(api.plan).mockResolvedValue(EXPIRED);
+  vi.spyOn(api, "planResources").mockResolvedValue({
+    plan_amount: "1000", account_available_cash: "100000", unit_available_cash: "60060", available_slots: 2,
+    unit_sellable_shares: 0, account_sellable_shares: 0, account_observed_at: EXPIRED.deadline,
+  });
+  render(<App />);
+  expect(await screen.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
+  for (const [label, value] of [["计划金额", "1,000.00"], ["账户可用现金", "100,000.00"], ["单元可用现金", "60,060.00"]]) {
+    expect((await screen.findByText(label)).parentElement).toHaveTextContent(value);
+  }
+});
 
 function mockQueue(plans: Plan[]) {
   vi.spyOn(api, "plans").mockImplementation(async (q) =>
