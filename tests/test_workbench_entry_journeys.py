@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic, sleep
 
+import httpx
 import pytest
 
 from tests.terminal_fake import position_fact
@@ -425,9 +426,14 @@ def test_waiting_confirmation_expires_on_original_plan_deadline_after_save(tmp_p
         assert s.call("GET", "orders")["total"] == 0 and not s.window.commands
 
 
-def test_short_round_ends_source_wait_at_its_own_deadline(tmp_path: Path) -> None:
+def test_short_round_ends_source_wait_at_its_own_deadline(tmp_path: Path, monkeypatch) -> None:
     scene = Scene(tmp_path / "live")
-    scene.clock.at = scene.clock.at.replace(hour=9, minute=26)
+    scene.clock.at = scene.clock.at.replace(hour=9, minute=29)
+
+    def unavailable(_):
+        raise httpx.ReadError("离线测试暂时无法读取来源")
+
+    monkeypatch.setattr(scene, "source", unavailable)
     with scene.open() as s:
         wid, rev = s.graph(
             {
@@ -437,12 +443,19 @@ def test_short_round_ends_source_wait_at_its_own_deadline(tmp_path: Path) -> Non
             [],
         )
         rid = s.run(wid, rev, wait=False)
+        until = monotonic() + 8
+        while monotonic() < until:
+            (waiting,) = s.call("GET", f"runs/{rid}/results")["items"]
+            if waiting["status"] == "waiting" and waiting["problem"]:
+                break
+            sleep(0.02)
+        assert waiting["problem"]["code"] == "read_failed"
         s.clock.at += timedelta(seconds=12)
         s.wait_run(rid, expected_status="timed_out", advance_clock=False)
         (result,) = s.call("GET", f"runs/{rid}/results")["items"]
         assert result["deadline"] == s.clock.at.isoformat()
         assert result["status"] == "timed_out" and result["problem"]["code"] == "timeout"
-        assert "轮次" in result["problem"]["message"] and not s.requests
+        assert "本轮" in result["problem"]["message"]
 
 
 def test_daily_entry_runs_at_its_beijing_second(tmp_path: Path):
