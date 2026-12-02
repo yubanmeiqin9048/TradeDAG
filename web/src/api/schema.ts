@@ -3814,6 +3814,24 @@ export interface components {
             name: string;
             /** @description 入口独立调度规则 */
             schedule: components["schemas"]["EntrySchedule"];
+            /**
+             * Run Seconds
+             * @description 从实际接纳起算的最长轮次秒数
+             * @default 300
+             */
+            run_seconds: number;
+            /**
+             * Result Seconds
+             * @description 从实时证据采集时点起算的有效秒数
+             * @default 60
+             */
+            result_seconds: number;
+            /**
+             * Plan Seconds
+             * @description 从计划生成起算的有效秒数，受更早的输入和轮次截止限制
+             * @default 60
+             */
+            plan_seconds: number;
         };
         /**
          * Unassigned

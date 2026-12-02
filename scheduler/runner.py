@@ -100,7 +100,7 @@ class Round:
                                 replace(
                                     state,
                                     status="running",
-                                    deadline=evidence.deadline,
+                                    deadline=self.source_deadlines.get(nid, evidence.deadline),
                                     inputs=tuple(evidence.stamps.values()),
                                 ),
                                 (),
@@ -282,23 +282,26 @@ class Round:
                     )
                 )
         if isinstance(c, SourceNode):
-            cutoff = min(e.deadline, self.source_deadlines.get(s.node.node_id, e.deadline))
-            if now >= cutoff:
+            result_deadline = e.deadline
+            e.deadline = self.source_deadlines.get(s.node.node_id, result_deadline)
+            if now >= e.deadline:
                 raise Rejected(Problem("timeout", "已到来源等待截止时间"))
-            data = svc.sources.candidates(c.strategy_id, day, cutoff)
-            cutoff = min(cutoff, data.deadline or cutoff)
-            if svc.clock.now() >= cutoff or data.received_at >= cutoff:
+            data = svc.sources.candidates(c.strategy_id, day, e.deadline)
+            e.deadline = min(e.deadline, data.deadline or e.deadline)
+            if svc.clock.now() >= e.deadline or data.received_at >= e.deadline:
                 raise Rejected(Problem("timeout", "来源响应晚于本轮等待窗口"))
             if data.strategy_id != c.strategy_id or data.trading_date != day:
                 raise Rejected(Problem("invalid", "来源策略或日期不符"))
             if data.status == "pending":
                 if data.members or data.next_check_at is None:
                     raise Rejected(Problem("invalid", "来源等待结果缺少下次检查时刻或错误交付部分名单"))
-                self.source_deadlines[s.node.node_id] = cutoff
+                self.source_deadlines[s.node.node_id] = e.deadline
                 # 响应交接期间检查时刻可能已到，下一次循环直接重查，截止仍沿用原值。
-                return replace(data, next_check_at=min(cutoff, data.next_check_at))
+                return replace(data, next_check_at=min(e.deadline, data.next_check_at))
             if not data.snapshot_id:
                 raise Rejected(Problem("invalid", "完整来源名单缺少快照身份"))
+            # 完整发布已及时取得；来源等待时间只约束获取，下游沿用本轮结果期限。
+            e.deadline = result_deadline
             e.add(Stamp(data.snapshot_id, data.received_at, None, day, c.strategy_id))
             return tuple(
                 Member(sec, (c.strategy_id,), {}, (), None, None, None, None, name=data.names.get(sec))

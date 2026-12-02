@@ -398,8 +398,12 @@ class WorkflowCommands:
         for (data,) in tx.execute("SELECT data FROM wf_results WHERE run=?", (r.run_id,)).fetchall():
             result = load(NodeResult, data)
             if result.status in ("waiting", "running") and status in ("interrupted", "timed_out", "failed"):
+                problem = result.problem
+                if status == "timed_out":
+                    problem = Problem("timeout", "已到本轮最长运行期限", r.workflow_id, node_id=result.node_id)
                 tx.execute(
-                    "UPDATE wf_results SET data=? WHERE id=?", (dump(replace(result, status=status)), result.result_id)
+                    "UPDATE wf_results SET data=? WHERE id=?",
+                    (dump(replace(result, status=status, problem=problem)), result.result_id),
                 )
         tx.execute(
             "UPDATE wf_runs SET data=?,active=0 WHERE id=?",

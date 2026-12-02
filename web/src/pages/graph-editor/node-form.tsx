@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
 import {
+  ENTRY_DURATIONS,
   emptyUse,
   defaultComparison,
   emptyCondition,
@@ -430,6 +431,12 @@ export function NodeForm({
       return <>
         <Field label="入口名称"><Input aria-label="入口名称" value={c.name} onChange={event => onChange({...c,name:event.target.value})}/></Field>
         <ScheduleForm schedule={c.schedule} change={schedule => onChange({...c,schedule})} />
+        {ENTRY_DURATIONS.map(({ key, label, hint }) => (
+          <Field key={key} label={`${label}（秒）`} hint={hint}>
+            <Input type="number" aria-label={`${label}（秒）`} min={1} step={1} value={c[key] || ""}
+              onChange={event => onChange({ ...c, [key]: Number(event.target.value) })} />
+          </Field>
+        ))}
       </>;
     case "source":
       return (

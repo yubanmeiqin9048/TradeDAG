@@ -1247,7 +1247,10 @@ export function RunDetail({ run, graph, kindName, catalog }: RunViewProps & { gr
             </Badge>
           </>
         }
-        hint={`${beijingTime(run.started_at)} 开始 · 截止 ${beijingTime(run.deadline)}${run.ended_at ? ` · ${beijingTime(run.ended_at)} 结束` : ""}`}
+        hint={<>
+          {beijingTime(run.started_at)} 开始 · 截止 {beijingTime(run.deadline)}{run.ended_at && ` · ${beijingTime(run.ended_at)} 结束`}
+          <span className="block">最长轮次 {run.run_seconds} 秒 · 实时结果 {run.result_seconds} 秒 · 计划 {run.plan_seconds} 秒</span>
+        </>}
         aside={
           <span className="font-mono" title={run.revision_id}>原修订 {shortId(run.revision_id, "r-")}</span>
         }
@@ -1320,6 +1323,7 @@ export function RunDetail({ run, graph, kindName, catalog }: RunViewProps & { gr
                   <Badge tone={trade && r.status === "succeeded" ? "mute" : t} dot={t === "live"}>
                     {trade && r.status === "succeeded" ? "意图已计算" : l}
                   </Badge>
+                  <span className="block whitespace-nowrap text-2xs text-muted-foreground">截止 {beijingTime(r.deadline)}</span>
                 </td>
                 <td className="text-right font-mono tabular-nums">
                   {known ? (

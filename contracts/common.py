@@ -4,7 +4,7 @@
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Literal, Protocol
 
 from pydantic import Field
@@ -39,6 +39,16 @@ class Clock(Protocol):
         返回用于总预算与年龄判断的单调秒数。
         """
         ...
+
+
+def deadline_after(start: datetime, seconds: int) -> datetime:
+    """
+    从带时区的起点计算正整数秒期限，超过日期表示范围时取最后可表示时点。
+    """
+    try:
+        return start + timedelta(seconds=seconds)
+    except OverflowError:
+        return datetime.max.replace(tzinfo=start.tzinfo)
 
 
 def market_for(code: str) -> Literal["SH", "SZ"] | None:
