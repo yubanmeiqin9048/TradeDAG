@@ -38,7 +38,7 @@ import { Input } from "@/components/ui/input";
 import { useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { beijingTime, shares, shortId } from "@/lib/format";
-import type { Comparison, FormulaUse } from "@/lib/graph";
+import { reachableNodes, type Comparison, type FormulaUse } from "@/lib/graph";
 import {
   pricingText,
   RESULT_STATUS,
@@ -401,11 +401,22 @@ function WorkflowDetail({
     formulas: formulas.data?.items ?? [],
   };
   const graph = revision.data?.graph;
+  const participating = graph
+    ? reachableNodes(graph, graph.nodes.filter(n => n.config.kind === "trigger").map(n => n.node_id))
+    : new Set<string>();
   const columns = graph ? layers(graph.nodes, graph.edges) : [];
   const order = new Map(columns.flat().map((n, i) => [n.node_id, i]));
   const runList = runs.data?.items ?? [];
   // 无深链时默认看最新一轮（列表按开始时间倒序）。
-  const currentRun = runList.find((r) => r.run_id === runId) ?? runList[0];
+  const listedRun = runList.find(r => r.run_id === runId);
+  const selectedRun = usePoll(
+    s => runId && !listedRun ? api.run(runId, s) : Promise.resolve(undefined),
+    [runId, listedRun?.run_id],
+  );
+  const fetchedRun = selectedRun.data;
+  const currentRun = runId
+    ? listedRun ?? (fetchedRun?.run_id === runId && fetchedRun.workflow_id === id ? fetchedRun : undefined)
+    : runList[0];
   const runRevision = usePoll(
     (s) =>
       currentRun && currentRun.revision_id !== wf.revision_id
@@ -669,7 +680,7 @@ function WorkflowDetail({
             }
           />
           {columns.length > 0 && (
-            <Pipeline columns={columns} kindName={kindName} catalog={catalog} />
+            <Pipeline columns={columns} participating={participating} kindName={kindName} catalog={catalog} />
           )}
           <Status
             poll={revision}
@@ -691,7 +702,9 @@ function WorkflowDetail({
         />
       ) : (
         <Card className="grid h-40 place-items-center text-xs text-faint">
-          {runs.loading ? "读取中…" : "有轮次后，这里按流程顺序显示各节点结果"}
+          {runId
+            ? <Status poll={selectedRun} count={0} empty="未找到此工作流的轮次" />
+            : runs.loading ? "读取中…" : "有轮次后，这里按流程顺序显示各节点结果"}
         </Card>
       )}
     </Layout>
@@ -941,10 +954,12 @@ function nodeConfigDetails(
 
 function Pipeline({
   columns,
+  participating,
   kindName,
   catalog,
 }: {
   columns: GraphNode[][];
+  participating: Set<string>;
   kindName: (k: string) => string;
   catalog: NodeCatalog;
 }) {
@@ -973,6 +988,7 @@ function Pipeline({
                   <span className="text-xs font-semibold">
                     {kindName(n.config.kind)}
                   </span>
+                  {!participating.has(n.node_id) && <Badge>未参与运行</Badge>}
                   {!n.enabled && <Badge className="ml-auto">已停用</Badge>}
                 </div>
                 <p className="mt-0.5 truncate text-2xs text-muted-foreground">
@@ -1143,7 +1159,7 @@ export function RunDetail({
       offset += page.items.length;
       if (offset >= page.total || !page.items.length) return plansByNode;
     }
-  }, [run.run_id, hasTrades]);
+  }, [run.run_id, hasTrades], { topics: ["plans", "runs"] });
   const [selected, setSelected] = useState<string>();
   const list = [...(results.data?.items ?? [])].sort(
     (a, b) =>

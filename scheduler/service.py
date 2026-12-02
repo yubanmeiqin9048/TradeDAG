@@ -5,6 +5,7 @@
 import logging
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from sqlite3 import Connection
 from threading import Event, RLock, Thread
 from typing import Literal
 
@@ -98,65 +99,69 @@ class WorkflowService(WorkflowCommands):
                     )
                 else:
                     problem = None
-                    g = revision(tx, workflow_id, revision_id).graph
-                    steps = entry_steps(
-                        analyze(g),
-                        {e.target_node_id for e in g.edges if e.kind == "start" and e.source_node_id == entry_id},
-                    )
-                    now = self.clock.now()
-                    rid = identity()
-                    r = Run(
-                        rid,
-                        workflow_id,
-                        revision_id,
-                        entry_id,
-                        tuple(s.node.node_id for s in steps),
-                        DEFAULT_RUN_SECONDS,
-                        DEFAULT_RESULT_SECONDS,
-                        DEFAULT_PLAN_SECONDS,
-                        trigger_id,
-                        now,
-                        now + timedelta(seconds=DEFAULT_RUN_SECONDS),
-                        None,
-                        "running",
-                    )
-                    tx.execute("INSERT INTO wf_manual_commands VALUES (?,?,?,?,1,?)", (*command, revision_id, dump(r)))
-                    snapshots: dict[str, FormulaSnapshot] = {}
-                    states: dict[str, NodeResult] = {}
+                    runner = self._new_round(tx, w, entry_id, trigger_id, bool(w.authorized and entry[1]))
                     tx.execute(
-                        "INSERT INTO wf_runs VALUES (?,?,?,?,?,?,?,?)",
-                        (
-                            rid,
-                            workflow_id,
-                            revision_id,
-                            entry_id,
-                            trigger_id,
-                            1,
-                            int(w.authorized and entry[1]),
-                            dump(r),
-                        ),
+                        "INSERT INTO wf_manual_commands VALUES (?,?,?,?,1,?)", (*command, revision_id, dump(runner.run))
                     )
-                    for s in steps:
-                        keys = []
-                        for u in uses(s.node.config):
-                            k = dump(u)
-                            if k not in snapshots:
-                                snapshots[k] = self.formulas.snapshot(tx, rid, u)
-                            keys.append(snapshots[k].snapshot_id)
-                        n = s.node.node_id
-                        state = NodeResult(
-                            identity(), rid, n, "waiting", 0, r.deadline, (), tuple(dict.fromkeys(keys)), None
-                        )
-                        states[n] = state
-                        tx.execute("INSERT INTO wf_results VALUES (?,?,?,?)", (state.result_id, rid, n, dump(state)))
             if problem is not None:
                 raise Rejected(problem)
-            stop = Event()
-            runner = Round(self, r, steps, snapshots, states, stop)
+            rid = runner.run.run_id
             worker = Thread(target=self._drive, args=(runner,), name=f"workbench-{rid[:8]}", daemon=True)
-            self._workers[rid] = (worker, stop)
+            self._workers[rid] = (worker, runner.stop)
             worker.start()
-            return r
+            return runner.run
+
+    def _new_round(self, tx: Connection, w: Workflow, entry_id: str, trigger_id: str, permitted: bool) -> Round:
+        workflow_id, revision_id = w.workflow_id, w.revision_id
+        g = revision(tx, workflow_id, revision_id).graph
+        steps = entry_steps(
+            analyze(g),
+            {e.target_node_id for e in g.edges if e.kind == "start" and e.source_node_id == entry_id},
+        )
+        now = self.clock.now()
+        rid = identity()
+        r = Run(
+            rid,
+            workflow_id,
+            revision_id,
+            entry_id,
+            tuple(s.node.node_id for s in steps),
+            DEFAULT_RUN_SECONDS,
+            DEFAULT_RESULT_SECONDS,
+            DEFAULT_PLAN_SECONDS,
+            trigger_id,
+            now,
+            now + timedelta(seconds=DEFAULT_RUN_SECONDS),
+            None,
+            "running",
+        )
+        snapshots: dict[str, FormulaSnapshot] = {}
+        states: dict[str, NodeResult] = {}
+        tx.execute(
+            "INSERT INTO wf_runs VALUES (?,?,?,?,?,?,?,?)",
+            (
+                rid,
+                workflow_id,
+                revision_id,
+                entry_id,
+                trigger_id,
+                1,
+                int(permitted),
+                dump(r),
+            ),
+        )
+        for s in steps:
+            keys = []
+            for u in uses(s.node.config):
+                k = dump(u)
+                if k not in snapshots:
+                    snapshots[k] = self.formulas.snapshot(tx, rid, u)
+                keys.append(snapshots[k].snapshot_id)
+            n = s.node.node_id
+            state = NodeResult(identity(), rid, n, "waiting", 0, r.deadline, (), tuple(dict.fromkeys(keys)), None)
+            states[n] = state
+            tx.execute("INSERT INTO wf_results VALUES (?,?,?,?)", (state.result_id, rid, n, dump(state)))
+        return Round(self, r, steps, snapshots, states, Event())
 
     def _drive(self, runner: Round) -> None:
         try:

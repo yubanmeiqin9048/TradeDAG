@@ -10,6 +10,7 @@ import {
   type Plan,
   type Run,
 } from "@/api/workbench";
+import { ApiError } from "@/api/client";
 import { RunDetail, WorkflowsPage, type NodeCatalog } from "./workflows";
 
 const NOW = "2026-11-29T01:30:00+00:00";
@@ -335,11 +336,11 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   const page = <T,>(items: T[]) => ({items,total:items.length,refreshed_at:NOW});
   let rev: Awaited<ReturnType<typeof api.revision>> = {workflow_id:wf.workflow_id,revision_id:"r1",graph:{nodes:[source],edges:[]}};
   let control: Awaited<ReturnType<typeof api.entries>> = [];
-  let history: Run[] = [];
+  let selected: Run;
   vi.spyOn(api,"workflows").mockImplementation(async()=>page([{...wf,revision_id:rev.revision_id}]));
   vi.spyOn(api,"revision").mockImplementation(async()=>rev);
   vi.spyOn(api,"entries").mockImplementation(async()=>control);
-  vi.spyOn(api,"workflowRuns").mockImplementation(async()=>page(history));
+  vi.spyOn(api,"workflowRuns").mockResolvedValue(page([]));
   vi.spyOn(api,"units").mockResolvedValue(page([]));
   vi.spyOn(api,"strategies").mockResolvedValue(page(CATALOG.strategies));
   vi.spyOn(api,"formulas").mockResolvedValue(page([]));
@@ -353,14 +354,18 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
     rev={...rev,revision_id:"r2",graph:{nodes:[source,{...entry,config:{kind:"trigger",name:"开盘检查"}}],edges:body.graph.edges}};
     return rev;
   });
+  save.mockRejectedValueOnce(new ApiError(422, {
+    code: "invalid", message: "来源策略不在目录中", node_id: "src", field: "strategy_id",
+  }));
   vi.spyOn(api,"entryAction").mockImplementation(async ()=>{
     control=[{...control[0],paused:false}];
     return control[0];
   });
   const trigger = vi.spyOn(api,"triggerRun").mockImplementation(async (_key,wid,entry_id,revision_id)=>{
-    history=[{...RUN,workflow_id:wid,entry_id,revision_id,node_ids:["src"]}];
-    return history[0];
+    selected = { ...RUN, workflow_id: wid, entry_id, revision_id, node_ids: ["src"] };
+    return selected;
   });
+  vi.spyOn(api, "run").mockImplementation(async () => selected);
   HTMLElement.prototype.scrollTo = vi.fn();
   window.location.hash="#/workflows/graph/edit";
   render(<WorkflowsPage/>);
@@ -371,7 +376,9 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   fireEvent.pointerDown(port);
   fireEvent.pointerUp(screen.getByText("竞价长龙",{exact:true}));
   fireEvent.click(screen.getByRole("button",{name:"保存为新修订"}));
-  await waitFor(()=>expect(save).toHaveBeenCalledOnce());
+  expect(await screen.findByText(/后端：来源策略不在目录中/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "保存为新修订" }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
   const entryId=control[0].entry_id;
   expect(rev.graph.edges).toMatchObject([{kind:"start",source_node_id:entryId,target_node_id:"src"}]);
   fireEvent.click(screen.getByRole("button",{name:"关闭"}));

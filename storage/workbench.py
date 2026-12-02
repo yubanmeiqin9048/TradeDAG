@@ -12,15 +12,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from .account_state import initialize_account_state, install_resource_triggers
+from .account_state import initialize_account_state
 from .workbench_revisions import ChangeTopic, change_revisions, install_change_tracking
 
-CONFIG_FORMAT = "trading.workbench.config/1"
+CONFIG_FORMAT = "trading.workbench.config/2"
 BACKUP_FORMAT = "trading.workbench.backup/1"
 DATABASE_NAME = "workbench.sqlite3"
 CONFIG_NAME = "workbench.json"
 APPLICATION_ID = 0x54574231
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 class FormatError(ValueError):
@@ -29,10 +29,10 @@ class FormatError(ValueError):
     """
 
 
-def _verify_identity(connection: sqlite3.Connection, store_id: UUID, version: int = SCHEMA_VERSION) -> None:
+def _verify_identity(connection: sqlite3.Connection, store_id: UUID) -> None:
     if (
         connection.execute("PRAGMA application_id").fetchone() != (APPLICATION_ID,)
-        or connection.execute("PRAGMA user_version").fetchone() != (version,)
+        or connection.execute("PRAGMA user_version").fetchone() != (SCHEMA_VERSION,)
         or connection.execute("SELECT store_id FROM workbench_identity").fetchall() != [(str(store_id),)]
     ):
         raise FormatError("数据库格式或配对身份不符")
@@ -76,7 +76,7 @@ class WorkbenchDatabase:
         return cls.open(directory)
 
     @classmethod
-    def open(cls, directory: Path, *, upgrade: bool = True) -> WorkbenchDatabase:
+    def open(cls, directory: Path) -> WorkbenchDatabase:
         """
         验证双端身份；不创建缺失文件，不根据文件名推断格式。
         以可写连接打开，使崩溃残留的 hot journal 在校验前被回滚；只读连接无法回滚而会误报格式无效。
@@ -88,20 +88,7 @@ class WorkbenchDatabase:
             store_id = UUID(config["store_id"])
             uri = (directory / DATABASE_NAME).resolve().as_uri()
             with closing(sqlite3.connect(f"{uri}?mode=rw", uri=True)) as connection:
-                version = connection.execute("PRAGMA user_version").fetchone()[0]
-                if version in (1, 2) and upgrade:
-                    with connection:
-                        connection.execute("BEGIN IMMEDIATE")
-                        _verify_identity(connection, store_id, version)
-                        if version == 1:
-                            initialize_account_state(connection)
-                            install_resource_triggers(connection)
-                        install_change_tracking(connection)
-                        connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-                    version = SCHEMA_VERSION
-                if version not in (1, 2, SCHEMA_VERSION):
-                    raise FormatError("未知数据库版本")
-                _verify_identity(connection, store_id, version)
+                _verify_identity(connection, store_id)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.DatabaseError) as exc:
             raise FormatError("配置或数据库的新格式身份无效，拒绝打开") from exc
         return cls(directory.resolve(), store_id)
@@ -134,8 +121,5 @@ class WorkbenchDatabase:
         uri = (self.directory / DATABASE_NAME).as_uri()
         with closing(sqlite3.connect(f"{uri}?mode=ro", uri=True)) as tx:
             tx.execute("BEGIN")
-            version = tx.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (1, 2, SCHEMA_VERSION):
-                raise FormatError("未知数据库版本")
-            _verify_identity(tx, self.store_id, version)
+            _verify_identity(tx, self.store_id)
             yield tx

@@ -10,7 +10,7 @@ from typing import Annotated, Literal, Protocol
 
 from pydantic import Field
 
-from .common import PositionKey, Side
+from .common import PositionKey, Problem, Side
 from .ledger import AccountSnapshot, FeeRule
 from .workflows import TradeRule
 
@@ -85,6 +85,15 @@ class Order:
     filled_amount: Decimal
     calculated_fee: Decimal
     reconciliation: Literal["tracking", "needs_evidence", "reconciled"]
+
+
+@dataclass(frozen=True)
+class PlanCancellationConflict(Problem):
+    """
+    拒绝取消计划时的状态。已有原单时附上事务内读到的原单，以便按原身份继续核对。
+    """
+
+    order: Annotated[Order | None, Field(description="已经取得发送资格的原单及当前核对进度")] = None
 
 
 @dataclass(frozen=True)

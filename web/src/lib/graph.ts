@@ -40,7 +40,7 @@ export function newId(prefix: string): string {
 
 /** 创建空画布。 */
 export function blankGraph(): Graph {
-  return {nodes: [], edges: []};
+  return { nodes: [], edges: [] };
 }
 
 export function defaultInputs(): InputSpec {
@@ -88,7 +88,7 @@ export function defaultRule(): TradeRule {
 export function defaultConfig(kind: NodeKind): NodeConfig {
   switch (kind) {
     case "trigger":
-      return {kind, name:"手动入口"};
+      return { kind, name: "手动入口" };
     case "source":
       return { kind, strategy_id: "" };
     case "positions":
@@ -164,13 +164,13 @@ export function connectionKind(source: NodeKind, target: NodeKind): Edge["kind"]
 }
 
 /** 沿当前画布的有向连线计算可达范围，草稿形成环时也可显示。 */
-export function reachableNodes(g: Graph, entries: string[]): Set<string> {
+export function reachableNodes(g: Pick<Graph, "edges">, entries: string[]): Set<string> {
   const reachable = new Set(entries);
-  const children = new Map<string,string[]>();
+  const children = new Map<string, string[]>();
   for (const edge of g.edges) {
     const next = children.get(edge.source_node_id) ?? [];
     next.push(edge.target_node_id);
-    children.set(edge.source_node_id,next);
+    children.set(edge.source_node_id, next);
   }
   for (const id of reachable) {
     for (const child of children.get(id) ?? []) reachable.add(child);
@@ -335,13 +335,13 @@ export function validate(g: Graph): Issue[] {
       continue;
     }
     seen.add(e.edge_id);
-    if (connectionKind(src.config.kind,nodes.get(b)!.config.kind) !== e.kind) {
-      out.push({message:"启动连线须由入口指向来源或持仓，后续路径使用数据连线", field:"edges", edge_id:e.edge_id});
+    if (connectionKind(src.config.kind, nodes.get(b)!.config.kind) !== e.kind) {
+      out.push({ message: "启动连线须由入口指向来源或持仓，后续路径使用数据连线", field: "edges", edge_id: e.edge_id });
       continue;
     }
     if (e.kind === "start") {
       if (g.edges.some(other => other !== e && other.source_node_id === a && other.target_node_id === b)) {
-        out.push({message:"重复的启动连线",field:"edges",edge_id:e.edge_id});
+        out.push({ message: "重复的启动连线", field: "edges", edge_id: e.edge_id });
       }
       continue;
     }
@@ -360,12 +360,19 @@ export function validate(g: Graph): Issue[] {
       out.push({ message, field, node_id: k });
     let step: Step = { context: "candidate", ranked: false, scored: false };
     if (c.kind === "trigger") {
-      if (!c.name.trim()) at("须填写入口名称","name");
-      if (!g.edges.some(e => e.kind==="start" && e.source_node_id===k)) at("入口须连接来源或持仓起点","edges");
-      const covered = reachableNodes(g,[k]);
+      if (!c.name.trim()) at("须填写入口名称", "name");
+      if (!n.enabled) at("请通过暂停控制停用入口", "enabled");
+      if (!g.edges.some(e => e.kind === "start" && e.source_node_id === k)) at("入口须连接来源或持仓起点", "edges");
+      const covered = reachableNodes(g, [k]);
       for (const edge of g.edges) {
         if (edge.kind === "data" && covered.has(edge.target_node_id) && !covered.has(edge.source_node_id)) {
-          out.push({message:`入口 ${c.name} 缺少来自 ${edge.source_node_id} 的输入`,field:"edges",entry_id:k,node_id:edge.target_node_id,edge_id:edge.edge_id});
+          out.push({
+            message: `入口 ${c.name} 缺少来自 ${edge.source_node_id} 的输入`,
+            field: "edges",
+            entry_id: k,
+            node_id: edge.target_node_id,
+            edge_id: edge.edge_id,
+          });
         }
       }
     } else if (c.kind === "source" || c.kind === "positions") {

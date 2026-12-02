@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { api, type Plan } from "@/api/workbench";
+import { ApiError } from "@/api/client";
+import { api, type Order, type Plan } from "@/api/workbench";
+import { ExecutionPage } from "./execution";
 import { PendingPage } from "./pending";
 
 const WAITING: Plan = {
@@ -39,17 +41,29 @@ const EXPIRED: Plan = {
 
 const page = <T,>(items: T[]) => ({ items, total: items.length, refreshed_at: EXPIRED.deadline });
 
+const ORIGINAL: Order = {
+  order_id: "original-order", plan_id: WAITING.plan_id, external_order_id: "0082",
+  send_state: "terminal_received", acceptance: "accepted", termination: "open", cancel_state: "requested",
+  filled_shares: 0, filled_amount: "0", calculated_fee: "0", reconciliation: "tracking",
+};
+
 afterEach(() => vi.restoreAllMocks());
 
-it("等待账户证据和最近过期的计划均可查阅，但不能确认", async () => {
-  vi.spyOn(api, "plans").mockImplementation(async (q) => page(q.expired ? [EXPIRED] : q.status === "authorized" ? [WAITING] : []));
+function mockQueue(plans: Plan[]) {
+  vi.spyOn(api, "plans").mockImplementation(async (q) =>
+    page(plans.filter((plan) => plan.status === q.status)),
+  );
   vi.spyOn(api, "orders").mockResolvedValue(page([]));
   vi.spyOn(api, "runs").mockResolvedValue(page([]));
   vi.spyOn(api, "units").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
   vi.spyOn(api, "status").mockResolvedValue([]);
   vi.spyOn(api, "batch").mockResolvedValue({ batch_id: "batch", workflow_id: "wf", run_id: "run", intents: [], plan_seconds: 60 });
-  vi.spyOn(api, "plan").mockResolvedValue(EXPIRED);
+  vi.spyOn(api, "plan").mockImplementation(async (id) => plans.find((plan) => plan.plan_id === id)!);
+}
+
+it("等待账户证据和最近过期的计划均可查阅，但不能确认", async () => {
+  mockQueue([WAITING, EXPIRED]);
 
   render(<PendingPage />);
 
@@ -59,4 +73,54 @@ it("等待账户证据和最近过期的计划均可查阅，但不能确认", a
   fireEvent.click(await screen.findByRole("row", { name: /已失效.*固定计划已过期/ }));
   expect(await detail.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
+  expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
+});
+
+it.each(["pending", "authorized"] as const)("取消 %s 计划后列表和详情保留原因", async (status) => {
+  const plans: Plan[] = [{ ...WAITING, status }];
+  mockQueue(plans);
+  const cancel = vi.spyOn(api, "cancelPlan").mockImplementation(async () => {
+    plans[0] = { ...plans[0], status: "invalid", reason: "用户已取消计划" };
+    return plans[0];
+  });
+  const queue = render(<PendingPage />);
+  const detail = within(screen.getByRole("complementary"));
+  fireEvent.click(await detail.findByRole("button", { name: "取消计划" }));
+  expect(cancel).toHaveBeenCalledWith(expect.any(String), WAITING.plan_id);
+  expect(await detail.findByText("失效原因：用户已取消计划")).toBeInTheDocument();
+  expect(await screen.findByRole("row", { name: /已失效.*用户已取消计划/ })).toBeInTheDocument();
+  expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
+  expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
+  queue.unmount();
+  render(<PendingPage />);
+  expect(await screen.findByRole("row", { name: /已失效.*用户已取消计划/ })).toBeInTheDocument();
+});
+
+it("发送胜出时显示原单状态并定位到对应委托，即使它不在列表当前页", async () => {
+  mockQueue([WAITING]);
+  vi.spyOn(api, "cancelPlan").mockRejectedValue(
+    new ApiError(409, { code: "blocked", message: "已生成原单，请继续核对或申请撤单", order: ORIGINAL }),
+  );
+  const queue = render(<PendingPage />);
+  const detail = within(screen.getByRole("complementary"));
+  fireEvent.click(await detail.findByRole("button", { name: "取消计划" }));
+  expect(await detail.findByText(/已收到终端回报/)).toBeInTheDocument();
+  expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
+  const link = detail.getByRole("link", { name: /查看原单/ });
+  expect(link).toHaveAttribute("href", "#/execution/orders/original-order");
+  queue.unmount();
+
+  vi.spyOn(api, "order").mockResolvedValue(ORIGINAL);
+  vi.spyOn(api, "fills").mockResolvedValue(page([]));
+  vi.spyOn(api, "evidence").mockResolvedValue(page([]));
+  window.location.hash = link.getAttribute("href")!;
+  try {
+    render(<ExecutionPage />);
+    expect(await screen.findByText(/券商编号 0082/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "按原身份查询" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "撤单" })).toBeDisabled();
+    expect(screen.getByText("已请求")).toBeInTheDocument();
+  } finally {
+    window.location.hash = "";
+  }
 });

@@ -9,12 +9,12 @@ from datetime import timedelta
 from decimal import Decimal as D
 from pathlib import Path
 from sqlite3 import OperationalError
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 
 from contracts.common import Rejected, Security
-from contracts.execution import Batch, Fill, OrderEvidence
+from contracts.execution import Batch, Fill, OrderEvidence, PlanCancellationConflict
 from contracts.workflows import Pricing, TradeRule
 from execution_rules import WorkbenchExecution
 from execution_rules.rules import phase_end, price_at
@@ -147,6 +147,66 @@ def test_concurrent_confirmation_returns_the_same_precommitted_original(tmp_path
         results = tuple(workers.map(s.execution.confirm_plan, (p.plan_id, p.plan_id)))
     assert len({o.order_id for o in results}) == 1
     assert s.terminal.sent == [results[0].order_id]
+
+
+def test_cancel_at_deadline_records_expiry_and_preserves_that_reason_on_retry(tmp_path: Path) -> None:
+    s = Scene(tmp_path / "db")
+    (plan,) = s.execution.plan_batch(Batch("b", "w", "r", (s.intent("600001", "n", 1),)))
+    s.clock.at = plan.deadline
+    for _ in range(2):
+        with pytest.raises(Rejected, match="固定计划已过期") as refused:
+            s.execution.cancel_plan(plan.plan_id)
+        assert refused.value.problem.code == "expired"
+        assert s.execution.get_plan(plan.plan_id) == replace(plan, status="invalid", reason="固定计划已过期")
+    assert not s.terminal.sent
+
+
+@pytest.mark.parametrize("send_first", [False, True])
+def test_cancel_races_authorized_plan_retry_at_terminal_boundary(tmp_path: Path, monkeypatch, send_first: bool) -> None:
+    s = Scene(tmp_path / "db")
+    (plan,) = s.execution.plan_batch(Batch("b", "w", "r", (s.intent("600001", "n", 1),)))
+    snapshot = s.terminal.snapshot
+    s.terminal.snapshot = replace(snapshot, available_cash=None)
+    with pytest.raises(Rejected, match="等待有效现金证据"):
+        s.execution.confirm_plan(plan.plan_id)
+    assert s.execution.get_plan(plan.plan_id).status == "authorized"
+    s.terminal.snapshot = snapshot
+
+    entered, resume = Event(), Event()
+    boundary = "send" if send_first else "account"
+    original = getattr(s.terminal, boundary)
+
+    def wait_for_cancel(*args):
+        entered.set()
+        assert resume.wait(timeout=5)
+        return original(*args)
+
+    monkeypatch.setattr(s.terminal, boundary, wait_for_cancel)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        retry = worker.submit(s.execution.track_open)
+        try:
+            assert entered.wait(timeout=5)
+            if send_first:
+                with pytest.raises(Rejected) as refused:
+                    s.execution.cancel_plan(plan.plan_id)
+                conflict = refused.value.problem
+                assert isinstance(conflict, PlanCancellationConflict) and conflict.order
+                assert conflict.order.plan_id == plan.plan_id and conflict.order.send_state == "possibly_sent"
+                order_id = conflict.order.order_id
+            else:
+                assert s.execution.cancel_plan(plan.plan_id).reason == "用户已取消计划"
+        finally:
+            resume.set()
+        retry.result(timeout=5)
+
+    if send_first:
+        assert s.execution.confirm_plan(plan.plan_id).order_id == order_id
+        assert s.terminal.sent == [order_id]
+    else:
+        assert s.execution.get_plan(plan.plan_id).status == "invalid"
+        with pytest.raises(Rejected, match="用户已取消计划"):
+            s.execution.confirm_plan(plan.plan_id)
+        assert not s.terminal.sent
 
 
 def test_does_not_replace_failed_first_target_or_rebalance(tmp_path: Path):

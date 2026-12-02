@@ -79,6 +79,7 @@ export const api = {
   batch: (id: string, signal?: AbortSignal) => get<Batch>(`/batches/${seg(id)}`, undefined, signal),
 
   confirmPlan: (key: string, planId: string) => command<Order>("POST", `/plans/${seg(planId)}/confirm`, key),
+  cancelPlan: (key: string, planId: string) => command<Plan>("POST", `/plans/${seg(planId)}/cancel`, key),
   queryOrder: (key: string, orderId: string) => command<Order>("POST", `/orders/${seg(orderId)}/query`, key),
   cancelOrder: (key: string, orderId: string) => command<Order>("POST", `/orders/${seg(orderId)}/cancel`, key),
   order: (id: string, signal?: AbortSignal) => get<Order>(`/orders/${seg(id)}`, undefined, signal),
@@ -141,6 +142,7 @@ export const api = {
     command<Entry>("POST", `/workflows/${seg(id)}/entries/${seg(entry)}/${action}`, key),
   triggerRun: (key: string, id: string, entry: string, revisionId: string) =>
     command<Run>("POST", `/workflows/${seg(id)}/entries/${seg(entry)}/runs`, key, { revision_id: revisionId }),
+  run: (id: string, signal?: AbortSignal) => get<Run>(`/runs/${seg(id)}`, undefined, signal),
   runResults: (id: string, q: Paging, signal?: AbortSignal) =>
     get<Page<NodeResult>>(`/runs/${seg(id)}/results`, q, signal),
   members: (id: string, kind: "members" | "rejected-members" | "skipped-members", q: Paging, signal?: AbortSignal) =>

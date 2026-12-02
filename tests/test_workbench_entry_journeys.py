@@ -5,6 +5,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
+from time import monotonic, sleep
 
 from tests.test_workbench_journeys import Scene, source, trade
 
@@ -99,12 +100,22 @@ def test_manual_entries_isolate_waiting_runs_and_shared_results(tmp_path: Path):
         assert trigger("slow", key, rev).json() == slow
         fast = trigger("fast", "check", new_rev).json()
         s.wait_run(fast["run_id"])
-        s.call("POST", path + "/entries/slow/pause")
-        assert s.call("GET", f"runs/{slow['run_id']}")["status"] == "interrupted"
 
         def results(run):
             return {r["node_id"]: r for r in s.call("GET", f"runs/{run['run_id']}/results")["items"]}
 
+        until = monotonic() + 5
+        while monotonic() < until:
+            states = results(slow)
+            if states["pending"]["status"] == "waiting" and states["shared"]["status"] == "succeeded" and s.requests:
+                break
+            sleep(0.02)
+        assert states["pending"]["status"] == "waiting" and states["shared"]["status"] == "succeeded"
+        assert set(s.requests) == {"auction_long"}
+        s.call("POST", path + "/entries/slow/pause")
+        assert s.call("GET", f"runs/{slow['run_id']}")["status"] == "interrupted"
+        replay = trigger("slow", rejected.request.headers["Idempotency-Key"], rev)
+        assert replay.status_code == 409 and replay.json() == rejected.json()
         assert set(results(fast)) == {"shared"}
         assert results(slow)["shared"]["result_id"] != results(fast)["shared"]["result_id"]
         assert s.call("GET", path + "/runs")["total"] == 2

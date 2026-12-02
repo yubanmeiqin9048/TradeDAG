@@ -75,43 +75,27 @@ def test_replaced_database_is_refused_even_by_an_open_handle(tmp_path: Path) -> 
     assert (first.directory / DATABASE_NAME).read_bytes() == replacement
 
 
-def test_upgrade_preserves_legacy_data_and_read_only_verification(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", [1, 2, 3, 99])
+def test_open_rejects_unsupported_database_without_modifying_files(tmp_path: Path, version: int) -> None:
     WorkbenchDatabase.initialize(tmp_path)
     with sqlite3.connect(tmp_path / DATABASE_NAME) as tx:
-        tx.execute("DROP TABLE wb_change_revision")
         tx.execute("CREATE TABLE original(id TEXT PRIMARY KEY, value TEXT)")
         tx.execute("INSERT INTO original VALUES('order','preserved')")
-        tx.execute("PRAGMA user_version=1")
-        tx.execute("DROP TABLE wb_account_revision")
-    before = (tmp_path / DATABASE_NAME).read_bytes()
-    verified = WorkbenchDatabase.open(tmp_path, upgrade=False)
-    with verified.read() as tx:
-        assert tx.execute("SELECT value FROM original").fetchone() == ("preserved",)
-    assert (tmp_path / DATABASE_NAME).read_bytes() == before
-    upgraded = WorkbenchDatabase.open(tmp_path)
-    with upgraded.read() as tx:
-        assert tx.execute("PRAGMA user_version").fetchone() == (3,)
-        assert tx.execute("SELECT value FROM original").fetchone() == ("preserved",)
+        tx.execute(f"PRAGMA user_version={version}")
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    with pytest.raises(FormatError):
+        WorkbenchDatabase.open(tmp_path)
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
-def test_change_topics_survive_upgrade_and_only_publish_committed_changes(tmp_path: Path) -> None:
+def test_change_topics_only_publish_committed_changes(tmp_path: Path) -> None:
     def schema(tx: sqlite3.Connection) -> None:
         tx.execute("CREATE TABLE ex_plan(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
         tx.execute("CREATE TABLE ex_evidence(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
 
-    WorkbenchDatabase.initialize(tmp_path, schema)
-    with sqlite3.connect(tmp_path / DATABASE_NAME) as tx:
-        tx.execute("DROP TRIGGER ex_plan_change_insert")
-        tx.execute("DROP TRIGGER ex_plan_change_update")
-        tx.execute("DROP TRIGGER ex_plan_change_delete")
-        tx.execute("DROP TRIGGER ex_evidence_change_insert")
-        tx.execute("DROP TRIGGER ex_evidence_change_update")
-        tx.execute("DROP TRIGGER ex_evidence_change_delete")
-        tx.execute("DROP TABLE wb_change_revision")
+    db = WorkbenchDatabase.initialize(tmp_path, schema)
+    with db.write() as tx:
         tx.execute("INSERT INTO ex_plan VALUES ('p','before')")
-        tx.execute("PRAGMA user_version=2")
-
-    db = WorkbenchDatabase.open(tmp_path)
     observed: list[tuple[tuple[str, ...], str]] = []
 
     def changed(topics: tuple[ChangeTopic, ...]) -> None:
