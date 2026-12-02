@@ -13,7 +13,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { useCommand } from "@/hooks/use-command";
 import { useNow } from "@/hooks/use-now";
 import { usePoll } from "@/hooks/use-poll";
-import { UNKNOWN, beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
+import { UNKNOWN, beijingDateTime, beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
 import { RUN_STATUS, SEND_STATE, SERVICE, SERVICE_STATE, SIDE, pricingText, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
@@ -89,10 +89,12 @@ function usePending() {
   return { plans, waiting, expired, tracking, evidence, failed, timedOut, recent, units, workflows, status };
 }
 
-export function PendingPage() {
+export function PendingPage({ planId }: { planId?: string }) {
   const now = useNow();
   const d = usePending();
-  const [selection, setSelection] = useState<{ id: string; plan?: Plan }>();
+  const [selection, setSelection] = useState<{ id: string; plan?: Plan } | undefined>(
+    planId ? { id: planId } : undefined,
+  );
 
   const unitName = useMemo(() => {
     const map = new Map<string, Unit>((d.units.data?.items ?? []).map((u) => [u.unit_id, u]));
@@ -105,7 +107,7 @@ export function PendingPage() {
 
   // 选中计划单独读取，列表轮询后计划移出待确认或最近失效分页时仍保留同一计划的反馈。
   const tracked = usePoll<Plan | undefined>(
-    (s) => (selection?.plan ? api.plan(selection.id, s) : Promise.resolve(undefined)),
+    (s) => (selection && (selection.plan || selection.id === planId) ? api.plan(selection.id, s) : Promise.resolve(undefined)),
     [selection?.id],
     PLAN_CHANGES,
   );
@@ -147,7 +149,7 @@ export function PendingPage() {
   const current =
     items.find((i) => i.id === selection?.id) ??
     (fallback ? { kind: planMode(fallback, now), id: fallback.plan_id, plan: fallback } : undefined) ??
-    items[0];
+    (planId && selection?.id === planId ? undefined : items[0]);
   const readErrors = Object.values(d).filter((p) => p.error).length;
   const refreshed = d.plans.data?.refreshed_at;
   const nearest = plans[0] ? secondsLeft(plans[0].deadline, now) : undefined;
@@ -313,6 +315,8 @@ export function PendingPage() {
           />
         ) : current ? (
           <OtherDetail item={current} wfName={wfName} unitName={unitName} />
+        ) : planId && selection?.id === planId ? (
+          <p className="p-4 text-xs">{tracked.error?.problem.message ?? "正在读取指定计划…"}</p>
         ) : (
           <Readiness status={d.status.data} />
         )}
@@ -518,6 +522,8 @@ function PlanDetail({
   onDone: () => void;
 }) {
   const batch = usePoll((s) => api.batch(plan.batch_id, s), [plan.batch_id]);
+  const resources = usePoll((s) => api.planResources(plan.plan_id, s), [plan.plan_id]);
+  const available = resources.data;
   const confirm = useCommand(api.confirmPlan);
   const [order, setOrder] = useState<Order>();
   const left = secondsLeft(plan.deadline, now);
@@ -590,16 +596,24 @@ function PlanDetail({
             <Kv k="优先级" v={String(plan.rule.priority)} />
           </dl>
         </section>
-        {unit && (
-          <section>
-            <SectionTitle>单元资金 · {unit.config.name}</SectionTitle>
-            <div className="grid grid-cols-3 gap-px overflow-hidden rounded-md border bg-border-soft [&>div]:bg-inset [&>div]:px-2.5 [&>div]:py-1.5">
-              <Stat label="现金" value={yuan(unit.cash)} small />
-              <Stat label="预占" value={yuan(unit.reserved_cash)} small />
-              <Stat label="名额" value={`${unit.occupied_slots}/${unit.config.max_holdings}`} small />
-            </div>
-          </section>
-        )}
+        <section>
+          <SectionTitle>计划与可用资源</SectionTitle>
+          <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md border bg-border-soft [&>div]:bg-inset [&>div]:px-2.5 [&>div]:py-1.5">
+            <Stat label="计划金额" value={yuan(available?.plan_amount)} unit="元" small />
+            <Stat label="剩余名额" value={available?.available_slots.toString() ?? UNKNOWN} small />
+            {plan.side === "buy" ? (<>
+              <Stat label="账户可用现金" value={yuan(available?.account_available_cash)} unit="元" small />
+              <Stat label="单元可用现金" value={yuan(available?.unit_available_cash)} unit="元" small />
+            </>) : (<>
+              <Stat label="账户可卖数量" value={shares(available?.account_sellable_shares)} unit="股" small />
+              <Stat label="单元可卖数量" value={shares(available?.unit_sellable_shares)} unit="股" small />
+            </>)}
+          </div>
+          <p className="mt-1 text-2xs text-faint">
+            计划金额未含费用。发送前核验并预占资源。账户采集于 {beijingDateTime(available?.account_observed_at)}
+          </p>
+          {resources.error && <p role="alert" className="text-2xs text-warn-fg">{resources.error.problem.message}</p>}
+        </section>
         <section>
           <SectionTitle tag="只读">身份链</SectionTitle>
           <ol className="text-xs">

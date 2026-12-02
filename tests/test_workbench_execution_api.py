@@ -2,6 +2,7 @@
 通过管理路由验证分页、固定计划确认与原单核对，真实执行模块只连接合同替身。
 """
 
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -11,6 +12,23 @@ from fastapi.testclient import TestClient
 from contracts.execution import Batch, Fill, OrderEvidence
 from execution_rules.api import router
 from tests.test_workbench_execution import Scene
+
+
+def test_every_unplanned_hit_has_a_reason_in_its_batch(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "db")
+    hits = tuple(scene.intent(f"60000{i}", f"b{i}", i) for i in range(1, 5))
+    batch = Batch("limited", "w", "run-1", hits)
+    plans = scene.execution.plan_batch(batch)
+    assert len(plans) == 3
+    scene.clock.at += timedelta(minutes=4)
+    scene.execution.plan_batch(Batch("expired", "w", "run-2", (hits[0],)))
+    app = FastAPI()
+    app.include_router(router(scene.execution))
+    with TestClient(app, base_url="http://test/api/workbench/") as client:
+        for bid, intent, reason in (("limited", hits[3], "名额"), ("expired", hits[0], "到期")):
+            (skip,) = client.get(f"batches/{bid}/skips").json()["items"]
+            assert reason in skip["reason"] and skip["intent_id"] == intent.intent_id
+            assert skip["blocking_plan_id"] is None and skip["blocking_order_id"] is None
 
 
 def test_fixed_plan_routes_and_no_replay(tmp_path: Path):

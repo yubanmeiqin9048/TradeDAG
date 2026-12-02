@@ -708,6 +708,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/batches/{batch_id}/skips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["batch_skips"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/plans": {
         parameters: {
             query?: never;
@@ -732,6 +748,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_plan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/plans/{plan_id}/resources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["plan_resources"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2228,6 +2260,21 @@ export interface components {
          * Page
          * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
          */
+        Page_PlanningSkip_: {
+            /** Items */
+            items: components["schemas"]["PlanningSkip"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
         Page_Position_: {
             /** Items */
             items: components["schemas"]["Position"][];
@@ -2411,6 +2458,73 @@ export interface components {
             status: "pending" | "authorized" | "invalid" | "submitted";
             /** Reason */
             reason: string | null;
+        };
+        /**
+         * PlanResources
+         * @description 同一查询时点的计划金额与可用资源，账户数据标明证据时间。
+         */
+        PlanResources: {
+            /**
+             * Plan Amount
+             * @description 固定限价乘计划股数，单位元，未含费用
+             */
+            plan_amount: string;
+            /**
+             * Unit Available Cash
+             * @description 归属现金扣除本单元在途买单预占，单位元
+             */
+            unit_available_cash: string;
+            /**
+             * Unit Sellable Shares
+             * @description 本单元该证券当前可卖股数
+             */
+            unit_sellable_shares: number;
+            /**
+             * Available Slots
+             * @description 本单元剩余可用持股名额
+             */
+            available_slots: number;
+            /**
+             * Account Observed At
+             * @description 账户快照采集时间，无快照时为空
+             */
+            account_observed_at: string | null;
+            /**
+             * Account Available Cash
+             * @description 账户扣除在途预占后的可用现金，单位元，证据不足时为空
+             */
+            account_available_cash: string | null;
+            /**
+             * Account Sellable Shares
+             * @description 账户扣除在途预占后该证券可卖股数，证据不足时为空
+             */
+            account_sellable_shares: number | null;
+        };
+        /**
+         * PlanningSkip
+         * @description 本批一项命中意图未生成计划的原因。阻挡身份固定到裁决时的计划或原单。
+         */
+        PlanningSkip: {
+            /**
+             * Intent Id
+             * @description 本交易批次内被跳过的意图身份
+             */
+            intent_id: string;
+            /**
+             * Reason
+             * @description 未生成计划的原因
+             */
+            reason: string;
+            /**
+             * Blocking Plan Id
+             * @description 阻挡本意图的未发送计划身份
+             */
+            blocking_plan_id: string | null;
+            /**
+             * Blocking Order Id
+             * @description 阻挡本意图的未决原单身份
+             */
+            blocking_order_id: string | null;
         };
         /**
          * Position
@@ -6448,6 +6562,67 @@ export interface operations {
             };
         };
     };
+    batch_skips: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PlanningSkip_"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_plans: {
         parameters: {
             query?: {
@@ -6529,6 +6704,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Plan"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    plan_resources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResources"];
                 };
             };
             /** @description 身份不存在 */

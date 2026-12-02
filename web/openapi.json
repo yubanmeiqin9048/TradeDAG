@@ -4212,6 +4212,94 @@
         }
       }
     },
+    "/api/workbench/batches/{batch_id}/skips": {
+      "get": {
+        "operationId": "batch_skips",
+        "tags": [
+          "P06"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PlanningSkip_"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/plans": {
       "get": {
         "operationId": "list_plans",
@@ -4344,6 +4432,76 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Plan"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plans/{plan_id}/resources": {
+      "get": {
+        "operationId": "plan_resources",
+        "tags": [
+          "P06"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResources"
                 }
               }
             }
@@ -8488,6 +8646,34 @@
         "title": "Page",
         "type": "object"
       },
+      "Page_PlanningSkip_": {
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlanningSkip"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "title": "Refreshed At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "type": "object"
+      },
       "Page_Position_": {
         "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。",
         "properties": {
@@ -8864,6 +9050,126 @@
           "reason"
         ],
         "title": "Plan",
+        "type": "object"
+      },
+      "PlanResources": {
+        "description": "同一查询时点的计划金额与可用资源，账户数据标明证据时间。",
+        "properties": {
+          "plan_amount": {
+            "description": "固定限价乘计划股数，单位元，未含费用",
+            "title": "Plan Amount",
+            "type": "string"
+          },
+          "unit_available_cash": {
+            "description": "归属现金扣除本单元在途买单预占，单位元",
+            "title": "Unit Available Cash",
+            "type": "string"
+          },
+          "unit_sellable_shares": {
+            "description": "本单元该证券当前可卖股数",
+            "title": "Unit Sellable Shares",
+            "type": "integer"
+          },
+          "available_slots": {
+            "description": "本单元剩余可用持股名额",
+            "title": "Available Slots",
+            "type": "integer"
+          },
+          "account_observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "账户快照采集时间，无快照时为空",
+            "title": "Account Observed At"
+          },
+          "account_available_cash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "账户扣除在途预占后的可用现金，单位元，证据不足时为空",
+            "title": "Account Available Cash"
+          },
+          "account_sellable_shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "账户扣除在途预占后该证券可卖股数，证据不足时为空",
+            "title": "Account Sellable Shares"
+          }
+        },
+        "required": [
+          "plan_amount",
+          "unit_available_cash",
+          "unit_sellable_shares",
+          "available_slots",
+          "account_observed_at",
+          "account_available_cash",
+          "account_sellable_shares"
+        ],
+        "title": "PlanResources",
+        "type": "object"
+      },
+      "PlanningSkip": {
+        "description": "本批一项命中意图未生成计划的原因。阻挡身份固定到裁决时的计划或原单。",
+        "properties": {
+          "intent_id": {
+            "description": "本交易批次内被跳过的意图身份",
+            "title": "Intent Id",
+            "type": "string"
+          },
+          "reason": {
+            "description": "未生成计划的原因",
+            "title": "Reason",
+            "type": "string"
+          },
+          "blocking_plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "阻挡本意图的未发送计划身份",
+            "title": "Blocking Plan Id"
+          },
+          "blocking_order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "阻挡本意图的未决原单身份",
+            "title": "Blocking Order Id"
+          }
+        },
+        "required": [
+          "intent_id",
+          "reason",
+          "blocking_plan_id",
+          "blocking_order_id"
+        ],
+        "title": "PlanningSkip",
         "type": "object"
       },
       "Position": {

@@ -14,7 +14,7 @@ from .common import PositionKey, Security, Side
 from .formulas import PositionContext
 
 if TYPE_CHECKING:
-    from .execution import Fill, Plan
+    from .execution import Fill, Plan, PlanResources
 
 
 CASH_UNAVAILABLE = "现金证据暂不可用"
@@ -186,6 +186,12 @@ class Ledger(Protocol):
 
     def units(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]: ...
     def positions(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Position, ...]: ...
+    def plan_resources(self, tx: Connection, plan: Plan) -> PlanResources:
+        """
+        在同一只读事务内按已采集的账户快照与当前账本展示计划资源。
+        """
+        ...
+
     def reservations(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Reservation, ...]: ...
     def available_cash(self, tx: Connection, account: AccountSnapshot) -> Decimal: ...
     def available_shares(self, tx: Connection, account: AccountSnapshot, security: Security) -> int: ...

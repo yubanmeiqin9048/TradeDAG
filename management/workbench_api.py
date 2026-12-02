@@ -12,7 +12,7 @@ from pydantic.json_schema import JsonSchemaMode
 
 from contracts.common import Page, Problem
 from contracts.data import Strategy
-from contracts.execution import Batch, BookedFill, Order, OrderEvidence, Plan
+from contracts.execution import Batch, BookedFill, Order, OrderEvidence, Plan, PlanningSkip, PlanResources
 from contracts.formulas import Definition, FormulaSnapshot, Reference
 from contracts.ledger import AccountSnapshot, ExternalTrade, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
 from contracts.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
@@ -108,6 +108,7 @@ OPERATIONS = (
     Operation("P05", "confirm_allocation", "post", "/allocations/{allocation_id}/confirm", forms.AllocationView),
     Operation("P06", "list_batches", "get", "/batches", Page[Batch], paged=True, filters=("run_id",)),
     Operation("P06", "get_batch", "get", "/batches/{batch_id}", Batch),
+    Operation("P06", "batch_skips", "get", "/batches/{batch_id}/skips", Page[PlanningSkip], paged=True),
     Operation(
         "P06",
         "list_plans",
@@ -119,6 +120,7 @@ OPERATIONS = (
         flags=("expired",),
     ),
     Operation("P06", "get_plan", "get", "/plans/{plan_id}", Plan),
+    Operation("P06", "plan_resources", "get", "/plans/{plan_id}/resources", PlanResources),
     Operation("P06", "confirm_plan", "post", "/plans/{plan_id}/confirm", Order),
     Operation(
         "P06",

@@ -309,8 +309,9 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
   vi.spyOn(api, "batches").mockResolvedValue({
     items: [{
       batch_id: "batch", workflow_id: RUN.workflow_id, run_id: RUN.run_id, plan_seconds: 60,
-      intents: [...results, results[2]].map((r, i) => ({
-        intent_id: i === 3 ? "sell-submitted" : r.node_id, result_id: r.result_id, node_id: r.node_id, sequence: i === 3 ? 2 : 1,
+      intents: [...results, results[2], results[0], results[2]].map((r, i) => ({
+        intent_id: ["buy", "buy-merged", "sell", "sell-submitted", "blocked-buy", "blocked-sell"][i],
+        result_id: r.result_id, node_id: r.node_id, sequence: i,
         position, side: r.node_id === "sell" ? "sell" : "buy", rule: RULE, deadline: RUN.deadline,
       })),
     }],
@@ -318,6 +319,13 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
     refreshed_at: NOW,
   });
   vi.spyOn(api, "plans").mockResolvedValue({ items: plans, total: plans.length, refreshed_at: NOW });
+  vi.spyOn(api, "batchSkips").mockResolvedValue({
+    items: [
+      { intent_id: "blocked-buy", reason: "已有同向计划", blocking_plan_id: "previous-plan", blocking_order_id: null },
+      { intent_id: "blocked-sell", reason: "已有反向未决原单", blocking_plan_id: null, blocking_order_id: "original-order" },
+    ],
+    total: 2, refreshed_at: NOW,
+  });
 
   render(<RunDetail run={RUN} nodes={nodes} order={new Map()} stale={false} kindName={(k) => k} catalog={CATALOG} />);
 
@@ -326,4 +334,6 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
   expect(screen.getByText("计算成功")).toBeInTheDocument();
   expect(screen.getAllByText("意图已计算")).toHaveLength(3);
   expect(screen.getByText("卖出意图 2")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /已有同向计划/ })).toHaveAttribute("href", "#/pending/plans/previous-plan");
+  expect(screen.getByRole("link", { name: /已有反向未决原单/ })).toHaveAttribute("href", "#/execution/orders/original-order");
 });

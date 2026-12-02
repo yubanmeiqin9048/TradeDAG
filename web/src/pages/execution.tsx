@@ -56,16 +56,20 @@ const FILTERS: (Order["reconciliation"] | "all")[] = ["needs_evidence", "trackin
 const PLAN_CHANGES = { topics: ["plans"] } as const;
 const ORDER_CHANGES = { topics: ["orders"] } as const;
 
-export function ExecutionPage() {
+export function ExecutionPage({ orderId }: { orderId?: string }) {
   const [filter, setFilter] = useState<Order["reconciliation"] | "all">("needs_evidence");
   const orders = usePoll(
     (s) => api.orders({ reconciliation: filter === "all" ? undefined : filter, limit: 200 }, s),
     [filter],
     ORDER_CHANGES,
   );
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState(orderId);
+  const linked = usePoll(
+    (s) => orderId && selected === orderId ? api.order(orderId, s) : Promise.resolve(undefined),
+    [orderId, selected], ORDER_CHANGES,
+  );
   const list = orders.data?.items ?? [];
-  const current = list.find((o) => o.order_id === selected) ?? list[0];
+  const current = orderId && selected === orderId ? linked.data : list.find((o) => o.order_id === selected) ?? list[0];
 
   return (
     <div className="grid grid-cols-[320px_minmax(0,1fr)] items-start gap-4 px-6 py-5">
@@ -138,10 +142,11 @@ export function ExecutionPage() {
       </aside>
 
       {current ? (
-        <OrderDetail key={current.order_id} order={current} onChanged={orders.refresh} />
+        <OrderDetail key={current.order_id} order={current} onChanged={() => { orders.refresh(); linked.refresh(); }} />
       ) : (
         <Card className="grid h-64 place-items-center text-xs text-faint">
-          {orders.loading ? "读取中…" : "确认计划生成原单后，在这里跟踪执行与核对"}
+          {orderId && selected === orderId ? linked.error?.problem.message ?? "正在读取指定原单…" :
+            orders.loading ? "读取中…" : "确认计划生成原单后，在这里跟踪执行与核对"}
         </Card>
       )}
     </div>

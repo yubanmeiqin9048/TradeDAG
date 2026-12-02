@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { api, type Plan } from "@/api/workbench";
+import { App } from "@/App";
 import { PendingPage } from "./pending";
 
 const WAITING: Plan = {
@@ -40,6 +41,27 @@ const EXPIRED: Plan = {
 const page = <T,>(items: T[]) => ({ items, total: items.length, refreshed_at: EXPIRED.deadline });
 
 afterEach(() => vi.restoreAllMocks());
+
+it("从阻挡链接直接查看已离开队列的固定计划与可用资金", async () => {
+  window.location.hash = "#/pending/plans/expired-plan";
+  vi.spyOn(api, "plans").mockResolvedValue(page([]));
+  vi.spyOn(api, "orders").mockResolvedValue(page([]));
+  vi.spyOn(api, "runs").mockResolvedValue(page([]));
+  vi.spyOn(api, "units").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  vi.spyOn(api, "status").mockResolvedValue([]);
+  vi.spyOn(api, "batch").mockResolvedValue({ batch_id: "batch", workflow_id: "wf", run_id: "run", intents: [], plan_seconds: 60 });
+  vi.spyOn(api, "plan").mockResolvedValue(EXPIRED);
+  vi.spyOn(api, "planResources").mockResolvedValue({
+    plan_amount: "1000", account_available_cash: "100000", unit_available_cash: "60060", available_slots: 2,
+    unit_sellable_shares: 0, account_sellable_shares: 0, account_observed_at: EXPIRED.deadline,
+  });
+  render(<App />);
+  expect(await screen.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
+  for (const [label, value] of [["计划金额", "1,000.00"], ["账户可用现金", "100,000.00"], ["单元可用现金", "60,060.00"]]) {
+    expect((await screen.findByText(label)).parentElement).toHaveTextContent(value);
+  }
+});
 
 it("等待账户证据和最近过期的计划均可查阅，但不能确认", async () => {
   vi.spyOn(api, "plans").mockImplementation(async (q) => page(q.expired ? [EXPIRED] : q.status === "authorized" ? [WAITING] : []));

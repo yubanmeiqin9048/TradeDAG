@@ -46,6 +46,37 @@ class Batch:
 
 
 @dataclass(frozen=True)
+class PlanningSkip:
+    """
+    本批一项命中意图未生成计划的原因。阻挡身份固定到裁决时的计划或原单。
+    """
+
+    intent_id: Annotated[str, Field(description="本交易批次内被跳过的意图身份")]
+    reason: Annotated[str, Field(description="未生成计划的原因")]
+    blocking_plan_id: Annotated[str | None, Field(description="阻挡本意图的未发送计划身份")]
+    blocking_order_id: Annotated[str | None, Field(description="阻挡本意图的未决原单身份")]
+
+
+@dataclass(frozen=True)
+class PlanResources:
+    """
+    同一查询时点的计划金额与可用资源，账户数据标明证据时间。
+    """
+
+    plan_amount: Annotated[Decimal, Field(description="固定限价乘计划股数，单位元，未含费用")]
+    unit_available_cash: Annotated[Decimal, Field(description="归属现金扣除本单元在途买单预占，单位元")]
+    unit_sellable_shares: Annotated[int, Field(description="本单元该证券当前可卖股数")]
+    available_slots: Annotated[int, Field(description="本单元剩余可用持股名额")]
+    account_observed_at: Annotated[datetime | None, Field(description="账户快照采集时间，无快照时为空")]
+    account_available_cash: Annotated[
+        Decimal | None, Field(description="账户扣除在途预占后的可用现金，单位元，证据不足时为空")
+    ]
+    account_sellable_shares: Annotated[
+        int | None, Field(description="账户扣除在途预占后该证券可卖股数，证据不足时为空")
+    ]
+
+
+@dataclass(frozen=True)
 class Plan:
     """
     确认对象为固定计划，不接受确认时改价、缩量或改主节点。
