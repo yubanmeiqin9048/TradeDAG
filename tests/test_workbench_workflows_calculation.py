@@ -13,6 +13,7 @@ from contracts.formulas import Definition, Dependencies, FormulaSnapshot, Formul
 from contracts.ledger import Position, Unit, UnitConfig
 from contracts.workflows import (
     Comparison,
+    DailySchedule,
     Edge,
     FilterNode,
     FormulaCondition,
@@ -28,6 +29,7 @@ from contracts.workflows import (
     SourceNode,
     TakeNode,
     TradeRule,
+    TriggerNode,
 )
 from scheduler.calculation import Evidence, calculate
 from scheduler.collections import rank
@@ -279,6 +281,35 @@ def test_snapshot_failure_rolls_back_entire_trigger(workflow_setup):
     assert svc.list_runs(wid).total == 0
     formulas.snapshot.side_effect = _snap
     assert svc.trigger(wid, "entry", rev, "retry").revision_id == rev
+
+
+def test_automatic_admission_finishes_checks_in_the_scheduled_second(workflow_setup):
+    svc, _, _, _, formulas, *_, clock = workflow_setup
+    wid, rev = _ready(svc, _filters())
+    graph = svc.get_revision(wid, rev).graph
+    due = clock.now() + timedelta(seconds=5)
+    graph = replace(
+        graph,
+        nodes=tuple(
+            replace(n, config=replace(n.config, schedule=DailySchedule("daily", due.strftime("%H:%M:%S"))))
+            if isinstance(n.config, TriggerNode)
+            else n
+            for n in graph.nodes
+        ),
+    )
+    svc.save(wid, rev, graph, "schedule")
+
+    def delayed_snapshot(tx, rid, use):
+        clock.now.return_value = due + timedelta(seconds=1)
+        return _snap(tx, rid, use)
+
+    clock.now.return_value = due
+    formulas.snapshot.side_effect = delayed_snapshot
+    svc.tick(due)
+    svc.tick(clock.now())
+    assert svc.list_runs(wid).total == 0
+    (skip,) = svc.list_skips(wid, "entry", 0, 10).items
+    assert (skip.reason, skip.scheduled_at, skip.checked_at) == ("check_elapsed", due, due + timedelta(seconds=1))
 
 
 @pytest.mark.parametrize("field", ["last", "low"])

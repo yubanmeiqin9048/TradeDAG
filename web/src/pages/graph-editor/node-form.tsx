@@ -367,6 +367,49 @@ function Empty({ children }: { children: ReactNode }) {
   );
 }
 
+function ClockField({ label, value, change }: { label: string; value: string; change: (value: string) => void }) {
+  return <Field label={label}><Input aria-label={label} type="time" step="1" value={value}
+    onChange={e => change(e.target.value.length === 5 ? e.target.value + ":00" : e.target.value)} /></Field>;
+}
+
+function ScheduleForm({ schedule, change }: {
+  schedule: Of<"trigger">["schedule"];
+  change: (schedule: Of<"trigger">["schedule"]) => void;
+}) {
+  return <>
+    <Field label="调度模式" hint="自动触发使用北京时间和沪深交易日历">
+      <select className={SELECT} aria-label="调度模式" value={schedule.mode} onChange={e => {
+        switch (e.target.value) {
+          case "manual": change({mode:"manual"}); break;
+          case "daily": change({mode:"daily", at:"09:30:00"}); break;
+          case "interval": change({mode:"interval", seconds:30, windows:[
+            {start:"09:30:00", end:"11:30:00"}, {start:"13:00:00", end:"15:00:00"},
+          ]}); break;
+        }
+      }}>
+        <option value="manual">仅手动</option><option value="daily">交易日指定时刻</option>
+        <option value="interval">交易日窗口内固定间隔</option>
+      </select>
+    </Field>
+    {schedule.mode === "daily" && <ClockField label="每日指定时刻" value={schedule.at}
+      change={at => change({...schedule, at})} />}
+    {schedule.mode === "interval" && <>
+      <Field label="间隔秒数" hint="从各窗口开始对齐，结束时刻和午休不触发">
+        <Input type="number" aria-label="间隔秒数" min={1} step={1} value={schedule.seconds || ""}
+          onChange={e => change({...schedule, seconds:Number(e.target.value)})} />
+      </Field>
+      {schedule.windows.map((win, idx) => <div key={idx} className="grid gap-1.5 rounded-md border p-2">
+        {(["start","end"] as const).map(key => <ClockField key={key}
+          label={`窗口 ${idx+1} ${key === "start" ? "开始" : "结束"}`} value={win[key]} change={v =>
+            change({...schedule, windows:schedule.windows.map((w,i) => i === idx ? {...w,[key]:v} : w)})} />)}
+        <Button size="sm" disabled={schedule.windows.length < 2} onClick={() =>
+          change({...schedule, windows:schedule.windows.filter((_,i) => i !== idx)})}>删除窗口</Button>
+      </div>)}
+      <Button size="sm" onClick={() => change({...schedule, windows:[...schedule.windows,{start:"",end:""}]})}>添加窗口</Button>
+    </>}
+  </>;
+}
+
 /* ---------- 节点表单 ---------- */
 
 export function NodeForm({
@@ -384,7 +427,10 @@ export function NodeForm({
   const c = config;
   switch (c.kind) {
     case "trigger":
-      return <Field label="入口名称" hint="仅手动运行"><Input aria-label="入口名称" value={c.name} onChange={event => onChange({...c,name:event.target.value})}/></Field>;
+      return <>
+        <Field label="入口名称"><Input aria-label="入口名称" value={c.name} onChange={event => onChange({...c,name:event.target.value})}/></Field>
+        <ScheduleForm schedule={c.schedule} change={schedule => onChange({...c,schedule})} />
+      </>;
     case "source":
       return (
         <Field

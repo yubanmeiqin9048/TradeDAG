@@ -1239,8 +1239,104 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Entry"
+                    "$ref": "#/components/schemas/EntryOverview"
                   }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/skips": {
+      "get": {
+        "operationId": "list_entry_skips",
+        "tags": [
+          "P04"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ScheduleSkip_"
                 }
               }
             }
@@ -6964,6 +7060,10 @@
         "title": "Batch",
         "type": "object"
       },
+      "BeijingTime": {
+        "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$",
+        "type": "string"
+      },
       "BookedFill": {
         "description": "已入账成交：fill_id 为稳定本地身份；broker_fill_id 为原始券商编号，旧记录可能未保存。",
         "properties": {
@@ -7196,6 +7296,28 @@
         "title": "Credential",
         "type": "object"
       },
+      "DailySchedule": {
+        "additionalProperties": false,
+        "description": "每个交易日在指定的北京时间整秒启动。",
+        "properties": {
+          "mode": {
+            "const": "daily",
+            "description": "交易日指定时刻",
+            "title": "Mode",
+            "type": "string"
+          },
+          "at": {
+            "$ref": "#/components/schemas/BeijingTime",
+            "description": "北京时间，格式为 HH:MM:SS"
+          }
+        },
+        "required": [
+          "mode",
+          "at"
+        ],
+        "title": "DailySchedule",
+        "type": "object"
+      },
       "Definition": {
         "description": "当前且唯一可编辑的定义；无版本发布或升级标识。",
         "properties": {
@@ -7308,6 +7430,135 @@
         ],
         "title": "Entry",
         "type": "object"
+      },
+      "EntryOverview": {
+        "description": "当前修订的调度规则和严格晚于查询时刻的下次预定时间。",
+        "properties": {
+          "entry_id": {
+            "description": "跨修订保持的触发节点身份",
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "入口名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "paused": {
+            "description": "是否暂停接纳新轮",
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "authorized": {
+            "description": "是否允许新轮提交",
+            "title": "Authorized",
+            "type": "boolean"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/EntrySchedule",
+            "description": "入口独立调度规则"
+          },
+          "next_scheduled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "下次可自动启动的北京时间，暂停或无法确定时为空",
+            "title": "Next Scheduled At"
+          },
+          "schedule_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "无法确定下次时间的原因",
+            "title": "Schedule Problem"
+          },
+          "current_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前活动轮次",
+            "title": "Current Run Id"
+          },
+          "latest_skip": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleSkip"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次实际检查到的跳过证据"
+          },
+          "last_unchecked": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UncheckedRange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "宿主最近未检查的时间范围，与具体轮次无关"
+          },
+          "skip_count": {
+            "description": "实际记录的跳过总数",
+            "title": "Skip Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entry_id",
+          "name",
+          "paused",
+          "authorized",
+          "schedule",
+          "next_scheduled_at",
+          "schedule_problem",
+          "current_run_id",
+          "latest_skip",
+          "last_unchecked",
+          "skip_count"
+        ],
+        "title": "EntryOverview",
+        "type": "object"
+      },
+      "EntrySchedule": {
+        "discriminator": {
+          "mapping": {
+            "daily": "#/components/schemas/DailySchedule",
+            "interval": "#/components/schemas/IntervalSchedule",
+            "manual": "#/components/schemas/ManualSchedule"
+          },
+          "propertyName": "mode"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ManualSchedule"
+          },
+          {
+            "$ref": "#/components/schemas/DailySchedule"
+          },
+          {
+            "$ref": "#/components/schemas/IntervalSchedule"
+          }
+        ]
       },
       "ExternalAllocation": {
         "description": "人工成交固定分摊；空单元表示未分配，金额及规则计算费用为元，不是券商实收费用。",
@@ -7858,6 +8109,40 @@
         "title": "Intent",
         "type": "object"
       },
+      "IntervalSchedule": {
+        "additionalProperties": false,
+        "description": "各窗口分别从起点对齐，固定间隔以秒计。",
+        "properties": {
+          "mode": {
+            "const": "interval",
+            "description": "交易日窗口内固定间隔",
+            "title": "Mode",
+            "type": "string"
+          },
+          "seconds": {
+            "description": "相邻格点间隔的正整数秒数",
+            "exclusiveMinimum": 0,
+            "title": "Seconds",
+            "type": "integer"
+          },
+          "windows": {
+            "description": "互不重叠的交易时间窗口",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleWindow"
+            },
+            "minItems": 1,
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "seconds",
+          "windows"
+        ],
+        "title": "IntervalSchedule",
+        "type": "object"
+      },
       "Lot": {
         "description": "余下批次与含费成本依据，归属导入批次不伪造本地成交。",
         "properties": {
@@ -7907,6 +8192,23 @@
           "fill_id"
         ],
         "title": "Lot",
+        "type": "object"
+      },
+      "ManualSchedule": {
+        "additionalProperties": false,
+        "description": "仅通过入口的立即运行命令启动。",
+        "properties": {
+          "mode": {
+            "const": "manual",
+            "description": "仅手动运行",
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "ManualSchedule",
         "type": "object"
       },
       "Member": {
@@ -9101,6 +9403,34 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/Run"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "title": "Refreshed At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "type": "object"
+      },
+      "Page_ScheduleSkip_": {
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduleSkip"
             },
             "title": "Items",
             "type": "array"
@@ -10419,6 +10749,20 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "scheduled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "自动触发的预定整秒，手动轮次为空",
+            "title": "Scheduled At"
           }
         },
         "required": [
@@ -10486,6 +10830,93 @@
           "comparison"
         ],
         "title": "ScalarCondition",
+        "type": "object"
+      },
+      "ScheduleSkip": {
+        "description": "实际检查过的预定时刻及未接纳原因。",
+        "properties": {
+          "revision_id": {
+            "description": "检查时的工作流修订",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "scheduled_at": {
+            "description": "发生跳过的北京时间格点",
+            "format": "date-time",
+            "title": "Scheduled At",
+            "type": "string"
+          },
+          "checked_at": {
+            "description": "实际检查时间",
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "reason": {
+            "description": "入口忙、交易日未知、检查跨秒或接纳依据被拒绝",
+            "enum": [
+              "busy",
+              "calendar_unknown",
+              "check_elapsed",
+              "rejected"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "current_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当时占用入口的轮次",
+            "title": "Current Run Id"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "固定接纳依据失败的具体原因",
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "revision_id",
+          "scheduled_at",
+          "checked_at",
+          "reason",
+          "current_run_id"
+        ],
+        "title": "ScheduleSkip",
+        "type": "object"
+      },
+      "ScheduleWindow": {
+        "additionalProperties": false,
+        "description": "同一交易日内左闭右开的北京时间窗口。",
+        "properties": {
+          "start": {
+            "$ref": "#/components/schemas/BeijingTime",
+            "description": "起点（含），格式为 HH:MM:SS"
+          },
+          "end": {
+            "$ref": "#/components/schemas/BeijingTime",
+            "description": "终点（不含），格式为 HH:MM:SS"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "ScheduleWindow",
         "type": "object"
       },
       "Security-Input": {
@@ -11290,7 +11721,7 @@
       },
       "TriggerNode": {
         "additionalProperties": false,
-        "description": "手动启动入口，节点身份跨修订保持。",
+        "description": "配置启动条件的入口，节点身份跨修订保持。",
         "properties": {
           "kind": {
             "const": "trigger",
@@ -11301,11 +11732,16 @@
             "description": "画布显示的入口名称",
             "title": "Name",
             "type": "string"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/EntrySchedule",
+            "description": "入口独立调度规则"
           }
         },
         "required": [
           "kind",
-          "name"
+          "name",
+          "schedule"
         ],
         "title": "TriggerNode",
         "type": "object"
@@ -11355,6 +11791,29 @@
           "differences"
         ],
         "title": "Unassigned",
+        "type": "object"
+      },
+      "UncheckedRange": {
+        "description": "宿主两次检查之间实际未经调度的整秒区间，不推断逐次跳过。",
+        "properties": {
+          "start": {
+            "description": "第一个未经检查的整秒（含）",
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "end": {
+            "description": "检查恢复的边界（不含）",
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "UncheckedRange",
         "type": "object"
       },
       "Unit": {

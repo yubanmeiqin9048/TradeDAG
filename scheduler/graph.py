@@ -24,6 +24,7 @@ from contracts.workflows import (
     TakeNode,
     TriggerNode,
 )
+from scheduler.schedules import schedule_error
 
 type Context = Literal["candidate", "position"]
 
@@ -117,6 +118,8 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
         if isinstance(c, TriggerNode):
             if not c.name.strip():
                 invalid("须填写入口名称", "name", k)
+            if error := schedule_error(c.schedule):
+                invalid(error, "schedule", k)
             if not starts[k]:
                 invalid("入口须连接来源或持仓起点", "edges", k)
             if not n.enabled:

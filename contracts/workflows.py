@@ -14,15 +14,61 @@ from .common import Problem, Subject
 from .data import Stamp
 from .formulas import FormulaUse
 
+type BeijingTime = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")]
+
+
+@dataclass(frozen=True)
+class ManualSchedule:
+    """
+    仅通过入口的立即运行命令启动。
+    """
+
+    mode: Annotated[Literal["manual"], Field(description="仅手动运行")]
+
+
+@dataclass(frozen=True)
+class DailySchedule:
+    """
+    每个交易日在指定的北京时间整秒启动。
+    """
+
+    mode: Annotated[Literal["daily"], Field(description="交易日指定时刻")]
+    at: Annotated[BeijingTime, Field(description="北京时间，格式为 HH:MM:SS")]
+
+
+@dataclass(frozen=True)
+class ScheduleWindow:
+    """
+    同一交易日内左闭右开的北京时间窗口。
+    """
+
+    start: Annotated[BeijingTime, Field(description="起点（含），格式为 HH:MM:SS")]
+    end: Annotated[BeijingTime, Field(description="终点（不含），格式为 HH:MM:SS")]
+
+
+@dataclass(frozen=True)
+class IntervalSchedule:
+    """
+    各窗口分别从起点对齐，固定间隔以秒计。
+    """
+
+    mode: Annotated[Literal["interval"], Field(description="交易日窗口内固定间隔")]
+    seconds: Annotated[int, Field(gt=0, strict=True, description="相邻格点间隔的正整数秒数")]
+    windows: Annotated[tuple[ScheduleWindow, ...], Field(min_length=1, description="互不重叠的交易时间窗口")]
+
+
+type EntrySchedule = Annotated[ManualSchedule | DailySchedule | IntervalSchedule, Field(discriminator="mode")]
+
 
 @dataclass(frozen=True)
 class TriggerNode:
     """
-    手动启动入口，节点身份跨修订保持。
+    配置启动条件的入口，节点身份跨修订保持。
     """
 
     kind: Literal["trigger"]
     name: Annotated[str, Field(description="画布显示的入口名称")]
+    schedule: Annotated[EntrySchedule, Field(description="入口独立调度规则")]
 
 
 @dataclass(frozen=True)
@@ -252,6 +298,48 @@ class Entry:
 
 
 @dataclass(frozen=True)
+class ScheduleSkip:
+    """
+    实际检查过的预定时刻及未接纳原因。
+    """
+
+    revision_id: Annotated[str, Field(description="检查时的工作流修订")]
+    scheduled_at: Annotated[datetime, Field(description="发生跳过的北京时间格点")]
+    checked_at: Annotated[datetime, Field(description="实际检查时间")]
+    reason: Annotated[
+        Literal["busy", "calendar_unknown", "check_elapsed", "rejected"],
+        Field(description="入口忙、交易日未知、检查跨秒或接纳依据被拒绝"),
+    ]
+    current_run_id: Annotated[str | None, Field(description="当时占用入口的轮次")]
+    detail: Annotated[str | None, Field(description="固定接纳依据失败的具体原因")] = None
+
+
+@dataclass(frozen=True)
+class UncheckedRange:
+    """
+    宿主两次检查之间实际未经调度的整秒区间，不推断逐次跳过。
+    """
+
+    start: Annotated[datetime, Field(description="第一个未经检查的整秒（含）")]
+    end: Annotated[datetime, Field(description="检查恢复的边界（不含）")]
+
+
+@dataclass(frozen=True)
+class EntryOverview(Entry):
+    """
+    当前修订的调度规则和严格晚于查询时刻的下次预定时间。
+    """
+
+    schedule: Annotated[EntrySchedule, Field(description="入口独立调度规则")]
+    next_scheduled_at: Annotated[datetime | None, Field(description="下次可自动启动的北京时间，暂停或无法确定时为空")]
+    schedule_problem: Annotated[str | None, Field(description="无法确定下次时间的原因")]
+    current_run_id: Annotated[str | None, Field(description="当前活动轮次")]
+    latest_skip: Annotated[ScheduleSkip | None, Field(description="最近一次实际检查到的跳过证据")]
+    last_unchecked: Annotated[UncheckedRange | None, Field(description="宿主最近未检查的时间范围，与具体轮次无关")]
+    skip_count: Annotated[int, Field(description="实际记录的跳过总数")]
+
+
+@dataclass(frozen=True)
 class Revision:
     """
     保存后的整图依据；轮次固定此身份。
@@ -281,6 +369,7 @@ class Run:
     deadline: datetime
     ended_at: datetime | None
     status: Literal["running", "succeeded", "partial", "failed", "timed_out", "interrupted"]
+    scheduled_at: Annotated[datetime | None, Field(description="自动触发的预定整秒，手动轮次为空")] = None
 
 
 @dataclass(frozen=True)

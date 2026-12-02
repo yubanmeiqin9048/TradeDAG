@@ -40,6 +40,8 @@ export type TrialValue = S["TrialValue"];
 export type InputSpec = S["InputSpec"];
 export type Strategy = S["Strategy"];
 export type Entry = S["Entry"];
+export type EntryOverview = S["EntryOverview"];
+export type ScheduleSkip = S["ScheduleSkip"];
 export type Revision = S["Revision"];
 export type GraphNode = S["Node-Output"];
 export type GraphInput = S["Graph-Input"];
@@ -142,7 +144,9 @@ export const api = {
   saveRevision: (key: string, id: string, body: SaveGraph) =>
     command<Revision>("POST", `/workflows/${seg(id)}/revisions`, key, body),
   workflowRuns: (id: string, q: Paging, signal?: AbortSignal) => get<Page<Run>>(`/workflows/${seg(id)}/runs`, q, signal),
-  entries: (id: string, signal?: AbortSignal) => get<Entry[]>(`/workflows/${seg(id)}/entries`, undefined, signal),
+  entries: (id: string, signal?: AbortSignal) => get<EntryOverview[]>(`/workflows/${seg(id)}/entries`, undefined, signal),
+  entrySkips: (id: string, entry: string, q: Paging, signal?: AbortSignal) =>
+    get<Page<ScheduleSkip>>(`/workflows/${seg(id)}/entries/${seg(entry)}/skips`, q, signal),
   entryAction: (key: string, id: string, entry: string, action: "pause" | "resume") =>
     command<Entry>("POST", `/workflows/${seg(id)}/entries/${seg(entry)}/${action}`, key),
   triggerRun: (key: string, id: string, entry: string, revisionId: string) =>

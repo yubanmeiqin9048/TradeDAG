@@ -21,6 +21,7 @@ import type { ApiError } from "@/api/client";
 import {
   api,
   type Definition,
+  type EntryOverview,
   type FormulaSnapshot,
   type GraphNode,
   type Member,
@@ -29,6 +30,7 @@ import {
   type Plan,
   type PlanningSkip,
   type Run,
+  type ScheduleSkip,
   type Strategy,
   type Unit,
   type Workflow,
@@ -39,7 +41,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
-import { beijingTime, shares, shortId } from "@/lib/format";
+import { beijingDateTime, beijingTime, shares, shortId } from "@/lib/format";
 import { reachableNodes, type Comparison, type FormulaUse } from "@/lib/graph";
 import {
   pricingText,
@@ -59,6 +61,57 @@ const TONE_TEXT: Record<Tone, string> = {
   fail: "text-fail-fg",
   mute: "text-muted-foreground",
 };
+
+function scheduleText(schedule: EntryOverview["schedule"]) {
+  switch (schedule.mode) {
+    case "manual": return "仅手动";
+    case "daily": return `交易日 ${schedule.at}`;
+    case "interval": return `交易日每 ${schedule.seconds} 秒 · ${schedule.windows.map(w => w.start + "–" + w.end).join("、")}`;
+  }
+}
+
+function skipReason(skip: ScheduleSkip) {
+  switch (skip.reason) {
+    case "busy": return "入口忙";
+    case "calendar_unknown": return "无法确认交易日历";
+    case "check_elapsed": return "检查已跨过预定整秒";
+    case "rejected": return skip.detail ?? "接纳依据被拒绝";
+  }
+}
+
+function SkipHistory({ id, entry }: {id: string; entry: EntryOverview}) {
+  const [offset, setOffset] = useState(0);
+  const history = usePoll(s => api.entrySkips(id, entry.entry_id, {offset,limit:10}, s), [id, entry.entry_id, offset, entry.skip_count]);
+  return <div className="grid gap-1 py-1">
+    <Status poll={history} empty="暂无跳过" count={history.data?.items.length} />
+    {history.data?.items.map(item => <div key={item.scheduled_at}>
+      {beijingDateTime(item.scheduled_at)} · {skipReason(item)}
+      {item.current_run_id && <Button size="sm" onClick={() => go(id,item.current_run_id!)}>查看当时轮次 {shortId(item.current_run_id)}</Button>}
+    </div>)}
+    <div>
+      {offset > 0 && <Button size="sm" onClick={() => setOffset(offset-10)}>上一页</Button>}
+      {offset+10 < entry.skip_count && <Button size="sm" onClick={() => setOffset(offset+10)}>下一页</Button>}
+    </div>
+  </div>;
+}
+
+function EntryScheduleStatus({ id, entry }: {id: string; entry: EntryOverview}) {
+  const [expanded,setExpanded] = useState(false);
+  return <>
+    <span>{scheduleText(entry.schedule)}</span>
+    <span>{entry.paused ? "已暂停" : "可运行"} · {entry.authorized ? "已授权" : "未授权"}</span>
+    {entry.schedule.mode !== "manual" && <span>下次预定（北京） {entry.next_scheduled_at
+      ? beijingDateTime(entry.next_scheduled_at) : entry.schedule_problem ?? "暂无"}</span>}
+    {entry.current_run_id && <Button size="sm" onClick={() => go(id,entry.current_run_id!)}>
+      当前轮次 {shortId(entry.current_run_id)}
+    </Button>}
+    {entry.latest_skip && <Button size="sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      跳过 {entry.skip_count} 次 · 最近 {beijingTime(entry.latest_skip.scheduled_at)}
+      {" "}{skipReason(entry.latest_skip)}
+    </Button>}
+    {expanded && <SkipHistory id={id} entry={entry}/>}
+  </>;
+}
 
 function parseHash(): { workflow?: string; run?: string; edit: boolean } {
   const [, wf, kind, run] = window.location.hash
@@ -590,7 +643,7 @@ function WorkflowDetail({
           {entries.data?.map(entry => (
             <section key={entry.entry_id} aria-label={entry.name} className="flex flex-wrap items-center gap-3 py-1.5 text-xs">
               <strong>{entry.name}</strong>
-              <span>仅手动 · {entry.paused ? "已暂停" : "可运行"} · {entry.authorized ? "已授权" : "未授权"}</span>
+              <EntryScheduleStatus id={id} entry={entry} />
               <Button size="sm" disabled={wf.archived || entryAction.pending} onClick={async () => {
                 const action = entry.paused ? "resume" : "pause";
                 if (await entryAction.run(id, entry.entry_id, action)) entries.refresh();
@@ -608,6 +661,9 @@ function WorkflowDetail({
               </Button>
             </section>
           ))}
+          {entries.data?.[0]?.last_unchecked && <p className="text-2xs text-faint">
+            宿主最近未检查时段（北京，含起不含止） {beijingDateTime(entries.data[0].last_unchecked.start)}–{beijingDateTime(entries.data[0].last_unchecked.end)}
+          </p>}
           <Status poll={entries} empty="尚无入口，可在编辑图中添加" count={entries.data?.length} />
           {busyRunId && <Button size="sm" onClick={() => go(id, busyRunId)}>查看活动轮次</Button>}
         </div>

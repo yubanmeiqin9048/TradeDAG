@@ -15,11 +15,21 @@ from contracts.execution import Execution
 from contracts.formulas import Formulas, FormulaSnapshot
 from contracts.ledger import Ledger
 from contracts.runtime import UnitOfWork
-from contracts.workflows import Entry, Graph, NodeResult, Revision, Run, Workflow
-from scheduler.calculation import BEIJING
+from contracts.workflows import (
+    Entry,
+    Graph,
+    NodeResult,
+    Revision,
+    Run,
+    ScheduleSkip,
+    TriggerNode,
+    UncheckedRange,
+    Workflow,
+)
 from scheduler.commands import WorkflowCommands, _expected
 from scheduler.graph import analyze, entry_steps, uses
 from scheduler.runner import Round
+from scheduler.schedules import BEIJING, slot_on_day
 from scheduler.store import dump, identity, load, revision, run_by_id, workflow
 
 DEFAULT_RUN_SECONDS = 300
@@ -105,20 +115,33 @@ class WorkflowService(WorkflowCommands):
                     )
             if problem is not None:
                 raise Rejected(problem)
-            rid = runner.run.run_id
-            worker = Thread(target=self._drive, args=(runner,), name=f"workbench-{rid[:8]}", daemon=True)
-            self._workers[rid] = (worker, runner.stop)
-            worker.start()
+            self._start(runner)
             return runner.run
 
-    def _new_round(self, tx: Connection, w: Workflow, entry_id: str, trigger_id: str, permitted: bool) -> Round:
+    def _start(self, runner: Round) -> None:
+        rid = runner.run.run_id
+        worker = Thread(target=self._drive, args=(runner,), name=f"workbench-{rid[:8]}", daemon=True)
+        self._workers[rid] = (worker, runner.stop)
+        worker.start()
+
+    def _new_round(
+        self,
+        tx: Connection,
+        w: Workflow,
+        entry_id: str,
+        trigger_id: str,
+        permitted: bool,
+        *,
+        scheduled_at: datetime | None = None,
+        accepted_at: datetime | None = None,
+    ) -> Round:
         workflow_id, revision_id = w.workflow_id, w.revision_id
         g = revision(tx, workflow_id, revision_id).graph
         steps = entry_steps(
             analyze(g),
             {e.target_node_id for e in g.edges if e.kind == "start" and e.source_node_id == entry_id},
         )
-        now = self.clock.now()
+        now = accepted_at or self.clock.now()
         rid = identity()
         r = Run(
             rid,
@@ -134,6 +157,7 @@ class WorkflowService(WorkflowCommands):
             now + timedelta(seconds=DEFAULT_RUN_SECONDS),
             None,
             "running",
+            scheduled_at,
         )
         snapshots: dict[str, FormulaSnapshot] = {}
         states: dict[str, NodeResult] = {}
@@ -214,13 +238,13 @@ class WorkflowService(WorkflowCommands):
 
     def tick(self, now: datetime) -> None:
         """
-        按实际期限结束尚在运行的轮次。
+        结束已到期轮次，然后仅接纳当前北京时间整秒命中的入口。
         """
         at = now.astimezone(BEIJING).replace(microsecond=0)
         with self._lock:
             if self._closed or self._last_tick is not None and at <= self._last_tick:
                 return
-            self._last_tick = at
+            pending: list[Round] = []
             with self.uow.write() as tx:
                 for (data,) in tx.execute("SELECT data FROM wf_runs WHERE active=1").fetchall():
                     r = load(Run, data)
@@ -228,6 +252,79 @@ class WorkflowService(WorkflowCommands):
                         self._end(tx, r, "timed_out")
                         if r.run_id in self._workers:
                             self._workers[r.run_id][1].set()
+
+                rows = tx.execute(
+                    "SELECT e.workflow,e.entry,e.config,e.authorized,w.data FROM wf_entries e "
+                    "JOIN wf_workflows w ON w.id=e.workflow WHERE e.paused=0 AND e.eligible_after<? "
+                    "AND json_extract(e.config,'$.schedule.mode')!='manual' AND json_extract(w.data,'$.paused')=0 "
+                    "AND json_extract(w.data,'$.archived')=0",
+                    (at.isoformat(),),
+                ).fetchall()
+                for wid, eid, config, authorized, data in rows:
+                    runner = self._scheduled_round(tx, wid, eid, config, authorized, data, at)
+                    if runner is not None:
+                        pending.append(runner)
+                self._checkpoint(tx, at, recovery=False)
+            self._last_tick = at
+            for runner in pending:
+                self._start(runner)
+
+    def _scheduled_round(
+        self, tx: Connection, wid: str, eid: str, config: str, authorized: bool, data: str, at: datetime
+    ) -> Round | None:
+        if slot_on_day(load(TriggerNode, config).schedule, at) != at:
+            return None
+        day = self.market.trading_day(at.date())
+        actual = self.clock.now()
+        if day == "closed":
+            return None
+        slot = (wid, eid, at.isoformat())
+        if tx.execute("SELECT 1 FROM wf_schedule_checks WHERE workflow=? AND entry=? AND scheduled=?", slot).fetchone():
+            return None
+        w = load(Workflow, data)
+        active = tx.execute("SELECT id FROM wf_runs WHERE workflow=? AND entry=? AND active=1", (wid, eid)).fetchone()
+        if actual.astimezone(BEIJING).replace(microsecond=0) != at:
+            skip = ScheduleSkip(w.revision_id, at, actual, "check_elapsed", None)
+        elif day == "unknown":
+            skip = ScheduleSkip(w.revision_id, at, actual, "calendar_unknown", None)
+        elif active:
+            skip = ScheduleSkip(w.revision_id, at, actual, "busy", active[0])
+        else:
+            # 固定公式和修订可能失败或跨秒；局部撤回整轮，保留同秒其他入口的裁决。
+            tx.execute("SAVEPOINT entry_admission")
+            try:
+                runner = self._new_round(
+                    tx, w, eid, identity(), bool(w.authorized and authorized), scheduled_at=at, accepted_at=actual
+                )
+            except Rejected as exc:
+                skip = ScheduleSkip(w.revision_id, at, self.clock.now(), "rejected", None, exc.problem.message)
+            else:
+                checked = self.clock.now()
+                if checked.astimezone(BEIJING).replace(microsecond=0) == at:
+                    tx.execute("RELEASE entry_admission")
+                    tx.execute("INSERT INTO wf_schedule_checks VALUES (?,?,?,0,?)", (*slot, dump(runner.run.run_id)))
+                    return runner
+                skip = ScheduleSkip(w.revision_id, at, checked, "check_elapsed", None)
+            tx.execute("ROLLBACK TO entry_admission")
+            tx.execute("RELEASE entry_admission")
+        tx.execute("INSERT INTO wf_schedule_checks VALUES (?,?,?,1,?)", (*slot, dump(skip)))
+        return None
+
+    def _checkpoint(self, tx: Connection, at: datetime, *, recovery: bool) -> None:
+        previous = self._last_tick
+        if recovery:
+            row = tx.execute("SELECT last_tick FROM wf_scheduler_clock WHERE id=1").fetchone()
+            previous = datetime.fromisoformat(row[0]) if row else None
+        # 重启所在整秒同样不补查。时钟回拨时保留已经检查到的最晚整秒。
+        end = at + timedelta(seconds=1) if recovery else at
+        gap = None
+        if previous is not None and previous + timedelta(seconds=1) < end:
+            gap = dump(UncheckedRange(previous + timedelta(seconds=1), end))
+        tx.execute(
+            "INSERT INTO wf_scheduler_clock VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET "
+            "last_tick=max(last_tick,excluded.last_tick),last_unchecked=coalesce(excluded.last_unchecked,last_unchecked)",
+            (at.isoformat(), gap),
+        )
 
     def recover(self, trading_date: date) -> None:
         """
@@ -245,7 +342,11 @@ class WorkflowService(WorkflowCommands):
                 )
             tx.execute("UPDATE wf_entries SET authorized=0")
             tx.execute("UPDATE wf_runs SET permitted=0")
-            self._last_tick = self.clock.now().astimezone(BEIJING).replace(microsecond=0)
+            at = self.clock.now().astimezone(BEIJING).replace(microsecond=0)
+            self._checkpoint(tx, at, recovery=True)
+            self._last_tick = datetime.fromisoformat(
+                tx.execute("SELECT last_tick FROM wf_scheduler_clock").fetchone()[0]
+            )
 
     def close(self) -> None:
         """

@@ -228,6 +228,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/skips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_entry_skips"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/pause": {
         parameters: {
             query?: never;
@@ -1375,6 +1391,7 @@ export interface components {
              */
             plan_seconds: number;
         };
+        BeijingTime: string;
         /**
          * BookedFill
          * @description 已入账成交：fill_id 为稳定本地身份；broker_fill_id 为原始券商编号，旧记录可能未保存。
@@ -1503,6 +1520,19 @@ export interface components {
             secret: string;
         };
         /**
+         * DailySchedule
+         * @description 每个交易日在指定的北京时间整秒启动。
+         */
+        DailySchedule: {
+            /**
+             * @description 交易日指定时刻 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            mode: "daily";
+            /** @description 北京时间，格式为 HH:MM:SS */
+            at: components["schemas"]["BeijingTime"];
+        };
+        /**
          * Definition
          * @description 当前且唯一可编辑的定义；无版本发布或升级标识。
          */
@@ -1567,6 +1597,59 @@ export interface components {
              */
             authorized: boolean;
         };
+        /**
+         * EntryOverview
+         * @description 当前修订的调度规则和严格晚于查询时刻的下次预定时间。
+         */
+        EntryOverview: {
+            /**
+             * Entry Id
+             * @description 跨修订保持的触发节点身份
+             */
+            entry_id: string;
+            /**
+             * Name
+             * @description 入口名称
+             */
+            name: string;
+            /**
+             * Paused
+             * @description 是否暂停接纳新轮
+             */
+            paused: boolean;
+            /**
+             * Authorized
+             * @description 是否允许新轮提交
+             */
+            authorized: boolean;
+            /** @description 入口独立调度规则 */
+            schedule: components["schemas"]["EntrySchedule"];
+            /**
+             * Next Scheduled At
+             * @description 下次可自动启动的北京时间，暂停或无法确定时为空
+             */
+            next_scheduled_at: string | null;
+            /**
+             * Schedule Problem
+             * @description 无法确定下次时间的原因
+             */
+            schedule_problem: string | null;
+            /**
+             * Current Run Id
+             * @description 当前活动轮次
+             */
+            current_run_id: string | null;
+            /** @description 最近一次实际检查到的跳过证据 */
+            latest_skip: components["schemas"]["ScheduleSkip"] | null;
+            /** @description 宿主最近未检查的时间范围，与具体轮次无关 */
+            last_unchecked: components["schemas"]["UncheckedRange"] | null;
+            /**
+             * Skip Count
+             * @description 实际记录的跳过总数
+             */
+            skip_count: number;
+        };
+        EntrySchedule: components["schemas"]["ManualSchedule"] | components["schemas"]["DailySchedule"] | components["schemas"]["IntervalSchedule"];
         /**
          * ExternalAllocation
          * @description 人工成交固定分摊；空单元表示未分配，金额及规则计算费用为元，不是券商实收费用。
@@ -1834,6 +1917,27 @@ export interface components {
             deadline: string;
         };
         /**
+         * IntervalSchedule
+         * @description 各窗口分别从起点对齐，固定间隔以秒计。
+         */
+        IntervalSchedule: {
+            /**
+             * @description 交易日窗口内固定间隔 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            mode: "interval";
+            /**
+             * Seconds
+             * @description 相邻格点间隔的正整数秒数
+             */
+            seconds: number;
+            /**
+             * Windows
+             * @description 互不重叠的交易时间窗口
+             */
+            windows: components["schemas"]["ScheduleWindow"][];
+        };
+        /**
          * Lot
          * @description 余下批次与含费成本依据，归属导入批次不伪造本地成交。
          */
@@ -1854,6 +1958,17 @@ export interface components {
             remaining_fee: string;
             /** Fill Id */
             fill_id: string | null;
+        };
+        /**
+         * ManualSchedule
+         * @description 仅通过入口的立即运行命令启动。
+         */
+        ManualSchedule: {
+            /**
+             * @description 仅手动运行 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            mode: "manual";
         };
         /**
          * Member
@@ -2390,6 +2505,21 @@ export interface components {
         Page_Run_: {
             /** Items */
             items: components["schemas"]["Run"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
+        Page_ScheduleSkip_: {
+            /** Items */
+            items: components["schemas"]["ScheduleSkip"][];
             /** Total */
             total: number;
             /**
@@ -3026,6 +3156,12 @@ export interface components {
              * @enum {string}
              */
             status: "running" | "succeeded" | "partial" | "failed" | "timed_out" | "interrupted";
+            /**
+             * Scheduled At
+             * @description 自动触发的预定整秒，手动轮次为空
+             * @default null
+             */
+            scheduled_at: string | null;
         };
         /**
          * SaveGraph
@@ -3054,6 +3190,56 @@ export interface components {
              * @enum {string}
              */
             kind: "scalar";
+        };
+        /**
+         * ScheduleSkip
+         * @description 实际检查过的预定时刻及未接纳原因。
+         */
+        ScheduleSkip: {
+            /**
+             * Revision Id
+             * @description 检查时的工作流修订
+             */
+            revision_id: string;
+            /**
+             * Scheduled At
+             * Format: date-time
+             * @description 发生跳过的北京时间格点
+             */
+            scheduled_at: string;
+            /**
+             * Checked At
+             * Format: date-time
+             * @description 实际检查时间
+             */
+            checked_at: string;
+            /**
+             * Reason
+             * @description 入口忙、交易日未知、检查跨秒或接纳依据被拒绝
+             * @enum {string}
+             */
+            reason: "busy" | "calendar_unknown" | "check_elapsed" | "rejected";
+            /**
+             * Current Run Id
+             * @description 当时占用入口的轮次
+             */
+            current_run_id: string | null;
+            /**
+             * Detail
+             * @description 固定接纳依据失败的具体原因
+             * @default null
+             */
+            detail: string | null;
+        };
+        /**
+         * ScheduleWindow
+         * @description 同一交易日内左闭右开的北京时间窗口。
+         */
+        ScheduleWindow: {
+            /** @description 起点（含），格式为 HH:MM:SS */
+            start: components["schemas"]["BeijingTime"];
+            /** @description 终点（不含），格式为 HH:MM:SS */
+            end: components["schemas"]["BeijingTime"];
         };
         /**
          * Security
@@ -3486,7 +3672,7 @@ export interface components {
         };
         /**
          * TriggerNode
-         * @description 手动启动入口，节点身份跨修订保持。
+         * @description 配置启动条件的入口，节点身份跨修订保持。
          */
         TriggerNode: {
             /**
@@ -3499,6 +3685,8 @@ export interface components {
              * @description 画布显示的入口名称
              */
             name: string;
+            /** @description 入口独立调度规则 */
+            schedule: components["schemas"]["EntrySchedule"];
         };
         /**
          * Unassigned
@@ -3525,6 +3713,24 @@ export interface components {
              * @description 待核对差异，受影响交易不得继续
              */
             differences: string[];
+        };
+        /**
+         * UncheckedRange
+         * @description 宿主两次检查之间实际未经调度的整秒区间，不推断逐次跳过。
+         */
+        UncheckedRange: {
+            /**
+             * Start
+             * Format: date-time
+             * @description 第一个未经检查的整秒（含）
+             */
+            start: string;
+            /**
+             * End
+             * Format: date-time
+             * @description 检查恢复的边界（不含）
+             */
+            end: string;
         };
         /**
          * Unit
@@ -4529,7 +4735,69 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Entry"][];
+                    "application/json": components["schemas"]["EntryOverview"][];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_entry_skips: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workflow_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ScheduleSkip_"];
                 };
             };
             /** @description 身份不存在 */

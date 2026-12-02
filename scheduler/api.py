@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header, Query
 
 from contracts.common import Page
-from contracts.workflows import Entry, Graph, Member, NodeResult, Revision, Run, Workflow
+from contracts.workflows import Entry, EntryOverview, Graph, Member, NodeResult, Revision, Run, ScheduleSkip, Workflow
 from management.workbench_api import SaveGraph
 from management.workbench_forms import Name, NodeType, Permission, Trigger, Validation
 from scheduler.service import WorkflowService
@@ -87,8 +87,12 @@ def router(service: WorkflowService) -> APIRouter:
         return service.get_revision(workflow_id, revision_id)
 
     @api.get("/workflows/{workflow_id}/entries", operation_id="list_entries")
-    def list_entries(workflow_id: str) -> tuple[Entry, ...]:
+    def list_entries(workflow_id: str) -> tuple[EntryOverview, ...]:
         return service.list_entries(workflow_id)
+
+    @api.get("/workflows/{workflow_id}/entries/{entry_id}/skips", operation_id="list_entry_skips")
+    def list_entry_skips(workflow_id: str, entry_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[ScheduleSkip]:
+        return service.list_skips(workflow_id, entry_id, offset, limit)
 
     @api.post("/workflows/{workflow_id}/entries/{entry_id}/pause", operation_id="pause_entry")
     def pause_entry(workflow_id: str, entry_id: str, key: Key) -> Entry:

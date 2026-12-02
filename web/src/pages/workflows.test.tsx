@@ -21,6 +21,7 @@ const RUN: Run = {
   revision_id: "rev-1",
   entry_id:"entry-1", node_ids:["n-filter","n-sort"], run_seconds:300, result_seconds:60, plan_seconds:60,
   trigger_id: "trig-1",
+  scheduled_at: null,
   started_at: NOW,
   deadline: "2026-11-29T01:35:00+00:00",
   ended_at: "2026-11-29T01:30:05+00:00",
@@ -360,15 +361,24 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   ]);
   const save = vi.spyOn(api,"saveRevision").mockImplementation(async (_key,_wid,body)=>{
     const entry = body.graph.nodes.find(n=>n.config.kind==="trigger")!;
-    control=[{entry_id:entry.node_id,name:"开盘检查",paused:true,authorized:false}];
-    rev={...rev,revision_id:"r2",graph:{nodes:[source,{...entry,config:{kind:"trigger",name:"开盘检查"}}],edges:body.graph.edges}};
+    if (entry.config.kind !== "trigger") throw new Error("缺少入口");
+    expect(entry.config.schedule).toEqual({
+      mode:"interval", seconds:45,
+      windows:[{start:"09:30:00",end:"11:30:00"},{start:"13:01:05",end:"15:00:00"}],
+    });
+    control=[{entry_id:entry.node_id,name:"开盘检查",paused:true,authorized:false,
+      schedule:entry.config.schedule,next_scheduled_at:null,schedule_problem:null,current_run_id:null,
+      last_unchecked:null,latest_skip:null,skip_count:0}];
+    rev={...rev,revision_id:"r2",graph:{nodes:[source,{...entry,config:entry.config}],edges:body.graph.edges}};
     return rev;
   });
   save.mockRejectedValueOnce(new ApiError(422, {
     code: "invalid", message: "来源策略不在目录中", node_id: "src", field: "strategy_id",
   }));
+  const skip = {reason:"busy" as const,detail:null,scheduled_at:NOW,checked_at:NOW,current_run_id:"older-run",revision_id:"r1"};
+  vi.spyOn(api,"entrySkips").mockResolvedValue(page([skip]));
   vi.spyOn(api,"entryAction").mockImplementation(async ()=>{
-    control=[{...control[0],paused:false}];
+    control=[{...control[0],paused:false,next_scheduled_at:NOW,latest_skip:skip,skip_count:1}];
     return control[0];
   });
   const trigger = vi.spyOn(api,"triggerRun").mockImplementation(async (_key,wid,entry_id,revision_id)=>{
@@ -381,6 +391,11 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   render(<WorkflowsPage/>);
   fireEvent.click(await screen.findByRole("button",{name:"触发入口"}));
   fireEvent.change(screen.getByRole("textbox",{name:"入口名称"}),{target:{value:"开盘检查"}});
+  fireEvent.change(screen.getByLabelText("调度模式"), {target:{value:"daily"}});
+  fireEvent.change(screen.getByLabelText("每日指定时刻"), {target:{value:"09:35:07"}});
+  fireEvent.change(screen.getByLabelText("调度模式"), {target:{value:"interval"}});
+  fireEvent.change(screen.getByLabelText("间隔秒数"), {target:{value:"45"}});
+  fireEvent.change(screen.getByLabelText("窗口 2 开始"), {target:{value:"13:01:05"}});
   expect(screen.getByRole("button",{name:"保存为新修订"})).toBeDisabled();
   const port=screen.getByTitle("拖到来源或持仓建立启动连线");
   fireEvent.pointerDown(port);
@@ -393,9 +408,14 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   expect(rev.graph.edges).toMatchObject([{kind:"start",source_node_id:entryId,target_node_id:"src"}]);
   fireEvent.click(screen.getByRole("button",{name:"关闭"}));
   const row = within(await screen.findByRole("region",{name:"开盘检查"}));
+  expect(row.getByText(/每 45 秒/)).toBeInTheDocument();
+  expect(row.getByText(/13:01:05/)).toBeInTheDocument();
   expect(row.getByRole("button",{name:"立即运行"})).toBeDisabled();
   fireEvent.click(row.getByRole("button",{name:"恢复入口"}));
   await waitFor(()=>expect(row.getByRole("button",{name:"立即运行"})).toBeEnabled());
+  expect(row.getByText(/下次预定.*09:30:00/)).toBeInTheDocument();
+  fireEvent.click(row.getByRole("button",{name:/跳过 1 次.*入口忙/}));
+  expect(await row.findByRole("button",{name:/查看当时轮次/})).toBeInTheDocument();
   fireEvent.click(row.getByRole("button",{name:"立即运行"}));
   await waitFor(()=>expect(trigger).toHaveBeenCalledWith(expect.any(String),"graph",entryId,"r2"));
   expect(await screen.findByText(/入口 开盘检查 · 轮次/)).toBeInTheDocument();

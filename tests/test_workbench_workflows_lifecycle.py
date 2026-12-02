@@ -7,7 +7,7 @@ import pytest
 
 from contracts.common import Rejected, Security
 from contracts.data import SourceResult
-from contracts.workflows import Edge, Graph, Node, SetNode, SourceNode, TriggerNode
+from contracts.workflows import Edge, Graph, ManualSchedule, Node, SetNode, SourceNode, TriggerNode
 from scheduler.service import WorkflowService
 from scheduler.store import SubmissionGate
 from storage.workbench import WorkbenchDatabase
@@ -290,7 +290,10 @@ def test_shared_publication_survives_one_entry_pause_and_is_fixed_per_new_round(
         graph = Graph(
             (
                 _node("src", "auction_long"),
-                *(Node(e, 0, 0, True, TriggerNode("trigger", e)) for e in ("first", "second")),
+                *(
+                    Node(e, 0, 0, True, TriggerNode("trigger", e, ManualSchedule("manual")))
+                    for e in ("first", "second")
+                ),
             ),
             tuple(Edge(e, e, "src", "start") for e in ("first", "second")),
         )

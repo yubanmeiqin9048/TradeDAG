@@ -23,6 +23,7 @@ def install_change_tracking(tx: Connection) -> None:
         ("ex_fill", "body", "orders"),
         ("ex_evidence", "body", "orders"),
         ("wf_runs", "data", "runs"),
+        ("wf_schedule_checks", "data", "runs"),
     ):
         if table not in tables:
             continue

@@ -14,8 +14,22 @@ from contracts.execution import Execution
 from contracts.formulas import Formulas
 from contracts.ledger import Ledger
 from contracts.runtime import UnitOfWork
-from contracts.workflows import Entry, Graph, Member, NodeResult, Revision, Run, SourceNode, TriggerNode, Workflow
+from contracts.workflows import (
+    Entry,
+    EntryOverview,
+    Graph,
+    Member,
+    NodeResult,
+    Revision,
+    Run,
+    ScheduleSkip,
+    SourceNode,
+    TriggerNode,
+    UncheckedRange,
+    Workflow,
+)
 from scheduler.graph import analyze, unit_ids, uses
+from scheduler.schedules import BEIJING, next_slot
 from scheduler.store import dump, identity, load, result_by_id, revision, run_by_id, workflow
 
 
@@ -115,26 +129,78 @@ class WorkflowCommands:
         for node in graph.nodes:
             if isinstance(node.config, TriggerNode):
                 tx.execute(
-                    "INSERT INTO wf_entries VALUES (?,?,?,1,0) ON CONFLICT(workflow,entry) DO UPDATE SET name=excluded.name",
-                    (wid, node.node_id, node.config.name),
+                    "INSERT INTO wf_entries (workflow,entry,name,paused,authorized,config,eligible_after) "
+                    "VALUES (?,?,?,1,0,?,?) ON CONFLICT(workflow,entry) DO UPDATE SET "
+                    "name=excluded.name, config=excluded.config, eligible_after=excluded.eligible_after",
+                    (
+                        wid,
+                        node.node_id,
+                        node.config.name,
+                        dump(node.config),
+                        self.clock.now().astimezone(BEIJING).isoformat(),
+                    ),
                 )
                 current.discard(node.node_id)
         for entry_id in current:
             self._interrupt(tx, wid, entry_id)
             tx.execute("DELETE FROM wf_entries WHERE workflow=? AND entry=?", (wid, entry_id))
 
-    def list_entries(self, wid: str) -> tuple[Entry, ...]:
+    def list_entries(self, wid: str) -> tuple[EntryOverview, ...]:
         """
-        返回当前已保存修订中的入口控制。
+        按当前修订和控制状态查询各入口的下一次自动调度。
+        """
+        now = self.clock.now()
+        with self.uow.read() as tx:
+            w = workflow(tx, wid)
+            checkpoint = tx.execute("SELECT last_unchecked FROM wf_scheduler_clock WHERE id=1").fetchone()
+            gap = load(UncheckedRange, checkpoint[0]) if checkpoint and checkpoint[0] else None
+            entries = []
+            for eid, name, paused, authorized, config in tx.execute(
+                "SELECT entry,name,paused,authorized,config FROM wf_entries WHERE workflow=? ORDER BY rowid", (wid,)
+            ):
+                schedule = load(TriggerNode, config).schedule
+                due, reason = (
+                    (None, None) if w.paused or w.archived or paused else next_slot(schedule, now, self.market)
+                )
+                active = tx.execute(
+                    "SELECT id FROM wf_runs WHERE workflow=? AND entry=? AND active=1", (wid, eid)
+                ).fetchone()
+                skips = self._skips(tx, wid, eid, 0, 1)
+                entries.append(
+                    EntryOverview(
+                        eid,
+                        name,
+                        bool(paused),
+                        bool(authorized),
+                        schedule,
+                        due,
+                        reason,
+                        active[0] if active else None,
+                        next(iter(skips.items), None),
+                        gap,
+                        skips.total,
+                    )
+                )
+            return tuple(entries)
+
+    def _skips(self, tx: Connection, wid: str, eid: str, offset: int, limit: int) -> Page[ScheduleSkip]:
+        return self._page(
+            tx,
+            ScheduleSkip,
+            "wf_schedule_checks WHERE workflow=? AND entry=? AND skipped=1",
+            (wid, eid),
+            "scheduled DESC",
+            offset,
+            limit,
+        )
+
+    def list_skips(self, wid: str, eid: str, offset: int, limit: int) -> Page[ScheduleSkip]:
+        """
+        分页查询该稳定入口的实际跳过记录，最新的在前。
         """
         with self.uow.read() as tx:
             workflow(tx, wid)
-            return tuple(
-                Entry(e, n, bool(p), bool(a))
-                for e, n, p, a in tx.execute(
-                    "SELECT entry,name,paused,authorized FROM wf_entries WHERE workflow=? ORDER BY rowid", (wid,)
-                )
-            )
+            return self._skips(tx, wid, eid, offset, limit)
 
     def control_entry(self, wid: str, entry_id: str, action: Literal["pause", "resume"], key: str) -> Entry:
         """
@@ -150,7 +216,10 @@ class WorkflowCommands:
             if row is None:
                 raise Rejected(Problem("not_found", "未找到入口", wid, entry_id=entry_id))
             paused = action == "pause"
-            tx.execute("UPDATE wf_entries SET paused=? WHERE workflow=? AND entry=?", (paused, wid, entry_id))
+            tx.execute(
+                "UPDATE wf_entries SET paused=?,eligible_after=? WHERE workflow=? AND entry=? AND paused!=?",
+                (paused, self.clock.now().astimezone(BEIJING).isoformat(), wid, entry_id, paused),
+            )
             if paused:
                 self._interrupt(tx, wid, entry_id)
             return Entry(entry_id, row[0], paused, bool(row[1]))
@@ -234,6 +303,11 @@ class WorkflowCommands:
                     raise Rejected(Problem("invalid", "名称不能为空"))
                 w = replace(w, name=value)
             elif action == "resume":
+                if w.paused:
+                    tx.execute(
+                        "UPDATE wf_entries SET eligible_after=? WHERE workflow=?",
+                        (self.clock.now().astimezone(BEIJING).isoformat(), wid),
+                    )
                 w = replace(w, paused=False)
             elif action == "restore":
                 if not w.archived:

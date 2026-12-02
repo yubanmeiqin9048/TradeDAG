@@ -75,7 +75,7 @@ def test_replaced_database_is_refused_even_by_an_open_handle(tmp_path: Path) -> 
     assert (first.directory / DATABASE_NAME).read_bytes() == replacement
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 99])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 99])
 def test_open_rejects_unsupported_database_without_modifying_files(tmp_path: Path, version: int) -> None:
     WorkbenchDatabase.initialize(tmp_path)
     with sqlite3.connect(tmp_path / DATABASE_NAME) as tx:

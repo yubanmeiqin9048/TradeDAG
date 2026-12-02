@@ -88,7 +88,7 @@ export function defaultRule(): TradeRule {
 export function defaultConfig(kind: NodeKind): NodeConfig {
   switch (kind) {
     case "trigger":
-      return { kind, name: "手动入口" };
+      return { kind, name: "手动入口", schedule: {mode:"manual"} };
     case "source":
       return { kind, strategy_id: "" };
     case "positions":
@@ -362,6 +362,17 @@ export function validate(g: Graph): Issue[] {
     if (c.kind === "trigger") {
       if (!c.name.trim()) at("须填写入口名称", "name");
       if (!n.enabled) at("请通过暂停控制停用入口", "enabled");
+      const schedule = c.schedule;
+      if (schedule.mode === "daily" && !schedule.at) at("请填写每日指定时刻", "schedule");
+      if (schedule.mode === "interval") {
+        if (!Number.isSafeInteger(schedule.seconds) || schedule.seconds < 1) at("间隔须为正整数秒", "schedule");
+        const windows = [...schedule.windows].sort((a,b) => a.start.localeCompare(b.start));
+        if (!windows.length) at("至少填写一个窗口", "schedule");
+        windows.forEach((w,i) => {
+          if (!w.start || !w.end || w.end <= w.start) at("窗口结束时间须晚于开始时间", "schedule");
+          if (i > 0 && w.start < windows[i-1].end) at("同一入口的窗口不能重叠", "schedule");
+        });
+      }
       if (!g.edges.some(e => e.kind === "start" && e.source_node_id === k)) at("入口须连接来源或持仓起点", "edges");
       const covered = reachableNodes(g, [k]);
       for (const edge of g.edges) {

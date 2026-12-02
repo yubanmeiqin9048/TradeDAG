@@ -156,11 +156,16 @@ def open_workbench(
                 )
             return tuple(result.values())
 
-        def run_periodically(name: Worker, action: Callable[[], Literal["idle"] | None], seconds: float) -> None:
+        def run_periodically(
+            name: Worker, action: Callable[[], datetime | Literal["idle"] | None], seconds: float
+        ) -> None:
             while not stop.wait(seconds):
                 state, reason = "available", None
+                checked_at = None
                 try:
-                    if action() == "idle":
+                    outcome = action()
+                    checked_at = outcome if isinstance(outcome, datetime) else None
+                    if outcome == "idle":
                         state, reason = "idle", "暂无核对任务"
                 except Rejected:
                     state, reason = "limited", "本次动作被拒绝，下周期重新核对"
@@ -176,15 +181,16 @@ def open_workbench(
                         service=name,
                         state=state,
                         reason=reason,
-                        checked_at=clock.now() if name == "scheduler" else None,
+                        checked_at=checked_at,
                     )
                 if state == "failed":
                     return
 
-        def tick() -> None:
+        def tick() -> datetime:
             now = clock.now()
             workflows.tick(now)
             execution.expire_due_plans(now)
+            return now
 
         def reconcile() -> Literal["idle"] | None:
             with db.read() as tx:

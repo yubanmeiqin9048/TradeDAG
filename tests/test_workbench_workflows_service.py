@@ -1,7 +1,7 @@
 import pytest
 
 from contracts.common import Rejected
-from contracts.workflows import Edge, Graph, Node, PositionsNode, SourceNode, TriggerNode
+from contracts.workflows import Edge, Graph, ManualSchedule, Node, PositionsNode, SourceNode, TriggerNode
 
 
 def test_revision_retry_and_conflict(workflow_setup):
@@ -31,7 +31,7 @@ def _finished(service, rid):
 
 
 def _entry_graph(graph):
-    entry = Node("entry", 0, 0, True, TriggerNode("trigger", "手动检查"))
+    entry = Node("entry", 0, 0, True, TriggerNode("trigger", "手动检查", ManualSchedule("manual")))
     edges = tuple(
         Edge(f"start-{n.node_id}", "entry", n.node_id, "start")
         for n in graph.nodes
