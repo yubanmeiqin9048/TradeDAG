@@ -2,7 +2,7 @@
  * 枚举到界面文案与状态色的映射。状态色：live 进行中、warn 需关注、fail 失败、ok 完成、mute 中性。
  */
 import type { NodeResult, Order, Plan, Pricing, Run, ServiceStatus } from "@/api/workbench";
-import type { NodeKind } from "@/lib/graph";
+import type { NodeKind, TradeRule } from "@/lib/graph";
 
 export type Tone = "live" | "warn" | "fail" | "ok" | "mute";
 
@@ -110,12 +110,26 @@ export function resultCountText(
   return `${noun} ${r.total}${rejected}${skipped}`;
 }
 
+/** 展示顺序按交易日排列；连续竞价始终允许，其他时段对应现有规则开关。 */
+export const TRADING_SESSIONS = [
+  { id: "opening_auction", label: "开盘集合竞价", window: "09:15–09:25", note: "09:20 后不可撤单" },
+  { id: "pre_submit", label: "开盘前申报", window: "09:25–09:30", note: "暂存至 09:30 撮合，不可撤单" },
+  { id: "continuous", label: "连续竞价", window: "09:30–11:30、13:00–14:57", note: "始终允许，盘中撮合，可撤单" },
+  { id: "closing_auction", label: "收盘集合竞价", window: "14:57–15:00", note: "不可撤单" },
+] as const;
+
+/** 以现有时段开关生成展示摘要，不改变提交许可或持久化格式。 */
+export function sessionsText(rule: Pick<TradeRule, "opening_auction" | "pre_submit" | "closing_auction">): string {
+  return TRADING_SESSIONS.filter((item) => item.id === "continuous" || rule[item.id])
+    .map((item) => item.label).join("、");
+}
+
 /** 交易时段（北京时间当日秒数）。只用于提示与刷新频率，下单约束以后端为准。 */
 export function session(seconds: number, tradeDay: boolean | undefined): [string, Tone] {
   if (tradeDay === false) return ["非交易日", "mute"];
   const t = (h: number, m: number) => h * 3600 + m * 60;
-  if (seconds >= t(9, 15) && seconds < t(9, 25)) return ["集合竞价中", "live"];
-  if (seconds >= t(9, 25) && seconds < t(9, 30)) return ["开盘前撮合", "live"];
+  if (seconds >= t(9, 15) && seconds < t(9, 25)) return ["开盘集合竞价", "live"];
+  if (seconds >= t(9, 25) && seconds < t(9, 30)) return ["开盘前申报", "live"];
   if ((seconds >= t(9, 30) && seconds < t(11, 30)) || (seconds >= t(13, 0) && seconds < t(14, 57)))
     return ["连续竞价", "ok"];
   if (seconds >= t(11, 30) && seconds < t(13, 0)) return ["午间休市", "mute"];

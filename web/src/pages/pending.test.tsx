@@ -97,11 +97,27 @@ it("等待账户证据和最近过期的计划均可查阅，但不能确认", a
   const detail = within(screen.getByRole("complementary"));
   expect(await detail.findByText(/等待有效账户证据，不能重复确认/)).toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("row", { name: /已失效.*固定计划已过期/ }));
+  fireEvent.click(await closedList().findByRole("row", { name: /固定计划已过期/ }));
   expect(await detail.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
+  fireEvent.click(detail.getByRole("button", { name: "关闭详情" }));
+  expect(await detail.findByText(/等待有效账户证据，不能重复确认/)).toBeInTheDocument();
 });
+
+it("失效计划不计入待处理队列，队列为空时右栏显示运行条件", async () => {
+  mockQueue([EXPIRED]);
+
+  render(<PendingPage />);
+
+  expect(await closedList().findByRole("row", { name: /固定计划已过期/ })).toBeInTheDocument();
+  expect(screen.getByText("现在没有需要处理的事项")).toBeInTheDocument();
+  expect(within(screen.getByRole("complementary")).getByText("运行条件")).toBeInTheDocument();
+});
+
+function closedList() {
+  return within(screen.getByRole("region", { name: "最近失效计划" }));
+}
 
 it.each(["pending", "authorized"] as const)("取消 %s 计划后列表和详情保留原因", async (status) => {
   const plans: Plan[] = [{ ...WAITING, status }];
@@ -120,12 +136,12 @@ it.each(["pending", "authorized"] as const)("取消 %s 计划后列表和详情�
   fireEvent.click(detail.getByRole("button", { name: "取消计划" }));
   expect(cancel).toHaveBeenCalledWith(expect.any(String), WAITING.plan_id);
   expect(await detail.findByText("失效原因：用户已取消计划")).toBeInTheDocument();
-  expect(await screen.findByRole("row", { name: /已失效.*用户已取消计划/ })).toBeInTheDocument();
+  expect(await closedList().findByRole("row", { name: /用户已取消计划/ })).toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
   queue.unmount();
   render(<PendingPage />);
-  expect(await screen.findByRole("row", { name: /已失效.*用户已取消计划/ })).toBeInTheDocument();
+  expect(await closedList().findByRole("row", { name: /用户已取消计划/ })).toBeInTheDocument();
 });
 
 it("发送胜出时显示原单状态并定位到对应委托，即使它不在列表当前页", async () => {

@@ -22,6 +22,7 @@ import {
   type NodeConfig,
   type TradeRule,
 } from "@/lib/graph";
+import { TRADING_SESSIONS, sessionsText } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 export interface Catalog {
@@ -1156,9 +1157,42 @@ function RuleForm({
   };
   return (
     <>
+      <Section title="下单时段" aside={sessionsText(rule)}>
+        <div className="flex flex-col divide-y divide-border-soft rounded-md border border-border-soft">
+          {TRADING_SESSIONS.map((item) => (
+            <label
+              key={item.id}
+              className="flex cursor-pointer items-start gap-2 px-2.5 py-2 text-xs hover:bg-overlay/[.02]"
+            >
+              <input
+                type="checkbox"
+                aria-label={item.label}
+                className="mt-0.5"
+                checked={item.id === "continuous" || !!rule[item.id]}
+                disabled={item.id === "continuous" || book}
+                onChange={(e) => {
+                  if (item.id !== "continuous") onChange({ ...rule, [item.id]: e.target.checked });
+                }}
+              />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline justify-between gap-2">
+                  <span>{item.label}</span>
+                  <span className="font-mono text-2xs text-faint">{item.window}</span>
+                </span>
+                <span className="block text-2xs text-faint">{item.note}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        {book && (
+          <p className="text-2xs text-faint">
+            盘口档位只在连续竞价时段有效，不能用于集合竞价或预埋。
+          </p>
+        )}
+      </Section>
       <Section title="定价" aside={priceSummary(p)}>
         <Field label="价格基准">
-          <Select value={p.mode} options={MODES} onChange={setMode} />
+          <Select ariaLabel="价格基准" value={p.mode} options={MODES} onChange={setMode} />
         </Field>
         {book && (
           <Field label="档位">
@@ -1204,33 +1238,6 @@ function RuleForm({
               />
             </div>
           </Field>
-        )}
-      </Section>
-      <Section title="下单时段">
-        <div className="flex flex-col gap-2">
-          <Check
-            label="开盘集合竞价"
-            disabled={book}
-            checked={!!rule.opening_auction}
-            onChange={(opening_auction) => onChange({ ...rule, opening_auction })}
-          />
-          <Check
-            label="收盘集合竞价"
-            disabled={book}
-            checked={!!rule.closing_auction}
-            onChange={(closing_auction) => onChange({ ...rule, closing_auction })}
-          />
-          <Check
-            label="预埋提交"
-            disabled={book}
-            checked={!!rule.pre_submit}
-            onChange={(pre_submit) => onChange({ ...rule, pre_submit })}
-          />
-        </div>
-        {book && (
-          <p className="text-2xs text-faint">
-            盘口档位只在连续竞价时段有效，不能用于集合竞价或预埋。
-          </p>
         )}
       </Section>
       <Section title="执行">

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { EntryImpact } from "@/api/workbench";
+import { cn } from "@/lib/utils";
 
 const EFFECT = {
   created: "新增入口，暂停且未授权",
@@ -11,10 +12,16 @@ const EFFECT = {
 export function EntryImpactSummary({ entries, saved = false }: { entries: EntryImpact[]; saved?: boolean }) {
   const title = saved ? "已保存的入口影响" : "保存影响预览";
   return (
-    <section aria-label={title} className="space-y-1 border-t bg-muted/40 px-4 py-2 text-xs">
-      <h3 className="font-semibold">{title}</h3>
+    <section
+      aria-label={title}
+      className={cn(
+        "flex flex-none flex-wrap items-baseline gap-x-4 gap-y-1 border-b px-4 py-2 text-xs",
+        saved ? "bg-ok/[.06]" : "bg-info/[.06]",
+      )}
+    >
+      <h3 className={cn("flex-none font-semibold", saved ? "text-ok-fg" : "text-info")}>{title}</h3>
       {entries.length ? (
-        <ul className="space-y-1">
+        <ul className="flex min-w-0 flex-wrap gap-x-5 gap-y-1">
           {entries.map((entry) => (
             <li key={JSON.stringify([entry.workflow_id, entry.entry_id])}>
               <span title={`${entry.workflow_id} / ${entry.entry_id}`} className="font-medium">
@@ -24,9 +31,9 @@ export function EntryImpactSummary({ entries, saved = false }: { entries: EntryI
             </li>
           ))}
         </ul>
-      ) : <p>没有受影响的入口。</p>}
+      ) : <p className="text-muted-foreground">没有受影响的入口。</p>}
       {entries.some(e => e.change === "updated") && (
-        <p>已有轮次和计划沿用原修订、公式快照及期限。</p>
+        <p className="text-2xs text-faint">已有轮次和计划沿用原修订、公式快照及期限。</p>
       )}
     </section>
   );
@@ -51,5 +58,5 @@ export function EntryImpactPreview({ load }: { load: () => Promise<EntryImpact[]
     return () => { current = false; clearTimeout(timer); };
   }, [load]);
   if (entries) return <EntryImpactSummary entries={entries} />;
-  return <p className="border-t px-4 py-2 text-xs text-muted-foreground">{error ? `入口影响预览失败：${error}` : "正在读取受影响入口…"}</p>;
+  return <p className="flex-none border-b px-4 py-2 text-xs text-muted-foreground">{error ? `入口影响预览失败：${error}` : "正在读取受影响入口…"}</p>;
 }

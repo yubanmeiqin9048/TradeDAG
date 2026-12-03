@@ -1,9 +1,10 @@
 /**
  * 待处理首屏：回答“现在要我做什么”。
- * 汇总待确认计划、等待账户证据的计划、结果未知原单、需补证据原单、失败或超时轮次和最近失效计划；
+ * 待处理队列汇总待确认计划、等待账户证据的计划、结果未知原单、需补证据原单和失败或超时轮次；
+ * 最近失效计划不再需要操作，单独列出供查阅。
  * 用户可确认待确认计划，也可取消尚未发送的计划。
  */
-import { AlertTriangle, Check, Clock, FileSearch, Lock, XCircle } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Clock, FileSearch, Lock, X, XCircle } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 
 import { api, type Order, type Plan, type Run, type ServiceStatus, type Unit, type Workflow } from "@/api/workbench";
@@ -14,7 +15,7 @@ import { useCommand } from "@/hooks/use-command";
 import { useNow } from "@/hooks/use-now";
 import { usePoll } from "@/hooks/use-poll";
 import { UNKNOWN, beijingDateTime, beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
-import { RUN_STATUS, SEND_STATE, SERVICE, SERVICE_STATE, SIDE, pricingText, type Tone } from "@/lib/labels";
+import { RUN_STATUS, SEND_STATE, SERVICE, SERVICE_STATE, SIDE, pricingText, sessionsText, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 type PlanMode = "pending" | "authorized" | "invalid" | "submitted";
@@ -25,6 +26,7 @@ type Item =
   | { kind: "run"; id: string; run: Run };
 
 type OtherItem = Exclude<Item, { plan: Plan }>;
+type PlanItem = Extract<Item, { plan: Plan }>;
 
 const LIMIT = 200;
 const INVALID_LIMIT = 6;
@@ -131,28 +133,33 @@ export function PendingPage({ planId }: { planId?: string }) {
       planById.set(plan.plan_id, plan);
     }
   }
-  const planItems: Item[] = [...planById.values()]
+  const planItems: PlanItem[] = [...planById.values()]
     .map((plan) => ({ kind: planMode(plan, now), id: plan.plan_id, plan }))
     .sort((a, b) => {
       if (a.kind !== b.kind) return PLAN_ORDER[a.kind] - PLAN_ORDER[b.kind];
       const order = a.plan.deadline.localeCompare(b.plan.deadline);
       return a.kind === "invalid" ? -order : order;
     });
+  // 待处理队列只放仍需人工跟进的事项；失效计划不再需要操作，单独列在“最近失效计划”中供查阅。
   const items: Item[] = [
     ...planItems.filter((item) => item.kind !== "invalid"),
     ...unknown.map((order) => ({ kind: "unknown" as const, id: order.order_id, order })),
     ...runs.map((run) => ({ kind: "run" as const, id: run.run_id, run })),
     ...evidence.map((order) => ({ kind: "evidence" as const, id: order.order_id, order })),
-    ...planItems.filter((item) => item.kind === "invalid"),
   ];
+  const closed = planItems.filter((item) => item.kind === "invalid");
   const fallback = selection?.plan ? (liveSelected ?? selection.plan) : undefined;
   const current =
-    items.find((i) => i.id === selection?.id) ??
+    [...items, ...closed].find((i) => i.id === selection?.id) ??
     (fallback ? { kind: planMode(fallback, now), id: fallback.plan_id, plan: fallback } : undefined) ??
     (planId && selection?.id === planId ? undefined : items[0]);
+  // 查阅队列之外的计划时提供关闭入口，回到队列首项或运行条件。
+  const browsing = !!current && !items.some((i) => i.id === current.id);
   const readErrors = Object.values(d).filter((p) => p.error).length;
   const refreshed = d.plans.data?.refreshed_at;
   const nearest = plans[0] ? secondsLeft(plans[0].deadline, now) : undefined;
+  // 已归档单元不再参与交易，单元资金卡片只统计和展示仍在使用的单元。
+  const activeUnits = (d.units.data?.items ?? []).filter((u) => !u.archived);
 
   return (
     <div className="flex min-h-full gap-4 px-6 py-5">
@@ -180,17 +187,15 @@ export function PendingPage({ planId }: { planId?: string }) {
           </Kpi>
         </div>
 
-        <Card className="flex min-h-[320px] flex-1 flex-col overflow-hidden">
+        <Card className={cn("flex flex-col overflow-hidden", items.length ? "min-h-[280px] flex-1" : "flex-none")}>
           <CardHeader
             title={
               <>
                 待处理队列
-                <span className="inline-grid h-[17px] min-w-[18px] place-items-center rounded-[5px] border bg-overlay/5 px-1.5 text-2xs font-medium text-muted-foreground">
-                  {items.length}
-                </span>
+                <Count value={items.length} />
               </>
             }
-            hint="待确认计划按截止时间升序"
+            hint="需要人工跟进的计划、原单与轮次 · 待确认计划按截止时间升序"
             aside={
               readErrors ? (
                 <span className="text-warn-fg">{readErrors} 项读取失败，显示上次数据</span>
@@ -200,7 +205,7 @@ export function PendingPage({ planId }: { planId?: string }) {
             }
           />
           <div className="min-h-0 flex-1 overflow-auto">
-            <table className="w-full table-fixed border-collapse text-xs">
+            {!!items.length && <table className="w-full table-fixed border-collapse text-xs">
               <colgroup>
                 <col className="w-[76px]" />
                 <col className="w-[112px]" />
@@ -234,60 +239,129 @@ export function PendingPage({ planId }: { planId?: string }) {
                   />
                 ))}
               </tbody>
-            </table>
+            </table>}
             {!items.length && (
-              <div className="grid h-40 place-items-center text-xs text-faint">
-                {d.plans.loading ? "读取中…" : readErrors ? "读取失败，暂时无法确认是否有待处理事项" : "现在没有需要处理的事项"}
+              <div className="flex h-36 flex-col items-center justify-center gap-2 text-center">
+                <span
+                  className={cn(
+                    "grid size-8 place-items-center rounded-full border",
+                    readErrors ? "border-warn/25 bg-warn/10 text-warn-fg" : "border-ok/25 bg-ok/10 text-ok-fg",
+                  )}
+                >
+                  {readErrors ? <AlertTriangle className="size-4" /> : <Check className="size-4" strokeWidth={2.4} />}
+                </span>
+                <p className="text-xs font-medium text-body">
+                  {d.plans.loading ? "读取中…" : readErrors ? "读取失败，暂时无法确认是否有待处理事项" : "现在没有需要处理的事项"}
+                </p>
+                <p className="text-2xs text-faint">新的待确认计划、结果未知原单或失败轮次会出现在这里</p>
               </div>
             )}
           </div>
-          <footer className="flex h-11 flex-none items-center justify-between border-t px-4 text-2xs text-faint">
-            <span>
-              共 {items.length} 项 · <b className="font-medium text-muted-foreground">{plans.length} 项待确认</b>
-              ，仅待确认计划可在右侧详情提交
-            </span>
-            <span>计划内容只读 · 确认不可改价改量</span>
-          </footer>
+          {!!items.length && (
+            <footer className="flex h-10 flex-none items-center justify-between border-t px-4 text-2xs text-faint">
+              <span>
+                共 {items.length} 项 · <b className="font-medium text-muted-foreground">{plans.length} 项待确认</b>
+                ，仅待确认计划可在右侧详情提交
+              </span>
+              <span>计划内容只读 · 确认不可改价改量</span>
+            </footer>
+          )}
+        </Card>
+
+        <Card aria-label="最近失效计划" className="flex flex-none flex-col overflow-hidden">
+          <CardHeader
+            title={
+              <>
+                最近失效计划
+                <Count value={closed.length} />
+              </>
+            }
+            hint="已过期、已取消或因故失效，无需处理，仅供查阅"
+            aside={`读取于 ${beijingTime(d.expired.data?.refreshed_at)}`}
+          />
+          {closed.length ? (
+            <table className="w-full table-fixed border-collapse text-xs">
+              <colgroup>
+                <col className="w-[76px]" />
+                <col className="w-[150px]" />
+                <col className="w-[34%]" />
+                <col />
+                <col className="w-[150px]" />
+              </colgroup>
+              <tbody>
+                {closed.map((item) => (
+                  <ClosedRow
+                    key={item.id}
+                    plan={item.plan}
+                    now={now}
+                    selected={current?.id === item.id}
+                    onSelect={() => setSelection({ id: item.id, plan: item.plan })}
+                    unitName={unitName}
+                  />
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="py-5 text-center text-2xs text-faint">
+              {d.expired.loading ? "读取中…" : "近期没有失效计划"}
+            </p>
+          )}
         </Card>
 
         <div className="grid flex-none grid-cols-[1.6fr_1fr] gap-4">
           <Card className="flex flex-col overflow-hidden">
             <CardHeader title="最近轮次" aside={`读取于 ${beijingTime(d.recent.data?.refreshed_at)}`} />
-            <div className="px-4 py-1">
+            <div className="py-1">
               {(d.recent.data?.items ?? []).slice(0, 4).map((r) => {
                 const [label, tone] = RUN_STATUS[r.status];
                 return (
-                  <div key={r.run_id} className="flex h-11 items-center gap-2.5 border-t border-border-soft first:border-t-0">
-                    <span className="w-24 flex-none truncate text-xs font-medium">{wfName(r.workflow_id)}</span>
+                  <a
+                    key={r.run_id}
+                    href={`#/workflows/${encodeURIComponent(r.workflow_id)}/runs/${encodeURIComponent(r.run_id)}`}
+                    title="查看轮次详情"
+                    className="group flex h-11 items-center gap-2.5 border-t border-border-soft px-4 first:border-t-0 hover:bg-overlay/[.02]"
+                  >
+                    <span className="w-28 flex-none truncate text-xs font-medium text-body">{wfName(r.workflow_id)}</span>
                     <span className="w-14 flex-none text-2xs text-muted-foreground">{shortId(r.run_id, "#")}</span>
                     <span className="min-w-0 truncate text-2xs text-faint">
-                      {beijingTime(r.started_at)} 开始 · {r.ended_at ? `${beijingTime(r.ended_at)} 结束` : `截止 ${beijingTime(r.deadline)}`}
+                      {deadlineText(r.started_at, now)} 开始 ·{" "}
+                      {r.ended_at ? `${beijingTime(r.ended_at)} 结束` : `截止 ${beijingTime(r.deadline)}`}
                     </span>
                     <Badge tone={tone} dot={tone === "live"} className="ml-auto flex-none">
                       {label}
                     </Badge>
-                  </div>
+                    <ChevronRight className="size-3.5 flex-none text-faint opacity-0 transition-opacity group-hover:opacity-100" />
+                  </a>
                 );
               })}
               {d.recent.data && !d.recent.data.items.length && <p className="py-6 text-center text-2xs text-faint">暂无轮次</p>}
             </div>
           </Card>
           <Card className="flex flex-col overflow-hidden">
-            <CardHeader title="单元资金" aside={`${d.units.data?.items.length ?? 0} 个单元`} />
-            <div className="flex flex-col gap-2.5 px-4 py-3">
-              {(d.units.data?.items ?? [])
-                .filter((u) => !u.archived)
-                .slice(0, 3)
-                .map((u) => (
-                  <UnitLine key={u.unit_id} unit={u} />
-                ))}
-              {d.units.data && !d.units.data.items.some((u) => !u.archived) && (
+            <CardHeader
+              title="单元资金"
+              aside={
+                <a href="#/units" className="text-info hover:underline">
+                  {activeUnits.length} 个单元 · 管理
+                </a>
+              }
+            />
+            <div className="flex flex-col gap-3 px-4 py-3 [&>*+*]:border-t [&>*+*]:border-border-soft [&>*+*]:pt-3">
+              {activeUnits.slice(0, 3).map((u) => (
+                <UnitLine key={u.unit_id} unit={u} />
+              ))}
+              {d.units.data && !activeUnits.length && (
                 <p className="py-3 text-center text-2xs text-faint">
                   尚无交易单元 ·{" "}
                   <a href="#/units" className="text-info hover:underline">
                     创建单元
                   </a>
                 </p>
+              )}
+              {activeUnits.length > 3 && (
+                <a href="#/units" className="text-center text-2xs text-info hover:underline">
+                  另有 {activeUnits.length - 3} 个单元，查看全部
+                </a>
               )}
             </div>
           </Card>
@@ -303,6 +377,7 @@ export function PendingPage({ planId }: { planId?: string }) {
             now={now}
             unit={d.units.data?.items.find((u) => u.unit_id === current.plan.position.unit_id)}
             wfName={wfName}
+            onClose={browsing ? () => setSelection(undefined) : undefined}
             onStart={() => setSelection({ id: current.id, plan: current.plan })}
             onDone={(result) => {
               if (result) setSelection((selected) => selected?.id === result.plan_id ? { id: result.plan_id, plan: result } : selected);
@@ -314,7 +389,7 @@ export function PendingPage({ planId }: { planId?: string }) {
             }}
           />
         ) : current ? (
-          <OtherDetail item={current} wfName={wfName} unitName={unitName} />
+          <OtherDetail key={current.id} item={current} wfName={wfName} />
         ) : planId && selection?.id === planId ? (
           <p className="p-4 text-xs">{tracked.error?.problem.message ?? "正在读取指定计划…"}</p>
         ) : (
@@ -331,6 +406,64 @@ function beijingDay(iso: string): string {
 
 function countdown(s: number): string {
   return s >= 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s} 秒`;
+}
+
+/** 带北京时间日期判断的时刻：与当前同属北京时间同一天时只显示时刻，否则带上月日。 */
+function deadlineText(iso: string, now: number): string {
+  return beijingDay(iso) === beijingDay(new Date(now).toISOString()) ? beijingTime(iso) : beijingDateTime(iso);
+}
+
+function Count({ value }: { value: number }) {
+  return (
+    <span className="inline-grid h-[17px] min-w-[18px] place-items-center rounded-[5px] border bg-overlay/5 px-1.5 text-2xs font-medium text-muted-foreground">
+      {value}
+    </span>
+  );
+}
+
+/** 失效计划只读行：弱化配色，不显示倒计时，原因直接写在行内。 */
+function ClosedRow({
+  plan: p,
+  now,
+  selected,
+  onSelect,
+  unitName,
+}: {
+  plan: Plan;
+  now: number;
+  selected: boolean;
+  onSelect: () => void;
+  unitName: (id: string) => string;
+}) {
+  return (
+    <tr
+      onClick={onSelect}
+      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onSelect())}
+      tabIndex={0}
+      aria-selected={selected}
+      className={cn(
+        "cursor-pointer text-muted-foreground outline-none hover:bg-overlay/[.02] focus-visible:bg-overlay/[.03] [&>td]:h-10 [&>td]:border-b [&>td]:border-border-soft [&>td]:px-2.5 [&:last-child>td]:border-b-0",
+        selected && "[&>td]:bg-primary/7 [&>td:first-child]:shadow-[inset_2px_0_0_var(--primary)]",
+      )}
+    >
+      <td>
+        <span className="text-[11.5px] font-semibold tracking-wide text-muted-foreground">{shortId(p.plan_id, "P-")}</span>
+      </td>
+      <td className="truncate">{unitName(p.position.unit_id)}</td>
+      <td className="truncate">
+        <b className={cn("font-semibold opacity-75", p.side === "buy" ? "text-buy" : "text-sell")}>{SIDE[p.side]}</b>{" "}
+        <span className="text-body">
+          {p.position.security.market}
+          {p.position.security.code}
+        </span>{" "}
+        · {shares(p.shares)} 股
+      </td>
+      <td className="truncate text-2xs text-faint" title={planNote(p, "invalid", now)}>
+        {planNote(p, "invalid", now)}
+      </td>
+      <td className="text-right font-mono text-2xs whitespace-nowrap text-faint tabular-nums">截止 {deadlineText(p.deadline, now)}</td>
+    </tr>
+  );
 }
 
 function Kpi({
@@ -493,8 +626,12 @@ function UnitLine({ unit }: { unit: Unit }) {
         </span>
       </div>
       <div className="mt-1 flex justify-between text-2xs text-faint">
-        <span>现金 <b className="font-semibold text-foreground">{yuan(unit.cash)}</b></span>
-        <span>预占 <b className="font-semibold text-foreground">{yuan(unit.reserved_cash)}</b></span>
+        <span>
+          现金 <b className="font-semibold text-foreground">{yuan(unit.cash)}</b> 元
+        </span>
+        <span>
+          预占 <b className="font-semibold text-foreground">{yuan(unit.reserved_cash)}</b> 元
+        </span>
       </div>
       <div className="mt-1.5 grid gap-[3px]" style={{ gridTemplateColumns: `repeat(${Math.max(max, 1)}, 1fr)` }}>
         {Array.from({ length: max }, (_, i) => (
@@ -512,6 +649,7 @@ function PlanDetail({
   now,
   unit,
   wfName,
+  onClose,
   onStart,
   onDone,
 }: {
@@ -520,6 +658,7 @@ function PlanDetail({
   now: number;
   unit: Unit | undefined;
   wfName: (id: string) => string;
+  onClose?: () => void;
   onStart: () => void;
   onDone: (plan?: Plan) => void;
 }) {
@@ -573,6 +712,17 @@ function PlanDetail({
               <>剩余 <b className="text-[13px] font-semibold">{countdown(left)}</b></>
             )}
           </span>
+          {onClose && (
+            <button
+              type="button"
+              aria-label="关闭详情"
+              title="关闭详情"
+              onClick={onClose}
+              className="-mr-1.5 grid size-6 place-items-center rounded-md text-faint hover:bg-overlay/5 hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
         </div>
         <h2 className="mt-2 text-lg leading-snug font-semibold">
           <span className={plan.side === "buy" ? "text-buy" : "text-sell"}>{SIDE[plan.side]}</span>{" "}
@@ -583,7 +733,7 @@ function PlanDetail({
         </h2>
         <p className="mt-0.5 text-2xs text-faint">
           {batch.data ? wfName(batch.data.workflow_id) : "读取批次…"} · {unit?.config.name ?? UNKNOWN} · 截止{" "}
-          {beijingTime(plan.deadline)}
+          {deadlineText(plan.deadline, now)}
         </p>
         <div className="mt-3 grid grid-cols-3 border-t border-border-soft pt-3 [&>div+div]:border-l [&>div+div]:border-border-soft [&>div+div]:pl-3">
           <Stat label="限价" value={decimal(plan.limit_price)} unit="元/股" />
@@ -602,9 +752,7 @@ function PlanDetail({
           <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5">
             <Kv k="定价" v={pricingText(plan.rule.pricing)} />
             <Kv k="确认方式" v={manual ? "人工" : "自动"} />
-            <Kv k="开盘竞价" v={plan.rule.opening_auction ? "参与" : "不参与"} />
-            <Kv k="收盘竞价" v={plan.rule.closing_auction ? "参与" : "不参与"} />
-            <Kv k="预埋单" v={plan.rule.pre_submit ? "是" : "否"} />
+            <Kv k="允许时段" v={sessionsText(plan.rule)} />
             <Kv k="优先级" v={String(plan.rule.priority)} />
           </dl>
         </section>
@@ -694,70 +842,97 @@ function PlanDetail({
             {cancel.pending ? "取消中…" : cancel.uncertain ? "按原身份重试取消" : "取消计划"}
           </Button>
         )}
-        <p className="text-center text-2xs text-faint">
-          {actionable && "超时未确认将自动失效 · "}
-          截止 {beijingTime(plan.deadline)}
-        </p>
+        {actionable && (
+          <p className="text-center text-2xs text-faint">超时未确认将自动失效 · 截止 {beijingTime(plan.deadline)}</p>
+        )}
       </div>
     </>
   );
 }
 
-function OtherDetail({
-  item,
-  wfName,
-  unitName,
-}: {
-  item: OtherItem;
-  wfName: (id: string) => string;
-  unitName: (id: string) => string;
-}) {
+/** 原单和轮次的右栏详情，版式与计划详情一致：头部摘要、只读字段、底部操作。 */
+function OtherDetail({ item, wfName }: { item: OtherItem; wfName: (id: string) => string }) {
   const query = useCommand(api.queryOrder);
   if (item.kind === "run") {
     const r = item.run;
     return (
-      <div className="flex flex-col gap-3 px-[18px] py-4">
-        <Badge tone="fail" className="self-start">轮次{RUN_STATUS[r.status][0]}</Badge>
-        <h2 className="text-lg font-semibold">{wfName(r.workflow_id)}</h2>
-        <dl className="grid gap-1.5">
-          <Kv k="轮次" v={shortId(r.run_id, "#")} />
-          <Kv k="开始" v={beijingTime(r.started_at)} />
-          <Kv k="截止" v={beijingTime(r.deadline)} />
-          <Kv k="结束" v={beijingTime(r.ended_at)} />
-        </dl>
-        <a href={`#/workflows/${r.workflow_id}/runs/${r.run_id}`} className="text-xs text-info hover:underline">
-          查看轮次详情 →
-        </a>
-      </div>
+      <>
+        <div className="flex-none border-b px-[18px] pt-4 pb-3.5">
+          <div className="flex items-center gap-2">
+            <Badge tone="fail">轮次{RUN_STATUS[r.status][0]}</Badge>
+            <span className="text-2xs text-muted-foreground">{shortId(r.run_id, "#")}</span>
+          </div>
+          <h2 className="mt-2 text-lg leading-snug font-semibold">{wfName(r.workflow_id)}</h2>
+          <p className="mt-0.5 text-2xs text-faint">轮次未正常完成，各节点原因见轮次详情</p>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto px-[18px] py-3">
+          <SectionTitle tag="只读">时间</SectionTitle>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+            <Kv k="开始" v={beijingTime(r.started_at)} />
+            <Kv k="结束" v={beijingTime(r.ended_at)} />
+            <Kv k="截止" v={beijingTime(r.deadline)} />
+          </dl>
+        </div>
+        <div className="flex flex-none flex-col border-t px-[18px] pt-3 pb-3.5">
+          <DetailLink href={`#/workflows/${encodeURIComponent(r.workflow_id)}/runs/${encodeURIComponent(r.run_id)}`}>
+            查看轮次详情
+          </DetailLink>
+        </div>
+      </>
     );
   }
   const o = item.order;
-  void unitName;
+  const isUnknown = item.kind === "unknown";
   return (
-    <div className="flex flex-1 flex-col gap-3 px-[18px] py-4">
-      <Badge tone="warn" className="self-start">{item.kind === "unknown" ? "结果未知" : "需补证据"}</Badge>
-      <h2 className="text-lg font-semibold">原单 {shortId(o.order_id, "O-")}</h2>
-      <dl className="grid gap-1.5">
-        <Kv k="计划" v={shortId(o.plan_id, "P-")} />
-        <Kv k="发送" v={SEND_STATE[o.send_state]} />
-        <Kv k="券商编号" v={o.external_order_id ?? UNKNOWN} />
-        <Kv k="已成交" v={`${shares(o.filled_shares)} 股`} />
-        <Kv k="成交金额" v={`${yuan(o.filled_amount)} 元`} />
-        <Kv k="计算费用" v={`${yuan(o.calculated_fee)} 元`} />
-      </dl>
-      <div className="mt-auto flex flex-col gap-2">
-        {query.error && <p role="alert" className="text-2xs text-fail-fg">{query.error.problem.message}</p>}
-        {item.kind === "unknown" ? (
+    <>
+      <div className="flex-none border-b px-[18px] pt-4 pb-3.5">
+        <div className="flex items-center gap-2">
+          <Badge tone="warn">{isUnknown ? "结果未知" : "需补证据"}</Badge>
+          <span className="text-2xs text-muted-foreground">计划 {shortId(o.plan_id, "P-")}</span>
+        </div>
+        <h2 className="mt-2 text-lg leading-snug font-semibold">原单 {shortId(o.order_id, "O-")}</h2>
+        <p className="mt-0.5 text-2xs text-faint">
+          {isUnknown ? "原单可能已发送，只按原身份查询核对，不会重发" : "已有成交但缺少成交明细，需补录证据后才能入账"}
+        </p>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto px-[18px] py-3">
+        <SectionTitle tag="只读">原单状态</SectionTitle>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+          <Kv k="发送" v={SEND_STATE[o.send_state]} />
+          <Kv k="券商编号" v={o.external_order_id ?? UNKNOWN} />
+          <Kv k="已成交" v={`${shares(o.filled_shares)} 股`} />
+          <Kv k="成交金额" v={`${yuan(o.filled_amount)} 元`} />
+          <Kv k="计算费用" v={`${yuan(o.calculated_fee)} 元`} />
+        </dl>
+      </div>
+      <div className="flex flex-none flex-col gap-2 border-t px-[18px] pt-3 pb-3.5">
+        {query.error && (
+          <p role="alert" className="rounded-md border border-destructive/35 bg-destructive/12 px-3 py-2 text-2xs text-fail-fg">
+            {query.error.problem.message}
+          </p>
+        )}
+        {isUnknown && (
           <Button variant="primary" size="lg" disabled={query.pending} onClick={() => query.run(o.order_id)}>
             {query.pending ? "查询中…" : "按原身份查询"}
           </Button>
-        ) : (
-          <a href="#/execution" className="text-center text-xs text-info hover:underline">
-            到执行与核对补录证据 →
-          </a>
         )}
+        <DetailLink href={`#/execution/orders/${encodeURIComponent(o.order_id)}`}>
+          {isUnknown ? "在执行与核对中查看原单" : "到执行与核对补录证据"}
+        </DetailLink>
       </div>
-    </div>
+    </>
+  );
+}
+
+function DetailLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a
+      href={href}
+      className="flex h-9 items-center justify-center gap-1 rounded-md border bg-secondary text-[12.5px] font-medium text-body hover:bg-accent"
+    >
+      {children}
+      <ChevronRight className="size-3.5" />
+    </a>
   );
 }
 

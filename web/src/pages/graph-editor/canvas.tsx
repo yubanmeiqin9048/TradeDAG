@@ -1,20 +1,37 @@
 /**
  * 图画布：拖动节点改坐标，从右侧端口拖到另一节点建立连线，点击节点或连线选中。
- * 拖动空白处平移，Ctrl+滚轮或左下角按钮缩放，「适应」把整张图收进视口。
+ * 拖动空白处平移，Ctrl+滚轮或右下角按钮缩放，「适应」把整张图收进视口。
+ * 只读时（无拖动与连线回调）画布按图的包围盒收紧并在视口内居中。
  * 坐标只用于展示，不决定执行次序或优先级。
  */
-import { Maximize, Minus, Plus } from "lucide-react";
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  Briefcase,
+  Database,
+  Funnel,
+  ListOrdered,
+  Maximize,
+  Merge,
+  Minus,
+  Plus,
+  Scissors,
+  Zap,
+  type LucideIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { connectionKind, isStart, isTerminal, type Graph } from "@/lib/graph";
+import { connectionKind, isTerminal, type Graph } from "@/lib/graph";
 import type { Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
-export const NODE_W = 164;
+export const NODE_W = 172;
 export const NODE_H = 56;
 const GRID = 8;
 const PAD = 160;
+/** 只读画布在图包围盒四周留的边距（px），容纳节点上方的结果徽标。 */
+const MARGIN = 32;
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 1.5;
 
@@ -27,12 +44,30 @@ const snap = (v: number) => Math.max(0, Math.round(v / GRID) * GRID);
 const clamp = (z: number) =>
   Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(z * 100) / 100));
 
-/** 节点类别色条：来源蓝、处理灰、买入红、卖出绿（A 股习惯）。 */
-function stripe(kind: string): string {
-  if (kind === "buy") return "before:bg-buy";
-  if (kind === "sell") return "before:bg-sell";
-  if (isStart(kind as never)) return "before:bg-info";
-  return "before:bg-faint/60";
+const NEUTRAL = "bg-overlay/[.06] text-muted-foreground";
+
+/** 节点类别的图标与色调：入口琥珀、起点蓝、处理中性、买入红、卖出绿（A 股习惯）。 */
+const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string }> = {
+  trigger: { icon: Zap, tone: "bg-warn/14 text-warn-fg" },
+  source: { icon: Database, tone: "bg-info/12 text-info" },
+  positions: { icon: Briefcase, tone: "bg-info/12 text-info" },
+  filter: { icon: Funnel, tone: NEUTRAL },
+  set: { icon: Merge, tone: NEUTRAL },
+  sort: { icon: ListOrdered, tone: NEUTRAL },
+  take: { icon: Scissors, tone: NEUTRAL },
+  buy: { icon: ArrowUpRight, tone: "bg-buy/12 text-buy" },
+  sell: { icon: ArrowDownRight, tone: "bg-sell/12 text-sell" },
+};
+
+/** 节点类别图标块，画布、节点面板与结果表共用同一套视觉。 */
+export function KindIcon({ kind, className }: { kind: string; className?: string }) {
+  const visual = KIND_VISUAL[kind] ?? { icon: Funnel, tone: NEUTRAL };
+  const Icon = visual.icon;
+  return (
+    <span aria-hidden className={cn("grid size-7 flex-none place-items-center rounded-md", visual.tone, className)}>
+      <Icon className="size-3.5" strokeWidth={2} />
+    </span>
+  );
 }
 
 /** 连线贝塞尔曲线；目标在左侧（往回连）时控制点只按纵向距离外伸，避免大幅斜穿画布。 */
@@ -68,6 +103,8 @@ export function Canvas({
   onConnect?: (source: string, target: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  /** 外层容器：尺寸不受滚动条影响，作为适应与铺底的视口尺寸来源。 */
+  const frameRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
   const [drag, setDrag] = useState<{ id: string; dx: number; dy: number }>();
   const [link, setLink] = useState<{ from: string; x: number; y: number }>();
@@ -78,17 +115,26 @@ export function Canvas({
     st: number;
     moved: boolean;
   }>();
-  const left = Math.min(0, ...graph.nodes.map(n => n.x));
-  const top = Math.min(0, ...graph.nodes.map(n => n.y));
-  const nodes = left || top
-    ? graph.nodes.map(n => ({ ...n, x: n.x - left, y: n.y - top }))
-    : graph.nodes;
+  const readOnly = !onMove && !onConnect;
+  const xs = graph.nodes.map(n => n.x);
+  const ys = graph.nodes.map(n => n.y);
+  const minX = xs.length ? Math.min(...xs) : 0;
+  const minY = ys.length ? Math.min(...ys) : 0;
+  const boxW = xs.length ? Math.max(...xs) + NODE_W - minX : 0;
+  const boxH = ys.length ? Math.max(...ys) + NODE_H - minY : 0;
+  // 视图偏移只影响显示：渲染坐标 = 图坐标 + origin，保存的坐标不变。
+  // 查看与编辑共用同一套偏移与适应规则，切换模式时图的位置和缩放保持一致。
+  const [origin, setOrigin] = useState(() => ({ x: MARGIN - minX, y: MARGIN - minY }));
+  const [view, setView] = useState({ w: 0, h: 0 });
+  const nodes = graph.nodes.map(n => ({ ...n, x: n.x + origin.x, y: n.y + origin.y }));
   const byId = new Map(nodes.map((n) => [n.node_id, n]));
-  const width = Math.max(720, ...nodes.map((n) => n.x + NODE_W + PAD));
-  const height = Math.max(360, ...nodes.map((n) => n.y + NODE_H + PAD));
+  // 平时只在最远节点外留边距并至少铺满视口；拖动节点时临时多留空间，便于往右下拖出。
+  const room = drag ? PAD : MARGIN;
+  const width = Math.max(Math.floor(view.w / zoom), ...nodes.map((n) => n.x + NODE_W + room));
+  const height = Math.max(Math.floor(view.h / zoom), ...nodes.map((n) => n.y + NODE_H + room));
 
-  /** 指针位置换算为图坐标（已除去缩放）。 */
-  const at = (e: PointerEvent) => {
+  /** 指针位置换算为渲染坐标（已除去缩放与滚动）。 */
+  const atView = (e: PointerEvent) => {
     const el = ref.current!;
     const r = el.getBoundingClientRect();
     return {
@@ -96,12 +142,18 @@ export function Canvas({
       y: (e.clientY - r.top + el.scrollTop) / zoom,
     };
   };
+  /** 指针位置换算为图坐标。 */
+  const at = (e: PointerEvent) => {
+    const p = atView(e);
+    return { x: p.x - origin.x, y: p.y - origin.y };
+  };
 
   /** 以视口内 (cx, cy) 为中心缩放，保持该点下的内容不动。 */
   const zoomAt = (next: number, cx?: number, cy?: number) => {
     const el = ref.current;
     const z = clamp(next);
     if (!el || z === zoom) return;
+    manualZoom.current = true;
     const px = cx ?? el.clientWidth / 2;
     const py = cy ?? el.clientHeight / 2;
     const gx = (el.scrollLeft + px) / zoom;
@@ -110,24 +162,56 @@ export function Canvas({
     requestAnimationFrame(() => el.scrollTo(gx * z - px, gy * z - py));
   };
 
+  /**
+   * 适应：缩放到整张图放得下（不放大超过 100%），并把图的包围盒放在视口正中。
+   * 视口尺寸取外层容器而不是滚动区：滚动条出现或消失会改变滚动区可用宽高，
+   * 若以它为准会形成「适应 → 出现滚动条 → 尺寸变化 → 再适应」的循环抖动。
+   * 缩放比与偏移都向下取整，保证内容不超出视口、不产生滚动条。
+   */
   const fit = () => {
+    const box = frameRef.current;
     const el = ref.current;
-    if (!el || !nodes.length || !el.clientWidth || !el.clientHeight) return;
-    const x0 = Math.min(...nodes.map((n) => n.x)) - 24;
-    const y0 = Math.min(...nodes.map((n) => n.y)) - 24;
-    const x1 = Math.max(...nodes.map((n) => n.x)) + NODE_W + 24;
-    const y1 = Math.max(...nodes.map((n) => n.y)) + NODE_H + 24;
-    const z = Math.min(
-      1,
-      clamp(Math.min(el.clientWidth / (x1 - x0), el.clientHeight / (y1 - y0))),
-    );
+    if (!box || !el || !box.clientWidth || !box.clientHeight) return;
+    const vw = box.clientWidth;
+    const vh = box.clientHeight;
+    lastSize.current = { w: vw, h: vh };
+    setView({ w: vw, h: vh });
+    if (!graph.nodes.length) return;
+    const ratio = Math.min(vw / (boxW + 2 * MARGIN), vh / (boxH + 2 * MARGIN));
+    const z = Math.min(1, Math.max(MIN_ZOOM, Math.floor(ratio * 100) / 100));
+    const x = Math.floor(Math.max(MARGIN, (vw / z - boxW) / 2) - minX);
+    const y = Math.floor(Math.max(MARGIN, (vh / z - boxH) / 2) - minY);
     setZoom(z);
-    requestAnimationFrame(() => el.scrollTo(Math.max(0, x0) * z, Math.max(0, y0) * z));
+    setOrigin((o) => (o.x === x && o.y === y ? o : { x, y }));
+    requestAnimationFrame(() => el.scrollTo(0, 0));
   };
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
+  // 用户手动缩放后不再自动适应，避免打断查看。
+  const manualZoom = useRef(false);
+  // 上次适应时的外层尺寸；尺寸没变的通知直接忽略。
+  const lastSize = useRef({ w: 0, h: 0 });
 
-  // 打开时若整张图放不下，先缩到能看全（不会放大）。
+  // 打开时若整张图放不下，先缩到能看全（不会放大），并居中。
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(fit, []);
+
+  // 外层尺寸变化（如展开或收起结果抽屉、窗口缩放）时：查看模式重新适应；
+  // 编辑模式只更新铺底尺寸，不移动正在编辑的图。
+  useEffect(() => {
+    const box = frameRef.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const w = box.clientWidth;
+      const h = box.clientHeight;
+      if (!w || !h || (w === lastSize.current.w && h === lastSize.current.h)) return;
+      lastSize.current = { w, h };
+      if (readOnly && !manualZoom.current) fitRef.current();
+      else setView({ w, h });
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [readOnly]);
 
   // Ctrl+滚轮缩放；需要非被动监听才能阻止浏览器整页缩放。
   const zoomRef = useRef(zoomAt);
@@ -157,12 +241,12 @@ export function Canvas({
   };
 
   return (
-    <div className="relative h-full min-h-0">
+    <div ref={frameRef} className="relative h-full min-h-0 overflow-hidden">
       <div
         ref={ref}
         className={cn(
-          "h-full overflow-auto bg-inset [background-image:radial-gradient(var(--border)_1px,transparent_1px)] [background-size:16px_16px]",
-          pan?.moved && "cursor-grabbing",
+          "h-full overflow-auto bg-inset [background-image:radial-gradient(var(--slot)_1.2px,transparent_1.2px)] [background-size:18px_18px]",
+         pan?.moved && "cursor-grabbing",
         )}
         onPointerMove={(e) => {
           if (pan) {
@@ -173,9 +257,13 @@ export function Canvas({
             ref.current!.scrollTo(pan.sl - dx, pan.st - dy);
             return;
           }
-          const p = at(e);
-          if (drag) onMove?.(drag.id, snap(p.x - drag.dx), snap(p.y - drag.dy));
-          else if (link) setLink({ ...link, x: p.x, y: p.y });
+          if (drag) {
+            const p = at(e);
+            // 渲染坐标不能为负：图坐标下限取 0 与视图左上边界中较大者。
+            const x = Math.max(snap(p.x - drag.dx), Math.ceil(-origin.x / GRID) * GRID);
+            const y = Math.max(snap(p.y - drag.dy), Math.ceil(-origin.y / GRID) * GRID);
+            onMove?.(drag.id, x, y);
+          } else if (link) setLink({ ...link, ...atView(e) });
         }}
         onPointerUp={end}
         onPointerLeave={end}
@@ -207,7 +295,7 @@ export function Canvas({
             <svg
               width={width}
               height={height}
-              className="pointer-events-none absolute top-0 left-0"
+              className="pointer-events-none absolute top-0 left-0 overflow-visible"
             >
               {graph.edges.map((e) => {
                 const a = byId.get(e.source_node_id);
@@ -230,14 +318,15 @@ export function Canvas({
                     <path
                       d={d}
                       fill="none"
-                      strokeWidth={on ? 2.5 : 1.75}
-                      strokeDasharray={e.kind === "start" ? "6 3" : undefined}
+                      strokeLinecap="round"
+                      strokeWidth={on ? 2.5 : 1.6}
+                      strokeDasharray={e.kind === "start" ? "5 4" : undefined}
                       className={cn(
                         bad
                           ? "stroke-destructive"
                           : on
                             ? "stroke-primary"
-                            : "stroke-muted-foreground",
+                            : "stroke-muted-foreground/70",
                       )}
                     />
                   </g>
@@ -263,25 +352,26 @@ export function Canvas({
                 selection && "node" in selection && selection.node === n.node_id;
               const bad = flagged?.has(n.node_id);
               const res = overlay?.get(n.node_id);
+              const muted = res?.tone === "mute" && !res.count;
               return (
                 <div
                   key={n.node_id}
                   style={{ left: n.x, top: n.y, width: NODE_W, height: NODE_H }}
                   className={cn(
-                    "absolute flex touch-none flex-col justify-center gap-0.5 rounded-md border border-input bg-card pr-3 pl-4 shadow-md shadow-black/30 select-none",
-                    onMove && "cursor-grab hover:border-muted-foreground/60 active:cursor-grabbing",
-                    "before:absolute before:inset-y-2 before:left-1.5 before:w-[3px] before:rounded-full before:content-['']",
-                    stripe(kind),
-                    !n.enabled && "opacity-50",
+                    "absolute flex touch-none items-center gap-2.5 rounded-lg border bg-card pr-3 pl-2.5 shadow-[0_1px_2px_rgb(15_23_42/.06),0_2px_8px_rgb(15_23_42/.05)] transition-[border-color,box-shadow] select-none dark:shadow-[0_1px_2px_rgb(0_0_0/.4),0_4px_14px_rgb(0_0_0/.25)]",
+                    onSelect && "cursor-pointer hover:border-input",
+                    onMove && "cursor-grab active:cursor-grabbing",
+                    !n.enabled && "border-dashed opacity-55",
+                    muted && "opacity-60",
                     bad && "border-destructive/70",
-                    on && "ring-2 ring-primary/70",
+                    on && "border-primary/70 ring-3 ring-primary/20",
                     link && link.from !== n.node_id && connectionKind(byId.get(link.from)!.config.kind,kind) && "border-primary/60",
                   )}
                   onPointerDown={(e) => {
                     e.stopPropagation();
                     if (onMove) {
                       const p = at(e);
-                      setDrag({ id: n.node_id, dx: p.x - n.x, dy: p.y - n.y });
+                      setDrag({ id: n.node_id, dx: p.x - (n.x - origin.x), dy: p.y - (n.y - origin.y) });
                     }
                     onSelect?.({ node: n.node_id });
                   }}
@@ -290,16 +380,19 @@ export function Canvas({
                   }
                 >
                   {kind !== "trigger" && (
-                    <span className="absolute top-1/2 -left-[6px] size-3 -translate-y-1/2 rounded-full border-2 border-input bg-inset" />
+                    <span className="absolute top-1/2 -left-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 border-input bg-card" />
                   )}
-                  <span className="flex items-center gap-1.5 text-xs font-semibold">
-                    {kindName(kind)}
-                    {!n.enabled && (
-                      <span className="text-2xs font-normal text-faint">已停用</span>
-                    )}
-                  </span>
-                  <span className="truncate text-2xs text-muted-foreground">
-                    {summary(n.node_id)}
+                  <KindIcon kind={kind} />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="flex items-center gap-1.5 text-xs leading-tight font-semibold">
+                      {kindName(kind)}
+                      {!n.enabled && (
+                        <span className="text-2xs font-normal text-faint">已停用</span>
+                      )}
+                    </span>
+                    <span className="truncate text-2xs leading-tight text-muted-foreground">
+                      {summary(n.node_id)}
+                    </span>
                   </span>
                   {res && (
                     <span
@@ -307,22 +400,29 @@ export function Canvas({
                       title={res.title}
                     >
                       {res.count && (
-                        <span className="rounded bg-card px-1 font-mono text-2xs text-body tabular-nums shadow-sm">
+                        <span className="rounded-[5px] border bg-card px-1 font-mono text-2xs leading-[18px] text-body tabular-nums">
                           {res.count}
                         </span>
                       )}
-                      <Badge tone={res.tone} dot={res.tone === "live"}>
-                        {res.label}
-                      </Badge>
+                      {/* 徽标底色半透明，垫一层卡片底色，避免连线和点阵透出来。 */}
+                      <span className="rounded-[5px] bg-card">
+                        <Badge tone={res.tone} dot={res.tone === "live"}>
+                          {res.label}
+                        </Badge>
+                      </span>
                     </span>
+                  )}
+                  {!onConnect && !isTerminal(kind) && (
+                    <span className="absolute top-1/2 -right-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 border-input bg-card" />
                   )}
                   {onConnect && !isTerminal(kind) && (
                     <span
                       title={kind === "trigger" ? "拖到来源或持仓建立启动连线" : "拖到下游节点建立数据连线"}
-                      className="absolute top-1/2 -right-[7px] size-3.5 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-primary bg-primary/40 hover:bg-primary"
+                      // 与查看模式的端口同一外观，悬停时放大并变为主色；伪元素扩大可点区域。
+                      className="absolute top-1/2 -right-[5px] size-2.5 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-input bg-card transition-transform before:absolute before:-inset-2 before:content-[''] hover:scale-150 hover:border-primary hover:bg-primary"
                       onPointerDown={(e) => {
                         e.stopPropagation();
-                        const p = at(e);
+                        const p = atView(e);
                         setLink({ from: n.node_id, x: p.x, y: p.y });
                       }}
                     />
@@ -333,17 +433,20 @@ export function Canvas({
           </div>
         </div>
         {!graph.nodes.length && onConnect && (
-          <p className="pointer-events-none absolute inset-0 grid place-items-center text-xs text-faint">
-            从上方添加节点，再从节点右侧端口拖线连接
-          </p>
+          <div className="pointer-events-none absolute inset-0 grid place-items-center">
+            <p className="flex flex-col items-center gap-1 text-center text-xs text-faint">
+              <span className="font-medium text-muted-foreground">空白画布</span>
+              从左侧节点面板添加「触发入口」和起点，再从节点右侧端口拖线连接
+            </p>
+          </div>
         )}
       </div>
-      <div className="absolute bottom-3 left-3 flex items-center gap-0.5 rounded-md border bg-card/95 p-0.5 shadow-md shadow-black/30">
+      <div className="absolute right-3 bottom-3 flex items-center gap-0.5 rounded-lg border bg-card/95 p-0.5 shadow-popover backdrop-blur">
         <button
           type="button"
           aria-label="缩小"
           title="缩小（Ctrl+滚轮）"
-          className="grid size-6 place-items-center rounded text-muted-foreground hover:bg-overlay/5 hover:text-foreground disabled:opacity-40"
+          className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-overlay/5 hover:text-foreground disabled:opacity-40"
           disabled={zoom <= MIN_ZOOM}
           onClick={() => zoomAt(zoom / 1.2)}
         >
@@ -352,7 +455,7 @@ export function Canvas({
         <button
           type="button"
           title="恢复 100%"
-          className="h-6 w-11 rounded font-mono text-2xs text-body tabular-nums hover:bg-overlay/5"
+          className="h-7 w-12 rounded-md font-mono text-2xs text-body tabular-nums hover:bg-overlay/5"
           onClick={() => zoomAt(1)}
         >
           {Math.round(zoom * 100)}%
@@ -361,7 +464,7 @@ export function Canvas({
           type="button"
           aria-label="放大"
           title="放大（Ctrl+滚轮）"
-          className="grid size-6 place-items-center rounded text-muted-foreground hover:bg-overlay/5 hover:text-foreground disabled:opacity-40"
+          className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-overlay/5 hover:text-foreground disabled:opacity-40"
           disabled={zoom >= MAX_ZOOM}
           onClick={() => zoomAt(zoom * 1.2)}
         >
@@ -371,9 +474,9 @@ export function Canvas({
         <button
           type="button"
           title="适应窗口：把整张图收进视口"
-          className="flex h-6 items-center gap-1 rounded px-1.5 text-2xs text-muted-foreground hover:bg-overlay/5 hover:text-foreground disabled:opacity-40"
+          className="flex h-7 items-center gap-1 rounded-md px-2 text-2xs text-muted-foreground hover:bg-overlay/5 hover:text-foreground disabled:opacity-40"
           disabled={!graph.nodes.length}
-          onClick={fit}
+          onClick={() => ((manualZoom.current = false), fit())}
         >
           <Maximize className="size-3" />
           适应
