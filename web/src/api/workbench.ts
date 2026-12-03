@@ -148,7 +148,7 @@ export const api = {
   revisionImpact: (key: string, id: string, body: SaveGraph) =>
     command<EntryImpact[]>("POST", `/workflows/${seg(id)}/revision-impact`, key, body),
   workflowRuns: (id: string, q: Paging, signal?: AbortSignal) => get<Page<Run>>(`/workflows/${seg(id)}/runs`, q, signal),
-  entries: (id: string, signal?: AbortSignal) => get<EntryOverview[]>(`/workflows/${seg(id)}/entries`, undefined, signal),
+  entries: (id: string, q: Paging, signal?: AbortSignal) => get<Page<EntryOverview>>(`/workflows/${seg(id)}/entries`, q, signal),
   entrySkips: (id: string, entry: string, q: Paging, signal?: AbortSignal) =>
     get<Page<ScheduleSkip>>(`/workflows/${seg(id)}/entries/${seg(entry)}/skips`, q, signal),
   entryAction: (key: string, id: string, entry: string, action: "pause" | "resume") =>

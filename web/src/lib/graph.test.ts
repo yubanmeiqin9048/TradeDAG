@@ -2,6 +2,7 @@ import {
   blankGraph,
   defaultConfig,
   emptyUse,
+  reachableNodes,
   removeEdge,
   removeNode,
   validate,
@@ -194,4 +195,28 @@ it("入口只能连接起点，且须覆盖汇合所需的每个输入", () => {
   expect(validate(g)).toEqual([]);
   g.edges.push(edge("entry","join","start"));
   expect(validate(g)).toContainEqual(expect.objectContaining({ edge_id:"entry>join" }));
+  g.edges = [edge("entry", "a"), edge("entry", "join", "start"), edge("a", "join")];
+  expect([...reachableNodes(g, ["entry"])]).toEqual(["entry"]);
+});
+
+it("入口调度须至少有一个午休外的实际格点", () => {
+  const config = defaultConfig("trigger");
+  if (config.kind !== "trigger") throw new Error("缺少入口配置");
+  const interval = (start: string, end: string, seconds: number) => ({
+    mode: "interval" as const, seconds, windows: [{ start, end }],
+  });
+  for (const [schedule, valid] of [
+    [{mode: "daily", at: "12:00:00"}, false],
+    [{mode: "daily", at: "11:30:00"}, false],
+    [{mode: "daily", at: "13:00:00"}, true],
+    [interval("12:30:00", "13:01:00", 3600), false],
+    [interval("12:30:00", "13:01:00", 1800), true],
+    [interval("11:29:59", "12:00:00", 3600), true],
+  ] as const) {
+    const graph = {nodes: [node("入口", {...config, schedule}), node("来源", {kind:"source", strategy_id:"s"})],
+      edges: [edge("入口", "来源", "start")]};
+    const errors = validate(graph);
+    if (valid) expect(errors).toEqual([]);
+    else expect(errors).toContainEqual(expect.objectContaining({node_id: "入口", field: "schedule", message: expect.stringContaining("午休")}));
+  }
 });

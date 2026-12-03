@@ -53,7 +53,7 @@ def test_history_keeps_original_revision_formula_and_members_after_reopen(tmp_pa
     with scene.open() as s, patch.object(scene.window, "identity", wraps=scene.window.identity) as terminal_read:
         source_reads = list(scene.requests)
         market_reads = list(scene.sdk.mock_calls)
-        assert [e["entry_id"] for e in s.call("GET", workflow_path + "/entries")] == ["second"]
+        assert [e["entry_id"] for e in s.call("GET", workflow_path + "/entries")["items"]] == ["second"]
         listed = s.call("GET", workflow_path + "/runs")["items"]
         assert {(r["entry_id"], r["revision_id"]) for r in listed} == {
             ("first", original["revision_id"]),

@@ -226,8 +226,7 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
         invalid("图中不能有循环", "edges", next(k for k in nodes if k not in steps))
     ordered = tuple(s for s in steps.values() if not isinstance(s.node.config, TriggerNode))
     incoming = {(e.source_node_id, e.target_node_id): e.edge_id for e in graph.edges}
-    for entry_id, roots in starts.items():
-        scope = entry_steps(ordered, roots)
+    for entry_id, (_, scope) in entry_scopes(graph, ordered).items():
         covered_ids = {step.node.node_id for step in scope}
         for step in scope:
             for parent in step.parents:

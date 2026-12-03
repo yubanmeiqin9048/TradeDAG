@@ -50,6 +50,7 @@ from scheduler.service import WorkflowService
 from scheduler.store import create_tables
 from storage.workbench import FormatError, WorkbenchDatabase
 from storage.workbench_backups import Backups
+from storage.workbench_revisions import install_change_tracking
 from storage.workbench_settings import ConnectionId, Settings
 
 
@@ -89,11 +90,12 @@ def open_workbench(
         stack.callback(feed.close)
         if (directory / "manifest.json").exists():
             raise FormatError("备份不是运行现场，请先隔离恢复")
-        db = (
-            WorkbenchDatabase.open(directory)
-            if any(directory.iterdir())
-            else WorkbenchDatabase.initialize(directory, _schema)
-        )
+        if any(directory.iterdir()):
+            db = WorkbenchDatabase.open(directory)
+            with db.write() as tx:
+                install_change_tracking(tx)
+        else:
+            db = WorkbenchDatabase.initialize(directory, _schema)
         db = replace(db, on_change=feed.publish)
         settings = Settings(db)
         endpoint, token = settings.parameters("gushi")

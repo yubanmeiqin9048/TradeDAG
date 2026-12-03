@@ -280,7 +280,10 @@ def test_snapshot_failure_rolls_back_entire_trigger(workflow_setup):
         svc.trigger(wid, "entry", rev, "retry")
     assert svc.list_runs(wid).total == 0
     formulas.snapshot.side_effect = _snap
-    assert svc.trigger(wid, "entry", rev, "retry").revision_id == rev
+    with pytest.raises(Rejected, match="快照失败"):
+        svc.trigger(wid, "entry", rev, "retry")
+    assert svc.list_runs(wid).total == 0
+    assert svc.trigger(wid, "entry", rev, "new-command").revision_id == rev
 
 
 def test_automatic_admission_finishes_checks_in_the_scheduled_second(workflow_setup):
@@ -346,7 +349,7 @@ def test_serial_formula_slot_and_original_queue_expiry(workflow_setup, field: st
     wid, rev = _ready(svc, _filters())
     w = svc.copy(wid, "另一图", "copy")
     svc.control(w.workflow_id, "resume", "resume")
-    copy_entry = svc.list_entries(w.workflow_id)[0].entry_id
+    copy_entry = svc.list_entries(w.workflow_id).items[0].entry_id
     svc.control_entry(w.workflow_id, copy_entry, "resume", "resume")
     try:
         a = svc.trigger(wid, "entry", rev, "a")

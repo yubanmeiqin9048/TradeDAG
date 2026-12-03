@@ -151,18 +151,22 @@ class WorkflowCommands:
             self._interrupt(tx, wid, entry_id)
             tx.execute("DELETE FROM wf_entries WHERE workflow=? AND entry=?", (wid, entry_id))
 
-    def list_entries(self, wid: str) -> tuple[EntryOverview, ...]:
+    def list_entries(self, wid: str, offset: int = 0, limit: int = 50) -> Page[EntryOverview]:
         """
-        按当前修订和控制状态查询各入口的下一次自动调度。
+        分页查询当前入口状态和下一次自动调度，按创建顺序返回。
         """
+        if offset < 0 or limit <= 0:
+            raise Rejected(Problem("invalid", "分页范围无效"))
         now = self.clock.now()
         with self.uow.read() as tx:
             w = workflow(tx, wid)
             checkpoint = tx.execute("SELECT last_unchecked FROM wf_scheduler_clock WHERE id=1").fetchone()
             gap = load(UncheckedRange, checkpoint[0]) if checkpoint and checkpoint[0] else None
+            total = tx.execute("SELECT count(*) FROM wf_entries WHERE workflow=?", (wid,)).fetchone()[0]
             entries = []
             for eid, name, paused, authorized, config in tx.execute(
-                "SELECT entry,name,paused,authorized,config FROM wf_entries WHERE workflow=? ORDER BY rowid", (wid,)
+                "SELECT entry,name,paused,authorized,config FROM wf_entries WHERE workflow=? ORDER BY rowid LIMIT ? OFFSET ?",
+                (wid, limit, offset),
             ):
                 schedule = load(TriggerNode, config).schedule
                 due, reason = (
@@ -187,7 +191,7 @@ class WorkflowCommands:
                         skips.total,
                     )
                 )
-            return tuple(entries)
+            return Page(tuple(entries), total, now)
 
     def _skips(self, tx: Connection, wid: str, eid: str, offset: int, limit: int) -> Page[ScheduleSkip]:
         return self._page(

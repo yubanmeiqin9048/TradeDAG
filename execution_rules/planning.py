@@ -98,9 +98,18 @@ class Planner:
             if intent.deadline > now:
                 sec = intent.position.security
                 deadlines[sec] = max(deadlines.get(sec, intent.deadline), intent.deadline)
-        account = self.terminal.account(max(deadlines.values())) if deadlines else None
+        account: AccountSnapshot | Problem | None = None
+        if deadlines:
+            try:
+                account = self.terminal.account(max(deadlines.values()))
+            except Rejected as exc:
+                account = exc.problem
+            except OSError:
+                account = Problem("read_failed", "规划时账户读取失败")
         inputs: dict[Security, tuple[Quote, SecurityFacts] | Problem] = {}
         for sec, end in deadlines.items():
+            if isinstance(account, Problem):
+                break
             try:
                 inputs[sec] = self._market_inputs(sec, end)
             except Rejected as exc:
@@ -111,7 +120,7 @@ class Planner:
                 return existing, False
             self.gate.require_submission(tx, batch.workflow_id, batch.run_id, self.clock.now())
             BATCHES.put(tx, batch.batch_id, batch)
-            if not account:
+            if account is None:
                 self._record_decision(tx, batch, batch.intents, "交易意图已到期")
                 return (), True
             return self._allocate(tx, batch, account, inputs), True
@@ -120,7 +129,7 @@ class Planner:
         self,
         tx: Connection,
         batch: Batch,
-        account: AccountSnapshot,
+        account: AccountSnapshot | Problem,
         inputs: dict[Security, tuple[Quote, SecurityFacts] | Problem],
     ) -> tuple[Plan, ...]:
         now = self.clock.now()
@@ -178,6 +187,10 @@ class Planner:
                     continue
                 selected[u.unit_id] += 1
             chosen.append(sources)
+        if isinstance(account, Problem):
+            for sources in chosen:
+                self._record_decision(tx, batch, sources, account.message)
+            return ()
         fee = self.ledger.fee_rule(tx)
         account_cash = self.ledger.available_cash(tx, account) if account.available_cash is not None else None
         sold: Counter[Security] = Counter()
@@ -190,7 +203,7 @@ class Planner:
             basis = TypeAdapter(type(u)).dump_json(u).decode()
             reason = PLANNED_REASON
             try:
-                if not 0 <= (now - account.received_at).total_seconds() <= 5:
+                if not account.is_fresh(now):
                     raise Rejected(Problem("expired", "账户证据已过期"))
                 end = min(
                     phase_end(now, main.rule),

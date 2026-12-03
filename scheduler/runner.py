@@ -75,6 +75,9 @@ class Round:
                 progress = False
                 for step in remaining.copy():
                     nid = step.node.node_id
+                    # 观察路径排在交易依赖之后；即使交易来源正在等下一次检查，也不能让观察占住推进线程。
+                    if trades and nid not in required:
+                        break
                     if any(self.states[i].status in ("waiting", "running") for i in step.parents):
                         continue
                     if nid in next_read and now < next_read[nid]:

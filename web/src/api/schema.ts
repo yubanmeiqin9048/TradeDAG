@@ -2402,6 +2402,21 @@ export interface components {
          * Page
          * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
          */
+        Page_EntryOverview_: {
+            /** Items */
+            items: components["schemas"]["EntryOverview"][];
+            /** Total */
+            total: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             */
+            refreshed_at: string;
+        };
+        /**
+         * Page
+         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
+         */
         Page_ExternalTrade_: {
             /** Items */
             items: components["schemas"]["ExternalTrade"][];
@@ -2844,6 +2859,11 @@ export interface components {
              * @description 本单元剩余可用持股名额
              */
             available_slots: number;
+            /**
+             * Account Evidence Expired
+             * @description 已有快照超出同日五秒有效期或资源版本已失效
+             */
+            account_evidence_expired: boolean;
             /**
              * Account Observed At
              * @description 账户快照采集时间，无快照时为空
@@ -4929,7 +4949,10 @@ export interface operations {
     };
     list_entries: {
         parameters: {
-            query?: never;
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
             header?: never;
             path: {
                 workflow_id: string;
@@ -4944,7 +4967,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EntryOverview"][];
+                    "application/json": components["schemas"]["Page_EntryOverview_"];
                 };
             };
             /** @description 身份不存在 */

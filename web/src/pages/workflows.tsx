@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import type { ApiError } from "@/api/client";
+import { ApiError } from "@/api/client";
 import {
   api,
   type EntryOverview,
@@ -40,7 +40,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { useCommand } from "@/hooks/use-command";
+import { isUncertain, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { beijingDateTime, beijingTime, shares, shortId } from "@/lib/format";
 import { reachableNodes, type Comparison, type FormulaUse } from "@/lib/graph";
@@ -70,6 +70,68 @@ function scheduleText(schedule: EntryOverview["schedule"]) {
     case "daily": return `交易日 ${schedule.at}`;
     case "interval": return `交易日每 ${schedule.seconds} 秒 · ${schedule.windows.map(w => w.start + "–" + w.end).join("、")}`;
   }
+}
+
+function EntryControls({ entry, wf, refresh, onRun }: {
+  entry: EntryOverview;
+  wf: Workflow;
+  refresh: () => void;
+  onRun: (run: Run) => void;
+}) {
+  const id = wf.workflow_id;
+  const action = useCommand(api.entryAction);
+  const authorization = useCommand(api.authorizeEntry);
+  const storageKey = `workbench.trigger.${JSON.stringify([id, entry.entry_id])}`;
+  const [original, setOriginal] = useState<{key: string; revision: string} | null>(() => {
+    const saved = sessionStorage.getItem(storageKey);
+    return saved ? JSON.parse(saved) : null;
+  });
+  const trigger = useCommand(async (newKey: string) => {
+    const command = original ?? { key: newKey, revision: wf.revision_id };
+    const receipt = JSON.stringify(command);
+    sessionStorage.setItem(storageKey, receipt);
+    setOriginal(command);
+    const clear = () => {
+      if (sessionStorage.getItem(storageKey) === receipt) sessionStorage.removeItem(storageKey);
+      setOriginal(null);
+    };
+    try {
+      const run = await api.triggerRun(command.key, id, entry.entry_id, command.revision);
+      clear();
+      return run;
+    } catch (error) {
+      if (error instanceof ApiError && !isUncertain(error)) clear();
+      throw error;
+    }
+  });
+  const busyRunId = trigger.error?.problem.current_run_id;
+  return (
+    <section aria-label={entry.name} className="flex flex-wrap items-center gap-3 py-1.5 text-xs">
+      <strong>{entry.name}</strong>
+      <EntryScheduleStatus id={id} entry={entry} />
+      <Button size="sm" disabled={wf.archived || action.pending} onClick={async () => {
+        if (await action.run(id, entry.entry_id, entry.paused ? "resume" : "pause")) refresh();
+      }}>
+        {entry.paused ? "恢复入口" : "暂停入口"}
+      </Button>
+      <Button size="sm" disabled={wf.archived || authorization.pending} onClick={async () => {
+        if (!entry.authorized && !window.confirm(`授权入口「${entry.name}」提交原单？整图已授权时，后续轮次的自动提交节点可直接发送。`)) return;
+        if (await authorization.run(id, entry.entry_id, !entry.authorized)) refresh();
+      }}>
+        {entry.authorized ? "撤销入口授权" : "授权入口提交"}
+      </Button>
+      <Button size="sm" disabled={trigger.pending || (!original && (wf.archived || wf.paused || entry.paused))}
+        onClick={async () => {
+          const run = await trigger.run();
+          if (run) onRun(run);
+        }}>
+        <Play />{trigger.pending ? "请求中…" : original ? "按原身份重试" : "立即运行"}
+      </Button>
+      {original && !trigger.pending && <span>原修订 {original.revision}</span>}
+      {busyRunId && <Button size="sm" onClick={() => go(id, busyRunId)}>查看活动轮次</Button>}
+      <ErrorLine error={action.error ?? authorization.error ?? trigger.error} />
+    </section>
+  );
 }
 
 function skipReason(skip: ScheduleSkip) {
@@ -440,11 +502,7 @@ function WorkflowDetail({
   const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id], { topics: ["runs"] });
   const action = useCommand(api.workflowAction);
   const authorize = useCommand(api.authorizeWorkflow);
-  const trigger = useCommand(api.triggerRun);
-  const busyRunId = trigger.error?.problem.current_run_id;
-  const entries = usePoll((s) => api.entries(id, s), [id, wf.revision_id]);
-  const entryAction = useCommand(api.entryAction);
-  const entryAuthorization = useCommand(api.authorizeEntry);
+  const entries = usePoll((s) => allPages(offset => api.entries(id, { offset, limit: 100 }, s)), [id, wf.revision_id]);
   const [form, setForm] = useState<"rename" | "copy">();
   const kindName = (kind: string) =>
     nodeTypes.data?.find((t) => t.kind === kind)?.name ?? kind;
@@ -619,37 +677,15 @@ function WorkflowDetail({
           </div>
         </dl>
         <div className="border-t px-[18px] py-2">
-          {entries.data?.map(entry => (
-            <section key={entry.entry_id} aria-label={entry.name} className="flex flex-wrap items-center gap-3 py-1.5 text-xs">
-              <strong>{entry.name}</strong>
-              <EntryScheduleStatus id={id} entry={entry} />
-              <Button size="sm" disabled={wf.archived || entryAction.pending} onClick={async () => {
-                const action = entry.paused ? "resume" : "pause";
-                if (await entryAction.run(id, entry.entry_id, action)) entries.refresh();
-              }}>
-                {entry.paused ? "恢复入口" : "暂停入口"}
-              </Button>
-              <Button size="sm" disabled={wf.archived || entryAuthorization.pending} onClick={async () => {
-                if (await entryAuthorization.run(id, entry.entry_id, !entry.authorized)) entries.refresh();
-              }}>
-                {entry.authorized ? "撤销入口授权" : "授权入口提交"}
-              </Button>
-              <Button size="sm" disabled={wf.archived || wf.paused || entry.paused || trigger.pending} onClick={async () => {
-                const run = await trigger.run(id, entry.entry_id, wf.revision_id);
-                if (run) {
-                  runs.refresh();
-                  go(id, run.run_id);
-                }
-              }}>
-                <Play />立即运行
-              </Button>
-            </section>
+          {entries.data?.items.map(entry => (
+            <EntryControls key={entry.entry_id} entry={entry} wf={wf}
+              refresh={entries.refresh} onRun={run => { runs.refresh(); go(id, run.run_id); }} />
           ))}
-          {entries.data?.[0]?.last_unchecked && <p className="text-2xs text-faint">
-            宿主最近未检查时段（北京，含起不含止） {beijingDateTime(entries.data[0].last_unchecked.start)}–{beijingDateTime(entries.data[0].last_unchecked.end)}
+          {entries.data?.items[0]?.last_unchecked && <p className="text-2xs text-faint">
+            宿主最近未检查时段（北京，含起不含止） {beijingDateTime(entries.data.items[0].last_unchecked.start)}–{beijingDateTime(entries.data.items[0].last_unchecked.end)}
           </p>}
-          <Status poll={entries} empty="尚无入口，可在编辑图中添加" count={entries.data?.length} />
-          {busyRunId && <Button size="sm" onClick={() => go(id, busyRunId)}>查看活动轮次</Button>}
+          <Status poll={entries} empty="尚无入口，可在编辑图中添加" count={entries.data?.total} />
+          {entries.data && <p className="text-2xs text-faint">读取于 {beijingTime(entries.data.refreshed_at)}</p>}
         </div>
         {form && (
           <div className="max-w-md border-t bg-inset/60 px-[18px] py-3">
@@ -687,7 +723,7 @@ function WorkflowDetail({
           </p>
         )}
         <ErrorLine
-          error={action.error ?? authorize.error ?? entryAction.error ?? entryAuthorization.error ?? trigger.error}
+          error={action.error ?? authorize.error}
           className="mx-[18px] my-3"
         />
       </Card>
@@ -1137,12 +1173,12 @@ function tradeOutcome(run: Run, result: NodeResult, plans: Plan[]): string {
   return [...counts].map(([label, count]) => `${label}（${count}）`).join("；");
 }
 
-async function allPages<T>(load: (offset: number) => Promise<Page<T>>): Promise<T[]> {
+async function allPages<T>(load: (offset: number) => Promise<Page<T>>): Promise<Page<T>> {
   const items: T[] = [];
   while (true) {
     const page = await load(items.length);
     items.push(...page.items);
-    if (!page.items.length || items.length >= page.total) return items;
+    if (!page.items.length || items.length >= page.total) return { ...page, items };
   }
 }
 
@@ -1170,7 +1206,7 @@ export function RunDetail({ run, graph, kindName, catalog }: RunViewProps & { gr
   const nodes = graph.nodes;
   const results = usePoll(
     (s) => allPages(offset => api.runResults(run.run_id, { offset, limit: 200 }, s)),
-    [run.run_id],
+    [run.run_id, run.status],
     { topics: ["runs"] },
   );
   const entry = nodes.find(n=>n.node_id===run.entry_id)?.config;
@@ -1186,7 +1222,7 @@ export function RunDetail({ run, graph, kindName, catalog }: RunViewProps & { gr
       allPages((offset) => api.plans({ batch_id: batch.batch_id, offset, limit: 200 }, signal)),
       allPages((offset) => api.batchSkips(batch.batch_id, { offset, limit: 200 }, signal)),
     ]);
-    for (const plan of plans) {
+    for (const plan of plans.items) {
       const nodeIds = new Set(plan.intent_ids.map((id) => intents.get(id)?.node_id ?? plan.main_node_id));
       for (const nodeId of nodeIds) {
         const group = plansByNode.get(nodeId) ?? [];
@@ -1194,7 +1230,7 @@ export function RunDetail({ run, graph, kindName, catalog }: RunViewProps & { gr
         plansByNode.set(nodeId, group);
       }
     }
-    for (const skip of skips) {
+    for (const skip of skips.items) {
       const intent = intents.get(skip.intent_id);
       if (!intent) continue;
       const group = skipsByNode.get(intent.node_id) ?? [];
@@ -1202,9 +1238,9 @@ export function RunDetail({ run, graph, kindName, catalog }: RunViewProps & { gr
       skipsByNode.set(intent.node_id, group);
     }
     return { plansByNode, skipsByNode };
-  }, [run.run_id, hasTrades], { topics: ["plans", "runs"] });
+  }, [run.run_id, hasTrades, run.status], { topics: ["plans", "runs"] });
   const [selected, setSelected] = useState<string>();
-  const byNode = new Map(results.data?.map(r => [r.node_id, r]));
+  const byNode = new Map(results.data?.items.map(r => [r.node_id, r]));
   const list = run.node_ids.flatMap(id => byNode.get(id) ?? []);
   const covered = new Set(run.node_ids);
   const overlay = new Map<string, Overlay>();
@@ -1449,7 +1485,7 @@ function Members({
   const limit = 100;
   const members = usePoll(
     async s => ({ kind, offset, page: await api.members(result.result_id, kind, { offset, limit }, s) }),
-    [result.result_id, kind, offset],
+    [result.result_id, result.status, result.total, result.rejected_total, result.skipped_total, kind, offset],
     { topics: ["runs"] },
   );
   const page = members.data?.kind === kind && members.data.offset === offset ? members.data.page : undefined;

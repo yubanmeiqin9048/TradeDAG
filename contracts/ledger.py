@@ -5,7 +5,7 @@ P05 资产归属与账本合同。账户快照是外部证据而非单元余额�
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from sqlite3 import Connection
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -162,6 +162,15 @@ class AccountSnapshot:
     frozen_cash: Decimal | None
     order_freezes: tuple[AccountFreeze, ...] = ()
     resource_revision: int | None = None
+
+    def is_fresh(self, now: datetime) -> bool:
+        """
+        按北京时间同日、采集至今零到五秒（含端点）判断能否复用。
+        """
+        beijing = timezone(timedelta(hours=8))
+        return self.received_at.astimezone(beijing).date() == now.astimezone(beijing).date() and (
+            0 <= (now - self.received_at).total_seconds() <= 5
+        )
 
 
 @dataclass(frozen=True)

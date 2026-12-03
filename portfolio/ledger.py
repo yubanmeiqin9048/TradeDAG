@@ -237,7 +237,7 @@ class WorkbenchLedger(ExternalSettlement):
         assets, differences = self._assets(tx, snapshot)
         latest = tx.execute("SELECT snapshot FROM wb_account ORDER BY rowid DESC LIMIT 1").fetchone()
         if latest and TypeAdapter(AccountSnapshot).validate_json(latest[0]).received_at > snapshot.received_at:
-            raise Rejected(Problem("insufficient_evidence", "账户证据早于已核对的快照"))
+            raise Rejected(Problem("busy", "账户证据早于已核对的快照，请重新读取"))
         row = tx.execute("SELECT snapshot FROM wb_account WHERE id=?", (snapshot.account_snapshot_id,)).fetchone()
         if row and TypeAdapter(AccountSnapshot).validate_json(row[0]) != snapshot:
             raise Rejected(Problem("insufficient_evidence", "同一账户快照身份出现不同事实"))
@@ -274,14 +274,17 @@ class WorkbenchLedger(ExternalSettlement):
 
     def plan_resources(self, tx: Connection, plan: Plan) -> PlanResources:
         """
-        返回固定计划金额及当前单元、账户可用资源；账户快照与账本版本不一致时留空。
+        返回固定计划金额及当前单元、账户可用资源；同日五秒或资源版本校验失效时标记过期并留空。
         """
         pos = plan.position
         unit = self.get_unit(tx, pos.unit_id)
         holding = next((p for p in self.positions(tx, (pos.unit_id,)) if p.position == pos), None)
         account = self._latest_account(tx)
         cash = sellable = None
-        if account and account.resource_revision in (None, resource_revision(tx)):
+        expired = account is not None and (
+            not account.is_fresh(self.clock.now()) or account.resource_revision not in (None, resource_revision(tx))
+        )
+        if account and not expired:
             available, shares = self._resources(tx, account)
             cash = available if account.available_cash is not None else None
             sellable = shares.get(pos.security, 0)
@@ -290,6 +293,7 @@ class WorkbenchLedger(ExternalSettlement):
             max(ZERO, unit.cash - unit.reserved_cash),
             holding.sellable_shares if holding else 0,
             max(0, unit.config.max_holdings - unit.occupied_slots),
+            expired,
             account.received_at if account else None,
             cash,
             sellable,

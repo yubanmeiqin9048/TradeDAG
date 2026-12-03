@@ -117,12 +117,7 @@ class WorkbenchTerminal:
         with self._account_lock:
             latest = self._latest
             now = self.clock.now()
-            if (
-                latest is not None
-                and latest.resource_revision == revision
-                and latest.received_at.astimezone(BEIJING).date() == now.astimezone(BEIJING).date()
-                and 0 <= (now - latest.received_at).total_seconds() <= 5
-            ):
+            if latest is not None and latest.resource_revision == revision and latest.is_fresh(now):
                 return latest
             if self._account_future is None:
                 future: Future[AccountSnapshot] = Future()

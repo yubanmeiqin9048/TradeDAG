@@ -201,7 +201,7 @@ def trade(unit=None, priority=0, confirmation="manual"):
     return {"kind": "buy", "unit_id": unit, "rule": rule} if unit else {"kind": "sell", "rule": rule}
 
 
-def test_pending_buy_blocks_other_workflow_and_unit_until_expiry(tmp_path: Path) -> None:
+def test_pending_buy_blocks_other_workflow_and_unit_until_expiry(tmp_path: Path, monkeypatch) -> None:
     scene = Scene(tmp_path / "live")
     scene.auction_codes = ["000001"]
     scene.window.holdings = (position_fact("000001", "SZ", "300", "300"),)
@@ -262,6 +262,11 @@ def test_pending_buy_blocks_other_workflow_and_unit_until_expiry(tmp_path: Path)
         oid = order["order_id"]
         s.clock.at = datetime.fromisoformat(new["deadline"]) + timedelta(seconds=1)
         assert s.call("POST", f"orders/{oid}/query")["termination"] == "unknown"
+
+        def account_timeout(plugin, context):
+            raise TimeoutError
+
+        monkeypatch.setattr(s.plugin, "account", account_timeout)
         for graph, reason in ((buy, "反向"), (sell, "同向")):
             (batch,) = s.call("GET", f"batches?run_id={s.run(*graph)}")["items"]
             (skip,) = s.call("GET", f"batches/{batch['batch_id']}/skips")["items"]
@@ -327,6 +332,16 @@ def test_plans_show_amount_and_spendable_resources_then_recheck_at_send(tmp_path
         assert rejected.status_code == 409 and rejected.json()["code"] == "insufficient_assets"
         assert s.call("GET", path) == {**second, "status": "invalid", "reason": rejected.json()["message"]}
         assert s.call("GET", "orders")["total"] == 1 and len(s.window.commands) == 1
+        observed = s.call("POST", "account/refresh")["received_at"]
+        s.clock.at = datetime.fromisoformat(observed) + timedelta(seconds=5)
+        fresh = s.call("GET", path + "/resources")
+        assert fresh["account_available_cash"] is not None
+        for age in (timedelta(seconds=5, microseconds=1), timedelta(days=1)):
+            s.clock.at = datetime.fromisoformat(observed) + age
+            stale = s.call("GET", path + "/resources")
+            assert stale["account_observed_at"] == observed
+            assert stale["account_evidence_expired"] is True
+            assert stale["account_available_cash"] is stale["account_sellable_shares"] is None
 
 
 def test_unauthorized_trade_round_records_why_no_plan_was_created(tmp_path: Path):
@@ -381,7 +396,7 @@ def test_entry_controls_invalidate_only_owned_unsent_plans(tmp_path: Path) -> No
         before_delete = plan("first", rev)
         graph = s.call("GET", path + "/revisions/" + rev)["graph"]
         saved = s.call("POST", path + "/revisions", {"expected_revision_id": rev, "graph": graph})
-        assert all(e["authorized"] and not e["paused"] for e in s.call("GET", path + "/entries"))
+        assert all(e["authorized"] and not e["paused"] for e in s.call("GET", path + "/entries")["items"])
         assert s.call("GET", before_delete)["status"] == "pending"
         graph["nodes"] = [n for n in graph["nodes"] if n["node_id"] != "first"]
         graph["edges"] = [e for e in graph["edges"] if e["source_node_id"] != "first"]
@@ -508,6 +523,52 @@ def test_entry_control_races_fixed_plan_confirmation(tmp_path: Path, monkeypatch
             assert not s.window.commands
 
 
+def test_ready_trading_source_hands_off_while_observation_read_is_blocked(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    observe, release = Event(), Event()
+    source_read = scene.source
+
+    def delayed_source(request):
+        if request.url.params["strategy"] == "half_past_ten":
+            observe.set()
+            assert release.wait(12)
+        return source_read(request)
+
+    scene.source = delayed_source
+    with scene.open() as s:
+        s.pending.add("morning_star")
+        unit = s.setup_unit("分支隔离", 6000)
+        graph = s.graph(
+            {"source": source("morning_star"), "buy": trade(unit), "observer": source("half_past_ten")},
+            [("source", "buy")],
+        )
+        rid = s.run(*graph, wait=False)
+        try:
+            until = monotonic() + 4
+            while monotonic() < until:
+                results = s.call("GET", f"runs/{rid}/results")["items"]
+                if "morning_star" in s.requests and any(
+                    r["node_id"] == "source" and r["status"] == "waiting" for r in results
+                ):
+                    break
+                sleep(0.02)
+            else:
+                pytest.fail("交易来源未进入等待")
+            s.pending.clear()
+            s.clock.at += timedelta(seconds=10)
+            until = monotonic() + 4
+            while not (batches := s.call("GET", f"batches?run_id={rid}")["items"]) and monotonic() < until:
+                sleep(0.02)
+            assert len(batches) == 1
+            assert observe.wait(5)
+            assert s.call("GET", f"plans?batch_id={batches[0]['batch_id']}")["total"] == 1
+            assert s.call("GET", f"runs/{rid}")["status"] == "running"
+        finally:
+            release.set()
+        s.wait_run(rid)
+        assert s.call("GET", f"batches?run_id={rid}")["total"] == 1
+
+
 def test_buy_waits_while_sell_hands_off_successful_paths_before_observer(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "live")
     scene.window.holdings = (position_fact("000001", "SZ", 300, 300),)
@@ -591,7 +652,7 @@ def test_restart_and_backup_reset_both_permissions_and_archive_restores_paused(t
     for directory in (restored, scene.path):
         with scene.open(directory) as s:
             workflow = s.call("GET", path)
-            (control,) = s.call("GET", path + "/entries")
+            (control,) = s.call("GET", path + "/entries")["items"]
             assert not (workflow["paused"] or workflow["authorized"] or control["paused"] or control["authorized"])
             assert s.call("GET", "plans/" + plan["plan_id"])["status"] == "invalid"
             assert s.call("GET", f"runs/{before}")["entry_id"] == "entry"
@@ -603,7 +664,7 @@ def test_restart_and_backup_reset_both_permissions_and_archive_restores_paused(t
             assert s.call("GET", "plans?status=pending")["total"] == 1
             s.call("POST", path + "/archive")
             wf = s.call("POST", path + "/restore")
-            (control,) = s.call("GET", path + "/entries")
+            (control,) = s.call("GET", path + "/entries")["items"]
             assert wf["paused"] and not wf["authorized"] and control["paused"] and not control["authorized"]
             assert s.call("GET", "plans?status=pending")["total"] == 0
 
@@ -982,7 +1043,7 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
             assert s.call("GET", f"runs/{wrun}")["status"] == "interrupted"
             for wid, _ in [graph, restart_wait]:
                 assert not s.call("GET", f"workflows/{wid}")["authorized"]
-                entries = s.call("GET", f"workflows/{wid}/entries")
+                entries = s.call("GET", f"workflows/{wid}/entries")["items"]
                 assert entries and all(not entry["authorized"] for entry in entries)
             runs = s.call("GET", f"workflows/{graph[0]}/runs")["items"]
             assert {r["run_id"] for r in runs if r["entry_id"] == "ready"} == {first}

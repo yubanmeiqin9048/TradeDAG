@@ -92,7 +92,7 @@ OPERATIONS = (
         SaveGraph,
     ),
     Operation("P04", "get_revision", "get", "/workflows/{workflow_id}/revisions/{revision_id}", Revision),
-    Operation("P04", "list_entries", "get", "/workflows/{workflow_id}/entries", tuple[EntryOverview, ...]),
+    Operation("P04", "list_entries", "get", "/workflows/{workflow_id}/entries", Page[EntryOverview], paged=True),
     Operation(
         "P04",
         "list_entry_skips",

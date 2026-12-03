@@ -102,8 +102,8 @@ def router(service: WorkflowService) -> APIRouter:
         return service.get_revision(workflow_id, revision_id)
 
     @api.get("/workflows/{workflow_id}/entries", operation_id="list_entries")
-    def list_entries(workflow_id: str) -> tuple[EntryOverview, ...]:
-        return service.list_entries(workflow_id)
+    def list_entries(workflow_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[EntryOverview]:
+        return service.list_entries(workflow_id, offset, limit)
 
     @api.get("/workflows/{workflow_id}/entries/{entry_id}/skips", operation_id="list_entry_skips")
     def list_entry_skips(workflow_id: str, entry_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[ScheduleSkip]:

@@ -56,13 +56,24 @@ it("从阻挡链接直接查看已离开队列的固定计划与可用资金", a
   vi.mocked(api.plan).mockResolvedValue(EXPIRED);
   vi.spyOn(api, "planResources").mockResolvedValue({
     plan_amount: "1000", account_available_cash: "100000", unit_available_cash: "60060", available_slots: 2,
-    unit_sellable_shares: 0, account_sellable_shares: 0, account_observed_at: EXPIRED.deadline,
+    unit_sellable_shares: 0, account_sellable_shares: 0, account_observed_at: EXPIRED.deadline, account_evidence_expired: false,
   });
   render(<App />);
   expect(await screen.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
   for (const [label, value] of [["计划金额", "1,000.00"], ["账户可用现金", "100,000.00"], ["单元可用现金", "60,060.00"]]) {
     expect((await screen.findByText(label)).parentElement).toHaveTextContent(value);
   }
+});
+
+it("过期账户快照显示采集时间及过期状态", async () => {
+  mockQueue([WAITING]);
+  vi.spyOn(api, "planResources").mockResolvedValue({
+    plan_amount: "1000", unit_available_cash: "60060", available_slots: 2, unit_sellable_shares: 0,
+    account_available_cash: null, account_sellable_shares: null, account_observed_at: EXPIRED.deadline,
+    account_evidence_expired: true,
+  });
+  render(<PendingPage />);
+  expect(await screen.findByText(/账户证据已过期/)).toBeInTheDocument();
 });
 
 function mockQueue(plans: Plan[]) {
@@ -95,6 +106,7 @@ it("等待账户证据和最近过期的计划均可查阅，但不能确认", a
 it.each(["pending", "authorized"] as const)("取消 %s 计划后列表和详情保留原因", async (status) => {
   const plans: Plan[] = [{ ...WAITING, status }];
   mockQueue(plans);
+  const confirmation = vi.spyOn(window, "confirm").mockReturnValue(false);
   const cancel = vi.spyOn(api, "cancelPlan").mockImplementation(async () => {
     plans[0] = { ...plans[0], status: "invalid", reason: "用户已取消计划" };
     return plans[0];
@@ -102,6 +114,10 @@ it.each(["pending", "authorized"] as const)("取消 %s 计划后列表和详情�
   const queue = render(<PendingPage />);
   const detail = within(screen.getByRole("complementary"));
   fireEvent.click(await detail.findByRole("button", { name: "取消计划" }));
+  expect(confirmation).toHaveBeenCalledWith(expect.stringContaining(WAITING.plan_id));
+  expect(cancel).not.toHaveBeenCalled();
+  confirmation.mockReturnValue(true);
+  fireEvent.click(detail.getByRole("button", { name: "取消计划" }));
   expect(cancel).toHaveBeenCalledWith(expect.any(String), WAITING.plan_id);
   expect(await detail.findByText("失效原因：用户已取消计划")).toBeInTheDocument();
   expect(await screen.findByRole("row", { name: /已失效.*用户已取消计划/ })).toBeInTheDocument();
@@ -114,6 +130,7 @@ it.each(["pending", "authorized"] as const)("取消 %s 计划后列表和详情�
 
 it("发送胜出时显示原单状态并定位到对应委托，即使它不在列表当前页", async () => {
   mockQueue([WAITING]);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
   vi.spyOn(api, "cancelPlan").mockRejectedValue(
     new ApiError(409, { code: "blocked", message: "已生成原单，请继续核对或申请撤单", order: ORIGINAL }),
   );

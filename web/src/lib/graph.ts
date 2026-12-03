@@ -169,11 +169,20 @@ export function connectionKind(source: NodeKind, target: NodeKind): Edge["kind"]
   if (!isTerminal(source) && target !== "trigger" && !isStart(target)) return "data";
 }
 
-/** 沿当前画布的有向连线计算可达范围，草稿形成环时也可显示。 */
-export function reachableNodes(g: Pick<Graph, "edges">, entries: string[]): Set<string> {
-  const reachable = new Set(entries);
+/** 选中入口的启动连线确定起点，后续只沿有效数据连线计算覆盖范围。 */
+export function reachableNodes(g: Pick<Graph, "edges" | "nodes">, entries: string[]): Set<string> {
+  const kinds = new Map(g.nodes.map(n => [n.node_id, n.config.kind]));
+  const triggers = new Set(entries.filter(id => kinds.get(id) === "trigger"));
+  const reachable = new Set(triggers);
   const children = new Map<string, string[]>();
   for (const edge of g.edges) {
+    const source = kinds.get(edge.source_node_id);
+    const target = kinds.get(edge.target_node_id);
+    if (!source || !target || connectionKind(source, target) !== edge.kind) continue;
+    if (edge.kind === "start") {
+      if (triggers.has(edge.source_node_id)) reachable.add(edge.target_node_id);
+      continue;
+    }
     const next = children.get(edge.source_node_id) ?? [];
     next.push(edge.target_node_id);
     children.set(edge.source_node_id, next);
@@ -291,6 +300,21 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[]) {
   }
 }
 
+const LUNCH_START = 11 * 3600 + 30 * 60;
+const LUNCH_END = 13 * 3600;
+
+function clockSeconds(clock: string) {
+  const [hour, minute, second] = clock.split(":").map(Number);
+  return hour * 3600 + minute * 60 + second;
+}
+
+function hasTradingSlot(start: string, end: string, interval: number) {
+  const first = clockSeconds(start);
+  if (first < LUNCH_START || first >= LUNCH_END) return first < clockSeconds(end);
+  const afterLunch = first + Math.ceil((LUNCH_END - first) / interval) * interval;
+  return afterLunch < clockSeconds(end);
+}
+
 /** 返回全部问题；空数组表示本地校验通过。 */
 export function validate(g: Graph): Issue[] {
   const out: Issue[] = [];
@@ -372,11 +396,19 @@ export function validate(g: Graph): Issue[] {
       }
       if (!n.enabled) at("请通过暂停控制停用入口", "enabled");
       const schedule = c.schedule;
-      if (schedule.mode === "daily" && !schedule.at) at("请填写每日指定时刻", "schedule");
+      if (schedule.mode === "daily") {
+        const second = clockSeconds(schedule.at);
+        if (!schedule.at) at("请填写每日指定时刻", "schedule");
+        else if (second >= LUNCH_START && second < LUNCH_END) at("每日指定时刻不能在午休内", "schedule");
+      }
       if (schedule.mode === "interval") {
         if (!Number.isSafeInteger(schedule.seconds) || schedule.seconds < 1) at("间隔须为正整数秒", "schedule");
         const windows = [...schedule.windows].sort((a,b) => a.start.localeCompare(b.start));
         if (!windows.length) at("至少填写一个窗口", "schedule");
+        else if (schedule.seconds > 0 && windows.every(w => w.start && w.end > w.start) &&
+          !windows.some(w => hasTradingSlot(w.start, w.end, schedule.seconds))) {
+          at("调度规则须有午休以外的预定时刻", "schedule");
+        }
         windows.forEach((w,i) => {
           if (!w.start || !w.end || w.end <= w.start) at("窗口结束时间须晚于开始时间", "schedule");
           if (i > 0 && w.start < windows[i-1].end) at("同一入口的窗口不能重叠", "schedule");

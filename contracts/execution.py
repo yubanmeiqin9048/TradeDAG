@@ -67,6 +67,7 @@ class PlanResources:
     unit_available_cash: Annotated[Decimal, Field(description="归属现金扣除本单元在途买单预占，单位元")]
     unit_sellable_shares: Annotated[int, Field(description="本单元该证券当前可卖股数")]
     available_slots: Annotated[int, Field(description="本单元剩余可用持股名额")]
+    account_evidence_expired: Annotated[bool, Field(description="已有快照超出同日五秒有效期或资源版本已失效")]
     account_observed_at: Annotated[datetime | None, Field(description="账户快照采集时间，无快照时为空")]
     account_available_cash: Annotated[
         Decimal | None, Field(description="账户扣除在途预占后的可用现金，单位元，证据不足时为空")

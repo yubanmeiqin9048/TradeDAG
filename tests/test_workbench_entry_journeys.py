@@ -113,7 +113,11 @@ def test_manual_entries_isolate_waiting_runs_and_shared_results(tmp_path: Path):
             return s.call("POST", path + "/revisions", {"expected_revision_id": rev, "graph": graph})["revision_id"]
 
         rev = save(w["revision_id"])
-        controls = s.call("GET", path + "/entries")
+        second = s.call("GET", path + "/entries?offset=1&limit=1")
+        assert second["total"] == 2 and second["refreshed_at"] == s.clock.at.isoformat()
+        assert [entry["entry_id"] for entry in second["items"]] == ["fast"]
+        assert s.call("GET", path + "/entries?offset=2&limit=1")["items"] == []
+        controls = s.call("GET", path + "/entries")["items"]
         assert {e["entry_id"] for e in controls} == {"slow", "fast"}
         assert all(e["paused"] and not e["authorized"] for e in controls)
         s.call("POST", path + "/resume")
@@ -127,6 +131,8 @@ def test_manual_entries_isolate_waiting_runs_and_shared_results(tmp_path: Path):
         assert trigger("slow", "paused", rev).json()["code"] == "paused"
         for entry in ("slow", "fast"):
             s.call("POST", path + f"/entries/{entry}/resume")
+        assert trigger("slow", "paused", rev).json()["code"] == "paused"
+        assert s.call("GET", path + "/runs")["total"] == 0
         with ThreadPoolExecutor(max_workers=2) as workers:
             responses = list(workers.map(lambda k: trigger("slow", k, rev), ["one", "two"]))
         accepted, rejected = sorted(responses, key=lambda response: response.status_code)
@@ -164,7 +170,7 @@ def test_manual_entries_isolate_waiting_runs_and_shared_results(tmp_path: Path):
         assert fast["revision_id"] == new_rev and fast["entry_id"] == "fast"
 
         copied = s.call("POST", path + "/copy", {"name": "副本"})
-        copies = s.call("GET", f"workflows/{copied['workflow_id']}/entries")
+        copies = s.call("GET", f"workflows/{copied['workflow_id']}/entries")["items"]
         assert {e["name"] for e in copies} == {"等待", "检查"}
         assert all(e["entry_id"] not in {"fast", "slow"} and e["paused"] and not e["authorized"] for e in copies)
 
@@ -216,7 +222,7 @@ def test_graph_save_identifies_changed_shared_paths_and_entry_lifecycle(tmp_path
             ("four", "created"),
         }
         assert s.call("GET", f"runs/{active}")["status"] == "interrupted"
-        assert {(e["entry_id"], e["paused"], e["authorized"]) for e in s.call("GET", path + "/entries")} == {
+        assert {(e["entry_id"], e["paused"], e["authorized"]) for e in s.call("GET", path + "/entries")["items"]} == {
             ("one", False, True),
             ("three", False, True),
             ("four", True, False),
@@ -603,7 +609,7 @@ def test_waiting_confirmation_expires_on_original_plan_deadline_after_save(tmp_p
         _wait_for_tick(s, start + timedelta(seconds=1))
         (run,) = s.call("GET", f"workflows/{wid}/runs")["items"]
         _wait_for_tick(s, start + timedelta(seconds=2))
-        assert s.call("GET", f"workflows/{wid}/entries")[0]["latest_skip"]["current_run_id"] == run["run_id"]
+        assert s.call("GET", f"workflows/{wid}/entries")["items"][0]["latest_skip"]["current_run_id"] == run["run_id"]
         revision_path = f"workflows/{wid}/revisions"
         graph = s.call("GET", f"{revision_path}/{rev}")["graph"]
         config = next(n["config"] for n in graph["nodes"] if n["node_id"] == "entry")
@@ -692,7 +698,7 @@ def test_daily_entry_runs_at_its_beijing_second(tmp_path: Path):
         s.call("POST", path + "/revisions", {"expected_revision_id": w["revision_id"], "graph": graph})
         s.call("POST", path + "/resume")
         s.call("POST", path + "/entries/entry/resume")
-        (entry,) = s.call("GET", path + "/entries")
+        (entry,) = s.call("GET", path + "/entries")["items"]
         due = start + timedelta(seconds=30)
         assert entry["schedule"] == schedule
         assert entry["next_scheduled_at"] == due.isoformat()
@@ -705,7 +711,7 @@ def test_daily_entry_runs_at_its_beijing_second(tmp_path: Path):
         s.call("POST", path + "/revisions", {"expected_revision_id": rev, "graph": graph})
         _wait_for_tick(s, due + timedelta(milliseconds=875))
         assert s.call("GET", path + "/runs")["total"] == 1
-        assert s.call("GET", path + "/entries")[0]["skip_count"] == 0
+        assert s.call("GET", path + "/entries")["items"][0]["skip_count"] == 0
 
 
 def test_interval_positions_keep_running_while_daily_source_waits(tmp_path: Path):
@@ -744,7 +750,7 @@ def test_interval_positions_keep_running_while_daily_source_waits(tmp_path: Path
         s.call("POST", path + "/revisions", {"expected_revision_id": rev["revision_id"], "graph": graph})
         _wait_for_tick(s, start + timedelta(seconds=35))
         assert s.call("GET", path + "/runs")["total"] == 3
-        buy, sell = s.call("GET", path + "/entries")
+        buy, sell = s.call("GET", path + "/entries")["items"]
         assert buy["current_run_id"] == runs["buy"]["run_id"]
         skipped = buy["latest_skip"]
         assert skipped["reason"] == "busy" and skipped["current_run_id"] == buy["current_run_id"]
@@ -762,7 +768,7 @@ def test_interval_positions_keep_running_while_daily_source_waits(tmp_path: Path
         (skip,) = s.call("GET", path + "/entries/buy/skips")["items"]
         assert skip == skipped
         _wait_for_tick(s, start.replace(hour=13, second=39))
-        gap = s.call("GET", path + "/entries")[1]["last_unchecked"]
+        gap = s.call("GET", path + "/entries")["items"][1]["last_unchecked"]
         assert gap["start"] == start.replace(hour=13, second=8).isoformat()
         assert gap["end"] == start.replace(hour=13, second=39).isoformat()
         assert s.call("GET", path + "/runs")["total"] == 5
@@ -791,14 +797,14 @@ def test_schedule_validation_and_calendar_coverage(tmp_path: Path):
         s.call("POST", path + "/resume")
         s.call("POST", path + "/entries/entry/resume")
         _wait_for_tick(s, start.replace(hour=11, minute=30))
-        assert s.call("GET", path + "/entries")[0]["next_scheduled_at"] == start.replace(hour=13).isoformat()
+        assert s.call("GET", path + "/entries")["items"][0]["next_scheduled_at"] == start.replace(hour=13).isoformat()
         saturday = start.replace(hour=11, minute=29, second=30) + timedelta(days=1)
         _wait_for_tick(s, saturday)
-        (entry,) = s.call("GET", path + "/entries")
+        (entry,) = s.call("GET", path + "/entries")["items"]
         assert entry["next_scheduled_at"] == (saturday + timedelta(days=2)).isoformat()
         assert entry["latest_skip"] is None and s.call("GET", path + "/runs")["total"] == 0
         _wait_for_tick(s, start.replace(year=2099, hour=11, minute=29, second=30))
-        (entry,) = s.call("GET", path + "/entries")
+        (entry,) = s.call("GET", path + "/entries")["items"]
         assert "交易日历" in entry["schedule_problem"] and entry["next_scheduled_at"] is None
         assert entry["latest_skip"]["reason"] == "calendar_unknown"
         assert s.call("GET", path + "/runs")["total"] == 0

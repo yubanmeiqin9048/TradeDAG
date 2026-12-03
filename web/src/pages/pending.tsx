@@ -623,6 +623,7 @@ function PlanDetail({
           </div>
           <p className="mt-1 text-2xs text-faint">
             计划金额未含费用。发送前核验并预占资源。账户采集于 {beijingDateTime(available?.account_observed_at)}
+            {available?.account_evidence_expired && <span className="ml-1 text-warn-fg">账户证据已过期</span>}
           </p>
           {resources.error && <p role="alert" className="text-2xs text-warn-fg">{resources.error.problem.message}</p>}
         </section>
@@ -686,6 +687,7 @@ function PlanDetail({
         )}
         {!order && (mode === "pending" || mode === "authorized") && left > 0 && (
           <Button disabled={confirm.pending || cancel.pending} onClick={async () => {
+            if (!cancel.uncertain && !window.confirm(`取消固定计划 ${plan.plan_id}（${plan.position.security.code}，${plan.shares} 股）？取消后此计划永久失效。`)) return;
             onStart();
             onDone(await cancel.run(plan.plan_id));
           }}>

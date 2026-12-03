@@ -92,10 +92,12 @@ def test_change_topics_only_publish_committed_changes(tmp_path: Path) -> None:
     def schema(tx: sqlite3.Connection) -> None:
         tx.execute("CREATE TABLE ex_plan(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
         tx.execute("CREATE TABLE ex_evidence(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
+        tx.execute("CREATE TABLE wf_results(id TEXT PRIMARY KEY, data TEXT NOT NULL)")
 
     db = WorkbenchDatabase.initialize(tmp_path, schema)
     with db.write() as tx:
         tx.execute("INSERT INTO ex_plan VALUES ('p','before')")
+        tx.execute("INSERT INTO wf_results VALUES ('node','waiting')")
     observed: list[tuple[tuple[str, ...], str]] = []
 
     def changed(topics: tuple[ChangeTopic, ...]) -> None:
@@ -105,9 +107,11 @@ def test_change_topics_only_publish_committed_changes(tmp_path: Path) -> None:
     db = replace(db, on_change=changed)
     with pytest.raises(RuntimeError), db.write() as tx:
         tx.execute("UPDATE ex_plan SET body='rolled back'")
+        tx.execute("UPDATE wf_results SET data='succeeded'")
         raise RuntimeError
     with db.write() as tx:
         tx.execute("UPDATE ex_plan SET body=body")
+        tx.execute("UPDATE wf_results SET data=data")
         tx.execute("SAVEPOINT test_observation")
         tx.execute("INSERT INTO ex_evidence VALUES ('discarded','evidence')")
         tx.execute("ROLLBACK TO test_observation")
@@ -121,3 +125,6 @@ def test_change_topics_only_publish_committed_changes(tmp_path: Path) -> None:
     assert len(observed) == 1
     topics, body = observed[0]
     assert set(topics) == {"plans", "orders"} and body == "after"
+    with db.write() as tx:
+        tx.execute("UPDATE wf_results SET data='succeeded'")
+    assert observed[1:] == [(("runs",), "after")]

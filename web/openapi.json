@@ -1321,6 +1321,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1
+            }
           }
         ],
         "responses": {
@@ -1329,10 +1347,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/EntryOverview"
-                  }
+                  "$ref": "#/components/schemas/Page_EntryOverview_"
                 }
               }
             }
@@ -9367,6 +9382,34 @@
         "title": "Page",
         "type": "object"
       },
+      "Page_EntryOverview_": {
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EntryOverview"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "title": "Refreshed At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "type": "object"
+      },
       "Page_ExternalTrade_": {
         "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。",
         "properties": {
@@ -10268,6 +10311,11 @@
             "title": "Available Slots",
             "type": "integer"
           },
+          "account_evidence_expired": {
+            "description": "已有快照超出同日五秒有效期或资源版本已失效",
+            "title": "Account Evidence Expired",
+            "type": "boolean"
+          },
           "account_observed_at": {
             "anyOf": [
               {
@@ -10311,6 +10359,7 @@
           "unit_available_cash",
           "unit_sellable_shares",
           "available_slots",
+          "account_evidence_expired",
           "account_observed_at",
           "account_available_cash",
           "account_sellable_shares"

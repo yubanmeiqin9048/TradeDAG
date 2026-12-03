@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
   api,
   type EntryImpact,
+  type EntryOverview,
   type FormulaSnapshot,
   type GraphNode,
   type Member,
@@ -12,6 +13,8 @@ import {
   type Revision,
   type Run,
 } from "@/api/workbench";
+import { LiveProvider } from "@/hooks/use-live";
+import { fakeEventSource, FakeEventSource } from "@/test/event-source";
 import { ApiError } from "@/api/client";
 import { GraphEditor } from "./graph-editor";
 import { RunDetail, WorkflowsPage, type NodeCatalog } from "./workflows";
@@ -143,7 +146,7 @@ function historyPage() {
   const revision = vi.spyOn(api, "revision").mockImplementation(async (_, id) => id === old.revision_id ? original : current);
   vi.spyOn(api, "workflowRuns").mockResolvedValue(page([recent, old]));
   vi.spyOn(api, "run").mockImplementation(async id => id === old.run_id ? old : recent);
-  vi.spyOn(api, "entries").mockResolvedValue([]);
+  vi.spyOn(api, "entries").mockResolvedValue(page([]));
   vi.spyOn(api, "formulas").mockResolvedValue(page([]));
   vi.spyOn(api, "units").mockResolvedValue(page([]));
   vi.spyOn(api, "strategies").mockResolvedValue(page(CATALOG.strategies));
@@ -159,6 +162,56 @@ function historyPage() {
   window.location.hash = "#/workflows/wf-1/runs/run-0001";
   return { revision, original, current };
 }
+
+function entryControl(id: string): EntryOverview {
+  return {
+    entry_id: id, name: id, paused: false, authorized: false, schedule: {mode: "manual"},
+    next_scheduled_at: null, schedule_problem: null, current_run_id: null,
+    latest_skip: null, last_unchecked: null, skip_count: 0,
+  };
+}
+
+it("总览读取全部入口分页", async () => {
+  historyPage();
+  vi.mocked(api.entries).mockImplementation(async (_, query) => ({
+    items: [entryControl(query?.offset ? "第二页入口" : "首页入口")], total: 2, refreshed_at: NOW,
+  }));
+  render(<WorkflowsPage />);
+  expect(await screen.findByRole("region", {name: "第二页入口"})).toBeInTheDocument();
+  expect(screen.getByRole("region", {name: "首页入口"})).toBeInTheDocument();
+});
+
+it("入口甲结果未知时，入口乙成功及修订切换后仍按甲原身份重试", async () => {
+  historyPage();
+  let revision = "r1";
+  vi.mocked(api.workflows).mockImplementation(async () => ({
+    items: [{workflow_id: "wf-1", name: "买卖", paused: false, authorized: false, archived: false, revision_id: revision}],
+    total: 1, refreshed_at: NOW,
+  }));
+  vi.mocked(api.entries).mockResolvedValue({items: [entryControl("甲"), entryControl("乙")], total: 2, refreshed_at: NOW});
+  const trigger = vi.spyOn(api, "triggerRun")
+    .mockRejectedValueOnce(new ApiError(503, {code: "commit_unknown", message: "回应丢失"}))
+    .mockResolvedValue(RUN);
+  const first = render(<WorkflowsPage />);
+  const a = within(await screen.findByRole("region", {name: "甲"}));
+  fireEvent.click(a.getByRole("button", {name: "立即运行"}));
+  expect(await a.findByRole("button", {name: "按原身份重试"})).toBeEnabled();
+  const original = trigger.mock.calls[0];
+  const b = within(screen.getByRole("region", {name: "乙"}));
+  fireEvent.click(b.getByRole("button", {name: "立即运行"}));
+  await waitFor(() => expect(trigger).toHaveBeenCalledTimes(2));
+  expect(trigger.mock.calls[1][0]).not.toEqual(original[0]);
+  first.unmount();
+  revision = "r2";
+  render(<WorkflowsPage />);
+  const again = within(await screen.findByRole("region", {name: "甲"}));
+  fireEvent.click(again.getByRole("button", {name: "按原身份重试"}));
+  await waitFor(() => expect(trigger.mock.calls[2]).toEqual(original));
+  expect(original.slice(1)).toEqual(["wf-1", "甲", "r1"]);
+  fireEvent.click(await again.findByRole("button", {name: "立即运行"}));
+  await waitFor(() => expect(trigger.mock.calls[3].slice(1)).toEqual(["wf-1", "甲", "r2"]));
+  expect(trigger.mock.calls[3][0]).not.toBe(original[0]);
+});
 
 it("从历史轮次切换入口时画布、未参与节点和共享结果均取自所选轮次，编辑使用当前草稿", async () => {
   historyPage();
@@ -204,6 +257,35 @@ it("原修订读取失败时指出轮次与修订，切换到可读轮次才显�
   const canvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
   expect(await canvas.findByText("候选 7")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("事件连接可用且轮次仍在运行时刷新已完成的分支", async () => {
+  vi.useFakeTimers();
+  try {
+    const result: NodeResult = {
+      result_id: "part", node_id: FILTER_NODE.node_id, run_id: RUN.run_id, status: "waiting",
+      total: 0, rejected_total: 0, skipped_total: 0, deadline: RUN.deadline,
+      inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
+    };
+    const load = vi.spyOn(api, "runResults").mockImplementation(async () => ({
+      items: [{...result}], total: 1, refreshed_at: NOW,
+    }));
+    render(<LiveProvider source={fakeEventSource}>
+      <RunDetail run={{...RUN, status: "running", ended_at: null}} graph={{nodes: [FILTER_NODE], edges: []}}
+        kindName={() => "筛选"} catalog={CATALOG} />
+    </LiveProvider>);
+    await act(async () => FakeEventSource.instances.at(-1)!.emit("open"));
+    result.status = "succeeded";
+    result.total = 3;
+    const previous = load.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(load).toHaveBeenCalledTimes(previous);
+    await act(async () => FakeEventSource.instances.at(-1)!.emit("change", '["runs"]'));
+    expect(load.mock.calls.length).toBeGreaterThan(previous);
+    expect(screen.getByRole("region", { name: "轮次原修订画布" })).toHaveTextContent("通过 3");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("轮次结果面板按节点条件差异化展示，并以股票名称（代码）形式显示成员", async () => {
@@ -504,11 +586,11 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   const source: GraphNode = {node_id:"src", x:280, y:40, enabled:true, config:{kind:"source",strategy_id:"auction_long"}};
   const page = <T,>(items: T[]) => ({items,total:items.length,refreshed_at:NOW});
   let rev: Awaited<ReturnType<typeof api.revision>> = {workflow_id:wf.workflow_id,revision_id:"r1",graph:{nodes:[source],edges:[]}};
-  let control: Awaited<ReturnType<typeof api.entries>> = [];
+  let control: EntryOverview[] = [];
   let selected: Run;
   vi.spyOn(api,"workflows").mockImplementation(async()=>page([{...wf,revision_id:rev.revision_id}]));
   vi.spyOn(api,"revision").mockImplementation(async()=>rev);
-  vi.spyOn(api,"entries").mockImplementation(async()=>control);
+  vi.spyOn(api,"entries").mockImplementation(async()=>page(control));
   vi.spyOn(api,"workflowRuns").mockResolvedValue(page([]));
   vi.spyOn(api,"units").mockResolvedValue(page([]));
   vi.spyOn(api,"strategies").mockResolvedValue(page(CATALOG.strategies));
@@ -589,6 +671,11 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   expect(row.getByText(/每 45 秒/)).toBeInTheDocument();
   expect(row.getByText(/13:01:05/)).toBeInTheDocument();
   expect(row.getByRole("button",{name:"立即运行"})).toBeDisabled();
+  confirm.mockReturnValue(false);
+  fireEvent.click(row.getByRole("button", { name: "授权入口提交" }));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("开盘检查"));
+  expect(authorize).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
   fireEvent.click(row.getByRole("button", { name: "授权入口提交" }));
   await waitFor(() => expect(authorize).toHaveBeenCalledWith(expect.any(String), "graph", entryId, true));
   expect(await row.findByRole("button", { name: "撤销入口授权" })).toBeEnabled();

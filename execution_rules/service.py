@@ -114,8 +114,8 @@ class WorkbenchExecution(Planner):
         if self.account_submission_check is not None:
             self.account_submission_check(tx, p)
         self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
-        if not 0 <= (now - account.received_at).total_seconds() <= 5:
-            raise Rejected(Problem("expired", "账户证据已过期"))
+        if not account.is_fresh(now):
+            raise Rejected(Problem("read_failed", "等待同日五秒内的账户证据"))
         phase_end(now, p.rule)
         sec = p.position.security
         price, _ = price_at(sec, p.rule, *data, now)
@@ -143,6 +143,10 @@ class WorkbenchExecution(Planner):
                 raise Rejected(Problem("expired", p.reason or "固定计划已失效"))
             if self.clock.now() >= p.deadline:
                 raise Rejected(Problem("expired", EXPIRED_REASON))
+            if p.status == "authorized":
+                with self.uow.read() as tx:
+                    batch = BATCHES.get(tx, p.batch_id)
+                    self.gate.require_submission(tx, batch.workflow_id, batch.run_id, self.clock.now())
             data = self._market_inputs(p.position.security, p.deadline)
             waiting_for_account = True
             account = self.terminal.account(p.deadline)

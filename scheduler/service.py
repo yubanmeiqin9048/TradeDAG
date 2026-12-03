@@ -27,7 +27,7 @@ from contracts.workflows import (
     Workflow,
 )
 from scheduler.commands import WorkflowCommands, _expected
-from scheduler.graph import analyze, entry_steps, uses
+from scheduler.graph import analyze, entry_scopes, uses
 from scheduler.runner import Round
 from scheduler.schedules import BEIJING, slot_on_day
 from scheduler.store import dump, identity, load, revision, run_by_id, workflow
@@ -85,34 +85,42 @@ class WorkflowService(WorkflowCommands):
                         raise Rejected(load(Problem, prior[2]))
                     return load(Run, prior[2])
                 w = workflow(tx, workflow_id)
-                _expected(w, revision_id)
-                entry = tx.execute(
-                    "SELECT paused, authorized FROM wf_entries WHERE workflow=? AND entry=?", (workflow_id, entry_id)
-                ).fetchone()
-                if entry is None:
-                    raise Rejected(Problem("not_found", "未找到入口", workflow_id, entry_id=entry_id))
-                if w.archived or w.paused or entry[0]:
-                    raise Rejected(Problem("paused", "工作流或入口已暂停或归档", workflow_id, entry_id=entry_id))
-                active = tx.execute(
-                    "SELECT id FROM wf_runs WHERE workflow=? AND entry=? AND active=1", (workflow_id, entry_id)
-                ).fetchone()
-                if active:
-                    problem = Problem(
-                        "busy", "入口已有活动轮次", workflow_id, entry_id=entry_id, current_run_id=active[0]
-                    )
-                    tx.execute(
-                        "INSERT INTO wf_manual_commands VALUES (?,?,?,?,0,?)", (*command, revision_id, dump(problem))
-                    )
+                tx.execute("SAVEPOINT manual_admission")
+                try:
+                    runner = self._admit_manual(tx, w, entry_id, revision_id, trigger_id)
+                except Rejected as exc:
+                    tx.execute("ROLLBACK TO manual_admission")
+                    outcome = exc.problem
                 else:
-                    problem = None
-                    runner = self._new_round(tx, w, entry_id, trigger_id, bool(w.authorized and entry[1]))
-                    tx.execute(
-                        "INSERT INTO wf_manual_commands VALUES (?,?,?,?,1,?)", (*command, revision_id, dump(runner.run))
-                    )
-            if problem is not None:
-                raise Rejected(problem)
+                    outcome = runner.run
+                tx.execute("RELEASE manual_admission")
+                tx.execute(
+                    "INSERT INTO wf_manual_commands VALUES (?,?,?,?,?,?)",
+                    (*command, revision_id, isinstance(outcome, Run), dump(outcome)),
+                )
+            if isinstance(outcome, Problem):
+                raise Rejected(outcome)
             self._start(runner)
-            return runner.run
+            return outcome
+
+    def _admit_manual(self, tx: Connection, w: Workflow, entry_id: str, revision_id: str, trigger_id: str) -> Round:
+        workflow_id = w.workflow_id
+        _expected(w, revision_id)
+        entry = tx.execute(
+            "SELECT paused, authorized FROM wf_entries WHERE workflow=? AND entry=?", (workflow_id, entry_id)
+        ).fetchone()
+        if entry is None:
+            raise Rejected(Problem("not_found", "未找到入口", workflow_id, entry_id=entry_id))
+        if w.archived or w.paused or entry[0]:
+            raise Rejected(Problem("paused", "工作流或入口已暂停或归档", workflow_id, entry_id=entry_id))
+        active = tx.execute(
+            "SELECT id FROM wf_runs WHERE workflow=? AND entry=? AND active=1", (workflow_id, entry_id)
+        ).fetchone()
+        if active:
+            raise Rejected(
+                Problem("busy", "入口已有活动轮次", workflow_id, entry_id=entry_id, current_run_id=active[0])
+            )
+        return self._new_round(tx, w, entry_id, trigger_id, bool(w.authorized and entry[1]))
 
     def _start(self, runner: Round) -> None:
         rid = runner.run.run_id
@@ -133,11 +141,7 @@ class WorkflowService(WorkflowCommands):
     ) -> Round:
         workflow_id, revision_id = w.workflow_id, w.revision_id
         g = revision(tx, workflow_id, revision_id).graph
-        entry = next(n.config for n in g.nodes if n.node_id == entry_id and isinstance(n.config, TriggerNode))
-        steps = entry_steps(
-            analyze(g),
-            {e.target_node_id for e in g.edges if e.kind == "start" and e.source_node_id == entry_id},
-        )
+        entry, steps = entry_scopes(g, analyze(g))[entry_id]
         now = accepted_at or self.clock.now()
         rid = identity()
         r = Run(
