@@ -12,7 +12,7 @@ from hashlib import sha256
 from threading import Lock, Thread
 from uuid import uuid4
 
-import httpx
+import httpx2
 
 from contracts.common import Clock, Problem, Rejected, Security, market_for
 from contracts.data import SourceResult, Strategy
@@ -38,12 +38,12 @@ _POLL_SECONDS = 10
 _READ_SECONDS = 5
 
 
-def _response_body(response: httpx.Response, budget: Budget) -> bytes:
+def _response_body(response: httpx2.Response, budget: Budget) -> bytes:
     encoding = response.headers.get("content-encoding", "identity").strip().lower()
     if encoding not in ("gzip", "deflate", "identity"):
         raise ValueError
     if response.is_stream_consumed:
-        # 注入的内存传输可返回 httpx 已完整消费和解码的正文。
+        # 注入的内存传输可返回 httpx2 已完整消费和解码的正文。
         if len(response.content) > _MAX_RESPONSE:
             raise ValueError
         return response.content
@@ -55,7 +55,7 @@ def _response_body(response: httpx.Response, budget: Budget) -> bytes:
         wire.extend(chunk)
     if encoding == "identity":
         return bytes(wire)
-    # httpx 的流解码允许缺少压缩尾部，即使刚好能解析出 JSON 也不能作为成功名单。
+    # httpx2 的流解码允许缺少压缩尾部，即使刚好能解析出 JSON 也不能作为成功名单。
     for bits in (31,) if encoding == "gzip" else (15, -15):
         decoder = zlib.decompressobj(bits)
         try:
@@ -79,7 +79,7 @@ class GushiSources:
         *,
         token: str,
         endpoint: str = "https://www.gushi.in/quant_api/v1/",
-        transport: httpx.BaseTransport | None = None,
+        transport: httpx2.BaseTransport | None = None,
     ) -> None:
         self.clock = clock
         self._uow = uow
@@ -89,7 +89,7 @@ class GushiSources:
         self._observation: tuple[datetime, bool] | None = None
         self._token = token
         self._endpoint = endpoint.rstrip("/") + "/pools"
-        self._transport = transport if transport is not None else httpx.HTTPTransport(trust_env=False)
+        self._transport = transport if transport is not None else httpx2.HTTPTransport(trust_env=False)
         # 来源身份包含连接和凭据，落库仅保存摘要；规则变化须使用新的上下文。
         self._context = sha256(
             json.dumps(
@@ -197,9 +197,9 @@ class GushiSources:
                 budget.remaining()
                 data = self._read(key[2], date.fromisoformat(key[1]), budget)
                 budget.remaining()
-            except (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError, OSError):
+            except (httpx2.NetworkError, httpx2.TimeoutException, httpx2.RemoteProtocolError, OSError):
                 problem = Problem("read_failed", "来源网络读取失败，等待重试。")
-            except (KeyError, AttributeError, TypeError, ValueError, httpx.DecodingError):
+            except (KeyError, AttributeError, TypeError, ValueError, httpx2.DecodingError):
                 problem = Problem("invalid", "候选响应格式、身份或数量不符，等待重试。")
             except Rejected as exc:
                 problem = exc.problem
@@ -250,12 +250,12 @@ class GushiSources:
                 future.set_exception(Rejected(Problem("read_failed", "来源进度无法读取或保存。")))
 
     def _read(self, strategy_id: str, trading_date: date, budget: Budget) -> SourceResult:
-        request = httpx.Request(
+        request = httpx2.Request(
             "GET",
             self._endpoint,
             params={"key": self._token, "date": trading_date.isoformat(), "strategy": strategy_id},
             headers={"Accept-Encoding": "gzip, deflate"},
-            extensions={"timeout": httpx.Timeout(budget.remaining()).as_dict()},
+            extensions={"timeout": httpx2.Timeout(budget.remaining()).as_dict()},
         )
         response = self._transport.handle_request(request)
         try:

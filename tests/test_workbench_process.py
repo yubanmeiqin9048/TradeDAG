@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from time import monotonic, sleep
 
-import httpx
+import httpx2
 
 from storage.workbench import CONFIG_NAME, DATABASE_NAME
 
@@ -58,14 +58,14 @@ sys.exit(main())
         stderr=subprocess.STDOUT,
     )
     try:
-        with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as http:
+        with httpx2.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as http:
             end = monotonic() + 20
             while True:
                 assert process.poll() is None, process.communicate()[0].decode("utf-8")
                 try:
                     page = http.get("/")
                     break
-                except httpx.TransportError:
+                except httpx2.TransportError:
                     if monotonic() > end:
                         raise
                     sleep(0.1)

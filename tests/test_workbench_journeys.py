@@ -14,7 +14,7 @@ from types import SimpleNamespace as Row
 from unittest.mock import Mock
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -83,10 +83,10 @@ class Scene:
         key = request.url.params["strategy"]
         self.requests.append(key)
         if key in self.pending:
-            return httpx.Response(404, json={"ok": False, "error": {"code": "no_data"}})
+            return httpx2.Response(404, json={"ok": False, "error": {"code": "no_data"}})
         result = payload(self.auction_codes if key == "auction_long" else ["000002"])
         result["data"]["strategy"]["key"] = key
-        return httpx.Response(200, json=result)
+        return httpx2.Response(200, json=result)
 
     @contextmanager
     def open(self, path=None, *, change_feed: ChangeFeed | None = None):
@@ -95,7 +95,7 @@ class Scene:
                 path or self.path,
                 port=9001,
                 clock=self.clock,
-                transport=httpx.MockTransport(self.source),
+                transport=httpx2.MockTransport(self.source),
                 client=self.sdk,
                 terminal_plugins=(self.plugin,),
                 change_feed=change_feed,

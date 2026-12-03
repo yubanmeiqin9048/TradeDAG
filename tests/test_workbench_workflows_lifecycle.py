@@ -288,7 +288,7 @@ def test_unauthorized_trade_results_appear_while_observer_waits(workflow_setup):
 
 
 def test_shared_publication_survives_one_entry_pause_and_is_fixed_per_new_round(workflow_setup):
-    import httpx
+    import httpx2
 
     from market.sources import GushiSources
     from tests.test_workbench_data import payload
@@ -300,9 +300,9 @@ def test_shared_publication_survives_one_entry_pause_and_is_fixed_per_new_round(
 
     def send(_):
         calls.append(clock.now())
-        return httpx.Response(200, json=payload(["000001"] if len(calls) == 1 else ["000001", "000002"]))
+        return httpx2.Response(200, json=payload(["000001"] if len(calls) == 1 else ["000001", "000002"]))
 
-    source = GushiSources(clock, db, token="offline", transport=httpx.MockTransport(send))
+    source = GushiSources(clock, db, token="offline", transport=httpx2.MockTransport(send))
     svc.sources = source
 
     try:
@@ -354,7 +354,7 @@ def test_shared_publication_survives_one_entry_pause_and_is_fixed_per_new_round(
 
 
 def test_source_cutoff_does_not_switch_waiting_round_to_after_window_read(workflow_setup):
-    import httpx
+    import httpx2
 
     from market.sources import GushiSources
     from tests.test_workbench_data import payload
@@ -366,9 +366,9 @@ def test_source_cutoff_does_not_switch_waiting_round_to_after_window_read(workfl
 
     def send(_):
         calls.append(clock.now())
-        return httpx.Response(200, json=payload(["000001"]))
+        return httpx2.Response(200, json=payload(["000001"]))
 
-    source = GushiSources(clock, db, token="offline", transport=httpx.MockTransport(send))
+    source = GushiSources(clock, db, token="offline", transport=httpx2.MockTransport(send))
     svc.sources = source
     try:
         wid, rev = _ready(svc, Graph((_node("src", "auction_long"),), ()))

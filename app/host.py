@@ -11,7 +11,7 @@ from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, OperationalError
 from threading import Event, Lock, Thread
 from typing import Any, Literal
 
-import httpx
+import httpx2
 from fastapi import FastAPI
 
 from app.data_directory import DataDirectory
@@ -52,7 +52,7 @@ def open_workbench(
     *,
     port: int,
     clock: Clock | None = None,
-    transport: httpx.BaseTransport | None = None,
+    transport: httpx2.BaseTransport | None = None,
     client: Any = None,
     terminal_plugins: tuple[type[TerminalPlugin], ...] | None = None,
     terminal_directory: Path | None = None,

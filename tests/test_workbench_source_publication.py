@@ -7,7 +7,7 @@ from datetime import timedelta
 from threading import Event
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 from contracts.common import Rejected, Security
@@ -28,7 +28,7 @@ def setup(tmp_path):
             WorkbenchDatabase.open(db.directory) if reopen else db,
             token=token,
             endpoint=endpoint,
-            transport=httpx.MockTransport(send),
+            transport=httpx2.MockTransport(send),
         )
         clients.append(source)
         return source
@@ -49,12 +49,12 @@ def test_publication_waits_merges_new_members_and_retries_without_exposing_parti
         calls.append(clock.now())
         response = responses.pop(0)
         if response is None:
-            raise httpx.ReadError("private")
+            raise httpx2.ReadError("private")
         if response.get("data"):
             for row in response["data"]["stock_list"]:
                 # 候选获取不要求开盘价；字段为零也不影响名单完成。
                 row["open_price"] = 0
-        return httpx.Response(200, json=response)
+        return httpx2.Response(200, json=response)
 
     source = create(send)
     clock.at = START - timedelta(seconds=30)
@@ -82,11 +82,11 @@ def test_publication_waits_merges_new_members_and_retries_without_exposing_parti
 
 def test_partial_progress_and_completed_snapshot_survive_reopen_for_late_consumers(setup):
     clock, create = setup
-    first = create(lambda _: httpx.Response(200, json=payload(["000001"])))
+    first = create(lambda _: httpx2.Response(200, json=payload(["000001"])))
     assert first.candidates("auction_long", START.date(), END).status == "pending"
     first.close()
     clock.at += timedelta(seconds=80)
-    second = create(lambda _: httpx.Response(200, json=payload(["000001", "000002"])), reopen=True)
+    second = create(lambda _: httpx2.Response(200, json=payload(["000001", "000002"])), reopen=True)
     complete = second.candidates("auction_long", START.date(), END)
     assert complete.status == "ready" and len(complete.members) == 2
     second.close()
@@ -104,7 +104,7 @@ def test_late_cold_consumer_cannot_invent_batches_and_new_after_window_read_repl
 
     def send(_):
         calls.append(clock.at)
-        return httpx.Response(200, json=responses.pop(0))
+        return httpx2.Response(200, json=responses.pop(0))
 
     source = create(send)
     partial = source.candidates("auction_long", START.date(), END)
@@ -124,7 +124,7 @@ def test_late_response_is_not_added_to_shared_progress(setup):
     def send(_):
         calls.append(clock.at)
         clock.at = END
-        return httpx.Response(200, json=payload(["000001", "000002"]))
+        return httpx2.Response(200, json=payload(["000001", "000002"]))
 
     source = create(send)
     clock.at = END - timedelta(seconds=1)
@@ -132,7 +132,7 @@ def test_late_response_is_not_added_to_shared_progress(setup):
         source.candidates("auction_long", START.date(), END + timedelta(minutes=1))
     source.close()
     clock.at += timedelta(seconds=10)
-    reopened = create(lambda _: httpx.Response(200, json=payload(["000003"])), reopen=True)
+    reopened = create(lambda _: httpx2.Response(200, json=payload(["000003"])), reopen=True)
     complete = reopened.candidates("auction_long", START.date(), clock.at + timedelta(minutes=1))
     assert complete.members == (Security("SZ", "000003"),)
 
@@ -147,7 +147,7 @@ def test_short_consumer_timeout_preserves_shared_inflight_request_for_other_cons
         calls.append(clock.at)
         entered.set()
         assert release.wait(3)
-        return httpx.Response(200, json=payload(["000001"]))
+        return httpx2.Response(200, json=payload(["000001"]))
 
     source = create(send)
     with ThreadPoolExecutor(2) as pool:
@@ -182,8 +182,8 @@ def test_other_strategy_can_retry_while_first_waits_for_publication(setup):
         if strategy == "morning_star":
             entered.set()
             assert release.wait(3)
-            return httpx.Response(404, json={"ok": False, "error": {"code": "no_data"}})
-        return httpx.Response(200, json=payload(["000001"]))
+            return httpx2.Response(404, json={"ok": False, "error": {"code": "no_data"}})
+        return httpx2.Response(200, json=payload(["000001"]))
 
     source = create(send)
     with ThreadPoolExecutor(1) as pool:
@@ -212,7 +212,7 @@ def test_other_strategy_can_retry_while_first_waits_for_publication(setup):
 def test_different_source_contexts_do_not_reuse_complete_snapshot(setup, change):
     clock, create = setup
     clock.at = END
-    source = create(lambda _: httpx.Response(200, json=payload(["000001"])))
+    source = create(lambda _: httpx2.Response(200, json=payload(["000001"])))
     first = source.candidates("auction_long", START.date(), END + timedelta(minutes=1))
     calls = []
 
@@ -221,7 +221,7 @@ def test_different_source_contexts_do_not_reuse_complete_snapshot(setup, change)
         value = payload(["000002"])
         value["data"]["trading_date"] = request.url.params["date"]
         value["data"]["strategy"]["key"] = request.url.params["strategy"]
-        return httpx.Response(200, json=value)
+        return httpx2.Response(200, json=value)
 
     if change == "day":
         clock.at += timedelta(days=1)

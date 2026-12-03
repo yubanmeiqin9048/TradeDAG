@@ -161,7 +161,7 @@ def test_rejects_extra_command_fields_redacts_credentials_and_preserves_bad_back
         target = tmp_path / "copy"
         for action in ["verify", "restore"]:
             response = http.post(
-                f"backups/{bid}/{action}", **({"json": {"directory": str(target)}} if action == "restore" else {})
+                f"backups/{bid}/{action}", json={"directory": str(target)} if action == "restore" else None
             )
             assert response.status_code == 422 and response.json()["code"] == "format_mismatch"
         assert not target.exists() and config.read_bytes() == b"unsupported copied config"

@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Barrier
 from time import monotonic, sleep
 
-import httpx
+import httpx2
 import pytest
 
 from tests.terminal_fake import position_fact
@@ -654,7 +654,7 @@ def test_short_round_ends_source_wait_at_its_own_deadline(tmp_path: Path, monkey
     scene.clock.at = scene.clock.at.replace(hour=9, minute=29)
 
     def unavailable(_):
-        raise httpx.ReadError("离线测试暂时无法读取来源")
+        raise httpx2.ReadError("离线测试暂时无法读取来源")
 
     monkeypatch.setattr(scene, "source", unavailable)
     with scene.open() as s:

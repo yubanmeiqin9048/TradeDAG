@@ -10,7 +10,7 @@ from threading import Lock, Thread
 from time import monotonic
 from typing import Any
 
-import httpx
+import httpx2
 from eltdx import TdxClient
 from eltdx.exceptions import ResponseTimeoutError, TransportError
 from eltdx.hosts import DEFAULT_HOSTS, resolve_hosts
@@ -57,16 +57,16 @@ class Budget:
             try:
                 value = operation()
             except (
-                httpx.NetworkError,
-                httpx.TimeoutException,
-                httpx.RemoteProtocolError,
+                httpx2.NetworkError,
+                httpx2.TimeoutException,
+                httpx2.RemoteProtocolError,
                 TransportError,
                 OSError,
             ) as exc:
                 self.remaining()
                 if not attempt:
                     continue
-                if isinstance(exc, (httpx.TimeoutException, ResponseTimeoutError, TimeoutError)):
+                if isinstance(exc, (httpx2.TimeoutException, ResponseTimeoutError, TimeoutError)):
                     raise _timeout() from None
                 raise Rejected(Problem("read_failed", "上游数据读取失败。")) from None
             self.remaining()

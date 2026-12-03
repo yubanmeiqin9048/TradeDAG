@@ -12,7 +12,7 @@ dependencies = [
   "fastapi>=0.115,<1",
   "pydantic>=2.12,<3",
   "uvicorn>=0.34,<1",
-  "httpx>=0.28,<1",
+  "httpx2>=2.17,<3",
   "eltdx==3.3.5",
   "exchange-calendars==4.13.3",
   "tzdata>=2025.1",
