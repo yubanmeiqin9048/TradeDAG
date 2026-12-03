@@ -9,10 +9,12 @@ from decimal import Decimal
 from sqlite3 import Connection, DatabaseError
 from uuid import uuid4
 
-from contracts.common import Problem, Rejected
-from contracts.data import Quote, SecurityFacts
-from contracts.execution import Batch, Order, OrderEvidence, Plan, PlanCancellationConflict
-from contracts.ledger import AccountSnapshot
+from contracts.common import Clock, Problem, Rejected
+from contracts.data import MarketData, Quote, SecurityFacts
+from contracts.execution import Batch, Order, OrderEvidence, Plan, PlanCancellationConflict, TradingTerminal
+from contracts.ledger import AccountSnapshot, Ledger
+from contracts.runtime import UnitOfWork
+from contracts.workflows import WorkflowGate
 
 from .evidence import apply_evidence, same_observation
 from .planning import EXPIRED_REASON, Planner
@@ -28,16 +30,29 @@ class WorkbenchExecution(Planner):
     """
 
     notify_authorized_plans: Callable[[], None] | None = None
-    collect_account: Callable[[], tuple[Order, ...]] | None = None
-    account_submission_check: Callable[[Connection, Plan], None] | None = None
+
+    def __init__(
+        self,
+        uow: UnitOfWork,
+        gate: WorkflowGate,
+        ledger: Ledger,
+        market: MarketData,
+        terminal: TradingTerminal,
+        clock: Clock,
+        *,
+        collect_account: Callable[[], tuple[Order, ...]],
+        account_submission_check: Callable[[Connection, Plan], None],
+    ) -> None:
+        super().__init__(uow, gate, ledger, market, terminal, clock)
+        self.collect_account = collect_account
+        self.account_submission_check = account_submission_check
 
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]:
         """
         固定完整批次后唤醒原单工作线程。入口轮次无需等待自动计划发送或受理。
         """
         with self._turn(batch):
-            if self.collect_account is not None:
-                self.collect_account()
+            self.collect_account()
             plans, new = self._plan(batch)
         if new and self.notify_authorized_plans is not None and any(p.status == "authorized" for p in plans):
             self.notify_authorized_plans()
@@ -111,8 +126,7 @@ class WorkbenchExecution(Planner):
         if now >= p.deadline:
             raise Rejected(Problem("expired", EXPIRED_REASON))
         batch = BATCHES.get(tx, p.batch_id)
-        if self.account_submission_check is not None:
-            self.account_submission_check(tx, p)
+        self.account_submission_check(tx, p)
         self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
         if not account.is_fresh(now):
             raise Rejected(Problem("read_failed", "等待同日五秒内的账户证据"))
@@ -352,17 +366,7 @@ class WorkbenchExecution(Planner):
         """
         核对未决原单，并在原期限内重试已确认且尚未发送的计划。
         """
-        if self.collect_account is not None:
-            results = list(self.collect_account())
-        else:
-            with self.uow.read() as tx:
-                pending = tuple(o.order_id for o in ORDERS.select(tx) if o.reconciliation != "reconciled")
-            results = []
-            for oid in pending:
-                try:
-                    results.append(self.query_order(oid))
-                except Rejected:
-                    results.append(self.get_order(oid))
+        results = self.collect_account()
         with self.uow.write() as tx:
             self._expire(tx, self.clock.now())
             waiting = PLANS.select(tx, status="authorized")
@@ -372,7 +376,7 @@ class WorkbenchExecution(Planner):
             except Rejected as exc:
                 if exc.problem.code == "commit_unknown":
                     raise
-        return tuple(results)
+        return results
 
     def recover(self) -> tuple[Order, ...]:
         """

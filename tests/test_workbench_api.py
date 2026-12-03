@@ -21,7 +21,7 @@ def test_optional_matched_freezes_and_default_batch_plan_lifetime(api: dict[str,
     models = api["components"]["schemas"]
     assert models["AccountSnapshot"]["properties"]["order_freezes"]["default"] == []
     assert set(models["AccountFreeze"]["required"]) == {"order_id", "cash", "shares"}
-    assert AccountSnapshot("s", datetime.now(UTC), Decimal(10), (), Decimal(0)).order_freezes == ()
+    assert AccountSnapshot("s", datetime.now(UTC), Decimal(10), (), Decimal(0), 0).order_freezes == ()
     assert models["Batch"]["properties"]["plan_seconds"]["default"] == 60
     assert Batch("b", "w", "r", ()).plan_seconds == 60
 

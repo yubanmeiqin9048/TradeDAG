@@ -36,7 +36,7 @@ class DeadlineFailureTerminal(Terminal):
 
 def test_confirmed_plan_waits_for_account_and_submits_once(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "db")
-    terminal = IntermittentTerminal(scene.clock)
+    terminal = IntermittentTerminal(scene.clock, scene.db)
     scene.execution.terminal = terminal
     (plan,) = scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
     terminal.unavailable = True
@@ -57,7 +57,7 @@ def test_confirmed_plan_waits_for_account_and_submits_once(tmp_path: Path) -> No
 @pytest.mark.parametrize("stop", ["deadline", "authorization", "pause"])
 def test_waiting_plan_rechecks_deadline_and_permission(tmp_path: Path, stop: str) -> None:
     scene = Scene(tmp_path / "db")
-    terminal = IntermittentTerminal(scene.clock)
+    terminal = IntermittentTerminal(scene.clock, scene.db)
     scene.execution.terminal = terminal
     (plan,) = scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
     terminal.unavailable = True
@@ -88,14 +88,14 @@ def test_waiting_plan_rechecks_deadline_and_permission(tmp_path: Path, stop: str
 @pytest.mark.parametrize("during_read", [False, True])
 def test_confirming_waiting_plan_at_deadline_keeps_expiry_reason(tmp_path: Path, during_read: bool) -> None:
     scene = Scene(tmp_path / "db")
-    terminal = IntermittentTerminal(scene.clock)
+    terminal = IntermittentTerminal(scene.clock, scene.db)
     scene.execution.terminal = terminal
     (plan,) = scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
     terminal.unavailable = True
     with pytest.raises(Rejected):
         scene.execution.confirm_plan(plan.plan_id)
     if during_read:
-        scene.execution.terminal = DeadlineFailureTerminal(scene.clock)
+        scene.execution.terminal = DeadlineFailureTerminal(scene.clock, scene.db)
     else:
         scene.clock.at = plan.deadline
 

@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "check": "tsc --noEmit",
     "test": "vitest run",
-    "contract": "openapi-typescript openapi.json -o src/api/schema.ts"
+    "contract": "node scripts/contract.mjs"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",

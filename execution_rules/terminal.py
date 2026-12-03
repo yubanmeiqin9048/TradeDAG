@@ -219,8 +219,8 @@ class WorkbenchTerminal:
                 evidence.available_cash,
                 tuple(holdings),
                 evidence.frozen_cash,
-                tuple(freezes),
                 revision,
+                tuple(freezes),
             )
             return snapshot
         except AccountIdentityError as exc:

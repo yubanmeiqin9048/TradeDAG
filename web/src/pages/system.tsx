@@ -20,13 +20,12 @@ import { TerminalSettings } from "./terminal-settings";
 const CONNECTION_HINT: Record<ConnectionView["connection_id"], [string, string, string]> = {
   gushi: ["选股来源", "来源地址", "https://…"],
   eltdx: ["行情", "行情地址", "主机:端口，如 119.147.212.81:7709"],
-  xiadan: ["下单终端", "终端位置", "终端程序路径，如 D:\\券商\\xiadan.exe"],
 };
 
 export function SystemPage() {
   const connections = usePoll((s) => api.connections(s), []);
   const status = usePoll((s) => api.status(s), []);
-  const backups = usePoll((s) => api.backups({ limit: 20 }, s), []);
+  const backups = usePoll((s) => api.backups({ limit: 20 }, s), [], { polling: false });
   const refresh = useCommand(api.refreshStatus);
 
   return (
@@ -34,7 +33,7 @@ export function SystemPage() {
       <Card className="flex min-w-0 flex-col">
         <CardHeader title="连接" hint="地址不含秘密；凭据单独保存，保存后不再显示" />
         <div className="divide-y divide-border-soft">
-          {(connections.data ?? []).filter((c) => c.connection_id !== "xiadan").map((c) => (
+          {(connections.data ?? []).map((c) => (
             <ConnectionRow key={`${c.connection_id}:${c.endpoint}`} view={c} onSaved={() => (connections.refresh(), status.refresh())} />
           ))}
           <Empty poll={connections} empty="没有可配置的连接" />
@@ -171,7 +170,7 @@ function BackupCard({ poll }: { poll: ReturnType<typeof usePoll<Awaited<ReturnTy
   const verify = useCommand(api.verifyBackup);
   const restore = useCommand(api.restoreBackup);
   const [target, setTarget] = useState<{ id: string; dir: string }>();
-  const [verified, setVerified] = useState<Set<string>>(new Set());
+  const [verified, setVerified] = useState<Record<string, { ok: boolean; at: string }>>({});
   const [restored, setRestored] = useState<Restored>();
 
   return (
@@ -180,18 +179,22 @@ function BackupCard({ poll }: { poll: ReturnType<typeof usePoll<Awaited<ReturnTy
         title="备份"
         hint="恢复只写入隔离的空目录，不覆盖当前数据"
         aside={
-          <Button
-            size="sm"
-            disabled={create.pending}
-            onClick={async () => {
-              if (await create.run()) poll.refresh();
-            }}
-          >
-            {create.pending ? "创建中…" : "创建备份"}
-          </Button>
+          <div className="flex gap-2">
+            <Button size="sm" variant="ghost" onClick={poll.refresh}>刷新列表</Button>
+            <Button
+              size="sm"
+              disabled={create.pending}
+              onClick={async () => {
+                if (await create.run()) poll.refresh();
+              }}
+            >
+              {create.pending ? "创建中…" : "创建备份"}
+            </Button>
+          </div>
         }
       />
       <ErrorLine error={create.error ?? verify.error ?? restore.error} className="mx-4 mt-3" />
+      <ErrorLine error={poll.error} className="mx-4 mt-3" />
       {restored && (
         <p className="mx-4 mt-3 rounded-md border border-ok/25 bg-ok/8 px-3 py-2 text-2xs text-ok-fg">
           已恢复备份 {shortId(restored.backup_id, "BK-")} 到 <span className="font-mono">{restored.directory}</span>
@@ -205,16 +208,21 @@ function BackupCard({ poll }: { poll: ReturnType<typeof usePoll<Awaited<ReturnTy
                 {shortId(b.backup_id, "BK-")}
               </span>
               <span className="text-2xs text-faint">
-                {b.format} · 库 {shortId(b.store_id)}
+                {b.format ?? "清单异常"} · 库 {b.store_id ? shortId(b.store_id) : "未知"}
               </span>
-              {verified.has(b.backup_id) && <Badge tone="ok">校验通过</Badge>}
+              {verified[b.backup_id] ? (
+                <Badge tone={verified[b.backup_id].ok ? "ok" : "warn"}>
+                  {verified[b.backup_id].ok ? "校验通过" : "校验失败"} · {beijingTime(verified[b.backup_id].at)}
+                </Badge>
+              ) : <Badge>未校验</Badge>}
               <div className="ml-auto flex gap-1.5">
                 <Button
                   size="sm"
                   variant="ghost"
                   disabled={verify.pending}
                   onClick={async () => {
-                    if (await verify.run(b.backup_id)) setVerified((s) => new Set(s).add(b.backup_id));
+                    const result = await verify.run(b.backup_id);
+                    setVerified((s) => ({ ...s, [b.backup_id]: { ok: !!result, at: new Date().toISOString() } }));
                   }}
                 >
                   校验
@@ -224,6 +232,7 @@ function BackupCard({ poll }: { poll: ReturnType<typeof usePoll<Awaited<ReturnTy
                 </Button>
               </div>
             </div>
+            {b.problem && <p className="mt-2 text-2xs text-warn-fg">{b.problem.message}</p>}
             {target?.id === b.backup_id && (
               <form
                 className="mt-2 flex gap-2"

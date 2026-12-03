@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from app.host import _schema, open_workbench
 from execution_rules.store import PLANS
 from management.workbench_events import ChangeFeed
+from management.workbench_forms import TerminalConfiguration
 from storage.workbench import WorkbenchDatabase
 from storage.workbench_settings import Settings
 from tests.terminal_fake import Control, OfflinePlugin, fill_fact, order_fact, position_fact
@@ -71,8 +72,12 @@ class Scene:
         )
         settings = Settings(WorkbenchDatabase.initialize(path, _schema))
         settings.update("gushi", "secret", "offline", "source", "credential")
-        settings.update("xiadan", "endpoint", str(path.parent / "xiadan.exe"), "terminal", "configure")
-        settings.update("xiadan", "secret", "test", "account", "credential")
+        settings.configure_terminal(
+            TerminalConfiguration(
+                plugin_id="xiadan", values={"path": str(path.parent / "xiadan.exe"), "account_id": "test"}
+            ),
+            "terminal",
+        )
 
     def source(self, request):
         key = request.url.params["strategy"]

@@ -23,6 +23,7 @@ export type AccountSnapshot = S["AccountSnapshot"];
 export type Unassigned = S["Unassigned"];
 export type FeeRule = S["FeeRule-Output"];
 export type Backup = S["Backup"];
+export type BackupEntry = S["BackupEntry"];
 export type Restored = S["Restored"];
 export type UnitConfig = S["UnitConfig"];
 export type Position = S["Position"];
@@ -37,7 +38,7 @@ export type Preset = S["Preset"];
 export type Reference = S["Reference"];
 export type Trial = S["Trial"];
 export type TrialValue = S["TrialValue"];
-export type InputSpec = S["InputSpec"];
+export type InputSpec = S["InputSpec-Input"];
 export type Strategy = S["Strategy"];
 export type Entry = S["Entry"];
 export type EntryImpact = S["EntryImpact"];
@@ -176,7 +177,7 @@ export const api = {
   confirmAllocation: (key: string, id: string) =>
     command<AllocationView>("POST", `/allocations/${seg(id)}/confirm`, key),
 
-  backups: (q: Paging, signal?: AbortSignal) => get<Page<Backup>>("/backups", q, signal),
+  backups: (q: Paging, signal?: AbortSignal) => get<Page<BackupEntry>>("/backups", q, signal),
   createBackup: (key: string) => command<Backup>("POST", "/backups", key),
   verifyBackup: (key: string, id: string) => command<Backup>("POST", `/backups/${seg(id)}/verify`, key),
   restoreBackup: (key: string, id: string, directory: string) =>

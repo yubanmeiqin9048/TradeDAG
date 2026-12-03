@@ -10,6 +10,8 @@ from decimal import Decimal
 from sqlite3 import Connection
 from typing import TYPE_CHECKING, Literal, Protocol
 
+from pydantic import ConfigDict, with_config
+
 from .common import PositionKey, Security, Side
 from .formulas import PositionContext
 
@@ -28,6 +30,7 @@ def submission_blockers(blockers: tuple[str, ...], side: Side) -> tuple[str, ...
     return tuple(reason for reason in blockers if side == "buy" or reason not in (CASH_UNAVAILABLE, CASH_DEFICIT))
 
 
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class UnitConfig:
     """
@@ -82,6 +85,7 @@ class Lot:
     fill_id: str | None
 
 
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class FeeRule:
     """
@@ -152,7 +156,6 @@ class AccountSnapshot:
     """
     已采集的账户可用资金和持仓；现金未知时两个金额均为空，卖出可独立使用持仓。
     resource_revision 是采集前的本地资源版本；预占事务拒绝跨成交或释放的旧证据。
-    resource_revision=None 仅用于旧持久化记录及不复用快照的合同适配器；正式终端始终提供版本。
     """
 
     account_snapshot_id: str
@@ -160,8 +163,8 @@ class AccountSnapshot:
     available_cash: Decimal | None
     holdings: tuple[AccountHolding, ...]
     frozen_cash: Decimal | None
+    resource_revision: int
     order_freezes: tuple[AccountFreeze, ...] = ()
-    resource_revision: int | None = None
 
     def is_fresh(self, now: datetime) -> bool:
         """

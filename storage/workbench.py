@@ -72,7 +72,14 @@ class WorkbenchDatabase:
                 schema(connection)
             install_change_tracking(connection)
         with (directory / CONFIG_NAME).open("x", encoding="utf-8") as config:
-            json.dump({"format": CONFIG_FORMAT, "store_id": str(store_id)}, config)
+            json.dump(
+                {
+                    "format": CONFIG_FORMAT,
+                    "store_id": str(store_id),
+                    "terminal": {"plugin_id": "xiadan", "values": {"path": "", "account_id": ""}},
+                },
+                config,
+            )
         return cls.open(directory)
 
     @classmethod

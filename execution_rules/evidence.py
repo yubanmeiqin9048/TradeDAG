@@ -178,16 +178,8 @@ def apply_evidence(
         identity = uuid5(NAMESPACE_URL, json.dumps([order_id, day.isoformat(), f.fill_id])).hex
         booked = BookedFill(identity, order_id, f.external_order_id, day, f.shares, f.amount, f.fill_id)
         old = FILLS.find(tx, identity)
-        if old is None:
-            # 旧版人工凭证以券商原文为本地身份；只承认完全相同原单的既有记录。
-            legacy = FILLS.find(tx, f.fill_id)
-            if legacy and legacy.order_id == order_id and legacy.broker_fill_id is None:
-                old = legacy
         if old:
-            _check(
-                replace(old, fill_id=identity, broker_fill_id=old.broker_fill_id or f.fill_id) == booked,
-                "同一成交身份内容不一致",
-            )
+            _check(old == booked, "同一成交身份内容不一致")
             continue
         total += f.shares
         _check(total <= plan.shares and (not terminal or total <= terminal[1]), "逐笔成交超过原单或已确认终结数量")

@@ -6,12 +6,13 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Query
 
 from app.terminal_plugins import TerminalPlugins
 from contracts.common import Clock, Page, Problem, Rejected
 from management.workbench_forms import (
     Backup,
+    BackupEntry,
     ConnectionSettings,
     ConnectionView,
     Credential,
@@ -21,12 +22,11 @@ from management.workbench_forms import (
     TerminalConfiguration,
     TerminalView,
 )
+from management.workbench_http import Key
 from market.calendar import XshgCalendar
 from market.sources import BEIJING
 from storage.workbench_backups import Backups
-from storage.workbench_settings import DEFAULTS, ConnectionId, Settings
-
-Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1)]
+from storage.workbench_settings import ConnectionId, Settings
 
 
 def router(
@@ -38,12 +38,12 @@ def router(
     worker_status: Callable[[], tuple[ServiceStatus, ...]],
     terminal: TerminalPlugins,
     reconcile: Callable[[], object],
+    active: dict[ConnectionId, tuple[str, str]],
 ) -> APIRouter:
     """
     挂载本机维护动作；恢复只发布独立副本，不改变运行实例。
     """
     api = APIRouter(prefix="/api/workbench", tags=["P08"])
-    active = {name: settings.parameters(name) for name in DEFAULTS if name != "xiadan"}
 
     @api.get("/connections", operation_id="connections")
     def connections() -> tuple[ConnectionView, ...]:
@@ -79,7 +79,6 @@ def router(
         return settings.update(connection_id, "secret", "", key, "clear")
 
     @api.get("/status", operation_id="get_status")
-    @api.post("/status/refresh", operation_id="refresh_status")
     def status() -> tuple[ServiceStatus, ...]:
         rows = []
         for kind, (endpoint, secret) in active.items():
@@ -119,10 +118,16 @@ def router(
         )
         return (*rows, terminal.status(), *worker_status())
 
+    @api.post("/status/refresh", operation_id="refresh_status")
+    def refresh_status(key: Key) -> tuple[ServiceStatus, ...]:
+        return status()
+
     @api.get("/backups", operation_id="list_backups")
-    def list_backups(offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1)] = 50) -> Page[Backup]:
-        rows = backups.list()
-        return Page(rows[offset : offset + limit], len(rows), clock.now())
+    def list_backups(
+        offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1)] = 50
+    ) -> Page[BackupEntry]:
+        rows, total = backups.list(offset, limit)
+        return Page(rows, total, clock.now())
 
     @api.post("/backups", operation_id="create_backup")
     def create(key: Key) -> Backup:

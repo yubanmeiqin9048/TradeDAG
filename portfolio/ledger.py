@@ -177,13 +177,7 @@ class WorkbenchLedger(ExternalSettlement):
 
         return self._command("archive_unit", unit_id, key, None, Unit, apply)
 
-    @staticmethod
-    def _posting_number(tx: Connection) -> int:
-        return tx.execute("SELECT COALESCE(MAX(rowid),0) FROM wb_posting").fetchone()[0]
-
-    def _capture(self) -> tuple[AccountSnapshot, int]:
-        with self.uow.read() as tx:
-            posting_number = self._posting_number(tx)
+    def _capture(self) -> AccountSnapshot:
         deadline = self.clock.now() + timedelta(seconds=5)
         try:
             snapshot = self.terminal.account(deadline)
@@ -191,7 +185,7 @@ class WorkbenchLedger(ExternalSettlement):
             raise Rejected(Problem("read_failed", "交易终端账户读取失败")) from None
         if self.clock.now() >= deadline:
             raise Rejected(Problem("timeout", "交易终端账户读取超时"))
-        return snapshot, posting_number
+        return snapshot
 
     def _assets(self, tx: Connection, account: AccountSnapshot) -> tuple[Unassigned, dict[str, list[str]]]:
         cash, sellable = self._resources(tx, account)
@@ -229,11 +223,9 @@ class WorkbenchLedger(ExternalSettlement):
             differences=tuple(sorted({reason for reasons in differences.values() for reason in reasons})),
         ), differences
 
-    def _observe(self, tx: Connection, snapshot: AccountSnapshot, posting_number: int | None = None) -> Unassigned:
-        if snapshot.resource_revision is not None and snapshot.resource_revision != resource_revision(tx):
+    def _observe(self, tx: Connection, snapshot: AccountSnapshot) -> Unassigned:
+        if snapshot.resource_revision != resource_revision(tx):
             raise Rejected(Problem("busy", "账户证据之后有资源变化，请重新读取"))
-        if posting_number is not None and posting_number != self._posting_number(tx):
-            raise Rejected(Problem("busy", "账户采集期间有新成交入账，请重新读取"))
         assets, differences = self._assets(tx, snapshot)
         latest = tx.execute("SELECT snapshot FROM wb_account ORDER BY rowid DESC LIMIT 1").fetchone()
         if latest and TypeAdapter(AccountSnapshot).validate_json(latest[0]).received_at > snapshot.received_at:
@@ -255,8 +247,8 @@ class WorkbenchLedger(ExternalSettlement):
         """
         snapshot = self._capture()
         with self.uow.write() as tx:
-            self._observe(tx, *snapshot)
-        return snapshot[0]
+            self._observe(tx, snapshot)
+        return snapshot
 
     def latest_account(self) -> AccountSnapshot:
         """
@@ -282,7 +274,7 @@ class WorkbenchLedger(ExternalSettlement):
         account = self._latest_account(tx)
         cash = sellable = None
         expired = account is not None and (
-            not account.is_fresh(self.clock.now()) or account.resource_revision not in (None, resource_revision(tx))
+            not account.is_fresh(self.clock.now()) or account.resource_revision != resource_revision(tx)
         )
         if account and not expired:
             available, shares = self._resources(tx, account)
@@ -332,7 +324,7 @@ class WorkbenchLedger(ExternalSettlement):
         """
         snapshot = self._capture()
         with self.uow.write() as tx:
-            return self._observe(tx, *snapshot)
+            return self._observe(tx, snapshot)
 
     def _check_allocation(self, tx: Connection, account: AccountSnapshot, request: Allocation) -> None:
         unit = self.get_unit(tx, request.unit_id)
@@ -392,12 +384,12 @@ class WorkbenchLedger(ExternalSettlement):
         fresh = self._capture()
 
         def apply(tx: Connection) -> AllocationView:
-            self._observe(tx, *fresh)
+            self._observe(tx, fresh)
             row = tx.execute("SELECT snapshot FROM wb_account WHERE id=?", (request.account_snapshot_id,)).fetchone()
             if not row:
                 raise Rejected(Problem("not_found", "找不到归属预览使用的账户快照"))
             self._check_allocation(tx, TypeAdapter(AccountSnapshot).validate_json(row[0]), request)
-            self._check_allocation(tx, fresh[0], request)
+            self._check_allocation(tx, fresh, request)
             result = AllocationView(allocation_id=uuid4().hex, allocation=request, status="preview")
             tx.execute(
                 "INSERT INTO wb_allocation VALUES(?,?,?,NULL)",
@@ -432,9 +424,9 @@ class WorkbenchLedger(ExternalSettlement):
             # 事务外已按 preview 取得快照；此处为空说明状态在两次读取间被改写，不能以 -O 下消失的 assert 守护。
             if fresh is None:
                 raise RuntimeError("分配状态在确认期间变化，缺少账户快照")
-            self._observe(tx, *fresh)
+            self._observe(tx, fresh)
             request = view.allocation
-            self._check_allocation(tx, fresh[0], request)
+            self._check_allocation(tx, fresh, request)
             unit = self.get_unit(tx, request.unit_id)
             tx.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(unit.cash + request.cash), unit.unit_id))
             for lot in request.lots:
@@ -476,7 +468,7 @@ class WorkbenchLedger(ExternalSettlement):
                         raise Rejected(Problem("blocked", "归属超出已核对未分配批次"))
             tx.execute(
                 "UPDATE wb_allocation SET status='confirmed',confirmed_snapshot=? WHERE id=?",
-                (fresh[0].account_snapshot_id, allocation_id),
+                (fresh.account_snapshot_id, allocation_id),
             )
             return self._allocation(tx, allocation_id)
 

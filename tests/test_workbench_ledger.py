@@ -13,6 +13,7 @@ from contracts.ledger import AccountFreeze, AccountHolding, AccountSnapshot, Fee
 from contracts.workflows import Pricing, TradeRule
 from management.workbench_forms import AllocateLot, Allocation
 from portfolio import WorkbenchLedger, initialize_schema
+from storage.account_state import resource_revision
 from storage.workbench import WorkbenchDatabase
 
 NOW = datetime(2026, 11, 23, 10, tzinfo=timezone(timedelta(hours=8)))
@@ -21,8 +22,24 @@ CONFIG = UnitConfig("长线", 2, "equal_batch")
 
 
 class Evidence:
-    def __init__(self):
-        self.snapshot = AccountSnapshot("s1", NOW, D(10000), (AccountHolding(STOCK, 300, 300),), D(0))
+    def __init__(self, db: WorkbenchDatabase) -> None:
+        self.db = db
+        self.snapshot = AccountSnapshot("s1", NOW, D(10000), (AccountHolding(STOCK, 300, 300),), D(0), 0)
+
+    @property
+    def snapshot(self) -> AccountSnapshot:
+        with self.db.read() as tx:
+            revision = resource_revision(tx)
+        identity = self._snapshot.account_snapshot_id.split(":revision=")[0]
+        return replace(
+            self._snapshot,
+            resource_revision=revision,
+            account_snapshot_id=f"{identity}:revision={revision}" if revision else identity,
+        )
+
+    @snapshot.setter
+    def snapshot(self, value: AccountSnapshot) -> None:
+        self._snapshot = value
 
     def account(self, deadline: datetime) -> AccountSnapshot:
         assert deadline > NOW
@@ -53,7 +70,7 @@ def desk(tmp_path: Path):
     db = WorkbenchDatabase.initialize(tmp_path / "ledger")
     with db.write() as tx:
         initialize_schema(tx)
-    facts = Evidence()
+    facts = Evidence(db)
     return WorkbenchLedger(db, cast(MarketData, facts), cast(TradingTerminal, facts), facts), db, facts
 
 
@@ -339,18 +356,43 @@ def test_collection_does_not_hold_tx_or_allocate_from_snapshot_crossing_settleme
         assert ledger.get_unit(tx, buyer).cash == 994
 
 
+def test_collection_adopts_latest_revision_captured_after_settlement(
+    desk: tuple[WorkbenchLedger, WorkbenchDatabase, Evidence], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger, db, facts = desk
+    buyer = ledger.create_unit(CONFIG, "buyer").unit_id
+    allocate(ledger, buyer, cash=4000)
+    p = plan(buyer)
+    with db.write() as tx:
+        ledger.reserve(tx, "o", p, facts.snapshot)
+
+    def current_read(deadline: datetime) -> AccountSnapshot:
+        with db.write() as tx:
+            ledger.apply_fill(tx, p, Fill("f", "o", "ext", NOW.date(), 300, D(3000)), D(0))
+            revision = resource_revision(tx)
+        return replace(
+            facts.snapshot,
+            account_snapshot_id="after_fill",
+            resource_revision=revision,
+            available_cash=D(6994),
+            holdings=(AccountHolding(STOCK, 600, 300),),
+        )
+
+    monkeypatch.setattr(facts, "account", current_read)
+    snapshot = ledger.account_snapshot()
+    assert snapshot.account_snapshot_id == "after_fill"
+    assert ledger.latest_account() == snapshot
+
+
 def test_management_router_serves_p05_contract_and_paginates_after_filter(desk):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from management.workbench_api import OPERATIONS
     from portfolio.api import router
 
     ledger, _, _ = desk
     app = FastAPI()
     app.include_router(router(ledger))
-    expected = {op.name for op in OPERATIONS if op.owner == "P05"}
-    assert {v["operationId"] for path in app.openapi()["paths"].values() for v in path.values()} == expected
     with TestClient(app) as client:
         prefix = "/api/workbench"
         config = {"name": "甲", "max_holdings": 1, "allocation": "remaining_slots"}

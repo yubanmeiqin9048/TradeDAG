@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import re
-from pathlib import Path
 from threading import RLock
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -16,17 +15,13 @@ from contracts.common import Problem, Rejected
 from management.workbench_forms import ConnectionView, TerminalConfiguration
 from storage.workbench import CONFIG_NAME, FormatError, WorkbenchDatabase
 
-ConnectionId = Literal["gushi", "eltdx", "xiadan"]
-DEFAULTS: dict[ConnectionId, str] = {"gushi": "https://www.gushi.in/quant_api/v1/", "eltdx": "", "xiadan": ""}
+ConnectionId = Literal["gushi", "eltdx"]
+DEFAULTS: dict[ConnectionId, str] = {"gushi": "https://www.gushi.in/quant_api/v1/", "eltdx": ""}
 
 
 def _endpoint(kind: ConnectionId, value: str) -> bool:
     if not value or any(ord(c) < 32 for c in value) or any(c in value for c in "@?#"):
         return False
-    if kind == "xiadan":
-        return (
-            Path(value).is_absolute() and not value.startswith(("\\\\", "//")) and Path(value).suffix.lower() == ".exe"
-        )
     if " " in value:
         return False
     if kind == "eltdx":
@@ -63,20 +58,14 @@ class Settings:
             ):
                 raise FormatError("连接位置或凭据格式无效")
         self.document.setdefault("commands", {})
-        if "terminal" not in self.document:
-            old = connections["xiadan"]
-            self.document["terminal"] = {
-                "plugin_id": "xiadan",
-                "values": {"path": old["endpoint"], "account_id": old["secret"]},
-            }
         try:
             TerminalConfiguration.model_validate(self.document["terminal"])
-        except ValueError as exc:
+        except (KeyError, ValueError) as exc:
             raise FormatError("终端插件配置格式无效") from exc
 
     def terminal_configuration(self) -> TerminalConfiguration:
         """
-        旧路径与核验账号仅转换为插件配置；不改写业务数据库。
+        返回已保存的插件选择与配置；运行会话在重启后采用。
         """
         with self.lock:
             return TerminalConfiguration.model_validate(self.document["terminal"])
@@ -143,8 +132,6 @@ class Settings:
             updated = json.loads(json.dumps(self.document))
             entry = updated["connections"][kind]
             entry[field] = value
-            if kind == "xiadan" and updated["terminal"]["plugin_id"] == "xiadan":
-                updated["terminal"]["values"]["path" if field == "endpoint" else "account_id"] = value
             result = ConnectionView(
                 connection_id=kind, endpoint=entry["endpoint"], credential_configured=bool(entry["secret"])
             )

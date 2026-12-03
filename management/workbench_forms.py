@@ -8,10 +8,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt, StrictStr
 
-from contracts.common import Security, Subject
+from contracts.common import Problem, Security, Subject
 from contracts.data import Stamp
 from contracts.formulas import Definition, FormulaUse
 from contracts.ledger import AccountHolding
+from contracts.workflows import Graph
 
 
 class Form(BaseModel):
@@ -20,6 +21,15 @@ class Form(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
+
+
+class SaveGraph(Form):
+    """
+    预期修订与整份草稿；保存时在同一事务校验修订身份。
+    """
+
+    expected_revision_id: str = Field(description="客户端编辑时依据的修订身份")
+    graph: Graph = Field(description="准备校验或保存的完整工作流草稿")
 
 
 class Name(Form):
@@ -152,7 +162,7 @@ class ConnectionView(ConnectionSettings):
     连接视图只暴露凭据是否存在。
     """
 
-    connection_id: Literal["gushi", "eltdx", "xiadan"] = Field(description="连接身份")
+    connection_id: Literal["gushi", "eltdx"] = Field(description="连接身份")
     credential_configured: bool = Field(description="已配置凭据，不代表真实连接通过")
 
 
@@ -237,6 +247,17 @@ class Backup(Form):
     backup_id: str = Field(description="已创建备份的身份")
     store_id: str = Field(description="原配对库身份")
     format: Literal["trading.workbench.backup/1"] = Field(description="备份格式标识")
+
+
+class BackupEntry(Form):
+    """
+    备份列表的清单视图；成功读取清单不代表内容已校验，损坏条目仍保留目录身份。
+    """
+
+    backup_id: str = Field(description="备份目录身份")
+    store_id: str | None = Field(description="清单中的原配对库身份；清单异常时为空")
+    format: Literal["trading.workbench.backup/1"] | None = Field(description="清单格式；清单异常时为空")
+    problem: Problem | None = Field(description="本条清单读取错误；为空也不表示已校验内容")
 
 
 class RestoreTarget(Form):

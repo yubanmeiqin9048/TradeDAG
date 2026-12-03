@@ -8,7 +8,7 @@ from decimal import Decimal
 from sqlite3 import Connection
 from typing import Annotated, Literal, Protocol
 
-from pydantic import Field
+from pydantic import ConfigDict, Field, with_config
 
 from .common import EntryImpact, PositionKey, Subject
 from .data import History, InputSpec, Quote, SecurityFacts
@@ -37,6 +37,7 @@ class Output:
     kind: Literal["number", "signal"]
 
 
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class Definition:
     """

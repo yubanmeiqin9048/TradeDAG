@@ -44,7 +44,16 @@ class FaultyDriver:
 def test_unconfirmed_commit_never_calls_terminal(tmp_path: Path, mode):
     s = Scene(tmp_path / "db")
     (p,) = s.execution.plan_batch(Batch("b", "w", "r", (s.intent("600001", "n", 1),)))
-    ex = WorkbenchExecution(FaultyDriver(s.db, mode), s.gate, s.books, s.market, s.terminal, s.clock)
+    ex = WorkbenchExecution(
+        FaultyDriver(s.db, mode),
+        s.gate,
+        s.books,
+        s.market,
+        s.terminal,
+        s.clock,
+        collect_account=lambda: (),
+        account_submission_check=lambda tx, plan: None,
+    )
     if mode == "before":
         with pytest.raises(Rejected, match="事务未确认"):
             ex.confirm_plan(p.plan_id)
@@ -63,7 +72,16 @@ def test_unconfirmed_fill_commit_rereads_stable_evidence(tmp_path: Path, mode):
     s = Scene(tmp_path / "db")
     (p,) = s.execution.plan_batch(Batch("b", "w", "r", (s.intent("600001", "n", 1),)))
     o = s.execution.confirm_plan(p.plan_id)
-    ex = WorkbenchExecution(FaultyDriver(s.db, mode), s.gate, s.books, s.market, s.terminal, s.clock)
+    ex = WorkbenchExecution(
+        FaultyDriver(s.db, mode),
+        s.gate,
+        s.books,
+        s.market,
+        s.terminal,
+        s.clock,
+        collect_account=lambda: (),
+        account_submission_check=lambda tx, plan: None,
+    )
     now = s.clock.at
     f = Fill("f", o.order_id, "007", now.date(), 100, D(990))
     e = OrderEvidence("e", o.order_id, "007", now, now.date(), "原始券商明细", "accepted", 100, None, (f,))
@@ -239,7 +257,16 @@ def test_concurrent_opposite_batches_admit_only_one_plan(tmp_path: Path, monkeyp
         return snapshot(deadline)
 
     monkeypatch.setattr(s.terminal, "account", account)
-    second = WorkbenchExecution(s.db, s.gate, s.books, s.market, s.terminal, s.clock)
+    second = WorkbenchExecution(
+        s.db,
+        s.gate,
+        s.books,
+        s.market,
+        s.terminal,
+        s.clock,
+        collect_account=lambda: (),
+        account_submission_check=lambda tx, plan: None,
+    )
     with ThreadPoolExecutor(max_workers=2) as pool:
         a = pool.submit(s.execution.plan_batch, Batch("a", "buyer", "run-a", (buy,)))
         b = pool.submit(second.plan_batch, Batch("b", "seller", "run-b", (sell,)))

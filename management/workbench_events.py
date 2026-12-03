@@ -88,7 +88,17 @@ def router(feed: ChangeFeed) -> APIRouter:
     """
     api = APIRouter(tags=["P08"])
 
-    @api.get(EVENTS_PATH, operation_id=EVENTS_OPERATION, response_class=StreamingResponse)
+    @api.get(
+        EVENTS_PATH,
+        operation_id=EVENTS_OPERATION,
+        response_class=StreamingResponse,
+        responses={
+            200: {
+                "description": "工作台查询变化事件流",
+                "content": {"text/event-stream": {"schema": {"type": "string"}}},
+            }
+        },
+    )
     async def events() -> StreamingResponse:
         return StreamingResponse(feed.stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
 

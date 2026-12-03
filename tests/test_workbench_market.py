@@ -203,8 +203,7 @@ def test_depth_and_limit_outages_do_not_invent_levels_or_block_last_price():
     assert value.last == Decimal("8.4") and value.upper_limit is value.lower_limit is None
     assert value.book_stamp is None and value.bids == value.asks == ()
     assert {p.field for p in value.problems} == {"upper_limit", "lower_limit", "bids", "asks"}
-    assert market.quote_issues == value.problems
-    assert all("private" not in p.message for p in market.quote_issues)
+    assert all("private" not in p.message for p in value.problems)
 
 
 @pytest.mark.parametrize("failure", ["directory", "depth", "missing"])
@@ -247,7 +246,7 @@ def test_dynainfo_trial_preserves_required_quote_failure_after_cache_reuse(failu
     market.quote(other, END)
     if failure != "depth":
         assert market.quote(STOCK, END) is first
-        assert market.quote_issues == first.problems
+        assert market.quote(STOCK, END).problems == first.problems
     else:
         # 盘口失败不具备缓存条件，试算直接消费这次固定的报价。
         market = Mock(quote=Mock(return_value=first))
@@ -292,7 +291,7 @@ def test_cold_directory_read_does_not_expire_first_quote(fails: bool) -> None:
     assert quote.last == Decimal("8.4") and quote.bids
     assert quote.stamp.received_at == clock.now() == START + timedelta(seconds=6)
     assert quote.upper_limit == (None if fails else Decimal("8.80"))
-    assert {p.field for p in market.quote_issues} == ({"upper_limit", "lower_limit"} if fails else set())
+    assert {p.field for p in quote.problems} == ({"upper_limit", "lower_limit"} if fails else set())
     assert client.codes.list.call_count == 2
     client.quotes.get_snapshots.assert_called_once()
 
@@ -455,7 +454,7 @@ def test_pricing_limits_use_reference_close_and_board_ratio_without_native_table
     clock = Clock()
     market = EltdxMarket(clock, client=client)
     q = market.quote(STOCK, END)
-    assert (q.upper_limit, q.lower_limit) == (Decimal("8.80"), Decimal("7.20")) and market.quote_issues == ()
+    assert (q.upper_limit, q.lower_limit) == (Decimal("8.80"), Decimal("7.20")) and q.problems == ()
     clock.at += timedelta(seconds=6)
     assert market.quote(STOCK, END).upper_limit == Decimal("8.80")
     assert client.codes.list.call_count == 2
@@ -520,7 +519,7 @@ def test_delisting_quote_remains_available_but_cannot_price_orders(name: str) ->
     facts = market.facts(STOCK, END)
     assert quote.upper_limit is quote.lower_limit is None
     assert (quote.last, quote.open, quote.previous_close) == (Decimal("8.4"), Decimal("8.08"), Decimal(8))
-    assert quote.bids and quote.book_stamp and market.quote_issues == ()
+    assert quote.bids and quote.book_stamp and quote.problems == ()
     for pricing in (Pricing("lower_limit"), Pricing("fixed", price=Decimal(8)), Pricing("bid", rank=1)):
         with pytest.raises(Rejected) as exc:
             price_at(STOCK, TradeRule(1, pricing), quote, facts, clock.now())

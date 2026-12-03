@@ -44,7 +44,6 @@ def fixture(definition: Definition, output: str, count: int, close: int = 12, vo
             Decimal(price),
             Decimal(volume if i == count - 1 else 10000),
             Decimal((volume if i == count - 1 else 10000) * price),
-            None,
         )
         for i, price in enumerate(prices)
     )

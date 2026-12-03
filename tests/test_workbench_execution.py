@@ -17,6 +17,7 @@ from contracts.execution import Batch, Fill, Intent, Order, OrderEvidence, Plan,
 from contracts.ledger import AccountSnapshot, FeeRule, Ledger, Position, Reservation, Unit, UnitConfig
 from contracts.workflows import Pricing, TradeRule
 from execution_rules import WorkbenchExecution, initialize_schema
+from storage.account_state import resource_revision
 from storage.workbench import WorkbenchDatabase
 
 
@@ -122,13 +123,21 @@ class Gate:
 
 
 class Terminal:
-    def __init__(self, clock: Clock):
+    def __init__(self, clock: Clock, db: WorkbenchDatabase) -> None:
         self.clock = clock
+        self.db = db
         self.sent: list[str] = []
-        self.snapshot = AccountSnapshot("账户", clock.now(), D(60000), (), D(0))
+        self.snapshot = AccountSnapshot("账户", clock.now(), D(60000), (), D(0), 0)
 
     def account(self, deadline: datetime) -> AccountSnapshot:
-        return replace(self.snapshot, received_at=self.clock.at)
+        with self.db.read() as tx:
+            revision = resource_revision(tx)
+        return replace(
+            self.snapshot,
+            received_at=self.clock.at,
+            resource_revision=revision,
+            account_snapshot_id=f"{self.snapshot.account_snapshot_id}:revision={revision}",
+        )
 
     def send(self, order_id: str, plan: Plan, deadline: datetime) -> OrderEvidence:
         self.sent.append(order_id)
@@ -148,8 +157,18 @@ class Scene:
             initialize_schema(tx)
             tx.execute("CREATE TABLE ledger_events(id TEXT, kind TEXT, PRIMARY KEY(id,kind))")
         self.clock, self.books, self.gate = Clock(), Books(), Gate()
-        self.terminal, self.market = Terminal(self.clock), Market(self.clock)
-        self.execution = WorkbenchExecution(self.db, self.gate, self.books, self.market, self.terminal, self.clock)
+        self.terminal, self.market = Terminal(self.clock, self.db), Market(self.clock)
+        # 此场景专注执行规则，账户已完成统一核对；完整采集行为由统一采集和宿主旅程覆盖。
+        self.execution = WorkbenchExecution(
+            self.db,
+            self.gate,
+            self.books,
+            self.market,
+            self.terminal,
+            self.clock,
+            collect_account=lambda: (),
+            account_submission_check=lambda tx, plan: None,
+        )
 
     def intent(self, code: str, node: str, priority: int, rule: TradeRule | None = None, side: Side = "buy") -> Intent:
         return Intent(
@@ -193,7 +212,14 @@ def test_confirm_persists_possible_send_and_never_replays_after_restart(scene):
     order = scene.execution.confirm_plan(p.plan_id)
     assert (order.send_state, order.reconciliation) == ("possibly_sent", "needs_evidence")
     reopened = WorkbenchExecution(
-        WorkbenchDatabase.open(scene.db.directory), scene.gate, scene.books, scene.market, scene.terminal, scene.clock
+        WorkbenchDatabase.open(scene.db.directory),
+        scene.gate,
+        scene.books,
+        scene.market,
+        scene.terminal,
+        scene.clock,
+        collect_account=lambda: (),
+        account_submission_check=lambda tx, plan: None,
     )
     reopened.recover()
     assert reopened.confirm_plan(p.plan_id).order_id == order.order_id

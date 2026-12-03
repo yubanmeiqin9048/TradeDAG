@@ -116,7 +116,6 @@ class Bar:
     close: Decimal | None
     volume_shares: Decimal | None
     amount: Decimal | None
-    previous_close: Decimal | None
 
 
 @dataclass(frozen=True)

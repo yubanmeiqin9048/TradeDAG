@@ -1,5 +1,5 @@
 """
-工作台业务装配和正式工厂。调用方持有并关闭传输；构造不触发业务。
+集中构造工作台业务对象及必需的账户采集接线；宿主在装配完成后恢复和调度。
 """
 
 from dataclasses import dataclass
@@ -7,12 +7,11 @@ from sqlite3 import Connection
 
 from contracts.common import Clock
 from contracts.data import MarketData, Sources
-from contracts.execution import Execution, TradingTerminal
-from contracts.formulas import Formulas
-from contracts.ledger import Ledger
-from contracts.runtime import ServiceFactory, UnitOfWork, WorkflowControl
-from contracts.workflows import WorkflowGate
+from contracts.execution import Order, Plan
+from contracts.runtime import UnitOfWork
+from execution_rules.collection import AccountCollection
 from execution_rules.service import WorkbenchExecution
+from execution_rules.terminal import WorkbenchTerminal
 from factors.service import FormulaService
 from portfolio.ledger import WorkbenchLedger
 from scheduler.service import WorkflowService
@@ -22,13 +21,14 @@ from scheduler.store import SubmissionGate, WorkflowReferences
 @dataclass(frozen=True)
 class Workbench:
     """
-    供管理路由与调度调用的业务服务，同一装配共享单库、时钟和各有界资源。
+    已完成依赖接线的工作台；同一装配共享单库、时钟和有界外部资源。
     """
 
-    workflows: WorkflowControl
-    formulas: Formulas
-    ledger: Ledger
-    execution: Execution
+    workflows: WorkflowService
+    formulas: FormulaService
+    ledger: WorkbenchLedger
+    execution: WorkbenchExecution
+    collection: AccountCollection
     sources: Sources
     market: MarketData
 
@@ -38,61 +38,35 @@ def assemble(
     clock: Clock,
     sources: Sources,
     market: MarketData,
-    terminal: TradingTerminal,
-    factory: ServiceFactory,
+    terminal: WorkbenchTerminal,
 ) -> Workbench:
     """
-    接受已打开的新库和显式适配器，仅连接依赖。宿主负责恢复、调度和收尾。
+    使用已打开的工作单元和外部适配器构造业务对象；不启动线程或调用终端。
     """
-    formulas = factory.formulas(uow, factory.references(uow))
-    ledger = factory.ledger(uow, market, terminal, clock)
-    execution = factory.execution(uow, factory.gate(uow), ledger, market, terminal, clock)
-    workflows = factory.workflows(uow, sources, market, formulas, ledger, execution, clock)
-    return Workbench(workflows, formulas, ledger, execution, sources, market)
+    refs = WorkflowReferences()
+    formulas = FormulaService(uow, refs)
 
+    def references(tx: Connection, unit_id: str) -> tuple[str, ...]:
+        return refs.unit_references(tx, unit_id) + execution.unit_references(tx, unit_id)
 
-class ProductionFactory:
-    """
-    每次启动使用独立工厂。单元归档在同一事务查看当前图与执行占用。
-    """
+    def collect() -> tuple[Order, ...]:
+        return collection.collect()
 
-    formulas = FormulaService
-    workflows = WorkflowService
+    def require_submission(tx: Connection, plan: Plan) -> None:
+        collection.require_submission(tx, plan)
 
-    def references(self, uow: UnitOfWork) -> WorkflowReferences:
-        """
-        创建当前图的只读引用视图。
-        """
-        self.refs = WorkflowReferences()
-        return self.refs
-
-    def gate(self, uow: UnitOfWork) -> SubmissionGate:
-        """
-        创建在实际发送事务中检查的授权视图。
-        """
-        return SubmissionGate()
-
-    def ledger(self, uow: UnitOfWork, market: MarketData, terminal: TradingTerminal, clock: Clock) -> WorkbenchLedger:
-        """
-        组合图和未决原单对单元的引用；回调在完成装配后才执行。
-        """
-
-        def references(tx: Connection, unit_id: str) -> tuple[str, ...]:
-            return self.refs.unit_references(tx, unit_id) + self.orders.unit_references(tx, unit_id)
-
-        return WorkbenchLedger(uow, market, terminal, clock, unit_references=references)
-
-    def execution(
-        self,
-        uow: UnitOfWork,
-        gate: WorkflowGate,
-        ledger: Ledger,
-        market: MarketData,
-        terminal: TradingTerminal,
-        clock: Clock,
-    ) -> WorkbenchExecution:
-        """
-        执行和账本使用同一工作单元。
-        """
-        self.orders = WorkbenchExecution(uow, gate, ledger, market, terminal, clock)
-        return self.orders
+    ledger = WorkbenchLedger(uow, market, terminal, clock, unit_references=references)
+    execution = WorkbenchExecution(
+        uow,
+        SubmissionGate(),
+        ledger,
+        market,
+        terminal,
+        clock,
+        collect_account=collect,
+        account_submission_check=require_submission,
+    )
+    collection = AccountCollection(execution, ledger, terminal)
+    ledger.invalidate_account = terminal.invalidate_account
+    workflows = WorkflowService(uow, sources, market, formulas, ledger, execution, clock)
+    return Workbench(workflows, formulas, ledger, execution, collection, sources, market)

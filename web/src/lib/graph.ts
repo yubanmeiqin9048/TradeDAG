@@ -12,10 +12,10 @@ export type DraftNode = S["Node-Input"];
 export type NodeConfig = DraftNode["config"];
 export type NodeKind = NodeConfig["kind"];
 export type Edge = S["Edge"];
-export type FormulaUse = S["FormulaUse"];
+export type FormulaUse = S["FormulaUse-Input"];
 export type Comparison = S["Comparison"];
-export type FormulaCondition = S["FormulaCondition"];
-export type InputSpec = S["InputSpec"];
+export type FormulaCondition = S["FormulaCondition-Input"];
+export type InputSpec = S["InputSpec-Input"];
 export type TradeRule = S["TradeRule-Input"];
 
 export interface Issue {

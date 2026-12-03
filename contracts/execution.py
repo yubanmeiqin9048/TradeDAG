@@ -8,7 +8,7 @@ from decimal import Decimal
 from sqlite3 import Connection
 from typing import Annotated, Literal, Protocol
 
-from pydantic import Field
+from pydantic import ConfigDict, Field, with_config
 
 from .common import PositionKey, Problem, Side
 from .ledger import AccountSnapshot, FeeRule
@@ -145,13 +145,14 @@ class Fill:
 @dataclass(frozen=True)
 class BookedFill(Fill):
     """
-    已入账成交：fill_id 为稳定本地身份；broker_fill_id 为原始券商编号，旧记录可能未保存。
+    已入账成交：fill_id 为稳定本地复合身份；broker_fill_id 保留原始券商编号。
     """
 
     fill_id: Annotated[str, Field(description="已入账成交的稳定本地身份")]
-    broker_fill_id: Annotated[str | None, Field(description="券商凭证上的成交编号原文")] = None
+    broker_fill_id: Annotated[str, Field(description="券商凭证上的成交编号原文")]
 
 
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class OrderEvidence:
     """

@@ -1,8 +1,7 @@
 """
-通过插件、执行和账本服务验证旧配置恢复、未知委托与预占保留。
+通过插件、执行和账本服务验证当前配置恢复、未知委托与预占保留。
 """
 
-import json
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -15,6 +14,8 @@ from contracts.common import Rejected
 from contracts.execution import Batch
 from contracts.ledger import UnitConfig
 from execution_rules import WorkbenchExecution
+from execution_rules.collection import AccountCollection
+from management.workbench_forms import TerminalConfiguration
 from portfolio import WorkbenchLedger, initialize_schema
 from storage.workbench_settings import Settings
 from tests.terminal_fake import Control, OfflinePlugin
@@ -33,7 +34,17 @@ def _services(
     plugins = TerminalPlugins(Settings(scene.db), scene.db, scene.clock, plugins=(Plugin,) if available else ())
     try:
         ledger = WorkbenchLedger(scene.db, scene.market, plugins.terminal, scene.clock)
-        execution = WorkbenchExecution(scene.db, scene.gate, ledger, scene.market, plugins.terminal, scene.clock)
+        execution = WorkbenchExecution(
+            scene.db,
+            scene.gate,
+            ledger,
+            scene.market,
+            plugins.terminal,
+            scene.clock,
+            collect_account=lambda: collection.collect(),
+            account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
+        )
+        collection = AccountCollection(execution, ledger, plugins.terminal)
         execution.recover()
         yield plugins, ledger, execution
     finally:
@@ -49,14 +60,16 @@ def terminal_setup(tmp_path: Path) -> tuple[Scene, Control]:
     with scene.db.write() as tx:
         initialize_schema(tx)
     settings = Settings(scene.db)
-    settings.update("xiadan", "endpoint", str(tmp_path / "xiadan.exe"), "path", "configure")
-    settings.update("xiadan", "secret", "test", "account", "credential")
+    settings.configure_terminal(
+        TerminalConfiguration(plugin_id="xiadan", values={"path": str(tmp_path / "xiadan.exe"), "account_id": "test"}),
+        "terminal",
+    )
     return scene, Control(scene.clock)
 
 
-def test_legacy_configuration_reconnects_and_preserves_unit_after_restart(terminal_setup) -> None:
+def test_configuration_reconnects_and_preserves_unit_after_restart(terminal_setup) -> None:
     """
-    旧连接配置迁移后仍核验账户身份，重连不能改写既有交易单元。
+    重启后仍核验账户身份，重连不能改写既有交易单元。
     """
     scene, control = terminal_setup
     with _services(scene, control) as (_, ledger, _):
@@ -64,10 +77,6 @@ def test_legacy_configuration_reconnects_and_preserves_unit_after_restart(termin
         allocate(ledger, unit.unit_id, 2005)
         with scene.db.read() as tx:
             before = ledger.get_unit(tx, unit.unit_id)
-    path = scene.db.directory / "workbench.json"
-    document = json.loads(path.read_text(encoding="utf-8"))
-    document.pop("terminal")
-    path.write_text(json.dumps(document), encoding="utf-8")
     with _services(scene, control) as (plugins, ledger, _):
         assert plugins.view().configuration.model_dump() == {
             "plugin_id": "xiadan",

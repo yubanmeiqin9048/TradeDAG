@@ -32,7 +32,16 @@ def test_final_amount_constrains_partial_details_across_reports(
     with scene.db.write() as tx:
         initialize_schema(tx)
     ledger = WorkbenchLedger(scene.db, scene.market, scene.terminal, scene.clock)
-    execution = WorkbenchExecution(scene.db, scene.gate, ledger, scene.market, scene.terminal, scene.clock)
+    execution = WorkbenchExecution(
+        scene.db,
+        scene.gate,
+        ledger,
+        scene.market,
+        scene.terminal,
+        scene.clock,
+        collect_account=lambda: (),
+        account_submission_check=lambda tx, plan: None,
+    )
     unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"), "create")
     ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(".001")), "fees")
     intent = scene.intent("600001", "trade", 0, side=side)
@@ -97,7 +106,16 @@ def test_isolated_ledger_execution_commit_and_late_remainder(tmp_path: Path, mon
     with s.db.write() as tx:
         initialize_schema(tx)
     ledger = WorkbenchLedger(s.db, s.market, s.terminal, s.clock)
-    ex = WorkbenchExecution(s.db, s.gate, ledger, s.market, s.terminal, s.clock)
+    ex = WorkbenchExecution(
+        s.db,
+        s.gate,
+        ledger,
+        s.market,
+        s.terminal,
+        s.clock,
+        collect_account=lambda: (),
+        account_submission_check=lambda tx, plan: None,
+    )
     u = ledger.create_unit(UnitConfig("测试单元", 2, "equal_batch"), "create")
     ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(".001")), "fees")
     preview = ledger.preview_allocation(

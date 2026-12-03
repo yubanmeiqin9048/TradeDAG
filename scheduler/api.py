@@ -4,7 +4,7 @@ P04 管理操作。宿主注册返回的路由并统一将业务拒绝及请求�
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Query
 
 from contracts.common import EntryImpact, Page
 from contracts.workflows import (
@@ -19,11 +19,10 @@ from contracts.workflows import (
     ScheduleSkip,
     Workflow,
 )
-from management.workbench_api import SaveGraph
-from management.workbench_forms import Name, NodeType, Permission, Trigger, Validation
+from management.workbench_forms import Name, NodeType, Permission, SaveGraph, Trigger, Validation
+from management.workbench_http import Key
 from scheduler.service import WorkflowService
 
-type Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1)]
 type Offset = Annotated[int, Query(ge=0)]
 type Limit = Annotated[int, Query(ge=1)]
 

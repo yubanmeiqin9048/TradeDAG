@@ -28,7 +28,16 @@ def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Pa
         scene.clock,
         ManagedSession(OfflinePlugin({"account_id": "test"}, scene.clock, control=control), scene.clock),
     )
-    ex = WorkbenchExecution(scene.db, scene.gate, scene.books, scene.market, terminal, scene.clock)
+    ex = WorkbenchExecution(
+        scene.db,
+        scene.gate,
+        scene.books,
+        scene.market,
+        terminal,
+        scene.clock,
+        collect_account=lambda: (),
+        account_submission_check=lambda tx, plan: None,
+    )
     (p,) = ex.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
     o = ex.confirm_plan(p.plan_id)
     assert control.commands == ["buy 600001 10.00 5900 -notip"]
@@ -77,7 +86,16 @@ def test_matching_contract_from_different_account_is_not_evidence(tmp_path: Path
         scene.clock,
         ManagedSession(OfflinePlugin({"account_id": "test"}, scene.clock, control=control), scene.clock),
     )
-    ex = WorkbenchExecution(scene.db, scene.gate, scene.books, scene.market, terminal, scene.clock)
+    ex = WorkbenchExecution(
+        scene.db,
+        scene.gate,
+        scene.books,
+        scene.market,
+        terminal,
+        scene.clock,
+        collect_account=lambda: (),
+        account_submission_check=lambda tx, plan: None,
+    )
     (p,) = ex.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
     o = ex.confirm_plan(p.plan_id)
     control.orders += (
@@ -101,7 +119,16 @@ def test_matching_contract_from_different_account_is_not_evidence(tmp_path: Path
         scene.clock,
         ManagedSession(OfflinePlugin({"account_id": "another"}, scene.clock, control=control), scene.clock),
     )
-    reopened = WorkbenchExecution(scene.db, scene.gate, scene.books, scene.market, rebound, scene.clock)
+    reopened = WorkbenchExecution(
+        scene.db,
+        scene.gate,
+        scene.books,
+        scene.market,
+        rebound,
+        scene.clock,
+        collect_account=lambda: (),
+        account_submission_check=lambda tx, plan: None,
+    )
     observed = reopened.query_order(o.order_id)
     assert observed.reconciliation == "needs_evidence" and observed.termination == "unknown"
 
@@ -118,7 +145,16 @@ def original(tmp_path):
         ManagedSession(OfflinePlugin({"account_id": "test"}, scene.clock, control=control), scene.clock),
     )
     ledger = WorkbenchLedger(scene.db, scene.market, terminal, scene.clock)
-    ex = WorkbenchExecution(scene.db, scene.gate, ledger, scene.market, terminal, scene.clock)
+    ex = WorkbenchExecution(
+        scene.db,
+        scene.gate,
+        ledger,
+        scene.market,
+        terminal,
+        scene.clock,
+        collect_account=lambda: (),
+        account_submission_check=lambda tx, plan: None,
+    )
     unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"), "create")
     ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(0)), "fees")
     alloc = Allocation(

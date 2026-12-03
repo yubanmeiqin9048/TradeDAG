@@ -52,7 +52,6 @@ def _bar(raw: Any, start: datetime, end: datetime, complete: bool) -> Bar:
         close,
         lots * 100 if lots is not None else None,
         number(getattr(raw, "amount", None)),
-        None,
     )
 
 

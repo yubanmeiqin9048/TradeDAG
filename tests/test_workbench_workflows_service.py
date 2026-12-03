@@ -132,16 +132,12 @@ def test_management_routes_use_contract_and_persist_idempotency(workflow_setup):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from management.workbench_api import OPERATIONS
     from scheduler.api import router
 
     service, *_ = workflow_setup
     app = FastAPI()
     app.include_router(router(service))
     client = TestClient(app)
-    paths = app.openapi()["paths"]
-    ops = {op["operationId"] for path in paths.values() for op in path.values()}
-    assert ops == {o.name for o in OPERATIONS if o.owner == "P04"}
     url = "/api/workbench/workflows"
     headers = {"Idempotency-Key": "example"}
     data = client.post(url, headers=headers, json={"name": "测试图"}).json()

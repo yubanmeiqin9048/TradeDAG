@@ -70,10 +70,17 @@ def setup_collection(tmp_path: Path):
     ledger.set_fee_rule(RULE, "fees")
     unit = ledger.create_unit(UnitConfig("甲", 2, "equal_batch"), "unit")
     allocate(ledger, unit.unit_id, 50000)
-    execution = WorkbenchExecution(scene.db, scene.gate, ledger, scene.market, terminal, scene.clock)
+    execution = WorkbenchExecution(
+        scene.db,
+        scene.gate,
+        ledger,
+        scene.market,
+        terminal,
+        scene.clock,
+        collect_account=lambda: collection.collect(),
+        account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
+    )
     collection = AccountCollection(execution, ledger, terminal)
-    execution.collect_account = collection.collect
-    execution.account_submission_check = collection.require_submission
     return scene, plugin, ledger, execution, collection, unit
 
 

@@ -14,7 +14,7 @@ from uuid import uuid5
 
 from app.data_directory import DataDirectory
 from contracts.common import Problem, Rejected
-from management.workbench_forms import Backup, Restored
+from management.workbench_forms import Backup, BackupEntry, Restored
 from storage.workbench import BACKUP_FORMAT, CONFIG_NAME, DATABASE_NAME, WorkbenchDatabase
 from storage.workbench_settings import Settings
 
@@ -97,13 +97,45 @@ class Backups:
                 copy.rename(folder)
             return result
 
-    def list(self) -> tuple[Backup, ...]:
+    def list(self, offset: int = 0, limit: int = 50) -> tuple[tuple[BackupEntry, ...], int]:
         """
-        仅列出已发布、通过验证的本库备份。
+        先分页再读清单；单项错误随条目返回，不读取数据库或计算内容哈希。
+        :return: 当前页条目及目录总数；根目录不可读取时抛出文件错误。
         """
         with self.settings.lock:
-            return tuple(
-                self.verify(p.name) for p in sorted(self.root.glob("*")) if re.fullmatch(r"[0-9a-f]{32}", p.name)
+            try:
+                folders = sorted(p for p in self.root.iterdir() if re.fullmatch(r"[0-9a-f]{32}", p.name))
+            except FileNotFoundError:
+                return (), 0
+            return tuple(self._entry(p) for p in folders[offset : offset + limit]), len(folders)
+
+    def _entry(self, folder: Path) -> BackupEntry:
+        try:
+            manifest_path = folder / "manifest.json"
+            if folder.resolve() != folder or manifest_path.resolve() != manifest_path:
+                raise ValueError
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            metadata = {"backup_id": folder.name, "store_id": str(self.db.store_id), "format": BACKUP_FORMAT}
+            if (
+                not isinstance(manifest, dict)
+                or manifest.keys() != {*metadata, "sha256"}
+                or any(manifest[key] != value for key, value in metadata.items())
+                or not isinstance(manifest["sha256"], dict)
+                or manifest["sha256"].keys() != set(FILES)
+                or any(
+                    not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v) for v in manifest["sha256"].values()
+                )
+            ):
+                raise ValueError
+            return BackupEntry(
+                backup_id=folder.name, store_id=str(self.db.store_id), format=BACKUP_FORMAT, problem=None
+            )
+        except (ValueError, OSError):
+            return BackupEntry(
+                backup_id=folder.name,
+                store_id=None,
+                format=None,
+                problem=Problem("format_mismatch", "备份清单无法读取或格式不符"),
             )
 
     def restore(self, identity: str, destination: str, key: str) -> Restored:

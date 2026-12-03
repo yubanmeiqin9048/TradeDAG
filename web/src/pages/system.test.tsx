@@ -1,0 +1,56 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+
+import { SystemPage } from "./system";
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it("备份只在进入、创建及手动刷新时读取，校验失败覆盖成功且重新进入不保留结果", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-03T02:30:00Z"));
+  let reads = 0;
+  let verifies = 0;
+  const backup = { backup_id: "a".repeat(32), store_id: "store", format: "workbench-backup-v1", problem: null };
+  vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
+    const path = new URL(input, "http://localhost").pathname;
+    let data: unknown = [];
+    let status = 200;
+    if (path.endsWith("/backups")) {
+      if (options?.method === "POST") data = backup;
+      else {
+        reads += 1;
+        data = { items: [backup], total: 1, offset: 0, limit: 20 };
+      }
+    } else if (path.endsWith("/verify")) {
+      verifies += 1;
+      status = verifies === 1 ? 200 : 409;
+      data = verifies === 1 ? backup : { code: "format_mismatch", message: "备份内容不完整" };
+    } else if (path.endsWith("/terminal")) {
+      data = { configuration: { plugin_id: "xiadan", values: {} }, plugins: [], state: "limited", restart_required: false };
+    }
+    return new Response(JSON.stringify(data), { status });
+  }));
+
+  const page = render(<SystemPage />);
+  await act(async () => {});
+  expect(screen.getByText("未校验")).toBeInTheDocument();
+  expect(reads).toBe(1);
+  await act(async () => vi.advanceTimersByTime(30000));
+  expect(reads).toBe(1);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "刷新列表" })));
+  expect(reads).toBe(2);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "创建备份" })));
+  expect(reads).toBe(3);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "校验" })));
+  expect(screen.getByText(/校验通过 ·/)).toHaveTextContent("10:30:30");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "校验" })));
+  expect(screen.getByText(/校验失败 ·/)).toBeInTheDocument();
+  expect(screen.queryByText(/校验通过/)).not.toBeInTheDocument();
+  page.unmount();
+  render(<SystemPage />);
+  await act(async () => {});
+  expect(screen.getByText("未校验")).toBeInTheDocument();
+  expect(reads).toBe(4);
+});

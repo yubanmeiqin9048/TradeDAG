@@ -81,7 +81,6 @@ class EltdxMarket(XshgCalendar):
         self.clock = clock
         self._client = client
         self._slot = RequestSlot(clock)
-        self.quote_issues: tuple[Problem, ...] = ()
         self._history = SeriesReader(client, clock)
         self._directory = Cache[tuple[str, date], dict[str, list[Any]]](capacity=4)
         self._facts = Cache[Security, SecurityFacts]()
@@ -218,7 +217,6 @@ class EltdxMarket(XshgCalendar):
                 and fresh(self.clock, cached.stamp)
                 and fresh(self.clock, cached.book_stamp)
             ):
-                self.quote_issues = cached.problems
                 return cached
             issues: list[Problem] = []
             day = self.clock.now().astimezone(BEIJING).date()
@@ -287,7 +285,6 @@ class EltdxMarket(XshgCalendar):
             )
             if not fresh(self.clock, evidence):
                 raise Rejected(Problem("expired", "本次读取的报价在盘口返回前已过期。", subject=security))
-            self.quote_issues = result.problems
             self._fixed.put(key, (opening, previous))
             self._quotes.put(security, result)
             return result

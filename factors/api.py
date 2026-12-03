@@ -7,19 +7,19 @@ from datetime import timedelta
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Query
 
 from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rejected
 from contracts.data import MarketData
 from contracts.formulas import Definition, FormulaInputs, FormulaSnapshot, Reference, SavedFormula
 from contracts.ledger import Ledger
 from management.workbench_forms import Preset, Trial, TrialValue, Validation
+from management.workbench_http import Key
 
 from .language import FINANCIAL_FIELDS
 from .service import FormulaService
 from .validation import dependencies, select, validate_definition
 
-Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1)]
 Offset = Annotated[int, Query(ge=0)]
 Limit = Annotated[int, Query(ge=1)]
 

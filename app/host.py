@@ -6,52 +6,34 @@ from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import datetime
-from decimal import Decimal
 from pathlib import Path
-from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, DatabaseError, OperationalError
+from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, OperationalError
 from threading import Event, Lock, Thread
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 import httpx
-from fastapi import Depends, FastAPI, Request
-from fastapi.encoders import jsonable_encoder
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from starlette.exceptions import HTTPException as StarletteHTTPException
+from fastapi import FastAPI
 
 from app.data_directory import DataDirectory
 from app.terminal_api.plugin import SystemClock, TerminalPlugin
 from app.terminal_plugins import TerminalPlugins
-from app.workbench import ProductionFactory, assemble
-from contracts.common import Clock, Problem, Rejected
-from contracts.errors import StorageUnavailable
-from execution_rules import WorkbenchExecution
-from execution_rules.api import router as execution_router
-from execution_rules.collection import AccountCollection
+from app.workbench import assemble
+from contracts.common import Clock, Rejected
 from execution_rules.store import initialize_schema as execution_schema
-from factors.api import create_router as formula_router
-from factors.service import FormulaService, initialize_tables
+from factors.service import initialize_tables
 from management.web import mount_web
-from management.workbench_admin import router as admin_router
-from management.workbench_api import openapi_contract
+from management.workbench_api import create_app
 from management.workbench_events import ChangeFeed
-from management.workbench_events import router as events_router
 from management.workbench_forms import ServiceStatus
-from management.workbench_http import contract_body, local_only
-from market.api import router as source_router
 from market.market import EltdxMarket
 from market.requests import native_client
 from market.sources import BEIJING, GushiSources
-from portfolio.api import router as ledger_router
-from portfolio.ledger import WorkbenchLedger
 from portfolio.storage import initialize_schema as ledger_schema
-from scheduler.api import router as workflow_router
-from scheduler.service import WorkflowService
 from scheduler.store import create_tables
 from storage.workbench import FormatError, WorkbenchDatabase
 from storage.workbench_backups import Backups
 from storage.workbench_revisions import install_change_tracking
-from storage.workbench_settings import ConnectionId, Settings
+from storage.workbench_settings import DEFAULTS, ConnectionId, Settings
 
 
 def _schema(tx: Connection) -> None:
@@ -62,10 +44,6 @@ def _schema(tx: Connection) -> None:
     tx.execute(
         "CREATE TABLE wb_restore(backup TEXT, command TEXT, destination TEXT NOT NULL, PRIMARY KEY(backup, command))"
     )
-
-
-def _problem(problem: Problem, status: int) -> JSONResponse:
-    return JSONResponse(jsonable_encoder(problem, custom_encoder={Decimal: str}), status_code=status)
 
 
 @contextmanager
@@ -112,17 +90,11 @@ def open_workbench(
         stack.callback(terminal.close)
 
         def observation(kind: ConnectionId) -> tuple[datetime, bool] | None:
-            return {"eltdx": market, "gushi": sources, "xiadan": terminal}[kind].observation
+            return {"eltdx": market, "gushi": sources}[kind].observation
 
-        services = assemble(db, clock, sources, market, terminal, ProductionFactory())
-        workflows = cast(WorkflowService, services.workflows)
-        execution = cast(WorkbenchExecution, services.execution)
-        ledger = cast(WorkbenchLedger, services.ledger)
-        formulas = cast(FormulaService, services.formulas)
-        collection = AccountCollection(execution, ledger, terminal)
-        ledger.invalidate_account = terminal.invalidate_account
-        execution.collect_account = collection.collect
-        execution.account_submission_check = collection.require_submission
+        services = assemble(db, clock, sources, market, terminal)
+        workflows, execution = services.workflows, services.execution
+        ledger, formulas, collection = services.ledger, services.formulas, services.collection
         stack.callback(workflows.close)
         workflows.recover(clock.now().astimezone(BEIJING).date())
         execution.recover()
@@ -225,88 +197,24 @@ def open_workbench(
             stack.callback(worker.join)
             stack.callback(wake.set)
             stack.callback(stop.set)
-        app = FastAPI(dependencies=[Depends(contract_body)], docs_url=None, redoc_url=None)
-        app.openapi = openapi_contract
-        app.middleware("http")(local_only(port))
-        for router in (
-            admin_router(
-                settings,
-                Backups(db, settings),
-                market,
-                clock,
-                observation,
-                worker_status,
-                plugins,
-                collection.reconnect,
-            ),
-            source_router(sources, clock),
-            formula_router(formulas, market, ledger, clock),
-            workflow_router(workflows),
-            ledger_router(ledger),
-            execution_router(execution),
-            events_router(feed),
-        ):
-            app.include_router(router)
-
-        @app.exception_handler(Rejected)
-        async def rejected(request: Request, exc: Rejected) -> JSONResponse:
-            code = exc.problem.code
-            status = (
-                404
-                if code == "not_found"
-                else 503
-                if code in {"read_failed", "commit_unknown", "timeout"}
-                else 422
-                if code
-                in {
-                    "invalid",
-                    "unsupported",
-                    "insufficient_evidence",
-                    "format_mismatch",
-                    "missing_input",
-                    "warmup_short",
-                    "history_short",
-                    "division_by_zero",
-                    "overflow",
-                }
-                else 409
-            )
-            return _problem(exc.problem, status)
-
-        @app.exception_handler(StorageUnavailable)
-        async def unavailable(request: Request, exc: StorageUnavailable) -> JSONResponse:
-            return _problem(Problem("busy", "隔离目录不能取得本机独占锁"), 409)
-
-        @app.exception_handler(DatabaseError)
-        async def database_error(request: Request, exc: DatabaseError) -> JSONResponse:
-            problem = (
-                Problem("read_failed", "数据库读取失败")
-                if request.method == "GET"
-                else Problem("commit_unknown", "数据库写入未确认，请按原身份重新核对")
-            )
-            return _problem(problem, 503)
-
-        @app.exception_handler(OSError)
-        async def filesystem_error(request: Request, exc: OSError) -> JSONResponse:
-            return _problem(Problem("read_failed", "本机文件操作未完成，请检查现场"), 503)
-
-        @app.exception_handler(RequestValidationError)
-        async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
-            return _problem(Problem("invalid", "请求字段不符合工作台合同"), 422)
-
-        @app.exception_handler(StarletteHTTPException)
-        async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
-            # 框架在路由与正文解码阶段抛出，默认 {detail} 不符合合同；保留状态码与 Allow 等头。
-            problem = (
-                Problem("not_found", "接口不存在。")
-                if exc.status_code == 404
-                else Problem("unsupported", "接口不支持该请求方法")
-                if exc.status_code == 405
-                else Problem("invalid", "请求正文无法解析")
-            )
-            response = _problem(problem, exc.status_code)
-            response.headers.update(exc.headers or {})
-            return response
-
+        app = create_app(
+            workflows=workflows,
+            formulas=formulas,
+            ledger=ledger,
+            execution=execution,
+            sources=sources,
+            market=market,
+            settings=settings,
+            backups=Backups(db, settings),
+            calendar=market,
+            clock=clock,
+            terminal=plugins,
+            feed=feed,
+            active_connections={name: settings.parameters(name) for name in DEFAULTS},
+            observation=observation,
+            worker_status=worker_status,
+            reconcile=collection.reconnect,
+            port=port,
+        )
         mount_web(app, Path(__file__).resolve().parents[1] / "web" / "static")
         yield app

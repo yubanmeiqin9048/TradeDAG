@@ -1,19 +1,29 @@
 from pathlib import Path
 
 import pytest
-from fastapi.openapi.utils import get_openapi
 from fastapi.testclient import TestClient
 
 from app.data_directory import DataDirectory
 from app.host import open_workbench
-from management.workbench_api import OPERATIONS, openapi_contract
+from management.workbench_api import openapi_contract
 
 
 def test_official_assembly_has_every_route(tmp_path: Path) -> None:
     with open_workbench(tmp_path, port=9001) as app:
-        paths = get_openapi(title="工作台", version="1", routes=app.routes)["paths"]
-        for op in OPERATIONS:
-            assert paths[f"/api/workbench{op.path}"][op.method]["operationId"] == op.name
+        assert app.openapi() == openapi_contract()
+
+
+def test_offline_contract_does_not_start_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sqlite3
+    from threading import Thread
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("离线导出不得打开数据库或启动线程")
+
+    monkeypatch.setattr(sqlite3, "connect", forbidden)
+    monkeypatch.setattr(Thread, "start", forbidden)
+    schema = openapi_contract()
+    assert schema["paths"]["/api/workbench/events"]["get"]["responses"]["200"]["content"]["text/event-stream"]
 
 
 def test_official_assembly_has_builtin_formulas_but_no_account_evidence(tmp_path: Path) -> None:

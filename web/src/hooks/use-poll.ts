@@ -22,6 +22,8 @@ export function pollInterval(now: Date): number {
 }
 
 export interface PollOptions {
+  /** 设为 false 时只在进入页面和显式刷新时读取，不安排定时请求。 */
+  polling?: boolean;
   /**
    * 订阅的变更主题。SSE 连接可用时本查询停止周期轮询，只在这些主题变更或连接恢复时重读；
    * 连接不可用时按原有节奏轮询。未列出的主题不会触发刷新。
@@ -53,6 +55,8 @@ export function usePoll<T>(
   const [loading, setLoading] = useState(true);
   const loader = useRef(load);
   loader.current = load;
+  const polling = useRef(options?.polling !== false);
+  polling.current = options?.polling !== false;
 
   const live = useLive();
   const subscribe = live.subscribe;
@@ -83,7 +87,7 @@ export function usePoll<T>(
 
     function schedule() {
       clearTimer();
-      if (stopped) return;
+      if (stopped || !polling.current) return;
       // SSE 只通知变化，不重发上次通知；重读失败时仍需重试，避免旧数据一直留在页面。
       if (!failed && subscribedRef.current && live.isConnected()) return;
       timer = setTimeout(request, pollInterval(new Date()));

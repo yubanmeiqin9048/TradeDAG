@@ -64,7 +64,6 @@ def test_daily_history_uses_actual_rows_only():
     assert [b.start.day for b in history.bars] == [11, 18]
     assert all(b.complete and b.end.hour == 15 for b in history.bars)
     assert history.bars[0].volume_shares == Decimal("12.34") and history.bars[0].amount == Decimal("520.01")
-    assert history.bars[0].previous_close is None
     reads = len(calls)
     assert read() == history and len(calls) == reads
 
@@ -107,7 +106,7 @@ def test_session_end_is_inclusive_and_no_calendar_gate(period, minutes):
     clock.at = clock.at.replace(year=2027, hour=11, minute=30)
     bars.append(bar(clock.at - timedelta(minutes=minutes)))
     b = read().bars[-1]
-    assert b.complete and b.end == clock.at and b.previous_close is None
+    assert b.complete and b.end == clock.at
 
 
 def test_history_short_differs_from_incomplete_or_inconsistent_page():
