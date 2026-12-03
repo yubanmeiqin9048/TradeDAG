@@ -1,16 +1,23 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
   api,
+  type EntryImpact,
+  type EntryOverview,
   type FormulaSnapshot,
   type GraphNode,
   type Member,
   type NodeResult,
   type Plan,
+  type Revision,
   type Run,
 } from "@/api/workbench";
-import { RunDetail, type NodeCatalog } from "./workflows";
+import { LiveProvider } from "@/hooks/use-live";
+import { fakeEventSource, FakeEventSource } from "@/test/event-source";
+import { ApiError } from "@/api/client";
+import { GraphEditor } from "./graph-editor";
+import { RunDetail, WorkflowsPage, type NodeCatalog } from "./workflows";
 
 const NOW = "2026-11-29T01:30:00+00:00";
 
@@ -18,7 +25,9 @@ const RUN: Run = {
   run_id: "run-0001",
   workflow_id: "wf-1",
   revision_id: "rev-1",
+  entry_id:"entry-1", node_ids:["n-filter","n-sort"], run_seconds:300, result_seconds:60, plan_seconds:60,
   trigger_id: "trig-1",
+  scheduled_at: null,
   started_at: NOW,
   deadline: "2026-11-29T01:35:00+00:00",
   ended_at: "2026-11-29T01:30:05+00:00",
@@ -38,16 +47,15 @@ const CATALOG: NodeCatalog = {
       blockers: [],
     },
   ],
-  formulas: [
-    {
-      formula_id: "f1",
-      name: "技术 · 涨幅",
-      text: "涨幅:1;",
-      parameters: [{ name: "N", kind: "integer", default: 5, minimum: 1, maximum: 60 }],
-      outputs: [{ name: "涨幅", kind: "number" }],
-      archived: false,
-    },
-  ],
+};
+
+const FORMULA: FormulaSnapshot["definition"] = {
+  formula_id: "f1",
+  name: "技术 · 涨幅",
+  text: "涨幅:1;",
+  parameters: [{ name: "N", kind: "integer", default: 5, minimum: 1, maximum: 60 }],
+  outputs: [{ name: "涨幅", kind: "number" }],
+  archived: false,
 };
 
 const FILTER_NODE: GraphNode = {
@@ -100,7 +108,7 @@ const SORT_NODE: GraphNode = {
 const SNAP: FormulaSnapshot = {
   snapshot_id: "snap-1",
   run_id: RUN.run_id,
-  definition: CATALOG.formulas[0],
+  definition: FORMULA,
   use: {
     formula_id: "f1",
     outputs: ["涨幅"],
@@ -111,6 +119,173 @@ const SNAP: FormulaSnapshot = {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+function historyPage() {
+  const page = <T,>(items: T[]) => ({ items, total: items.length, refreshed_at: NOW });
+  const old = { ...RUN, entry_id: "alpha", node_ids: ["shared"] };
+  const recent = { ...old, run_id: "run-0002", entry_id: "beta", revision_id: "rev-2" };
+  const shared: GraphNode = { node_id: "shared", x: 280, y: 40, enabled: true, config: { kind: "source", strategy_id: "auction_long" } };
+  const entry = (id: string, name: string, y: number): GraphNode => ({
+    node_id: id, x: 16, y, enabled: true,
+    config: { kind: "trigger", name, schedule: { mode: "manual" }, run_seconds: 300, result_seconds: 60, plan_seconds: 60 },
+  });
+  const start = (id: string) => ({ edge_id: id, source_node_id: id, target_node_id: "shared", kind: "start" as const });
+  const original: Revision = {
+    workflow_id: old.workflow_id, revision_id: old.revision_id,
+    graph: { nodes: [entry("alpha", "原始入口", 48), entry("beta", "备用入口", 136), shared], edges: [start("alpha"), start("beta")] },
+  };
+  const current: Revision = {
+    workflow_id: recent.workflow_id, revision_id: recent.revision_id,
+    graph: { nodes: [entry("beta", "新版入口", 40), shared], edges: [start("beta")] },
+  };
+  vi.spyOn(api, "workflows").mockResolvedValue(page([{
+    workflow_id: old.workflow_id, name: "两轮历史", revision_id: current.revision_id,
+    paused: true, authorized: false, archived: false,
+  }]));
+  const revision = vi.spyOn(api, "revision").mockImplementation(async (_, id) => id === old.revision_id ? original : current);
+  vi.spyOn(api, "workflowRuns").mockResolvedValue(page([recent, old]));
+  vi.spyOn(api, "run").mockImplementation(async id => id === old.run_id ? old : recent);
+  vi.spyOn(api, "entries").mockResolvedValue(page([]));
+  vi.spyOn(api, "formulas").mockResolvedValue(page([]));
+  vi.spyOn(api, "units").mockResolvedValue(page([]));
+  vi.spyOn(api, "strategies").mockResolvedValue(page(CATALOG.strategies));
+  vi.spyOn(api, "nodeTypes").mockResolvedValue([
+    {kind: "trigger", name: "触发入口", input_types: []}, {kind: "source", name: "选股来源", input_types: []},
+  ]);
+  vi.spyOn(api, "runResults").mockImplementation(async id => page([{
+    run_id: id, result_id: id + "-result", node_id: "shared", status: "succeeded",
+    total: id === old.run_id ? 3 : 7, rejected_total: 0, skipped_total: 0,
+    deadline: RUN.deadline, inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
+  }]));
+  HTMLElement.prototype.scrollTo = vi.fn();
+  window.location.hash = "#/workflows/wf-1/runs/run-0001";
+  return { revision, original, current };
+}
+
+function entryControl(id: string): EntryOverview {
+  return {
+    entry_id: id, name: id, paused: false, authorized: false, schedule: {mode: "manual"},
+    next_scheduled_at: null, schedule_problem: null, current_run_id: null,
+    latest_skip: null, last_unchecked: null, skip_count: 0,
+  };
+}
+
+it("总览读取全部入口分页", async () => {
+  historyPage();
+  vi.mocked(api.entries).mockImplementation(async (_, query) => ({
+    items: [entryControl(query?.offset ? "第二页入口" : "首页入口")], total: 2, refreshed_at: NOW,
+  }));
+  render(<WorkflowsPage />);
+  expect(await screen.findByRole("region", {name: "第二页入口"})).toBeInTheDocument();
+  expect(screen.getByRole("region", {name: "首页入口"})).toBeInTheDocument();
+});
+
+it("入口甲结果未知时，入口乙成功及修订切换后仍按甲原身份重试", async () => {
+  historyPage();
+  let revision = "r1";
+  vi.mocked(api.workflows).mockImplementation(async () => ({
+    items: [{workflow_id: "wf-1", name: "买卖", paused: false, authorized: false, archived: false, revision_id: revision}],
+    total: 1, refreshed_at: NOW,
+  }));
+  vi.mocked(api.entries).mockResolvedValue({items: [entryControl("甲"), entryControl("乙")], total: 2, refreshed_at: NOW});
+  const trigger = vi.spyOn(api, "triggerRun")
+    .mockRejectedValueOnce(new ApiError(503, {code: "commit_unknown", message: "回应丢失"}))
+    .mockResolvedValue(RUN);
+  const first = render(<WorkflowsPage />);
+  const a = within(await screen.findByRole("region", {name: "甲"}));
+  fireEvent.click(a.getByRole("button", {name: "立即运行"}));
+  expect(await a.findByRole("button", {name: "按原身份重试"})).toBeEnabled();
+  const original = trigger.mock.calls[0];
+  const b = within(screen.getByRole("region", {name: "乙"}));
+  fireEvent.click(b.getByRole("button", {name: "立即运行"}));
+  await waitFor(() => expect(trigger).toHaveBeenCalledTimes(2));
+  expect(trigger.mock.calls[1][0]).not.toEqual(original[0]);
+  first.unmount();
+  revision = "r2";
+  render(<WorkflowsPage />);
+  const again = within(await screen.findByRole("region", {name: "甲"}));
+  fireEvent.click(again.getByRole("button", {name: "按原身份重试"}));
+  await waitFor(() => expect(trigger.mock.calls[2]).toEqual(original));
+  expect(original.slice(1)).toEqual(["wf-1", "甲", "r1"]);
+  fireEvent.click(await again.findByRole("button", {name: "立即运行"}));
+  await waitFor(() => expect(trigger.mock.calls[3].slice(1)).toEqual(["wf-1", "甲", "r2"]));
+  expect(trigger.mock.calls[3][0]).not.toBe(original[0]);
+});
+
+it("从历史轮次切换入口时画布、未参与节点和共享结果均取自所选轮次，编辑使用当前草稿", async () => {
+  historyPage();
+  render(<WorkflowsPage />);
+  const oldCanvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
+  expect(oldCanvas.getByText("原始入口")).toBeInTheDocument();
+  expect(oldCanvas.getByText("备用入口")).toBeInTheDocument();
+  expect(oldCanvas.getByText("未参与本轮")).toBeInTheDocument();
+  expect(await oldCanvas.findByText("候选 3")).toBeInTheDocument();
+  expect(screen.queryByText("新版入口")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /beta/ }));
+  await waitFor(() => expect(screen.queryByText("原始入口")).not.toBeInTheDocument());
+  const recentCanvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
+  expect(await recentCanvas.findByText("候选 7")).toBeInTheDocument();
+  expect(recentCanvas.getByText("新版入口")).toBeInTheDocument();
+  expect(screen.queryByText("候选 3")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /alpha/ }));
+  await screen.findByText("原始入口");
+  fireEvent.click(screen.getByRole("button", { name: "编辑图" }));
+  await screen.findByText("新版入口");
+  fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "入口名称" }), { target: { value: "正在编辑" } });
+  expect(screen.getByText("正在编辑")).toBeInTheDocument();
+  expect(screen.queryByText("候选 3")).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "轮次原修订画布" })).not.toBeInTheDocument();
+});
+
+it("原修订读取失败时指出轮次与修订，切换到可读轮次才显示画布", async () => {
+  const { revision, current } = historyPage();
+  revision.mockImplementation(async (_, id) => {
+    if (id === current.revision_id) return current;
+    throw new ApiError(503, { code: "read_failed", message: "数据库读取失败" });
+  });
+  render(<WorkflowsPage />);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("run-0001");
+  expect(alert).toHaveTextContent("rev-1");
+  expect(alert).toHaveTextContent("数据库读取失败");
+  expect(screen.queryByRole("region", { name: "轮次原修订画布" })).not.toBeInTheDocument();
+  expect(screen.queryByText("新版入口")).not.toBeInTheDocument();
+  expect(screen.queryByRole("table", { name: "本轮节点结果" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /beta/ }));
+  const canvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
+  expect(await canvas.findByText("候选 7")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("事件连接可用且轮次仍在运行时刷新已完成的分支", async () => {
+  vi.useFakeTimers();
+  try {
+    const result: NodeResult = {
+      result_id: "part", node_id: FILTER_NODE.node_id, run_id: RUN.run_id, status: "waiting",
+      total: 0, rejected_total: 0, skipped_total: 0, deadline: RUN.deadline,
+      inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
+    };
+    const load = vi.spyOn(api, "runResults").mockImplementation(async () => ({
+      items: [{...result}], total: 1, refreshed_at: NOW,
+    }));
+    render(<LiveProvider source={fakeEventSource}>
+      <RunDetail run={{...RUN, status: "running", ended_at: null}} graph={{nodes: [FILTER_NODE], edges: []}}
+        kindName={() => "筛选"} catalog={CATALOG} />
+    </LiveProvider>);
+    await act(async () => FakeEventSource.instances.at(-1)!.emit("open"));
+    result.status = "succeeded";
+    result.total = 3;
+    const previous = load.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(load).toHaveBeenCalledTimes(previous);
+    await act(async () => FakeEventSource.instances.at(-1)!.emit("change", '["runs"]'));
+    expect(load.mock.calls.length).toBeGreaterThan(previous);
+    expect(screen.getByRole("region", { name: "轮次原修订画布" })).toHaveTextContent("通过 3");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("轮次结果面板按节点条件差异化展示，并以股票名称（代码）形式显示成员", async () => {
@@ -188,19 +363,18 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
   render(
     <RunDetail
       run={RUN}
-      nodes={[FILTER_NODE, SORT_NODE]}
-      order={new Map([[FILTER_NODE.node_id, 0], [SORT_NODE.node_id, 1]])}
-      stale={false}
+      graph={{ nodes: [FILTER_NODE, SORT_NODE], edges: [] }}
       kindName={(k) => ({ filter: "筛选", sort: "排序" }[k] ?? k)}
       catalog={CATALOG}
     />,
   );
 
-  expect(await screen.findByText("1 个条件 · 全部满足")).toBeInTheDocument();
-  expect(screen.getByText("加权 · 1 项")).toBeInTheDocument();
+  const table = within(screen.getByRole("table", { name: "本轮节点结果" }));
+  expect(await table.findByText("1 个条件 · 全部满足")).toBeInTheDocument();
+  expect(table.getByText("加权 · 1 项")).toBeInTheDocument();
 
   // 展开筛选节点：展示筛选条件规则、通过/未通过/不可计算切页、条件列和股票名称（代码）
-  fireEvent.click(screen.getByText("1 个条件 · 全部满足"));
+  fireEvent.click(table.getByText("1 个条件 · 全部满足"));
   expect(await screen.findByText("浦发银行")).toBeInTheDocument();
   expect(screen.getByText("（SH600000）")).toBeInTheDocument();
   expect(screen.getByText("筛选条件（全部满足）")).toBeInTheDocument();
@@ -211,13 +385,59 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
   expect(screen.getByText("条件（全部）")).toBeInTheDocument();
 
   // 切换到排序节点：展示排序规则（加权）、名次与综合分列、方向与权重提示，不出现“未通过”切页
-  fireEvent.click(screen.getByText("加权 · 1 项"));
+  fireEvent.click(table.getByText("加权 · 1 项"));
   expect(await screen.findByText("排序规则（加权）")).toBeInTheDocument();
   expect(screen.getByText("1. 涨幅(5) ↓降序 · 权重 2")).toBeInTheDocument();
   expect(screen.getByText("名次")).toBeInTheDocument();
   expect(screen.getByText("综合分")).toBeInTheDocument();
   expect(screen.getByText("↓ 权2")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /未通过/ })).not.toBeInTheDocument();
+});
+
+it("历史公式快照读取失败时保留原始原因及成员数值", async () => {
+  const result: NodeResult = {
+    result_id: "filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, status: "succeeded",
+    total: 1, rejected_total: 0, skipped_total: 0, deadline: RUN.deadline, inputs: [],
+    snapshot_ids: [SNAP.snapshot_id], problem: null, submission_problem: null,
+  };
+  vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "members").mockResolvedValue({ items: [{
+    subject: { market: "SZ", code: "000001" }, name: "平安银行", source_ids: [], conditions: [true],
+    outputs: { [SNAP.snapshot_id]: { 涨幅: 6.8 } }, score: null, rank: null, sort_node_id: null, shares: null, problem: null,
+  }], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "snapshot").mockRejectedValue(new ApiError(503, { code: "read_failed", message: "快照读取失败" }));
+  render(<RunDetail run={RUN} graph={{ nodes: [FILTER_NODE], edges: [] }} kindName={k => k} catalog={CATALOG} />);
+  fireEvent.click(await screen.findByRole("row", { name: /1 个条件/ }));
+  expect(await screen.findByText(/快照读取失败/)).toBeInTheDocument();
+  expect(screen.getByText("6.8")).toBeInTheDocument();
+  expect(screen.queryByText("1. 涨幅(5) > 3")).not.toBeInTheDocument();
+});
+
+it("翻页读取所选节点的成员，切换结果类别从第一页开始", async () => {
+  const result: NodeResult = {
+    result_id: "filter-page", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, status: "succeeded",
+    total: 101, rejected_total: 1, skipped_total: 0, deadline: RUN.deadline, inputs: [], snapshot_ids: [],
+    problem: null, submission_problem: null,
+  };
+  vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
+  const stock = (i: number): Member => ({
+    subject: { market: "SZ", code: String(i).padStart(6, "0") }, name: `成员${i}`, source_ids: [],
+    conditions: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, problem: null,
+  });
+  const members = Array.from({length: 101}, (_, i) => stock(i + 1));
+  vi.spyOn(api, "members").mockImplementation(async (_, kind, { offset = 0, limit = 100 }) => {
+    const items = kind === "members" ? members : [stock(202)];
+    return { items: items.slice(offset, offset + limit), total: items.length, refreshed_at: NOW };
+  });
+  render(<RunDetail run={RUN} graph={{ nodes: [FILTER_NODE], edges: [] }} kindName={k => k} catalog={CATALOG} />);
+  fireEvent.click(await screen.findByRole("row", { name: /1 个条件/ }));
+  await screen.findByText("成员1");
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  expect(await screen.findByText("成员101")).toBeInTheDocument();
+  expect(screen.queryByText("成员1")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "未通过 1" }));
+  expect(await screen.findByText("成员202")).toBeInTheDocument();
+  expect(screen.queryByText("成员101")).not.toBeInTheDocument();
 });
 
 const RULE: Plan["rule"] = {
@@ -229,6 +449,28 @@ const RULE: Plan["rule"] = {
   pre_submit: false,
 };
 
+it("轮次详情按实际截止显示来源超时原因和本轮固定期限", async () => {
+  const node: GraphNode = {
+    node_id: "source", x: 0, y: 0, enabled: true, config: {kind: "source", strategy_id: "auction_long"},
+  };
+  const run: Run = {...RUN, status: "failed", run_seconds: 180, result_seconds: 41, plan_seconds: 19,
+    started_at: "2026-11-29T01:29:00Z", deadline: "2026-11-29T01:32:00Z", node_ids: [node.node_id]};
+  vi.spyOn(api, "runResults").mockResolvedValue({
+    items: [{
+      result_id: "source-result", run_id: run.run_id, node_id: node.node_id, status: "timed_out",
+      total: 0, rejected_total: 0, skipped_total: 0, deadline: NOW, inputs: [], snapshot_ids: [], submission_problem: null,
+      problem: {code: "timeout", message: "已到来源等待截止时间", workflow_id: run.workflow_id, node_id: node.node_id,
+        entry_id: run.entry_id, revision_id: run.revision_id, current_run_id: null, expected_revision_id: null, current_revision_id: null, edge_id: null,
+        field: null, formula_id: null, output: null, subject: null, line: null, column: null, function: null, parameter: null},
+    }], total: 1, refreshed_at: NOW,
+  });
+  render(<RunDetail run={run} graph={{nodes: [node], edges: []}} kindName={k => k} catalog={CATALOG} />);
+  const row = within(await screen.findByRole("row", {name: /已到来源等待截止时间/}));
+  expect(row.getByText("截止 09:30:00")).toBeInTheDocument();
+  expect(screen.getByText(/截止 09:32:00/)).toBeInTheDocument();
+  expect(screen.getByText(/最长轮次 180 秒 · 实时结果 41 秒 · 计划 19 秒/)).toBeInTheDocument();
+});
+
 it("未授权时买入节点显示没有提交及其原因", async () => {
   const node: GraphNode = {
     node_id: "buy", x: 0, y: 0, enabled: true, config: { kind: "buy", unit_id: "u1", rule: RULE },
@@ -238,8 +480,8 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
       result_id: "res-buy", run_id: RUN.run_id, node_id: node.node_id, status: "succeeded", total: 1,
       rejected_total: 0, skipped_total: 0, deadline: RUN.deadline, inputs: [], snapshot_ids: [], problem: null,
       submission_problem: {
-        code: "unauthorized", message: "本轮未获提交授权", workflow_id: RUN.workflow_id, node_id: node.node_id,
-        expected_revision_id: null, current_revision_id: null, edge_id: null, field: null, formula_id: null,
+        entry_id: RUN.entry_id, current_run_id: null, code: "unauthorized", message: "本轮未获提交授权", workflow_id: RUN.workflow_id, node_id: node.node_id,
+        expected_revision_id: null, current_revision_id: null, revision_id: null, edge_id: null, field: null, formula_id: null,
         output: null, subject: null, line: null, column: null, function: null, parameter: null,
       },
     }],
@@ -248,10 +490,10 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
   });
   vi.spyOn(api, "batches").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
 
-  render(<RunDetail run={RUN} nodes={[node]} order={new Map()} stale={false} kindName={(k) => k} catalog={CATALOG} />);
+  render(<RunDetail run={{...RUN,node_ids:[node.node_id]}} graph={{nodes:[node],edges:[]}} kindName={(k) => k} catalog={CATALOG} />);
 
   expect(await screen.findByText("未提交 · 本轮未获提交授权")).toBeInTheDocument();
-  expect(screen.getByText("意图已计算")).toBeInTheDocument();
+  expect(within(screen.getByRole("table")).getByText("意图已计算")).toBeInTheDocument();
   expect(screen.queryByText("成功", { exact: true })).not.toBeInTheDocument();
 });
 
@@ -309,8 +551,9 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
   vi.spyOn(api, "batches").mockResolvedValue({
     items: [{
       batch_id: "batch", workflow_id: RUN.workflow_id, run_id: RUN.run_id, plan_seconds: 60,
-      intents: [...results, results[2]].map((r, i) => ({
-        intent_id: i === 3 ? "sell-submitted" : r.node_id, result_id: r.result_id, node_id: r.node_id, sequence: i === 3 ? 2 : 1,
+      intents: [...results, results[2], results[0], results[2]].map((r, i) => ({
+        intent_id: ["buy", "buy-merged", "sell", "sell-submitted", "blocked-buy", "blocked-sell"][i],
+        result_id: r.result_id, node_id: r.node_id, sequence: i,
         position, side: r.node_id === "sell" ? "sell" : "buy", rule: RULE, deadline: RUN.deadline,
       })),
     }],
@@ -318,12 +561,174 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
     refreshed_at: NOW,
   });
   vi.spyOn(api, "plans").mockResolvedValue({ items: plans, total: plans.length, refreshed_at: NOW });
+  vi.spyOn(api, "batchSkips").mockResolvedValue({
+    items: [
+      { intent_id: "blocked-buy", reason: "已有同向计划", blocking_plan_id: "previous-plan", blocking_order_id: null },
+      { intent_id: "blocked-sell", reason: "已有反向未决原单", blocking_plan_id: null, blocking_order_id: "original-order" },
+    ],
+    total: 2, refreshed_at: NOW,
+  });
 
-  render(<RunDetail run={RUN} nodes={nodes} order={new Map()} stale={false} kindName={(k) => k} catalog={CATALOG} />);
+  render(<RunDetail run={{...RUN,node_ids:nodes.map(n=>n.node_id)}} graph={{nodes,edges:[]}} kindName={(k) => k} catalog={CATALOG} />);
 
   expect(await screen.findAllByText("待人工确认（1）")).toHaveLength(2);
   expect(screen.getByText(/未提交 · 计划已失效：固定计划已过期（1）.*已生成原单（1）/)).toBeInTheDocument();
   expect(screen.getByText("计算成功")).toBeInTheDocument();
-  expect(screen.getAllByText("意图已计算")).toHaveLength(3);
-  expect(screen.getByText("卖出意图 2")).toBeInTheDocument();
+  const table = within(screen.getByRole("table"));
+  expect(table.getAllByText("意图已计算")).toHaveLength(3);
+  expect(table.getByText("卖出意图 2")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /已有同向计划/ })).toHaveAttribute("href", "#/pending/plans/previous-plan");
+  expect(screen.getByRole("link", { name: /已有反向未决原单/ })).toHaveAttribute("href", "#/execution/orders/original-order");
+});
+
+it("从画布连接一个新入口，保存后手动运行并查看归属", async () => {
+  const wf = {workflow_id:"graph", name:"同图检查", revision_id:"r1", paused:false, authorized:false, archived:false};
+  const source: GraphNode = {node_id:"src", x:280, y:40, enabled:true, config:{kind:"source",strategy_id:"auction_long"}};
+  const page = <T,>(items: T[]) => ({items,total:items.length,refreshed_at:NOW});
+  let rev: Awaited<ReturnType<typeof api.revision>> = {workflow_id:wf.workflow_id,revision_id:"r1",graph:{nodes:[source],edges:[]}};
+  let control: EntryOverview[] = [];
+  let selected: Run;
+  vi.spyOn(api,"workflows").mockImplementation(async()=>page([{...wf,revision_id:rev.revision_id}]));
+  vi.spyOn(api,"revision").mockImplementation(async()=>rev);
+  vi.spyOn(api,"entries").mockImplementation(async()=>page(control));
+  vi.spyOn(api,"workflowRuns").mockResolvedValue(page([]));
+  vi.spyOn(api,"units").mockResolvedValue(page([]));
+  vi.spyOn(api,"strategies").mockResolvedValue(page(CATALOG.strategies));
+  vi.spyOn(api,"formulas").mockResolvedValue(page([]));
+  vi.spyOn(api,"runResults").mockResolvedValue(page([]));
+  vi.spyOn(api,"nodeTypes").mockResolvedValue([
+    {kind:"trigger",name:"触发入口",input_types:[]}, {kind:"source",name:"选股来源",input_types:[]},
+  ]);
+  const save = vi.spyOn(api,"saveRevision").mockImplementation(async (_key,_wid,body)=>{
+    const entry = body.graph.nodes.find(n=>n.config.kind==="trigger")!;
+    if (entry.config.kind !== "trigger") throw new Error("缺少入口");
+    expect(entry.config).toMatchObject({run_seconds: 90, result_seconds: 25, plan_seconds: 18});
+    expect(entry.config.schedule).toEqual({
+      mode:"interval", seconds:45,
+      windows:[{start:"09:30:00",end:"11:30:00"},{start:"13:01:05",end:"15:00:00"}],
+    });
+    control=[{entry_id:entry.node_id,name:"开盘检查",paused:true,authorized:false,
+      schedule:entry.config.schedule,next_scheduled_at:null,schedule_problem:null,current_run_id:null,
+      last_unchecked:null,latest_skip:null,skip_count:0}];
+    rev={...rev,revision_id:"r2",graph:{nodes:[source,{...entry,config:entry.config}],edges:body.graph.edges}};
+    return {...rev, affected_entries: [{workflow_id:"graph", workflow_name:wf.name,
+      entry_id:entry.node_id, entry_name:"开盘检查", change:"created" as const}]};
+  });
+  save.mockRejectedValueOnce(new ApiError(422, {
+    code: "invalid", message: "来源策略不在目录中", node_id: "src", field: "strategy_id",
+  }));
+  const skip = {reason:"busy" as const,detail:null,scheduled_at:NOW,checked_at:NOW,current_run_id:"older-run",revision_id:"r1"};
+  vi.spyOn(api,"entrySkips").mockResolvedValue(page([skip]));
+  vi.spyOn(api,"entryAction").mockImplementation(async ()=>{
+    control=[{...control[0],paused:false,next_scheduled_at:NOW,latest_skip:skip,skip_count:1}];
+    return control[0];
+  });
+  const authorize = vi.spyOn(api, "authorizeEntry").mockImplementation(async (_key, _wid, _entry, authorized) => {
+    control = [{ ...control[0], authorized }];
+    return control[0];
+  });
+  const trigger = vi.spyOn(api,"triggerRun").mockImplementation(async (_key,wid,entry_id,revision_id)=>{
+    selected = { ...RUN, workflow_id: wid, entry_id, revision_id, node_ids: ["src"] };
+    return selected;
+  });
+  vi.spyOn(api, "run").mockImplementation(async () => selected);
+  HTMLElement.prototype.scrollTo = vi.fn();
+  window.location.hash="#/workflows/graph/edit";
+  render(<WorkflowsPage/>);
+  fireEvent.click(await screen.findByRole("button",{name:"触发入口"}));
+  fireEvent.change(screen.getByRole("textbox",{name:"入口名称"}),{target:{value:"开盘检查"}});
+  for (const [label, initial, value] of [
+    ["最长轮次（秒）", 300, 90], ["实时结果有效期（秒）", 60, 25], ["计划有效期（秒）", 60, 18],
+  ] as const) {
+    const input = screen.getByRole("spinbutton", {name: label});
+    expect(input).toHaveValue(initial);
+    fireEvent.change(input, {target: {value: "0"}});
+    expect(screen.getByText(`${label.replace("（秒）", "")}须为正整数秒`)).toBeInTheDocument();
+    fireEvent.change(input, {target: {value: String(value)}});
+  }
+  fireEvent.change(screen.getByLabelText("调度模式"), {target:{value:"daily"}});
+  fireEvent.change(screen.getByLabelText("每日指定时刻"), {target:{value:"09:35:07"}});
+  fireEvent.change(screen.getByLabelText("调度模式"), {target:{value:"interval"}});
+  fireEvent.change(screen.getByLabelText("间隔秒数"), {target:{value:"45"}});
+  fireEvent.change(screen.getByLabelText("窗口 2 开始"), {target:{value:"13:01:05"}});
+  expect(screen.getByRole("button",{name:"保存为新修订"})).toBeDisabled();
+  const port=screen.getByTitle("拖到来源或持仓建立启动连线");
+  fireEvent.pointerDown(port);
+  fireEvent.pointerUp(screen.getByText("竞价长龙",{exact:true}));
+  const confirm = vi.spyOn(window, "confirm");
+  fireEvent.click(screen.getByRole("button",{name:"保存为新修订"}));
+  expect(await screen.findByText(/后端：来源策略不在目录中/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "保存为新修订" }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  const impact = within(await screen.findByRole("region", {name: "已保存的入口影响"}));
+  expect(impact.getByText(/开盘检查/)).toBeInTheDocument();
+  expect(impact.getByText(/暂停且未授权/)).toBeInTheDocument();
+  expect(confirm).not.toHaveBeenCalled();
+  const entryId=control[0].entry_id;
+  expect(rev.graph.edges).toMatchObject([{kind:"start",source_node_id:entryId,target_node_id:"src"}]);
+  fireEvent.click(screen.getByRole("button",{name:"关闭"}));
+  const row = within(await screen.findByRole("region",{name:"开盘检查"}));
+  expect(row.getByText(/每 45 秒/)).toBeInTheDocument();
+  expect(row.getByText(/13:01:05/)).toBeInTheDocument();
+  expect(row.getByRole("button",{name:"立即运行"})).toBeDisabled();
+  confirm.mockReturnValue(false);
+  fireEvent.click(row.getByRole("button", { name: "授权入口提交" }));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("开盘检查"));
+  expect(authorize).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  fireEvent.click(row.getByRole("button", { name: "授权入口提交" }));
+  await waitFor(() => expect(authorize).toHaveBeenCalledWith(expect.any(String), "graph", entryId, true));
+  expect(await row.findByRole("button", { name: "撤销入口授权" })).toBeEnabled();
+  expect(row.getByRole("button", { name: "立即运行" })).toBeDisabled();
+  fireEvent.click(row.getByRole("button", { name: "撤销入口授权" }));
+  await waitFor(() => expect(authorize).toHaveBeenCalledWith(expect.any(String), "graph", entryId, false));
+  fireEvent.click(row.getByRole("button",{name:"恢复入口"}));
+  await waitFor(()=>expect(row.getByRole("button",{name:"立即运行"})).toBeEnabled());
+  expect(row.getByText(/下次预定.*09:30:00/)).toBeInTheDocument();
+  fireEvent.click(row.getByRole("button",{name:/跳过 1 次.*入口忙/}));
+  expect(await row.findByRole("button",{name:/查看当时轮次/})).toBeInTheDocument();
+  fireEvent.click(row.getByRole("button",{name:"立即运行"}));
+  await waitFor(()=>expect(trigger).toHaveBeenCalledWith(expect.any(String),"graph",entryId,"r2"));
+  expect(await screen.findByText(/入口 开盘检查 · 轮次/)).toBeInTheDocument();
+  window.location.hash="";
+});
+
+it("复制入口并删除原入口时，在同一次保存前说明两者的运行影响", async () => {
+  const wf = { workflow_id: "w", name: "盘中", revision_id: "r", paused: false, authorized: true, archived: false };
+  const source: GraphNode = { node_id: "src", x: 240, y: 0, enabled: true,
+    config: { kind: "source", strategy_id: "auction_long" } };
+  const entry: GraphNode = { node_id: "original", x: 0, y: 0, enabled: true,
+    config: { kind: "trigger", name: "观察", schedule: { mode: "manual" }, run_seconds: 300, result_seconds: 60, plan_seconds: 60 } };
+  const edge = { edge_id: "start", kind: "start" as const, source_node_id: "original", target_node_id: "src" };
+  const revision = { workflow_id: "w", revision_id: "r", graph: { nodes: [entry, source], edges: [edge] } };
+  const empty = { items: [], total: 0, refreshed_at: NOW };
+  vi.spyOn(api, "units").mockResolvedValue(empty);
+  vi.spyOn(api, "strategies").mockResolvedValue(empty);
+  vi.spyOn(api, "formulas").mockResolvedValue(empty);
+  const affected: EntryImpact[] = [
+    { workflow_id: "w", workflow_name: "盘中", entry_id: "original", entry_name: "观察", change: "deleted" },
+    { workflow_id: "w", workflow_name: "盘中", entry_id: "copy", entry_name: "观察 副本", change: "created" },
+  ];
+  vi.spyOn(api, "revisionImpact").mockResolvedValue(affected);
+  const save = vi.spyOn(api, "saveRevision").mockResolvedValue({ ...revision, revision_id: "r2", affected_entries: affected });
+  const authorize = vi.spyOn(api, "authorizeEntry");
+  const confirm = vi.spyOn(window, "confirm");
+  render(<GraphEditor wf={wf} revision={revision} nodeTypes={[]} onSaved={() => {}} onClose={() => {}} />);
+  fireEvent.pointerDown(screen.getByText("观察", { exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "复制入口" }));
+  fireEvent.pointerDown(screen.getByText("观察", { exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "删除节点" }));
+  const preview = within(await screen.findByRole("region", { name: "保存影响预览" }));
+  expect(preview.getByText(/中断活动轮次并使未发送计划失效/)).toBeInTheDocument();
+  expect(preview.getByText(/暂停且未授权/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "保存为新修订" }));
+  expect(await screen.findByRole("region", { name: "已保存的入口影响" })).toBeInTheDocument();
+  expect(save).toHaveBeenCalledTimes(1);
+  const { graph, expected_revision_id } = save.mock.calls[0][2];
+  const copy = graph.nodes.find(n => n.config.kind === "trigger")!;
+  expect(copy.node_id).not.toBe("original");
+  expect(graph.edges).toMatchObject([{ kind: "start", source_node_id: copy.node_id, target_node_id: "src" }]);
+  expect(expected_revision_id).toBe("r");
+  expect(authorize).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
 });

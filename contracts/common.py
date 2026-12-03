@@ -4,8 +4,23 @@
 """
 
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Literal, Protocol
+from datetime import datetime, timedelta
+from typing import Annotated, Literal, Protocol
+
+from pydantic import Field
+
+
+@dataclass(frozen=True)
+class EntryImpact:
+    """
+    定位一次图或公式保存影响的入口，同名入口按工作流和节点身份区分。
+    """
+
+    workflow_id: Annotated[str, Field(description="入口所属工作流身份")]
+    workflow_name: Annotated[str, Field(description="保存时的工作流名称")]
+    entry_id: Annotated[str, Field(description="跨修订稳定的入口身份")]
+    entry_name: Annotated[str, Field(description="入口名称，删除时使用原名称")]
+    change: Annotated[Literal["created", "updated", "deleted"], Field(description="新增、后续轮次依据改变或删除入口")]
 
 
 class Clock(Protocol):
@@ -24,6 +39,16 @@ class Clock(Protocol):
         返回用于总预算与年龄判断的单调秒数。
         """
         ...
+
+
+def deadline_after(start: datetime, seconds: int) -> datetime:
+    """
+    从带时区的起点计算正整数秒期限，超过日期表示范围时取最后可表示时点。
+    """
+    try:
+        return start + timedelta(seconds=seconds)
+    except OverflowError:
+        return datetime.max.replace(tzinfo=start.tzinfo)
 
 
 def market_for(code: str) -> Literal["SH", "SZ"] | None:
@@ -105,6 +130,9 @@ class Problem:
     column: int | None = None
     function: str | None = None
     parameter: str | None = None
+    entry_id: Annotated[str | None, Field(description="发生问题的触发入口")] = None
+    current_run_id: Annotated[str | None, Field(description="入口繁忙时指向正在运行的轮次")] = None
+    revision_id: Annotated[str | None, Field(description="读取失败或不存在的工作流修订身份")] = None
 
 
 class Rejected(Exception):

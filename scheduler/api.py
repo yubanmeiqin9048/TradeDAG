@@ -6,8 +6,19 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, Query
 
-from contracts.common import Page
-from contracts.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
+from contracts.common import EntryImpact, Page
+from contracts.workflows import (
+    Entry,
+    EntryOverview,
+    Graph,
+    Member,
+    NodeResult,
+    Revision,
+    Run,
+    SavedRevision,
+    ScheduleSkip,
+    Workflow,
+)
 from management.workbench_api import SaveGraph
 from management.workbench_forms import Name, NodeType, Permission, Trigger, Validation
 from scheduler.service import WorkflowService
@@ -29,6 +40,7 @@ def router(service: WorkflowService) -> APIRouter:
         return tuple(
             NodeType(kind=k, name=n, input_types=ins)
             for k, n, ins in (
+                ("trigger", "触发入口", ()),
                 ("source", "选股来源", ()),
                 ("positions", "读取持仓", ()),
                 ("filter", "筛选", both),
@@ -78,16 +90,40 @@ def router(service: WorkflowService) -> APIRouter:
         return Validation(valid=True)
 
     @api.post("/workflows/{workflow_id}/revisions", operation_id="save_revision")
-    def save_revision(workflow_id: str, body: SaveGraph, key: Key) -> Revision:
+    def save_revision(workflow_id: str, body: SaveGraph, key: Key) -> SavedRevision:
         return service.save(workflow_id, body.expected_revision_id, body.graph, key)
+
+    @api.post("/workflows/{workflow_id}/revision-impact", operation_id="preview_revision_impact")
+    def preview_revision_impact(workflow_id: str, body: SaveGraph, key: Key) -> tuple[EntryImpact, ...]:
+        return service.preview_impact(workflow_id, body.expected_revision_id, body.graph)
 
     @api.get("/workflows/{workflow_id}/revisions/{revision_id}", operation_id="get_revision")
     def get_revision(workflow_id: str, revision_id: str) -> Revision:
         return service.get_revision(workflow_id, revision_id)
 
-    @api.post("/workflows/{workflow_id}/runs", operation_id="trigger_run")
-    def trigger_run(workflow_id: str, body: Trigger, key: Key) -> Run:
-        return service.trigger(workflow_id, body.revision_id, key, "manual")
+    @api.get("/workflows/{workflow_id}/entries", operation_id="list_entries")
+    def list_entries(workflow_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[EntryOverview]:
+        return service.list_entries(workflow_id, offset, limit)
+
+    @api.get("/workflows/{workflow_id}/entries/{entry_id}/skips", operation_id="list_entry_skips")
+    def list_entry_skips(workflow_id: str, entry_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[ScheduleSkip]:
+        return service.list_skips(workflow_id, entry_id, offset, limit)
+
+    @api.post("/workflows/{workflow_id}/entries/{entry_id}/pause", operation_id="pause_entry")
+    def pause_entry(workflow_id: str, entry_id: str, key: Key) -> Entry:
+        return service.control_entry(workflow_id, entry_id, "pause", key)
+
+    @api.post("/workflows/{workflow_id}/entries/{entry_id}/resume", operation_id="resume_entry")
+    def resume_entry(workflow_id: str, entry_id: str, key: Key) -> Entry:
+        return service.control_entry(workflow_id, entry_id, "resume", key)
+
+    @api.put("/workflows/{workflow_id}/entries/{entry_id}/authorization", operation_id="set_entry_authorization")
+    def entry_authorization(workflow_id: str, entry_id: str, body: Permission, key: Key) -> Entry:
+        return service.authorize_entry(workflow_id, entry_id, body.authorized, key)
+
+    @api.post("/workflows/{workflow_id}/entries/{entry_id}/runs", operation_id="trigger_run")
+    def trigger_run(workflow_id: str, entry_id: str, body: Trigger, key: Key) -> Run:
+        return service.trigger(workflow_id, entry_id, body.revision_id, key)
 
     @api.get("/workflows/{workflow_id}/runs", operation_id="list_runs")
     def list_runs(workflow_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Run]:

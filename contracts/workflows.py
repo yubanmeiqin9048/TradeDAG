@@ -3,16 +3,77 @@ P04 工作流、修订、轮次及完整节点结果的稳定合同。配置关�
 """
 
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import datetime
 from decimal import Decimal
 from sqlite3 import Connection
 from typing import Annotated, Literal, Protocol
 
-from pydantic import Field
+from pydantic import ConfigDict, Field, with_config
 
-from .common import Problem, Subject
+from .common import EntryImpact, Problem, Subject
 from .data import Stamp
 from .formulas import FormulaUse
+
+type BeijingTime = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")]
+
+
+@dataclass(frozen=True)
+class ManualSchedule:
+    """
+    仅通过入口的立即运行命令启动。
+    """
+
+    mode: Annotated[Literal["manual"], Field(description="仅手动运行")]
+
+
+@dataclass(frozen=True)
+class DailySchedule:
+    """
+    每个交易日在指定的北京时间整秒启动。
+    """
+
+    mode: Annotated[Literal["daily"], Field(description="交易日指定时刻")]
+    at: Annotated[BeijingTime, Field(description="北京时间，格式为 HH:MM:SS")]
+
+
+@dataclass(frozen=True)
+class ScheduleWindow:
+    """
+    同一交易日内左闭右开的北京时间窗口。
+    """
+
+    start: Annotated[BeijingTime, Field(description="起点（含），格式为 HH:MM:SS")]
+    end: Annotated[BeijingTime, Field(description="终点（不含），格式为 HH:MM:SS")]
+
+
+@dataclass(frozen=True)
+class IntervalSchedule:
+    """
+    各窗口分别从起点对齐，固定间隔以秒计。
+    """
+
+    mode: Annotated[Literal["interval"], Field(description="交易日窗口内固定间隔")]
+    seconds: Annotated[int, Field(gt=0, strict=True, description="相邻格点间隔的正整数秒数")]
+    windows: Annotated[tuple[ScheduleWindow, ...], Field(min_length=1, description="互不重叠的交易时间窗口")]
+
+
+type EntrySchedule = Annotated[ManualSchedule | DailySchedule | IntervalSchedule, Field(discriminator="mode")]
+
+
+@dataclass(frozen=True)
+class TriggerNode:
+    """
+    配置启动条件的入口，节点身份跨修订保持。
+    """
+
+    kind: Literal["trigger"]
+    name: Annotated[str, Field(description="画布显示的入口名称")]
+    schedule: Annotated[EntrySchedule, Field(description="入口独立调度规则")]
+    run_seconds: Annotated[int, Field(gt=0, strict=True, description="从实际接纳起算的最长轮次秒数")] = 300
+    result_seconds: Annotated[int, Field(gt=0, strict=True, description="从实时证据采集时点起算的有效秒数")] = 60
+    plan_seconds: Annotated[
+        int, Field(gt=0, strict=True, description="从计划生成起算的有效秒数，受更早的输入和轮次截止限制")
+    ] = 60
 
 
 @dataclass(frozen=True)
@@ -174,7 +235,9 @@ class SellNode:
     rule: TradeRule
 
 
-type NodeConfig = SourceNode | PositionsNode | FilterNode | SetNode | SortNode | TakeNode | BuyNode | SellNode
+type NodeConfig = (
+    TriggerNode | SourceNode | PositionsNode | FilterNode | SetNode | SortNode | TakeNode | BuyNode | SellNode
+)
 
 
 @dataclass(frozen=True)
@@ -199,32 +262,18 @@ class Edge:
     edge_id: str
     source_node_id: str
     target_node_id: str
+    kind: Annotated[Literal["start", "data"], Field(description="启动连线或数据依赖")]
 
 
-@dataclass(frozen=True)
-class Window:
-    """
-    北京时间左闭右开窗口。
-    """
-
-    start: time
-    end: time
-
-
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class Graph:
     """
-    整图一次保存，整轮、实时结果和未发计划的最长时长分别以秒计。
+    整图保存的节点与连接。启动和数据连接有各自的目标约束。
     """
 
     nodes: tuple[Node, ...]
     edges: tuple[Edge, ...]
-    windows: tuple[Window, ...] = ()
-    interval_seconds: int | None = None
-    daily_times: tuple[time, ...] = ()
-    run_seconds: int = 300
-    result_seconds: int = 60
-    plan_seconds: int = 60
 
 
 @dataclass(frozen=True)
@@ -242,6 +291,60 @@ class Workflow:
 
 
 @dataclass(frozen=True)
+class Entry:
+    """
+    当前修订中一个触发入口的名称及运行控制。
+    """
+
+    entry_id: Annotated[str, Field(description="跨修订保持的触发节点身份")]
+    name: Annotated[str, Field(description="入口名称")]
+    paused: Annotated[bool, Field(description="是否暂停接纳新轮")]
+    authorized: Annotated[bool, Field(description="是否允许新轮提交")]
+
+
+@dataclass(frozen=True)
+class ScheduleSkip:
+    """
+    实际检查过的预定时刻及未接纳原因。
+    """
+
+    revision_id: Annotated[str, Field(description="检查时的工作流修订")]
+    scheduled_at: Annotated[datetime, Field(description="发生跳过的北京时间格点")]
+    checked_at: Annotated[datetime, Field(description="实际检查时间")]
+    reason: Annotated[
+        Literal["busy", "calendar_unknown", "check_elapsed", "rejected"],
+        Field(description="入口忙、交易日未知、检查跨秒或接纳依据被拒绝"),
+    ]
+    current_run_id: Annotated[str | None, Field(description="当时占用入口的轮次")]
+    detail: Annotated[str | None, Field(description="固定接纳依据失败的具体原因")] = None
+
+
+@dataclass(frozen=True)
+class UncheckedRange:
+    """
+    宿主两次检查之间实际未经调度的整秒区间，不推断逐次跳过。
+    """
+
+    start: Annotated[datetime, Field(description="第一个未经检查的整秒（含）")]
+    end: Annotated[datetime, Field(description="检查恢复的边界（不含）")]
+
+
+@dataclass(frozen=True)
+class EntryOverview(Entry):
+    """
+    当前修订的调度规则和严格晚于查询时刻的下次预定时间。
+    """
+
+    schedule: Annotated[EntrySchedule, Field(description="入口独立调度规则")]
+    next_scheduled_at: Annotated[datetime | None, Field(description="下次可自动启动的北京时间，暂停或无法确定时为空")]
+    schedule_problem: Annotated[str | None, Field(description="无法确定下次时间的原因")]
+    current_run_id: Annotated[str | None, Field(description="当前活动轮次")]
+    latest_skip: Annotated[ScheduleSkip | None, Field(description="最近一次实际检查到的跳过证据")]
+    last_unchecked: Annotated[UncheckedRange | None, Field(description="宿主最近未检查的时间范围，与具体轮次无关")]
+    skip_count: Annotated[int, Field(description="实际记录的跳过总数")]
+
+
+@dataclass(frozen=True)
 class Revision:
     """
     保存后的整图依据；轮次固定此身份。
@@ -253,6 +356,15 @@ class Revision:
 
 
 @dataclass(frozen=True)
+class SavedRevision(Revision):
+    """
+    保存命令的回执，记录相对预期修订发生变化的入口。
+    """
+
+    affected_entries: Annotated[tuple[EntryImpact, ...], Field(description="按入口列出本次保存的影响")]
+
+
+@dataclass(frozen=True)
 class Run:
     """
     同触发重复请求返回原 run_id。
@@ -261,11 +373,17 @@ class Run:
     run_id: str
     workflow_id: str
     revision_id: str
+    entry_id: Annotated[str, Field(description="发起本轮的入口身份")]
+    node_ids: Annotated[tuple[str, ...], Field(description="本轮覆盖的数据节点，按拓扑序排列")]
+    run_seconds: Annotated[int, Field(description="接纳时固定的最长轮次秒数")]
+    result_seconds: Annotated[int, Field(description="接纳时固定的实时结果有效秒数")]
+    plan_seconds: Annotated[int, Field(description="接纳时固定的计划有效秒数")]
     trigger_id: str
     started_at: datetime
     deadline: datetime
     ended_at: datetime | None
     status: Literal["running", "succeeded", "partial", "failed", "timed_out", "interrupted"]
+    scheduled_at: Annotated[datetime | None, Field(description="自动触发的预定整秒，手动轮次为空")] = None
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,7 @@ import {
   blankGraph,
   defaultConfig,
   emptyUse,
+  reachableNodes,
   removeEdge,
   removeNode,
   validate,
@@ -18,7 +19,8 @@ const node = (node_id: string, config: NodeConfig): DraftNode => ({
   enabled: true,
   config,
 });
-const edge = (a: string, b: string) => ({
+const edge = (a: string, b: string, kind: "start" | "data" = "data") => ({
+  kind,
   edge_id: `${a}>${b}`,
   source_node_id: a,
   target_node_id: b,
@@ -175,14 +177,46 @@ describe("图本地校验", () => {
     ]);
   });
 
-  it("每日时刻须在窗口内", () => {
-    const g = {
-      ...chain(),
-      windows: [{ start: "09:30", end: "10:00:00" }],
-      daily_times: ["10:00:00"],
-    };
-    expect(validate(g)).toEqual([
-      { message: "每日时刻须唯一且在窗口内", field: "daily_times" },
-    ]);
+
+});
+
+it("入口只能连接起点，且须覆盖汇合所需的每个输入", () => {
+  const g: Graph = {
+    nodes: [
+      node("entry", defaultConfig("trigger")),
+      node("a", { kind: "source", strategy_id: "first" }),
+      node("b", { kind: "source", strategy_id: "second" }),
+      node("join", { kind: "set", operation: "union", primary_node_id: null }),
+    ],
+    edges: [edge("entry","a","start"), edge("a","join"), edge("b","join")],
+  };
+  expect(validate(g)).toContainEqual(expect.objectContaining({ entry_id:"entry", node_id:"join", edge_id:"b>join" }));
+  g.edges.push(edge("entry","b","start"));
+  expect(validate(g)).toEqual([]);
+  g.edges.push(edge("entry","join","start"));
+  expect(validate(g)).toContainEqual(expect.objectContaining({ edge_id:"entry>join" }));
+  g.edges = [edge("entry", "a"), edge("entry", "join", "start"), edge("a", "join")];
+  expect([...reachableNodes(g, ["entry"])]).toEqual(["entry"]);
+});
+
+it("入口调度须至少有一个午休外的实际格点", () => {
+  const config = defaultConfig("trigger");
+  if (config.kind !== "trigger") throw new Error("缺少入口配置");
+  const interval = (start: string, end: string, seconds: number) => ({
+    mode: "interval" as const, seconds, windows: [{ start, end }],
   });
+  for (const [schedule, valid] of [
+    [{mode: "daily", at: "12:00:00"}, false],
+    [{mode: "daily", at: "11:30:00"}, false],
+    [{mode: "daily", at: "13:00:00"}, true],
+    [interval("12:30:00", "13:01:00", 3600), false],
+    [interval("12:30:00", "13:01:00", 1800), true],
+    [interval("11:29:59", "12:00:00", 3600), true],
+  ] as const) {
+    const graph = {nodes: [node("入口", {...config, schedule}), node("来源", {kind:"source", strategy_id:"s"})],
+      edges: [edge("入口", "来源", "start")]};
+    const errors = validate(graph);
+    if (valid) expect(errors).toEqual([]);
+    else expect(errors).toContainEqual(expect.objectContaining({node_id: "入口", field: "schedule", message: expect.stringContaining("午休")}));
+  }
 });

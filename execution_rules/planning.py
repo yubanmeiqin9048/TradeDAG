@@ -3,16 +3,18 @@
 """
 
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime
+from json import dumps
 from sqlite3 import Connection
 from threading import Condition
 from uuid import uuid4
 
 from pydantic import TypeAdapter
 
-from contracts.common import Clock, PositionKey, Problem, Rejected, Security, Side
+from contracts.common import Clock, PositionKey, Problem, Rejected, Security, Side, deadline_after
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.execution import Batch, Intent, Plan, TradingTerminal
 from contracts.ledger import AccountSnapshot, Ledger, submission_blockers
@@ -24,6 +26,7 @@ from .store import BATCHES, ORDERS, PLANS
 
 # 超期失效的统一原因；列表筛选与界面展示复用，避免各处文案不一致。
 EXPIRED_REASON = "固定计划已过期"
+PLANNED_REASON = "已规划"
 
 
 class Planner:
@@ -95,9 +98,18 @@ class Planner:
             if intent.deadline > now:
                 sec = intent.position.security
                 deadlines[sec] = max(deadlines.get(sec, intent.deadline), intent.deadline)
-        account = self.terminal.account(max(deadlines.values())) if deadlines else None
+        account: AccountSnapshot | Problem | None = None
+        if deadlines:
+            try:
+                account = self.terminal.account(max(deadlines.values()))
+            except Rejected as exc:
+                account = exc.problem
+            except OSError:
+                account = Problem("read_failed", "规划时账户读取失败")
         inputs: dict[Security, tuple[Quote, SecurityFacts] | Problem] = {}
         for sec, end in deadlines.items():
+            if isinstance(account, Problem):
+                break
             try:
                 inputs[sec] = self._market_inputs(sec, end)
             except Rejected as exc:
@@ -106,8 +118,10 @@ class Planner:
             existing = self._existing(tx, batch)
             if existing is not None:
                 return existing, False
+            self.gate.require_submission(tx, batch.workflow_id, batch.run_id, self.clock.now())
             BATCHES.put(tx, batch.batch_id, batch)
-            if not account:
+            if account is None:
+                self._record_decision(tx, batch, batch.intents, "交易意图已到期")
                 return (), True
             return self._allocate(tx, batch, account, inputs), True
 
@@ -115,7 +129,7 @@ class Planner:
         self,
         tx: Connection,
         batch: Batch,
-        account: AccountSnapshot,
+        account: AccountSnapshot | Problem,
         inputs: dict[Security, tuple[Quote, SecurityFacts] | Problem],
     ) -> tuple[Plan, ...]:
         now = self.clock.now()
@@ -123,60 +137,78 @@ class Planner:
         for item in sorted(batch.intents, key=lambda i: (i.rule.priority, i.node_id, i.sequence, i.intent_id)):
             if now < item.deadline:
                 groups[item.position, item.side].append(item)
+            else:
+                self._record_decision(tx, batch, (item,), "交易意图已到期")
         self._expire(tx, now)
-        pending = PLANS.select(tx, status="pending") + PLANS.select(tx, status="authorized")
-        busy = {(p.position, p.side) for p in pending}
+        # 同向按交易单元定位，反向按整个账户定位；保存本次裁决看到的具体身份。
+        by_position: dict[tuple[PositionKey, Side], tuple[str | None, str | None]] = {}
+        by_security: dict[tuple[Security, Side], tuple[str | None, str | None]] = {}
+        for p in PLANS.select(tx, status="pending") + PLANS.select(tx, status="authorized"):
+            by_position[p.position, p.side] = p.plan_id, None
+            by_security.setdefault((p.position.security, p.side), (p.plan_id, None))
         for order in ORDERS.select(tx):
             if order.reconciliation != "reconciled":
                 p = PLANS.get(tx, order.plan_id)
-                busy.add((p.position, p.side))
+                by_position[p.position, p.side] = None, order.order_id
+                by_security.setdefault((p.position.security, p.side), (None, order.order_id))
         units = {u.unit_id: u for u in self.ledger.units(tx, ())}
         positions = {p.position: p for p in self.ledger.positions(tx, ())}
-        for r in self.ledger.reservations(tx, ()):
-            if r.status == "active":
-                busy.add((r.position, "sell" if r.shares else "buy"))
-        sells = {p.security for p, s in (*groups, *busy) if s == "sell"}
+        sells = {p.security for p, side in groups if side == "sell"}
         selected: Counter[str] = Counter()
         chosen: list[list[Intent]] = []
         disputed = {row[0] for row in tx.execute("SELECT DISTINCT unit_id FROM ex_dispute")}
         for (pos, side), sources in groups.items():
             u = units.get(pos.unit_id)
-            blockers = () if u is None else submission_blockers(u.blockers, side)
-            if not u or u.archived or blockers or pos.unit_id in disputed or (pos, side) in busy:
+            if side == "buy" and pos.security in sells:
+                self._record_decision(tx, batch, sources, "本批含同证券卖出意图")
+                continue
+            same = by_position.get((pos, side))
+            blocker = same or by_security.get((pos.security, "buy" if side == "sell" else "sell"))
+            if blocker:
+                plan_id, order_id = blocker
+                direction = "同向" if same else "反向"
+                reason = f"已有{direction}{'未决原单' if order_id else '计划'}"
+                basis = dumps({"blocking_plan_id": plan_id, "blocking_order_id": order_id})
+                self._record_decision(tx, batch, sources, reason, basis)
+                continue
+            if not u or u.archived:
+                self._record_decision(tx, batch, sources, "交易单元不存在或已归档")
+                continue
+            blockers = submission_blockers(u.blockers, side)
+            if blockers or pos.unit_id in disputed:
+                self._record_decision(tx, batch, sources, "；".join(blockers) or "单元存在待核对的原单证据")
                 continue
             if side == "buy":
-                if (
-                    pos.security in sells
-                    or (pos in positions and positions[pos].shares > 0)
-                    or selected[u.unit_id] >= u.config.max_holdings - u.occupied_slots
-                ):
+                if pos in positions and positions[pos].shares > 0:
+                    self._record_decision(tx, batch, sources, "交易单元已持有该证券")
+                    continue
+                if selected[u.unit_id] >= u.config.max_holdings - u.occupied_slots:
+                    self._record_decision(tx, batch, sources, "交易单元剩余持股名额不足")
                     continue
                 selected[u.unit_id] += 1
             chosen.append(sources)
+        if isinstance(account, Problem):
+            for sources in chosen:
+                self._record_decision(tx, batch, sources, account.message)
+            return ()
         fee = self.ledger.fee_rule(tx)
         account_cash = self.ledger.available_cash(tx, account) if account.available_cash is not None else None
         sold: Counter[Security] = Counter()
         plans = []
-        try:
-            self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
-        except Rejected as exc:
-            gate_reason = exc.problem.message
-        else:
-            gate_reason = None
         for sources in chosen:
             main = sources[0]
             pos, side = main.position, main.side
             u = units[pos.unit_id]
             sec = pos.security
             basis = TypeAdapter(type(u)).dump_json(u).decode()
-            reason = "已规划"
+            reason = PLANNED_REASON
             try:
-                if not 0 <= (now - account.received_at).total_seconds() <= 5:
+                if not account.is_fresh(now):
                     raise Rejected(Problem("expired", "账户证据已过期"))
                 end = min(
                     phase_end(now, main.rule),
                     min(i.deadline for i in sources),
-                    now + timedelta(seconds=batch.plan_seconds),
+                    deadline_after(now, batch.plan_seconds),
                 )
                 data = inputs[sec]
                 if isinstance(data, Problem):
@@ -223,15 +255,23 @@ class Planner:
                     main.rule,
                     (*ids, account.account_snapshot_id),
                     end,
-                    "invalid" if gate_reason else "pending" if main.rule.confirmation == "manual" else "authorized",
-                    gate_reason,
+                    "pending" if main.rule.confirmation == "manual" else "authorized",
+                    None,
                 )
                 PLANS.put(tx, plan.plan_id, plan)
                 plans.append(plan)
             except Rejected as exc:
                 reason = exc.problem.message
-            tx.execute("INSERT INTO ex_decision VALUES (?,?,?,?)", (batch.batch_id, main.intent_id, reason, basis))
+            self._record_decision(tx, batch, sources, reason, basis)
         return tuple(plans)
+
+    def _record_decision(
+        self, tx: Connection, batch: Batch, sources: Iterable[Intent], reason: str, basis: str = "{}"
+    ) -> None:
+        tx.executemany(
+            "INSERT INTO ex_decision(batch_id,intent_id,reason,basis) VALUES (?,?,?,?)",
+            ((batch.batch_id, intent.intent_id, reason, basis) for intent in sources),
+        )
 
     def _expire(self, tx: Connection, now: datetime) -> None:
         for status in ("pending", "authorized"):
@@ -239,14 +279,16 @@ class Planner:
                 if p.deadline <= now:
                     PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason=EXPIRED_REASON))
 
-    def invalidate_unsent(self, tx: Connection, workflow_id: str, reason: str) -> None:
+    def invalidate_unsent(
+        self, tx: Connection, workflow_id: str, reason: str, *, run_ids: frozenset[str] | None = None
+    ) -> None:
         """
         与暂停、关闭授权同事务失效；不影响已经持久化的原单。
         """
-        for batch in BATCHES.select(tx, workflow_id=workflow_id):
-            for p in PLANS.select(tx, batch_id=batch.batch_id):
-                if p.status in ("pending", "authorized"):
-                    PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason=reason))
+        for p in PLANS.select(tx, status="pending") + PLANS.select(tx, status="authorized"):
+            batch = BATCHES.get(tx, p.batch_id)
+            if batch.workflow_id == workflow_id and (run_ids is None or batch.run_id in run_ids):
+                PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason=reason))
 
     def unit_references(self, tx: Connection, unit_id: str) -> tuple[str, ...]:
         """

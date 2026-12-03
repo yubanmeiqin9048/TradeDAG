@@ -1,7 +1,7 @@
 import pytest
 
 from contracts.common import Rejected
-from contracts.workflows import Graph, Node, SourceNode
+from contracts.workflows import Edge, Graph, ManualSchedule, Node, PositionsNode, SourceNode, TriggerNode
 
 
 def test_revision_retry_and_conflict(workflow_setup):
@@ -18,25 +18,6 @@ def test_revision_retry_and_conflict(workflow_setup):
     assert service.get_revision(w.workflow_id, w.revision_id).graph.nodes == ()
 
 
-def test_stored_source_revision_ignores_old_polling_fields_without_rewriting_history(workflow_setup):
-    import json
-
-    service, db, *_ = workflow_setup
-    wid, rid = _ready(service, Graph((Node("a", 0, 0, True, SourceNode("source", "first")),), ()))
-    with db.write() as tx:
-        old = json.loads(tx.execute("SELECT data FROM wf_revisions WHERE id=?", (rid,)).fetchone()[0])
-        old["graph"]["nodes"][0]["config"].update(wait_until="09:28:00", poll_seconds=1)
-        stored = json.dumps(old)
-        tx.execute("UPDATE wf_revisions SET data=? WHERE id=?", (stored, rid))
-
-    revision = service.get_revision(wid, rid)
-    assert revision.graph.nodes[0].config == SourceNode("source", "first")
-    run = service.trigger(wid, rid, "old-revision", "manual")
-    assert _finished(service, run.run_id).status == "succeeded"
-    with db.read() as tx:
-        assert tx.execute("SELECT data FROM wf_revisions WHERE id=?", (rid,)).fetchone()[0] == stored
-
-
 def _finished(service, rid):
     import time
 
@@ -49,16 +30,27 @@ def _finished(service, rid):
     pytest.fail("轮次未结束")
 
 
+def _entry_graph(graph):
+    entry = Node("entry", 0, 0, True, TriggerNode("trigger", "手动检查", ManualSchedule("manual")))
+    edges = tuple(
+        Edge(f"start-{n.node_id}", "entry", n.node_id, "start")
+        for n in graph.nodes
+        if isinstance(n.config, (SourceNode, PositionsNode))
+    )
+    return Graph((entry, *graph.nodes), (*edges, *graph.edges))
+
+
 def _ready(service, graph):
     w = service.create("图", "create")
     wid = w.workflow_id
-    r = service.save(wid, w.revision_id, graph, "save")
+    r = service.save(wid, w.revision_id, _entry_graph(graph), "save")
+    service.control_entry(wid, "entry", "resume", "resume")
     service.control(wid, "resume", "resume")
     service.control(wid, "authorization", "on", True)
     return wid, r.revision_id
 
 
-def test_complete_batch_and_historical_original_rank(workflow_setup):
+def test_observe_trade_and_historical_original_rank(workflow_setup):
     from types import SimpleNamespace
 
     from contracts.common import Security
@@ -104,12 +96,12 @@ def test_complete_batch_and_historical_original_rank(workflow_setup):
     graph = Graph(
         tuple(Node(str(i), 0, 0, True, c) for i, c in enumerate(cfg)),
         tuple(
-            Edge(str(i), str(a), str(b)) for i, (a, b) in enumerate([(0, 2), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6)])
+            Edge(str(i), str(a), str(b), "data")
+            for i, (a, b) in enumerate([(0, 2), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6)])
         ),
-        plan_seconds=17,
     )
     wid, rev = _ready(service, graph)
-    run = service.trigger(wid, rev, "t", "manual")
+    run = service.trigger(wid, "entry", rev, "t")
     assert _finished(service, run.run_id).status == "succeeded"
     result = service.results(run.run_id).items[-1]
     (member,) = service.members(result.result_id).items
@@ -131,10 +123,9 @@ def test_complete_batch_and_historical_original_rank(workflow_setup):
     )
     assert rejected.items[0].outputs and service.members(filtered.result_id, 1, 1, rejected=True).items == ()
     assert service.members(filtered.result_id).items == (member,)
-    (batch,) = execution.plan_batch.call_args.args
-    assert batch.plan_seconds == 17 and batch.intents[0].deadline == run.deadline
-    assert batch.intents[0].result_id == result.result_id
-    assert service.trigger(wid, rev, "t", "manual").run_id == run.run_id and execution.plan_batch.call_count == 1
+    assert result.submission_problem.code == "unauthorized"
+    assert service.trigger(wid, "entry", rev, "t") == run
+    execution.plan_batch.assert_not_called()
 
 
 def test_management_routes_use_contract_and_persist_idempotency(workflow_setup):
@@ -157,7 +148,7 @@ def test_management_routes_use_contract_and_persist_idempotency(workflow_setup):
     assert data["paused"] and not data["authorized"]
     assert client.post(url, headers=headers, json={"name": "测试图"}).json() == data
     assert client.get(url).json()["items"] == [data]
-    assert len(client.get("/api/workbench/node-types").json()) == 8
+    assert len(client.get("/api/workbench/node-types").json()) == 9
 
 
 def test_nonfinite_draft_is_located_and_does_not_replace_revision(workflow_setup):

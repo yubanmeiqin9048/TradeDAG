@@ -11,8 +11,16 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter
 
-from contracts.common import Problem, Rejected
-from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Reference, References
+from contracts.common import EntryImpact, Problem, Rejected
+from contracts.formulas import (
+    Definition,
+    Dependencies,
+    FormulaSnapshot,
+    FormulaUse,
+    Reference,
+    References,
+    SavedFormula,
+)
 from contracts.runtime import UnitOfWork
 from management.workbench_forms import Preset
 
@@ -22,6 +30,10 @@ from .validation import dependencies, select, validate_definition, validate_para
 
 DEFINITION = TypeAdapter(Definition)
 SNAPSHOT = TypeAdapter(FormulaSnapshot)
+
+
+def _affected_entries(refs: tuple[Reference, ...]) -> tuple[EntryImpact, ...]:
+    return tuple(dict.fromkeys(entry for ref in refs for entry in ref.entries))
 
 
 def initialize_tables(tx: Connection) -> None:
@@ -136,16 +148,19 @@ class FormulaService:
             tx.execute("INSERT INTO formula_command VALUES(?,?,?,?)", (target, key, content, model.dump_json(value)))
             return value
 
-    def save_formula(self, definition: Definition, key: str) -> Definition:
+    def save_formula(self, definition: Definition, key: str) -> SavedFormula:
         """
         全部已保存引用在更新所在的短事务内校验；任一不兼容则保留原定义。
         """
         validate_definition(definition)
 
-        def save(tx: Connection) -> Definition:
+        def save(tx: Connection) -> SavedFormula:
             refs = self.references_view.references(tx, definition.formula_id)
+            affected = ()
             if refs:
                 old = _definition(tx, definition.formula_id)
+                if old != definition:
+                    affected = _affected_entries(refs)
                 old_types = {o.name: o.kind for o in old.outputs}
                 new_types = {o.name: o.kind for o in definition.outputs}
                 for ref in refs:
@@ -175,9 +190,11 @@ class FormulaService:
                 "INSERT INTO formula_definition VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
                 (definition.formula_id, DEFINITION.dump_json(definition)),
             )
-            return definition
+            return SavedFormula(definition, affected)
 
-        return self._command(("save", definition.formula_id), key, DEFINITION.dump_python(definition), DEFINITION, save)
+        return self._command(
+            ("save", definition.formula_id), key, DEFINITION.dump_python(definition), TypeAdapter(SavedFormula), save
+        )
 
     def presets(self, formula_id: str) -> tuple[Preset, ...]:
         """
@@ -253,3 +270,9 @@ class FormulaService:
             return updated
 
         return self._command(("archive", formula_id), key, None, DEFINITION, archive)
+
+    def preview_impact(self, formula_id: str) -> tuple[EntryImpact, ...]:
+        """
+        列出当前修订中下一轮将使用此公式的全部入口。
+        """
+        return _affected_entries(self.references(formula_id))

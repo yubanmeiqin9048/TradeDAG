@@ -6,6 +6,7 @@ from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, DatabaseError, OperationalError
 from threading import Event, Lock, Thread
@@ -49,6 +50,7 @@ from scheduler.service import WorkflowService
 from scheduler.store import create_tables
 from storage.workbench import FormatError, WorkbenchDatabase
 from storage.workbench_backups import Backups
+from storage.workbench_revisions import install_change_tracking
 from storage.workbench_settings import ConnectionId, Settings
 
 
@@ -63,7 +65,7 @@ def _schema(tx: Connection) -> None:
 
 
 def _problem(problem: Problem, status: int) -> JSONResponse:
-    return JSONResponse(jsonable_encoder(problem), status_code=status)
+    return JSONResponse(jsonable_encoder(problem, custom_encoder={Decimal: str}), status_code=status)
 
 
 @contextmanager
@@ -88,11 +90,12 @@ def open_workbench(
         stack.callback(feed.close)
         if (directory / "manifest.json").exists():
             raise FormatError("备份不是运行现场，请先隔离恢复")
-        db = (
-            WorkbenchDatabase.open(directory)
-            if any(directory.iterdir())
-            else WorkbenchDatabase.initialize(directory, _schema)
-        )
+        if any(directory.iterdir()):
+            db = WorkbenchDatabase.open(directory)
+            with db.write() as tx:
+                install_change_tracking(tx)
+        else:
+            db = WorkbenchDatabase.initialize(directory, _schema)
         db = replace(db, on_change=feed.publish)
         settings = Settings(db)
         endpoint, token = settings.parameters("gushi")
@@ -155,11 +158,20 @@ def open_workbench(
                 )
             return tuple(result.values())
 
-        def run_periodically(name: Worker, action: Callable[[], Literal["idle"] | None], seconds: float) -> None:
-            while not stop.wait(seconds):
+        def run_periodically(
+            name: Worker, action: Callable[[], datetime | Literal["idle"] | None], seconds: float, wake: Event
+        ) -> None:
+            while not stop.is_set():
+                wake.wait(seconds)
+                wake.clear()
+                if stop.is_set():
+                    return
                 state, reason = "available", None
+                checked_at = None
                 try:
-                    if action() == "idle":
+                    outcome = action()
+                    checked_at = outcome if isinstance(outcome, datetime) else None
+                    if outcome == "idle":
                         state, reason = "idle", "暂无核对任务"
                 except Rejected:
                     state, reason = "limited", "本次动作被拒绝，下周期重新核对"
@@ -175,15 +187,16 @@ def open_workbench(
                         service=name,
                         state=state,
                         reason=reason,
-                        checked_at=clock.now() if name == "scheduler" else None,
+                        checked_at=checked_at,
                     )
                 if state == "failed":
                     return
 
-        def tick() -> None:
+        def tick() -> datetime:
             now = clock.now()
             workflows.tick(now)
             execution.expire_due_plans(now)
+            return now
 
         def reconcile() -> Literal["idle"] | None:
             with db.read() as tx:
@@ -204,9 +217,13 @@ def open_workbench(
         for name, action, seconds in (("scheduler", tick, 0.25), ("reconciliation", reconcile, 5.0)):
             with lock:
                 workers[name] = ServiceStatus(service=name, state="unknown", reason="尚未执行周期任务", checked_at=None)
-            worker = Thread(target=run_periodically, args=(name, action, seconds), name="workbench-" + name)
+            wake = Event()
+            if name == "reconciliation":
+                execution.notify_authorized_plans = wake.set
+            worker = Thread(target=run_periodically, args=(name, action, seconds, wake), name="workbench-" + name)
             worker.start()
             stack.callback(worker.join)
+            stack.callback(wake.set)
             stack.callback(stop.set)
         app = FastAPI(dependencies=[Depends(contract_body)], docs_url=None, redoc_url=None)
         app.openapi = openapi_contract

@@ -13,6 +13,7 @@ from contracts.formulas import Definition, Dependencies, FormulaSnapshot, Formul
 from contracts.ledger import Position, Unit, UnitConfig
 from contracts.workflows import (
     Comparison,
+    DailySchedule,
     Edge,
     FilterNode,
     FormulaCondition,
@@ -28,6 +29,7 @@ from contracts.workflows import (
     SourceNode,
     TakeNode,
     TradeRule,
+    TriggerNode,
 )
 from scheduler.calculation import Evidence, calculate
 from scheduler.collections import rank
@@ -84,7 +86,7 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
             _n("difference", SetNode("set", "difference", "both")),
         ),
         tuple(
-            Edge(str(i), a, b)
+            Edge(str(i), a, b, "data")
             for i, (a, b) in enumerate(
                 [
                     ("both", "join"),
@@ -98,7 +100,6 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
                 ]
             )
         ),
-        result_seconds=40,
     )
     wid, rev = _ready(svc, g)
     with db.read() as tx:
@@ -106,7 +107,7 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
         assert view.unit_references(tx, "u1") == (wid,)
         (ref,) = view.references(tx, "unused")
         assert (ref.revision_id, ref.node_id, ref.context) == (rev, "sort", "position")
-    r = svc.trigger(wid, rev, "x", "manual")
+    r = svc.trigger(wid, "entry", rev, "x")
     assert _finished(svc, r.run_id).status == "succeeded"
     states = {s.node_id: s for s in svc.results(r.run_id).items}
     assert [m.shares for m in svc.members(states["intersection"].result_id).items] == [100]
@@ -115,11 +116,9 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
         (1, 50, 100),
         (2, 50, 200),
     ]
-    (batch,) = execution.plan_batch.call_args.args
-    assert [(i.position.unit_id, i.deadline) for i in batch.intents] == [
-        ("u1", now + timedelta(seconds=36)),
-        ("u2", now + timedelta(seconds=36)),
-    ]
+    assert states["sell"].deadline == now + timedelta(seconds=56)
+    assert states["sell"].submission_problem.code == "unauthorized"
+    execution.plan_batch.assert_not_called()
     assert formulas.evaluate.call_count == 2
     assert {s.input_id for s in states["sell"].inputs} >= {"q"}
     svc.control(wid, "archive", "archive")
@@ -133,7 +132,7 @@ def _filters():
     )
     return Graph(
         (_n("src", SourceNode("source", "s")), _n("first", config), _n("again", config)),
-        (Edge("a", "src", "first"), Edge("b", "first", "again")),
+        (Edge("a", "src", "first", "data"), Edge("b", "first", "again", "data")),
     )
 
 
@@ -146,9 +145,9 @@ def test_same_snapshot_and_fixed_inputs_reused_only_within_one_round(workflow_se
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
     formulas.evaluate.return_value = {"out": 1}
     wid, rev = _ready(svc, _filters())
-    r1 = svc.trigger(wid, rev, "1", "manual")
+    r1 = svc.trigger(wid, "entry", rev, "1")
     assert _finished(svc, r1.run_id).status == "succeeded"
-    r2 = svc.trigger(wid, rev, "2", "manual")
+    r2 = svc.trigger(wid, "entry", rev, "2")
     assert _finished(svc, r2.run_id).status == "succeeded"
     assert formulas.evaluate.call_count == 2 and formulas.snapshot.call_count == 2
     assert svc.results(r1.run_id).items[-1].snapshot_ids != (svc.results(r2.run_id).items[-1].snapshot_ids)
@@ -172,7 +171,7 @@ def test_member_failure_continues_and_records_evidence(workflow_setup, code):
 
     formulas.evaluate.side_effect = evaluate
     wid, rev = _ready(svc, _filters())
-    r = svc.trigger(wid, rev, "x", "manual")
+    r = svc.trigger(wid, "entry", rev, "x")
     _finished(svc, r.run_id)
     _, partial, downstream = svc.results(r.run_id).items
     assert partial.status == downstream.status == "partial"
@@ -201,7 +200,7 @@ def test_all_members_incomputable_blocks_downstream(workflow_setup):
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
     formulas.evaluate.side_effect = Rejected(Problem("missing_input", "缺少现价"))
     wid, rev = _ready(svc, _filters())
-    run = svc.trigger(wid, rev, "all-missing", "manual")
+    run = svc.trigger(wid, "entry", rev, "all-missing")
     _finished(svc, run.run_id)
     _, failed, blocked = svc.results(run.run_id).items
     assert failed.status == "not_computable" and failed.skipped_total == 1 and failed.total == 0
@@ -260,17 +259,17 @@ def test_partial_sort_take_sell_uses_only_valid_positions(workflow_setup):
             _n("take", TakeNode("take", 1)),
             _n("sell", SellNode("sell", TradeRule(0, Pricing("bid", rank=1)))),
         ),
-        (Edge("a", "positions", "sort"), Edge("b", "sort", "take"), Edge("c", "take", "sell")),
+        (Edge("a", "positions", "sort", "data"), Edge("b", "sort", "take", "data"), Edge("c", "take", "sell", "data")),
     )
     wid, rev = _ready(svc, graph)
-    run = svc.trigger(wid, rev, "partial-sale", "manual")
+    run = svc.trigger(wid, "entry", rev, "partial-sale")
     assert _finished(svc, run.run_id).status == "partial"
     states = {n.node_id: n for n in svc.results(run.run_id).items}
     (member,) = svc.members(states["sell"].result_id).items
     assert (member.subject.unit_id, member.rank, member.score) == ("u2", 1, 50)
     assert states["sell"].skipped_total == 1
-    (batch,) = execution.plan_batch.call_args.args
-    assert [(i.position.unit_id, i.sequence) for i in batch.intents] == [("u2", 1)]
+    assert states["sell"].submission_problem.code == "unauthorized"
+    execution.plan_batch.assert_not_called()
 
 
 def test_snapshot_failure_rolls_back_entire_trigger(workflow_setup):
@@ -278,10 +277,42 @@ def test_snapshot_failure_rolls_back_entire_trigger(workflow_setup):
     wid, rev = _ready(svc, _filters())
     formulas.snapshot.side_effect = Rejected(Problem("missing_input", "快照失败"))
     with pytest.raises(Rejected):
-        svc.trigger(wid, rev, "retry", "manual")
+        svc.trigger(wid, "entry", rev, "retry")
     assert svc.list_runs(wid).total == 0
     formulas.snapshot.side_effect = _snap
-    assert svc.trigger(wid, rev, "retry", "manual").revision_id == rev
+    with pytest.raises(Rejected, match="快照失败"):
+        svc.trigger(wid, "entry", rev, "retry")
+    assert svc.list_runs(wid).total == 0
+    assert svc.trigger(wid, "entry", rev, "new-command").revision_id == rev
+
+
+def test_automatic_admission_finishes_checks_in_the_scheduled_second(workflow_setup):
+    svc, _, _, _, formulas, *_, clock = workflow_setup
+    wid, rev = _ready(svc, _filters())
+    graph = svc.get_revision(wid, rev).graph
+    due = clock.now() + timedelta(seconds=5)
+    graph = replace(
+        graph,
+        nodes=tuple(
+            replace(n, config=replace(n.config, schedule=DailySchedule("daily", due.strftime("%H:%M:%S"))))
+            if isinstance(n.config, TriggerNode)
+            else n
+            for n in graph.nodes
+        ),
+    )
+    svc.save(wid, rev, graph, "schedule")
+
+    def delayed_snapshot(tx, rid, use):
+        clock.now.return_value = due + timedelta(seconds=1)
+        return _snap(tx, rid, use)
+
+    clock.now.return_value = due
+    formulas.snapshot.side_effect = delayed_snapshot
+    svc.tick(due)
+    svc.tick(clock.now())
+    assert svc.list_runs(wid).total == 0
+    (skip,) = svc.list_skips(wid, "entry", 0, 10).items
+    assert (skip.reason, skip.scheduled_at, skip.checked_at) == ("check_elapsed", due, due + timedelta(seconds=1))
 
 
 @pytest.mark.parametrize("field", ["last", "low"])
@@ -315,55 +346,22 @@ def test_serial_formula_slot_and_original_queue_expiry(workflow_setup, field: st
         return {"out": 1}
 
     formulas.evaluate.side_effect = evaluate
-    wid, rev = _ready(svc, replace(_filters(), result_seconds=5))
+    wid, rev = _ready(svc, _filters())
     w = svc.copy(wid, "另一图", "copy")
     svc.control(w.workflow_id, "resume", "resume")
+    copy_entry = svc.list_entries(w.workflow_id).items[0].entry_id
+    svc.control_entry(w.workflow_id, copy_entry, "resume", "resume")
     try:
-        a = svc.trigger(wid, rev, "a", "manual")
+        a = svc.trigger(wid, "entry", rev, "a")
         assert entered.wait(2)
-        b = svc.trigger(w.workflow_id, w.revision_id, "b", "manual")
+        b = svc.trigger(w.workflow_id, copy_entry, w.revision_id, "b")
         assert queued.wait(2)
-        clock.now.return_value = now + timedelta(seconds=5)
+        clock.now.return_value = now + timedelta(seconds=60)
         assert _finished(svc, b.run_id).status == "partial"
         assert svc.results(b.run_id).items[1].status == "expired" and calls == [a.run_id]
     finally:
         release.set()
     assert _finished(svc, a.run_id).status == "partial" and svc.results(a.run_id).items[1].status == "expired"
-
-
-def test_disabling_authorization_while_batch_queues_does_not_fail_computation(workflow_setup):
-    from scheduler.store import SubmissionGate
-
-    svc, db, _, _, _, ledger, execution, clock = workflow_setup
-    _setup_positions(ledger, clock)
-    queued = Event()
-    release = Event()
-
-    def plan(batch):
-        queued.set()
-        assert release.wait(3)
-        with db.write() as tx:
-            SubmissionGate().require_submission(tx, batch.workflow_id, batch.run_id, clock.now())
-        pytest.fail("已撤回提交许可")
-
-    execution.plan_batch.side_effect = plan
-    wid, rev = _ready(
-        svc,
-        Graph(
-            (
-                _n("p", PositionsNode("positions", ("u1",))),
-                _n("s", SellNode("sell", TradeRule(1, Pricing("bid", rank=1)))),
-            ),
-            (Edge("e", "p", "s"),),
-        ),
-    )
-    r = svc.trigger(wid, rev, "x", "manual")
-    try:
-        assert queued.wait(2)
-        svc.control(wid, "authorization", "off", False)
-    finally:
-        release.set()
-    assert _finished(svc, r.run_id).status == "succeeded"
 
 
 def test_ascending_weight_near_max_keeps_fraction_before_stable_tie_break() -> None:
@@ -414,14 +412,14 @@ def test_multi_output_condition_combines_before_other_conditions(workflow_setup,
         ),
         outer,
     )
-    graph = Graph((_n("src", SourceNode("source", "s")), _n("filter", config)), (Edge("e", "src", "filter"),))
+    graph = Graph((_n("src", SourceNode("source", "s")), _n("filter", config)), (Edge("e", "src", "filter", "data"),))
     sources.candidates.side_effect = lambda s, d, deadline: SourceResult(
         s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
     )
     wid, revision = _ready(svc, graph)
-    saved = svc.get_revision(wid, revision).graph.nodes[1].config
+    saved = next(n.config for n in svc.get_revision(wid, revision).graph.nodes if n.node_id == "filter")
     assert saved == config and len(saved.conditions) == 2
-    run = svc.trigger(wid, revision, "run", "manual")
+    run = svc.trigger(wid, "entry", revision, "run")
     assert _finished(svc, run.run_id).status == "succeeded"
     state = next(s for s in svc.results(run.run_id).items if s.node_id == "filter")
     assert (state.total, state.rejected_total) == (int(expected), int(not expected))
@@ -469,13 +467,13 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
     )
     graph = Graph(
         (_n("src", SourceNode("source", "s")), _n("first", config), _n("again", config)),
-        (Edge("a", "src", "first"), Edge("b", "first", "again")),
+        (Edge("a", "src", "first", "data"), Edge("b", "first", "again", "data")),
     )
     sources.candidates.side_effect = lambda s, d, deadline: SourceResult(
         s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot", names={SEC: "浦发银行"}
     )
     wid, revision = _ready(svc, graph)
-    run = svc.trigger(wid, revision, "run", "manual")
+    run = svc.trigger(wid, "entry", revision, "run")
     _finished(svc, run.run_id)
     states = {s.node_id: s for s in svc.results(run.run_id).items}
     svc.formulas.evaluate.assert_called_once()

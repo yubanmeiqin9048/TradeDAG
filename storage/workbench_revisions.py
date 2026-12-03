@@ -22,13 +22,16 @@ def install_change_tracking(tx: Connection) -> None:
         ("ex_order", "body", "orders"),
         ("ex_fill", "body", "orders"),
         ("ex_evidence", "body", "orders"),
+        ("ex_batch", "body", "runs"),
         ("wf_runs", "data", "runs"),
+        ("wf_results", "data", "runs"),
+        ("wf_schedule_checks", "data", "runs"),
     ):
         if table not in tables:
             continue
         for event, condition in (("INSERT", "1"), ("UPDATE", f"NEW.{column} IS NOT OLD.{column}"), ("DELETE", "1")):
             tx.execute(
-                f"CREATE TRIGGER {table}_change_{event.lower()} AFTER {event} ON {table} WHEN {condition} "
+                f"CREATE TRIGGER IF NOT EXISTS {table}_change_{event.lower()} AFTER {event} ON {table} WHEN {condition} "
                 f"BEGIN UPDATE wb_change_revision SET value=value+1 WHERE topic='{topic}'; END"
             )
 

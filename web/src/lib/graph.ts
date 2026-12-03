@@ -23,6 +23,7 @@ export interface Issue {
   field: string;
   node_id?: string;
   edge_id?: string;
+  entry_id?: string;
 }
 
 type Context = "candidate" | "position";
@@ -37,18 +38,9 @@ export function newId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
 }
 
-/** 空图，调度与期限取后端默认值。 */
+/** 创建空画布。 */
 export function blankGraph(): Graph {
-  return {
-    nodes: [],
-    edges: [],
-    windows: [],
-    interval_seconds: null,
-    daily_times: [],
-    run_seconds: 300,
-    result_seconds: 60,
-    plan_seconds: 60,
-  };
+  return { nodes: [], edges: [] };
 }
 
 export function defaultInputs(): InputSpec {
@@ -93,8 +85,16 @@ export function defaultRule(): TradeRule {
   };
 }
 
+export const ENTRY_DURATIONS = [
+  { key: "run_seconds", label: "最长轮次", hint: "从实际接纳本轮起算" },
+  { key: "result_seconds", label: "实时结果有效期", hint: "从实时输入的原始采集时点起算" },
+  { key: "plan_seconds", label: "计划有效期", hint: "从计划生成起算，输入或轮次较早到期时提前截止" },
+] as const;
+
 export function defaultConfig(kind: NodeKind): NodeConfig {
   switch (kind) {
+    case "trigger":
+      return { kind, name: "手动入口", schedule: {mode:"manual"}, run_seconds: 300, result_seconds: 60, plan_seconds: 60 };
     case "source":
       return { kind, strategy_id: "" };
     case "positions":
@@ -164,15 +164,33 @@ export function removeEdge(g: Graph, edgeId: string): Graph {
   };
 }
 
-const TIME = /^(\d{2}):(\d{2})(?::(\d{2}))?$/;
+export function connectionKind(source: NodeKind, target: NodeKind): Edge["kind"] | undefined {
+  if (source === "trigger") return isStart(target) ? "start" : undefined;
+  if (!isTerminal(source) && target !== "trigger" && !isStart(target)) return "data";
+}
 
-/** 北京时间整秒，规整为 HH:MM:SS；不合法返回 null。 */
-export function normTime(t: string): string | null {
-  const m = TIME.exec(t);
-  if (!m) return null;
-  const [h, mi, s] = [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
-  if (h > 23 || mi > 59 || s > 59) return null;
-  return `${m[1]}:${m[2]}:${m[3] ?? "00"}`;
+/** 选中入口的启动连线确定起点，后续只沿有效数据连线计算覆盖范围。 */
+export function reachableNodes(g: Pick<Graph, "edges" | "nodes">, entries: string[]): Set<string> {
+  const kinds = new Map(g.nodes.map(n => [n.node_id, n.config.kind]));
+  const triggers = new Set(entries.filter(id => kinds.get(id) === "trigger"));
+  const reachable = new Set(triggers);
+  const children = new Map<string, string[]>();
+  for (const edge of g.edges) {
+    const source = kinds.get(edge.source_node_id);
+    const target = kinds.get(edge.target_node_id);
+    if (!source || !target || connectionKind(source, target) !== edge.kind) continue;
+    if (edge.kind === "start") {
+      if (triggers.has(edge.source_node_id)) reachable.add(edge.target_node_id);
+      continue;
+    }
+    const next = children.get(edge.source_node_id) ?? [];
+    next.push(edge.target_node_id);
+    children.set(edge.source_node_id, next);
+  }
+  for (const id of reachable) {
+    for (const child of children.get(id) ?? []) reachable.add(child);
+  }
+  return reachable;
 }
 
 const finite = (v: unknown) => typeof v === "number" && Number.isFinite(v);
@@ -190,49 +208,6 @@ const useMissing = (u: FormulaUse) => {
     new Set(outputs).size !== outputs.length
   );
 };
-
-function scheduleIssues(g: Graph, out: Issue[]) {
-  const run = g.run_seconds ?? 300;
-  const result = g.result_seconds ?? 60;
-  const plan = g.plan_seconds ?? 60;
-  if (Math.min(run, result, plan) <= 0)
-    out.push({ message: "期限须为正秒数", field: "deadline" });
-  const raw = g.windows ?? [];
-  const windows = raw.map((w) => ({
-    start: normTime(w.start),
-    end: normTime(w.end),
-  }));
-  if (windows.some((w) => !w.start || !w.end)) {
-    out.push({ message: "窗口须为北京时间的整秒", field: "windows" });
-    return;
-  }
-  const sorted = (windows as { start: string; end: string }[])
-    .slice()
-    .sort((a, b) => a.start.localeCompare(b.start));
-  if (
-    sorted.some((w) => w.start >= w.end) ||
-    sorted.some((w, i) => i > 0 && sorted[i - 1].end > w.start)
-  ) {
-    out.push({ message: "北京时间窗口须递增且不重叠", field: "windows" });
-  }
-  const interval = g.interval_seconds ?? null;
-  const daily = g.daily_times ?? [];
-  if (interval !== null && (interval <= 0 || daily.length)) {
-    out.push({
-      message: "固定间隔须为正，且不能与每日时刻并用",
-      field: "interval_seconds",
-    });
-  }
-  if ((interval || daily.length) && !sorted.length)
-    out.push({ message: "自动触发须配置窗口", field: "windows" });
-  const times = daily.map(normTime);
-  if (
-    new Set(times).size !== times.length ||
-    times.some((t) => !t || !sorted.some((w) => w.start <= t && t < w.end))
-  ) {
-    out.push({ message: "每日时刻须唯一且在窗口内", field: "daily_times" });
-  }
-}
 
 function configIssues(n: DraftNode, prev: Step, out: Issue[]) {
   const c = n.config;
@@ -325,10 +300,25 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[]) {
   }
 }
 
+const LUNCH_START = 11 * 3600 + 30 * 60;
+const LUNCH_END = 13 * 3600;
+
+function clockSeconds(clock: string) {
+  const [hour, minute, second] = clock.split(":").map(Number);
+  return hour * 3600 + minute * 60 + second;
+}
+
+function hasTradingSlot(start: string, end: string, interval: number) {
+  const first = clockSeconds(start);
+  if (first < LUNCH_START || first >= LUNCH_END) return first < clockSeconds(end);
+  const afterLunch = first + Math.ceil((LUNCH_END - first) / interval) * interval;
+  return afterLunch < clockSeconds(end);
+}
+
 /** 返回全部问题；空数组表示本地校验通过。 */
 export function validate(g: Graph): Issue[] {
   const out: Issue[] = [];
-  scheduleIssues(g, out);
+
   const nodes = new Map<string, DraftNode>();
   for (const n of g.nodes) {
     if (!n.node_id.trim() || nodes.has(n.node_id)) {
@@ -374,9 +364,19 @@ export function validate(g: Graph): Issue[] {
       });
       continue;
     }
+    seen.add(e.edge_id);
+    if (connectionKind(src.config.kind, nodes.get(b)!.config.kind) !== e.kind) {
+      out.push({ message: "启动连线须由入口指向来源或持仓，后续路径使用数据连线", field: "edges", edge_id: e.edge_id });
+      continue;
+    }
+    if (e.kind === "start") {
+      if (g.edges.some(other => other !== e && other.source_node_id === a && other.target_node_id === b)) {
+        out.push({ message: "重复的启动连线", field: "edges", edge_id: e.edge_id });
+      }
+      continue;
+    }
     parents.get(b)!.push(a);
     children.get(a)!.push(b);
-    seen.add(e.edge_id);
   }
   const degree = new Map([...parents].map(([k, v]) => [k, v.length]));
   const queue = [...nodes.keys()].filter((k) => !degree.get(k));
@@ -389,7 +389,45 @@ export function validate(g: Graph): Issue[] {
     const at = (message: string, field: string) =>
       out.push({ message, field, node_id: k });
     let step: Step = { context: "candidate", ranked: false, scored: false };
-    if (c.kind === "source" || c.kind === "positions") {
+    if (c.kind === "trigger") {
+      if (!c.name.trim()) at("须填写入口名称", "name");
+      for (const { key, label } of ENTRY_DURATIONS) {
+        if (!Number.isSafeInteger(c[key]) || c[key] <= 0) at(`${label}须为正整数秒`, key);
+      }
+      if (!n.enabled) at("请通过暂停控制停用入口", "enabled");
+      const schedule = c.schedule;
+      if (schedule.mode === "daily") {
+        const second = clockSeconds(schedule.at);
+        if (!schedule.at) at("请填写每日指定时刻", "schedule");
+        else if (second >= LUNCH_START && second < LUNCH_END) at("每日指定时刻不能在午休内", "schedule");
+      }
+      if (schedule.mode === "interval") {
+        if (!Number.isSafeInteger(schedule.seconds) || schedule.seconds < 1) at("间隔须为正整数秒", "schedule");
+        const windows = [...schedule.windows].sort((a,b) => a.start.localeCompare(b.start));
+        if (!windows.length) at("至少填写一个窗口", "schedule");
+        else if (schedule.seconds > 0 && windows.every(w => w.start && w.end > w.start) &&
+          !windows.some(w => hasTradingSlot(w.start, w.end, schedule.seconds))) {
+          at("调度规则须有午休以外的预定时刻", "schedule");
+        }
+        windows.forEach((w,i) => {
+          if (!w.start || !w.end || w.end <= w.start) at("窗口结束时间须晚于开始时间", "schedule");
+          if (i > 0 && w.start < windows[i-1].end) at("同一入口的窗口不能重叠", "schedule");
+        });
+      }
+      if (!g.edges.some(e => e.kind === "start" && e.source_node_id === k)) at("入口须连接来源或持仓起点", "edges");
+      const covered = reachableNodes(g, [k]);
+      for (const edge of g.edges) {
+        if (edge.kind === "data" && covered.has(edge.target_node_id) && !covered.has(edge.source_node_id)) {
+          out.push({
+            message: `入口 ${c.name} 缺少来自 ${edge.source_node_id} 的输入`,
+            field: "edges",
+            entry_id: k,
+            node_id: edge.target_node_id,
+            edge_id: edge.edge_id,
+          });
+        }
+      }
+    } else if (c.kind === "source" || c.kind === "positions") {
       if (ins.length) at("起点不能有输入", "edges");
       if (c.kind === "source") {
         if (!c.strategy_id.trim()) at("须选择来源策略", "source");

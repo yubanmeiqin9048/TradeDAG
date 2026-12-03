@@ -1,5 +1,4 @@
 from dataclasses import replace
-from datetime import time
 
 import pytest
 
@@ -24,7 +23,6 @@ from contracts.workflows import (
     SourceNode,
     TakeNode,
     TradeRule,
-    Window,
 )
 from scheduler.graph import analyze
 
@@ -64,7 +62,7 @@ KEEP = TakeNode("take", 1)
 def test_graph_rejects_invalid_configuration_at_its_origin(configs, connections, node, edge):
     g = Graph(
         tuple(Node(str(i), 0, 0, True, c) for i, c in enumerate(configs)),
-        tuple(Edge(f"e{i}", str(a), str(b)) for i, (a, b) in enumerate(connections)),
+        tuple(Edge(f"e{i}", str(a), str(b), "data") for i, (a, b) in enumerate(connections)),
     )
     with pytest.raises(Rejected) as caught:
         analyze(g)
@@ -74,22 +72,9 @@ def test_graph_rejects_invalid_configuration_at_its_origin(configs, connections,
 def test_take_zero_is_a_valid_empty_selection():
     g = Graph(
         (Node("0", 0, 0, True, SRC), Node("1", 0, 0, True, TakeNode("take", 0))),
-        (Edge("e0", "0", "1"),),
+        (Edge("e0", "0", "1", "data"),),
     )
     analyze(g)
-
-
-@pytest.mark.parametrize(
-    ("windows", "interval", "daily"),
-    [
-        ((Window(time(9), time(10)), Window(time(9, 50), time(11))), 10, ()),
-        ((Window(time(9), time(10)),), None, (time(10),)),
-        ((Window(time(9), time(10)),), 20, (time(9),)),
-    ],
-)
-def test_invalid_automatic_schedule(windows, interval, daily):
-    with pytest.raises(Rejected):
-        analyze(Graph((), (), windows, interval, daily))
 
 
 @pytest.mark.parametrize(
@@ -106,7 +91,9 @@ def test_invalid_automatic_schedule(windows, interval, daily):
 def test_each_selected_output_requires_its_own_valid_comparison(comparisons):
     use = replace(VALUE, outputs=("甲", "乙"))
     config = FilterNode("filter", (FormulaCondition(use, comparisons, "all"),), "all")
-    graph = Graph((Node("src", 0, 0, True, SRC), Node("filter", 0, 0, True, config)), (Edge("e", "src", "filter"),))
+    graph = Graph(
+        (Node("src", 0, 0, True, SRC), Node("filter", 0, 0, True, config)), (Edge("e", "src", "filter", "data"),)
+    )
     with pytest.raises(Rejected) as caught:
         analyze(graph)
     assert (caught.value.problem.node_id, caught.value.problem.field) == ("filter", "comparisons")
@@ -114,7 +101,7 @@ def test_each_selected_output_requires_its_own_valid_comparison(comparisons):
 
 def test_sort_term_cannot_implicitly_choose_one_of_multiple_outputs():
     config = SortNode("sort", "single", (SortTerm(replace(VALUE, outputs=("甲", "乙")), "descending", 1),))
-    graph = Graph((Node("src", 0, 0, True, SRC), Node("sort", 0, 0, True, config)), (Edge("e", "src", "sort"),))
+    graph = Graph((Node("src", 0, 0, True, SRC), Node("sort", 0, 0, True, config)), (Edge("e", "src", "sort", "data"),))
     with pytest.raises(Rejected) as caught:
         analyze(graph)
     assert caught.value.problem.node_id == "sort"

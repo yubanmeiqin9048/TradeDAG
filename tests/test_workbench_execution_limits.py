@@ -83,12 +83,13 @@ def test_current_gate_and_input_deadline_with_no_authorization_backlog(tmp_path:
     s.gate.authorized = False
     i = s.intent("600001", "n", 1, TradeRule(1, Pricing("fixed", price=D(10)), "auto"))
     i = replace(i, deadline=s.clock.at + timedelta(seconds=7))
-    (p,) = s.execution.plan_batch(Batch("b", "w", "r", (i,), 45))
-    assert p.status == "invalid" and p.deadline == i.deadline
+    with pytest.raises(Rejected) as refused:
+        s.execution.plan_batch(Batch("b", "w", "r", (i,), 45))
+    assert refused.value.problem.code == "unauthorized"
     s.gate.authorized = True
-    with pytest.raises(Rejected):
-        s.execution.confirm_plan(p.plan_id)
-    assert not s.terminal.sent
+    assert s.execution.track_open() == () and not s.terminal.sent
+    (p,) = s.execution.plan_batch(Batch("new", "w", "next", (i,), 45))
+    assert p.deadline == i.deadline
 
 
 def test_incomplete_and_conflicting_evidence_does_not_unlock_order(tmp_path: Path):

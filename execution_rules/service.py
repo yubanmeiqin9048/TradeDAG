@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from contracts.common import Problem, Rejected
 from contracts.data import Quote, SecurityFacts
-from contracts.execution import Batch, Order, OrderEvidence, Plan
+from contracts.execution import Batch, Order, OrderEvidence, Plan, PlanCancellationConflict
 from contracts.ledger import AccountSnapshot
 
 from .evidence import apply_evidence, same_observation
@@ -19,34 +19,29 @@ from .planning import EXPIRED_REASON, Planner
 from .rules import BEIJING, cancellable, phase_end, price_at, sell_quantity
 from .store import BATCHES, EVIDENCE, ORDERS, PLANS
 
+CANCELLED_REASON = "用户已取消计划"
+
 
 class WorkbenchExecution(Planner):
     """
     同一实例处理账户内批次与原单；构造不探测终端。所有外部 I/O 在事务外。
     """
 
+    notify_authorized_plans: Callable[[], None] | None = None
     collect_account: Callable[[], tuple[Order, ...]] | None = None
     account_submission_check: Callable[[Connection, Plan], None] | None = None
 
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]:
         """
-        固定完整批次，只为首次生成且主节点为自动的计划尝试一次提交。
+        固定完整批次后唤醒原单工作线程。入口轮次无需等待自动计划发送或受理。
         """
         with self._turn(batch):
             if self.collect_account is not None:
                 self.collect_account()
             plans, new = self._plan(batch)
-            if new:
-                for plan in plans:
-                    if plan.status == "authorized":
-                        try:
-                            self.confirm_plan(plan.plan_id)
-                        except Rejected as exc:
-                            if exc.problem.code == "commit_unknown":
-                                raise
-                with self.uow.read() as tx:
-                    return PLANS.select(tx, batch_id=batch.batch_id)
-            return plans
+        if new and self.notify_authorized_plans is not None and any(p.status == "authorized" for p in plans):
+            self.notify_authorized_plans()
+        return plans
 
     def expire_due_plans(self, now: datetime) -> None:
         """
@@ -71,6 +66,24 @@ class WorkbenchExecution(Planner):
                 self._expire(tx, self.clock.now())
                 return PLANS.get(tx, plan_id)
         return p
+
+    def cancel_plan(self, plan_id: str) -> Plan:
+        """
+        取消指定未发计划。已取消的计划按原身份返回相同结果；若发送已取得原单，拒绝时返回原单进度。
+        """
+        with self.uow.write() as tx:
+            plan = PLANS.get(tx, plan_id)
+            orders = ORDERS.select(tx, plan_id=plan_id)
+            if orders:
+                raise Rejected(PlanCancellationConflict("blocked", "已生成原单，请继续核对或申请撤单", order=orders[0]))
+            if plan.status in ("pending", "authorized"):
+                reason = EXPIRED_REASON if self.clock.now() >= plan.deadline else CANCELLED_REASON
+                plan = replace(plan, status="invalid", reason=reason)
+                PLANS.put(tx, plan_id, plan)
+            if plan.status == "invalid" and plan.reason == CANCELLED_REASON:
+                return plan
+        # 即使取消被拒绝，也先提交刚刚确认的到期事实。
+        raise Rejected(PlanCancellationConflict("expired", plan.reason or "固定计划已失效"))
 
     def get_order(self, order_id: str) -> Order:
         """
@@ -101,8 +114,8 @@ class WorkbenchExecution(Planner):
         if self.account_submission_check is not None:
             self.account_submission_check(tx, p)
         self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
-        if not 0 <= (now - account.received_at).total_seconds() <= 5:
-            raise Rejected(Problem("expired", "账户证据已过期"))
+        if not account.is_fresh(now):
+            raise Rejected(Problem("read_failed", "等待同日五秒内的账户证据"))
         phase_end(now, p.rule)
         sec = p.position.security
         price, _ = price_at(sec, p.rule, *data, now)
@@ -130,6 +143,10 @@ class WorkbenchExecution(Planner):
                 raise Rejected(Problem("expired", p.reason or "固定计划已失效"))
             if self.clock.now() >= p.deadline:
                 raise Rejected(Problem("expired", EXPIRED_REASON))
+            if p.status == "authorized":
+                with self.uow.read() as tx:
+                    batch = BATCHES.get(tx, p.batch_id)
+                    self.gate.require_submission(tx, batch.workflow_id, batch.run_id, self.clock.now())
             data = self._market_inputs(p.position.security, p.deadline)
             waiting_for_account = True
             account = self.terminal.account(p.deadline)

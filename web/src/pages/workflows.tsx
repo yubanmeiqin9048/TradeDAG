@@ -1,6 +1,6 @@
 /**
  * 工作流：窄侧栏列表；详情头部集中表达调度、提交授权、触发与时限，操作按风险分层；
- * 当前修订按连线拓扑排成横向管线（可进入图编辑器保存为新修订）；
+ * 编辑使用当前修订，历史画布和节点结果使用选中轮次的原修订。
  * 轮次按北京日期分组，默认选中最新一轮，节点结果沿管线顺序展示并可展开成员。
  * 深链：#/workflows/{workflow_id}/runs/{run_id}、#/workflows/{workflow_id}/edit。
  */
@@ -17,17 +17,21 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import type { ApiError } from "@/api/client";
+import { ApiError } from "@/api/client";
 import {
   api,
-  type Definition,
+  type EntryOverview,
   type FormulaSnapshot,
   type GraphNode,
   type Member,
   type NodeResult,
+  type NodeType,
+  type Page,
   type Plan,
+  type PlanningSkip,
   type Revision,
   type Run,
+  type ScheduleSkip,
   type Strategy,
   type Unit,
   type Workflow,
@@ -36,10 +40,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { useCommand } from "@/hooks/use-command";
+import { isUncertain, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
-import { beijingTime, shares, shortId } from "@/lib/format";
-import type { Comparison, FormulaUse } from "@/lib/graph";
+import { beijingDateTime, beijingTime, shares, shortId } from "@/lib/format";
+import { reachableNodes, type Comparison, type FormulaUse } from "@/lib/graph";
 import {
   pricingText,
   RESULT_STATUS,
@@ -50,6 +54,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import { GraphEditor } from "./graph-editor";
+import { Canvas, type Overlay } from "./graph-editor/canvas";
 
 const TONE_TEXT: Record<Tone, string> = {
   live: "text-info",
@@ -58,6 +63,119 @@ const TONE_TEXT: Record<Tone, string> = {
   fail: "text-fail-fg",
   mute: "text-muted-foreground",
 };
+
+function scheduleText(schedule: EntryOverview["schedule"]) {
+  switch (schedule.mode) {
+    case "manual": return "仅手动";
+    case "daily": return `交易日 ${schedule.at}`;
+    case "interval": return `交易日每 ${schedule.seconds} 秒 · ${schedule.windows.map(w => w.start + "–" + w.end).join("、")}`;
+  }
+}
+
+function EntryControls({ entry, wf, refresh, onRun }: {
+  entry: EntryOverview;
+  wf: Workflow;
+  refresh: () => void;
+  onRun: (run: Run) => void;
+}) {
+  const id = wf.workflow_id;
+  const action = useCommand(api.entryAction);
+  const authorization = useCommand(api.authorizeEntry);
+  const storageKey = `workbench.trigger.${JSON.stringify([id, entry.entry_id])}`;
+  const [original, setOriginal] = useState<{key: string; revision: string} | null>(() => {
+    const saved = sessionStorage.getItem(storageKey);
+    return saved ? JSON.parse(saved) : null;
+  });
+  const trigger = useCommand(async (newKey: string) => {
+    const command = original ?? { key: newKey, revision: wf.revision_id };
+    const receipt = JSON.stringify(command);
+    sessionStorage.setItem(storageKey, receipt);
+    setOriginal(command);
+    const clear = () => {
+      if (sessionStorage.getItem(storageKey) === receipt) sessionStorage.removeItem(storageKey);
+      setOriginal(null);
+    };
+    try {
+      const run = await api.triggerRun(command.key, id, entry.entry_id, command.revision);
+      clear();
+      return run;
+    } catch (error) {
+      if (error instanceof ApiError && !isUncertain(error)) clear();
+      throw error;
+    }
+  });
+  const busyRunId = trigger.error?.problem.current_run_id;
+  return (
+    <section aria-label={entry.name} className="flex flex-wrap items-center gap-3 py-1.5 text-xs">
+      <strong>{entry.name}</strong>
+      <EntryScheduleStatus id={id} entry={entry} />
+      <Button size="sm" disabled={wf.archived || action.pending} onClick={async () => {
+        if (await action.run(id, entry.entry_id, entry.paused ? "resume" : "pause")) refresh();
+      }}>
+        {entry.paused ? "恢复入口" : "暂停入口"}
+      </Button>
+      <Button size="sm" disabled={wf.archived || authorization.pending} onClick={async () => {
+        if (!entry.authorized && !window.confirm(`授权入口「${entry.name}」提交原单？整图已授权时，后续轮次的自动提交节点可直接发送。`)) return;
+        if (await authorization.run(id, entry.entry_id, !entry.authorized)) refresh();
+      }}>
+        {entry.authorized ? "撤销入口授权" : "授权入口提交"}
+      </Button>
+      <Button size="sm" disabled={trigger.pending || (!original && (wf.archived || wf.paused || entry.paused))}
+        onClick={async () => {
+          const run = await trigger.run();
+          if (run) onRun(run);
+        }}>
+        <Play />{trigger.pending ? "请求中…" : original ? "按原身份重试" : "立即运行"}
+      </Button>
+      {original && !trigger.pending && <span>原修订 {original.revision}</span>}
+      {busyRunId && <Button size="sm" onClick={() => go(id, busyRunId)}>查看活动轮次</Button>}
+      <ErrorLine error={action.error ?? authorization.error ?? trigger.error} />
+    </section>
+  );
+}
+
+function skipReason(skip: ScheduleSkip) {
+  switch (skip.reason) {
+    case "busy": return "入口忙";
+    case "calendar_unknown": return "无法确认交易日历";
+    case "check_elapsed": return "检查已跨过预定整秒";
+    case "rejected": return skip.detail ?? "接纳依据被拒绝";
+  }
+}
+
+function SkipHistory({ id, entry }: {id: string; entry: EntryOverview}) {
+  const [offset, setOffset] = useState(0);
+  const history = usePoll(s => api.entrySkips(id, entry.entry_id, {offset,limit:10}, s), [id, entry.entry_id, offset, entry.skip_count]);
+  return <div className="grid gap-1 py-1">
+    <Status poll={history} empty="暂无跳过" count={history.data?.items.length} />
+    {history.data?.items.map(item => <div key={item.scheduled_at}>
+      {beijingDateTime(item.scheduled_at)} · {skipReason(item)}
+      {item.current_run_id && <Button size="sm" onClick={() => go(id,item.current_run_id!)}>查看当时轮次 {shortId(item.current_run_id)}</Button>}
+    </div>)}
+    <div>
+      {offset > 0 && <Button size="sm" onClick={() => setOffset(offset-10)}>上一页</Button>}
+      {offset+10 < entry.skip_count && <Button size="sm" onClick={() => setOffset(offset+10)}>下一页</Button>}
+    </div>
+  </div>;
+}
+
+function EntryScheduleStatus({ id, entry }: {id: string; entry: EntryOverview}) {
+  const [expanded,setExpanded] = useState(false);
+  return <>
+    <span>{scheduleText(entry.schedule)}</span>
+    <span>{entry.paused ? "已暂停" : "可运行"} · {entry.authorized ? "已授权" : "未授权"}</span>
+    {entry.schedule.mode !== "manual" && <span>下次预定（北京） {entry.next_scheduled_at
+      ? beijingDateTime(entry.next_scheduled_at) : entry.schedule_problem ?? "暂无"}</span>}
+    {entry.current_run_id && <Button size="sm" onClick={() => go(id,entry.current_run_id!)}>
+      当前轮次 {shortId(entry.current_run_id)}
+    </Button>}
+    {entry.latest_skip && <Button size="sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      跳过 {entry.skip_count} 次 · 最近 {beijingTime(entry.latest_skip.scheduled_at)}
+      {" "}{skipReason(entry.latest_skip)}
+    </Button>}
+    {expanded && <SkipHistory id={id} entry={entry}/>}
+  </>;
+}
 
 function parseHash(): { workflow?: string; run?: string; edit: boolean } {
   const [, wf, kind, run] = window.location.hash
@@ -378,50 +496,32 @@ function WorkflowDetail({
   nav: ReactNode;
 }) {
   const id = wf.workflow_id;
-  const revision = usePoll(
-    (s) => api.revision(id, wf.revision_id, s),
-    [id, wf.revision_id],
-  );
   const nodeTypes = usePoll((s) => api.nodeTypes(s), []);
   const strategies = usePoll((s) => api.strategies({ limit: 100 }, s), []);
   const units = usePoll((s) => api.units({ limit: 200 }, s), []);
-  const formulas = usePoll((s) => api.formulas({ limit: 200 }, s), []);
-  const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id]);
+  const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id], { topics: ["runs"] });
   const action = useCommand(api.workflowAction);
   const authorize = useCommand(api.authorizeWorkflow);
-  const trigger = useCommand(api.triggerRun);
+  const entries = usePoll((s) => allPages(offset => api.entries(id, { offset, limit: 100 }, s)), [id, wf.revision_id]);
   const [form, setForm] = useState<"rename" | "copy">();
   const kindName = (kind: string) =>
     nodeTypes.data?.find((t) => t.kind === kind)?.name ?? kind;
   const catalog: NodeCatalog = {
     strategies: strategies.data?.items ?? [],
     units: units.data?.items ?? [],
-    formulas: formulas.data?.items ?? [],
   };
-  const graph = revision.data?.graph;
-  const columns = graph ? layers(graph.nodes, graph.edges) : [];
-  const order = new Map(columns.flat().map((n, i) => [n.node_id, i]));
   const runList = runs.data?.items ?? [];
   // 无深链时默认看最新一轮（列表按开始时间倒序）。
-  const currentRun = runList.find((r) => r.run_id === runId) ?? runList[0];
-  const runRevision = usePoll(
-    (s) =>
-      currentRun && currentRun.revision_id !== wf.revision_id
-        ? api.revision(id, currentRun.revision_id, s)
-        : Promise.resolve(undefined),
-    [id, wf.revision_id, currentRun?.revision_id],
+  const listedRun = runList.find(r => r.run_id === runId);
+  const selectedRun = usePoll(
+    s => runId && !listedRun ? api.run(runId, s) : Promise.resolve(undefined),
+    [runId, listedRun?.run_id],
+    { topics: ["runs"] },
   );
-  const runGraph =
-    currentRun && currentRun.revision_id !== wf.revision_id
-      ? runRevision.data?.graph
-      : graph;
-  const runOrder = runGraph
-    ? new Map(
-        layers(runGraph.nodes, runGraph.edges)
-          .flat()
-          .map((n, i) => [n.node_id, i]),
-      )
-    : order;
+  const fetchedRun = selectedRun.data;
+  const currentRun = runId
+    ? listedRun ?? (fetchedRun?.run_id === runId && fetchedRun.workflow_id === id ? fetchedRun : undefined)
+    : runList[0];
   const [sched, schedTone] = scheduleState(wf);
   const [auth, authTone] = authState(wf);
 
@@ -438,7 +538,7 @@ function WorkflowDetail({
     if (
       !wf.authorized &&
       !window.confirm(
-        `授权「${wf.name}」提交原单？授权后自动确认的计划会直接提交。`,
+        `授权「${wf.name}」提交原单？已获入口授权的新轮次可生成计划，自动提交节点可直接发送。`,
       )
     )
       return;
@@ -503,6 +603,11 @@ function WorkflowDetail({
             </p>
           </div>
           <div className="ml-auto flex items-center gap-1.5">
+            {!editing && (
+              <Button size="sm" disabled={wf.archived} onClick={() => go(id, undefined, true)}>
+                <Pencil />编辑图
+              </Button>
+            )}
             {wf.archived ? (
               <Button
                 size="sm"
@@ -530,19 +635,6 @@ function WorkflowDetail({
                   )}
                 >
                   {wf.authorized ? "撤销提交授权" : "授权提交"}
-                </Button>
-                <span aria-hidden className="mx-1 h-5 w-px bg-border" />
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={trigger.pending || wf.paused}
-                  onClick={async () => {
-                    const run = await trigger.run(id, wf.revision_id);
-                    if (run) (runs.refresh(), go(id, run.run_id));
-                  }}
-                >
-                  <Play />
-                  {trigger.pending ? "触发中…" : "立即运行"}
                 </Button>
               </>
             )}
@@ -574,31 +666,27 @@ function WorkflowDetail({
           </div>
         </div>
 
-        <dl className="grid grid-cols-[auto_auto_minmax(0,1fr)_auto] border-t border-border-soft text-xs [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-0.5 [&>div]:px-[18px] [&>div]:py-2.5 [&>div+div]:border-l [&>div+div]:border-border-soft [&_dt]:text-2xs [&_dt]:text-faint">
+        <dl className="grid grid-cols-2 border-t border-border-soft text-xs [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-0.5 [&>div]:px-[18px] [&>div]:py-2.5 [&>div+div]:border-l [&>div+div]:border-border-soft [&_dt]:text-2xs [&_dt]:text-faint">
           <div>
             <dt>调度</dt>
             <dd className={cn("font-medium", TONE_TEXT[schedTone])}>{sched}</dd>
           </div>
           <div>
-            <dt>提交授权</dt>
+            <dt>整图提交授权</dt>
             <dd className={cn("font-medium", TONE_TEXT[authTone])}>{auth}</dd>
           </div>
-          <div>
-            <dt>触发</dt>
-            <dd className="truncate text-body">
-              {graph ? scheduleText(graph) : "读取中…"}
-            </dd>
-          </div>
-          <div>
-            <dt>时限</dt>
-            <dd className="font-mono text-body tabular-nums">
-              {graph
-                ? `轮次 ${graph.run_seconds}s · 计划确认 ${graph.plan_seconds}s`
-                : "—"}
-            </dd>
-          </div>
         </dl>
-
+        <div className="border-t px-[18px] py-2">
+          {entries.data?.items.map(entry => (
+            <EntryControls key={entry.entry_id} entry={entry} wf={wf}
+              refresh={entries.refresh} onRun={run => { runs.refresh(); go(id, run.run_id); }} />
+          ))}
+          {entries.data?.items[0]?.last_unchecked && <p className="text-2xs text-faint">
+            宿主最近未检查时段（北京，含起不含止） {beijingDateTime(entries.data.items[0].last_unchecked.start)}–{beijingDateTime(entries.data.items[0].last_unchecked.end)}
+          </p>}
+          <Status poll={entries} empty="尚无入口，可在编辑图中添加" count={entries.data?.total} />
+          {entries.data && <p className="text-2xs text-faint">读取于 {beijingTime(entries.data.refreshed_at)}</p>}
+        </div>
         {form && (
           <div className="max-w-md border-t bg-inset/60 px-[18px] py-3">
             <p className="mb-2 text-2xs text-faint">
@@ -635,81 +723,57 @@ function WorkflowDetail({
           </p>
         )}
         <ErrorLine
-          error={action.error ?? authorize.error ?? trigger.error}
+          error={action.error ?? authorize.error}
           className="mx-[18px] my-3"
         />
       </Card>
 
-      {editing && !wf.archived && revision.data && nodeTypes.data ? (
-        <GraphEditor
-          wf={wf}
-          revision={revision.data}
-          nodeTypes={nodeTypes.data}
-          // 保存后留在编辑页，只刷新工作流（列表与概要上的当前修订）。
-          onSaved={onChanged}
-          onClose={() => go(id)}
-        />
-      ) : (
-        <Card>
-          <CardHeader
-            title="流程"
-            hint={
-              graph
-                ? `${graph.nodes.length} 个节点 · ${graph.edges.length} 条连线 · 按连线顺序排列`
-                : "当前修订的图（只读）"
-            }
-            aside={
-              <Button
-                size="sm"
-                disabled={wf.archived || !revision.data || !nodeTypes.data}
-                onClick={() => go(id, undefined, true)}
-              >
-                <Pencil />
-                编辑图
-              </Button>
-            }
-          />
-          {columns.length > 0 && (
-            <Pipeline columns={columns} kindName={kindName} catalog={catalog} />
-          )}
-          <Status
-            poll={revision}
-            empty="该修订还没有节点 · 点「编辑图」添加"
-            count={graph?.nodes.length}
-          />
-        </Card>
+      {(editing || (!currentRun && !runId && !runs.loading)) && (
+        <CurrentGraph key={editing ? "edit" : "preview"} wf={wf} editing={editing && !wf.archived}
+          nodeTypes={nodeTypes.data} kindName={kindName} catalog={catalog} onSaved={onChanged} />
       )}
 
       {editing ? null : currentRun ? (
-        <RunDetail
+        <RunHistory
           key={currentRun.run_id}
           run={currentRun}
-          nodes={runGraph?.nodes ?? graph?.nodes ?? []}
-          order={runOrder}
-          stale={currentRun.revision_id !== wf.revision_id}
           kindName={kindName}
           catalog={catalog}
         />
       ) : (
         <Card className="grid h-40 place-items-center text-xs text-faint">
-          {runs.loading ? "读取中…" : "有轮次后，这里按流程顺序显示各节点结果"}
+          {runId
+            ? <Status poll={selectedRun} count={0} empty="未找到此工作流的轮次" />
+            : runs.loading ? "读取中…" : "有轮次后，这里按流程顺序显示各节点结果"}
         </Card>
       )}
     </Layout>
   );
 }
 
-function scheduleText(g: Revision["graph"]): string {
-  const times = g.daily_times ?? [];
-  const windows = g.windows ?? [];
-  const parts = [
-    times.length ? `每日 ${times.join("、")}` : null,
-    g.interval_seconds ? `每 ${g.interval_seconds} 秒` : null,
-    windows.length
-      ? `时段 ${windows.map((w) => `${w.start}–${w.end}`).join("、")}`
-      : null,
-  ].filter(Boolean);
-  return parts.length ? parts.join(" · ") : "未设置自动触发，仅手动运行";
+function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved }: {
+  wf: Workflow;
+  editing: boolean;
+  nodeTypes?: NodeType[];
+  kindName: (k: string) => string;
+  catalog: NodeCatalog;
+  onSaved: () => void;
+}) {
+  const revision = usePoll(s => api.revision(wf.workflow_id, wf.revision_id, s), [wf.workflow_id, wf.revision_id]);
+  if (editing && revision.data && nodeTypes) {
+    return <GraphEditor wf={wf} revision={revision.data} nodeTypes={nodeTypes}
+      onSaved={onSaved} onClose={() => go(wf.workflow_id)} />;
+  }
+  const graph = revision.data?.graph;
+  const entries = graph?.nodes.filter(n => n.config.kind === "trigger").map(n => n.node_id) ?? [];
+  return (
+    <Card>
+      <CardHeader title="当前修订" hint={graph && `${graph.nodes.length} 个节点 · ${graph.edges.length} 条连线`} />
+      {graph && <Pipeline columns={layers(graph.nodes, graph.edges)} participating={reachableNodes(graph, entries)}
+        kindName={kindName} catalog={catalog} />}
+      <Status poll={revision} empty="该修订还没有节点 · 点「编辑图」添加" count={graph?.nodes.length} />
+    </Card>
+  );
 }
 
 /**
@@ -750,7 +814,6 @@ function layers(
 export interface NodeCatalog {
   strategies: Strategy[];
   units: Unit[];
-  formulas: Definition[];
 }
 
 const OP_SIGN: Record<Comparison["operator"], string> = {
@@ -783,9 +846,8 @@ function unitLabel(id: string, catalog: NodeCatalog): string {
   return catalog.units.find((u) => u.unit_id === id)?.config.name ?? shortId(id, "U-");
 }
 
-function formulaLabel(use: FormulaUse, catalog: NodeCatalog, snaps?: (FormulaSnapshot | undefined)[]): string {
-  const sn = snaps?.find((x) => x?.use.formula_id === use.formula_id);
-  const def = sn?.definition ?? catalog.formulas.find((f) => f.formula_id === use.formula_id);
+function formulaLabel(use: FormulaUse, snaps?: FormulaSnapshot[]): string {
+  const def = snaps?.find(sn => sn.use.formula_id === use.formula_id)?.definition;
   if (!def) return shortId(use.formula_id, "F-");
   const name = def.name.split(" · ").pop() || def.name;
   const args = def.parameters.map((p) => use.parameters[p.name] ?? p.default);
@@ -803,14 +865,12 @@ function comparisonLabel(c: Comparison): string {
 
 function conditionLabel(
   cond: Extract<GraphNode["config"], { kind: "filter" }>["conditions"][number],
-  catalog: NodeCatalog,
-  snaps?: (FormulaSnapshot | undefined)[],
+  snaps?: FormulaSnapshot[],
 ): string {
   if (cond.kind === "scalar") {
     return `${cond.value === "score" ? "排序得分" : "排序名次"} ${comparisonLabel(cond.comparison)}`;
   }
-  const sn = snaps?.find((x) => x?.use.formula_id === cond.use.formula_id);
-  const def = sn?.definition ?? catalog.formulas.find((f) => f.formula_id === cond.use.formula_id);
+  const def = snaps?.find(sn => sn.use.formula_id === cond.use.formula_id)?.definition;
   const baseName = def ? (def.name.split(" · ").pop() || def.name) : shortId(cond.use.formula_id, "F-");
   const args = def ? def.parameters.map((p) => cond.use.parameters[p.name] ?? p.default) : [];
   const head = `${baseName}${args.length ? `(${args.join(", ")})` : ""}`;
@@ -824,6 +884,7 @@ function conditionLabel(
 function nodeSummary(n: GraphNode, catalog: NodeCatalog): string {
   const c = n.config;
   switch (c.kind) {
+    case "trigger": return c.name;
     case "source":
       return `策略 ${strategyLabel(c.strategy_id, catalog)}`;
     case "positions":
@@ -888,11 +949,12 @@ function nodeConfigDetails(
   nodes: GraphNode[],
   kindName: (k: string) => string,
   catalog: NodeCatalog,
-  snaps?: (FormulaSnapshot | undefined)[],
+  snaps?: FormulaSnapshot[],
 ): { heading: string; items: string[] } | null {
   if (!node) return null;
   const c = node.config;
   switch (c.kind) {
+    case "trigger": return {heading:"触发入口",items:[c.name]};
     case "source":
       return { heading: "选股来源", items: [`策略：${strategyLabel(c.strategy_id, catalog)}`] };
     case "positions":
@@ -904,7 +966,7 @@ function nodeConfigDetails(
       return {
         heading: `筛选条件（${c.combine === "all" ? "全部满足" : "任一满足"}）`,
         items: c.conditions.map(
-          (cond, idx) => `${idx + 1}. ${conditionLabel(cond, catalog, snaps)}`,
+          (cond, idx) => `${idx + 1}. ${conditionLabel(cond, snaps)}`,
         ),
       };
     case "set": {
@@ -923,7 +985,7 @@ function nodeConfigDetails(
         items: c.terms.map((t, idx) => {
           const dir = t.direction === "descending" ? "↓降序" : "↑升序";
           const weight = c.method === "weighted" ? ` · 权重 ${t.weight}` : t.weight === 0 ? " · 权重 0（未启用）" : "";
-          return `${idx + 1}. ${formulaLabel(t.use, catalog, snaps)} ${dir}${weight}`;
+          return `${idx + 1}. ${formulaLabel(t.use, snaps)} ${dir}${weight}`;
         }),
       };
     case "take":
@@ -953,10 +1015,12 @@ function nodeConfigDetails(
 
 function Pipeline({
   columns,
+  participating,
   kindName,
   catalog,
 }: {
   columns: GraphNode[][];
+  participating: Set<string>;
   kindName: (k: string) => string;
   catalog: NodeCatalog;
 }) {
@@ -985,6 +1049,7 @@ function Pipeline({
                   <span className="text-xs font-semibold">
                     {kindName(n.config.kind)}
                   </span>
+                  {!participating.has(n.node_id) && <Badge>未参与运行</Badge>}
                   {!n.enabled && <Badge className="ml-auto">已停用</Badge>}
                 </div>
                 <p className="mt-0.5 truncate text-2xs text-muted-foreground">
@@ -1070,14 +1135,9 @@ function RunList({
                     </span>
                     <span
                       className="truncate font-mono text-2xs text-faint"
-                      title={
-                        r.revision_id !== revisionId
-                          ? `旧修订 ${r.revision_id}`
-                          : undefined
-                      }
+                      title={`入口 ${r.entry_id} · ${r.revision_id === revisionId ? "当前修订" : "旧修订"} ${r.revision_id}`}
                     >
-                      {r.revision_id !== revisionId &&
-                        shortId(r.revision_id, "r-")}
+                      {r.entry_id} · {shortId(r.revision_id, "r-")}
                     </span>
                     <Badge tone={tone} dot={tone === "live"}>
                       {label}
@@ -1113,53 +1173,95 @@ function tradeOutcome(run: Run, result: NodeResult, plans: Plan[]): string {
   return [...counts].map(([label, count]) => `${label}（${count}）`).join("；");
 }
 
-export function RunDetail({
-  run,
-  nodes,
-  order,
-  stale,
-  kindName,
-  catalog,
-}: {
+async function allPages<T>(load: (offset: number) => Promise<Page<T>>): Promise<Page<T>> {
+  const items: T[] = [];
+  while (true) {
+    const page = await load(items.length);
+    items.push(...page.items);
+    if (!page.items.length || items.length >= page.total) return { ...page, items };
+  }
+}
+
+interface RunViewProps {
   run: Run;
-  nodes: GraphNode[];
-  /** 该轮次修订的管线顺序；缺失节点排在最后。 */
-  order: Map<string, number>;
-  stale: boolean;
   kindName: (k: string) => string;
   catalog: NodeCatalog;
-}) {
+}
+
+function RunHistory(props: RunViewProps) {
+  const { workflow_id, revision_id } = props.run;
+  const basis = usePoll(s => api.revision(workflow_id, revision_id, s), [workflow_id, revision_id]);
+  if (basis.loading) return <Card><p className="px-4 py-5 text-xs">正在读取轮次原修订…</p></Card>;
+  if (basis.error || basis.data?.revision_id !== revision_id || basis.data.workflow_id !== workflow_id) {
+    return (
+      <Card role="alert" className="px-4 py-5 text-xs text-fail-fg">
+        轮次 {props.run.run_id} 的原修订 {revision_id} 无法读取 · {basis.error?.problem.message ?? "修订身份不一致"}
+      </Card>
+    );
+  }
+  return <RunDetail {...props} graph={basis.data.graph} />;
+}
+
+export function RunDetail({ run, graph, kindName, catalog }: RunViewProps & { graph: Revision["graph"] }) {
+  const nodes = graph.nodes;
   const results = usePoll(
-    (s) => api.runResults(run.run_id, { limit: 200 }, s),
-    [run.run_id],
+    (s) => allPages(offset => api.runResults(run.run_id, { offset, limit: 200 }, s)),
+    [run.run_id, run.status],
+    { topics: ["runs"] },
   );
-  const hasTrades = nodes.some((n) => n.config.kind === "buy" || n.config.kind === "sell");
+  const entry = nodes.find(n=>n.node_id===run.entry_id)?.config;
+  const hasTrades = nodes.some((n) => run.node_ids.includes(n.node_id) && (n.config.kind === "buy" || n.config.kind === "sell"));
   const execution = usePoll(async (signal) => {
     if (!hasTrades) return undefined;
     const { items: [batch] } = await api.batches({ run_id: run.run_id, limit: 1 }, signal);
-    if (!batch) return new Map<string, Plan[]>();
-    const nodeByIntent = new Map(batch.intents.map((intent) => [intent.intent_id, intent.node_id]));
     const plansByNode = new Map<string, Plan[]>();
-    let offset = 0;
-    while (true) {
-      const page = await api.plans({ batch_id: batch.batch_id, offset, limit: 200 }, signal);
-      for (const plan of page.items) {
-        const nodeIds = new Set(plan.intent_ids.map((id) => nodeByIntent.get(id) ?? plan.main_node_id));
-        for (const nodeId of nodeIds) {
-          const plans = plansByNode.get(nodeId) ?? [];
-          plans.push(plan);
-          plansByNode.set(nodeId, plans);
-        }
+    const skipsByNode = new Map<string, (PlanningSkip & { code: string })[]>();
+    if (!batch) return { plansByNode, skipsByNode };
+    const intents = new Map(batch.intents.map((intent) => [intent.intent_id, intent]));
+    const [plans, skips] = await Promise.all([
+      allPages((offset) => api.plans({ batch_id: batch.batch_id, offset, limit: 200 }, signal)),
+      allPages((offset) => api.batchSkips(batch.batch_id, { offset, limit: 200 }, signal)),
+    ]);
+    for (const plan of plans.items) {
+      const nodeIds = new Set(plan.intent_ids.map((id) => intents.get(id)?.node_id ?? plan.main_node_id));
+      for (const nodeId of nodeIds) {
+        const group = plansByNode.get(nodeId) ?? [];
+        group.push(plan);
+        plansByNode.set(nodeId, group);
       }
-      offset += page.items.length;
-      if (offset >= page.total || !page.items.length) return plansByNode;
     }
-  }, [run.run_id, hasTrades]);
+    for (const skip of skips.items) {
+      const intent = intents.get(skip.intent_id);
+      if (!intent) continue;
+      const group = skipsByNode.get(intent.node_id) ?? [];
+      group.push({ ...skip, code: intent.position.security.code });
+      skipsByNode.set(intent.node_id, group);
+    }
+    return { plansByNode, skipsByNode };
+  }, [run.run_id, hasTrades, run.status], { topics: ["plans", "runs"] });
   const [selected, setSelected] = useState<string>();
-  const list = [...(results.data?.items ?? [])].sort(
-    (a, b) =>
-      (order.get(a.node_id) ?? Infinity) - (order.get(b.node_id) ?? Infinity),
-  );
+  const byNode = new Map(results.data?.items.map(r => [r.node_id, r]));
+  const list = run.node_ids.flatMap(id => byNode.get(id) ?? []);
+  const covered = new Set(run.node_ids);
+  const overlay = new Map<string, Overlay>();
+  for (const n of nodes) {
+    const id = n.node_id;
+    const r = byNode.get(id);
+    if (id === run.entry_id) {
+      overlay.set(id, { label: "发起入口", tone: "live" });
+    } else if (!covered.has(id)) {
+      overlay.set(id, { label: "未参与本轮", tone: "mute" });
+    } else if (r) {
+      const [label, tone] = RESULT_STATUS[r.status];
+      const known = r.status === "succeeded" || r.status === "partial";
+      const trade = n.config.kind === "buy" || n.config.kind === "sell";
+      overlay.set(id, {
+        label: trade && r.status === "succeeded" ? "意图已计算" : label,
+        tone, count: known ? resultCountText(n.config.kind, r) : undefined,
+        title: r.problem?.message ?? r.submission_problem?.message,
+      });
+    }
+  }
   const current = list.find((r) => r.result_id === selected);
   const nodeOf = (nodeId: string) => nodes.find((x) => x.node_id === nodeId);
   const kindOf = (nodeId: string) => {
@@ -1175,22 +1277,26 @@ export function RunDetail({
       <CardHeader
         title={
           <>
-            轮次 <span className="font-mono">{shortId(run.run_id, "#")}</span>
+            入口 {entry?.kind==="trigger" ? entry.name : run.entry_id} · 轮次 <span className="font-mono">{shortId(run.run_id, "#")}</span>
             <Badge tone={tone} dot={tone === "live"}>
               {hasTrades && (run.status === "succeeded" || run.status === "partial") ? `计算${label}` : label}
             </Badge>
           </>
         }
-        hint={`${beijingTime(run.started_at)} 开始 · 截止 ${beijingTime(run.deadline)}${run.ended_at ? ` · ${beijingTime(run.ended_at)} 结束` : ""}`}
+        hint={<>
+          {beijingTime(run.started_at)} 开始 · 截止 {beijingTime(run.deadline)}{run.ended_at && ` · ${beijingTime(run.ended_at)} 结束`}
+          <span className="block">最长轮次 {run.run_seconds} 秒 · 实时结果 {run.result_seconds} 秒 · 计划 {run.plan_seconds} 秒</span>
+        </>}
         aside={
-          stale && (
-            <span className="font-mono" title={run.revision_id}>
-              按旧修订 {shortId(run.revision_id, "r-")} 运行
-            </span>
-          )
+          <span className="font-mono" title={run.revision_id}>原修订 {shortId(run.revision_id, "r-")}</span>
         }
       />
-      <table className="w-full table-fixed text-xs">
+      <section aria-label="轮次原修订画布" className="h-80 border-b">
+        <Canvas graph={graph} kindName={kindName} selection={current && { node: current.node_id }}
+          summary={id => nodeSummary(nodes.find(n => n.node_id === id)!, catalog)}
+          overlay={overlay} onSelect={s => setSelected(s && "node" in s ? byNode.get(s.node)?.result_id : undefined)} />
+      </section>
+      <table aria-label="本轮节点结果" className="w-full table-fixed text-xs">
         <thead>
           <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:border-b [&>th]:bg-overlay/[.014] [&>th]:px-4 [&>th]:font-medium">
             <th className="w-[34%]">节点与条件</th>
@@ -1211,7 +1317,7 @@ export function RunDetail({
             let outcome = r.problem?.message;
             if (trade && known) {
               if (r.submission_problem || !r.total || execution.data) {
-                outcome = tradeOutcome(run, r, execution.data?.get(r.node_id) ?? []);
+                outcome = tradeOutcome(run, r, execution.data?.plansByNode.get(r.node_id) ?? []);
                 if (execution.error && !r.submission_problem && r.total) outcome += " · 刷新失败，显示上次记录";
               } else {
                 outcome = execution.error ? "执行进度读取失败" : "读取执行进度…";
@@ -1253,6 +1359,7 @@ export function RunDetail({
                   <Badge tone={trade && r.status === "succeeded" ? "mute" : t} dot={t === "live"}>
                     {trade && r.status === "succeeded" ? "意图已计算" : l}
                   </Badge>
+                  <span className="block whitespace-nowrap text-2xs text-muted-foreground">截止 {beijingTime(r.deadline)}</span>
                 </td>
                 <td className="text-right font-mono tabular-nums">
                   {known ? (
@@ -1296,6 +1403,18 @@ export function RunDetail({
                   title={outcome}
                 >
                   {outcome ?? "—"}
+                  {execution.data?.skipsByNode.get(r.node_id)?.map((skip) => {
+                    const id = skip.blocking_plan_id ?? skip.blocking_order_id;
+                    const label = `${skip.code} · 跳过 · ${skip.reason}`;
+                    return id ? (
+                      <a key={skip.intent_id}
+                        href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
+                        className="block text-info hover:underline" title={id}
+                        onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                        {label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}
+                      </a>
+                    ) : <span key={skip.intent_id} className="block">{label}</span>;
+                  })}
                 </td>
               </tr>,
               on && (
@@ -1333,6 +1452,7 @@ function memberTabLabel(
   if (tab === "skipped-members") return `不可计算 ${result.skipped_total ?? 0}`;
   if (tab === "rejected-members") return `未通过 ${result.rejected_total ?? 0}`;
   const noun: Record<GraphNode["config"]["kind"], string> = {
+    trigger: "入口",
     source: "候选",
     positions: "持仓",
     filter: "通过",
@@ -1361,11 +1481,15 @@ function Members({
   catalog: NodeCatalog;
 }) {
   const [kind, setKind] = useState<"members" | "rejected-members" | "skipped-members">("members");
+  const [offset, setOffset] = useState(0);
+  const limit = 100;
   const members = usePoll(
-    (s) => api.members(result.result_id, kind, { limit: 100 }, s),
-    [result.result_id, kind],
+    async s => ({ kind, offset, page: await api.members(result.result_id, kind, { offset, limit }, s) }),
+    [result.result_id, result.status, result.total, result.rejected_total, result.skipped_total, kind, offset],
+    { topics: ["runs"] },
   );
-  const list = members.data?.items ?? [];
+  const page = members.data?.kind === kind && members.data.offset === offset ? members.data.page : undefined;
+  const list = page?.items ?? [];
   const nodeKind = node?.config.kind;
   const isFilter = nodeKind === "filter";
   const isSort = nodeKind === "sort";
@@ -1382,9 +1506,7 @@ function Members({
   );
   const snaps = usePoll(
     (s) =>
-      Promise.all(
-        snapshotIds.map((id) => api.snapshot(id, s).catch(() => undefined)),
-      ),
+      Promise.all(snapshotIds.map(id => api.snapshot(id, s))),
     [snapshotIds.join()],
   );
   const memberSnapshotIds = Array.from(
@@ -1458,7 +1580,7 @@ function Members({
   const showSeq = isTrade || nodeKind === "take";
 
   const conditionTitles = filterConfig
-    ? filterConfig.conditions.map((cond, idx) => `条件${idx + 1}：${conditionLabel(cond, catalog, snaps.data)}`)
+    ? filterConfig.conditions.map((cond, idx) => `条件${idx + 1}：${conditionLabel(cond, snaps.data)}`)
     : [];
   const configDetails = nodeConfigDetails(node, nodes, kindName, catalog, snaps.data);
 
@@ -1482,19 +1604,15 @@ function Members({
 
   return (
     <div className="border-t bg-inset/40">
+      <ErrorLine error={snaps.error} className="m-2" />
       <div className="flex flex-wrap items-center gap-2 px-4 py-2">
         <span className="text-xs font-semibold">{title} · 成员</span>
-        {result.total > list.length && kind === "members" && (
-          <span className="text-2xs text-faint">
-            当前显示前 {list.length} / {result.total}
-          </span>
-        )}
         <div role="group" className="ml-auto flex gap-1">
           {tabs.map((r) => (
             <button
               key={String(r)}
               aria-pressed={kind === r}
-              onClick={() => setKind(r)}
+              onClick={() => { setKind(r); setOffset(0); }}
               className={cn(
                 "h-6 rounded-[5px] px-2 text-2xs text-muted-foreground hover:text-foreground",
                 kind === r &&
@@ -1695,7 +1813,7 @@ function Members({
         </div>
       )}
       <Status
-        poll={members}
+        poll={{ loading: !page && !members.error, error: members.error }}
         empty={
           kind === "skipped-members"
             ? "没有不可计算成员"
@@ -1705,6 +1823,13 @@ function Members({
         }
         count={list.length}
       />
+      {page && page.total > limit && (
+        <div className="flex items-center justify-end gap-2 px-4 py-2 text-xs">
+          <span>第 {offset + 1}–{offset + list.length} 项，共 {page.total} 项</span>
+          <Button size="sm" disabled={!offset} onClick={() => setOffset(offset - limit)}>上一页</Button>
+          <Button size="sm" disabled={offset + limit >= page.total} onClick={() => setOffset(offset + limit)}>下一页</Button>
+        </div>
+      )}
     </div>
   );
 }

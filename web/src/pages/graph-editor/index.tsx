@@ -3,32 +3,37 @@
  * 后端校验不落库，保存带预期修订，他人先存时返回 revision_conflict，不覆盖。
  */
 import { Plus, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   api,
+  type EntryImpact,
   type NodeType,
   type Revision,
   type Workflow,
 } from "@/api/workbench";
+import { newCommandKey } from "@/api/client";
+import { EntryImpactPreview, EntryImpactSummary } from "@/components/entry-impact";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
-import { beijingTime, shortId } from "@/lib/format";
-import { RESULT_STATUS, RUN_STATUS, resultCountText } from "@/lib/labels";
+import { shortId } from "@/lib/format";
+
 import {
   blankGraph,
   defaultConfig,
   isStart,
   isTerminal,
   newId,
-  normTime,
+  connectionKind,
+  reachableNodes,
   removeEdge,
   removeNode,
   validate,
   type Graph,
+  type DraftNode,
   type NodeConfig,
   type NodeKind,
 } from "@/lib/graph";
@@ -36,23 +41,11 @@ import { cn } from "@/lib/utils";
 
 import { Canvas, type Overlay, type Selection } from "./canvas";
 import { NodeForm, type Catalog } from "./node-form";
-import { ScheduleForm } from "./schedule-form";
+
 
 /** 修订读回的图与保存输入结构一致（价格读回为字符串，保存同样接受），补齐缺省字段即可作底稿。 */
 function toDraft(r: Revision): Graph {
   return { ...blankGraph(), ...(structuredClone(r.graph) as unknown as Graph) };
-}
-
-/** 提交前把时刻规整为 HH:MM:SS；不合法的原样提交，由本地校验先拦下。 */
-function forSubmit(g: Graph): Graph {
-  return {
-    ...g,
-    windows: (g.windows ?? []).map((w) => ({
-      start: normTime(w.start) ?? w.start,
-      end: normTime(w.end) ?? w.end,
-    })),
-    daily_times: (g.daily_times ?? []).map((t) => normTime(t) ?? t),
-  };
 }
 
 const SET_NAME = {
@@ -96,42 +89,26 @@ export function GraphEditor({
   }, [revision]);
   const [graph, setGraph] = useState(base);
   // 保存后留在编辑器：底稿修订与“已保存”基线由编辑器自己推进，不随父组件重挂载。
-  const [revId, setRevId] = useState(wf.revision_id);
+  const [revId, setRevId] = useState(revision.revision_id);
+  const [savedImpact, setSavedImpact] = useState<EntryImpact[]>();
+  const preview = useCallback(() => api.revisionImpact(newCommandKey(), wf.workflow_id, {
+    expected_revision_id: revId, graph,
+  }), [wf.workflow_id, revId, graph]);
   const [baseline, setBaseline] = useState(() => JSON.stringify(base));
   const [sel, setSel] = useState<Selection>();
   const [checked, setChecked] = useState<string>();
   const strategies = usePoll((s) => api.strategies({ limit: 100 }, s), []);
   const units = usePoll((s) => api.units({ limit: 100 }, s), []);
   const formulas = usePoll((s) => api.formulas({ limit: 100 }, s), []);
-  // 画布叠加某一轮次的节点结果，便于对照修改；只读，不影响草稿。
-  const [runId, setRunId] = useState<string>();
-  const runs = usePoll(
-    (s) => api.workflowRuns(wf.workflow_id, { limit: 20 }, s),
-    [wf.workflow_id],
-  );
-  const runResults = usePoll(
-    (s) =>
-      runId
-        ? api.runResults(runId, { limit: 200 }, s)
-        : Promise.resolve(undefined),
-    [runId],
-  );
   const overlay = useMemo(() => {
-    if (!runId || !runResults.data) return undefined;
-    const m = new Map<string, Overlay>();
-    for (const r of runResults.data.items) {
-      const [label, tone] = RESULT_STATUS[r.status];
-      const ok = r.status === "succeeded" || r.status === "partial";
-      const kind = graph.nodes.find((n) => n.node_id === r.node_id)?.config.kind;
-      m.set(r.node_id, {
-        label,
-        tone,
-        count: ok && kind ? resultCountText(kind, r) : undefined,
-        title: r.problem?.message,
-      });
+    const entries = graph.nodes.filter(n => n.config.kind === "trigger").map(n => n.node_id);
+    const reachable = reachableNodes(graph, entries);
+    const statuses = new Map<string, Overlay>();
+    for (const node of graph.nodes) {
+      if (!reachable.has(node.node_id)) statuses.set(node.node_id, { label: "未参与运行", tone: "mute" });
     }
-    return m;
-  }, [runId, runResults.data, graph.nodes]);
+    return statuses;
+  }, [graph]);
   const check = useCommand(api.validateGraph);
   const save = useCommand(api.saveRevision);
 
@@ -146,7 +123,8 @@ export function GraphEditor({
   const problem = (save.error ?? check.error)?.problem;
   const flagged = new Set(
     [
-      ...issues.flatMap((i) => [i.node_id, i.edge_id]),
+      ...issues.flatMap((i) => [i.entry_id, i.node_id, i.edge_id]),
+      problem?.entry_id,
       problem?.node_id,
       problem?.edge_id,
     ].filter((x): x is string => !!x),
@@ -167,6 +145,7 @@ export function GraphEditor({
     const c = graph.nodes.find((n) => n.node_id === id)?.config;
     if (!c) return "";
     switch (c.kind) {
+      case "trigger": return c.name;
       case "source":
         return (
           catalog.strategies.find((s) => s.strategy_id === c.strategy_id)
@@ -205,13 +184,33 @@ export function GraphEditor({
     update({ ...graph, nodes: [...graph.nodes, node] });
     setSel({ node: node.node_id });
   };
+  const copyEntry = (node: DraftNode) => {
+    if (node.config.kind !== "trigger") return;
+    const copy = {
+      ...node,
+      node_id: newId("n"),
+      x: node.x + 24,
+      y: node.y + 76,
+      config: { ...node.config, name: `${node.config.name} 副本` },
+    };
+    const starts = graph.edges
+      .filter(e => e.kind === "start" && e.source_node_id === node.node_id)
+      .map(e => ({ ...e, edge_id: newId("e"), source_node_id: copy.node_id }));
+    update({ nodes: [...graph.nodes, copy], edges: [...graph.edges, ...starts] });
+    setSel({ node: copy.node_id });
+  };
+
   const connect = (a: string, b: string) => {
     if (
       a === b ||
       graph.edges.some((e) => e.source_node_id === a && e.target_node_id === b)
     )
       return;
-    const edge = { edge_id: newId("e"), source_node_id: a, target_node_id: b };
+    const source = graph.nodes.find(n=>n.node_id===a);
+    const target = graph.nodes.find(n=>n.node_id===b);
+    const kind = source && target && connectionKind(source.config.kind,target.config.kind);
+    if (!kind) return;
+    const edge = {kind, edge_id: newId("e"), source_node_id: a, target_node_id: b };
     update({ ...graph, edges: [...graph.edges, edge] });
     setSel({ edge: edge.edge_id });
   };
@@ -248,15 +247,16 @@ export function GraphEditor({
   });
 
   const runCheck = async () => {
-    if (await check.run(wf.workflow_id, forSubmit(graph))) setChecked(json);
+    if (await check.run(wf.workflow_id, graph)) setChecked(json);
   };
   const runSave = async () => {
     const saved = await save.run(wf.workflow_id, {
       expected_revision_id: revId,
-      graph: forSubmit(graph),
+      graph,
     });
     if (!saved) return;
     setRevId(saved.revision_id);
+    setSavedImpact(saved.affected_entries);
     setBaseline(json);
     setChecked(json);
     onSaved();
@@ -323,12 +323,14 @@ export function GraphEditor({
           </div>
         }
       />
+      {dirty && issues.length === 0 && <EntryImpactPreview load={preview} />}
+      {!dirty && savedImpact && <EntryImpactSummary entries={savedImpact} saved />}
       {(issues.length > 0 || problem) && (
         <ul className="flex flex-col gap-1 border-b bg-destructive/5 px-4 py-2.5">
           {problem && (
             <li className="text-2xs text-fail-fg">
               {conflict
-                ? "保存前已有新修订，本草稿未写入。关闭编辑器载入最新修订后再改。"
+                ? `预期修订 ${revId}，当前修订 ${problem.current_revision_id}。关闭编辑器载入最新修订后再改。`
                 : `后端：${problem.message}`}
               {problem.field && !conflict && (
                 <span className="ml-1.5 font-mono text-faint">
@@ -364,8 +366,9 @@ export function GraphEditor({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b bg-muted/40 px-4 py-2">
         {(
           [
+            ["入口", (k: NodeKind) => k==="trigger"],
             ["来源", (k: NodeKind) => isStart(k)],
-            ["处理", (k: NodeKind) => !isStart(k) && !isTerminal(k)],
+            ["处理", (k: NodeKind) => k !== "trigger" && !isStart(k) && !isTerminal(k)],
             ["下单", (k: NodeKind) => isTerminal(k)],
           ] as const
         ).map(([group, match]) => {
@@ -389,22 +392,7 @@ export function GraphEditor({
             </div>
           );
         })}
-        <label className="ml-auto flex items-center gap-1.5 text-2xs text-muted-foreground">
-          叠加轮次
-          <select
-            className="h-7 max-w-56 rounded-md border border-input bg-inset px-1.5 text-2xs text-foreground"
-            value={runId ?? ""}
-            onChange={(e) => setRunId(e.target.value || undefined)}
-          >
-            <option value="">不显示</option>
-            {(runs.data?.items ?? []).map((r) => (
-              <option key={r.run_id} value={r.run_id}>
-                {beijingTime(r.started_at)} · {RUN_STATUS[r.status][0]}
-                {r.revision_id !== revId ? " · 旧修订" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
+
       </div>
       <div className="grid h-[clamp(440px,calc(100vh-380px),760px)] grid-cols-[minmax(0,1fr)_380px] grid-rows-[minmax(0,1fr)]">
         <Canvas
@@ -440,7 +428,7 @@ export function GraphEditor({
                     {shortId(node.node_id.replace(/^n_/, ""), "n-")}
                   </p>
                 </div>
-                <label
+                {node.config.kind !== "trigger" && <label
                   className="flex shrink-0 cursor-pointer items-center gap-1.5 text-2xs text-muted-foreground"
                   title="停用的节点在轮次中记为已停用"
                 >
@@ -454,7 +442,7 @@ export function GraphEditor({
                   />
                   <span className="relative h-4 w-7 rounded-full bg-input transition-colors after:absolute after:top-0.5 after:left-0.5 after:size-3 after:rounded-full after:bg-foreground after:transition-transform after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-3 peer-focus-visible:ring-1 peer-focus-visible:ring-ring" />
                   {node.enabled ? "已启用" : "已停用"}
-                </label>
+                </label>}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -482,6 +470,9 @@ export function GraphEditor({
                     ))}
                 </ul>
               )}
+              {node.config.kind === "trigger" && (
+                <Button size="sm" onClick={() => copyEntry(node)}>复制入口</Button>
+              )}
               <NodeForm
                 key={node.node_id}
                 config={node.config}
@@ -497,7 +488,7 @@ export function GraphEditor({
             </>
           ) : edge ? (
             <>
-              <h3 className="text-sm font-semibold">连线</h3>
+              <h3 className="text-sm font-semibold">{edge.kind==="start"?"启动连线":"数据连线"}</h3>
               <p className="text-xs">
                 {label(edge.source_node_id)}
                 <span className="px-1.5 text-faint">→</span>
@@ -509,17 +500,7 @@ export function GraphEditor({
               </Button>
             </>
           ) : null}
-          {/* 未选中时显示整图的触发设置；常驻挂载，切换选中不丢触发方式的本地状态。 */}
-          <div className={cn("flex flex-col gap-3", (node || edge) && "hidden")}>
-            <div className="flex flex-col gap-0.5 border-b pb-2.5">
-              <h3 className="text-sm font-semibold">触发与时限</h3>
-              <p className="text-2xs text-faint">
-                整张图的设置。点选节点编辑其配置，点画布空白处回到这里；拖动节点右侧端口到另一节点建立连线；Delete
-                删除选中项。
-              </p>
-            </div>
-            <ScheduleForm graph={graph} onChange={update} />
-          </div>
+          {!node && !edge && <p className="text-xs text-muted-foreground">从入口右侧拖线到来源或持仓起点，再连接下游数据节点。</p>}
         </aside>
       </div>
     </Card>

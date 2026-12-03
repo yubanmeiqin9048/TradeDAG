@@ -5,7 +5,7 @@ P05 资产归属与账本合同。账户快照是外部证据而非单元余额�
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from sqlite3 import Connection
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -14,7 +14,7 @@ from .common import PositionKey, Security, Side
 from .formulas import PositionContext
 
 if TYPE_CHECKING:
-    from .execution import Fill, Plan
+    from .execution import Fill, Plan, PlanResources
 
 
 CASH_UNAVAILABLE = "现金证据暂不可用"
@@ -163,6 +163,15 @@ class AccountSnapshot:
     order_freezes: tuple[AccountFreeze, ...] = ()
     resource_revision: int | None = None
 
+    def is_fresh(self, now: datetime) -> bool:
+        """
+        按北京时间同日、采集至今零到五秒（含端点）判断能否复用。
+        """
+        beijing = timezone(timedelta(hours=8))
+        return self.received_at.astimezone(beijing).date() == now.astimezone(beijing).date() and (
+            0 <= (now - self.received_at).total_seconds() <= 5
+        )
+
 
 @dataclass(frozen=True)
 class Reservation:
@@ -186,6 +195,12 @@ class Ledger(Protocol):
 
     def units(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]: ...
     def positions(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Position, ...]: ...
+    def plan_resources(self, tx: Connection, plan: Plan) -> PlanResources:
+        """
+        在同一只读事务内按已采集的账户快照与当前账本展示计划资源。
+        """
+        ...
+
     def reservations(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Reservation, ...]: ...
     def available_cash(self, tx: Connection, account: AccountSnapshot) -> Decimal: ...
     def available_shares(self, tx: Connection, account: AccountSnapshot, security: Security) -> int: ...

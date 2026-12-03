@@ -112,6 +112,16 @@ def test_isolated_ledger_execution_commit_and_late_remainder(tmp_path: Path, mon
     assert (p.shares, p.estimated_fee) == (500, D("5.00"))
     with s.db.read() as tx:
         assert ledger.reservations(tx, ()) == ()
+    original_account = s.terminal.account(s.clock.at + timedelta(seconds=5))
+    s.clock.at += timedelta(seconds=1)
+    s.terminal.snapshot = replace(original_account, account_snapshot_id="newer")
+    ledger.account_snapshot()
+    with monkeypatch.context() as patch:
+        patch.setattr(s.terminal, "account", lambda deadline: original_account)
+        with pytest.raises(Rejected):
+            ex.confirm_plan(p.plan_id)
+    assert ex.get_plan(p.plan_id).status == "authorized"
+    assert s.terminal.sent == []
     o = ex.confirm_plan(p.plan_id)
     now = s.clock.now()
     a = Fill("a", o.order_id, "007", now.date(), 100, D(995))

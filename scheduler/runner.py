@@ -13,7 +13,6 @@ from contracts.formulas import FormulaSnapshot
 from contracts.workflows import (
     BuyNode,
     FilterNode,
-    Graph,
     Member,
     NodeResult,
     PositionsNode,
@@ -27,7 +26,7 @@ from contracts.workflows import (
 from scheduler.calculation import BEIJING, Evidence, calculate
 from scheduler.collections import combine, order_key
 from scheduler.commands import WorkflowCommands
-from scheduler.graph import Step, analyze
+from scheduler.graph import Step
 from scheduler.store import dump, identity, run_by_id
 
 
@@ -43,7 +42,7 @@ class Round:
 
     service: WorkflowCommands
     run: Run
-    graph: Graph
+    steps: tuple[Step, ...]
     snapshots: dict[str, FormulaSnapshot]
     states: dict[str, NodeResult]
     stop: Event
@@ -58,7 +57,7 @@ class Round:
         rows: dict[str, tuple[Member, ...]] = {}
         cache: dict[tuple, dict[str, float]] = {}
         next_read: dict[str, datetime] = {}
-        steps = analyze(self.graph)
+        steps = self.steps
         trades = {s.node.node_id for s in steps if isinstance(s.node.config, (BuyNode, SellNode))}
         required = trades.copy()
         for step in reversed(steps):
@@ -76,6 +75,9 @@ class Round:
                 progress = False
                 for step in remaining.copy():
                     nid = step.node.node_id
+                    # 观察路径排在交易依赖之后；即使交易来源正在等下一次检查，也不能让观察占住推进线程。
+                    if trades and nid not in required:
+                        break
                     if any(self.states[i].status in ("waiting", "running") for i in step.parents):
                         continue
                     if nid in next_read and now < next_read[nid]:
@@ -101,7 +103,7 @@ class Round:
                                 replace(
                                     state,
                                     status="running",
-                                    deadline=evidence.deadline,
+                                    deadline=self.source_deadlines.get(nid, evidence.deadline),
                                     inputs=tuple(evidence.stamps.values()),
                                 ),
                                 (),
@@ -218,7 +220,7 @@ class Round:
             else:
                 try:
                     svc.execution.plan_batch(
-                        Batch(identity(), r.workflow_id, r.run_id, tuple(intents), self.graph.plan_seconds)
+                        Batch(identity(), r.workflow_id, r.run_id, tuple(intents), self.run.plan_seconds)
                     )
                 except Rejected as exc:
                     # 排队期间控制事务可能已撤回许可，计算历史不因此变为失败。
@@ -273,24 +275,36 @@ class Round:
         c = s.node.config
         now = svc.clock.now()
         day = self.run.started_at.astimezone(BEIJING).date()
+        if isinstance(c, (SourceNode, PositionsNode)):
+            trading = svc.market.trading_day(day)
+            if trading != "open":
+                raise Rejected(
+                    Problem(
+                        "read_failed" if trading == "unknown" else "blocked",
+                        "无法确认本次交易日" if trading == "unknown" else "今日不是交易日",
+                    )
+                )
         if isinstance(c, SourceNode):
-            cutoff = min(e.deadline, self.source_deadlines.get(s.node.node_id, e.deadline))
-            if now >= cutoff:
+            result_deadline = e.deadline
+            e.deadline = self.source_deadlines.get(s.node.node_id, result_deadline)
+            if now >= e.deadline:
                 raise Rejected(Problem("timeout", "已到来源等待截止时间"))
-            data = svc.sources.candidates(c.strategy_id, day, cutoff)
-            cutoff = min(cutoff, data.deadline or cutoff)
-            if svc.clock.now() >= cutoff or data.received_at >= cutoff:
+            data = svc.sources.candidates(c.strategy_id, day, e.deadline)
+            e.deadline = min(e.deadline, data.deadline or e.deadline)
+            if svc.clock.now() >= e.deadline or data.received_at >= e.deadline:
                 raise Rejected(Problem("timeout", "来源响应晚于本轮等待窗口"))
             if data.strategy_id != c.strategy_id or data.trading_date != day:
                 raise Rejected(Problem("invalid", "来源策略或日期不符"))
             if data.status == "pending":
                 if data.members or data.next_check_at is None:
                     raise Rejected(Problem("invalid", "来源等待结果缺少下次检查时刻或错误交付部分名单"))
-                self.source_deadlines[s.node.node_id] = cutoff
+                self.source_deadlines[s.node.node_id] = e.deadline
                 # 响应交接期间检查时刻可能已到，下一次循环直接重查，截止仍沿用原值。
-                return replace(data, next_check_at=min(cutoff, data.next_check_at))
+                return replace(data, next_check_at=min(e.deadline, data.next_check_at))
             if not data.snapshot_id:
                 raise Rejected(Problem("invalid", "完整来源名单缺少快照身份"))
+            # 完整发布已及时取得；来源等待时间只约束获取，下游沿用本轮结果期限。
+            e.deadline = result_deadline
             e.add(Stamp(data.snapshot_id, data.received_at, None, day, c.strategy_id))
             return tuple(
                 Member(sec, (c.strategy_id,), {}, (), None, None, None, None, name=data.names.get(sec))
@@ -299,7 +313,7 @@ class Round:
         if isinstance(c, PositionsNode):
             with svc.uow.read() as tx:
                 positions = svc.ledger.positions(tx, c.unit_ids)
-            e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.graph.result_seconds)
+            e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.run.result_seconds)
             lookup = getattr(svc.market, "cached_name", None)
             return tuple(
                 Member(
@@ -327,7 +341,7 @@ class Round:
                 self.snapshots,
                 cache,
                 e,
-                self.graph.result_seconds,
+                self.run.result_seconds,
                 lambda: self._check(e),
             )
         if isinstance(c, TakeNode):

@@ -85,6 +85,7 @@ export function pricingText(p: Pricing): string {
 
 /** 各节点类型 total 计数的名词，用于结果面板替代裸数字。 */
 const RESULT_NOUN: Record<NodeKind, string> = {
+  trigger: "入口",
   source: "候选",
   positions: "持仓",
   filter: "通过",

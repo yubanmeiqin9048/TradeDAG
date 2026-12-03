@@ -10,12 +10,32 @@ from typing import Any
 from pydantic import TypeAdapter
 from pydantic.json_schema import JsonSchemaMode
 
-from contracts.common import Page, Problem
+from contracts.common import EntryImpact, Page, Problem
 from contracts.data import Strategy
-from contracts.execution import Batch, BookedFill, Order, OrderEvidence, Plan
-from contracts.formulas import Definition, FormulaSnapshot, Reference
+from contracts.execution import (
+    Batch,
+    BookedFill,
+    Order,
+    OrderEvidence,
+    Plan,
+    PlanCancellationConflict,
+    PlanningSkip,
+    PlanResources,
+)
+from contracts.formulas import Definition, FormulaSnapshot, Reference, SavedFormula
 from contracts.ledger import AccountSnapshot, ExternalTrade, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
-from contracts.workflows import Graph, Member, NodeResult, Revision, Run, Workflow
+from contracts.workflows import (
+    Entry,
+    EntryOverview,
+    Graph,
+    Member,
+    NodeResult,
+    Revision,
+    Run,
+    SavedRevision,
+    ScheduleSkip,
+    Workflow,
+)
 from management import workbench_forms as forms
 from management.workbench_events import EVENTS_OPERATION, EVENTS_PATH
 
@@ -45,6 +65,7 @@ class Operation:
     paged: bool = False
     filters: tuple[str, ...] = ()
     flags: tuple[str, ...] = ()
+    conflict: type[Problem] = Problem
 
 
 OPERATIONS = (
@@ -61,9 +82,36 @@ OPERATIONS = (
     ),
     Operation("P04", "set_authorization", "put", "/workflows/{workflow_id}/authorization", Workflow, forms.Permission),
     Operation("P04", "validate_graph", "post", "/workflows/{workflow_id}/validate", forms.Validation, Graph),
-    Operation("P04", "save_revision", "post", "/workflows/{workflow_id}/revisions", Revision, SaveGraph),
+    Operation("P04", "save_revision", "post", "/workflows/{workflow_id}/revisions", SavedRevision, SaveGraph),
+    Operation(
+        "P04",
+        "preview_revision_impact",
+        "post",
+        "/workflows/{workflow_id}/revision-impact",
+        tuple[EntryImpact, ...],
+        SaveGraph,
+    ),
     Operation("P04", "get_revision", "get", "/workflows/{workflow_id}/revisions/{revision_id}", Revision),
-    Operation("P04", "trigger_run", "post", "/workflows/{workflow_id}/runs", Run, forms.Trigger),
+    Operation("P04", "list_entries", "get", "/workflows/{workflow_id}/entries", Page[EntryOverview], paged=True),
+    Operation(
+        "P04",
+        "list_entry_skips",
+        "get",
+        "/workflows/{workflow_id}/entries/{entry_id}/skips",
+        Page[ScheduleSkip],
+        paged=True,
+    ),
+    Operation("P04", "pause_entry", "post", "/workflows/{workflow_id}/entries/{entry_id}/pause", Entry),
+    Operation("P04", "resume_entry", "post", "/workflows/{workflow_id}/entries/{entry_id}/resume", Entry),
+    Operation(
+        "P04",
+        "set_entry_authorization",
+        "put",
+        "/workflows/{workflow_id}/entries/{entry_id}/authorization",
+        Entry,
+        forms.Permission,
+    ),
+    Operation("P04", "trigger_run", "post", "/workflows/{workflow_id}/entries/{entry_id}/runs", Run, forms.Trigger),
     Operation("P04", "list_runs", "get", "/workflows/{workflow_id}/runs", Page[Run], paged=True),
     Operation("P04", "list_all_runs", "get", "/runs", Page[Run], paged=True, filters=("status",)),
     Operation("P04", "get_run", "get", "/runs/{run_id}", Run),
@@ -76,7 +124,8 @@ OPERATIONS = (
     Operation("P03", "get_formula", "get", "/formulas/{formula_id}", Definition),
     Operation("P03", "validate_formula", "post", "/formulas/validate", forms.Validation, Definition),
     Operation("P03", "trial_formula", "post", "/formulas/trial", forms.TrialValue, forms.Trial),
-    Operation("P03", "save_formula", "put", "/formulas/{formula_id}", Definition, Definition),
+    Operation("P03", "save_formula", "put", "/formulas/{formula_id}", SavedFormula, Definition),
+    Operation("P03", "preview_formula_impact", "get", "/formulas/{formula_id}/impact", tuple[EntryImpact, ...]),
     Operation("P03", "archive_formula", "post", "/formulas/{formula_id}/archive", Definition),
     Operation("P03", "formula_references", "get", "/formulas/{formula_id}/references", Page[Reference], paged=True),
     Operation("P03", "list_presets", "get", "/formulas/{formula_id}/presets", Page[forms.Preset], paged=True),
@@ -108,6 +157,7 @@ OPERATIONS = (
     Operation("P05", "confirm_allocation", "post", "/allocations/{allocation_id}/confirm", forms.AllocationView),
     Operation("P06", "list_batches", "get", "/batches", Page[Batch], paged=True, filters=("run_id",)),
     Operation("P06", "get_batch", "get", "/batches/{batch_id}", Batch),
+    Operation("P06", "batch_skips", "get", "/batches/{batch_id}/skips", Page[PlanningSkip], paged=True),
     Operation(
         "P06",
         "list_plans",
@@ -119,7 +169,9 @@ OPERATIONS = (
         flags=("expired",),
     ),
     Operation("P06", "get_plan", "get", "/plans/{plan_id}", Plan),
+    Operation("P06", "plan_resources", "get", "/plans/{plan_id}/resources", PlanResources),
     Operation("P06", "confirm_plan", "post", "/plans/{plan_id}/confirm", Order),
+    Operation("P06", "cancel_plan", "post", "/plans/{plan_id}/cancel", Plan, conflict=PlanCancellationConflict),
     Operation(
         "P06",
         "list_orders",
@@ -169,7 +221,10 @@ def openapi_contract() -> dict[str, Any]:
     """
     返回可序列化的 OpenAPI 3.1 文档，供前端替身、各线真实路由与集成验证共用。
     """
-    adapters: dict[tuple[Any, JsonSchemaMode], TypeAdapter[Any]] = {(Problem, "serialization"): TypeAdapter(Problem)}
+    adapters: dict[tuple[Any, JsonSchemaMode], TypeAdapter[Any]] = {
+        (Problem, "serialization"): TypeAdapter(Problem),
+        (PlanCancellationConflict, "serialization"): TypeAdapter(PlanCancellationConflict),
+    }
     for op in OPERATIONS:
         adapters[op.response, "serialization"] = TypeAdapter(op.response)
         if op.body is not None:
@@ -211,7 +266,7 @@ def openapi_contract() -> dict[str, Any]:
             "responses": {
                 "200": {"description": "已完成", **content(op.response)},
                 **{
-                    code: {"description": label, **content(Problem)}
+                    code: {"description": label, **content(op.conflict if code == "409" else Problem)}
                     for code, label in [
                         ("404", "身份不存在"),
                         ("409", "状态或修订冲突"),

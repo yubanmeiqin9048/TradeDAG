@@ -1079,7 +1079,99 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Revision"
+                  "$ref": "#/components/schemas/SavedRevision"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveGraph"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/workflows/{workflow_id}/revision-impact": {
+      "post": {
+        "operationId": "preview_revision_impact",
+        "tags": [
+          "P04"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntryImpact"
+                  }
                 }
               }
             }
@@ -1215,7 +1307,462 @@
         }
       }
     },
-    "/api/workbench/workflows/{workflow_id}/runs": {
+    "/api/workbench/workflows/{workflow_id}/entries": {
+      "get": {
+        "operationId": "list_entries",
+        "tags": [
+          "P04"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_EntryOverview_"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/skips": {
+      "get": {
+        "operationId": "list_entry_skips",
+        "tags": [
+          "P04"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ScheduleSkip_"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/pause": {
+      "post": {
+        "operationId": "pause_entry",
+        "tags": [
+          "P04"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entry"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/resume": {
+      "post": {
+        "operationId": "resume_entry",
+        "tags": [
+          "P04"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entry"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/authorization": {
+      "put": {
+        "operationId": "set_entry_authorization",
+        "tags": [
+          "P04"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entry"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Permission"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/runs": {
       "post": {
         "operationId": "trigger_run",
         "tags": [
@@ -1225,6 +1772,14 @@
           {
             "in": "path",
             "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entry_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -1302,7 +1857,9 @@
             }
           }
         }
-      },
+      }
+    },
+    "/api/workbench/workflows/{workflow_id}/runs": {
       "get": {
         "operationId": "list_runs",
         "tags": [
@@ -2148,7 +2705,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Definition"
+                  "$ref": "#/components/schemas/SavedFormula"
                 }
               }
             }
@@ -2362,6 +2919,79 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Trial"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/formulas/{formula_id}/impact": {
+      "get": {
+        "operationId": "preview_formula_impact",
+        "tags": [
+          "P03"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "formula_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntryImpact"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
               }
             }
           }
@@ -4212,6 +4842,94 @@
         }
       }
     },
+    "/api/workbench/batches/{batch_id}/skips": {
+      "get": {
+        "operationId": "batch_skips",
+        "tags": [
+          "P06"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PlanningSkip_"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/plans": {
       "get": {
         "operationId": "list_plans",
@@ -4391,6 +5109,76 @@
         }
       }
     },
+    "/api/workbench/plans/{plan_id}/resources": {
+      "get": {
+        "operationId": "plan_resources",
+        "tags": [
+          "P06"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResources"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/plans/{plan_id}/confirm": {
       "post": {
         "operationId": "confirm_plan",
@@ -4443,6 +5231,85 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plans/{plan_id}/cancel": {
+      "post": {
+        "operationId": "cancel_plan",
+        "tags": [
+          "P06"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Plan"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanCancellationConflict"
                 }
               }
             }
@@ -6470,6 +7337,10 @@
         "title": "Batch",
         "type": "object"
       },
+      "BeijingTime": {
+        "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$",
+        "type": "string"
+      },
       "BookedFill": {
         "description": "已入账成交：fill_id 为稳定本地身份；broker_fill_id 为原始券商编号，旧记录可能未保存。",
         "properties": {
@@ -6525,6 +7396,7 @@
         "type": "object"
       },
       "BuyNode-Input": {
+        "additionalProperties": false,
         "description": "终止候选路径，引用唯一交易单元。",
         "properties": {
           "kind": {
@@ -6549,6 +7421,7 @@
         "type": "object"
       },
       "BuyNode-Output": {
+        "additionalProperties": false,
         "description": "终止候选路径，引用唯一交易单元。",
         "properties": {
           "kind": {
@@ -6573,6 +7446,7 @@
         "type": "object"
       },
       "Comparison": {
+        "additionalProperties": false,
         "description": "一项数值的阈值或闭区间要求；仅 between 使用上限且包含两个端点。",
         "properties": {
           "operator": {
@@ -6699,6 +7573,28 @@
         "title": "Credential",
         "type": "object"
       },
+      "DailySchedule": {
+        "additionalProperties": false,
+        "description": "每个交易日在指定的北京时间整秒启动。",
+        "properties": {
+          "mode": {
+            "const": "daily",
+            "description": "交易日指定时刻",
+            "title": "Mode",
+            "type": "string"
+          },
+          "at": {
+            "$ref": "#/components/schemas/BeijingTime",
+            "description": "北京时间，格式为 HH:MM:SS"
+          }
+        },
+        "required": [
+          "mode",
+          "at"
+        ],
+        "title": "DailySchedule",
+        "type": "object"
+      },
       "Definition": {
         "description": "当前且唯一可编辑的定义；无版本发布或升级标识。",
         "properties": {
@@ -6745,6 +7641,7 @@
         "type": "object"
       },
       "Edge": {
+        "additionalProperties": false,
         "description": "有向依赖边，两端均为本图节点标识。",
         "properties": {
           "edge_id": {
@@ -6758,15 +7655,231 @@
           "target_node_id": {
             "title": "Target Node Id",
             "type": "string"
+          },
+          "kind": {
+            "description": "启动连线或数据依赖",
+            "enum": [
+              "start",
+              "data"
+            ],
+            "title": "Kind",
+            "type": "string"
           }
         },
         "required": [
           "edge_id",
           "source_node_id",
-          "target_node_id"
+          "target_node_id",
+          "kind"
         ],
         "title": "Edge",
         "type": "object"
+      },
+      "Entry": {
+        "description": "当前修订中一个触发入口的名称及运行控制。",
+        "properties": {
+          "entry_id": {
+            "description": "跨修订保持的触发节点身份",
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "入口名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "paused": {
+            "description": "是否暂停接纳新轮",
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "authorized": {
+            "description": "是否允许新轮提交",
+            "title": "Authorized",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entry_id",
+          "name",
+          "paused",
+          "authorized"
+        ],
+        "title": "Entry",
+        "type": "object"
+      },
+      "EntryImpact": {
+        "description": "定位一次图或公式保存影响的入口，同名入口按工作流和节点身份区分。",
+        "properties": {
+          "workflow_id": {
+            "description": "入口所属工作流身份",
+            "title": "Workflow Id",
+            "type": "string"
+          },
+          "workflow_name": {
+            "description": "保存时的工作流名称",
+            "title": "Workflow Name",
+            "type": "string"
+          },
+          "entry_id": {
+            "description": "跨修订稳定的入口身份",
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "entry_name": {
+            "description": "入口名称，删除时使用原名称",
+            "title": "Entry Name",
+            "type": "string"
+          },
+          "change": {
+            "description": "新增、后续轮次依据改变或删除入口",
+            "enum": [
+              "created",
+              "updated",
+              "deleted"
+            ],
+            "title": "Change",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workflow_id",
+          "workflow_name",
+          "entry_id",
+          "entry_name",
+          "change"
+        ],
+        "title": "EntryImpact",
+        "type": "object"
+      },
+      "EntryOverview": {
+        "description": "当前修订的调度规则和严格晚于查询时刻的下次预定时间。",
+        "properties": {
+          "entry_id": {
+            "description": "跨修订保持的触发节点身份",
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "入口名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "paused": {
+            "description": "是否暂停接纳新轮",
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "authorized": {
+            "description": "是否允许新轮提交",
+            "title": "Authorized",
+            "type": "boolean"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/EntrySchedule",
+            "description": "入口独立调度规则"
+          },
+          "next_scheduled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "下次可自动启动的北京时间，暂停或无法确定时为空",
+            "title": "Next Scheduled At"
+          },
+          "schedule_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "无法确定下次时间的原因",
+            "title": "Schedule Problem"
+          },
+          "current_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前活动轮次",
+            "title": "Current Run Id"
+          },
+          "latest_skip": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleSkip"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次实际检查到的跳过证据"
+          },
+          "last_unchecked": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UncheckedRange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "宿主最近未检查的时间范围，与具体轮次无关"
+          },
+          "skip_count": {
+            "description": "实际记录的跳过总数",
+            "title": "Skip Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entry_id",
+          "name",
+          "paused",
+          "authorized",
+          "schedule",
+          "next_scheduled_at",
+          "schedule_problem",
+          "current_run_id",
+          "latest_skip",
+          "last_unchecked",
+          "skip_count"
+        ],
+        "title": "EntryOverview",
+        "type": "object"
+      },
+      "EntrySchedule": {
+        "discriminator": {
+          "mapping": {
+            "daily": "#/components/schemas/DailySchedule",
+            "interval": "#/components/schemas/IntervalSchedule",
+            "manual": "#/components/schemas/ManualSchedule"
+          },
+          "propertyName": "mode"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ManualSchedule"
+          },
+          {
+            "$ref": "#/components/schemas/DailySchedule"
+          },
+          {
+            "$ref": "#/components/schemas/IntervalSchedule"
+          }
+        ]
       },
       "ExternalAllocation": {
         "description": "人工成交固定分摊；空单元表示未分配，金额及规则计算费用为元，不是券商实收费用。",
@@ -7036,6 +8149,7 @@
         "type": "object"
       },
       "FilterNode": {
+        "additionalProperties": false,
         "description": "筛选保留输入顺序与原排序依据。",
         "properties": {
           "kind": {
@@ -7068,6 +8182,7 @@
         "type": "object"
       },
       "FormulaCondition": {
+        "additionalProperties": false,
         "description": "同一公式的各个选定输出分别比较，合并为一个条件结果；任一输出不可计算则整个条件不可计算。",
         "properties": {
           "use": {
@@ -7134,6 +8249,7 @@
         "type": "object"
       },
       "FormulaUse": {
+        "additionalProperties": false,
         "description": "一次公式引用选择多个命名输出，共用实际参数和输入规范；输出顺序用于展示，不表示排序优先级。",
         "properties": {
           "formula_id": {
@@ -7173,7 +8289,8 @@
         "type": "object"
       },
       "Graph-Input": {
-        "description": "整图一次保存，整轮、实时结果和未发计划的最长时长分别以秒计。",
+        "additionalProperties": false,
+        "description": "整图保存的节点与连接。启动和数据连接有各自的目标约束。",
         "properties": {
           "nodes": {
             "items": {
@@ -7188,50 +8305,6 @@
             },
             "title": "Edges",
             "type": "array"
-          },
-          "windows": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/Window"
-            },
-            "title": "Windows",
-            "type": "array"
-          },
-          "interval_seconds": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Interval Seconds"
-          },
-          "daily_times": {
-            "default": [],
-            "items": {
-              "format": "time",
-              "type": "string"
-            },
-            "title": "Daily Times",
-            "type": "array"
-          },
-          "run_seconds": {
-            "default": 300,
-            "title": "Run Seconds",
-            "type": "integer"
-          },
-          "result_seconds": {
-            "default": 60,
-            "title": "Result Seconds",
-            "type": "integer"
-          },
-          "plan_seconds": {
-            "default": 60,
-            "title": "Plan Seconds",
-            "type": "integer"
           }
         },
         "required": [
@@ -7242,7 +8315,8 @@
         "type": "object"
       },
       "Graph-Output": {
-        "description": "整图一次保存，整轮、实时结果和未发计划的最长时长分别以秒计。",
+        "additionalProperties": false,
+        "description": "整图保存的节点与连接。启动和数据连接有各自的目标约束。",
         "properties": {
           "nodes": {
             "items": {
@@ -7257,50 +8331,6 @@
             },
             "title": "Edges",
             "type": "array"
-          },
-          "windows": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/Window"
-            },
-            "title": "Windows",
-            "type": "array"
-          },
-          "interval_seconds": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Interval Seconds"
-          },
-          "daily_times": {
-            "default": [],
-            "items": {
-              "format": "time",
-              "type": "string"
-            },
-            "title": "Daily Times",
-            "type": "array"
-          },
-          "run_seconds": {
-            "default": 300,
-            "title": "Run Seconds",
-            "type": "integer"
-          },
-          "result_seconds": {
-            "default": 60,
-            "title": "Result Seconds",
-            "type": "integer"
-          },
-          "plan_seconds": {
-            "default": 60,
-            "title": "Plan Seconds",
-            "type": "integer"
           }
         },
         "required": [
@@ -7311,6 +8341,7 @@
         "type": "object"
       },
       "InputSpec": {
+        "additionalProperties": false,
         "description": "实际 K 线选择；window 为根数，递推时含显式固定的 W。",
         "properties": {
           "period": {
@@ -7399,6 +8430,40 @@
         "title": "Intent",
         "type": "object"
       },
+      "IntervalSchedule": {
+        "additionalProperties": false,
+        "description": "各窗口分别从起点对齐，固定间隔以秒计。",
+        "properties": {
+          "mode": {
+            "const": "interval",
+            "description": "交易日窗口内固定间隔",
+            "title": "Mode",
+            "type": "string"
+          },
+          "seconds": {
+            "description": "相邻格点间隔的正整数秒数",
+            "exclusiveMinimum": 0,
+            "title": "Seconds",
+            "type": "integer"
+          },
+          "windows": {
+            "description": "互不重叠的交易时间窗口",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleWindow"
+            },
+            "minItems": 1,
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "seconds",
+          "windows"
+        ],
+        "title": "IntervalSchedule",
+        "type": "object"
+      },
       "Lot": {
         "description": "余下批次与含费成本依据，归属导入批次不伪造本地成交。",
         "properties": {
@@ -7448,6 +8513,23 @@
           "fill_id"
         ],
         "title": "Lot",
+        "type": "object"
+      },
+      "ManualSchedule": {
+        "additionalProperties": false,
+        "description": "仅通过入口的立即运行命令启动。",
+        "properties": {
+          "mode": {
+            "const": "manual",
+            "description": "仅手动运行",
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "ManualSchedule",
         "type": "object"
       },
       "Member": {
@@ -7582,6 +8664,7 @@
         "type": "object"
       },
       "Node-Input": {
+        "additionalProperties": false,
         "description": "稳定节点标识、画布坐标及配置；坐标不决定优先级。",
         "properties": {
           "node_id": {
@@ -7615,6 +8698,7 @@
         "type": "object"
       },
       "Node-Output": {
+        "additionalProperties": false,
         "description": "稳定节点标识、画布坐标及配置；坐标不决定优先级。",
         "properties": {
           "node_id": {
@@ -7650,6 +8734,9 @@
       "NodeConfig-Input": {
         "anyOf": [
           {
+            "$ref": "#/components/schemas/TriggerNode"
+          },
+          {
             "$ref": "#/components/schemas/SourceNode"
           },
           {
@@ -7677,6 +8764,9 @@
       },
       "NodeConfig-Output": {
         "anyOf": [
+          {
+            "$ref": "#/components/schemas/TriggerNode"
+          },
           {
             "$ref": "#/components/schemas/SourceNode"
           },
@@ -8292,6 +9382,34 @@
         "title": "Page",
         "type": "object"
       },
+      "Page_EntryOverview_": {
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EntryOverview"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "title": "Refreshed At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "type": "object"
+      },
       "Page_ExternalTrade_": {
         "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。",
         "properties": {
@@ -8488,6 +9606,34 @@
         "title": "Page",
         "type": "object"
       },
+      "Page_PlanningSkip_": {
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlanningSkip"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "title": "Refreshed At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "type": "object"
+      },
       "Page_Position_": {
         "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。",
         "properties": {
@@ -8606,6 +9752,34 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/Run"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "title": "Refreshed At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "refreshed_at"
+        ],
+        "title": "Page",
+        "type": "object"
+      },
+      "Page_ScheduleSkip_": {
+        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduleSkip"
             },
             "title": "Items",
             "type": "array"
@@ -8866,6 +10040,380 @@
         "title": "Plan",
         "type": "object"
       },
+      "PlanCancellationConflict": {
+        "description": "拒绝取消计划时的状态。已有原单时附上事务内读到的原单，以便按原身份继续核对。",
+        "properties": {
+          "code": {
+            "enum": [
+              "invalid",
+              "not_found",
+              "revision_conflict",
+              "reference_conflict",
+              "busy",
+              "paused",
+              "unauthorized",
+              "expired",
+              "timeout",
+              "read_failed",
+              "unsupported",
+              "missing_input",
+              "history_short",
+              "warmup_short",
+              "division_by_zero",
+              "overflow",
+              "insufficient_assets",
+              "insufficient_evidence",
+              "commit_unknown",
+              "format_mismatch",
+              "blocked"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Workflow Id"
+          },
+          "expected_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Revision Id"
+          },
+          "current_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Current Revision Id"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Node Id"
+          },
+          "edge_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Edge Id"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Field"
+          },
+          "formula_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Formula Id"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Output"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Subject-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Line"
+          },
+          "column": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Column"
+          },
+          "function": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Function"
+          },
+          "parameter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Parameter"
+          },
+          "entry_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "发生问题的触发入口",
+            "title": "Entry Id"
+          },
+          "current_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "入口繁忙时指向正在运行的轮次",
+            "title": "Current Run Id"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "读取失败或不存在的工作流修订身份",
+            "title": "Revision Id"
+          },
+          "order": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Order"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "已经取得发送资格的原单及当前核对进度"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "PlanCancellationConflict",
+        "type": "object"
+      },
+      "PlanResources": {
+        "description": "同一查询时点的计划金额与可用资源，账户数据标明证据时间。",
+        "properties": {
+          "plan_amount": {
+            "description": "固定限价乘计划股数，单位元，未含费用",
+            "title": "Plan Amount",
+            "type": "string"
+          },
+          "unit_available_cash": {
+            "description": "归属现金扣除本单元在途买单预占，单位元",
+            "title": "Unit Available Cash",
+            "type": "string"
+          },
+          "unit_sellable_shares": {
+            "description": "本单元该证券当前可卖股数",
+            "title": "Unit Sellable Shares",
+            "type": "integer"
+          },
+          "available_slots": {
+            "description": "本单元剩余可用持股名额",
+            "title": "Available Slots",
+            "type": "integer"
+          },
+          "account_evidence_expired": {
+            "description": "已有快照超出同日五秒有效期或资源版本已失效",
+            "title": "Account Evidence Expired",
+            "type": "boolean"
+          },
+          "account_observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "账户快照采集时间，无快照时为空",
+            "title": "Account Observed At"
+          },
+          "account_available_cash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "账户扣除在途预占后的可用现金，单位元，证据不足时为空",
+            "title": "Account Available Cash"
+          },
+          "account_sellable_shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "账户扣除在途预占后该证券可卖股数，证据不足时为空",
+            "title": "Account Sellable Shares"
+          }
+        },
+        "required": [
+          "plan_amount",
+          "unit_available_cash",
+          "unit_sellable_shares",
+          "available_slots",
+          "account_evidence_expired",
+          "account_observed_at",
+          "account_available_cash",
+          "account_sellable_shares"
+        ],
+        "title": "PlanResources",
+        "type": "object"
+      },
+      "PlanningSkip": {
+        "description": "本批一项命中意图未生成计划的原因。阻挡身份固定到裁决时的计划或原单。",
+        "properties": {
+          "intent_id": {
+            "description": "本交易批次内被跳过的意图身份",
+            "title": "Intent Id",
+            "type": "string"
+          },
+          "reason": {
+            "description": "未生成计划的原因",
+            "title": "Reason",
+            "type": "string"
+          },
+          "blocking_plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "阻挡本意图的未发送计划身份",
+            "title": "Blocking Plan Id"
+          },
+          "blocking_order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "阻挡本意图的未决原单身份",
+            "title": "Blocking Order Id"
+          }
+        },
+        "required": [
+          "intent_id",
+          "reason",
+          "blocking_plan_id",
+          "blocking_order_id"
+        ],
+        "title": "PlanningSkip",
+        "type": "object"
+      },
       "Position": {
         "description": "一个单元一只证券的汇总份额；可卖量已扣数量预占。",
         "properties": {
@@ -8937,6 +10485,7 @@
         "type": "object"
       },
       "PositionsNode": {
+        "additionalProperties": false,
         "description": "读取所选单元的持仓，保留原归属。",
         "properties": {
           "kind": {
@@ -8997,6 +10546,7 @@
         "type": "object"
       },
       "Pricing-Input": {
+        "additionalProperties": false,
         "description": "盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。\n参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。",
         "properties": {
           "mode": {
@@ -9059,6 +10609,7 @@
         "type": "object"
       },
       "Pricing-Output": {
+        "additionalProperties": false,
         "description": "盘口档位 1 至 5、确定价格或参考量偏移；5 表示加 5%，不叠加滑点。\n参考价百分比偏移按 0.01 元四舍五入后再校验涨跌停边界。",
         "properties": {
           "mode": {
@@ -9298,6 +10849,45 @@
             ],
             "default": null,
             "title": "Parameter"
+          },
+          "entry_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "发生问题的触发入口",
+            "title": "Entry Id"
+          },
+          "current_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "入口繁忙时指向正在运行的轮次",
+            "title": "Current Run Id"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "读取失败或不存在的工作流修订身份",
+            "title": "Revision Id"
           }
         },
         "required": [
@@ -9332,6 +10922,15 @@
           },
           "use": {
             "$ref": "#/components/schemas/FormulaUse"
+          },
+          "entries": {
+            "default": [],
+            "description": "覆盖此引用的入口，未连接子图为空",
+            "items": {
+              "$ref": "#/components/schemas/EntryImpact"
+            },
+            "title": "Entries",
+            "type": "array"
           }
         },
         "required": [
@@ -9475,6 +11074,34 @@
             "title": "Revision Id",
             "type": "string"
           },
+          "entry_id": {
+            "description": "发起本轮的入口身份",
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "node_ids": {
+            "description": "本轮覆盖的数据节点，按拓扑序排列",
+            "items": {
+              "type": "string"
+            },
+            "title": "Node Ids",
+            "type": "array"
+          },
+          "run_seconds": {
+            "description": "接纳时固定的最长轮次秒数",
+            "title": "Run Seconds",
+            "type": "integer"
+          },
+          "result_seconds": {
+            "description": "接纳时固定的实时结果有效秒数",
+            "title": "Result Seconds",
+            "type": "integer"
+          },
+          "plan_seconds": {
+            "description": "接纳时固定的计划有效秒数",
+            "title": "Plan Seconds",
+            "type": "integer"
+          },
           "trigger_id": {
             "title": "Trigger Id",
             "type": "string"
@@ -9512,12 +11139,31 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "scheduled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "自动触发的预定整秒，手动轮次为空",
+            "title": "Scheduled At"
           }
         },
         "required": [
           "run_id",
           "workflow_id",
           "revision_id",
+          "entry_id",
+          "node_ids",
+          "run_seconds",
+          "result_seconds",
+          "plan_seconds",
           "trigger_id",
           "started_at",
           "deadline",
@@ -9545,7 +11191,63 @@
         "title": "SaveGraph",
         "type": "object"
       },
+      "SavedFormula": {
+        "description": "同一事务保存的定义及当时引用它的入口。",
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/Definition",
+            "description": "本次命令保存的公式定义"
+          },
+          "affected_entries": {
+            "description": "下一轮使用新公式快照的入口，按身份去重",
+            "items": {
+              "$ref": "#/components/schemas/EntryImpact"
+            },
+            "title": "Affected Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "definition",
+          "affected_entries"
+        ],
+        "title": "SavedFormula",
+        "type": "object"
+      },
+      "SavedRevision": {
+        "description": "保存命令的回执，记录相对预期修订发生变化的入口。",
+        "properties": {
+          "workflow_id": {
+            "title": "Workflow Id",
+            "type": "string"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/Graph-Output"
+          },
+          "affected_entries": {
+            "description": "按入口列出本次保存的影响",
+            "items": {
+              "$ref": "#/components/schemas/EntryImpact"
+            },
+            "title": "Affected Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "workflow_id",
+          "revision_id",
+          "graph",
+          "affected_entries"
+        ],
+        "title": "SavedRevision",
+        "type": "object"
+      },
       "ScalarCondition": {
+        "additionalProperties": false,
         "description": "对本路径最近一次排序的原分数或原名次作数值判断。",
         "properties": {
           "value": {
@@ -9573,6 +11275,93 @@
           "comparison"
         ],
         "title": "ScalarCondition",
+        "type": "object"
+      },
+      "ScheduleSkip": {
+        "description": "实际检查过的预定时刻及未接纳原因。",
+        "properties": {
+          "revision_id": {
+            "description": "检查时的工作流修订",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "scheduled_at": {
+            "description": "发生跳过的北京时间格点",
+            "format": "date-time",
+            "title": "Scheduled At",
+            "type": "string"
+          },
+          "checked_at": {
+            "description": "实际检查时间",
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "reason": {
+            "description": "入口忙、交易日未知、检查跨秒或接纳依据被拒绝",
+            "enum": [
+              "busy",
+              "calendar_unknown",
+              "check_elapsed",
+              "rejected"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "current_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当时占用入口的轮次",
+            "title": "Current Run Id"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "固定接纳依据失败的具体原因",
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "revision_id",
+          "scheduled_at",
+          "checked_at",
+          "reason",
+          "current_run_id"
+        ],
+        "title": "ScheduleSkip",
+        "type": "object"
+      },
+      "ScheduleWindow": {
+        "additionalProperties": false,
+        "description": "同一交易日内左闭右开的北京时间窗口。",
+        "properties": {
+          "start": {
+            "$ref": "#/components/schemas/BeijingTime",
+            "description": "起点（含），格式为 HH:MM:SS"
+          },
+          "end": {
+            "$ref": "#/components/schemas/BeijingTime",
+            "description": "终点（不含），格式为 HH:MM:SS"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "ScheduleWindow",
         "type": "object"
       },
       "Security-Input": {
@@ -9623,6 +11412,7 @@
         "type": "object"
       },
       "SellNode-Input": {
+        "additionalProperties": false,
         "description": "终止持仓路径，意图沿用原单元。",
         "properties": {
           "kind": {
@@ -9642,6 +11432,7 @@
         "type": "object"
       },
       "SellNode-Output": {
+        "additionalProperties": false,
         "description": "终止持仓路径，意图沿用原单元。",
         "properties": {
           "kind": {
@@ -9727,6 +11518,7 @@
         "type": "object"
       },
       "SetNode": {
+        "additionalProperties": false,
         "description": "集合运算；差集明确主输入节点。",
         "properties": {
           "kind": {
@@ -9771,6 +11563,7 @@
         "type": "string"
       },
       "SortNode": {
+        "additionalProperties": false,
         "description": "单项、逐条件或当前完整集合归一化加权。",
         "properties": {
           "kind": {
@@ -9804,6 +11597,7 @@
         "type": "object"
       },
       "SortTerm": {
+        "additionalProperties": false,
         "description": "排序因子、方向和非负权重；权重为零不触发计算。",
         "properties": {
           "use": {
@@ -9831,6 +11625,7 @@
         "type": "object"
       },
       "SourceNode": {
+        "additionalProperties": false,
         "description": "选择外部策略；发布、计批及轮询规则由来源模块管理。",
         "properties": {
           "kind": {
@@ -9934,6 +11729,7 @@
         ]
       },
       "TakeNode": {
+        "additionalProperties": false,
         "description": "按当前顺序取前 count 项。",
         "properties": {
           "kind": {
@@ -10209,6 +12005,7 @@
         "type": "object"
       },
       "TradeRule-Input": {
+        "additionalProperties": false,
         "description": "主节点确定优先级、确认方式、定价和允许时段，卖出不改变持仓归属。",
         "properties": {
           "priority": {
@@ -10251,6 +12048,7 @@
         "type": "object"
       },
       "TradeRule-Output": {
+        "additionalProperties": false,
         "description": "主节点确定优先级、确认方式、定价和允许时段，卖出不改变持仓归属。",
         "properties": {
           "priority": {
@@ -10366,6 +12164,54 @@
         "title": "Trigger",
         "type": "object"
       },
+      "TriggerNode": {
+        "additionalProperties": false,
+        "description": "配置启动条件的入口，节点身份跨修订保持。",
+        "properties": {
+          "kind": {
+            "const": "trigger",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "画布显示的入口名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/EntrySchedule",
+            "description": "入口独立调度规则"
+          },
+          "run_seconds": {
+            "default": 300,
+            "description": "从实际接纳起算的最长轮次秒数",
+            "exclusiveMinimum": 0,
+            "title": "Run Seconds",
+            "type": "integer"
+          },
+          "result_seconds": {
+            "default": 60,
+            "description": "从实时证据采集时点起算的有效秒数",
+            "exclusiveMinimum": 0,
+            "title": "Result Seconds",
+            "type": "integer"
+          },
+          "plan_seconds": {
+            "default": 60,
+            "description": "从计划生成起算的有效秒数，受更早的输入和轮次截止限制",
+            "exclusiveMinimum": 0,
+            "title": "Plan Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "schedule"
+        ],
+        "title": "TriggerNode",
+        "type": "object"
+      },
       "Unassigned": {
         "additionalProperties": false,
         "description": "尚未归属的资产及外部账户差异。",
@@ -10411,6 +12257,29 @@
           "differences"
         ],
         "title": "Unassigned",
+        "type": "object"
+      },
+      "UncheckedRange": {
+        "description": "宿主两次检查之间实际未经调度的整秒区间，不推断逐次跳过。",
+        "properties": {
+          "start": {
+            "description": "第一个未经检查的整秒（含）",
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "end": {
+            "description": "检查恢复的边界（不含）",
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "UncheckedRange",
         "type": "object"
       },
       "Unit": {
@@ -10502,27 +12371,6 @@
           "valid"
         ],
         "title": "Validation",
-        "type": "object"
-      },
-      "Window": {
-        "description": "北京时间左闭右开窗口。",
-        "properties": {
-          "start": {
-            "format": "time",
-            "title": "Start",
-            "type": "string"
-          },
-          "end": {
-            "format": "time",
-            "title": "End",
-            "type": "string"
-          }
-        },
-        "required": [
-          "start",
-          "end"
-        ],
-        "title": "Window",
         "type": "object"
       },
       "Workflow": {
