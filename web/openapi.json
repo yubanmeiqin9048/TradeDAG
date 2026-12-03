@@ -10132,7 +10132,8 @@
           },
           "resource_revision": {
             "type": "integer",
-            "title": "Resource Revision"
+            "title": "Resource Revision",
+            "description": "采集前的本地资源版本；成交入账或预占释放后旧版本证据失效"
           },
           "order_freezes": {
             "items": {

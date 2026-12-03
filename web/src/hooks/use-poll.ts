@@ -22,7 +22,7 @@ export function pollInterval(now: Date): number {
 }
 
 export interface PollOptions {
-  /** 设为 false 时只在进入页面和显式刷新时读取，不安排定时请求。 */
+  /** 设为 false 时不安排定时请求；首次读取、显式刷新和已订阅的实时事件仍会触发读取。 */
   polling?: boolean;
   /**
    * 订阅的变更主题。SSE 连接可用时本查询停止周期轮询，只在这些主题变更或连接恢复时重读；

@@ -1347,7 +1347,10 @@ export interface components {
             holdings: components["schemas"]["AccountHolding"][];
             /** Frozen Cash */
             frozen_cash: string | null;
-            /** Resource Revision */
+            /**
+             * Resource Revision
+             * @description 采集前的本地资源版本；成交入账或预占释放后旧版本证据失效
+             */
             resource_revision: number;
             /**
              * Order Freezes

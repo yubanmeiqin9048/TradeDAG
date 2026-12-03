@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from sqlite3 import Connection
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
-from pydantic import ConfigDict, with_config
+from pydantic import ConfigDict, Field, with_config
 
 from .common import PositionKey, Security, Side
 from .formulas import PositionContext
@@ -163,7 +163,7 @@ class AccountSnapshot:
     available_cash: Decimal | None
     holdings: tuple[AccountHolding, ...]
     frozen_cash: Decimal | None
-    resource_revision: int
+    resource_revision: Annotated[int, Field(description="采集前的本地资源版本；成交入账或预占释放后旧版本证据失效")]
     order_freezes: tuple[AccountFreeze, ...] = ()
 
     def is_fresh(self, now: datetime) -> bool:

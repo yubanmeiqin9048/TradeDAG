@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 
+import type { Backup, BackupEntry, Page, TerminalView } from "@/api/workbench";
+
 import { SystemPage } from "./system";
 
 afterEach(() => {
@@ -12,7 +14,8 @@ it("备份只在进入、创建及手动刷新时读取，校验失败覆盖成�
   vi.setSystemTime(new Date("2026-12-03T02:30:00Z"));
   let reads = 0;
   let verifies = 0;
-  const backup = { backup_id: "a".repeat(32), store_id: "store", format: "workbench-backup-v1", problem: null };
+  const backup = { backup_id: "a".repeat(32), store_id: "store", format: "trading.workbench.backup/1" } satisfies Backup;
+  const entry = { ...backup, problem: null } satisfies BackupEntry;
   vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
     const path = new URL(input, "http://localhost").pathname;
     let data: unknown = [];
@@ -21,14 +24,17 @@ it("备份只在进入、创建及手动刷新时读取，校验失败覆盖成�
       if (options?.method === "POST") data = backup;
       else {
         reads += 1;
-        data = { items: [backup], total: 1, offset: 0, limit: 20 };
+        data = { items: [entry], total: 1, refreshed_at: new Date().toISOString() } satisfies Page<BackupEntry>;
       }
     } else if (path.endsWith("/verify")) {
       verifies += 1;
-      status = verifies === 1 ? 200 : 409;
+      status = verifies === 1 ? 200 : 422;
       data = verifies === 1 ? backup : { code: "format_mismatch", message: "备份内容不完整" };
     } else if (path.endsWith("/terminal")) {
-      data = { configuration: { plugin_id: "xiadan", values: {} }, plugins: [], state: "limited", restart_required: false };
+      data = {
+        configuration: { plugin_id: "xiadan", values: {} }, plugins: [], state: "limited",
+        reason: "未找到终端插件", checked_at: null, restart_required: false,
+      } satisfies TerminalView;
     }
     return new Response(JSON.stringify(data), { status });
   }));
