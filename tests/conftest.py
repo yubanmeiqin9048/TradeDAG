@@ -17,6 +17,7 @@ from contracts.ledger import Ledger
 from scheduler.service import WorkflowService
 from scheduler.store import create_tables
 from storage.workbench import WorkbenchDatabase
+from tests.market_fake import configure_batches
 
 
 @pytest.fixture
@@ -40,6 +41,7 @@ def workflow_setup(
         s, d, "ready", (), clock.now(), deadline, snapshot_id=f"source-{s}"
     )
     market.trading_day.return_value = "open"
+    configure_batches(market)
     service = WorkflowService(db, sources, market, formulas, ledger, execution, clock)
     yield service, db, sources, market, formulas, ledger, execution, clock
     service.close()

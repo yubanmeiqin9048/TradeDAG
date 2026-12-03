@@ -4,18 +4,19 @@
 
 import math
 import operator
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
-from statistics import stdev
+from itertools import repeat
+from typing import overload
 
 from contracts.common import PositionKey, Problem, Rejected
 from contracts.data import Bar
 from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse
 
 from .language import CURRENT, FACTS, HISTORY, POSITION, TEXT_FUNCTIONS, Expr
+from .rolling import Cell, longcross, rolling
 from .validation import Selection, select
 
-type Cell = float | Problem
 BINARY: dict[str, Callable[[float, float], float]] = {
     "OR": lambda a, b: bool(a or b),
     "+": operator.add,
@@ -42,6 +43,31 @@ UNARY: dict[str, Callable[[float], float]] = {
 }
 
 
+class _Constant(Sequence[Cell]):
+    def __init__(self, value: Cell, width: int) -> None:
+        self.value = value
+        self.width = width
+
+    def __len__(self) -> int:
+        return self.width
+
+    def __iter__(self) -> Iterator[Cell]:
+        return repeat(self.value, self.width)
+
+    @overload
+    def __getitem__(self, index: int) -> Cell: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> Sequence[Cell]: ...
+
+    def __getitem__(self, index: int | slice) -> Cell | Sequence[Cell]:
+        if isinstance(index, slice):
+            return _Constant(self.value, len(range(*index.indices(self.width))))
+        if not -self.width <= index < self.width:
+            raise IndexError(index)
+        return self.value
+
+
 def _invalid(cells: Sequence[Cell]) -> Problem | None:
     # 缺行情字段是依赖读取失败，不能被同一子表达式的除零遮盖，再由外层 IF 忽略。
     first = None
@@ -56,26 +82,77 @@ def _invalid(cells: Sequence[Cell]) -> Problem | None:
 def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem) -> list[Cell]:
     op = node.op
     first = args[0]
+    if op in {"MA", "COUNT", "HHV", "LLV", "STD"} or (
+        op == "SUM" and node.args[1].value is not None and node.args[1].value > 0
+    ):
+        return rolling(op, first, int(node.args[1].value or 0), where)
+    if op == "LONGCROSS":
+        return longcross(first, args[1], int(node.args[2].value or 0), where)
     result: list[Cell] = []
     warmup = replace(where, code="warmup_short", message="尚无完整前置窗口")
     zero = replace(where, code="division_by_zero", message="除数为零")
     overflow = replace(where, code="overflow", message="双精度结果不是有限值")
+    # 运算分派放在序列循环外；正常数值直接计算，不为每格构造 row 和 numbers。
+    if op in BINARY:
+        operation = BINARY[op]
+        for left, right in zip(first, args[1], strict=True):
+            if isinstance(left, Problem) or isinstance(right, Problem):
+                result.append(_invalid((left, right)) or where)
+                continue
+            try:
+                value = float(operation(left, right))
+                result.append(value if math.isfinite(value) else overflow)
+            except ZeroDivisionError:
+                result.append(zero)
+        return result
+    if op in UNARY:
+        unary_operation = UNARY[op]
+        for cell in first:
+            if isinstance(cell, Problem):
+                result.append(cell)
+            else:
+                value = float(unary_operation(cell))
+                result.append(value if math.isfinite(value) else overflow)
+        return result
+    if op == "REF":
+        n = int(node.args[1].value or 0)
+        return [warmup] * min(n, width) + list(first[: max(0, width - n)])
+    if op in {"EMA", "SMA"}:
+        n = float(node.args[1].value or 0)
+        m = float(node.args[2].value or 0) if op == "SMA" else 0
+        alpha = 2 / (n + 1)
+        seeded = False
+        for cell in first:
+            if not seeded or isinstance(cell, Problem):
+                value = cell
+                seeded |= isinstance(cell, float)
+            else:
+                previous = result[-1]
+                value = (
+                    previous
+                    if isinstance(previous, Problem)
+                    else ((m * cell + (n - m) * previous) / n if op == "SMA" else alpha * cell + (1 - alpha) * previous)
+                )
+            result.append(overflow if isinstance(value, float) and not math.isfinite(value) else value)
+        return result
+    if op == "IF":
+        for condition, yes, no in zip(*args, strict=True):
+            if isinstance(condition, Problem) or isinstance(yes, Problem) or isinstance(no, Problem):
+                missing = next(
+                    (v for v in (condition, yes, no) if isinstance(v, Problem) and v.code == "missing_input"), None
+                )
+                value = missing or (condition if isinstance(condition, Problem) else yes if condition else no)
+            else:
+                value = yes if condition else no
+            result.append(value)
+        return result
     seeded = False
     total: Cell = 0.0
     first_valid: int | None = None
     for i in range(width):
         row = [arg[i] for arg in args]
-        if op == "IF":
-            cond, yes, no = row
-            value = next(
-                (v for v in row if isinstance(v, Problem) and v.code == "missing_input"),
-                cond if isinstance(cond, Problem) else yes if cond else no,
-            )
-        elif op == "CONST":
+        if op == "CONST":
             value = first[-1]
-        elif op == "REF":
-            n = int(node.args[1].value or 0)
-            value = first[i - n] if i >= n else warmup
         elif op == "BARSCOUNT":
             current = row[0]
             previous = result[-1] if result else 0.0
@@ -107,21 +184,6 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
                 n = int(period)
                 values = first[i + 1 - n : i + 1] if i + 1 >= n else [*first[: i + 1], warmup]
                 value = _invalid(values) or sum(v for v in values if isinstance(v, float))
-        elif op == "LONGCROSS":
-            n = int(node.args[2].value or 0)
-            values = [*first[i - n : i + 1], *args[1][i - n : i + 1]] if i >= n else [warmup]
-            invalid = _invalid(values)
-            if invalid:
-                value = invalid
-            else:
-                numbers = [v for v in values if isinstance(v, float)]
-                left, right = numbers[: n + 1], numbers[n + 1 :]
-                value = float(
-                    left[-1] > right[-1]
-                    and all(
-                        left_value < right_value for left_value, right_value in zip(left[:-1], right[:-1], strict=True)
-                    )
-                )
         elif op == "BETWEEN":
             invalid = _invalid(row)
             if invalid:
@@ -129,54 +191,17 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
             else:
                 current, lower, upper = [v for v in row if isinstance(v, float)]
                 value = float(min(lower, upper) <= current <= max(lower, upper))
-        elif op in {"MA", "COUNT", "HHV", "LLV", "CROSS", "STD"}:
-            if op == "CROSS":
-                values = [*row, first[i - 1], args[1][i - 1]] if i else [warmup]
-            else:
-                n = int(node.args[1].value or 0)
-                values = first[i + 1 - n : i + 1] if i + 1 >= n else [*first[: i + 1], warmup]
+        elif op == "CROSS":
+            values = [*row, first[i - 1], args[1][i - 1]] if i else [warmup]
             invalid = _invalid(values)
             if invalid:
                 value = invalid
             else:
                 numbers = [v for v in values if isinstance(v, float)]
-                if op == "CROSS":
-                    a, b, prev_a, prev_b = numbers
-                    value = float(a > b and prev_a <= prev_b)
-                elif op == "MA":
-                    value = sum(numbers) / len(numbers)
-                elif op == "COUNT":
-                    value = float(sum(bool(v) for v in numbers))
-                elif op == "HHV":
-                    value = max(numbers)
-                elif op == "STD":
-                    value = stdev(numbers)
-                else:
-                    value = min(numbers)
-        elif op in {"EMA", "SMA"}:
-            x = row[0]
-            if not seeded or isinstance(x, Problem):
-                value = x
-                seeded |= isinstance(x, float)
-            else:
-                prev = result[-1]
-                n = float(node.args[1].value or 0)
-                m = float(node.args[2].value or 0) if op == "SMA" else 0
-                value = (
-                    prev
-                    if isinstance(prev, Problem)
-                    else ((m * x + (n - m) * prev) / n if op == "SMA" else (2 / (n + 1)) * x + (1 - 2 / (n + 1)) * prev)
-                )
+                a, b, prev_a, prev_b = numbers
+                value = float(a > b and prev_a <= prev_b)
         else:
-            invalid = _invalid(row)
-            if invalid:
-                value = invalid
-            else:
-                numbers = [v for v in row if isinstance(v, float)]
-                try:
-                    value = float(UNARY[op](numbers[0])) if op in UNARY else float(BINARY[op](numbers[0], numbers[1]))
-                except ZeroDivisionError:
-                    value = zero
+            raise AssertionError(f"未实现的运算 {op}")
         result.append(overflow if isinstance(value, float) and not math.isfinite(value) else value)
     return result
 
@@ -266,8 +291,12 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, floa
         member_failures = {"missing_input", "expired", "history_short", "warmup_short"}
         raise Rejected(next((p for p in problems if p.code not in member_failures), problems[0]))
     security = inputs.subject.security if isinstance(inputs.subject, PositionKey) else inputs.subject
+    # 先验证完整输入，再裁剪纯有限窗口的计算范围；递推与累计依赖仍保留全部 W 根。
+    required = max(plan.deps.minimum_bars for plan in plans.values())
+    bars = bars[-required:] if required else ()
     width = len(bars) or 1
     memo: dict[Expr, Sequence[Cell]] = {}
+    fields: dict[str, tuple[Sequence[Cell], bool]] = {}
 
     def series(node: Expr) -> Sequence[Cell]:
         if node in memo:
@@ -283,14 +312,17 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, floa
             function=node.op,
         )
         if node.op in HISTORY:
-            values: list[Cell] = []
-            for bar in bars:
-                v = getattr(bar, HISTORY[node.op])
-                values.append(
-                    float(v) / (100 if HISTORY[node.op] == "volume_shares" else 1)
-                    if v is not None and math.isfinite(v)
-                    else where
-                )
+            field = HISTORY[node.op]
+            if field not in fields:
+                divisor = 100 if field == "volume_shares" else 1
+                column: Sequence[Cell] = [
+                    float(v) / divisor if (v := getattr(bar, field)) is not None and math.isfinite(v) else where
+                    for bar in bars
+                ]
+                fields[field] = column, any(isinstance(v, Problem) for v in column)
+            column, has_missing = fields[field]
+            # 正常列直接共享；错误列重新绑定表达式位置，避免别名改变错误行列。
+            values: Sequence[Cell] = [where if isinstance(v, Problem) else v for v in column] if has_missing else column
         elif node.op in FACTS:
             field = FACTS[node.op]
             facts = inputs.facts
@@ -300,7 +332,7 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, floa
             if v is None or not math.isfinite(v) or v <= 0:
                 raise Rejected(replace(where, field=field))
             # CAPITAL/TOTALCAPITAL 与 VOL 均以手为单位，行情合同中的股本以股为单位。
-            values = [float(v / 100) for _ in range(width)]
+            values = _Constant(float(v / 100), width)
         elif node.op.partition(":")[0] in TEXT_FUNCTIONS:
             function, _, text = node.op.partition(":")
             if function == "CODELIKE":
@@ -310,7 +342,7 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, floa
                 if not name:
                     raise Rejected(replace(where, field="name"))
                 matched = text in name if function == "NAMEINCLUDE" else name.startswith(text)
-            values = [float(matched) for _ in range(width)]
+            values = _Constant(float(matched), width)
         elif node.op in CURRENT or node.op in POSITION:
             field = (CURRENT | POSITION)[node.op]
             v = getattr(inputs.current if node.op in CURRENT else inputs.position, field)
@@ -318,11 +350,17 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, floa
                 raise Rejected(replace(where, field=field))
             # DYNAINFO(8) 用手，(14) 用比例；合同用股和百分数，持仓收益率仍用百分数。
             value = float(v / 100) if node.op in {"DYNAINFO(8)", "DYNAINFO(14)"} else float(v)
-            values = [value for _ in range(width)]
+            values = _Constant(value, width)
         elif node.value is not None:
-            values = [float(node.value) for _ in range(width)]
+            values = _Constant(float(node.value), width)
         else:
-            values = _compute(node, [series(arg) for arg in node.args], width, where)
+            args = [series(arg) for arg in node.args]
+            if node.op == "CONST":
+                values = _Constant(args[0][-1], width)
+            elif node.op in {*BINARY, *UNARY, "IF", "BETWEEN"} and all(isinstance(arg, _Constant) for arg in args):
+                values = _Constant(_compute(node, [arg[:1] for arg in args], 1, where)[0], width)
+            else:
+                values = _compute(node, args, width, where)
         memo[node] = values
         return values
 

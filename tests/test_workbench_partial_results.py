@@ -26,6 +26,7 @@ from factors.validation import dependencies, select
 from scheduler.calculation import Evidence, calculate
 from scheduler.collections import combine
 from scheduler.store import dump, load
+from tests.market_fake import configure_batches
 from tests.test_workbench_formula_engine import NOW, expression
 from tests.test_workbench_workflows_calculation import SEC, _filters, _n, _snap
 from tests.test_workbench_workflows_service import _finished, _ready
@@ -266,6 +267,7 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
     service = Mock()
     service.clock.now.return_value = NOW + timedelta(seconds=60 if expiry == "queue" else 59)
     service.market.quote.side_effect = lambda security, deadline: quotes[security]
+    configure_batches(service.market)
     service.formulas.dependencies.side_effect = lambda definition, use: dependencies(select(definition, use))
 
     def compute(snap, inputs):

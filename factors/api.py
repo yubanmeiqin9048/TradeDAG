@@ -16,7 +16,6 @@ from contracts.ledger import Ledger
 from management.workbench_forms import Preset, Trial, TrialValue, Validation
 from management.workbench_http import Key
 
-from .language import FINANCIAL_FIELDS
 from .service import FormulaService
 from .validation import dependencies, select, validate_definition
 
@@ -65,13 +64,13 @@ def trial_formula(
         deadline = now + timedelta(seconds=60)
         facts = None
         if deps.fact_fields:
-            facts = (
-                market.facts(sec, deadline, financial=True)
-                if set(deps.fact_fields) & FINANCIAL_FIELDS
-                else market.facts(sec, deadline)
-            )
+            facts = market.facts_many((sec,), deadline, fields=deps.fact_fields)[sec]
+            if isinstance(facts, Problem):
+                raise Rejected(facts)
         history = market.history(sec, use.inputs, now, deadline) if deps.minimum_bars else None
-        current = market.quote(sec, deadline) if deps.current_fields else None
+        current = market.quote_many((sec,), deadline, fields=deps.current_fields)[sec] if deps.current_fields else None
+        if isinstance(current, Problem):
+            raise Rejected(current)
         position = None
         as_of = clock.now().astimezone(ZoneInfo("Asia/Shanghai")).date()
         if facts and (

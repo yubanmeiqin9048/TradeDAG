@@ -24,6 +24,7 @@ from scheduler.collections import evaluate_conditions
 from scheduler.commands import WorkflowCommands
 from scheduler.store import dump
 from storage.workbench import WorkbenchDatabase
+from tests.market_fake import configure_batches
 from tests.test_workbench_formula_engine import NOW, SECURITY, STAMP, expression, fixture
 from tests.test_workbench_formula_store import ReferencesView
 
@@ -389,6 +390,7 @@ def test_workflow_collects_selected_name_or_capital_dependencies(key, output, fi
     service.formulas.dependencies.side_effect = lambda d, u: dependencies(select(d, u))
     service.formulas.evaluate.side_effect = evaluate
     service.market = Mock(spec_set=MarketData)
+    configure_batches(service.market)
     service.market.history.return_value = inputs.history
     service.market.facts.return_value = inputs.facts
     member = Member(SECURITY, (), {}, (), None, None, None, None)
@@ -416,6 +418,7 @@ def test_trial_collects_capital_and_reports_financial_evidence():
 
     snapshot, inputs = prepared("range", "总市值")
     market = Mock(spec_set=MarketData)
+    configure_batches(market)
     market.facts.return_value = inputs.facts
     market.quote.return_value = inputs.current
     clock = Mock()

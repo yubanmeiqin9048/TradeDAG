@@ -5,8 +5,10 @@
 import math
 import re
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 from contracts.common import Problem, Rejected
+from contracts.data import InputSpec
 from contracts.formulas import Definition, Dependencies, FormulaUse
 
 from .language import CURRENT, FACTS, HISTORY, IDENT, POSITION, RESERVED, TEXT_FUNCTIONS, Expr, _Parser
@@ -141,13 +143,33 @@ def validate_definition(definition: Definition) -> None:
 
 def select(definition: Definition, use: FormulaUse) -> dict[str, Selection]:
     """
-    编译一次并校验全部选定输出，保留共同的表达式节点；未选择的输出不引入输入依赖。
+    按完整定义和引用复用有界编译计划；返回独立映射，不缓存输入、结果或成员错误。
     """
+    parameters = tuple(sorted(use.parameters.items()))
+    # bool 与整数、整数与浮点的哈希可能相等，缓存命中不能绕过原来的类型校验。
+    value_types = (
+        type(use.inputs.window),
+        type(use.inputs.include_in_progress),
+        *(type(v) for _, v in parameters),
+        *(type(v) for p in definition.parameters for v in (p.minimum, p.default, p.maximum)),
+    )
+    return dict(_selected(definition, use.formula_id, use.outputs, parameters, use.inputs, value_types))
+
+
+@lru_cache(maxsize=256)
+def _selected(
+    definition: Definition,
+    formula_id: str,
+    names: tuple[str, ...],
+    parameters: tuple[tuple[str, float], ...],
+    inputs: InputSpec,
+    value_types: tuple[type, ...],
+) -> tuple[tuple[str, Selection], ...]:
+    use = FormulaUse(formula_id, names, dict(parameters), inputs)
     outputs, info = _compile(definition, use.parameters)
-    names = use.outputs
     if not names or len(set(names)) != len(names):
         raise Rejected(Problem("invalid", "须选择至少一个且不重复的输出", formula_id=use.formula_id, field="outputs"))
-    return {name: _select(definition, use, name, outputs, info) for name in names}
+    return tuple((name, _select(definition, use, name, outputs, info)) for name in names)
 
 
 def dependencies(plans: dict[str, Selection]) -> Dependencies:

@@ -168,8 +168,11 @@ def test_fixed_historical_cutoff_refreshes_next_day_without_mutating_prior_or_tr
 
 
 def test_bounded_cache_eviction_never_mutates_previously_delivered_bars():
+    from market.history import SeriesReader
+
     clock, client, bars, calls, _ = setup("day", "none", count=1)
     market = EltdxMarket(clock, client=client)
+    market._history = SeriesReader(client, clock, cache_bytes=64 * 1024)
     spec = InputSpec("day", "none", False, 1)
     first_cutoff = clock.at - timedelta(days=100)
     bars.append(bar(first_cutoff - timedelta(days=1)))

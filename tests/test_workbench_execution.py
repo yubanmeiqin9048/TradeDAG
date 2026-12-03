@@ -56,6 +56,22 @@ class Market(MarketData):
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
         return SecurityFacts(security, self.stamp("状态"), "股票", True, False, False)
 
+    def quote_many(
+        self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
+    ) -> dict[Security, Quote | Problem]:
+        """
+        提供与单证券相同的固定报价。
+        """
+        return {security: self.quote(security, deadline) for security in securities}
+
+    def facts_many(
+        self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
+    ) -> dict[Security, SecurityFacts | Problem]:
+        """
+        提供与单证券相同的辅助事实。
+        """
+        return {security: self.facts(security, deadline) for security in securities}
+
 
 class Books(Ledger):
     config = UnitConfig("甲", 3, "equal_batch")

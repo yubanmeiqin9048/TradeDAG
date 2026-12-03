@@ -84,12 +84,17 @@ def evaluate_conditions(
     """
     判断全部条件再合取或析取；不可计算不是条件为假。
     """
+    bindings = [
+        (item, snapshots[dump(item.use)].snapshot_id if isinstance(item, FormulaCondition) else None)
+        for item in c.conditions
+    ]
     result = []
     for m in rows:
         checks = []
-        for item in c.conditions:
+        for item, snapshot_id in bindings:
             if isinstance(item, FormulaCondition):
-                values = m.outputs[snapshots[dump(item.use)].snapshot_id]
+                assert snapshot_id is not None
+                values = m.outputs[snapshot_id]
                 matches = [_test(item.comparisons[name], values[name]) for name in item.use.outputs]
                 checks.append(all(matches) if item.combine == "all" else any(matches))
             else:

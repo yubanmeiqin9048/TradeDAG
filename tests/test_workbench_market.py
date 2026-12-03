@@ -248,8 +248,8 @@ def test_dynainfo_trial_preserves_required_quote_failure_after_cache_reuse(failu
         assert market.quote(STOCK, END) is first
         assert market.quote(STOCK, END).problems == first.problems
     else:
-        # 盘口失败不具备缓存条件，试算直接消费这次固定的报价。
-        market = Mock(quote=Mock(return_value=first))
+        # 因子不依赖盘口，盘口失败不妨碍复用仍有效的报价和涨停价。
+        assert market.quote_many((STOCK,), END, fields=("last", "upper_limit"))[STOCK] is first
 
     def trial(code: int) -> float:
         snapshot, _ = expression(f"结果:DYNAINFO({code});")

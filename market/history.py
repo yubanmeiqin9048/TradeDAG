@@ -2,6 +2,7 @@
 按请求时点从 eltdx 原生分页读取实际 K 线；仅按已知交易时段判定完成，不依赖日历覆盖。
 """
 
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
@@ -69,11 +70,16 @@ class SeriesReader:
     在行情请求槽内调用，按完整所需窗口读取或拒绝，不能返回半页当作计算成功。
     """
 
-    def __init__(self, client: Any, clock: Clock) -> None:
+    def __init__(self, client: Any, clock: Clock, *, cache_bytes: int = 64 * 1024 * 1024) -> None:
         self._client = client
         self._clock = clock
-        self._ranges = Cache[tuple[Security, InputSpec, date, int, bool], History](32)
-        self._latest = Cache[tuple[Security, InputSpec], tuple[datetime, History]](32)
+        # 每根按 1 KiB 保守估算 Decimal、日期和容器成本；两处引用也分别计入预算。
+        self._ranges = Cache[tuple[Security, InputSpec, date, int, bool], History](
+            4096, max_weight=cache_bytes * 3 // 4, weight=lambda h: 512 + len(h.bars) * 1024
+        )
+        self._latest = Cache[tuple[Security, InputSpec], tuple[datetime, History]](
+            4096, max_weight=cache_bytes // 4, weight=lambda item: 512 + len(item[1].bars) * 1024
+        )
 
     def collect(self, security: Security, spec: InputSpec, as_of: datetime, refresh: bool, budget: Budget) -> History:
         """
@@ -91,23 +97,31 @@ class SeriesReader:
             raise Rejected(Problem("invalid", "K 线输入规范或截止时点无效。", subject=security))
         as_of = as_of.astimezone(BEIJING)
         bucket, active = _cutoff(as_of, spec)
-        key = (security, spec, as_of.date(), bucket, active)
+        # 同口径、同截止桶只保存最大已读窗口；交付时仍使用调用方原来的 InputSpec。
+        scope = replace(spec, window=0)
+        key = (security, scope, as_of.date(), bucket, active)
         cached = self._ranges.get(key)
         day = self._clock.now().astimezone(BEIJING).date()
         if (
             not refresh
             and cached
+            and len(cached.bars) >= spec.window
             and cached.stamp.trading_date == day
             and (not active or fresh(self._clock, cached.stamp))
         ):
-            return cached
+            return cached if cached.spec == spec else replace(cached, spec=spec, bars=cached.bars[-spec.window :])
         prefix: tuple[Bar, ...] = ()
         boundary = None
         target = spec.window
-        prior = self._latest.get((security, spec))
+        prior = self._latest.get((security, scope))
         if prior and not refresh and spec.adjustment == "none" and not spec.include_in_progress:
             cutoff, previous = prior
-            if previous.stamp.trading_date == day and cutoff.date() == as_of.date() and cutoff < as_of:
+            if (
+                previous.stamp.trading_date == day
+                and cutoff.date() == as_of.date()
+                and cutoff < as_of
+                and len(previous.bars) >= spec.window
+            ):
                 delta = bucket - _cutoff(cutoff, spec)[0]
                 if 0 < delta < spec.window:
                     prefix, boundary, target = previous.bars, cutoff, delta
@@ -163,7 +177,6 @@ class SeriesReader:
         if rows and not rows[-1].complete and not fresh(self._clock, evidence):
             raise Rejected(Problem("expired", "进行中 K 线已过期。", subject=security))
         result = History(security, spec, evidence, (prefix + tuple(rows))[-spec.window :])
-        if spec.window <= 4096:
-            self._ranges.put(key, result)
-            self._latest.put((security, spec), (as_of, result))
+        self._ranges.put(key, result)
+        self._latest.put((security, scope), (as_of, result))
         return result

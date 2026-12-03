@@ -163,6 +163,22 @@ class MarketData(Protocol):
     """
 
     def quote(self, security: Security, deadline: datetime) -> Quote: ...
+    def quote_many(
+        self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
+    ) -> dict[Security, Quote | Problem]:
+        """
+        按因子字段批量固定快照，不读盘口；缺证券逐项返回 Problem，公共读取失败抛 Rejected。
+        """
+        ...
+
+    def facts_many(
+        self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
+    ) -> dict[Security, SecurityFacts | Problem]:
+        """
+        按因子所需名称及股本批量读取；不附带停牌请求，缺证券与公共失败分别表达。
+        """
+        ...
+
     def history(
         self, security: Security, spec: InputSpec, as_of: datetime, deadline: datetime, *, refresh: bool = False
     ) -> History: ...

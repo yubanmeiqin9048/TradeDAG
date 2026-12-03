@@ -421,6 +421,7 @@ def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
     from factors.api import trial_formula
     from factors.service import FormulaService
     from management.workbench_forms import Trial
+    from tests.market_fake import configure_batches
 
     ledger, db, facts = desk
     uid = ledger.create_unit(CONFIG, "A").unit_id
@@ -432,6 +433,7 @@ def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
     monkeypatch.setattr(facts, "held_days", unknown)
     service = FormulaService(db, Mock())
     market = Mock(spec=MarketData)
+    configure_batches(market)
     market.quote.return_value = Quote(
         STOCK, Stamp("q", NOW, None, NOW.date(), "测试"), D(11), None, None, None, None, None, (), (), None
     )

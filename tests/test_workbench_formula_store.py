@@ -9,6 +9,7 @@ from contracts.formulas import FormulaUse, Reference
 from factors import FormulaService, initialize_tables
 from factors.samples import SAMPLES
 from storage.workbench import WorkbenchDatabase
+from tests.market_fake import configure_batches
 
 BREAKOUT = next(d for d in SAMPLES if d.formula_id == "builtin-volume-breakout")
 
@@ -209,6 +210,7 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(library, age, 
     key = PositionKey("unit", sec)
     stamp = Stamp("q", now - timedelta(seconds=age), None, now.date(), "固定行情")
     clock, market, ledger = Mock(spec_set=Clock), Mock(spec_set=MarketData), Mock(spec_set=Ledger)
+    configure_batches(market)
     clock.now.return_value = now
     market.quote.return_value = Quote(
         sec, stamp, Decimal(12), Decimal(10), Decimal(10), Decimal(20), None, None, (), (), None, low=Decimal(9)

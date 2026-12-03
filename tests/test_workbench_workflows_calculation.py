@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from contracts.common import PositionKey, Problem, Rejected, Security
-from contracts.data import InputSpec, Quote, SourceResult, Stamp
+from contracts.data import History, InputSpec, Quote, SourceResult, Stamp
 from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output, PositionContext
 from contracts.ledger import Position, Unit, UnitConfig
 from contracts.workflows import (
@@ -238,6 +238,50 @@ def test_common_failure_does_not_deliver_computed_prefix(
     assert rejected.value.problem.code == code
     assert service.formulas.evaluate.call_count == 2
     assert all(not row.outputs and row.conditions == () for row in rows)
+
+
+@pytest.mark.parametrize("public_failure", [False, True])
+def test_factor_inputs_batch_quotes_after_all_histories(public_failure: bool) -> None:
+    service = Mock()
+    service.clock = Clock()
+    service.formulas.dependencies.return_value = Dependencies(("close",), ("last",), (), 1)
+    service.formulas.evaluate.return_value = {"out": 1}
+    snapshot = FormulaSnapshot(
+        "snapshot", "run", Definition("factor", "值", "out:1;", (), (Output("out", "number"),)), USE
+    )
+    securities = (SEC, Security("SZ", "000001"))
+    rows = tuple(Member(sec, (), {}, (), None, None, None, None) for sec in securities)
+    config = FilterNode("filter", (FormulaCondition(USE, {"out": Comparison("ge", 0)}, "all"),), "all")
+    evidence = Evidence(service.clock.now() + timedelta(seconds=60))
+    collected = []
+
+    def history(security, spec, as_of, deadline):
+        collected.append(security)
+        service.clock.at += timedelta(seconds=10)
+        stamp = Stamp(f"h-{security.code}", service.clock.now(), None, as_of.date(), "测试历史")
+        return History(security, spec, stamp, ())
+
+    def quote_many(requested, deadline, *, fields):
+        assert tuple(collected) == securities
+        assert requested == securities and fields == ("last",)
+        if public_failure:
+            raise Rejected(Problem("read_failed", "公共读取失败"))
+        stamp = Stamp("quotes", service.clock.now(), None, service.clock.now().date(), "测试报价")
+        return {sec: Quote(sec, stamp, Decimal(10), None, None, None, None, None, (), (), None) for sec in requested}
+
+    service.market.history.side_effect = history
+    service.market.quote_many.side_effect = quote_many
+    if public_failure:
+        with pytest.raises(Rejected) as caught:
+            calculate(service, "filter", config, rows, {dump(USE): snapshot}, {}, evidence, 5, lambda: None)
+        assert (caught.value.problem.node_id, caught.value.problem.formula_id) == ("filter", USE.formula_id)
+        service.formulas.evaluate.assert_not_called()
+    else:
+        result = calculate(service, "filter", config, rows, {dump(USE): snapshot}, {}, evidence, 5, lambda: None)
+        assert len(result) == 2 and all(m.problem is None for m in result)
+        assert evidence.deadline == service.clock.now() + timedelta(seconds=5)
+    service.market.quote_many.assert_called_once()
+    service.market.quote.assert_not_called()
 
 
 def test_partial_sort_take_sell_uses_only_valid_positions(workflow_setup):

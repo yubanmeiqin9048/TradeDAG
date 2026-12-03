@@ -14,7 +14,6 @@ from contracts.common import PositionKey, Problem, Rejected, Security, Subject, 
 from contracts.data import History, InputSpec, Quote, SecurityFacts, Stamp
 from contracts.formulas import FormulaInputs, FormulaSnapshot, PositionContext
 from contracts.workflows import FilterNode, Member, SortNode
-from factors.language import FINANCIAL_FIELDS
 from scheduler.collections import evaluate_conditions, rank
 from scheduler.commands import WorkflowCommands
 from scheduler.graph import uses
@@ -79,34 +78,59 @@ def calculate(
     active = [snapshots[k] for k in dict.fromkeys(dump(u) for u in needed)]
     now = service.clock.now()
     day = now.astimezone(BEIJING).date()
-    quotes: dict[Security, Quote] = {}
     history: dict[tuple[Security, InputSpec], History] = {}
     contexts: dict[tuple, PositionContext] = {}
-    facts: dict[tuple[Security, bool], SecurityFacts] = {}
+    facts: dict[tuple[Security, tuple[str, ...]], SecurityFacts | Problem] = {}
     fixed: dict[tuple[str, Subject], FormulaInputs] = {}
     skipped = {m.subject: m for m in rows if m.problem is not None}
     member_evidence = {m.subject: Evidence(evidence.deadline) for m in rows}
+    dependencies = {snap.snapshot_id: service.formulas.dependencies(snap.definition, snap.use) for snap in active}
+
+    def reject_member(snap: FormulaSnapshot, member: Member, exc: Rejected) -> None:
+        sub = member.subject
+        sec = sub.security if isinstance(sub, PositionKey) else sub
+        problem = replace(
+            exc.problem,
+            node_id=node_id,
+            subject=sub,
+            formula_id=snap.use.formula_id,
+            output=exc.problem.output or (snap.use.outputs[0] if len(snap.use.outputs) == 1 else None),
+        )
+        if exc.problem.code in {"history_short", "warmup_short"} or (
+            exc.problem.code in {"missing_input", "expired"} and exc.problem.subject in (sub, sec)
+        ):
+            skipped[sub] = replace(member, problem=problem)
+        else:
+            raise Rejected(problem) from exc
+
+    # 历史和辅助事实先固定，实时快照最后合批，避免长历史读取消耗报价有效期。
     for snap in active:
-        dep = service.formulas.dependencies(snap.definition, snap.use)
-        for m in rows:
+        dep = dependencies[snap.snapshot_id]
+        pending = [m for m in rows if m.subject not in skipped]
+        securities = tuple(
+            dict.fromkeys(m.subject.security if isinstance(m.subject, PositionKey) else m.subject for m in pending)
+        )
+        if dep.fact_fields and securities:
+            needed = tuple(sec for sec in securities if (sec, dep.fact_fields) not in facts)
+            if needed:
+                check()
+                try:
+                    collected = service.market.facts_many(needed, evidence.deadline, fields=dep.fact_fields)
+                except Rejected as exc:
+                    raise Rejected(replace(exc.problem, node_id=node_id, formula_id=snap.use.formula_id)) from exc
+                facts.update(((sec, dep.fact_fields), value) for sec, value in collected.items())
+        for m in pending:
             check()
             sub = m.subject
-            if sub in skipped:
-                continue
             sec = sub.security if isinstance(sub, PositionKey) else sub
             proof = member_evidence[sub]
-            h = q = p = f = None
+            h = f = None
             try:
                 if dep.fact_fields:
-                    financial = bool(set(dep.fact_fields) & FINANCIAL_FIELDS)
-                    fk = (sec, financial)
-                    if fk not in facts:
-                        facts[fk] = (
-                            service.market.facts(sec, evidence.deadline, financial=True)
-                            if financial
-                            else service.market.facts(sec, evidence.deadline)
-                        )
-                    f = facts[fk]
+                    value = facts[sec, dep.fact_fields]
+                    if isinstance(value, Problem):
+                        raise Rejected(value)
+                    f = value
                     proof.add(f.stamp)
                     if f.finance_stamp:
                         proof.add(f.finance_stamp)
@@ -116,11 +140,55 @@ def calculate(
                         history[hk] = service.market.history(sec, snap.use.inputs, now, evidence.deadline)
                     h = history[hk]
                     proof.add(h.stamp, ttl if any(not b.complete for b in h.bars) else None)
+                fixed[snap.snapshot_id, sub] = FormulaInputs(sub, h, None, None, f)
+            except Rejected as exc:
+                reject_member(snap, m, exc)
+
+    current_fields = tuple(
+        sorted(
+            {field for dep in dependencies.values() for field in dep.current_fields}
+            | ({"last"} if any("return_pct" in dep.position_fields for dep in dependencies.values()) else set())
+        )
+    )
+    quote_inputs: dict[Security, Quote | Problem] = {}
+    if current_fields:
+        securities = tuple(
+            dict.fromkeys(
+                m.subject.security if isinstance(m.subject, PositionKey) else m.subject
+                for m in rows
+                if m.subject not in skipped
+            )
+        )
+        if securities:
+            check()
+            try:
+                quote_inputs = service.market.quote_many(securities, evidence.deadline, fields=current_fields)
+            except Rejected as exc:
+                quote_snapshot = next(
+                    snap
+                    for snap in active
+                    if dependencies[snap.snapshot_id].current_fields
+                    or "return_pct" in dependencies[snap.snapshot_id].position_fields
+                )
+                raise Rejected(replace(exc.problem, node_id=node_id, formula_id=quote_snapshot.use.formula_id)) from exc
+
+    for snap in active:
+        dep = dependencies[snap.snapshot_id]
+        for m in rows:
+            check()
+            sub = m.subject
+            if sub in skipped:
+                continue
+            sec = sub.security if isinstance(sub, PositionKey) else sub
+            proof = member_evidence[sub]
+            q = p = None
+            try:
                 needs_return = "return_pct" in dep.position_fields
                 if dep.current_fields or needs_return:
-                    if sec not in quotes:
-                        quotes[sec] = service.market.quote(sec, evidence.deadline)
-                    q = quotes[sec]
+                    value = quote_inputs[sec]
+                    if isinstance(value, Problem):
+                        raise Rejected(value)
+                    q = value
                     live = needs_return or bool(
                         set(dep.current_fields) & {"last", "change_pct", "high", "low", "volume_shares", "amount"}
                     )
@@ -134,22 +202,9 @@ def calculate(
                             contexts[ck] = service.ledger.context(tx, sub, day, ck[1], need_held_days=ck[2])
                         proof.add(Stamp(identity(), service.clock.now(), None, day, "ledger.context"))
                     p = contexts[ck]
-                fixed[snap.snapshot_id, sub] = FormulaInputs(sub, h, q, p, f)
+                fixed[snap.snapshot_id, sub] = replace(fixed[snap.snapshot_id, sub], current=q, position=p)
             except Rejected as exc:
-                problem = replace(
-                    exc.problem,
-                    node_id=node_id,
-                    subject=sub,
-                    formula_id=snap.use.formula_id,
-                    output=exc.problem.output or (snap.use.outputs[0] if len(snap.use.outputs) == 1 else None),
-                )
-                # 日历等公共依赖不带证券身份，不能把它误判为单股缺数据。
-                if exc.problem.code in {"history_short", "warmup_short"} or (
-                    exc.problem.code in {"missing_input", "expired"} and exc.problem.subject in (sub, sec)
-                ):
-                    skipped[sub] = replace(m, problem=problem)
-                else:
-                    raise Rejected(problem) from exc
+                reject_member(snap, m, exc)
 
     def remaining_deadline() -> datetime:
         return min([evidence.deadline] + [p.deadline for sub, p in member_evidence.items() if sub not in skipped])
@@ -161,6 +216,11 @@ def calculate(
         if service.clock.now() >= input_deadline:
             raise Rejected(Problem("expired", "固定输入在计算前已过期"))
 
+    names: dict[Security, str] = {}
+    for (security, _), value in facts.items():
+        if isinstance(value, SecurityFacts) and value.name:
+            names.setdefault(security, value.name)
+    lookup_name = getattr(service.market, "cached_name", None)
     with _slot(check_inputs):
         result = []
         for m in rows:
@@ -208,15 +268,11 @@ def calculate(
                 sec = m.subject.security if isinstance(m.subject, PositionKey) else m.subject
                 name = m.name
                 if name is None:
-                    f = facts.get((sec, False)) or facts.get((sec, True))
-                    if f and f.name:
-                        name = f.name
-                    else:
-                        lookup = getattr(service.market, "cached_name", None)
-                        if callable(lookup):
-                            resolved = lookup(sec)
-                            if isinstance(resolved, str) and resolved:
-                                name = resolved
+                    name = names.get(sec)
+                    if name is None and callable(lookup_name):
+                        resolved = lookup_name(sec)
+                        if isinstance(resolved, str) and resolved:
+                            name = resolved
                 result.append(replace(m, outputs=outputs, name=name))
                 proof = member_evidence[m.subject]
                 evidence.deadline = min(evidence.deadline, proof.deadline)
