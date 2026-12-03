@@ -13,8 +13,8 @@ dependencies = [
   "pydantic>=2.12,<3",
   "uvicorn>=0.34,<1",
   "httpx2>=2.17,<3",
-  "eltdx==3.3.5",
-  "exchange-calendars==4.13.3",
+  "eltdx>=3.3.5,<4",
+  "exchange-calendars>=4.13.3,<5",
   "tzdata>=2025.1",
 ]
 

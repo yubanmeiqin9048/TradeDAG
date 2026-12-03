@@ -7,14 +7,14 @@ Windows 单账户工作台。按[工作台规格 #116](https://github.com/yubanm
 Windows、Python 3.12 或更新版本。在源码根目录的 PowerShell 中运行：
 
 ```powershell
-py -3 -m venv "$env:LOCALAPPDATA\tradingworkbench-venv"
-& "$env:LOCALAPPDATA\tradingworkbench-venv\Scripts\python.exe" -m pip install -e .
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e .
 .\start-trading.cmd
 ```
 
 只启动工作台不需要终端插件。需要接入交易终端时，先按[插件安装指南](docs/terminal-plugin-development.md#安装与更新)准备本机插件和依赖，再启动工作台。
 
-在浏览器中打开 <http://127.0.0.1:8765>。默认数据目录是 `%USERPROFILE%\.config\tradingworkbench`。启动脚本优先使用上面创建的用户虚拟环境，也支持现有的项目 `.venv`。如果程序目录被 Windows 标为低完整性，请使用用户虚拟环境，以便 Python 写入用户数据目录。
+在浏览器中打开 <http://127.0.0.1:8765>。默认数据目录是 `%USERPROFILE%\.config\tradingworkbench`。启动脚本固定使用源码根目录的 `.venv`。如果程序目录被 Windows 标为低完整性，项目虚拟环境无法写入用户数据目录，可用其他位置虚拟环境的 `python.exe main.py` 按同一入口启动。
 
 可用 `--data-dir` 指定本机数据目录，用 `--port` 选择未占用的回环监听端口。已有 `web/static` 产物，无需启动 Node。调试或使用其他虚拟环境时，可用其 `python.exe main.py` 进入同一正式入口。退出使用 `Ctrl+C`，等待进程结束。不要删除目录同级的 `.目录名.workbench.lock`，锁随进程退出释放。
 
@@ -55,12 +55,6 @@ npm --prefix web run build
 独立插件仓库另行运行驱动测试、Ruff 和类型检查，参见该仓库 README。工作台的离线测试只使用标准终端事实替身，CI 无需检出插件仓库或安装窗口驱动。
 
 [三条离线主线](tests/test_workbench_journeys.py)通过 API 驱动真实业务和 SQLite，只替换时钟、原生传输和终端事实。[Windows 进程测试](tests/test_workbench_process.py)使用真实套接字和静态文件。离线验证不等于证明真实券商的窗口布局、历史查询、预提交或跨日撤单能力。
-
-## 许可证与用途边界
-
-- [eltdx 3.3.5 原文](third_party/eltdx-3.3.5-LICENSE.txt)：仅允许个人学习、数据接口与格式研究等非商业用途；禁止商业活动、production service、automated trading service、数据转售等。**本项目未声称获得额外授权，离线测试通过不授予生产部署或自动交易用途许可。**
-- [exchange-calendars 4.13.3 原文](third_party/exchange-calendars-4.13.3-LICENSE.txt)：Apache License 2.0；本机 XSHG 日历超出数据覆盖时为未知，不按周几推断。
-- 行情数据权利、gushi 服务条款、券商终端协议与所需授权各自独立。在用途、来源与账户证据未核实前，不连接正式现场。
 
 ## 账户采集与并行人工交易
 
