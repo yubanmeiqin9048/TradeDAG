@@ -1,10 +1,13 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 
-import type { FeeRule } from "@/api/workbench";
+import type { AccountSnapshot, AllocationView, FeeRule, Unassigned, Unit, UnitConfig } from "@/api/workbench";
+import { toast } from "@/components/ui/toast";
 
 import { UnitsPage } from "./units";
 
 const NOW = "2026-12-04T02:30:00+00:00";
+
 const FEE: FeeRule = {
   commission_rate: "0.00025",
   minimum_commission: "5",
@@ -12,9 +15,41 @@ const FEE: FeeRule = {
   stamp_tax_rate: "0.0005",
 };
 
-afterEach(() => vi.unstubAllGlobals());
+const SNAPSHOT: AccountSnapshot = {
+  account_snapshot_id: "snap-889900",
+  received_at: NOW,
+  available_cash: "100000.00",
+  frozen_cash: "2000.00",
+  holdings: [{ security: { market: "SH", code: "600519" }, shares: 200, sellable_shares: 200, frozen_sell_shares: 0 }],
+  resource_revision: 12,
+  order_freezes: [],
+};
 
-it("A 股交易费用说明四项口径并按新字段保存", async () => {
+const UNASSIGNED_DATA: Unassigned = {
+  account_snapshot_id: "snap-889900",
+  cash: "30000.00",
+  holdings: [{ security: { market: "SH", code: "600519" }, shares: 100, sellable_shares: 100, frozen_sell_shares: 0 }],
+  differences: [],
+};
+
+const UNIT_A: Unit = {
+  unit_id: "unit-alpha-01",
+  config: { name: "动量主仓", max_holdings: 5, allocation: "equal_batch" },
+  archived: false,
+  cash: "50000.00",
+  reserved_cash: "1000.00",
+  occupied_slots: 2,
+  blockers: [],
+};
+
+afterEach(() => {
+  cleanup();
+  toast.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("A 股交易费用说明四项口径、展示精确试算并按新字段保存", async () => {
   let current = FEE;
   const sent: FeeRule[] = [];
   vi.stubGlobal(
@@ -47,6 +82,14 @@ it("A 股交易费用说明四项口径并按新字段保存", async () => {
   expect(screen.getByText(/仅卖出/)).toBeInTheDocument();
   expect(screen.getAllByText(/买卖双向/)).toHaveLength(2);
 
+  // 默认 5 万元试算：买入 12.50 + 0.50 = 13.00，卖出 12.50 + 0.50 + 25.00 = 38.00
+  expect(screen.getByText("13.00 元")).toBeInTheDocument();
+  expect(screen.getByText("38.00 元")).toBeInTheDocument();
+  // 切换至 1 万元触发最低佣金 5 元：买入 5.10，卖出 10.10
+  fireEvent.click(screen.getByRole("button", { name: "1 万元" }));
+  expect(screen.getByText("5.10 元")).toBeInTheDocument();
+  expect(screen.getByText("10.10 元")).toBeInTheDocument();
+
   const commission = screen.getByLabelText(/佣金费率/);
   expect(commission).toHaveAttribute("placeholder", "如 0.00025");
   expect(screen.getByLabelText(/最低佣金（元）/)).toHaveAttribute("placeholder", "如 5");
@@ -69,4 +112,240 @@ it("A 股交易费用说明四项口径并按新字段保存", async () => {
       },
     ]),
   );
+});
+
+it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档且支持显示已归档单元", async () => {
+  const units: Unit[] = [];
+  const createdPayloads: UnitConfig[] = [];
+  const updatedPayloads: UnitConfig[] = [];
+  const archivedIds: string[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const url = new URL(input, "http://localhost");
+      const path = url.pathname;
+      const method = options?.method ?? "GET";
+
+      if (path.endsWith("/units") && method === "GET") {
+        return new Response(JSON.stringify({ items: units, total: units.length, refreshed_at: NOW }), { status: 200 });
+      }
+      if (path.endsWith("/units") && method === "POST") {
+        const body = JSON.parse(options?.body as string) as UnitConfig;
+        createdPayloads.push(body);
+        const created: Unit = {
+          unit_id: "unit-new-01",
+          config: body,
+          archived: false,
+          cash: "0.00",
+          reserved_cash: "0.00",
+          occupied_slots: 0,
+          blockers: [],
+        };
+        units.push(created);
+        return new Response(JSON.stringify(created), { status: 200 });
+      }
+      if (path.endsWith("/units/unit-new-01") && method === "PUT") {
+        const body = JSON.parse(options?.body as string) as UnitConfig;
+        updatedPayloads.push(body);
+        units[0] = { ...units[0], config: body };
+        return new Response(JSON.stringify(units[0]), { status: 200 });
+      }
+      if (path.endsWith("/units/unit-new-01/archive") && method === "POST") {
+        archivedIds.push("unit-new-01");
+        units[0] = { ...units[0], archived: true };
+        return new Response(JSON.stringify(units[0]), { status: 200 });
+      }
+      if (path.endsWith("/positions") || path.endsWith("/lots") || path.endsWith("/reservations")) {
+        return new Response(JSON.stringify({ items: [], total: 0, refreshed_at: NOW }), { status: 200 });
+      }
+      if (path.endsWith("/account")) {
+        return new Response(JSON.stringify(SNAPSHOT), { status: 200 });
+      }
+      if (path.endsWith("/account/unassigned")) {
+        return new Response(JSON.stringify(UNASSIGNED_DATA), { status: 200 });
+      }
+      if (path.endsWith("/account/fee-rule")) {
+        return new Response(JSON.stringify(FEE), { status: 200 });
+      }
+      return new Response(JSON.stringify({ code: "not_found", message: "not found" }), { status: 404 });
+    }),
+  );
+
+  render(<UnitsPage />);
+
+  // 空状态点击新建打开 Dialog
+  fireEvent.click(await screen.findByRole("button", { name: "新建" }));
+  const createDialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(createDialog.getByLabelText("单元名称"), { target: { value: "趋势轮动" } });
+  fireEvent.change(createDialog.getByLabelText("持股名额上限"), { target: { value: "8" } });
+  fireEvent.click(createDialog.getByRole("button", { name: /按剩余名额/ }));
+  fireEvent.click(createDialog.getByRole("button", { name: "创建单元" }));
+
+  await waitFor(() =>
+    expect(createdPayloads).toEqual([{ name: "趋势轮动", max_holdings: 8, allocation: "remaining_slots" }]),
+  );
+  expect(await screen.findByRole("heading", { name: "趋势轮动" })).toBeInTheDocument();
+
+  // 点击修改配置打开编辑 Dialog
+  fireEvent.click(screen.getByRole("button", { name: "修改配置" }));
+  const editDialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(editDialog.getByLabelText("单元名称"), { target: { value: "趋势轮动二期" } });
+  fireEvent.click(editDialog.getByRole("button", { name: "保存配置" }));
+
+  await waitFor(() =>
+    expect(updatedPayloads).toEqual([{ name: "趋势轮动二期", max_holdings: 8, allocation: "remaining_slots" }]),
+  );
+  expect(await screen.findByRole("heading", { name: "趋势轮动二期" })).toBeInTheDocument();
+
+  // 通过更多菜单触发归档 ConfirmDialog
+  const moreBtn = screen.getByRole("button", { name: "更多单元操作" });
+  fireEvent.keyDown(moreBtn, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: /归档交易单元/ }));
+
+  const alertDialog = within(await screen.findByRole("alertdialog"));
+  expect(alertDialog.getByText("unit-new-01")).toBeInTheDocument();
+  fireEvent.click(alertDialog.getByRole("button", { name: "取消" }));
+  expect(archivedIds).toHaveLength(0);
+
+  fireEvent.keyDown(moreBtn, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: /归档交易单元/ }));
+  const confirmDialog = within(await screen.findByRole("alertdialog"));
+  fireEvent.click(confirmDialog.getByRole("button", { name: "确认归档" }));
+
+  await waitFor(() => expect(archivedIds).toEqual(["unit-new-01"]));
+  const showArchived = await screen.findByLabelText(/显示已归档单元/);
+  fireEvent.click(showArchived);
+  expect(await screen.findByRole("heading", { name: "趋势轮动二期" })).toBeInTheDocument();
+});
+
+it("在右侧归属抽屉中一键带入未分配现金与持仓，完成预览并确认归属", async () => {
+  const previewCalls: unknown[] = [];
+  const confirmCalls: string[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      const method = options?.method ?? "GET";
+
+      if (path.endsWith("/units")) {
+        return new Response(JSON.stringify({ items: [UNIT_A], total: 1, refreshed_at: NOW }), { status: 200 });
+      }
+      if (path.endsWith("/account")) {
+        return new Response(JSON.stringify(SNAPSHOT), { status: 200 });
+      }
+      if (path.endsWith("/account/unassigned")) {
+        return new Response(JSON.stringify(UNASSIGNED_DATA), { status: 200 });
+      }
+      if (path.endsWith("/account/fee-rule")) {
+        return new Response(JSON.stringify(FEE), { status: 200 });
+      }
+      if (path.endsWith("/positions") || path.endsWith("/lots") || path.endsWith("/reservations")) {
+        return new Response(JSON.stringify({ items: [], total: 0, refreshed_at: NOW }), { status: 200 });
+      }
+      if (path.endsWith("/allocations") && method === "POST") {
+        const body = JSON.parse(options?.body as string);
+        previewCalls.push(body);
+        const view: AllocationView = {
+          allocation_id: "alloc-preview-01",
+          allocation: body,
+          status: "preview",
+        };
+        return new Response(JSON.stringify(view), { status: 200 });
+      }
+      if (path.endsWith("/allocations/alloc-preview-01/confirm") && method === "POST") {
+        confirmCalls.push("alloc-preview-01");
+        const last = previewCalls[previewCalls.length - 1] as AllocationView["allocation"];
+        const view: AllocationView = {
+          allocation_id: "alloc-preview-01",
+          allocation: last,
+          status: "confirmed",
+        };
+        return new Response(JSON.stringify(view), { status: 200 });
+      }
+      return new Response(JSON.stringify({ code: "not_found", message: "not found" }), { status: 404 });
+    }),
+  );
+
+  render(<UnitsPage />);
+
+  expect(await screen.findByRole("heading", { name: "动量主仓" })).toBeInTheDocument();
+  fireEvent.click(screen.getAllByRole("button", { name: /归属未分配资产/ })[0]);
+
+  const sheet = within(await screen.findByRole("dialog"));
+  fireEvent.click(sheet.getByRole("button", { name: /填入全部未分配现金/ }));
+  fireEvent.click(sheet.getByRole("button", { name: /SH600519/ }));
+
+  fireEvent.change(sheet.getByLabelText("买入日"), { target: { value: "2026-12-01" } });
+  fireEvent.change(sheet.getByLabelText("买入金额"), { target: { value: "150000.00" } });
+  fireEvent.change(sheet.getByLabelText("费用"), { target: { value: "39.00" } });
+  fireEvent.click(sheet.getByRole("button", { name: "生成预览" }));
+
+  await waitFor(() => expect(previewCalls).toHaveLength(1));
+  expect(await sheet.findByText("预览 · 待确认")).toBeInTheDocument();
+  expect(sheet.getByText("AL-ALLO")).toBeInTheDocument();
+
+  fireEvent.click(sheet.getByRole("button", { name: "确认归属" }));
+  await waitFor(() => expect(confirmCalls).toEqual(["alloc-preview-01"]));
+  expect(await sheet.findByText("已确认")).toBeInTheDocument();
+});
+
+it("顶部账户概览展示待核对差异、快照详情浮层并支持刷新账户与跳转未分配资产", async () => {
+  let refreshedCount = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      const method = options?.method ?? "GET";
+
+      if (path.endsWith("/units")) {
+        return new Response(JSON.stringify({ items: [UNIT_A], total: 1, refreshed_at: NOW }), { status: 200 });
+      }
+      if (path.endsWith("/account") && method === "GET") {
+        return new Response(JSON.stringify(SNAPSHOT), { status: 200 });
+      }
+      if (path.endsWith("/account/refresh") && method === "POST") {
+        refreshedCount += 1;
+        return new Response(JSON.stringify(SNAPSHOT), { status: 200 });
+      }
+      if (path.endsWith("/account/unassigned")) {
+        return new Response(
+          JSON.stringify({
+            ...UNASSIGNED_DATA,
+            differences: ["SH600519 账面持仓少于终端快照 100 股"],
+          }),
+          { status: 200 },
+        );
+      }
+      if (path.endsWith("/account/fee-rule")) {
+        return new Response(JSON.stringify(FEE), { status: 200 });
+      }
+      if (
+        path.endsWith("/positions") ||
+        path.endsWith("/lots") ||
+        path.endsWith("/reservations") ||
+        path.endsWith("/account/external-trades")
+      ) {
+        return new Response(JSON.stringify({ items: [], total: 0, refreshed_at: NOW }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ code: "not_found", message: "not found" }), { status: 404 });
+    }),
+  );
+
+  render(<UnitsPage />);
+
+  expect(await screen.findByText(/SH600519 账面持仓少于终端快照 100 股/)).toBeInTheDocument();
+
+  // 打开快照详情 Popover 查看资源版本
+  fireEvent.click(screen.getByRole("button", { name: "查看账户快照详情" }));
+  expect(await screen.findByText("#12")).toBeInTheDocument();
+
+  // 刷新账户快照
+  fireEvent.click(screen.getByRole("button", { name: /刷新账户/ }));
+  await waitFor(() => expect(refreshedCount).toBe(1));
+
+  // 通过差异条快捷按钮跳转到未分配资产视图
+  fireEvent.click(screen.getByRole("button", { name: "查看未分配资产" }));
+  expect(await screen.findByRole("heading", { name: /人工成交归属/ })).toBeInTheDocument();
 });
