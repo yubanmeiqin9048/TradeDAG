@@ -39,7 +39,7 @@ def validate_amounts(plan: Plan, evidence: OrderEvidence) -> None:
     unique = {f.fill_id: f for f in evidence.fills}
     for f in evidence.fills:
         _check(
-            type(f.shares) is int and f.shares > 0 and _amount_matches(plan, f.shares, f.amount),
+            f.shares > 0 and _amount_matches(plan, f.shares, f.amount),
             "成交数量、金额或限价不符",
         )
     quantity = sum(f.shares for f in unique.values())
@@ -113,9 +113,7 @@ def apply_evidence(
     _check(e.fact in ("unknown", "not_sent", "terminal_received") or ext is not None, "缺少可独立核对的外部原单身份")
     cumulative, cancelled = e.cumulative_shares, e.cancelled_shares
     _check(ext is not None or not cumulative and not cancelled and not e.fills, "成交或撤余须提供明确的外部原单身份")
-    _check(
-        all(n is None or type(n) is int and 0 <= n <= plan.shares for n in (cumulative, cancelled)), "证据累计数量越界"
-    )
+    _check(all(n is None or 0 <= n <= plan.shares for n in (cumulative, cancelled)), "证据累计数量越界")
     _check((cancelled or 0) + (cumulative or 0) <= plan.shares, "累计成交与撤余数量超过委托")
     _check(e.fact == "remainder_cancelled" or not cancelled, "非撤余证据不能确认已撤份额")
     _check(e.fact != "filled" or cumulative == plan.shares, "全部成交须有完整累计数量")
@@ -184,7 +182,7 @@ def apply_evidence(
         total += f.shares
         _check(total <= plan.shares and (not terminal or total <= terminal[1]), "逐笔成交超过原单或已确认终结数量")
         FILLS.put(tx, identity, booked)
-        ledger.apply_fill(tx, plan, booked, amount)
+        ledger.apply_fill(tx, plan, booked, total - f.shares, amount)
         amount += f.amount
     # 只有完整明细才能作为一个累计点，部分明细不一定按成交先后到达。
     points = [

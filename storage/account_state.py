@@ -39,7 +39,8 @@ def install_resource_triggers(tx: Connection) -> None:
     tables = {r[0] for r in tx.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     for table, event, condition in (
         ("wb_posting", "INSERT", "1"),
-        ("wb_reservation", "UPDATE", "NEW.status != OLD.status OR NEW.filled_shares != OLD.filled_shares"),
+        # 部分成交由 wb_posting 插入推进版本，预占只在状态变化（消耗或释放）时推进。
+        ("wb_reservation", "UPDATE", "NEW.status != OLD.status"),
         (
             "ex_order",
             "UPDATE",

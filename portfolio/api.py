@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from contracts.common import Page
 from contracts.ledger import AccountSnapshot, ExternalTrade, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
 from management.workbench_forms import Allocation, AllocationView, Unassigned
-from management.workbench_http import Key, contract_body
+from management.workbench_http import contract_body
 
 from .ledger import WorkbenchLedger
 
@@ -32,8 +32,8 @@ def router(ledger: WorkbenchLedger) -> APIRouter:
             return page(ledger.units(tx, ()), offset, limit)
 
     @api.post("/units", operation_id="create_unit")
-    def create_unit(body: UnitConfig, key: Key) -> Unit:
-        return ledger.create_unit(body, key)
+    def create_unit(body: UnitConfig) -> Unit:
+        return ledger.create_unit(body)
 
     @api.get("/units/{unit_id}", operation_id="get_unit")
     def get_unit(unit_id: str) -> Unit:
@@ -41,12 +41,12 @@ def router(ledger: WorkbenchLedger) -> APIRouter:
             return ledger.get_unit(tx, unit_id)
 
     @api.put("/units/{unit_id}", operation_id="edit_unit")
-    def edit_unit(unit_id: str, body: UnitConfig, key: Key) -> Unit:
-        return ledger.edit_unit(unit_id, body, key)
+    def edit_unit(unit_id: str, body: UnitConfig) -> Unit:
+        return ledger.edit_unit(unit_id, body)
 
     @api.post("/units/{unit_id}/archive", operation_id="archive_unit")
-    def archive_unit(unit_id: str, key: Key) -> Unit:
-        return ledger.archive_unit(unit_id, key)
+    def archive_unit(unit_id: str) -> Unit:
+        return ledger.archive_unit(unit_id)
 
     @api.get("/positions", operation_id="list_positions")
     def list_positions(unit_id: str | None = None, offset: Offset = 0, limit: Limit = 50) -> Page[Position]:
@@ -87,7 +87,7 @@ def router(ledger: WorkbenchLedger) -> APIRouter:
         return ledger.latest_account()
 
     @api.post("/account/refresh", operation_id="refresh_account")
-    def refresh_account(key: Key) -> AccountSnapshot:
+    def refresh_account() -> AccountSnapshot:
         return ledger.refresh_account()
 
     @api.get("/account/unassigned", operation_id="unassigned_assets")
@@ -105,15 +105,15 @@ def router(ledger: WorkbenchLedger) -> APIRouter:
             return ledger.fee_rule(tx)
 
     @api.put("/account/fee-rule", operation_id="set_fee_rule")
-    def set_fee_rule(body: FeeRule, key: Key) -> FeeRule:
-        return ledger.set_fee_rule(body, key)
+    def set_fee_rule(body: FeeRule) -> FeeRule:
+        return ledger.set_fee_rule(body)
 
     @api.post("/allocations", operation_id="preview_allocation")
-    def preview_allocation(body: Allocation, key: Key) -> AllocationView:
-        return ledger.preview_allocation(body, key)
+    def preview_allocation(body: Allocation) -> AllocationView:
+        return ledger.preview_allocation(body)
 
     @api.post("/allocations/{allocation_id}/confirm", operation_id="confirm_allocation")
-    def confirm_allocation(allocation_id: str, key: Key) -> AllocationView:
-        return ledger.confirm_allocation(allocation_id, key)
+    def confirm_allocation(allocation_id: str) -> AllocationView:
+        return ledger.confirm_allocation(allocation_id)
 
     return api

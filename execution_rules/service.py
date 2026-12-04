@@ -16,7 +16,7 @@ from contracts.ledger import AccountSnapshot, Ledger
 from contracts.runtime import UnitOfWork
 from contracts.workflows import WorkflowGate
 
-from .evidence import apply_evidence, same_observation
+from .evidence import apply_evidence
 from .planning import EXPIRED_REASON, Planner
 from .rules import BEIJING, cancellable, phase_end, price_at, sell_quantity
 from .store import BATCHES, EVIDENCE, ORDERS, PLANS
@@ -50,11 +50,12 @@ class WorkbenchExecution(Planner):
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]:
         """
         固定完整批次后唤醒原单工作线程。入口轮次无需等待自动计划发送或受理。
+        每轮由调度生成新批次身份且只规划一次，不支持同一批次重放。
         """
-        with self._turn(batch):
+        with self._planning:
             self.collect_account()
-            plans, new = self._plan(batch)
-        if new and self.notify_authorized_plans is not None and any(p.status == "authorized" for p in plans):
+            plans = self._plan(batch)
+        if self.notify_authorized_plans is not None and any(p.status == "authorized" for p in plans):
             self.notify_authorized_plans()
         return plans
 
@@ -119,8 +120,6 @@ class WorkbenchExecution(Planner):
     def _require(
         self, tx: Connection, p: Plan, account: AccountSnapshot, data: tuple[Quote, SecurityFacts], now: datetime
     ) -> None:
-        if tx.execute("SELECT 1 FROM ex_dispute WHERE unit_id=? LIMIT 1", (p.position.unit_id,)).fetchone():
-            raise Rejected(Problem("blocked", "本单元有与已结账原单矛盾的券商证据，须核对资产"))
         if p.status not in ("pending", "authorized"):
             raise Rejected(Problem("expired", p.reason or "固定计划已失效"))
         if now >= p.deadline:
@@ -240,43 +239,27 @@ class WorkbenchExecution(Planner):
         result = self.reconcile_order(order.order_id, evidence)
         return self.query_order(order.order_id) if result.reconciliation == "needs_evidence" else result
 
-    def _observe(self, order_id: str, evidence: OrderEvidence) -> Order:
-        # 已结账的单元不能直接重扣。保存矛盾回报与单元门禁必须在同一事务。
+    def observe_terminal(self, order_id: str, evidence: OrderEvidence) -> tuple[Order, bool]:
+        """
+        保存自动采集的终端观察。已核清原单出现矛盾证据时不入账、不保存，原单保持已核清；
+        真实资产偏差由账户核对按证券和现金阻断。
+
+        :return: 当前原单，以及本次观察是否与已核清事实矛盾。
+        """
         with self.uow.write() as tx:
             order = ORDERS.get(tx, order_id)
-            parked = tx.execute(
-                "SELECT body FROM ex_dispute WHERE order_id=? ORDER BY rowid DESC LIMIT 1", (order_id,)
-            ).fetchone()
-            if parked is None:
-                tx.execute("SAVEPOINT terminal_observation")
-                try:
-                    return apply_evidence(
-                        tx, self.ledger, order_id, evidence, self.clock.now(), None, refresh_observation=True
-                    )
-                except Rejected as exc:
-                    if exc.problem.code != "invalid" or order.reconciliation != "reconciled":
-                        raise
-                    tx.execute("ROLLBACK TO terminal_observation")
-                finally:
-                    tx.execute("RELEASE terminal_observation")
-            else:
-                last = EVIDENCE.adapter.validate_json(parked[0])
-                if same_observation(last, evidence):
-                    if last.observed_at < evidence.observed_at <= self.clock.now():
-                        refreshed = replace(last, observed_at=evidence.observed_at)
-                        tx.execute(
-                            "UPDATE ex_dispute SET body=? WHERE order_id=? AND body=?",
-                            (EVIDENCE.adapter.dump_json(refreshed).decode(), order_id, parked[0]),
-                        )
-                    return order
-            unit_id = PLANS.get(tx, order.plan_id).position.unit_id
-            tx.execute(
-                "INSERT OR IGNORE INTO ex_dispute VALUES (?,?,?)",
-                (order_id, unit_id, EVIDENCE.adapter.dump_json(evidence).decode()),
-            )
-            order = replace(order, reconciliation="needs_evidence")
-            ORDERS.put(tx, order_id, order)
-            return order
+            tx.execute("SAVEPOINT terminal_observation")
+            try:
+                return apply_evidence(
+                    tx, self.ledger, order_id, evidence, self.clock.now(), None, refresh_observation=True
+                ), False
+            except Rejected as exc:
+                if exc.problem.code != "invalid" or order.reconciliation != "reconciled":
+                    raise
+                tx.execute("ROLLBACK TO terminal_observation")
+                return order, True
+            finally:
+                tx.execute("RELEASE terminal_observation")
 
     def reconcile_order(self, order_id: str, evidence: OrderEvidence, key: str | None = None) -> Order:
         """
@@ -284,8 +267,6 @@ class WorkbenchExecution(Planner):
         """
         try:
             with self.uow.write() as tx:
-                if tx.execute("SELECT 1 FROM ex_dispute WHERE order_id=? LIMIT 1", (order_id,)).fetchone():
-                    raise Rejected(Problem("blocked", "已结账原单存在矛盾证据，不能以普通补证重记已释放资产"))
                 return apply_evidence(tx, self.ledger, order_id, evidence, self.clock.now(), key)
         except DatabaseError as exc:
             with self.uow.read() as tx:
@@ -321,7 +302,7 @@ class WorkbenchExecution(Planner):
                 None,
                 (),
             )
-        return self._observe(order_id, evidence)
+        return self.observe_terminal(order_id, evidence)[0]
 
     def cancel_order(self, order_id: str, key: str) -> Order:
         """
