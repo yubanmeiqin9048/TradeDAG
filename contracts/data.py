@@ -94,11 +94,11 @@ class Quote:
     bids: tuple[BookLevel, ...]
     asks: tuple[BookLevel, ...]
     book_stamp: Stamp | None
-    high: Decimal | None = None
-    volume_shares: Decimal | None = None
-    amount: Decimal | None = None
-    low: Decimal | None = None
-    problems: tuple[Problem, ...] = ()
+    high: Decimal | None
+    volume_shares: Decimal | None
+    amount: Decimal | None
+    low: Decimal | None
+    problems: tuple[Problem, ...]
 
 
 @dataclass(frozen=True)

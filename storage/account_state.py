@@ -10,8 +10,7 @@ _RESOURCE_TRIGGERS = {
     "wb_reservation": ("UPDATE", "NEW.status != OLD.status OR NEW.filled_shares != OLD.filled_shares"),
     "ex_order": (
         "UPDATE",
-        "json_extract(NEW.body,'$.termination') IN ('rejected','not_sent','filled','remainder_cancelled') "
-        "AND NEW.body != OLD.body",
+        "json_extract(NEW.body,'$.termination') IN ('rejected','not_sent','filled','remainder_cancelled') AND NEW.body != OLD.body",
     ),
 }
 

@@ -18,30 +18,11 @@ from .requests import Budget, RequestSlot
 from .sources import BEIJING
 from .values import Cache, check_identity, fresh, number, stamp, symbol
 
-_FACTOR_FIELDS = {
-    "last",
-    "open",
-    "previous_close",
-    "change_pct",
-    "upper_limit",
-    "high",
-    "low",
-    "volume_shares",
-    "amount",
-}
 _FINANCE_FIELDS = {"circulating_shares", "total_shares"}
 
 
-def _indexed(records: Any, securities: tuple[Security, ...]) -> dict[Security, Any]:
-    expected = set(securities)
-    result = {}
-    for raw in records:
-        security = Security(raw.exchange.upper(), raw.code)
-        if security not in expected or security in result:
-            raise ValueError("批量响应包含未请求或重复的证券。")
-        check_identity(raw, security)
-        result[security] = raw
-    return result
+def _indexed(records: Any) -> dict[Security, Any]:
+    return {Security(raw.exchange.upper(), raw.code): raw for raw in records}
 
 
 def _missing(security: Security) -> Problem:
@@ -51,15 +32,11 @@ def _missing(security: Security) -> Problem:
 def _one(records: Any, security: Security) -> Any:
     if len(records) == 0:
         raise Rejected(Problem("missing_input", "来源未返回该证券的数据。", subject=security))
-    if len(records) != 1:
-        raise ValueError("单证券响应重复。")
     check_identity(records[0], security)
     return records[0]
 
 
 def _levels(rows: Any) -> tuple[BookLevel, ...]:
-    if len(rows) > 5:
-        raise ValueError("盘口超出五档。")
     result = []
     for rank, row in enumerate(rows, 1):
         price = number(row.price, price=True)
@@ -126,8 +103,6 @@ class EltdxMarket(XshgCalendar):
         批量读取因子快照，每批最多 80 股；仅涨停价依赖读取证券目录，不读取五档。
         缓存保留实际接收时点和字段失败；公共异常不交付已读前缀。
         """
-        if not fields or set(fields) - _FACTOR_FIELDS:
-            raise Rejected(Problem("invalid", "不支持的因子行情字段。"))
         securities = tuple(dict.fromkeys(securities))
         for security in securities:
             symbol(security)
@@ -151,13 +126,13 @@ class EltdxMarket(XshgCalendar):
                 codes = [symbol(security) for security in batch]
                 response = budget.read(lambda codes=codes: self._client.quotes.get_snapshots(codes, on_missing="skip"))
                 received_at = self.clock.now()
-                records = _indexed(response, batch)
+                records = _indexed(response)
                 for security in batch:
                     if security not in records:
                         result[security] = _missing(security)
                         continue
                     name, ordinary, issues = names.get(security, (None, None, []))
-                    quote = self._snapshot(security, records[security], day, name, ordinary, issues, received_at)
+                    quote = self._snapshot(security, records[security], name, ordinary, issues, received_at)
                     result[security] = quote
                     self._fixed.put((security, day), (quote.open, quote.previous_close))
                     self._factor_quotes.put((security, limits), quote)
@@ -174,8 +149,6 @@ class EltdxMarket(XshgCalendar):
         """
         名称使用当日证券目录，股本按最多 80 股合批并当日复用；不读取无依赖的停牌位。
         """
-        if not fields or set(fields) - {"name", *_FINANCE_FIELDS}:
-            raise Rejected(Problem("invalid", "不支持的因子辅助字段。"))
         securities = tuple(dict.fromkeys(securities))
         for security in securities:
             symbol(security)
@@ -198,15 +171,13 @@ class EltdxMarket(XshgCalendar):
                 batch = tuple(needed[offset : offset + 80])
                 codes = [symbol(security) for security in batch]
                 page = budget.read(lambda codes=codes: self._client.corporate.finance_batch(codes, on_missing="skip"))
-                records = _indexed(page.records, batch)
+                records = _indexed(page.records)
                 for security in batch:
                     if security not in records:
                         result[security] = _missing(security)
                         continue
                     raw = records[security]
                     evidence = stamp(self.clock)
-                    if evidence.trading_date != day:
-                        raise Rejected(Problem("expired", "财务事实已跨日。"))
                     facts = SecurityFacts(
                         security,
                         evidence,
@@ -233,8 +204,6 @@ class EltdxMarket(XshgCalendar):
                             if financial
                             else named
                         )
-            if self.clock.now().astimezone(BEIJING).date() != day:
-                raise Rejected(Problem("expired", "辅助事实已跨日。"))
             return result
 
         return self._slot.run(deadline, collect) if securities else {}
@@ -260,7 +229,6 @@ class EltdxMarket(XshgCalendar):
         self,
         security: Security,
         raw: Any,
-        day: date,
         name: str | None,
         ordinary: bool | None,
         issues: list[Problem],
@@ -271,8 +239,6 @@ class EltdxMarket(XshgCalendar):
             evidence = replace(evidence, received_at=received_at, trading_date=received_at.astimezone(BEIJING).date())
         key = (security, evidence.trading_date)
         opening, previous = self._fixed.get(key) or (None, None)
-        if day != evidence.trading_date:
-            raise Rejected(Problem("expired", "报价已跨日。", subject=security))
         actual_open = number(getattr(raw, "open_price", None), price=True)
         reference = number(getattr(raw, "pre_close_price", None), price=True)
         if evidence.received_at.astimezone(BEIJING).time() >= time(9, 25):
@@ -280,17 +246,7 @@ class EltdxMarket(XshgCalendar):
         previous = previous or reference
         last = number(getattr(raw, "last_price", None), price=True)
         pct = (last / previous - 1) * 100 if previous and last else None
-        try:
-            upper, lower = _derived(security, name, ordinary, previous)
-        except (Rejected, EltdxError, TypeError, ValueError, AttributeError, ArithmeticError):
-            upper, lower = None, None
-            issues = [
-                *issues,
-                *(
-                    Problem("read_failed", "涨跌停边界读取失败。", subject=security, field=field)
-                    for field in ("upper_limit", "lower_limit")
-                ),
-            ]
+        upper, lower = _derived(security, name, ordinary, previous)
         lots = number(getattr(raw, "total_hand", None))
         result = Quote(
             security,
@@ -340,17 +296,12 @@ class EltdxMarket(XshgCalendar):
             return cached
         rows: dict[str, list[Any]] = {}
         offset = 0
-        while offset <= 65535:
-            page = budget.read(lambda start=offset: self._client.codes.list(market.lower(), start=start, limit=1600))
-            if not isinstance(page, (list, tuple)) or len(page) > 1600:
-                raise ValueError("证券表分页无效。")
-            if not page:
-                break
+        while page := budget.read(
+            lambda start=offset: self._client.codes.list(market.lower(), start=start, limit=1600)
+        ):
             for row in page:
                 rows.setdefault(row.code, []).append(row)
             offset += len(page)
-        else:
-            raise ValueError("证券表超出可寻址范围。")
         self._directory.put(key, rows)
         return rows
 
@@ -396,11 +347,7 @@ class EltdxMarket(XshgCalendar):
             rows = budget.read(lambda: self._client.quotes.legacy([code]))
             raw = _one(rows, security) if rows else None
             bits = getattr(raw, "trading_status_raw", None)
-            if bits is not None and (type(bits) is not int or bits < 0):
-                raise ValueError("停牌位无效。")
             evidence = stamp(self.clock, getattr(raw, "source_time", None))
-            if evidence.trading_date != day:
-                raise Rejected(Problem("expired", "辅助事实已跨日。"))
             st = name.upper().startswith(("ST", "*ST", "SST", "S*ST")) if name else None
             result = SecurityFacts(
                 security, evidence, name, ordinary, st, bool(bits & 0x20) if bits is not None else None
@@ -416,8 +363,6 @@ class EltdxMarket(XshgCalendar):
                         total_shares=number(finance.total_shares, price=True),
                         finance_stamp=stamp(self.clock),
                     )
-                    if prior.finance_stamp is None or prior.finance_stamp.trading_date != day:
-                        raise Rejected(Problem("expired", "财务事实已跨日。"))
                     self._financial_facts.put(security, prior)
                 result = replace(
                     prior, stamp=result.stamp, name=name, ordinary_a_share=ordinary, st=st, suspended=result.suspended
@@ -445,7 +390,7 @@ class EltdxMarket(XshgCalendar):
             day = self.clock.now().astimezone(BEIJING).date()
             name, ordinary, issues = self._quote_name(security, day, budget)
             raw = _one(budget.read(lambda: self._client.quotes.get_snapshots([code])), security)
-            result = self._snapshot(security, raw, day, name, ordinary, issues)
+            result = self._snapshot(security, raw, name, ordinary, issues)
             issues = list(result.problems)
             try:
                 page = budget.read(lambda: self._client.quotes.get_depth([code]))
