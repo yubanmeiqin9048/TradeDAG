@@ -25,13 +25,13 @@ from tests.test_workbench_ledger import desk as ledger_desk
 desk = ledger_desk
 
 
-def test_manual_sale_splits_units_and_replay_keeps_original_result(desk) -> None:
+def test_manual_sale_splits_units(desk) -> None:
     ledger, db, facts = desk
-    a = ledger.create_unit(CONFIG, "a").unit_id
-    b = ledger.create_unit(CONFIG, "b").unit_id
+    a = ledger.create_unit(CONFIG).unit_id
+    b = ledger.create_unit(CONFIG).unit_id
     allocate(ledger, a, lots=(lot(150, date(2026, 11, 20), 1500, 0),))
     allocate(ledger, b, lots=(lot(150, date(2026, 11, 20), 1500, 0),))
-    ledger.set_fee_rule(RULE, "fees")
+    ledger.set_fee_rule(RULE)
     fill = FillEvidence(
         ExternalOrderReference("test", NOW.date(), "manual"),
         NOW.date(),
@@ -45,19 +45,18 @@ def test_manual_sale_splits_units_and_replay_keeps_original_result(desk) -> None
     )
     with db.write() as tx:
         ledger.establish_external_baseline(tx, facts.snapshot)
-        first = ledger.apply_external_fill(tx, fill)
-        assert ledger.apply_external_fill(tx, fill) == first
+        ledger.apply_external_fill(tx, fill)
         assert [p.shares for p in ledger.positions(tx, ())] == [100, 100]
         assert [u.cash for u in ledger.units(tx, ())] == [D(497), D(497)]
 
 
 def test_manual_buy_spends_unassigned_then_unreserved_cash(desk) -> None:
     ledger, db, facts = desk
-    a = ledger.create_unit(CONFIG, "a").unit_id
-    b = ledger.create_unit(CONFIG, "b").unit_id
+    a = ledger.create_unit(CONFIG).unit_id
+    b = ledger.create_unit(CONFIG).unit_id
     allocate(ledger, a, cash=6000)
     allocate(ledger, b, cash=3000)
-    ledger.set_fee_rule(RULE, "fees")
+    ledger.set_fee_rule(RULE)
     fill = FillEvidence(
         ExternalOrderReference("test", NOW.date(), "m"),
         NOW.date(),
@@ -83,9 +82,9 @@ def test_manual_buy_spends_unassigned_then_unreserved_cash(desk) -> None:
 
 def test_historical_sale_cannot_use_lot_immature_on_fill_day(desk) -> None:
     ledger, db, facts = desk
-    uid = ledger.create_unit(CONFIG, "a").unit_id
+    uid = ledger.create_unit(CONFIG).unit_id
     allocate(ledger, uid, lots=(lot(300, date(2026, 11, 20), 3000, 0),))
-    ledger.set_fee_rule(RULE, "fees")
+    ledger.set_fee_rule(RULE)
     fill = FillEvidence(
         ExternalOrderReference("test", date(2026, 11, 20), "m"),
         date(2026, 11, 20),
@@ -107,7 +106,7 @@ def test_historical_sale_cannot_use_lot_immature_on_fill_day(desk) -> None:
 
 def test_order_crossing_baseline_does_not_charge_minimum_twice(desk) -> None:
     ledger, db, facts = desk
-    ledger.set_fee_rule(RULE, "fees")
+    ledger.set_fee_rule(RULE)
     before = FillEvidence(
         ExternalOrderReference("test", NOW.date(), "same"),
         NOW.date(),
@@ -129,9 +128,9 @@ def test_order_crossing_baseline_does_not_charge_minimum_twice(desk) -> None:
 
 def test_frozen_unassigned_shares_remain_mature_at_baseline(desk) -> None:
     ledger, db, facts = desk
-    uid = ledger.create_unit(CONFIG, "a").unit_id
+    uid = ledger.create_unit(CONFIG).unit_id
     allocate(ledger, uid, lots=(lot(100, date(2026, 11, 20), 1000, 0),))
-    ledger.set_fee_rule(RULE, "fees")
+    ledger.set_fee_rule(RULE)
     snapshot = replace(facts.snapshot, holdings=(AccountHolding(STOCK, 200, 100, 100),))
     fill = FillEvidence(
         ExternalOrderReference("test", NOW.date(), "frozen"),

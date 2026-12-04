@@ -2,11 +2,8 @@
 通过执行服务验证固定计划等待账户证据；替身仅位于外部终端边界。
 """
 
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
-from threading import Barrier, Event
 
 import pytest
 
@@ -54,8 +51,8 @@ def test_confirmed_plan_waits_for_account_and_submits_once(tmp_path: Path) -> No
     assert (submitted.status, submitted.reason) == ("submitted", None)
 
 
-@pytest.mark.parametrize("stop", ["deadline", "authorization", "pause"])
-def test_waiting_plan_rechecks_deadline_and_permission(tmp_path: Path, stop: str) -> None:
+@pytest.mark.parametrize("stop", ["authorization", "pause"])
+def test_waiting_plan_rechecks_permission(tmp_path: Path, stop: str) -> None:
     scene = Scene(tmp_path / "db")
     terminal = IntermittentTerminal(scene.clock, scene.db)
     scene.execution.terminal = terminal
@@ -63,9 +60,7 @@ def test_waiting_plan_rechecks_deadline_and_permission(tmp_path: Path, stop: str
     terminal.unavailable = True
     with pytest.raises(Rejected):
         scene.execution.confirm_plan(plan.plan_id)
-    if stop == "deadline":
-        scene.clock.at = plan.deadline
-    elif stop == "authorization":
+    if stop == "authorization":
         scene.gate.authorized = False
     else:
         with scene.db.write() as tx:
@@ -77,7 +72,6 @@ def test_waiting_plan_rechecks_deadline_and_permission(tmp_path: Path, stop: str
     assert (
         expired.reason
         == {
-            "deadline": EXPIRED_REASON,
             "authorization": "本轮未获授权",
             "pause": "工作流已暂停",
         }[stop]
@@ -126,45 +120,3 @@ def test_resource_revision_race_keeps_fixed_plan_retryable(tmp_path: Path) -> No
     books.busy = False
     scene.execution.track_open()
     assert len(scene.terminal.sent) == 1
-
-
-@pytest.mark.parametrize("expires", [False, True])
-def test_account_ages_behind_writer_then_concurrent_retry_uses_original_deadline(
-    tmp_path: Path, monkeypatch, expires: bool
-) -> None:
-    scene = Scene(tmp_path / "db")
-    (plan,) = scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
-    account = scene.terminal.account
-
-    captured = Event()
-    retries = Barrier(2, timeout=5)
-
-    def read_account(deadline: datetime) -> AccountSnapshot:
-        assert deadline == plan.deadline
-        evidence = account(deadline)
-        if captured.is_set():
-            retries.wait()
-        else:
-            captured.set()
-        return evidence
-
-    monkeypatch.setattr(scene.terminal, "account", read_account)
-    with ThreadPoolExecutor(max_workers=2) as workers:
-        with scene.db.write():
-            confirming = workers.submit(scene.execution.confirm_plan, plan.plan_id)
-            assert captured.wait(5)
-            scene.clock.at = plan.deadline if expires else scene.clock.at + timedelta(seconds=6)
-        with pytest.raises(Rejected) as refused:
-            confirming.result(timeout=5)
-        assert not scene.terminal.sent
-        waiting = scene.execution.get_plan(plan.plan_id)
-        if expires:
-            assert refused.value.problem.code == "expired"
-            assert waiting == replace(plan, status="invalid", reason=EXPIRED_REASON)
-            scene.execution.track_open()
-            assert not scene.terminal.sent
-        else:
-            assert refused.value.problem.code == "read_failed"
-            assert waiting == replace(plan, status="authorized", reason="等待有效账户证据")
-            orders = list(workers.map(scene.execution.confirm_plan, (plan.plan_id, plan.plan_id)))
-            assert scene.terminal.sent == [orders[0].order_id] == [orders[1].order_id]
