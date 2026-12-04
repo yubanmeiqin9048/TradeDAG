@@ -27,7 +27,7 @@ from management.workbench_events import ChangeFeed
 from management.workbench_forms import ServiceStatus
 from market.market import EltdxMarket
 from market.requests import native_client
-from market.sources import BEIJING, GushiSources
+from market.sources import GushiSources
 from portfolio.storage import initialize_schema as ledger_schema
 from scheduler.store import create_tables
 from storage.workbench import FormatError, WorkbenchDatabase

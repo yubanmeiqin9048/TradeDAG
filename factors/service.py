@@ -2,8 +2,6 @@
 当前定义与轮次快照的仓储及服务。定义保存和整图保存竞争同一 SQLite 写事务。
 """
 
-import json
-from collections.abc import Callable
 from dataclasses import replace
 from sqlite3 import Connection
 from typing import Literal
@@ -44,9 +42,6 @@ def initialize_tables(tx: Connection) -> None:
     tx.execute("CREATE TABLE formula_snapshot(id TEXT PRIMARY KEY, run_id TEXT NOT NULL, body BLOB NOT NULL)")
     tx.execute(
         "CREATE TABLE formula_preset(formula_id TEXT REFERENCES formula_definition(id), id TEXT, body BLOB NOT NULL, PRIMARY KEY(formula_id,id))"
-    )
-    tx.execute(
-        "CREATE TABLE formula_command(scope TEXT, key TEXT, request TEXT NOT NULL, response BLOB NOT NULL, PRIMARY KEY(scope,key))"
     )
     tx.executemany(
         "INSERT INTO formula_definition VALUES(?,?)", ((d.formula_id, DEFINITION.dump_json(d)) for d in SAMPLES)
@@ -98,8 +93,7 @@ class FormulaService:
         加入轮次接纳事务，复制当时的定义、实际参数、输出与输入规范。
         """
         definition = _definition(tx, use.formula_id)
-        select(definition, use)
-        snap = FormulaSnapshot(uuid4().hex, run_id, definition, replace(use, parameters=use.parameters.copy()))
+        snap = FormulaSnapshot(uuid4().hex, run_id, definition, use)
         tx.execute("INSERT INTO formula_snapshot VALUES(?,?,?)", (snap.snapshot_id, run_id, SNAPSHOT.dump_json(snap)))
         return snap
 
@@ -126,35 +120,12 @@ class FormulaService:
         with self.uow.read() as tx:
             return _definition(tx, formula_id)
 
-    def _command[T](
-        self,
-        scope: tuple[str, ...],
-        key: str,
-        request: object,
-        model: TypeAdapter[T],
-        action: Callable[[Connection], T],
-    ) -> T:
-        target = json.dumps(scope, ensure_ascii=False)
-        content = json.dumps(request, sort_keys=True, ensure_ascii=False)
-        with self.uow.write() as tx:
-            row = tx.execute(
-                "SELECT request,response FROM formula_command WHERE scope=? AND key=?", (target, key)
-            ).fetchone()
-            if row:
-                if row[0] != content:
-                    raise Rejected(Problem("reference_conflict", "同一幂等键已用于不同内容", field="Idempotency-Key"))
-                return model.validate_json(row[1])
-            value = action(tx)
-            tx.execute("INSERT INTO formula_command VALUES(?,?,?,?)", (target, key, content, model.dump_json(value)))
-            return value
-
-    def save_formula(self, definition: Definition, key: str) -> SavedFormula:
+    def save_formula(self, definition: Definition) -> SavedFormula:
         """
         全部已保存引用在更新所在的短事务内校验；任一不兼容则保留原定义。
         """
         validate_definition(definition)
-
-        def save(tx: Connection) -> SavedFormula:
+        with self.uow.write() as tx:
             refs = self.references_view.references(tx, definition.formula_id)
             affected = ()
             if refs:
@@ -192,10 +163,6 @@ class FormulaService:
             )
             return SavedFormula(definition, affected)
 
-        return self._command(
-            ("save", definition.formula_id), key, DEFINITION.dump_python(definition), TypeAdapter(SavedFormula), save
-        )
-
     def presets(self, formula_id: str) -> tuple[Preset, ...]:
         """
         返回命名参数副本；运行时不读取此表。
@@ -207,14 +174,13 @@ class FormulaService:
                 for row in tx.execute("SELECT body FROM formula_preset WHERE formula_id=? ORDER BY id", (formula_id,))
             )
 
-    def save_preset(self, preset: Preset, key: str) -> Preset:
+    def save_preset(self, preset: Preset) -> Preset:
         """
         用当前参数规范校验实际值并保存，不更新任何节点。
         """
-
-        def save(tx: Connection) -> Preset:
-            if not preset.name.strip() or not preset.preset_id.strip():
-                raise Rejected(Problem("invalid", "预设名称和身份不能为空", formula_id=preset.formula_id))
+        if not preset.name.strip() or not preset.preset_id.strip():
+            raise Rejected(Problem("invalid", "预设名称和身份不能为空", formula_id=preset.formula_id))
+        with self.uow.write() as tx:
             validate_parameters(_definition(tx, preset.formula_id), preset.parameters)
             tx.execute(
                 "INSERT INTO formula_preset VALUES(?,?,?) ON CONFLICT(formula_id,id) DO UPDATE SET body=excluded.body",
@@ -222,24 +188,17 @@ class FormulaService:
             )
             return preset
 
-        return self._command(
-            ("preset", preset.formula_id, preset.preset_id), key, preset.model_dump(), TypeAdapter(Preset), save
-        )
-
-    def delete_preset(self, formula_id: str, preset_id: str, key: str) -> Preset:
+    def delete_preset(self, formula_id: str, preset_id: str) -> Preset:
         """
-        删除并返回原预设；同键重试仍返回原结果。
+        删除并返回原预设；已删除时返回 not_found。
         """
-
-        def delete(tx: Connection) -> Preset:
+        with self.uow.write() as tx:
             row = tx.execute(
                 "DELETE FROM formula_preset WHERE formula_id=? AND id=? RETURNING body", (formula_id, preset_id)
             ).fetchone()
             if not row:
                 raise Rejected(Problem("not_found", "预设不存在", formula_id=formula_id))
             return Preset.model_validate_json(row[0])
-
-        return self._command(("delete", formula_id, preset_id), key, None, TypeAdapter(Preset), delete)
 
     def list_formulas(self) -> tuple[Definition, ...]:
         """
@@ -259,17 +218,14 @@ class FormulaService:
             _definition(tx, formula_id)
             return self.references_view.references(tx, formula_id)
 
-    def archive(self, formula_id: str, key: str) -> Definition:
+    def archive(self, formula_id: str) -> Definition:
         """
         归档只改变标记，不使旧引用或历史快照失效。
         """
-
-        def archive(tx: Connection) -> Definition:
+        with self.uow.write() as tx:
             updated = replace(_definition(tx, formula_id), archived=True)
             tx.execute("UPDATE formula_definition SET body=? WHERE id=?", (DEFINITION.dump_json(updated), formula_id))
             return updated
-
-        return self._command(("archive", formula_id), key, None, DEFINITION, archive)
 
     def preview_impact(self, formula_id: str) -> tuple[EntryImpact, ...]:
         """
