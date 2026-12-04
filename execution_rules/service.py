@@ -364,9 +364,18 @@ class WorkbenchExecution(Planner):
 
     def track_open(self) -> tuple[Order, ...]:
         """
-        核对未决原单，并在原期限内重试已确认且尚未发送的计划。
+        兼容周期与恢复调用：先统一核对，再在原期限内重试已确认未发送计划。
         """
         results = self.collect_account()
+        self.retry_authorized_plans()
+        return results
+
+    def retry_authorized_plans(self) -> None:
+        """
+        重试已确认未发送的固定计划；重验授权和原期限，不主动安排或采集账户活动。
+
+        已有原单由确认入口按稳定身份返回，不重复发送；提交结果未知继续交由调用方处理。
+        """
         with self.uow.write() as tx:
             self._expire(tx, self.clock.now())
             waiting = PLANS.select(tx, status="authorized")
@@ -376,7 +385,6 @@ class WorkbenchExecution(Planner):
             except Rejected as exc:
                 if exc.problem.code == "commit_unknown":
                     raise
-        return results
 
     def recover(self) -> tuple[Order, ...]:
         """

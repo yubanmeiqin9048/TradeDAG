@@ -349,3 +349,64 @@ def test_reconnect_cannot_reuse_a_recent_collection(tmp_path: Path) -> None:
     before = len(plugin.ranges)
     collection.reconnect()
     assert len(plugin.ranges) == before + 1
+
+
+def test_authorized_plan_retry_preserves_fixed_plan_without_collecting_activity(tmp_path: Path) -> None:
+    scene, plugin, _, execution, collection, unit = setup_collection(tmp_path)
+    collection.collect()
+    intent = scene.intent("600001", "n", 0)
+    intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
+    (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
+    plugin.cash_available = False
+    collection.terminal.invalidate_account()
+    with pytest.raises(Rejected):
+        execution.confirm_plan(plan.plan_id)
+    assert execution.get_plan(plan.plan_id) == replace(plan, status="authorized", reason="等待有效账户证据")
+
+    plugin.cash_available = True
+    collection.terminal.invalidate_account()
+    reads = len(plugin.ranges)
+    execution.retry_authorized_plans()
+    execution.retry_authorized_plans()
+
+    assert execution.get_plan(plan.plan_id) == replace(plan, status="submitted")
+    assert len(plugin.control.commands) == 1
+    assert len(plugin.ranges) == reads
+
+
+def test_single_reconciliation_books_manual_fill_without_changing_collection_cooldown(tmp_path: Path) -> None:
+    scene, plugin, ledger, _, collection, unit = setup_collection(tmp_path)
+    collection.collect()
+    reads = len(plugin.ranges)
+    scene.clock.at += timedelta(seconds=1)
+    plugin.control.fills = (
+        FillEvidence(
+            ExternalOrderReference("test", scene.clock.now().date(), "manual"),
+            scene.clock.now().date(),
+            "f1",
+            Security(Exchange.SH, "600001"),
+            Side.BUY,
+            200,
+            D(12000),
+            None,
+            scene.clock.now(),
+        ),
+    )
+    plugin.control.holdings = (position_fact("600001", "SH", 200, 0),)
+    plugin.cash = D(47976)
+
+    collection.reconciliation.reconcile()
+    with scene.db.read() as tx:
+        assert ledger.get_unit(tx, unit.unit_id).cash == D(47976)
+        assert len(ledger.external_trades(tx)) == 1
+        assert ledger.positions(tx, ()) == ()
+    assert len(plugin.ranges) == reads + 1
+
+    collection.collect()
+    assert len(plugin.ranges) == reads + 1
+    scene.clock.at += timedelta(seconds=4)
+    collection.collect()
+    assert len(plugin.ranges) == reads + 2
+    with scene.db.read() as tx:
+        assert ledger.get_unit(tx, unit.unit_id).cash == D(47976)
+        assert len(ledger.external_trades(tx)) == 1
