@@ -1,17 +1,30 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { api, type Definition, type EntryImpact } from "@/api/workbench";
+import { ApiError } from "@/api/client";
+import { api, type Definition, type EntryImpact, type Preset, type TrialValue } from "@/api/workbench";
+import { toast } from "@/components/ui/toast";
+
 import { FormulasPage } from "./formulas";
 
-afterEach(() => vi.restoreAllMocks());
+const NOW = "2026-11-20T10:00:00+08:00";
+const page = <T,>(items: T[]) => ({ items, total: items.length, refreshed_at: NOW });
+
+afterEach(() => {
+  cleanup();
+  toast.clear();
+  vi.restoreAllMocks();
+});
 
 it("保存共享公式时展示跨工作流的入口预览和本次保存的实际范围", async () => {
   let definition: Definition = {
-    formula_id: "price", name: "观察值", text: "值:1;", outputs: [{ name: "值", kind: "number" }],
-    parameters: [], archived: false,
+    formula_id: "price",
+    name: "观察值",
+    text: "值:1;",
+    outputs: [{ name: "值", kind: "number" }],
+    parameters: [],
+    archived: false,
   };
-  const page = <T,>(items: T[]) => ({ items, total: items.length, refreshed_at: "2026-11-20T10:00:00+08:00" });
   const entries: EntryImpact[] = [
     { workflow_id: "first", workflow_name: "早盘", entry_id: "e", entry_name: "选股", change: "updated" },
     { workflow_id: "second", workflow_name: "盘中", entry_id: "e", entry_name: "检查", change: "updated" },
@@ -21,18 +34,20 @@ it("保存共享公式时展示跨工作流的入口预览和本次保存的实�
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
-  vi.spyOn(api, "units").mockResolvedValue(page([]));
   const save = vi.spyOn(api, "saveFormula").mockImplementation(async (_key, draft) => {
     definition = draft;
     return { definition, affected_entries: [entries[0]] };
   });
   const confirm = vi.spyOn(window, "confirm");
+
   render(<FormulasPage />);
   fireEvent.change(await screen.findByRole("textbox", { name: "公式名称" }), { target: { value: "新观察值" } });
+
   const preview = within(await screen.findByRole("region", { name: "保存影响预览" }));
   expect(preview.getByText("早盘 · 选股")).toBeInTheDocument();
   expect(preview.getByText("盘中 · 检查")).toBeInTheDocument();
   expect(preview.getAllByText(/下一轮生效/)).toHaveLength(2);
+
   fireEvent.click(screen.getByRole("button", { name: "保存公式" }));
   const receipt = within(await screen.findByRole("region", { name: "已保存的入口影响" }));
   expect(receipt.getByText("早盘 · 选股")).toBeInTheDocument();
@@ -40,4 +55,299 @@ it("保存共享公式时展示跨工作流的入口预览和本次保存的实�
   expect(receipt.getByText(/已有轮次和计划沿用原修订、公式快照及期限/)).toBeInTheDocument();
   expect(save).toHaveBeenCalledTimes(1);
   expect(confirm).not.toHaveBeenCalled();
+});
+
+it("支持分类筛选、按输出/参数搜索，以及内置公式只读查阅与复制为新公式", async () => {
+  const customDef: Definition = {
+    formula_id: "f-custom-1",
+    name: "放量突破",
+    text: "放量:V>MA(V,N)*2;",
+    parameters: [{ name: "N", kind: "integer", default: 10, minimum: 2, maximum: 60 }],
+    outputs: [{ name: "放量", kind: "signal" }],
+    archived: false,
+  };
+  const builtinDef: Definition = {
+    formula_id: "builtin-ma-cross",
+    name: "双均线金叉",
+    text: "快线:MA(C,FAST);\n金叉:CROSS(快线,MA(C,SLOW));",
+    parameters: [
+      { name: "FAST", kind: "integer", default: 5, minimum: 1, maximum: 60 },
+      { name: "SLOW", kind: "integer", default: 20, minimum: 2, maximum: 250 },
+    ],
+    outputs: [
+      { name: "快线", kind: "number" },
+      { name: "金叉", kind: "signal" },
+    ],
+    archived: false,
+  };
+  const archivedDef: Definition = {
+    formula_id: "f-archived-1",
+    name: "旧版回撤",
+    text: "回撤:C/HHV(C,20);",
+    parameters: [],
+    outputs: [{ name: "回撤", kind: "number" }],
+    archived: true,
+  };
+
+  vi.spyOn(api, "formulas").mockResolvedValue(page([customDef, builtinDef, archivedDef]));
+  vi.spyOn(api, "references").mockResolvedValue(page([]));
+  vi.spyOn(api, "presets").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+
+  render(<FormulasPage />);
+
+  // 默认显示可用公式（2 个），已归档不混入可用列表
+  expect(await screen.findByDisplayValue("放量突破")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /旧版回撤/ })).not.toBeInTheDocument();
+
+  // 按输出名或参数名搜索
+  const searchInput = screen.getByLabelText("搜索公式");
+  fireEvent.change(searchInput, { target: { value: "SLOW" } });
+  expect(screen.getByRole("button", { name: /双均线金叉/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /放量突破/ })).not.toBeInTheDocument();
+
+  fireEvent.change(searchInput, { target: { value: "不存在的关键字" } });
+  expect(screen.getByText("没有匹配的公式")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "清空搜索" }));
+
+  // 切换到已归档标签页查看归档公式
+  fireEvent.click(screen.getByRole("tab", { name: /已归档/ }));
+  expect(screen.getByRole("button", { name: /旧版回撤/ })).toBeInTheDocument();
+
+  // 切到内置标签页并复制为新公式
+  fireEvent.click(screen.getByRole("tab", { name: /内置/ }));
+  fireEvent.click(screen.getByRole("button", { name: /双均线金叉/ }));
+  expect(await screen.findByText(/内置公式为只读模板/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getAllByRole("button", { name: "复制为新公式" })[0]);
+  expect(await screen.findByDisplayValue("双均线金叉 副本")).toBeInTheDocument();
+  expect(screen.getAllByText("未保存").length).toBeGreaterThanOrEqual(1);
+});
+
+it("未保存切换时通过 ConfirmDialog 拦截，归档通过更多菜单与 ConfirmDialog 执行（不使用 window.confirm）", async () => {
+  let alpha: Definition = {
+    formula_id: "f-alpha",
+    name: "动量主信号",
+    text: "动量:C/REF(C,5);",
+    parameters: [],
+    outputs: [{ name: "动量", kind: "number" }],
+    archived: false,
+  };
+  const beta: Definition = {
+    formula_id: "f-beta",
+    name: "成交额排名",
+    text: "成交额:AMOUNT;",
+    parameters: [],
+    outputs: [{ name: "成交额", kind: "number" }],
+    archived: false,
+  };
+
+  const confirmSpy = vi.spyOn(window, "confirm");
+  vi.spyOn(api, "formulas").mockImplementation(async () => page([alpha, beta]));
+  vi.spyOn(api, "formulaImpact").mockResolvedValue([]);
+  vi.spyOn(api, "references").mockResolvedValue(page([]));
+  vi.spyOn(api, "presets").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  const archiveSpy = vi.spyOn(api, "archiveFormula").mockImplementation(async () => {
+    alpha = { ...alpha, archived: true };
+    return alpha;
+  });
+
+  render(<FormulasPage />);
+
+  const nameInput = await screen.findByRole("textbox", { name: "公式名称" });
+  fireEvent.change(nameInput, { target: { value: "动量主信号-草稿" } });
+
+  // 有未保存修改时点击另一条公式，应弹出非阻塞确认窗
+  fireEvent.click(screen.getByRole("button", { name: /成交额排名/ }));
+  const leaveDialog = await screen.findByRole("alertdialog");
+  expect(within(leaveDialog).getByText("放弃当前未保存的修改？")).toBeInTheDocument();
+  fireEvent.click(within(leaveDialog).getByRole("button", { name: "继续编辑" }));
+  expect(screen.getByDisplayValue("动量主信号-草稿")).toBeInTheDocument();
+
+  // 点击还原恢复初始内容
+  fireEvent.click(screen.getByRole("button", { name: "还原" }));
+  expect(screen.getByDisplayValue("动量主信号")).toBeInTheDocument();
+
+  // 打开「更多操作」下拉菜单 -> 归档公式 -> ConfirmDialog 确认
+  const moreTrigger = screen.getByRole("button", { name: "更多操作" });
+  fireEvent.keyDown(moreTrigger, { key: "Enter" });
+  const archiveMenuItem = await screen.findByRole("menuitem", { name: "归档公式" });
+  fireEvent.click(archiveMenuItem);
+
+  const archiveDialog = await screen.findByRole("alertdialog");
+  expect(within(archiveDialog).getByText("归档公式「动量主信号」？")).toBeInTheDocument();
+  expect(confirmSpy).not.toHaveBeenCalled();
+
+  fireEvent.click(within(archiveDialog).getByRole("button", { name: "确认归档" }));
+  await waitFor(() => expect(archiveSpy).toHaveBeenCalledWith(expect.any(String), "f-alpha"));
+  // 归档后当前视图自动切换到下一条可用公式，且已归档标签页中可查阅该公式的只读状态
+  expect(await screen.findByDisplayValue("成交额排名")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: /已归档/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /动量主信号/ }));
+  expect(await screen.findByText(/该公式已归档，仅支持查阅与试算/)).toBeInTheDocument();
+});
+
+it("在弹窗中新增参数预设并处理 commit_unknown 重试、套用到多输出试算、以及确认删除预设", async () => {
+  const def: Definition = {
+    formula_id: "f-cross",
+    name: "均线策略",
+    text: "快线:MA(C,FAST);\n金叉:CROSS(快线,MA(C,SLOW));",
+    parameters: [
+      { name: "FAST", kind: "integer", default: 5, minimum: 1, maximum: 60 },
+      { name: "SLOW", kind: "integer", default: 20, minimum: 2, maximum: 250 },
+    ],
+    outputs: [
+      { name: "快线", kind: "number" },
+      { name: "金叉", kind: "signal" },
+    ],
+    archived: false,
+  };
+  let presetItems: Preset[] = [];
+  const presetSaves: { key: string; body: Preset }[] = [];
+
+  const confirmSpy = vi.spyOn(window, "confirm");
+  vi.spyOn(api, "formulas").mockResolvedValue(page([def]));
+  vi.spyOn(api, "presets").mockImplementation(async () => page(presetItems));
+  vi.spyOn(api, "references").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+
+  vi.spyOn(api, "savePreset").mockImplementation(async (key, body) => {
+    presetSaves.push({ key, body });
+    if (presetSaves.length === 1) {
+      throw new ApiError(500, { code: "commit_unknown", message: "未收到回应" });
+    }
+    presetItems = [body];
+    return body;
+  });
+  const deletePresetSpy = vi.spyOn(api, "deletePreset").mockImplementation(async (_key, _fid, pid) => {
+    const removed = presetItems.find((p) => p.preset_id === pid)!;
+    presetItems = presetItems.filter((p) => p.preset_id !== pid);
+    return removed;
+  });
+  const trialSpy = vi.spyOn(api, "trialFormula").mockResolvedValue({
+    outputs: { 快线: 1528.45, 金叉: 1 },
+    use: {
+      formula_id: "f-cross",
+      outputs: ["快线", "金叉"],
+      parameters: { FAST: 8, SLOW: 30 },
+      inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+    },
+    inputs: [{ source: "eltdx", trading_date: "2026-11-20", kind: "bars", fetched_at: NOW }],
+  } as unknown as TrialValue);
+
+  render(<FormulasPage />);
+  expect(await screen.findByDisplayValue("均线策略")).toBeInTheDocument();
+
+  // 打开新增预设弹窗
+  fireEvent.click(screen.getAllByRole("button", { name: "新增预设" })[0]);
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("预设名称"), { target: { value: "短线灵敏" } });
+
+  // 越界参数时底部直接显示原因
+  const fastInput = within(dialog).getByLabelText("预设参数 FAST");
+  fireEvent.change(fastInput, { target: { value: "999" } });
+  expect(within(dialog).getByText("参数「FAST」需在 1–60 范围内")).toBeInTheDocument();
+
+  fireEvent.change(fastInput, { target: { value: "8" } });
+  fireEvent.change(within(dialog).getByLabelText("预设参数 SLOW"), { target: { value: "30" } });
+
+  // 第一次保存遇到 commit_unknown，按原身份重试沿用同一 Idempotency-Key 与同一 preset_id
+  fireEvent.click(within(dialog).getByRole("button", { name: "保存预设" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent(/结果未知/);
+  fireEvent.click(within(dialog).getByRole("button", { name: "按原身份重试" }));
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(presetSaves).toHaveLength(2);
+  expect(presetSaves[1].key).toBe(presetSaves[0].key);
+  expect(presetSaves[1].body.preset_id).toBe(presetSaves[0].body.preset_id);
+
+  // 预设卡片与试算快捷芯片中均展示新建的预设，并可一键填入试算
+  expect((await screen.findAllByText("短线灵敏")).length).toBeGreaterThanOrEqual(2);
+  fireEvent.click(screen.getByRole("button", { name: "填入试算" }));
+  expect(screen.getByLabelText("试算参数 FAST")).toHaveValue("8");
+  expect(screen.getByLabelText("试算参数 SLOW")).toHaveValue("30");
+
+  // 填写证券代码并执行多输出试算
+  fireEvent.change(screen.getByLabelText("试算证券代码"), { target: { value: "600519" } });
+  fireEvent.click(screen.getByRole("button", { name: "试算" }));
+
+  expect(await screen.findByText("1528.45")).toBeInTheDocument();
+  expect(screen.getByText("1 · 触发")).toBeInTheDocument();
+  expect(trialSpy).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({
+      use: expect.objectContaining({
+        outputs: ["快线", "金叉"],
+        parameters: { FAST: 8, SLOW: 30 },
+      }),
+      subject: { market: "SH", code: "600519" },
+    }),
+  );
+
+  // 删除预设使用 ConfirmDialog，不调用 window.confirm
+  fireEvent.click(screen.getByRole("button", { name: "删除预设 短线灵敏" }));
+  const delDialog = await screen.findByRole("alertdialog");
+  expect(within(delDialog).getByText("删除参数预设「短线灵敏」？")).toBeInTheDocument();
+  expect(confirmSpy).not.toHaveBeenCalled();
+
+  fireEvent.click(within(delDialog).getByRole("button", { name: "确认删除" }));
+  await waitFor(() => expect(deletePresetSpy).toHaveBeenCalledTimes(1));
+  expect(await screen.findByText("尚无参数预设")).toBeInTheDocument();
+});
+
+it("展示语法速查浮层、带行列定位的校验错误，并在保存遇到 commit_unknown 时沿用同一身份重试", async () => {
+  let def: Definition = {
+    formula_id: "f-err",
+    name: "因子校验",
+    text: "值:MA(C,5);",
+    parameters: [],
+    outputs: [{ name: "值", kind: "number" }],
+    archived: false,
+  };
+  const saveKeys: string[] = [];
+
+  vi.spyOn(api, "formulas").mockImplementation(async () => page([def]));
+  vi.spyOn(api, "formulaImpact").mockResolvedValue([]);
+  vi.spyOn(api, "presets").mockResolvedValue(page([]));
+  vi.spyOn(api, "references").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+
+  vi.spyOn(api, "validateFormula").mockRejectedValueOnce(
+    new ApiError(400, { code: "invalid", message: "不支持该函数", line: 1, column: 3 }),
+  );
+  vi.spyOn(api, "saveFormula").mockImplementation(async (key, draft) => {
+    saveKeys.push(key);
+    if (saveKeys.length === 1) {
+      throw new ApiError(500, { code: "commit_unknown", message: "未收到回应" });
+    }
+    def = draft;
+    return { definition: def, affected_entries: [] };
+  });
+
+  render(<FormulasPage />);
+  expect(await screen.findByDisplayValue("因子校验")).toBeInTheDocument();
+
+  // 打开语法速查浮层，搜索内置函数与切换字段标签
+  fireEvent.click(screen.getByRole("button", { name: "语法速查" }));
+  expect(await screen.findByText("通达信公式子集速查")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("搜索语法速查"), { target: { value: "CROSS" } });
+  expect(screen.getByText("A 在末根上穿 B")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: /字段/ }));
+  fireEvent.change(screen.getByLabelText("搜索语法速查"), { target: { value: "持仓" } });
+  expect(screen.getByText("持仓收益率")).toBeInTheDocument();
+
+  // 触发服务端校验错误（含行列定位）
+  fireEvent.click(screen.getByRole("button", { name: "校验" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("第 1 行第 3 列：不支持该函数");
+
+  // 修改名称后保存遇到 commit_unknown -> 沿用原身份重试成功
+  fireEvent.change(screen.getByRole("textbox", { name: "公式名称" }), { target: { value: "因子校验-已修" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存公式" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/结果未知/);
+
+  fireEvent.click(screen.getByRole("button", { name: "按原身份重试" }));
+  await waitFor(() => expect(saveKeys).toHaveLength(2));
+  expect(saveKeys[1]).toBe(saveKeys[0]);
+  expect(await screen.findByRole("region", { name: "已保存的入口影响" })).toBeInTheDocument();
 });

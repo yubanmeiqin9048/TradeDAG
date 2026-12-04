@@ -18,8 +18,16 @@ export function NumberInput({
   "aria-label"?: string;
 }) {
   const [text, setText] = useState(String(value));
+  const [prevValue, setPrevValue] = useState(value);
   const ok = (t: string) =>
     (integer ? /^-?\d+$/ : /^-?\d+(\.\d+)?$/).test(t.trim());
+  // 外部受控值变化（如还原、套用预设、重置默认）时同步显示文本；保留输入中途等价原文（如 "1.0"）。
+  if (value !== prevValue) {
+    setPrevValue(value);
+    if (!ok(text) || Number(text) !== value) {
+      setText(String(value));
+    }
+  }
   return (
     <Input
       {...rest}
