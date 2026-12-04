@@ -96,7 +96,7 @@ def open_workbench(
         workflows, execution = services.workflows, services.execution
         ledger, formulas, collection = services.ledger, services.formulas, services.collection
         stack.callback(workflows.close)
-        workflows.recover(clock.now().astimezone(BEIJING).date())
+        workflows.recover()
         execution.recover()
         stop = Event()
 

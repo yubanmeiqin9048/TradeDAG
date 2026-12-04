@@ -102,7 +102,7 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
                 invalid("启动连线必须由入口指向一个不同的来源或持仓起点", "edges", b, e.edge_id)
             starts[a].add(b)
             continue
-        if e.kind != "data" or a in starts or b in starts or isinstance(nodes[b].config, (SourceNode, PositionsNode)):
+        if a in starts or b in starts or isinstance(nodes[b].config, (SourceNode, PositionsNode)):
             invalid("数据连线须连接起点下游的数据节点", "edges", b, e.edge_id)
         parents[b].append(a)
         children[a].append(b)
@@ -153,8 +153,6 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
                     invalid("至少需要一个条件", "conditions", k)
                 for cond in c.conditions:
                     if isinstance(cond, FormulaCondition):
-                        if cond.combine not in {"all", "any"}:
-                            invalid("输出组合须为全部或任一满足", "combine", k)
                         if not cond.use.outputs or len(set(cond.use.outputs)) != len(cond.use.outputs):
                             invalid("须选择至少一个且不重复的输出", "outputs", k)
                         if set(cond.comparisons) != set(cond.use.outputs):
@@ -166,8 +164,7 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
                         comparisons = (cond.comparison,)
                     for comparison in comparisons:
                         if (
-                            comparison.operator not in {"eq", "ne", "gt", "ge", "lt", "le", "between"}
-                            or not isfinite(comparison.threshold)
+                            not isfinite(comparison.threshold)
                             or (
                                 comparison.operator == "between"
                                 and (
