@@ -1,23 +1,361 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { App } from "@/App";
-import { api, type Order } from "@/api/workbench";
+import { ApiError } from "@/api/client";
+import { api, type BookedFill, type Evidence, type EvidenceInput, type Order, type Plan, type Unit } from "@/api/workbench";
+import { toast } from "@/components/ui/toast";
 
-afterEach(() => vi.restoreAllMocks());
+import { ExecutionPage } from "./execution";
+
+const NOW = "2026-11-20T02:00:00Z";
+const EMPTY_PAGE = { items: [], total: 0, refreshed_at: NOW };
+
+const SAMPLE_PLAN: Plan = {
+  plan_id: "plan-alpha-01",
+  batch_id: "batch-01",
+  intent_ids: ["intent-01"],
+  main_node_id: "node-buy",
+  position: { unit_id: "unit-alpha-01", security: { market: "SH", code: "600519" } },
+  side: "buy",
+  limit_price: "100.00",
+  shares: 300,
+  estimated_fee: "12.50",
+  fee_rule: {
+    commission_rate: "0.00025",
+    minimum_commission: "5",
+    transfer_fee_rate: "0.00001",
+    stamp_tax_rate: "0.0005",
+  },
+  rule: {
+    priority: 1,
+    pricing: { mode: "ask", rank: 1, offset_pct: "0" },
+    confirmation: "manual",
+    opening_auction: false,
+    closing_auction: false,
+    pre_submit: false,
+  },
+  input_ids: [],
+  deadline: "2026-11-20T02:10:00Z",
+  status: "submitted",
+  reason: null,
+};
+
+const SAMPLE_UNIT: Unit = {
+  unit_id: "unit-alpha-01",
+  config: { name: "动量主仓", max_holdings: 5, allocation: "equal_batch" },
+  archived: false,
+  cash: "50000.00",
+  reserved_cash: "0.00",
+  occupied_slots: 1,
+  blockers: [],
+};
+
+afterEach(() => {
+  cleanup();
+  toast.clear();
+  window.location.hash = "#/execution";
+  vi.restoreAllMocks();
+});
 
 it("阻挡链接能打开已核对且已离开队列的原单", async () => {
   window.location.hash = "#/execution/orders/original-order";
   const order: Order = {
-    order_id: "original-order", plan_id: "fixed-plan", send_state: "terminal_received", acceptance: "accepted",
-    termination: "filled", cancel_state: "none", reconciliation: "reconciled", external_order_id: "00572",
-    filled_shares: 100, filled_amount: "1000", calculated_fee: "5",
+    order_id: "original-order",
+    plan_id: "fixed-plan",
+    send_state: "terminal_received",
+    acceptance: "accepted",
+    termination: "filled",
+    cancel_state: "none",
+    reconciliation: "reconciled",
+    external_order_id: "00572",
+    filled_shares: 100,
+    filled_amount: "1000",
+    calculated_fee: "5",
   };
-  const empty = { items: [], total: 0, refreshed_at: "2026-11-20T02:00:00Z" };
-  vi.spyOn(api, "orders").mockResolvedValue(empty);
+  vi.spyOn(api, "orders").mockResolvedValue(EMPTY_PAGE);
   vi.spyOn(api, "order").mockResolvedValue(order);
-  vi.spyOn(api, "evidence").mockResolvedValue(empty);
-  vi.spyOn(api, "fills").mockResolvedValue(empty);
+  vi.spyOn(api, "evidence").mockResolvedValue(EMPTY_PAGE);
+  vi.spyOn(api, "fills").mockResolvedValue(EMPTY_PAGE);
+  vi.spyOn(api, "units").mockResolvedValue(EMPTY_PAGE);
+  vi.spyOn(api, "plan").mockRejectedValue(new ApiError(404, { code: "not_found", message: "计划不存在" }));
+
   render(<App />);
+
   expect(await screen.findByText(/券商编号 00572/)).toBeInTheDocument();
+  expect(screen.getByText(/当前不在左侧筛选队列中/)).toBeInTheDocument();
+  expect(screen.getByText(/撤单不可用：当前终态为「全部成交」/)).toBeInTheDocument();
+});
+
+it("支持顶部 KPI 与搜索筛选、展示执行进度与成交汇总及证据时间线", async () => {
+  const needsOrder: Order = {
+    order_id: "ord-needs-01",
+    plan_id: "plan-alpha-01",
+    send_state: "possibly_sent",
+    acceptance: "unknown",
+    termination: "unknown",
+    cancel_state: "none",
+    reconciliation: "needs_evidence",
+    external_order_id: "00991",
+    filled_shares: 0,
+    filled_amount: "0",
+    calculated_fee: "0",
+  };
+  const reconciledOrder: Order = {
+    order_id: "ord-done-02",
+    plan_id: "plan-alpha-01",
+    send_state: "terminal_received",
+    acceptance: "accepted",
+    termination: "filled",
+    cancel_state: "none",
+    reconciliation: "reconciled",
+    external_order_id: "00882",
+    filled_shares: 300,
+    filled_amount: "30015.00",
+    calculated_fee: "12.80",
+  };
+  const fills: BookedFill[] = [
+    {
+      fill_id: "fill-1",
+      order_id: "ord-done-02",
+      external_order_id: "00882",
+      trading_date: "2026-11-20",
+      shares: 100,
+      amount: "10005.00",
+      broker_fill_id: "000101",
+    },
+    {
+      fill_id: "fill-2",
+      order_id: "ord-done-02",
+      external_order_id: "00882",
+      trading_date: "2026-11-20",
+      shares: 200,
+      amount: "20010.00",
+      broker_fill_id: "000102",
+    },
+  ];
+  const evidences: Evidence[] = [
+    {
+      evidence_id: "ev-0001",
+      order_id: "ord-done-02",
+      external_order_id: "00882",
+      observed_at: NOW,
+      trading_date: "2026-11-20",
+      source_reference: "交割单 2026-11-20 第 5 行",
+      fact: "filled",
+      cumulative_shares: 300,
+      cancelled_shares: 0,
+      cumulative_amount: "30015.00",
+      fills: [
+        {
+          fill_id: "000101",
+          order_id: "ord-done-02",
+          external_order_id: "00882",
+          trading_date: "2026-11-20",
+          shares: 100,
+          amount: "10005.00",
+        },
+      ],
+    },
+  ];
+
+  vi.spyOn(api, "orders").mockImplementation(async (q) => {
+    if (q.reconciliation === "needs_evidence") return { items: [needsOrder], total: 1, refreshed_at: NOW };
+    if (q.reconciliation === "tracking") return { items: [], total: 0, refreshed_at: NOW };
+    if (q.reconciliation === "reconciled") return { items: [reconciledOrder], total: 1, refreshed_at: NOW };
+    return { items: [needsOrder, reconciledOrder], total: 2, refreshed_at: NOW };
+  });
+  vi.spyOn(api, "order").mockImplementation(async (id) => (id === "ord-done-02" ? reconciledOrder : needsOrder));
+  vi.spyOn(api, "plan").mockResolvedValue(SAMPLE_PLAN);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [SAMPLE_UNIT], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "fills").mockImplementation(async (id) =>
+    id === "ord-done-02" ? { items: fills, total: 2, refreshed_at: NOW } : EMPTY_PAGE,
+  );
+  vi.spyOn(api, "evidence").mockImplementation(async (id) =>
+    id === "ord-done-02" ? { items: evidences, total: 1, refreshed_at: NOW } : EMPTY_PAGE,
+  );
+
+  render(<ExecutionPage />);
+
+  // 默认选中「需补证据」，展示结果未知横幅与单元名
+  expect(await screen.findByText(/原单可能已发送、结果未知：系统绝不会重发/)).toBeInTheDocument();
+  expect(screen.getByText("动量主仓")).toBeInTheDocument();
+  expect(screen.getByText("SH600519")).toBeInTheDocument();
+
+  // 点击顶部「已核对」KPI 切到已核对列表
+  fireEvent.click(screen.getByRole("tab", { name: /已核对/ }));
+
+  // 展示 100% 进度、成交均价 100.05 元、入账成交 2 笔合计与证据来源
+  expect(await screen.findByText("成交均价 100.05 元")).toBeInTheDocument();
+  expect(await screen.findByText("合计（2 笔）")).toBeInTheDocument();
+  expect(await screen.findByText("交割单 2026-11-20 第 5 行")).toBeInTheDocument();
+
+  // 关键字搜索过滤
+  const searchInput = screen.getByLabelText("搜索原单");
+  fireEvent.change(searchInput, { target: { value: "not-found-xyz" } });
+  expect(screen.getByText("没有匹配的原单")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "清空搜索" }));
+  expect(await screen.findByText("#00882")).toBeInTheDocument();
+  expect((await screen.findAllByText("000101")).length).toBeGreaterThanOrEqual(1);
+});
+
+it("按原身份查询与通过 ConfirmDialog 确认撤单（不使用 window.confirm）", async () => {
+  const openOrder: Order = {
+    order_id: "ord-open-01",
+    plan_id: "plan-alpha-01",
+    send_state: "terminal_received",
+    acceptance: "accepted",
+    termination: "open",
+    cancel_state: "none",
+    reconciliation: "tracking",
+    external_order_id: "00777",
+    filled_shares: 100,
+    filled_amount: "10000.00",
+    calculated_fee: "5.00",
+  };
+  let currentOrder = openOrder;
+
+  const confirmSpy = vi.spyOn(window, "confirm");
+  vi.spyOn(api, "orders").mockImplementation(async (q) => {
+    if (q.reconciliation === "tracking" || !q.reconciliation) {
+      return { items: [currentOrder], total: 1, refreshed_at: NOW };
+    }
+    return EMPTY_PAGE;
+  });
+  vi.spyOn(api, "order").mockImplementation(async () => currentOrder);
+  vi.spyOn(api, "plan").mockResolvedValue(SAMPLE_PLAN);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [SAMPLE_UNIT], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "fills").mockResolvedValue(EMPTY_PAGE);
+  vi.spyOn(api, "evidence").mockResolvedValue(EMPTY_PAGE);
+
+  const querySpy = vi.spyOn(api, "queryOrder").mockImplementation(async () => currentOrder);
+  const cancelSpy = vi.spyOn(api, "cancelOrder").mockImplementation(async () => {
+    currentOrder = { ...currentOrder, cancel_state: "requested" };
+    return currentOrder;
+  });
+
+  window.location.hash = "#/execution/orders/ord-open-01";
+  render(<ExecutionPage />);
+
+  expect(await screen.findByText(/券商编号 00777/)).toBeInTheDocument();
+
+  // 按原身份查询
+  fireEvent.click(screen.getByRole("button", { name: "按原身份查询" }));
+  await waitFor(() => expect(querySpy).toHaveBeenCalledTimes(1));
+
+  // 点击撤单打开非阻塞 ConfirmDialog
+  fireEvent.click(screen.getByRole("button", { name: "撤单" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(within(dialog).getByText("确认请求撤单")).toBeInTheDocument();
+  expect(within(dialog).getByText(/00777/)).toBeInTheDocument();
+  expect(confirmSpy).not.toHaveBeenCalled();
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "确认撤单" }));
+  await waitFor(() => expect(cancelSpy).toHaveBeenCalledTimes(1));
+  expect(await screen.findByText(/撤单不可用：撤单请求在途中/)).toBeInTheDocument();
+});
+
+it("在右侧 Sheet 抽屉中补录券商证据，并在 commit_unknown 后沿用同一身份重试成功", async () => {
+  const needsOrder: Order = {
+    order_id: "ord-ev-01",
+    plan_id: "plan-alpha-01",
+    send_state: "possibly_sent",
+    acceptance: "unknown",
+    termination: "unknown",
+    cancel_state: "none",
+    reconciliation: "needs_evidence",
+    external_order_id: null,
+    filled_shares: 0,
+    filled_amount: "0",
+    calculated_fee: "0",
+  };
+  let currentOrder = needsOrder;
+  const submitted: { key: string; body: EvidenceInput }[] = [];
+
+  vi.spyOn(api, "orders").mockImplementation(async (q) => {
+    if (q.reconciliation === "needs_evidence" || !q.reconciliation) {
+      return currentOrder.reconciliation === "needs_evidence"
+        ? { items: [currentOrder], total: 1, refreshed_at: NOW }
+        : EMPTY_PAGE;
+    }
+    return EMPTY_PAGE;
+  });
+  vi.spyOn(api, "order").mockImplementation(async () => currentOrder);
+  vi.spyOn(api, "plan").mockResolvedValue(SAMPLE_PLAN);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [SAMPLE_UNIT], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "fills").mockResolvedValue(EMPTY_PAGE);
+  vi.spyOn(api, "evidence").mockResolvedValue(EMPTY_PAGE);
+
+  vi.spyOn(api, "addEvidence").mockImplementation(async (key, _id, body) => {
+    submitted.push({ key, body });
+    if (submitted.length === 1) {
+      throw new ApiError(500, { code: "commit_unknown", message: "未收到回应" });
+    }
+    currentOrder = {
+      ...currentOrder,
+      send_state: "terminal_received",
+      acceptance: "accepted",
+      termination: "filled",
+      reconciliation: "reconciled",
+      external_order_id: body.external_order_id,
+      filled_shares: body.cumulative_shares ?? 0,
+      filled_amount: String(body.cumulative_amount ?? "0"),
+    };
+    return currentOrder;
+  });
+
+  render(<ExecutionPage />);
+
+  expect(await screen.findByText(/原单可能已发送、结果未知/)).toBeInTheDocument();
+
+  // 打开右侧补录证据抽屉
+  fireEvent.click(screen.getAllByRole("button", { name: "补录证据" })[0]);
+  const sheet = await screen.findByRole("dialog");
+  expect(within(sheet).getByText("补录券商证据")).toBeInTheDocument();
+
+  // 未填来源时，底部内联提示明确说明原因
+  expect(within(sheet).getByText(/请填写凭证来源/)).toBeInTheDocument();
+  fireEvent.change(within(sheet).getByLabelText("凭证来源"), { target: { value: "交割单 2026-11-20 第 1 行" } });
+
+  // 添加两笔逐笔成交（保留前导零），未填券商委托编号时应阻断并提示
+  fireEvent.click(within(sheet).getByRole("button", { name: "添加成交" }));
+  fireEvent.click(within(sheet).getByRole("button", { name: "添加成交" }));
+
+  const fillIds = within(sheet).getAllByLabelText("成交编号");
+  const fillShares = within(sheet).getAllByLabelText("股数");
+  const fillAmounts = within(sheet).getAllByLabelText("金额");
+
+  fireEvent.change(fillIds[0], { target: { value: "000101" } });
+  fireEvent.change(fillShares[0], { target: { value: "100" } });
+  fireEvent.change(fillAmounts[0], { target: { value: "10000.10" } });
+
+  fireEvent.change(fillIds[1], { target: { value: "000102" } });
+  fireEvent.change(fillShares[1], { target: { value: "200" } });
+  fireEvent.change(fillAmounts[1], { target: { value: "20000.25" } });
+
+  // 校验精确 BigInt 汇总并一键同步至累计成交
+  expect(within(sheet).getByText(/合计 300 股 · 30,000\.35 元/)).toBeInTheDocument();
+  fireEvent.click(within(sheet).getByRole("button", { name: "按逐笔汇总填入" }));
+  expect(within(sheet).getByLabelText("累计成交（股）")).toHaveValue("300");
+  expect(within(sheet).getByLabelText("累计成交金额（元）")).toHaveValue("30000.35");
+
+  // 未填券商委托编号时给出明确提示
+  expect(within(sheet).getByText("填写逐笔成交时需要券商委托编号")).toBeInTheDocument();
+  fireEvent.change(within(sheet).getByLabelText("券商委托编号"), { target: { value: "00588" } });
+
+  // 第一次提交遇到 commit_unknown：内联警示条保留、按钮切换为「按原身份重试」
+  fireEvent.click(within(sheet).getByRole("button", { name: "提交证据" }));
+  expect(await within(sheet).findByRole("alert")).toHaveTextContent(/结果未知/);
+  const retryBtn = within(sheet).getByRole("button", { name: "按原身份重试" });
+
+  // 第二次点击沿用同一 Idempotency-Key 与同一 evidence_id 重试并成功关闭抽屉
+  fireEvent.click(retryBtn);
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+  expect(submitted).toHaveLength(2);
+  expect(submitted[1].key).toBe(submitted[0].key);
+  expect(submitted[1].body.evidence_id).toBe(submitted[0].body.evidence_id);
+  expect(submitted[1].body.external_order_id).toBe("00588");
+  expect(submitted[1].body.fills[0].fill_id).toBe("000101");
+  expect(submitted[1].body.cumulative_amount).toBe("30000.35");
 });
