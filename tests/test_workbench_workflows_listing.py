@@ -4,11 +4,11 @@ from tests.test_workbench_workflows_service import _entry_graph, _finished
 
 
 def _workflow(service, name):
-    w = service.create(name, f"create-{name}")
+    w = service.create(name)
     graph = Graph((Node("a", 0, 0, True, SourceNode("source", "a")),), ())
-    rev = service.save(w.workflow_id, w.revision_id, _entry_graph(graph), f"save-{name}").revision_id
-    service.control(w.workflow_id, "resume", f"resume-{name}")
-    service.control_entry(w.workflow_id, "entry", "resume", "resume")
+    rev = service.save(w.workflow_id, w.revision_id, _entry_graph(graph)).revision_id
+    service.control(w.workflow_id, "resume")
+    service.control_entry(w.workflow_id, "entry", "resume")
     return w.workflow_id, rev
 
 

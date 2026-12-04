@@ -175,7 +175,7 @@ def calculate(
                     ck = (cast(PositionKey, sub), q.last if q and needs_return else None, "held_days" in dep.position_fields)
                     if ck not in contexts:
                         with service.uow.read() as tx:
-                            contexts[ck] = service.ledger.context(tx, sub, day, ck[1], need_held_days=ck[2])
+                            contexts[ck] = service.ledger.context(tx, ck[0], day, ck[1], need_held_days=ck[2])
                         proof.add(Stamp(identity(), service.clock.now(), None, day, "ledger.context"))
                     p = contexts[ck]
                 fixed[snap.snapshot_id, sub] = replace(fixed[snap.snapshot_id, sub], current=q, position=p)
