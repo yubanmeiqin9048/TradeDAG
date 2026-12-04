@@ -1,7 +1,7 @@
 /**
  * 工作流工作室：以图为中心，查看运行与编辑图是同一个工作室的两种模式。
- * - 顶栏：工作流切换器、调度与整图授权徽标（分开表达）、模式切换（运行 / 编辑图）、整图操作。
- * - 运行模式：左侧主区是轮次上下文条 → 画布 → 节点结果抽屉；右栏是触发入口控制与轮次历史。
+ * - 顶栏：工作流切换器（Popover + 搜索）、调度与整图授权徽标（分开表达）、模式切换（运行 / 编辑图）、整图操作（DropdownMenu + Dialog / AlertDialog）。
+ * - 运行模式：左侧主区是轮次上下文条 → 画布 → 节点结果面板（支持行内展开与右侧宽屏抽屉）；右栏是触发入口控制与轮次历史。
  *   选中轮次时画布与结果取自该轮次的原修订；尚无轮次时画布展示当前修订。
  * - 编辑模式：主区换成图编辑器（节点面板 | 画布 | 检查器），以当前修订为底稿。
  * 轮次按北京日期分组、可按入口筛选，默认选中最新一轮，节点结果沿管线顺序展示并可展开成员。
@@ -10,17 +10,36 @@
 import {
   Activity,
   Archive,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronRight,
+  Clock,
   Copy,
   Ellipsis,
+  GitBranch,
+  History,
+  Layers,
+  Maximize2,
+  Minimize2,
+  PanelRightClose,
+  PanelRightOpen,
   Pause,
   Pencil,
   PenLine,
   Play,
   Plus,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  ShieldOff,
+  SlidersHorizontal,
+  Table2,
   Workflow as WorkflowIcon,
+  X,
+  Zap,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
@@ -41,9 +60,32 @@ import {
   type ScheduleSkip,
   type Workflow,
 } from "@/api/workbench";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
+import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { beijingDateTime, beijingTime, shares, shortId } from "@/lib/format";
@@ -59,7 +101,7 @@ import {
 } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
-import { GraphEditor } from "./graph-editor";
+import { GraphEditor, type LeaveGuard } from "./graph-editor";
 import { Canvas, KindIcon, type Overlay } from "./graph-editor/canvas";
 
 const TONE_DOT: Record<Tone, string> = {
@@ -123,37 +165,34 @@ function authState(w: Workflow): [string, Tone] {
   return w.authorized ? ["已授权提交", "ok"] : ["未授权", "mute"];
 }
 
-/** 浮层开关：点外部或按 Esc 关闭。 */
-function usePopover() {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) =>
-      ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", esc);
-    return () => (
-      document.removeEventListener("mousedown", close),
-      document.removeEventListener("keydown", esc)
-    );
-  }, [open]);
-  return { open, setOpen, ref };
+/** 复制标识到剪贴板并弹出轻提示。 */
+async function copyText(label: string, text: string) {
+  try {
+    await navigator.clipboard?.writeText(text);
+    toast.info(`已复制${label}`, text);
+  } catch {
+    toast.warn(`无法复制${label}`);
+  }
 }
 
 export function WorkflowsPage() {
   const workflows = usePoll((s) => api.workflows({ limit: 200 }, s), []);
   const link = useDeepLink();
   const [showArchived, setShowArchived] = useState(false);
-  // 编辑模式下由图编辑器登记，切换工作流前先确认是否放弃未保存修改。
-  const leaveGuard = useRef<(() => boolean) | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  // 编辑模式下由图编辑器登记，切换工作流前若有未保存修改则通过 AlertDialog 确认。
+  const leaveGuard = useRef<LeaveGuard | null>(null);
   const all = workflows.data?.items ?? [];
   const list = all.filter(
     (w) => showArchived || !w.archived || w.workflow_id === link.workflow,
   );
   const archivedCount = all.filter((w) => w.archived).length;
   const current = all.find((w) => w.workflow_id === link.workflow) ?? list[0];
+
+  const guarded = (proceed: () => void) => {
+    if (leaveGuard.current) leaveGuard.current(proceed);
+    else proceed();
+  };
 
   const switcher = (
     <WorkflowSwitcher
@@ -163,74 +202,135 @@ export function WorkflowsPage() {
       showArchived={showArchived}
       onShowArchived={setShowArchived}
       poll={workflows}
-      onSelect={(w) => (leaveGuard.current?.() ?? true) && go(w.workflow_id)}
-      onCreated={(w) => (workflows.refresh(), go(w.workflow_id))}
+      onSelect={(w) => guarded(() => go(w.workflow_id))}
+      onCreate={() => setCreateOpen(true)}
+    />
+  );
+
+  const createDialog = (
+    <WorkflowFormDialog
+      open={createOpen}
+      onOpenChange={setCreateOpen}
+      title="新建工作流"
+      description="创建后会打开空白工作室，可在编辑模式添加触发入口与处理节点。"
+      submitLabel="创建工作流"
+      action={api.createWorkflow}
+      onDone={(w) => {
+        workflows.refresh();
+        toast.success("已创建工作流", w.name);
+        go(w.workflow_id);
+      }}
     />
   );
 
   if (current) {
     return (
-      <WorkflowStudio
-        key={current.workflow_id}
-        wf={current}
-        runId={link.run}
-        editing={link.edit}
-        onChanged={workflows.refresh}
-        switcher={switcher}
-        leaveGuard={leaveGuard}
-      />
+      <>
+        <WorkflowStudio
+          key={current.workflow_id}
+          wf={current}
+          runId={link.run}
+          editing={link.edit}
+          onChanged={workflows.refresh}
+          switcher={switcher}
+          leaveGuard={leaveGuard}
+        />
+        {createDialog}
+      </>
     );
   }
   return (
-    <Studio>
-      <header className="flex h-14 flex-none items-center gap-3 border-b px-4">{switcher}</header>
-      <div className="grid flex-1 place-items-center p-6">
+    <>
+      <Studio>
+        <header className="flex h-14 flex-none items-center gap-3 border-b px-4">{switcher}</header>
         {workflows.loading ? (
-          <p className="text-xs text-faint">读取中…</p>
+          <StudioBodySkeleton />
         ) : workflows.error ? (
-          <p className="text-xs text-warn-fg">{workflows.error.problem.message}</p>
+          <div className="grid flex-1 place-items-center p-6">
+            <EmptyState
+              tone="warn"
+              title="工作流列表读取失败"
+              description={workflows.error.problem.message}
+              action={
+                <Button size="sm" onClick={workflows.refresh}>
+                  <RotateCcw />
+                  重试读取
+                </Button>
+              }
+            />
+          </div>
         ) : (
-          <EmptyWorkflows onCreated={(w) => (workflows.refresh(), go(w.workflow_id))} />
+          <div className="grid flex-1 place-items-center p-6">
+            <EmptyState
+              icon={WorkflowIcon}
+              tone="primary"
+              title="尚无工作流"
+              description="新建后在这里编辑节点图、管理触发入口，并查看每一轮的计算与执行结果。"
+              action={
+                <Button variant="primary" onClick={() => setCreateOpen(true)}>
+                  <Plus />
+                  新建工作流
+                </Button>
+              }
+            />
+          </div>
         )}
-      </div>
-    </Studio>
+      </Studio>
+      {createDialog}
+    </>
   );
 }
 
-/** 工作室外框：铺满一屏的单张卡片，内部各区自行滚动。 */
+/** 工作室外框：全出血铺满工作区，告别卡片套卡片，给画布最大视野。 */
 function Studio({ children }: { children: ReactNode }) {
   return (
-    <div className="flex h-full min-h-[640px] flex-col p-4">
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card shadow-[0_1px_3px_rgb(15_23_42/.05)]">
-        {children}
+    <div className="flex h-full min-h-[600px] flex-col bg-inset">
+      {children}
+    </div>
+  );
+}
+
+/** 工作流首屏加载骨架：模拟顶部控制坞、中央画布与右侧轮次时间轴。 */
+function StudioBodySkeleton() {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-none gap-3 border-b bg-card/80 px-5 py-3">
+        <Skeleton className="h-[74px] flex-1 rounded-xl" />
+        <Skeleton className="hidden h-[74px] flex-1 rounded-xl xl:block" />
+      </div>
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_276px]">
+        <div className="flex flex-col">
+          <div className="relative flex flex-1 items-center justify-center gap-6 p-8">
+            <Skeleton className="absolute top-4 left-4 h-10 w-80 rounded-xl" />
+            <Skeleton className="h-14 w-44 rounded-xl" />
+            <Skeleton className="h-0.5 w-10" />
+            <Skeleton className="h-14 w-44 rounded-xl" />
+            <Skeleton className="h-0.5 w-10" />
+            <Skeleton className="h-14 w-44 rounded-xl" />
+          </div>
+          <div className="border-t bg-card p-4">
+            <Skeleton className="mb-3 h-4 w-28" />
+            <div className="space-y-2.5">
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+            </div>
+          </div>
+        </div>
+        <aside className="flex flex-col gap-3 border-l bg-card p-4">
+          <Skeleton className="h-4 w-24" />
+          <div className="space-y-2">
+            <Skeleton className="h-11 w-full rounded-lg" />
+            <Skeleton className="h-11 w-full rounded-lg" />
+            <Skeleton className="h-11 w-full rounded-lg" />
+            <Skeleton className="h-11 w-full rounded-lg" />
+          </div>
+        </aside>
       </div>
     </div>
   );
 }
 
-function EmptyWorkflows({ onCreated }: { onCreated: (w: Workflow) => void }) {
-  const [creating, setCreating] = useState(false);
-  return (
-    <div className="flex w-80 flex-col items-center gap-3 text-center">
-      <span className="grid size-12 place-items-center rounded-xl border border-primary/25 bg-primary/10 text-info">
-        <WorkflowIcon className="size-5" />
-      </span>
-      <h3 className="text-sm font-semibold">尚无工作流</h3>
-      <p className="text-2xs leading-relaxed text-faint">
-        新建后在这里编辑图、管理触发入口，并查看每一轮的节点结果。
-      </p>
-      {creating ? (
-        <div className="w-full text-left">
-          <NameForm label="创建" action={api.createWorkflow} onCancel={() => setCreating(false)} onDone={onCreated} />
-        </div>
-      ) : (
-        <Button variant="primary" onClick={() => setCreating(true)}><Plus />新建工作流</Button>
-      )}
-    </div>
-  );
-}
-
-/** 顶栏左侧的工作流切换器：浮层列出工作流、新建入口与归档开关。 */
+/** 顶栏左侧的工作流切换器（Radix Popover）：带搜索过滤、状态概览、新建弹窗入口与归档开关。 */
 function WorkflowSwitcher({
   list,
   current,
@@ -239,7 +339,7 @@ function WorkflowSwitcher({
   onShowArchived,
   poll,
   onSelect,
-  onCreated,
+  onCreate,
 }: {
   list: Workflow[];
   current?: Workflow;
@@ -248,141 +348,195 @@ function WorkflowSwitcher({
   onShowArchived: (v: boolean) => void;
   poll: { error: ApiError | undefined; loading: boolean };
   onSelect: (w: Workflow) => void;
-  onCreated: (w: Workflow) => void;
+  onCreate: () => void;
 }) {
-  const pop = usePopover();
-  const [creating, setCreating] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const filtered = needle ? list.filter((w) => w.name.toLowerCase().includes(needle)) : list;
+
   return (
-    <div ref={pop.ref} className="relative min-w-0">
-      <button
-        type="button"
-        aria-haspopup="dialog"
-        aria-expanded={pop.open}
-        title="切换工作流"
-        onClick={() => pop.setOpen(!pop.open)}
-        className="-ml-1.5 flex min-w-0 items-center gap-2.5 rounded-lg py-1 pr-2 pl-1.5 hover:bg-overlay/[.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-      >
-        <span className="grid size-8 flex-none place-items-center rounded-lg border border-primary/25 bg-primary/10 text-info">
-          <WorkflowIcon className="size-4" />
-        </span>
-        <span className="truncate text-[15px] font-semibold">{current?.name ?? "工作流"}</span>
-        <ChevronDown aria-hidden className={cn("size-3.5 flex-none text-faint transition-transform", pop.open && "rotate-180")} />
-      </button>
-      {pop.open && (
-        <div role="dialog" aria-label="切换工作流" className="absolute top-full left-0 z-30 mt-1.5 w-80 overflow-hidden rounded-lg border bg-popover shadow-popover">
-          <div className="flex h-10 items-center gap-2 border-b px-3">
-            <span className="text-xs font-semibold">工作流</span>
-            <span className="font-mono text-2xs text-faint">{list.length}</span>
-            <Button size="sm" variant="ghost" className="ml-auto h-6" disabled={creating} onClick={() => setCreating(true)}>
-              <Plus />新建
-            </Button>
-          </div>
-          {creating && (
-            <div className="border-b bg-inset/60 px-3 py-3">
-              <NameForm
-                label="创建"
-                action={api.createWorkflow}
-                onCancel={() => setCreating(false)}
-                onDone={(w) => (setCreating(false), pop.setOpen(false), onCreated(w))}
-              />
-            </div>
-          )}
-          <ul className="max-h-80 overflow-y-auto py-1">
-            {list.map((w) => {
-              const on = current?.workflow_id === w.workflow_id;
-              const [sched, schedTone] = scheduleState(w);
-              const [auth] = authState(w);
-              return (
-                <li key={w.workflow_id}>
-                  <button
-                    type="button"
-                    aria-current={on || undefined}
-                    onClick={() => (pop.setOpen(false), onSelect(w))}
-                    className={cn(
-                      "flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-overlay/[.04]",
-                      w.archived && "opacity-60",
-                    )}
-                  >
-                    <i aria-hidden className={cn("size-1.5 flex-none rounded-full", TONE_DOT[schedTone])} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-medium">{w.name}</span>
-                      <span className="block text-2xs text-faint">{sched}{!w.archived && ` · ${auth}`}</span>
-                    </span>
-                    {on && <Check aria-hidden className="size-3.5 flex-none text-info" />}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          <Status poll={poll} empty="尚无工作流 · 点「新建」创建" count={list.length} />
-          {archivedCount > 0 && (
-            <label className="flex cursor-pointer items-center gap-2 border-t px-3 py-2 text-2xs text-faint hover:text-muted-foreground">
-              <input
-                type="checkbox"
-                className="accent-[var(--primary)]"
-                checked={showArchived}
-                onChange={(e) => onShowArchived(e.target.checked)}
-              />
-              显示已归档（{archivedCount}）
-            </label>
-          )}
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setQuery("");
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label="切换工作流"
+          className="-ml-1.5 flex min-w-0 items-center gap-2.5 rounded-lg py-1 pr-2 pl-1.5 transition-colors hover:bg-overlay/[.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <span className="grid size-8 flex-none place-items-center rounded-lg border border-primary/25 bg-primary/10 text-info">
+            <WorkflowIcon className="size-4" />
+          </span>
+          <span className="truncate text-[15px] font-semibold">{current?.name ?? "工作流"}</span>
+          <ChevronDown aria-hidden className={cn("size-3.5 flex-none text-faint transition-transform", open && "rotate-180")} />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80 p-0">
+        <div className="flex h-10 items-center gap-2 border-b px-3">
+          <span className="text-xs font-semibold">工作流</span>
+          <span className="inline-grid h-[17px] min-w-[18px] place-items-center rounded-[5px] border bg-overlay/5 px-1.5 font-mono text-2xs text-muted-foreground">
+            {list.length}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto h-6 px-2"
+            onClick={() => {
+              setOpen(false);
+              onCreate();
+            }}
+          >
+            <Plus />
+            新建
+          </Button>
         </div>
-      )}
-    </div>
+        {list.length > 3 && (
+          <div className="relative border-b p-2">
+            <Search aria-hidden className="pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2 text-faint" />
+            <Input
+              aria-label="搜索工作流"
+              placeholder="按名称筛选…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="h-7 pl-7 text-2xs"
+            />
+          </div>
+        )}
+        <ul className="max-h-80 overflow-y-auto py-1">
+          {filtered.map((w) => {
+            const on = current?.workflow_id === w.workflow_id;
+            const [sched, schedTone] = scheduleState(w);
+            const [auth] = authState(w);
+            return (
+              <li key={w.workflow_id}>
+                <button
+                  type="button"
+                  aria-current={on || undefined}
+                  onClick={() => {
+                    setOpen(false);
+                    onSelect(w);
+                  }}
+                  className={cn(
+                    "flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-overlay/[.04]",
+                    on && "bg-primary/[.06]",
+                    w.archived && "opacity-60",
+                  )}
+                >
+                  <i aria-hidden className={cn("size-1.5 flex-none rounded-full", TONE_DOT[schedTone])} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-xs font-medium">{w.name}</span>
+                    <span className="block text-2xs text-faint">
+                      {sched}
+                      {!w.archived && ` · ${auth}`}
+                    </span>
+                  </span>
+                  {on && <Check aria-hidden className="size-3.5 flex-none text-info" />}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        <PollStatus
+          poll={poll}
+          compact
+          empty={needle ? "没有匹配的工作流" : "尚无工作流 · 点右上角「新建」创建"}
+          count={filtered.length}
+        />
+        {archivedCount > 0 && (
+          <label className="flex cursor-pointer items-center gap-2 border-t px-3 py-2 text-2xs text-faint hover:text-muted-foreground">
+            <input
+              type="checkbox"
+              className="accent-[var(--primary)]"
+              checked={showArchived}
+              onChange={(e) => onShowArchived(e.target.checked)}
+            />
+            显示已归档（{archivedCount}）
+          </label>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 
-function NameForm({
-  label,
+/** 模态弹窗表单：用于新建、改名和复制工作流，避免内联表单顶跳工作室布局。 */
+function WorkflowFormDialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  submitLabel,
   initial = "",
   action,
   onDone,
-  onCancel,
 }: {
-  label: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description: string;
+  submitLabel: string;
   initial?: string;
   action: (key: string, name: string) => Promise<Workflow>;
   onDone: (w: Workflow) => void;
-  onCancel: () => void;
 }) {
   const [name, setName] = useState(initial);
   const save = useCommand(action);
+  useEffect(() => {
+    if (open) {
+      setName(initial);
+      save.reset();
+    }
+    // 仅在弹窗打开或初始名变更时重置草稿。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initial]);
   const valid = name.trim() !== "" && name.trim() !== initial;
   return (
-    <form
-      className="flex flex-col gap-2"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const w = await save.run(name.trim());
-        if (w) onDone(w);
-      }}
-      onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onCancel())}
-    >
-      <Input
-        autoFocus
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        placeholder="名称，如 竞价龙头"
-      />
-      <ErrorLine error={save.error} />
-      <div className="flex justify-end gap-2">
-        <Button size="sm" variant="ghost" onClick={onCancel}>
-          取消
-        </Button>
-        <Button
-          size="sm"
-          type="submit"
-          variant="primary"
-          disabled={!valid || save.pending}
+    <Dialog open={open} onOpenChange={(next) => !save.pending && onOpenChange(next)}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const w = await save.run(name.trim());
+            if (w) {
+              onOpenChange(false);
+              onDone(w);
+            }
+          }}
         >
-          {save.pending ? "保存中…" : label}
-        </Button>
-      </div>
-    </form>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-2xs font-medium text-muted-foreground">工作流名称</span>
+            <Input
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="如 竞价龙头"
+            />
+          </label>
+          <ErrorBanner error={save.error} />
+          <DialogFooter>
+            <Button variant="ghost" disabled={save.pending} onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button type="submit" variant="primary" disabled={!valid || save.pending}>
+              {save.pending ? "保存中…" : submitLabel}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
-/** 「更多」菜单：低频或不可逆操作收在这里，点外部或 Esc 关闭。 */
+/** 「更多」操作菜单（Radix DropdownMenu）：低频与危险操作分层收纳。 */
 function MoreMenu({
   items,
 }: {
@@ -394,43 +548,31 @@ function MoreMenu({
     disabled?: boolean;
   }[];
 }) {
-  const pop = usePopover();
+  const normal = items.filter((it) => !it.danger);
+  const dangerous = items.filter((it) => it.danger);
   return (
-    <div ref={pop.ref} className="relative">
-      <Button
-        size="sm"
-        variant="ghost"
-        className="px-2"
-        aria-label="更多操作"
-        aria-haspopup="menu"
-        aria-expanded={pop.open}
-        onClick={() => pop.setOpen((o) => !o)}
-      >
-        <Ellipsis />
-      </Button>
-      {pop.open && (
-        <div
-          role="menu"
-          className="absolute top-full right-0 z-30 mt-1 min-w-40 rounded-lg border bg-popover py-1 shadow-popover"
-        >
-          {items.map((it) => (
-            <button
-              key={it.label}
-              role="menuitem"
-              disabled={it.disabled}
-              onClick={() => (pop.setOpen(false), it.onSelect())}
-              className={cn(
-                "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-body hover:bg-overlay/[.04] disabled:opacity-45 [&_svg]:size-3.5",
-                it.danger && "text-fail-fg",
-              )}
-            >
-              {it.icon}
-              {it.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" variant="ghost" className="px-2" aria-label="更多操作">
+          <Ellipsis />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {normal.map((it) => (
+          <DropdownMenuItem key={it.label} disabled={it.disabled} onSelect={it.onSelect}>
+            {it.icon}
+            {it.label}
+          </DropdownMenuItem>
+        ))}
+        {normal.length > 0 && dangerous.length > 0 && <DropdownMenuSeparator />}
+        {dangerous.map((it) => (
+          <DropdownMenuItem key={it.label} danger disabled={it.disabled} onSelect={it.onSelect}>
+            {it.icon}
+            {it.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -471,7 +613,7 @@ function WorkflowStudio({
   /** 顶栏左侧的工作流切换器。 */
   switcher: ReactNode;
   /** 编辑器登记的离开守卫，切换模式或工作流前调用。 */
-  leaveGuard: RefObject<(() => boolean) | null>;
+  leaveGuard: RefObject<LeaveGuard | null>;
 }) {
   const id = wf.workflow_id;
   const nodeTypes = usePoll((s) => api.nodeTypes(s), []);
@@ -480,9 +622,12 @@ function WorkflowStudio({
   const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id], { topics: ["runs"] });
   const action = useCommand(api.workflowAction);
   const authorize = useCommand(api.authorizeWorkflow);
-  const entries = usePoll((s) => allPages(offset => api.entries(id, { offset, limit: 100 }, s)), [id, wf.revision_id]);
+  const entries = usePoll((s) => allPages((offset) => api.entries(id, { offset, limit: 100 }, s)), [id, wf.revision_id]);
   const [form, setForm] = useState<"rename" | "copy">();
+  const [confirmState, setConfirmState] = useState<"archive" | "authorize">();
   const [entryFilter, setEntryFilter] = useState<string>();
+  const [entriesOpen, setEntriesOpen] = useState(true);
+  const [runsOpen, setRunsOpen] = useState(true);
   const kindName = (kind: string) =>
     nodeTypes.data?.find((t) => t.kind === kind)?.name ?? kind;
   const catalog: NodeCatalog = {
@@ -491,9 +636,9 @@ function WorkflowStudio({
   };
   const runList = runs.data?.items ?? [];
   // 无深链时默认看最新一轮（列表按开始时间倒序）。
-  const listedRun = runList.find(r => r.run_id === runId);
+  const listedRun = runList.find((r) => r.run_id === runId);
   const selectedRun = usePoll(
-    s => runId && !listedRun ? api.run(runId, s) : Promise.resolve(undefined),
+    (s) => (runId && !listedRun ? api.run(runId, s) : Promise.resolve(undefined)),
     [runId, listedRun?.run_id],
     { topics: ["runs"] },
   );
@@ -504,53 +649,71 @@ function WorkflowStudio({
   const staleLatest = !runId && latest && latest.revision_id !== wf.revision_id ? latest : undefined;
   const currentRun = runId
     ? listedRun ?? (fetchedRun?.run_id === runId && fetchedRun.workflow_id === id ? fetchedRun : undefined)
-    : staleLatest ? undefined : latest;
+    : staleLatest
+      ? undefined
+      : latest;
   const [sched, schedTone] = scheduleState(wf);
   const [auth, authTone] = authState(wf);
   // 轮次列表用入口名称代替内部身份；已从当前修订删除的入口回退显示原身份。
   const entryNames = new Map(entries.data?.items.map((e) => [e.entry_id, e.name]));
   const shownRuns = entryFilter ? runList.filter((r) => r.entry_id === entryFilter) : runList;
-  const leave = () => leaveGuard.current?.() ?? true;
-
-  const act = async (a: "archive" | "restore" | "pause" | "resume") => {
-    if (
-      a === "archive" &&
-      !window.confirm(`归档「${wf.name}」？归档后不再按计划触发。`)
-    )
-      return;
-    if (await action.run(id, a)) onChanged();
+  const guarded = (proceed: () => void) => {
+    if (leaveGuard.current) leaveGuard.current(proceed);
+    else proceed();
   };
 
-  const toggleAuth = async () => {
-    if (
-      !wf.authorized &&
-      !window.confirm(
-        `授权「${wf.name}」提交原单？已获入口授权的新轮次可生成计划，自动提交节点可直接发送。`,
-      )
-    )
-      return;
-    if (await authorize.run(id, !wf.authorized)) onChanged();
+  const runAction = async (a: "archive" | "restore" | "pause" | "resume") => {
+    if (await action.run(id, a)) {
+      onChanged();
+      const message = {
+        pause: "已暂停调度",
+        resume: "已恢复调度",
+        archive: "工作流已归档",
+        restore: "工作流已恢复",
+      }[a];
+      toast.success(message, wf.name);
+    }
+  };
+
+  const runAuthorize = async (next: boolean) => {
+    if (await authorize.run(id, next)) {
+      onChanged();
+      toast.success(next ? "已授权整图提交" : "已撤销整图提交授权", wf.name);
+    }
   };
 
   const topBar = (
-    <header className="flex min-h-14 flex-none items-center gap-3 border-b px-4 py-2">
+    <header className="flex min-h-[54px] flex-none items-center gap-2.5 border-b bg-card px-5 py-2">
       {switcher}
+      <ChevronRight aria-hidden className="hidden size-3.5 flex-none text-faint/60 sm:block" />
+      <span className="hidden text-xs font-medium text-muted-foreground sm:inline">
+        {editing ? "编辑图" : currentRun ? `轮次 ${shortId(currentRun.run_id, "#")}` : "当前修订"}
+      </span>
+      <span className="hidden h-4 w-px bg-border sm:block" aria-hidden />
       {/* 调度与整图提交授权分开表达（PRODUCT 原则 4）。 */}
       <Badge tone={schedTone} dot>{sched}</Badge>
       {!wf.archived && <Badge tone={authTone}>整图{auth}</Badge>}
-      <span className="hidden font-mono text-2xs text-faint xl:inline" title={`${id}\n修订 ${wf.revision_id}`}>
-        {shortId(id, "W-")} · 当前修订 {shortId(wf.revision_id, "r-")}
-      </span>
+      <Tip content={`点击复制当前修订编号：${wf.revision_id}（工作流 ${id}）`}>
+        <button
+          type="button"
+          onClick={() => copyText("修订编号", wf.revision_id)}
+          className="hidden items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-2xs text-faint transition-colors hover:bg-overlay/[.05] hover:text-body xl:inline-flex"
+        >
+          <GitBranch aria-hidden className="size-3" />
+          {shortId(id, "W-")} · {shortId(wf.revision_id, "r-")}
+        </button>
+      </Tip>
       <div className="ml-auto flex items-center gap-2">
         <ModeSwitch
           editing={editing}
           disabled={wf.archived}
-          onRun={() => editing && leave() && go(id)}
+          onRun={() => editing && guarded(() => go(id))}
           onEdit={() => !editing && go(id, undefined, true)}
         />
-        <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+        <span className="mx-0.5 h-5 w-px bg-border" aria-hidden />
         {wf.archived ? (
-          <Button size="sm" disabled={action.pending} onClick={() => act("restore")}>
+          <Button size="sm" disabled={action.pending} onClick={() => runAction("restore")}>
+            <RotateCcw />
             恢复工作流
           </Button>
         ) : (
@@ -559,7 +722,7 @@ function WorkflowStudio({
               size="sm"
               variant="ghost"
               disabled={action.pending}
-              onClick={() => act(wf.paused ? "resume" : "pause")}
+              onClick={() => runAction(wf.paused ? "resume" : "pause")}
             >
               {wf.paused ? <Play /> : <Pause />}
               {wf.paused ? "恢复调度" : "暂停调度"}
@@ -568,26 +731,66 @@ function WorkflowStudio({
               size="sm"
               variant="ghost"
               disabled={authorize.pending}
-              onClick={toggleAuth}
+              onClick={() => (wf.authorized ? runAuthorize(false) : setConfirmState("authorize"))}
               className={cn(wf.authorized && "border-ok/30 text-ok-fg")}
             >
+              {wf.authorized ? <ShieldOff /> : <ShieldCheck />}
               {wf.authorized ? "撤销提交授权" : "授权提交"}
             </Button>
           </>
         )}
+        {!editing && (
+          <>
+            <span className="mx-0.5 h-5 w-px bg-border" aria-hidden />
+            {entries.data?.items[0]?.last_unchecked && (
+              <Tip content={`宿主最近未检查时段（北京，含起不含止）：${beijingDateTime(entries.data.items[0].last_unchecked.start)}–${beijingDateTime(entries.data.items[0].last_unchecked.end)}`}>
+                <span className="hidden cursor-help rounded-md border border-warn/25 bg-warn/8 px-2 py-1 text-2xs text-warn-fg 2xl:inline">
+                  未检查 {beijingTime(entries.data.items[0].last_unchecked.start)}–{beijingTime(entries.data.items[0].last_unchecked.end)}
+                </span>
+              </Tip>
+            )}
+            <Tip content={entriesOpen ? "收起顶部触发入口栏，扩大画布视野" : "展开触发入口控制栏"}>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-pressed={entriesOpen}
+                onClick={() => setEntriesOpen((v) => !v)}
+                className={cn(entriesOpen && "bg-overlay/[.04] text-foreground")}
+              >
+                <Zap className="text-warn-fg" />
+                入口
+                {entries.data && (
+                  <span className="font-mono text-2xs text-muted-foreground">{entries.data.total}</span>
+                )}
+              </Button>
+            </Tip>
+            <Tip content={runsOpen ? "收起右侧轮次时间轴" : "展开右侧轮次时间轴"}>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={runsOpen ? "收起轮次栏" : "展开轮次栏"}
+                aria-pressed={runsOpen}
+                onClick={() => setRunsOpen((v) => !v)}
+                className={cn("px-2", runsOpen && "bg-overlay/[.04] text-foreground")}
+              >
+                {runsOpen ? <PanelRightClose /> : <PanelRightOpen />}
+              </Button>
+            </Tip>
+          </>
+        )}
         <MoreMenu
           items={[
-            { label: "改名", icon: <PenLine />, onSelect: () => setForm("rename") },
-            { label: "复制为新工作流", icon: <Copy />, onSelect: () => setForm("copy") },
+            { label: "改名…", icon: <PenLine />, onSelect: () => setForm("rename") },
+            { label: "复制为新工作流…", icon: <Copy />, onSelect: () => setForm("copy") },
             ...(wf.archived
               ? []
               : [
                   {
-                    label: "归档…",
+                    label: "归档工作流…",
                     icon: <Archive />,
                     danger: true,
                     disabled: action.pending,
-                    onSelect: () => act("archive"),
+                    onSelect: () => setConfirmState("archive"),
                   },
                 ]),
           ]}
@@ -598,146 +801,257 @@ function WorkflowStudio({
 
   const banners = (
     <>
-      {form && (
-        <div className="flex-none border-b bg-inset/60 px-4 py-3">
-          <div className="max-w-md">
-            <p className="mb-2 text-2xs text-faint">
-              {form === "rename"
-                ? "改名不产生新修订"
-                : "副本复制当前修订的图（含触发设置），不继承提交授权与轮次历史"}
-            </p>
-            <NameForm
-              key={form}
-              label={form === "rename" ? "保存名称" : "创建副本"}
-              initial={form === "rename" ? wf.name : `${wf.name} 副本`}
-              action={(key, name) =>
-                form === "rename"
-                  ? api.renameWorkflow(key, id, name)
-                  : api.copyWorkflow(key, id, name)
-              }
-              onCancel={() => setForm(undefined)}
-              onDone={(w) => (
-                setForm(undefined),
-                onChanged(),
-                form === "copy" && go(w.workflow_id)
-              )}
-            />
-          </div>
-        </div>
-      )}
       {wf.paused && !wf.archived && (
-        <p className="flex-none border-b border-warn/25 bg-warn/8 px-4 py-1.5 text-2xs text-warn-fg">
-          已暂停：不按计划触发，也不能立即运行。点「恢复调度」后可运行。
-        </p>
+        <Banner
+          tone="warn"
+          action={
+            <Button size="sm" variant="ghost" className="h-6 border-warn/30 text-warn-fg hover:bg-warn/10" disabled={action.pending} onClick={() => runAction("resume")}>
+              <Play />
+              恢复调度
+            </Button>
+          }
+        >
+          已暂停：不按计划触发，也不能立即运行。恢复调度后即可运行。
+        </Banner>
       )}
       {wf.archived && (
-        <p className="flex-none border-b bg-overlay/[.03] px-4 py-1.5 text-2xs text-muted-foreground">
-          已归档：不触发、不能编辑图。点「恢复工作流」后可继续使用。
-        </p>
+        <Banner
+          tone="mute"
+          action={
+            <Button size="sm" variant="ghost" className="h-6" disabled={action.pending} onClick={() => runAction("restore")}>
+              <RotateCcw />
+              恢复工作流
+            </Button>
+          }
+        >
+          已归档：不按计划触发且不能编辑图。恢复工作流后可继续使用。
+        </Banner>
       )}
-      <ErrorLine
-        error={action.error ?? authorize.error}
-        className="mx-4 my-2 flex-none"
+      <ErrorBanner error={action.error ?? authorize.error} className="mx-4 my-2" />
+    </>
+  );
+
+  const dialogs = (
+    <>
+      <WorkflowFormDialog
+        open={form === "rename"}
+        onOpenChange={(open) => !open && setForm(undefined)}
+        title="重命名工作流"
+        description="仅修改显示名称，不会产生新修订，也不影响现有调度或提交授权。"
+        submitLabel="保存名称"
+        initial={wf.name}
+        action={(key, name) => api.renameWorkflow(key, id, name)}
+        onDone={(w) => {
+          onChanged();
+          toast.success("已更新工作流名称", w.name);
+        }}
+      />
+      <WorkflowFormDialog
+        open={form === "copy"}
+        onOpenChange={(open) => !open && setForm(undefined)}
+        title="复制为新工作流"
+        description="副本会复制当前修订的节点图与触发设置，但默认未授权提交且不继承轮次历史。"
+        submitLabel="创建副本"
+        initial={`${wf.name} 副本`}
+        action={(key, name) => api.copyWorkflow(key, id, name)}
+        onDone={(w) => {
+          onChanged();
+          toast.success("已创建工作流副本", w.name);
+          go(w.workflow_id);
+        }}
+      />
+      <ConfirmDialog
+        open={confirmState === "archive"}
+        onOpenChange={(open) => !open && setConfirmState(undefined)}
+        tone="danger"
+        title={`归档「${wf.name}」？`}
+        description="归档后工作流不再按计划触发，也不能再编辑图；历史轮次与原单仍可查阅，随时可恢复。"
+        confirmLabel="确认归档"
+        pending={action.pending}
+        onConfirm={() => runAction("archive")}
+      />
+      <ConfirmDialog
+        open={confirmState === "authorize"}
+        onOpenChange={(open) => !open && setConfirmState(undefined)}
+        tone="warn"
+        title={`授权「${wf.name}」提交原单？`}
+        description="授权整图提交后，已同时获得入口授权的新轮次可生成交易计划，其中自动提交节点会直接发送原单。"
+        details={
+          <div className="space-y-1">
+            <div>工作流：<b className="font-semibold">{wf.name}</b>（<span className="font-mono">{shortId(id, "W-")}</span>）</div>
+            <div>当前修订：<span className="font-mono">{shortId(wf.revision_id, "r-")}</span></div>
+          </div>
+        }
+        confirmLabel="确认授权"
+        pending={authorize.pending}
+        onConfirm={() => runAuthorize(true)}
       />
     </>
   );
 
   if (editing) {
     return (
-      <Studio>
-        {topBar}
-        {banners}
-        <CurrentGraph wf={wf} editing={!wf.archived} nodeTypes={nodeTypes.data} kindName={kindName}
-          catalog={catalog} onSaved={onChanged} leaveGuard={leaveGuard} />
-      </Studio>
+      <>
+        <Studio>
+          {topBar}
+          {banners}
+          <CurrentGraph wf={wf} editing={!wf.archived} nodeTypes={nodeTypes.data} kindName={kindName}
+            catalog={catalog} onSaved={onChanged} leaveGuard={leaveGuard} />
+        </Studio>
+        {dialogs}
+      </>
     );
   }
 
+  const entryList = entries.data?.items ?? [];
+
   return (
-    <Studio>
-      {topBar}
-      {banners}
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_340px]">
-        <div className="flex min-h-0 min-w-0 flex-col">
-          {currentRun ? (
-            <RunHistory key={currentRun.run_id} run={currentRun} kindName={kindName} catalog={catalog}
-              currentRevisionId={wf.revision_id} />
-          ) : runId ? (
-            <div className="grid flex-1 place-items-center">
-              <Status poll={selectedRun} count={0} empty="未找到此工作流的轮次" />
-            </div>
-          ) : runs.loading ? (
-            <p className="grid flex-1 place-items-center text-xs text-faint">读取中…</p>
-          ) : (
-            <CurrentGraph wf={wf} editing={false} nodeTypes={nodeTypes.data} kindName={kindName}
-              catalog={catalog} onSaved={onChanged} leaveGuard={leaveGuard} staleLatest={staleLatest} />
-          )}
-        </div>
-
-        <aside className="flex min-h-0 flex-col border-l bg-inset">
-          <section className="flex max-h-[55%] flex-none flex-col border-b">
-            <PanelHeader title="触发入口" count={entries.data?.total}
-              aside={entries.data?.items[0]?.last_unchecked && (
-                <span title={`宿主最近未检查时段（北京，含起不含止） ${beijingDateTime(entries.data.items[0].last_unchecked.start)}–${beijingDateTime(entries.data.items[0].last_unchecked.end)}`}>
-                  未检查 {beijingTime(entries.data.items[0].last_unchecked.start)}–{beijingTime(entries.data.items[0].last_unchecked.end)}
-                </span>
-              )} />
-            <div className="min-h-0 overflow-y-auto">
-              <div className="flex flex-col gap-2 px-3 pb-3">
-                {entries.data?.items.map(entry => (
-                  <EntryCard key={entry.entry_id} wf={wf} entry={entry}
-                    refresh={entries.refresh} onRun={run => { runs.refresh(); go(id, run.run_id); }} />
-                ))}
-                <Status poll={entries} empty="尚无入口 · 切到「编辑图」添加触发入口" count={entries.data?.total} />
-                {entries.data && <p className="text-2xs text-faint">读取于 {beijingTime(entries.data.refreshed_at)}</p>}
+    <>
+      <Studio>
+        {topBar}
+        {banners}
+        {/* 顶部紧凑「触发入口条」：单行横向卡片，高度约 64px，不挤压下方画布视野，可一键收起。 */}
+        {entriesOpen && (
+          <section
+            aria-label="触发入口控制坞"
+            className="flex-none border-b bg-card/80 px-4 py-2 backdrop-blur-xs"
+          >
+            {entries.loading && !entries.data ? (
+              <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
+                <Skeleton className="h-[52px] w-full rounded-lg" />
+                <Skeleton className="hidden h-[52px] w-full rounded-lg xl:block" />
               </div>
-            </div>
-          </section>
-
-          <section className="flex min-h-0 flex-1 flex-col">
-            <PanelHeader title="轮次"
-              count={runs.data && (runs.data.total > runList.length ? `${runList.length}/${runs.data.total}` : runList.length)}
-              aside={runs.data && `读取于 ${beijingTime(runs.data.refreshed_at)}`} />
-            {(entries.data?.total ?? 0) > 1 && (
-              <div role="group" aria-label="按入口筛选轮次" className="flex flex-none flex-wrap gap-1 px-3 pb-2">
-                {[{ entry_id: undefined, name: "全部" }, ...(entries.data?.items ?? [])].map((e) => (
-                  <button
-                    key={e.entry_id ?? "all"}
-                    type="button"
-                    aria-pressed={entryFilter === e.entry_id}
-                    onClick={() => setEntryFilter(e.entry_id)}
-                    className={cn(
-                      "h-6 rounded-full border px-2.5 text-2xs text-muted-foreground hover:text-foreground",
-                      entryFilter === e.entry_id && "border-primary/40 bg-primary/10 text-info",
-                    )}
-                  >
-                    {e.name}
-                  </button>
+            ) : entryList.length > 0 ? (
+              <div
+                className={cn(
+                  "grid max-h-[140px] gap-2 overflow-y-auto",
+                  entryList.length === 1
+                    ? "grid-cols-1"
+                    : "grid-cols-1 xl:grid-cols-2",
+                )}
+              >
+                {entryList.map((entry) => (
+                  <EntryCard
+                    key={entry.entry_id}
+                    wf={wf}
+                    entry={entry}
+                    refresh={entries.refresh}
+                    onRun={(run) => {
+                      runs.refresh();
+                      go(id, run.run_id);
+                    }}
+                  />
                 ))}
+              </div>
+            ) : (
+              <div className="flex items-center justify-between rounded-lg border border-dashed bg-inset/60 px-3.5 py-2">
+                <span className="text-xs text-muted-foreground">
+                  {entries.error ? entries.error.problem.message : "尚无触发入口 · 切到「编辑图」添加触发入口并连线"}
+                </span>
+                {!wf.archived && !entries.error && (
+                  <Button size="sm" onClick={() => go(id, undefined, true)}>
+                    <Pencil />
+                    去编辑图添加
+                  </Button>
+                )}
               </div>
             )}
-            <RunList
-              runs={shownRuns}
-              currentId={currentRun?.run_id}
-              revisionId={wf.revision_id}
-              entryNames={entryNames}
-              onSelect={(r) => go(id, r)}
-            />
-            <Status
-              poll={runs}
-              empty={
-                entryFilter && runList.length
-                  ? "该入口在最近轮次中没有记录"
-                  : wf.paused || wf.archived
-                    ? "尚无轮次"
-                    : "尚无轮次 · 在上方入口点「立即运行」触发第一轮"
-              }
-              count={shownRuns.length}
-            />
           </section>
-        </aside>
-      </div>
-    </Studio>
+        )}
+
+        <div className={cn("grid min-h-0 flex-1", runsOpen ? "grid-cols-[minmax(0,1fr)_276px]" : "grid-cols-1")}>
+          <div className="flex min-h-0 min-w-0 flex-col">
+            {currentRun ? (
+              <RunHistory key={currentRun.run_id} run={currentRun} kindName={kindName} catalog={catalog}
+                currentRevisionId={wf.revision_id} />
+            ) : runId ? (
+              <div className="grid flex-1 place-items-center p-6">
+                {selectedRun.loading ? (
+                  <RunSkeleton />
+                ) : (
+                  <EmptyState
+                    icon={History}
+                    tone={selectedRun.error ? "warn" : "mute"}
+                    title={selectedRun.error ? "轮次读取失败" : "未找到此工作流的轮次"}
+                    description={selectedRun.error?.problem.message ?? `轮次 ${runId} 不存在或不属于当前工作流。`}
+                    action={
+                      <Button size="sm" onClick={() => go(id)}>
+                        回到当前修订
+                      </Button>
+                    }
+                  />
+                )}
+              </div>
+            ) : runs.loading ? (
+              <RunSkeleton />
+            ) : (
+              <CurrentGraph wf={wf} editing={false} nodeTypes={nodeTypes.data} kindName={kindName}
+                catalog={catalog} onSaved={onChanged} leaveGuard={leaveGuard} staleLatest={staleLatest} />
+            )}
+          </div>
+
+          {runsOpen && (
+            <aside aria-label="轮次时间轴" className="flex min-h-0 flex-col border-l bg-card">
+              <PanelHeader
+                title="轮次时间轴"
+                count={runs.data && (runs.data.total > runList.length ? `${runList.length}/${runs.data.total}` : runList.length)}
+                aside={runs.data && `读取于 ${beijingTime(runs.data.refreshed_at)}`}
+              />
+              {(entries.data?.total ?? 0) > 1 && (
+                <div role="group" aria-label="按入口筛选轮次" className="flex flex-none flex-wrap gap-1 border-b border-border-soft px-3 pb-2.5">
+                  {[{ entry_id: undefined, name: "全部" }, ...entryList].map((e) => (
+                    <button
+                      key={e.entry_id ?? "all"}
+                      type="button"
+                      aria-pressed={entryFilter === e.entry_id}
+                      onClick={() => setEntryFilter(e.entry_id)}
+                      className={cn(
+                        "h-6 rounded-full border px-2.5 text-2xs text-muted-foreground transition-colors hover:text-foreground",
+                        entryFilter === e.entry_id && "border-primary/40 bg-primary/10 font-medium text-info",
+                      )}
+                    >
+                      {e.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {runs.loading && !runs.data ? (
+                <div className="space-y-2 px-3.5 py-3">
+                  <Skeleton className="h-5 w-16" />
+                  <Skeleton className="h-11 w-full rounded-lg" />
+                  <Skeleton className="h-11 w-full rounded-lg" />
+                  <Skeleton className="h-11 w-full rounded-lg" />
+                </div>
+              ) : (
+                <>
+                  <RunList
+                    runs={shownRuns}
+                    currentId={currentRun?.run_id}
+                    revisionId={wf.revision_id}
+                    entryNames={entryNames}
+                    onSelect={(r) => go(id, r)}
+                  />
+                  <PollStatus
+                    poll={runs}
+                    compact
+                    empty={entryFilter && runList.length ? "该入口暂无记录" : "尚无轮次"}
+                    emptyHint={
+                      entryFilter && runList.length
+                        ? "当前筛选入口在最近轮次中没有执行记录"
+                        : wf.paused || wf.archived
+                          ? undefined
+                          : "在顶部触发入口点「立即运行」发起第一轮"
+                    }
+                    count={shownRuns.length}
+                  />
+                </>
+              )}
+            </aside>
+          )}
+        </div>
+      </Studio>
+      {dialogs}
+    </>
   );
 }
 
@@ -751,30 +1065,80 @@ function PanelHeader({ title, count, aside }: { title: string; count?: ReactNode
   );
 }
 
-function SkipHistory({ id, entry }: {id: string; entry: EntryOverview}) {
+function SkipHistory({
+  id,
+  entry,
+  pageSize = 10,
+  onOpenDrawer,
+}: {
+  id: string;
+  entry: EntryOverview;
+  pageSize?: number;
+  onOpenDrawer?: () => void;
+}) {
   const [offset, setOffset] = useState(0);
-  const history = usePoll(s => api.entrySkips(id, entry.entry_id, {offset,limit:10}, s), [id, entry.entry_id, offset, entry.skip_count]);
-  return <div className="rounded-md border bg-inset/70 text-2xs">
-    <Status poll={history} empty="暂无跳过" count={history.data?.items.length} />
-    <ul className="divide-y divide-border-soft">
-      {history.data?.items.map(item => <li key={item.scheduled_at} className="flex min-h-8 flex-wrap items-center gap-x-2 px-2.5 py-1">
-        <span className="font-mono text-body tabular-nums">{beijingDateTime(item.scheduled_at)}</span>
-        <span className="text-muted-foreground">{skipReason(item)}</span>
-        {item.current_run_id && <Button size="sm" variant="ghost" className="ml-auto h-6" onClick={() => go(id,item.current_run_id!)}>
-          查看当时轮次 {shortId(item.current_run_id)}
-        </Button>}
-      </li>)}
-    </ul>
-    {(offset > 0 || offset+10 < entry.skip_count) && <div className="flex justify-end gap-1.5 border-t px-2.5 py-1.5">
-      {offset > 0 && <Button size="sm" className="h-6" onClick={() => setOffset(offset-10)}>上一页</Button>}
-      {offset+10 < entry.skip_count && <Button size="sm" className="h-6" onClick={() => setOffset(offset+10)}>下一页</Button>}
-    </div>}
-  </div>;
+  const history = usePoll(
+    (s) => api.entrySkips(id, entry.entry_id, { offset, limit: pageSize }, s),
+    [id, entry.entry_id, offset, pageSize, entry.skip_count],
+  );
+  return (
+    <div className="rounded-md border bg-inset/70 text-2xs">
+      {history.loading && !history.data ? (
+        <div className="space-y-1.5 p-2.5">
+          <Skeleton className="h-5 w-full" />
+          <Skeleton className="h-5 w-4/5" />
+        </div>
+      ) : (
+        <PollStatus poll={history} compact empty="暂无跳过记录" count={history.data?.items.length} />
+      )}
+      <ul className="divide-y divide-border-soft">
+        {history.data?.items.map((item) => (
+          <li key={item.scheduled_at} className="flex min-h-8 flex-wrap items-center gap-x-2 px-2.5 py-1">
+            <span className="font-mono text-body tabular-nums">{beijingDateTime(item.scheduled_at)}</span>
+            <span className="text-muted-foreground">{skipReason(item)}</span>
+            {item.current_run_id && (
+              <Button size="sm" variant="ghost" className="ml-auto h-6" onClick={() => go(id, item.current_run_id!)}>
+                查看当时轮次 {shortId(item.current_run_id)}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {(offset > 0 || offset + pageSize < entry.skip_count || onOpenDrawer) && (
+        <div className="flex items-center justify-between gap-1.5 border-t px-2.5 py-1.5">
+          {onOpenDrawer ? (
+            <button
+              type="button"
+              onClick={onOpenDrawer}
+              className="inline-flex items-center gap-1 text-2xs font-medium text-info hover:underline"
+            >
+              <PanelRightOpen className="size-3" />
+              抽屉查看全部（{entry.skip_count}）
+            </button>
+          ) : (
+            <span className="text-faint">共 {entry.skip_count} 条跳过记录</span>
+          )}
+          <div className="ml-auto flex gap-1.5">
+            {offset > 0 && (
+              <Button size="sm" className="h-6" onClick={() => setOffset(Math.max(0, offset - pageSize))}>
+                上一页
+              </Button>
+            )}
+            {offset + pageSize < entry.skip_count && (
+              <Button size="sm" className="h-6" onClick={() => setOffset(offset + pageSize)}>
+                下一页
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /**
- * 触发入口卡片：名称与运行、授权状态分开表达；调度规则、下次预定与跳过记录在中部；
- * 底部是暂停/恢复、入口授权与立即运行，跳过历史在卡内展开。
+ * 触发入口紧凑卡片：左侧信息两行、右侧操作同行排布，视觉克制不抢画布重心；
+ * 跳过历史支持卡内展开与侧滑抽屉浏览。
  */
 function EntryCard({ wf, entry, refresh, onRun }: {
   wf: Workflow;
@@ -786,7 +1150,7 @@ function EntryCard({ wf, entry, refresh, onRun }: {
   const action = useCommand(api.entryAction);
   const authorization = useCommand(api.authorizeEntry);
   const storageKey = `workbench.trigger.${JSON.stringify([id, entry.entry_id])}`;
-  const [original, setOriginal] = useState<{key: string; revision: string} | null>(() => {
+  const [original, setOriginal] = useState<{ key: string; revision: string } | null>(() => {
     const saved = sessionStorage.getItem(storageKey);
     return saved ? JSON.parse(saved) : null;
   });
@@ -810,22 +1174,42 @@ function EntryCard({ wf, entry, refresh, onRun }: {
   });
   const busyRunId = trigger.error?.problem.current_run_id;
   const [expanded, setExpanded] = useState(false);
+  const [skipDrawerOpen, setSkipDrawerOpen] = useState(false);
+  const [confirmAuth, setConfirmAuth] = useState(false);
+
+  const runAuthorize = async (next: boolean) => {
+    if (await authorization.run(id, entry.entry_id, next)) {
+      refresh();
+      toast.success(next ? "已授权入口提交" : "已撤销入口授权", entry.name);
+    }
+  };
+
+  const canRun = !trigger.pending && (!!original || (!wf.archived && !wf.paused && !entry.paused));
+
   return (
-    <section aria-label={entry.name} className="rounded-lg border bg-card px-3 py-2.5 shadow-[0_1px_2px_rgb(15_23_42/.04)]">
-      <div className="flex items-center gap-2">
-        <KindIcon kind="trigger" className="size-6" />
-        <strong className="min-w-0 flex-1 truncate text-[13px] font-semibold">{entry.name}</strong>
-        <Badge tone={entry.paused ? "warn" : "ok"} dot>{entry.paused ? "已暂停" : "可运行"}</Badge>
-        <Badge tone={entry.authorized ? "ok" : "mute"}>{entry.authorized ? "已授权" : "未授权"}</Badge>
-      </div>
-      <div className="mt-2 flex flex-col gap-0.5 pl-8 text-2xs text-muted-foreground">
-        <p>{scheduleText(entry.schedule)}</p>
-        {entry.schedule.mode !== "manual" && (
-          <p>下次预定（北京） {entry.next_scheduled_at
-            ? beijingDateTime(entry.next_scheduled_at) : entry.schedule_problem ?? "暂无"}</p>
-        )}
-        {(entry.current_run_id || entry.latest_skip) && (
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+    <section
+      aria-label={entry.name}
+      className="rounded-lg border bg-card px-3 py-2 shadow-[0_1px_2px_rgb(15_23_42/.04)] transition-colors hover:border-input"
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <KindIcon kind="trigger" className="size-5 rounded" />
+            <strong className="min-w-0 truncate text-xs font-semibold">{entry.name}</strong>
+            <Badge tone={entry.paused ? "warn" : "ok"} dot>{entry.paused ? "已暂停" : "可运行"}</Badge>
+            <Badge tone={entry.authorized ? "ok" : "mute"}>{entry.authorized ? "已授权" : "未授权"}</Badge>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pl-[26px] text-2xs text-muted-foreground">
+            <span>{scheduleText(entry.schedule)}</span>
+            {entry.schedule.mode !== "manual" && (
+              <span className="inline-flex items-center gap-1">
+                <Clock aria-hidden className="size-3 flex-none text-faint" />
+                下次预定（北京）{" "}
+                {entry.next_scheduled_at
+                  ? beijingDateTime(entry.next_scheduled_at)
+                  : entry.schedule_problem ?? "暂无"}
+              </span>
+            )}
             {entry.current_run_id && (
               <button
                 type="button"
@@ -849,48 +1233,129 @@ function EntryCard({ wf, entry, refresh, onRun }: {
               </button>
             )}
           </div>
-        )}
+        </div>
+
+        <div className="ml-auto flex flex-none items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 px-2"
+            disabled={wf.archived || action.pending}
+            onClick={async () => {
+              const next = entry.paused ? "resume" : "pause";
+              if (await action.run(id, entry.entry_id, next)) {
+                refresh();
+                toast.success(next === "resume" ? "已恢复触发入口" : "已暂停触发入口", entry.name);
+              }
+            }}
+          >
+            {entry.paused ? <Play /> : <Pause />}
+            {entry.paused ? "恢复入口" : "暂停入口"}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className={cn("h-7 px-2", entry.authorized && "border-ok/30 text-ok-fg")}
+            disabled={wf.archived || authorization.pending}
+            onClick={() => (entry.authorized ? runAuthorize(false) : setConfirmAuth(true))}
+          >
+            {entry.authorized ? "撤销入口授权" : "授权入口提交"}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            className={cn(
+              "h-7 px-2.5",
+              canRun && "border-primary/35 bg-primary/10 font-medium text-info hover:border-primary hover:bg-primary hover:text-primary-foreground",
+            )}
+            disabled={!canRun}
+            onClick={async () => {
+              const run = await trigger.run();
+              if (run) {
+                toast.success("已发起手动运行", `${entry.name} · 轮次 ${shortId(run.run_id, "#")}`);
+                onRun(run);
+              }
+            }}
+          >
+            <Play />
+            {trigger.pending ? "请求中…" : original ? "按原身份重试" : "立即运行"}
+          </Button>
+        </div>
       </div>
-      {expanded && <div className="mt-2"><SkipHistory id={id} entry={entry}/></div>}
-      <div className="mt-2.5 flex items-center gap-1.5 border-t border-border-soft pt-2.5">
-        <Button size="sm" variant="ghost" disabled={wf.archived || action.pending} onClick={async () => {
-          if (await action.run(id, entry.entry_id, entry.paused ? "resume" : "pause")) refresh();
-        }}>
-          {entry.paused ? <Play /> : <Pause />}
-          {entry.paused ? "恢复入口" : "暂停入口"}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={wf.archived || authorization.pending}
-          onClick={async () => {
-            if (!entry.authorized && !window.confirm(`授权入口「${entry.name}」提交原单？整图已授权时，后续轮次的自动提交节点可直接发送。`)) return;
-            if (await authorization.run(id, entry.entry_id, !entry.authorized)) refresh();
-          }}
-          className={cn(entry.authorized && "border-ok/30 text-ok-fg")}
-        >
-          {entry.authorized ? "撤销入口授权" : "授权入口提交"}
-        </Button>
-        <Button size="sm" className="ml-auto" disabled={trigger.pending || (!original && (wf.archived || wf.paused || entry.paused))}
-          onClick={async () => {
-            const run = await trigger.run();
-            if (run) onRun(run);
-          }}>
-          <Play />{trigger.pending ? "请求中…" : original ? "按原身份重试" : "立即运行"}
-        </Button>
-      </div>
-      {original && !trigger.pending && <p className="mt-2 text-2xs text-faint">原修订 {original.revision}</p>}
-      {busyRunId && <Button size="sm" className="mt-2" onClick={() => go(id, busyRunId)}>查看活动轮次</Button>}
-      <ErrorLine error={action.error ?? authorization.error ?? trigger.error} className="mt-2" />
+
+      {expanded && (
+        <div className="mt-2">
+          <SkipHistory id={id} entry={entry} onOpenDrawer={() => setSkipDrawerOpen(true)} />
+        </div>
+      )}
+      {original && !trigger.pending && <p className="mt-1.5 text-2xs text-faint">原修订 {original.revision}</p>}
+      {busyRunId && <Button size="sm" className="mt-1.5" onClick={() => go(id, busyRunId)}>查看活动轮次</Button>}
+      <ErrorBanner error={action.error ?? authorization.error ?? trigger.error} className="mt-2" />
+
+      <ConfirmDialog
+        open={confirmAuth}
+        onOpenChange={setConfirmAuth}
+        tone="warn"
+        title={`授权入口「${entry.name}」提交原单？`}
+        description="整图已授权时，此入口后续轮次的自动提交节点可直接发送原单，人工确认节点会生成待确认计划。"
+        details={
+          <div className="space-y-1">
+            <div>触发入口：<b className="font-semibold">{entry.name}</b></div>
+            <div>整图授权状态：{wf.authorized ? "已授权提交（生效后可自动提交）" : "未授权（需同时授权整图才会提交）"}</div>
+          </div>
+        }
+        confirmLabel="确认授权"
+        pending={authorization.pending}
+        onConfirm={() => runAuthorize(true)}
+      />
+
+      <Sheet open={skipDrawerOpen} onOpenChange={setSkipDrawerOpen}>
+        <SheetContent className="w-[min(560px,85vw)]">
+          <SheetHeader>
+            <SheetTitle>跳过记录 · {entry.name}</SheetTitle>
+            <SheetDescription>
+              按预定检查时刻倒序展示；因入口忙被跳过时可直接跳转查看当时正在执行的轮次。
+            </SheetDescription>
+          </SheetHeader>
+          <SheetBody className="p-4">
+            <SkipHistory id={id} entry={entry} pageSize={30} />
+          </SheetBody>
+        </SheetContent>
+      </Sheet>
     </section>
   );
 }
 
-/** 主区上方的上下文条：说明画布当前展示的是哪一份图、哪一轮。 */
-function ContextBar({ children }: { children: ReactNode }) {
+/** 画布上方的单行上下文条：贴合画布顶边，不压挡任何节点。 */
+function ContextStrip({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-11 flex-none items-center gap-x-4 overflow-hidden border-b bg-inset/60 px-4 py-1.5 whitespace-nowrap">
+    <div className="flex h-9 flex-none items-center gap-x-3 overflow-x-auto border-b bg-card/90 px-4 whitespace-nowrap">
       {children}
+    </div>
+  );
+}
+
+/** 轮次/画布主区骨架占位。 */
+function RunSkeleton() {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-11 flex-none items-center gap-3 border-b bg-inset/60 px-4">
+        <Skeleton className="h-4 w-36" />
+        <Skeleton className="h-4 w-48" />
+        <Skeleton className="ml-auto h-4 w-24" />
+      </div>
+      <div className="flex flex-1 items-center justify-center gap-6 p-8">
+        <Skeleton className="h-16 w-40 rounded-lg" />
+        <Skeleton className="h-0.5 w-8" />
+        <Skeleton className="h-16 w-40 rounded-lg" />
+      </div>
+      <div className="border-t p-4">
+        <Skeleton className="mb-2.5 h-4 w-24" />
+        <div className="space-y-2">
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-9 w-full" />
+        </div>
+      </div>
     </div>
   );
 }
@@ -903,24 +1368,45 @@ function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leav
   kindName: (k: string) => string;
   catalog: NodeCatalog;
   onSaved: () => void;
-  leaveGuard: RefObject<(() => boolean) | null>;
+  leaveGuard: RefObject<LeaveGuard | null>;
   /** 最近一轮使用的是旧修订时传入，用于说明当前修订尚无轮次并提供跳转。 */
   staleLatest?: Run;
 }) {
-  const revision = usePoll(s => api.revision(wf.workflow_id, wf.revision_id, s), [wf.workflow_id, wf.revision_id]);
+  const revision = usePoll((s) => api.revision(wf.workflow_id, wf.revision_id, s), [wf.workflow_id, wf.revision_id]);
   if (editing && revision.data && nodeTypes) {
-    return <GraphEditor wf={wf} revision={revision.data} nodeTypes={nodeTypes}
-      onSaved={onSaved} onClose={() => go(wf.workflow_id)} leaveGuard={leaveGuard} />;
+    return (
+      <GraphEditor
+        wf={wf}
+        revision={revision.data}
+        nodeTypes={nodeTypes}
+        onSaved={onSaved}
+        onClose={() => go(wf.workflow_id)}
+        leaveGuard={leaveGuard}
+      />
+    );
   }
   const graph = revision.data?.graph;
   if (editing || !graph) {
-    return (
-      <div className="grid flex-1 place-items-center">
-        <Status poll={revision} empty="正在准备编辑器…" count={0} />
-      </div>
-    );
+    if (revision.error) {
+      return (
+        <div className="grid flex-1 place-items-center p-6">
+          <EmptyState
+            tone="warn"
+            title="当前修订读取失败"
+            description={revision.error.problem.message}
+            action={
+              <Button size="sm" onClick={revision.refresh}>
+                <RotateCcw />
+                重试读取
+              </Button>
+            }
+          />
+        </div>
+      );
+    }
+    return <RunSkeleton />;
   }
-  const entries = graph.nodes.filter(n => n.config.kind === "trigger").map(n => n.node_id);
+  const entries = graph.nodes.filter((n) => n.config.kind === "trigger").map((n) => n.node_id);
   const reachable = reachableNodes(graph, entries);
   const overlay = new Map<string, Overlay>();
   for (const n of graph.nodes) {
@@ -928,30 +1414,50 @@ function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leav
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <ContextBar>
-        <h2 className="text-[13px] font-semibold">
+      <ContextStrip>
+        <h2 className="flex flex-none items-center gap-1.5 text-xs font-semibold">
+          <GitBranch aria-hidden className="size-3.5 text-info" />
           当前修订 <span className="font-mono">{shortId(wf.revision_id, "r-")}</span>
         </h2>
-        <span className="text-2xs text-muted-foreground">{graph.nodes.length} 个节点 · {graph.edges.length} 条连线</span>
+        <span className="h-3.5 w-px flex-none bg-border" aria-hidden />
+        <span className="flex-none text-2xs text-muted-foreground">{graph.nodes.length} 个节点 · {graph.edges.length} 条连线</span>
         {staleLatest ? (
-          <span className="ml-auto flex items-center gap-2 text-2xs text-faint">
+          <span className="ml-auto flex flex-none items-center gap-2 text-2xs text-faint">
             当前修订尚无轮次 · 最近一轮使用旧修订 {shortId(staleLatest.revision_id, "r-")}
             <button type="button" className="font-medium text-info hover:underline" onClick={() => go(wf.workflow_id, staleLatest.run_id)}>
               查看轮次 {shortId(staleLatest.run_id, "#")}
             </button>
           </span>
         ) : (
-          <span className="ml-auto text-2xs text-faint">尚无轮次 · 运行后在这里查看每个节点的结果</span>
+          <span className="ml-auto flex-none text-2xs text-faint">尚无轮次 · 运行后在这里查看每个节点的结果</span>
         )}
-      </ContextBar>
+      </ContextStrip>
       {graph.nodes.length ? (
         <section aria-label="当前修订画布" className="relative min-h-0 flex-1">
-          <Canvas graph={graph} kindName={kindName} selection={undefined}
-            summary={id => nodeSummary(graph.nodes.find(n => n.node_id === id)!.config, catalog)} overlay={overlay} />
+          <Canvas
+            graph={graph}
+            kindName={kindName}
+            selection={undefined}
+            summary={(id) => nodeSummary(graph.nodes.find((n) => n.node_id === id)!.config, catalog)}
+            overlay={overlay}
+          />
         </section>
       ) : (
-        <div className="grid flex-1 place-items-center">
-          <p className="text-xs text-faint">该修订还没有节点 · 切到「编辑图」添加</p>
+        <div className="grid flex-1 place-items-center p-6">
+          <EmptyState
+            icon={Layers}
+            tone="primary"
+            title="该修订还没有节点"
+            description="进入编辑图模式添加触发入口、选股来源与筛选排序节点，保存后即可运行。"
+            action={
+              !wf.archived && (
+                <Button variant="primary" size="sm" onClick={() => go(wf.workflow_id, undefined, true)}>
+                  <Pencil />
+                  进入编辑图
+                </Button>
+              )
+            }
+          />
         </div>
       )}
     </div>
@@ -1164,43 +1670,60 @@ function RunList({
     <div className="min-h-0 flex-1 overflow-y-auto">
       {groups.map((g) => (
         <section key={g.day}>
-          <h3 className="sticky top-0 z-10 flex items-center justify-between border-y border-border-soft bg-inset px-4 py-1 text-2xs font-medium text-faint">
+          <h3 className="sticky top-0 z-10 flex items-center justify-between border-y border-border-soft bg-inset/95 px-3.5 py-1 text-2xs font-medium text-faint backdrop-blur-xs">
             {g.day}
             <span className="font-mono font-normal">{g.runs.length}</span>
           </h3>
-          <ul>
+          <ul className="relative p-2">
+            {/* 竖向时间轴导轨 */}
+            <span aria-hidden className="pointer-events-none absolute top-4 bottom-4 left-[19px] w-px bg-border-soft" />
             {g.runs.map((r) => {
               const [label, tone] = RUN_STATUS[r.status];
               const on = r.run_id === currentId;
               const current = r.revision_id === revisionId;
               const name = entryNames.get(r.entry_id);
               return (
-                <li key={r.run_id}>
-                  <button
-                    onClick={() => onSelect(r.run_id)}
-                    aria-current={on || undefined}
-                    title={`入口 ${r.entry_id} · ${current ? "当前修订" : "旧修订"} ${r.revision_id}`}
-                    className={cn(
-                      "grid w-full grid-cols-[60px_minmax(0,1fr)_auto] items-center gap-x-2.5 border-b border-border-soft px-4 py-2 text-left hover:bg-overlay/[.02] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
-                      on && "bg-primary/7 shadow-[inset_2px_0_0_var(--primary)]",
-                    )}
-                  >
-                    <span className="font-mono text-xs text-body tabular-nums">
-                      {beijingTime(r.started_at)}
-                    </span>
-                    <span className="flex min-w-0 items-baseline gap-1.5 text-2xs">
-                      <span className={cn("truncate", name ? "text-body" : "font-mono text-faint")}>
-                        {name ?? r.entry_id}
-                      </span>
-                      <span className="flex-none font-mono text-faint tabular-nums">{duration(r)}</span>
-                      {!current && (
-                        <span className="flex-none font-mono text-faint">· {shortId(r.revision_id, "r-")}</span>
+                <li key={r.run_id} className="relative">
+                  <Tip side="left" content={`入口 ${r.entry_id} · ${current ? "当前修订" : "旧修订"} ${r.revision_id}`}>
+                    <button
+                      onClick={() => onSelect(r.run_id)}
+                      aria-current={on || undefined}
+                      className={cn(
+                        "relative flex w-full items-center gap-2.5 rounded-lg py-2 pr-2.5 pl-6 text-left transition-colors hover:bg-overlay/[.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                        on && "bg-primary/10 ring-1 ring-primary/25 ring-inset",
                       )}
-                    </span>
-                    <Badge tone={tone} dot={tone === "live"}>
-                      {label}
-                    </Badge>
-                  </button>
+                    >
+                      <i
+                        aria-hidden
+                        className={cn(
+                          "absolute top-1/2 left-[8px] size-[7px] -translate-y-1/2 rounded-full ring-2 ring-card",
+                          TONE_DOT[tone],
+                          tone === "live" && "animate-pulse",
+                        )}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-baseline gap-1.5">
+                          <span className="font-mono text-xs font-medium text-foreground tabular-nums">
+                            {beijingTime(r.started_at)}
+                          </span>
+                          <span className="font-mono text-2xs text-faint tabular-nums">{duration(r)}</span>
+                        </span>
+                        <span className="mt-0.5 flex items-center gap-1 text-2xs">
+                          <span className={cn("truncate", name ? "text-muted-foreground" : "font-mono text-faint")}>
+                            {name ?? r.entry_id}
+                          </span>
+                          {!current && (
+                            <span className="flex-none rounded bg-warn/10 px-1 font-mono text-[10px] text-warn-fg">
+                              {shortId(r.revision_id, "r-")}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      <Badge tone={tone} dot={tone === "live"} className="flex-none">
+                        {label}
+                      </Badge>
+                    </button>
+                  </Tip>
                 </li>
               );
             })}
@@ -1250,14 +1773,14 @@ interface RunViewProps {
 
 function RunHistory(props: RunViewProps) {
   const { workflow_id, revision_id } = props.run;
-  const basis = usePoll(s => api.revision(workflow_id, revision_id, s), [workflow_id, revision_id]);
-  if (basis.loading) return <p className="grid flex-1 place-items-center text-xs text-faint">正在读取轮次原修订…</p>;
+  const basis = usePoll((s) => api.revision(workflow_id, revision_id, s), [workflow_id, revision_id]);
+  if (basis.loading) return <RunSkeleton />;
   if (basis.error || basis.data?.revision_id !== revision_id || basis.data.workflow_id !== workflow_id) {
     return (
       <div className="grid flex-1 place-items-center p-6">
-        <p role="alert" className="max-w-lg rounded-lg border border-destructive/35 bg-destructive/10 px-4 py-3 text-xs text-fail-fg">
+        <Banner tone="fail" variant="inline" role="alert" className="max-w-lg px-4 py-3 text-xs">
           轮次 {props.run.run_id} 的原修订 {revision_id} 无法读取 · {basis.error?.problem.message ?? "修订身份不一致"}
-        </p>
+        </Banner>
       </div>
     );
   }
@@ -1332,107 +1855,253 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
     return n ? kindName(n.config.kind) : "节点";
   };
   const [label, tone] = RUN_STATUS[run.status];
-  const [resultsOpen, setResultsOpen] = useState(true);
+  // 底部汇总表默认折叠，让画布占满主视野；点击画布节点或底栏步骤胶囊直接打开右侧宽屏抽屉。
+  const [consoleMode, setConsoleMode] = useState<"collapsed" | "compact" | "expanded">("collapsed");
+  const resultsOpen = consoleMode !== "collapsed";
+  const [drawerResultId, setDrawerResultId] = useState<string>();
   const resultsRef = useRef<HTMLDivElement>(null);
   const toggle = (rid: string) =>
     setSelected(rid === selected ? undefined : rid);
-  // 从画布点选节点时，把对应结果行滚进结果抽屉的可见区。
+  const openDrawerFor = (rid: string) => {
+    setSelected(rid);
+    setDrawerResultId(rid);
+  };
+  const drawerIndex = list.findIndex((r) => r.result_id === drawerResultId);
+  const drawerResult = drawerIndex >= 0 ? list[drawerIndex] : undefined;
+  // 从画布或管线定位节点时，若底部汇总表已展开则同步滚动到可见区。
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || !resultsOpen) return;
     const row = Array.from(resultsRef.current?.querySelectorAll<HTMLElement>("[data-result]") ?? [])
       .find((el) => el.dataset.result === selected);
     row?.scrollIntoView?.({ block: "nearest" });
-  }, [selected]);
+  }, [selected, resultsOpen]);
   const ok = list.filter((r) => r.status === "succeeded" || r.status === "partial").length;
+  const pct = list.length > 0 ? Math.round((ok / list.length) * 100) : 0;
+
+  /** 计算单个节点的执行进度文案、语气与阻挡项，供底部汇总表与右侧抽屉复用。 */
+  const describeResult = (r: NodeResult) => {
+    const [statusLabel, statusTone] = RESULT_STATUS[r.status];
+    const known = r.status === "succeeded" || r.status === "partial";
+    const node = nodeOf(r.node_id);
+    const kind = node?.config.kind;
+    const trade = kind === "buy" || kind === "sell";
+    let outcome = r.problem?.message;
+    let outcomeTone: "mute" | "ok" | "warn" | "info" | "fail" = r.problem ? "fail" : "mute";
+    if (trade && known) {
+      if (r.submission_problem || !r.total || execution.data) {
+        outcome = tradeOutcome(run, r, execution.data?.plansByNode.get(r.node_id) ?? []);
+        if (execution.error && !r.submission_problem && r.total) outcome += " · 刷新失败，显示上次记录";
+        if (r.submission_problem || outcome.startsWith("未提交")) outcomeTone = "warn";
+        else if (outcome.includes("已生成原单")) outcomeTone = "ok";
+        else if (outcome.includes("待人工确认") || outcome.includes("已授权待发送")) outcomeTone = "info";
+      } else {
+        outcome = execution.error ? "执行进度读取失败" : "读取执行进度…";
+        if (execution.error) outcomeTone = "warn";
+      }
+    }
+    const summary = node ? nodeSummary(node.config, catalog) : undefined;
+    const skips = execution.data?.skipsByNode.get(r.node_id) ?? [];
+    const badgeLabel = trade && r.status === "succeeded" ? "意图已计算" : statusLabel;
+    const badgeTone: Tone = trade && r.status === "succeeded" ? "mute" : statusTone;
+    const attention = outcomeTone === "fail" || outcomeTone === "warn" || skips.length > 0;
+    return {
+      statusLabel,
+      statusTone,
+      badgeLabel,
+      badgeTone,
+      known,
+      node,
+      kind,
+      trade,
+      outcome,
+      outcomeTone,
+      summary,
+      skips,
+      attention,
+    };
+  };
+
+  const firstAttention = list.find((r) => describeResult(r).attention);
+  const drawerMeta = drawerResult ? describeResult(drawerResult) : undefined;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <ContextBar>
-        <h2 className="flex flex-none items-center gap-2 text-[13px] font-semibold">
-          入口 {entry?.kind==="trigger" ? entry.name : run.entry_id} · 轮次 <span className="font-mono">{shortId(run.run_id, "#")}</span>
+      <ContextStrip>
+        <h2 className="flex flex-none items-center gap-2 text-xs font-semibold">
+          入口 {entry?.kind === "trigger" ? entry.name : run.entry_id} · 轮次 <span className="font-mono">{shortId(run.run_id, "#")}</span>
           <Badge tone={tone} dot={tone === "live"}>
             {hasTrades && (run.status === "succeeded" || run.status === "partial") ? `计算${label}` : label}
           </Badge>
         </h2>
-        <p className="flex min-w-0 items-center gap-x-3 overflow-hidden text-2xs text-muted-foreground [&>span]:flex-none [&>span+span]:border-l [&>span+span]:border-border [&>span+span]:pl-3">
+        <p className="flex min-w-0 items-center gap-x-2.5 text-2xs text-muted-foreground [&>span]:flex-none [&>span+span]:border-l [&>span+span]:border-border [&>span+span]:pl-2.5">
           <span className="font-mono tabular-nums">{beijingTime(run.started_at)} 开始</span>
           {run.ended_at && <span className="font-mono tabular-nums">{beijingTime(run.ended_at)} 结束 · 用时 {duration(run)}</span>}
           <span className="font-mono tabular-nums">截止 {beijingTime(run.deadline)}</span>
           <span>最长轮次 {run.run_seconds} 秒 · 实时结果 {run.result_seconds} 秒 · 计划 {run.plan_seconds} 秒</span>
         </p>
         {stale ? (
-          <span className="ml-auto flex flex-none items-center gap-2 text-2xs">
-            <span
-              className="rounded-[5px] border border-warn/25 bg-warn/10 px-1.5 py-0.5 font-mono text-warn-fg"
-              title={`本轮执行时的修订 ${run.revision_id}；编辑图使用当前修订 ${currentRevisionId}`}
-            >
-              旧修订 {shortId(run.revision_id, "r-")}
-            </span>
+          <span className="ml-auto flex flex-none items-center gap-2 pl-2 text-2xs">
+            <Tip content={`本轮执行时的修订 ${run.revision_id}；编辑图使用当前修订 ${currentRevisionId}`}>
+              <span className="cursor-help rounded-[5px] border border-warn/25 bg-warn/10 px-1.5 py-0.5 font-mono text-warn-fg">
+                旧修订 {shortId(run.revision_id, "r-")}
+              </span>
+            </Tip>
             <button type="button" className="font-medium text-info hover:underline" onClick={() => go(run.workflow_id)}>
               回到当前修订
             </button>
           </span>
         ) : (
-          <span className="ml-auto flex-none font-mono text-2xs text-faint" title={run.revision_id}>
-            原修订 {shortId(run.revision_id, "r-")}
-          </span>
+          <Tip content={`点击复制原修订编号：${run.revision_id}`}>
+            <button
+              type="button"
+              onClick={() => copyText("原修订编号", run.revision_id)}
+              className="ml-auto flex-none rounded px-1.5 py-0.5 font-mono text-2xs text-faint transition-colors hover:bg-overlay/[.05] hover:text-body"
+            >
+              原修订 {shortId(run.revision_id, "r-")}
+            </button>
+          </Tip>
         )}
-      </ContextBar>
-      <section aria-label="轮次原修订画布" className="relative min-h-[220px] flex-1">
+      </ContextStrip>
+      <section aria-label="轮次原修订画布" className="relative min-h-[240px] flex-1">
         <Canvas graph={graph} kindName={kindName} selection={current && { node: current.node_id }}
-          summary={id => nodeSummary(nodes.find(n => n.node_id === id)!.config, catalog)}
-          overlay={overlay} onSelect={s => {
+          summary={(id) => nodeSummary(nodes.find((n) => n.node_id === id)!.config, catalog)}
+          overlay={overlay} onSelect={(s) => {
             const rid = s && "node" in s ? byNode.get(s.node)?.result_id : undefined;
-            setSelected(rid);
-            if (rid) setResultsOpen(true);
+            if (rid) openDrawerFor(rid);
+            else setSelected(undefined);
           }} />
       </section>
-      <div className={cn("flex min-h-0 flex-none flex-col border-t", resultsOpen && "max-h-[40%]")}>
-        <div className="flex h-10 flex-none items-center gap-2 px-4">
+      <div
+        className={cn(
+          "flex min-h-0 flex-none flex-col border-t bg-card shadow-[0_-4px_20px_rgb(15_23_42/.05)] transition-[max-height] duration-150 dark:shadow-[0_-6px_24px_rgb(0_0_0/.28)]",
+          consoleMode === "compact" && "max-h-[40%]",
+          consoleMode === "expanded" && "max-h-[65%]",
+        )}
+      >
+        {/* 常驻底栏管线漏斗横条：点步骤胶囊直接滑出右侧结果抽屉；汇总表按需展开。 */}
+        <div className="flex h-11 flex-none items-center gap-2.5 bg-inset/40 px-4">
           <button
             type="button"
             aria-expanded={resultsOpen}
-            onClick={() => setResultsOpen(!resultsOpen)}
-            className="-ml-1 flex items-center gap-1.5 rounded px-1 text-xs font-semibold hover:bg-overlay/[.04]"
+            onClick={() => setConsoleMode(resultsOpen ? "collapsed" : "compact")}
+            className="-ml-1 flex flex-none items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-semibold transition-colors hover:bg-overlay/[.05]"
           >
             <ChevronRight aria-hidden className={cn("size-3.5 text-faint transition-transform", resultsOpen && "rotate-90")} />
             节点结果
           </button>
           {list.length > 0 && (
-            <span className="font-mono text-2xs text-faint">{ok}/{list.length} 完成</span>
+            <div className="flex flex-none items-center gap-2">
+              <span className="h-1.5 w-14 overflow-hidden rounded-full bg-slot">
+                <i
+                  className={cn("block h-full rounded-full transition-all", ok === list.length ? "bg-ok" : "bg-primary")}
+                  style={{ width: `${pct}%` }}
+                />
+              </span>
+              <span className="font-mono text-2xs text-muted-foreground tabular-nums">{ok}/{list.length} 完成</span>
+            </div>
           )}
-          <span className="ml-auto text-2xs text-faint">按流程顺序 · 点选行或画布节点查看成员</span>
+          {list.length > 0 && (
+            <nav
+              aria-label="管线节点结果"
+              className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pl-1"
+            >
+              {list.map((r, idx) => {
+                const meta = describeResult(r);
+                const active = r.result_id === drawerResultId || r.result_id === selected;
+                const dotTone: Tone = meta.outcomeTone === "fail" ? "fail" : meta.attention ? "warn" : meta.statusTone;
+                return (
+                  <div key={r.result_id} className="flex flex-none items-center gap-1">
+                    {idx > 0 && <ChevronRight aria-hidden className="size-3 text-faint/60" />}
+                    <Tip
+                      content={
+                        <div className="space-y-0.5">
+                          <div className="font-semibold">
+                            {kindOf(r.node_id)}
+                            {meta.summary ? ` · ${meta.summary}` : ""}
+                          </div>
+                          <div className="text-muted-foreground">
+                            {meta.badgeLabel} · 截止 {beijingTime(r.deadline)}
+                          </div>
+                          {meta.outcome && <div className="text-warn-fg">{meta.outcome}</div>}
+                          <div className="text-[10px] text-faint">点击在右侧抽屉查看详情</div>
+                        </div>
+                      }
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openDrawerFor(r.result_id)}
+                        className={cn(
+                          "inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-2xs transition-all",
+                          active
+                            ? "border-primary/45 bg-primary/10 font-medium text-info shadow-xs"
+                            : meta.attention
+                              ? "border-warn/30 bg-warn/[.06] text-foreground hover:border-warn/50"
+                              : "border-border-soft bg-card text-muted-foreground hover:border-input hover:text-foreground",
+                        )}
+                      >
+                        <i aria-hidden className={cn("size-1.5 rounded-full", TONE_DOT[dotTone])} />
+                        <span>{kindOf(r.node_id)}</span>
+                        <span className="font-mono text-[11px] font-semibold tabular-nums">
+                          {meta.known ? r.total : "—"}
+                        </span>
+                      </button>
+                    </Tip>
+                  </div>
+                );
+              })}
+            </nav>
+          )}
+          <div className="ml-auto flex flex-none items-center gap-1.5">
+            {firstAttention && !resultsOpen && (
+              <button
+                type="button"
+                onClick={() => openDrawerFor(firstAttention.result_id)}
+                className="hidden h-6.5 items-center gap-1 rounded-md border border-warn/30 bg-warn/10 px-2 text-2xs font-medium text-warn-fg transition-colors hover:bg-warn/15 xl:inline-flex"
+              >
+                查看异常 / 未提交
+              </button>
+            )}
+            <Tip content={resultsOpen ? "收起汇总表" : "展开全部节点汇总表"}>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-pressed={resultsOpen}
+                onClick={() => setConsoleMode(resultsOpen ? "collapsed" : "compact")}
+                className={cn("h-7 px-2", resultsOpen && "bg-overlay/[.05] text-foreground")}
+              >
+                <Table2 />
+                汇总表
+              </Button>
+            </Tip>
+            {resultsOpen && (
+              <Tip content={consoleMode === "expanded" ? "恢复紧凑高度" : "展开汇总表高度"}>
+                <button
+                  type="button"
+                  aria-label={consoleMode === "expanded" ? "恢复结果面板高度" : "展开结果面板"}
+                  onClick={() => setConsoleMode(consoleMode === "expanded" ? "compact" : "expanded")}
+                  className="grid size-7 place-items-center rounded-md text-faint hover:bg-overlay/[.05] hover:text-foreground"
+                >
+                  {consoleMode === "expanded" ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+                </button>
+              </Tip>
+            )}
+          </div>
         </div>
-        {resultsOpen && <div ref={resultsRef} className="min-h-0 overflow-auto">
+        {resultsOpen && <div ref={resultsRef} className="min-h-0 overflow-auto border-t border-border-soft">
       <table aria-label="本轮节点结果" className="w-full table-fixed text-xs">
         <thead>
-          <tr className="text-left text-2xs text-faint [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:h-8 [&>th]:border-y [&>th]:bg-inset [&>th]:px-4 [&>th]:font-medium">
-            <th className="w-[32%]">节点与条件</th>
+          <tr className="text-left text-2xs text-faint [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:h-8 [&>th]:border-b [&>th]:bg-inset/95 [&>th]:px-4 [&>th]:font-medium [&>th]:backdrop-blur-xs">
+            <th className="w-[33%]">节点与条件</th>
             <th className="w-48">计算状态</th>
-            <th className="w-40 text-right">输出成员</th>
+            <th className="w-48 text-right">输出成员</th>
             <th>{hasTrades ? "执行进度 / 原因" : "原因"}</th>
+            <th className="w-12" />
           </tr>
         </thead>
         <tbody>
-          {list.map((r) => {
-            const [l, t] = RESULT_STATUS[r.status];
+          {list.map((r, stepIdx) => {
             const on = r.result_id === selected;
-            // 未完成或失败的节点成员数不代表结果，显示为未知而不是 0。
-            const known = r.status === "succeeded" || r.status === "partial";
-            const node = nodeOf(r.node_id);
-            const kind = node?.config.kind;
-            const trade = kind === "buy" || kind === "sell";
-            let outcome = r.problem?.message;
-            if (trade && known) {
-              if (r.submission_problem || !r.total || execution.data) {
-                outcome = tradeOutcome(run, r, execution.data?.plansByNode.get(r.node_id) ?? []);
-                if (execution.error && !r.submission_problem && r.total) outcome += " · 刷新失败，显示上次记录";
-              } else {
-                outcome = execution.error ? "执行进度读取失败" : "读取执行进度…";
-              }
-            }
-            const summary = node ? nodeSummary(node.config, catalog) : undefined;
-            // 成员表紧跟在展开的那一行下面，而不是表格末尾。
+            const meta = describeResult(r);
             return [
               <tr
                 key={r.result_id}
@@ -1445,103 +2114,142 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                   (e.preventDefault(), toggle(r.result_id))
                 }
                 className={cn(
-                  "cursor-pointer border-b border-border-soft hover:bg-overlay/[.02] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset [&>td]:h-11 [&>td]:px-4",
-                  on && "bg-primary/7 shadow-[inset_2px_0_0_var(--primary)]",
+                  "group cursor-pointer border-b border-border-soft transition-colors hover:bg-overlay/[.025] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset [&>td]:h-11 [&>td]:px-4",
+                  on && "bg-primary/[.06] shadow-[inset_3px_0_0_var(--primary)]",
                 )}
               >
-                <td title={summary ? `${kindOf(r.node_id)} · ${summary}` : r.node_id}>
-                  <span className="flex min-w-0 items-center gap-2">
-                    <ChevronRight
-                      aria-hidden
-                      className={cn(
-                        "size-3 flex-none text-faint transition-transform",
-                        on && "rotate-90 text-foreground",
-                      )}
-                    />
-                    {kind && <KindIcon kind={kind} className="size-6" />}
-                    <span className="flex-none font-medium">{kindOf(r.node_id)}</span>
-                    {summary && (
-                      <span className="truncate text-2xs text-muted-foreground">
-                        {summary}
+                <td>
+                  <Tip content={meta.summary ? `${kindOf(r.node_id)} · ${meta.summary}` : r.node_id}>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <ChevronRight
+                        aria-hidden
+                        className={cn(
+                          "size-3 flex-none text-faint transition-transform",
+                          on && "rotate-90 text-foreground",
+                        )}
+                      />
+                      <span className="w-4 flex-none font-mono text-[10.5px] text-faint tabular-nums">
+                        {String(stepIdx + 1).padStart(2, "0")}
                       </span>
-                    )}
-                  </span>
+                      {meta.kind && <KindIcon kind={meta.kind} className="size-6" />}
+                      <span className="flex-none font-semibold text-foreground">{kindOf(r.node_id)}</span>
+                      {meta.summary && (
+                        <span className="truncate rounded bg-inset px-1.5 py-0.5 text-2xs text-muted-foreground">
+                          {meta.summary}
+                        </span>
+                      )}
+                    </span>
+                  </Tip>
                 </td>
                 <td>
                   <span className="flex items-center gap-2">
-                    <Badge tone={trade && r.status === "succeeded" ? "mute" : t} dot={t === "live"}>
-                      {trade && r.status === "succeeded" ? "意图已计算" : l}
+                    <Badge tone={meta.badgeTone} dot={meta.statusTone === "live"}>
+                      {meta.badgeLabel}
                     </Badge>
                     <span className="whitespace-nowrap font-mono text-2xs text-faint tabular-nums">截止 {beijingTime(r.deadline)}</span>
                   </span>
                 </td>
                 <td className="text-right font-mono tabular-nums">
-                  {known ? (
-                    <>
-                      <span>
-                        {kind
-                          ? resultCountText(kind, {
-                              total: r.total,
-                              rejected_total: 0,
-                              skipped_total: 0,
-                            })
-                          : r.total}
-                      </span>
-                      {!!r.rejected_total && (
-                        <span className="text-2xs text-faint">
-                          {" "}
-                          未通过 {r.rejected_total}
+                  <span className="inline-flex flex-wrap items-center justify-end gap-1">
+                    {meta.known ? (
+                      <>
+                        <span className="rounded-md bg-overlay/[.055] px-1.5 py-0.5 text-2xs font-semibold text-foreground">
+                          {meta.kind
+                            ? resultCountText(meta.kind, {
+                                total: r.total,
+                                rejected_total: 0,
+                                skipped_total: 0,
+                              })
+                            : r.total}
                         </span>
-                      )}
-                      {!!r.skipped_total && (
-                        <span className="text-2xs text-warn-fg">
-                          {" "}
-                          跳过 {r.skipped_total}
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <span>—</span>
-                      {!!r.skipped_total && (
-                        <span className="text-2xs text-warn-fg">
-                          {" "}
-                          跳过 {r.skipped_total}
-                        </span>
-                      )}
-                    </>
-                  )}
+                        {!!r.rejected_total && (
+                          <span className="rounded-md bg-overlay/[.03] px-1.5 py-0.5 text-2xs text-faint">
+                            未通过 {r.rejected_total}
+                          </span>
+                        )}
+                        {!!r.skipped_total && (
+                          <span className="rounded-md bg-warn/12 px-1.5 py-0.5 text-2xs text-warn-fg">
+                            跳过 {r.skipped_total}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-faint">—</span>
+                        {!!r.skipped_total && (
+                          <span className="rounded-md bg-warn/12 px-1.5 py-0.5 text-2xs text-warn-fg">
+                            跳过 {r.skipped_total}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </span>
                 </td>
-                <td
-                  className="py-1 text-2xs text-muted-foreground"
-                  title={outcome}
-                >
-                  {outcome ?? "—"}
-                  {execution.data?.skipsByNode.get(r.node_id)?.map((skip) => {
+                <td className="py-1.5 text-2xs">
+                  <Tip content={meta.outcome}>
+                    <span
+                      className={cn(
+                        "block truncate",
+                        meta.outcomeTone === "fail" && "font-medium text-fail-fg",
+                        meta.outcomeTone === "warn" && "text-warn-fg",
+                        meta.outcomeTone === "ok" && "font-medium text-ok-fg",
+                        meta.outcomeTone === "info" && "font-medium text-info",
+                        meta.outcomeTone === "mute" && "text-muted-foreground",
+                      )}
+                    >
+                      {meta.outcome ?? "—"}
+                    </span>
+                  </Tip>
+                  {meta.skips.map((skip) => {
                     const id = skip.blocking_plan_id ?? skip.blocking_order_id;
                     const label = `${skip.code} · 跳过 · ${skip.reason}`;
                     return id ? (
-                      <a key={skip.intent_id}
-                        href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
-                        className="block text-info hover:underline" title={id}
-                        onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                        {label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}
-                      </a>
-                    ) : <span key={skip.intent_id} className="block">{label}</span>;
+                      <Tip key={skip.intent_id} content={`跳转到阻挡项 ${id}`}>
+                        <a
+                          href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
+                          className="mt-1 inline-flex items-center gap-1 rounded-md border border-info/25 bg-info/[.07] px-1.5 py-0.5 text-2xs text-info transition-colors hover:bg-info/15"
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                        >
+                          <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>
+                          <ArrowUpRight aria-hidden className="size-3 shrink-0" />
+                        </a>
+                      </Tip>
+                    ) : (
+                      <span key={skip.intent_id} className="mt-0.5 block text-warn-fg">{label}</span>
+                    );
                   })}
+                </td>
+                <td className="!px-2 text-right">
+                  <Tip content="在右侧抽屉中宽屏查看成员">
+                    <button
+                      type="button"
+                      aria-label={`在抽屉中查看${kindOf(r.node_id)}成员`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openDrawerFor(r.result_id);
+                      }}
+                      className="grid size-7 place-items-center rounded-md text-faint opacity-60 transition-all hover:bg-overlay/[.06] hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
+                    >
+                      <PanelRightOpen className="size-3.5" />
+                    </button>
+                  </Tip>
                 </td>
               </tr>,
               on && (
-                <tr key={`${r.result_id}:members`} className="border-b border-border-soft">
-                  <td colSpan={4} className="p-0">
-                    <Members
-                      result={r}
-                      title={kindOf(r.node_id)}
-                      node={node}
-                      nodes={nodes}
-                      kindName={kindName}
-                      catalog={catalog}
-                    />
+                <tr key={`${r.result_id}:members`} className="border-b border-border-soft bg-inset/55">
+                  <td colSpan={5} className="p-3">
+                    <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
+                      <Members
+                        result={r}
+                        title={kindOf(r.node_id)}
+                        node={meta.node}
+                        nodes={nodes}
+                        kindName={kindName}
+                        catalog={catalog}
+                        onOpenDrawer={() => openDrawerFor(r.result_id)}
+                      />
+                    </div>
                   </td>
                 </tr>
               ),
@@ -1549,9 +2257,194 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
           })}
         </tbody>
       </table>
-      <Status poll={results} empty="该轮次尚无节点结果" count={list.length} />
+      {results.loading && !results.data ? (
+        <div className="space-y-2 px-4 py-3">
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-9 w-full" />
+        </div>
+      ) : (
+        <PollStatus poll={results} compact empty="该轮次尚无节点结果" count={list.length} />
+      )}
         </div>}
       </div>
+
+      {/* 主信息载体：右侧宽屏节点结果抽屉，内置管线步骤切换条、执行进度与阻挡链接、核心统计卡与成员明细表。 */}
+      <Sheet open={!!drawerResult} onOpenChange={(open) => !open && setDrawerResultId(undefined)}>
+        <SheetContent className="w-[min(880px,92vw)]">
+          {drawerResult && drawerMeta && (
+            <>
+              <SheetHeader className="bg-inset/45 pb-3.5">
+                {list.length > 1 && (
+                  <div className="mb-3 flex items-center gap-1.5 border-b border-border-soft pb-2.5">
+                    <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+                      {list.map((r, idx) => {
+                        const active = r.result_id === drawerResult.result_id;
+                        const itemMeta = describeResult(r);
+                        const dotTone: Tone = itemMeta.outcomeTone === "fail" ? "fail" : itemMeta.attention ? "warn" : itemMeta.statusTone;
+                        return (
+                          <div key={r.result_id} className="flex flex-none items-center gap-1">
+                            {idx > 0 && <ChevronRight aria-hidden className="size-3 text-faint/60" />}
+                            <button
+                              type="button"
+                              aria-current={active ? "step" : undefined}
+                              onClick={() => openDrawerFor(r.result_id)}
+                              className={cn(
+                                "inline-flex h-6.5 items-center gap-1.5 rounded-md border px-2 text-2xs transition-colors",
+                                active
+                                  ? "border-primary/45 bg-primary/10 font-medium text-info"
+                                  : "border-border-soft bg-card text-muted-foreground hover:border-input hover:text-foreground",
+                              )}
+                            >
+                              <i aria-hidden className={cn("size-1.5 rounded-full", TONE_DOT[dotTone])} />
+                              <span>{kindOf(r.node_id)}</span>
+                              <span className="font-mono text-[10.5px] font-semibold tabular-nums">
+                                {itemMeta.known ? r.total : "—"}
+                              </span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-none items-center gap-1 pl-1">
+                      <Tip content="上一节点">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6.5 w-6.5 bg-card p-0"
+                          aria-label="上一节点"
+                          disabled={drawerIndex <= 0}
+                          onClick={() => drawerIndex > 0 && openDrawerFor(list[drawerIndex - 1].result_id)}
+                        >
+                          <ArrowLeft />
+                        </Button>
+                      </Tip>
+                      <Tip content="下一节点">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6.5 w-6.5 bg-card p-0"
+                          aria-label="下一节点"
+                          disabled={drawerIndex < 0 || drawerIndex >= list.length - 1}
+                          onClick={() =>
+                            drawerIndex >= 0 &&
+                            drawerIndex < list.length - 1 &&
+                            openDrawerFor(list[drawerIndex + 1].result_id)
+                          }
+                        >
+                          <ArrowRight />
+                        </Button>
+                      </Tip>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  {drawerMeta.kind && (
+                    <KindIcon kind={drawerMeta.kind} className="size-7 rounded-lg" />
+                  )}
+                  <SheetTitle>{kindOf(drawerResult.node_id)} · 成员明细</SheetTitle>
+                  <Badge tone={drawerMeta.badgeTone} dot={drawerMeta.statusTone === "live"}>
+                    {drawerMeta.badgeLabel}
+                  </Badge>
+                </div>
+                <SheetDescription>
+                  步骤 {String(drawerIndex + 1).padStart(2, "0")}/{String(list.length).padStart(2, "0")} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(drawerResult.deadline)}
+                  {drawerMeta.summary ? ` · ${drawerMeta.summary}` : ""}
+                </SheetDescription>
+
+                <div className="mt-3 grid grid-cols-3 gap-2">
+                  <div className="rounded-lg border border-border-soft bg-card px-3 py-1.5">
+                    <span className="block text-[10.5px] text-faint">输出成员</span>
+                    <b className="font-mono text-sm font-semibold tabular-nums">
+                      {drawerMeta.known
+                        ? drawerMeta.kind
+                          ? resultCountText(drawerMeta.kind, {
+                              total: drawerResult.total,
+                              rejected_total: 0,
+                              skipped_total: 0,
+                            })
+                          : drawerResult.total
+                        : "—"}
+                    </b>
+                  </div>
+                  <div className="rounded-lg border border-border-soft bg-card px-3 py-1.5">
+                    <span className="block text-[10.5px] text-faint">未通过</span>
+                    <b className="font-mono text-sm font-semibold text-muted-foreground tabular-nums">
+                      {drawerResult.rejected_total ?? 0}
+                    </b>
+                  </div>
+                  <div className="rounded-lg border border-border-soft bg-card px-3 py-1.5">
+                    <span className="block text-[10.5px] text-faint">不可计算 / 跳过</span>
+                    <b className={cn("font-mono text-sm font-semibold tabular-nums", (drawerResult.skipped_total ?? 0) > 0 ? "text-warn-fg" : "text-muted-foreground")}>
+                      {drawerResult.skipped_total ?? 0}
+                    </b>
+                  </div>
+                </div>
+
+                {(drawerMeta.outcome || drawerMeta.skips.length > 0) && (
+                  <div className="mt-2.5 space-y-1.5">
+                    {drawerMeta.outcome && (
+                      <Banner
+                        tone={
+                          drawerMeta.outcomeTone === "fail"
+                            ? "fail"
+                            : drawerMeta.outcomeTone === "warn"
+                              ? "warn"
+                              : drawerMeta.outcomeTone === "ok"
+                                ? "ok"
+                                : drawerMeta.outcomeTone === "info"
+                                  ? "info"
+                                  : "mute"
+                        }
+                        variant="inline"
+                      >
+                        {drawerMeta.outcome}
+                      </Banner>
+                    )}
+                    {drawerMeta.skips.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {drawerMeta.skips.map((skip) => {
+                          const id = skip.blocking_plan_id ?? skip.blocking_order_id;
+                          const label = `${skip.code} · 跳过 · ${skip.reason}`;
+                          return id ? (
+                            <a
+                              key={skip.intent_id}
+                              href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-info/25 bg-info/[.07] px-2 py-1 text-2xs text-info transition-colors hover:bg-info/15"
+                            >
+                              <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>
+                              <ArrowUpRight aria-hidden className="size-3 shrink-0" />
+                            </a>
+                          ) : (
+                            <span
+                              key={skip.intent_id}
+                              className="inline-flex items-center rounded-md border border-warn/25 bg-warn/8 px-2 py-1 text-2xs text-warn-fg"
+                            >
+                              {label}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </SheetHeader>
+              <SheetBody>
+                <Members
+                  key={drawerResult.result_id}
+                  result={drawerResult}
+                  title={kindOf(drawerResult.node_id)}
+                  node={drawerMeta.node}
+                  nodes={nodes}
+                  kindName={kindName}
+                  catalog={catalog}
+                  inDrawer
+                />
+              </SheetBody>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }
@@ -1585,6 +2478,8 @@ function Members({
   nodes,
   kindName,
   catalog,
+  onOpenDrawer,
+  inDrawer = false,
 }: {
   result: NodeResult;
   title: string;
@@ -1592,9 +2487,12 @@ function Members({
   nodes: GraphNode[];
   kindName: (k: string) => string;
   catalog: NodeCatalog;
+  onOpenDrawer?: () => void;
+  inDrawer?: boolean;
 }) {
   const [kind, setKind] = useState<"members" | "rejected-members" | "skipped-members">("members");
   const [offset, setOffset] = useState(0);
+  const [search, setSearch] = useState("");
   const limit = 100;
   const members = usePoll(
     async s => ({ kind, offset, page: await api.members(result.result_id, kind, { offset, limit }, s) }),
@@ -1602,7 +2500,15 @@ function Members({
     { topics: ["runs"] },
   );
   const page = members.data?.kind === kind && members.data.offset === offset ? members.data.page : undefined;
-  const list = page?.items ?? [];
+  const rawList = page?.items ?? [];
+  const needle = search.trim().toLowerCase();
+  const list = needle
+    ? rawList.filter((m) => {
+        const s = m.subject as { market?: string; code?: string; security?: { market: string; code: string } };
+        const code = s.security ? `${s.security.market}${s.security.code}` : `${s.market ?? ""}${s.code ?? ""}`;
+        return code.toLowerCase().includes(needle) || (m.name ?? "").toLowerCase().includes(needle);
+      })
+    : rawList;
   const nodeKind = node?.config.kind;
   const isFilter = nodeKind === "filter";
   const isSort = nodeKind === "sort";
@@ -1716,36 +2622,75 @@ function Members({
         : "得分";
 
   return (
-    <div className="border-t bg-inset/40">
-      <ErrorLine error={snaps.error} className="m-2" />
-      <div className="flex flex-wrap items-center gap-2 px-4 py-2">
-        <span className="text-xs font-semibold">{title} · 成员</span>
-        <div role="group" className="ml-auto flex gap-1">
+    <div className="bg-card">
+      <ErrorBanner error={snaps.error} className="m-2.5" />
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-2 border-b border-border-soft bg-inset/40 px-4 py-2",
+          inDrawer && "sticky top-0 z-20 bg-card",
+        )}
+      >
+        {!inDrawer && <span className="text-xs font-semibold text-foreground">{title} · 成员</span>}
+        <div role="group" className={cn("flex items-center gap-0.5 rounded-lg bg-overlay/[.055] p-0.5", !inDrawer && "ml-1")}>
           {tabs.map((r) => (
             <button
               key={String(r)}
               aria-pressed={kind === r}
-              onClick={() => { setKind(r); setOffset(0); }}
+              onClick={() => {
+                setKind(r);
+                setOffset(0);
+                setSearch("");
+              }}
               className={cn(
-                "h-6 rounded-[5px] px-2 text-2xs text-muted-foreground hover:text-foreground",
-                kind === r &&
-                  "bg-secondary text-foreground shadow-[inset_0_0_0_1px_var(--input)]",
+                "h-6 rounded-md px-2.5 text-2xs text-muted-foreground transition-all hover:text-foreground",
+                kind === r && "bg-card font-medium text-foreground shadow-xs ring-1 ring-border",
               )}
             >
               {memberTabLabel(nodeKind, r, result)}
             </button>
           ))}
         </div>
+        <div className="ml-auto flex items-center gap-2">
+          {rawList.length > 5 && (
+            <div className="relative w-44">
+              <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3 -translate-y-1/2 text-faint" />
+              <Input
+                aria-label="筛选证券名称或代码"
+                placeholder="搜名称或代码…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="h-6.5 pr-6 pl-7 text-2xs"
+              />
+              {search && (
+                <button
+                  type="button"
+                  aria-label="清除搜索"
+                  onClick={() => setSearch("")}
+                  className="absolute top-1/2 right-1.5 grid size-4 -translate-y-1/2 place-items-center rounded text-faint hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
+              )}
+            </div>
+          )}
+          {onOpenDrawer && !inDrawer && (
+            <Button size="sm" variant="ghost" className="h-6.5 bg-card px-2" onClick={onOpenDrawer}>
+              <PanelRightOpen className="size-3" />
+              抽屉展开
+            </Button>
+          )}
+        </div>
       </div>
       {configDetails && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border-soft bg-overlay/[.018] px-4 py-2 text-2xs">
-          <span className="shrink-0 font-medium text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border-soft bg-inset/25 px-4 py-2 text-2xs">
+          <span className="inline-flex shrink-0 items-center gap-1 font-medium text-muted-foreground">
+            <SlidersHorizontal aria-hidden className="size-3 text-faint" />
             {configDetails.heading}
           </span>
           {configDetails.items.map((item, idx) => (
             <span
               key={idx}
-              className="rounded border border-border-soft bg-card/80 px-1.5 py-0.5 font-mono text-body"
+              className="rounded-md border border-border-soft bg-card px-2 py-0.5 font-mono text-body shadow-[0_1px_1px_rgb(15_23_42/.03)]"
             >
               {item}
             </span>
@@ -1756,8 +2701,13 @@ function Members({
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
-              <tr className="text-2xs text-faint [&>th]:h-7 [&>th]:whitespace-nowrap [&>th]:px-4 [&>th]:text-right [&>th]:font-medium">
-                {showSeq && <th className="w-12 !text-left">顺位</th>}
+              <tr
+                className={cn(
+                  "text-2xs text-faint [&>th]:h-8 [&>th]:whitespace-nowrap [&>th]:border-b [&>th]:border-border-soft [&>th]:bg-inset/70 [&>th]:px-4 [&>th]:text-right [&>th]:font-medium",
+                  inDrawer && "[&>th]:sticky [&>th]:top-10 [&>th]:z-10 [&>th]:bg-inset",
+                )}
+              >
+                {showSeq && <th className="w-14 !text-left">顺位</th>}
                 <th className="!text-left">证券</th>
                 {hasSources && <th className="!text-left">来源策略</th>}
                 {hasConditions && (
@@ -1766,23 +2716,31 @@ function Members({
                   </th>
                 )}
                 {hasRank && (
-                  <th title={rankHint ? `条件：${rankHint}` : undefined}>
-                    {isSort ? "名次" : "原名次"}
-                    {rankHint && (
-                      <span className="ml-1 font-mono text-[10px] text-muted-foreground">
-                        {rankHint}
+                  <th>
+                    <Tip content={rankHint ? `条件：${rankHint}` : undefined}>
+                      <span>
+                        {isSort ? "名次" : "原名次"}
+                        {rankHint && (
+                          <span className="ml-1 rounded bg-overlay/[.05] px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            {rankHint}
+                          </span>
+                        )}
                       </span>
-                    )}
+                    </Tip>
                   </th>
                 )}
                 {hasScore && (
-                  <th title={scoreHint ? `条件：${scoreHint}` : undefined}>
-                    {scoreHeading}
-                    {scoreHint && (
-                      <span className="ml-1 font-mono text-[10px] text-muted-foreground">
-                        {scoreHint}
+                  <th>
+                    <Tip content={scoreHint ? `条件：${scoreHint}` : undefined}>
+                      <span>
+                        {scoreHeading}
+                        {scoreHint && (
+                          <span className="ml-1 rounded bg-overlay/[.05] px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            {scoreHint}
+                          </span>
+                        )}
                       </span>
-                    )}
+                    </Tip>
                   </th>
                 )}
                 {outputs.map((o) => {
@@ -1791,17 +2749,17 @@ function Members({
                   const hint = cmp ? comparisonLabel(cmp) : sortMeta;
                   const label = colName(o.id, o.name);
                   return (
-                    <th
-                      key={`${o.id}:${o.name}`}
-                      title={hint ? `${label} (${hint})` : label}
-                      className="max-w-56 truncate"
-                    >
-                      {label}
-                      {hint && (
-                        <span className="ml-1 font-mono text-[10px] text-muted-foreground">
-                          {hint}
+                    <th key={`${o.id}:${o.name}`} className="max-w-56 truncate">
+                      <Tip content={hint ? `${label} (${hint})` : label}>
+                        <span>
+                          {label}
+                          {hint && (
+                            <span className="ml-1 rounded bg-overlay/[.05] px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
+                              {hint}
+                            </span>
+                          )}
                         </span>
-                      )}
+                      </Tip>
                     </th>
                   );
                 })}
@@ -1813,10 +2771,12 @@ function Members({
               {list.map((m, i) => (
                 <tr
                   key={i}
-                  className="border-t border-border-soft tabular-nums [&>td]:h-8 [&>td]:whitespace-nowrap [&>td]:px-4 [&>td]:text-right"
+                  className="border-t border-border-soft tabular-nums transition-colors even:bg-overlay/[.012] hover:bg-primary/[.04] [&>td]:h-9 [&>td]:whitespace-nowrap [&>td]:px-4 [&>td]:text-right"
                 >
                   {showSeq && (
-                    <td className="!text-left font-mono text-faint">{i + 1}</td>
+                    <td className="!text-left font-mono">
+                      <RankNumber value={offset + i + 1} />
+                    </td>
                   )}
                   <td className="!text-left text-body">
                     <MemberSecurity member={m} catalog={catalog} />
@@ -1829,45 +2789,51 @@ function Members({
                     </td>
                   )}
                   {hasConditions && (
-                    <td
-                      className="font-mono"
-                      title={m.conditions
-                        .map(
-                          (p, idx) =>
-                            `${conditionTitles[idx] ?? `条件${idx + 1}`} → ${p ? "通过" : "未通过"}`,
-                        )
-                        .join("\n")}
-                    >
+                    <td className="font-mono">
                       {m.conditions.length ? (
-                        <span className="inline-flex items-center gap-1">
-                          {m.conditions.map((p, idx) => (
-                            <span
-                              key={idx}
-                              className={cn(
-                                "inline-grid size-4 place-items-center rounded text-[11px]",
-                                p
-                                  ? "bg-ok/15 text-ok-fg"
-                                  : "bg-destructive/15 text-fail-fg",
-                              )}
-                            >
-                              {p ? "✓" : "✗"}
-                            </span>
-                          ))}
-                        </span>
+                        <Tip
+                          content={
+                            <div className="space-y-0.5 whitespace-pre-line">
+                              {m.conditions
+                                .map(
+                                  (p, idx) =>
+                                    `${conditionTitles[idx] ?? `条件${idx + 1}`} → ${p ? "通过" : "未通过"}`,
+                                )
+                                .join("\n")}
+                            </div>
+                          }
+                        >
+                          <span className="inline-flex items-center gap-1">
+                            {m.conditions.map((p, idx) => (
+                              <span
+                                key={idx}
+                                className={cn(
+                                  "inline-grid size-[18px] place-items-center rounded border text-[10.5px] font-semibold",
+                                  p
+                                    ? "border-ok/30 bg-ok/12 text-ok-fg"
+                                    : "border-destructive/30 bg-destructive/12 text-fail-fg",
+                                )}
+                              >
+                                {p ? "✓" : "✗"}
+                              </span>
+                            ))}
+                          </span>
+                        </Tip>
                       ) : (
                         "—"
                       )}
                     </td>
                   )}
                   {hasRank && (
-                    <td className="font-mono">{m.rank ?? "—"}</td>
+                    <td className="font-mono">
+                      {m.rank === null ? "—" : <RankNumber value={m.rank} />}
+                    </td>
                   )}
                   {hasScore && (
-                    <td
-                      className="font-mono"
-                      title={m.score == null ? undefined : String(m.score)}
-                    >
-                      {num(m.score)}
+                    <td className="font-mono font-medium text-foreground">
+                      <Tip content={m.score == null ? undefined : String(m.score)}>
+                        <span>{num(m.score)}</span>
+                      </Tip>
                     </td>
                   )}
                   {outputs.map((o) => {
@@ -1876,12 +2842,8 @@ function Members({
                     const cmp = outputComparison(o.id, o.name);
                     const matched =
                       cmp && typeof v === "number" ? compareValue(cmp, v) : undefined;
-                    const text =
-                      signal && typeof v === "number"
-                        ? v !== 0
-                          ? "是"
-                          : "否"
-                        : num(v);
+                    const isBoolSignal = signal && typeof v === "number";
+                    const text = isBoolSignal ? (v !== 0 ? "是" : "否") : num(v);
                     const tip =
                       v == null
                         ? undefined
@@ -1893,30 +2855,39 @@ function Members({
                         key={`${o.id}:${o.name}`}
                         className={cn(
                           "font-mono",
-                          matched === true && "text-ok-fg",
+                          matched === true && "font-medium text-ok-fg",
                           matched === false && "text-fail-fg",
-                          matched === undefined &&
-                            signal &&
-                            typeof v === "number" &&
-                            (v !== 0 ? "text-ok-fg" : "text-faint"),
                         )}
-                        title={tip}
                       >
-                        {text}
+                        <Tip content={tip}>
+                          {isBoolSignal ? (
+                            <span
+                              className={cn(
+                                "inline-flex h-5 items-center rounded-md border px-1.5 text-2xs font-medium",
+                                v !== 0
+                                  ? "border-ok/30 bg-ok/10 text-ok-fg"
+                                  : "border-border-soft bg-overlay/[.03] text-faint",
+                              )}
+                            >
+                              {text}
+                            </span>
+                          ) : (
+                            <span>{text}</span>
+                          )}
+                        </Tip>
                       </td>
                     );
                   })}
                   {hasShares && (
-                    <td className="font-mono">
+                    <td className="font-mono font-medium text-foreground">
                       {m.shares === null ? "—" : shares(m.shares)}
                     </td>
                   )}
                   {kind === "skipped-members" && (
-                    <td
-                      className="max-w-72 truncate !text-left text-2xs text-warn-fg"
-                      title={m.problem?.message}
-                    >
-                      {m.problem?.message ?? "—"}
+                    <td className="max-w-72 truncate !text-left text-2xs text-warn-fg">
+                      <Tip content={m.problem?.message}>
+                        <span>{m.problem?.message ?? "—"}</span>
+                      </Tip>
                     </td>
                   )}
                 </tr>
@@ -1925,26 +2896,56 @@ function Members({
           </table>
         </div>
       )}
-      <Status
-        poll={{ loading: !page && !members.error, error: members.error }}
-        empty={
-          kind === "skipped-members"
-            ? "没有不可计算成员"
-            : kind === "rejected-members"
-              ? "没有未通过成员"
-              : "没有成员"
-        }
-        count={list.length}
-      />
+      {!page && !members.error ? (
+        <div className="space-y-1.5 px-4 py-3">
+          <Skeleton className="h-7 w-full" />
+          <Skeleton className="h-7 w-full" />
+          <Skeleton className="h-7 w-2/3" />
+        </div>
+      ) : (
+        <PollStatus
+          poll={{ loading: false, error: members.error }}
+          compact
+          empty={
+            needle
+              ? `本页没有匹配「${search.trim()}」的证券`
+              : kind === "skipped-members"
+                ? "没有不可计算成员"
+                : kind === "rejected-members"
+                  ? "没有未通过成员"
+                  : "没有成员"
+          }
+          count={list.length}
+        />
+      )}
       {page && page.total > limit && (
-        <div className="flex items-center justify-end gap-2 px-4 py-2 text-xs">
-          <span>第 {offset + 1}–{offset + list.length} 项，共 {page.total} 项</span>
+        <div className="flex items-center justify-end gap-2 border-t border-border-soft bg-inset/30 px-4 py-2 text-xs">
+          <span className="text-2xs text-muted-foreground">第 {offset + 1}–{offset + rawList.length} 项，共 {page.total} 项</span>
           <Button size="sm" disabled={!offset} onClick={() => setOffset(offset - limit)}>上一页</Button>
           <Button size="sm" disabled={offset + limit >= page.total} onClick={() => setOffset(offset + limit)}>下一页</Button>
         </div>
       )}
     </div>
   );
+}
+
+/** 名次 / 顺位徽标：前 3 名以轻量胶囊突出层次。 */
+function RankNumber({ value }: { value: number }) {
+  if (value <= 3) {
+    return (
+      <span
+        className={cn(
+          "inline-grid h-5 min-w-5 place-items-center rounded-md px-1 font-mono text-2xs font-semibold",
+          value === 1
+            ? "bg-primary/14 text-info"
+            : "bg-overlay/[.06] text-foreground",
+        )}
+      >
+        {value}
+      </span>
+    );
+  }
+  return <span className="text-muted-foreground">{value}</span>;
 }
 
 /** 证券展示：有名称时显示「股票名称（SH600000）」，持仓另附所属单元名。 */
@@ -1992,45 +2993,39 @@ function num(v: unknown): string {
   });
 }
 
-function Status({
+/** 统一异步列表状态：将加载、错误与空状态在视觉上彻底区分。 */
+function PollStatus({
   poll,
   empty,
+  emptyHint,
+  emptyAction,
   count,
+  compact = false,
 }: {
   poll: { error: ApiError | undefined; loading: boolean };
   empty: string;
+  emptyHint?: string;
+  emptyAction?: ReactNode;
   count: number | undefined;
+  compact?: boolean;
 }) {
   if (count) return null;
-  const text: ReactNode = poll.loading ? (
-    "读取中…"
-  ) : poll.error ? (
-    <span className="text-warn-fg">{poll.error.problem.message}</span>
-  ) : (
-    empty
-  );
-  return <p className="px-4 py-5 text-center text-2xs text-faint">{text}</p>;
-}
-
-function ErrorLine({
-  error,
-  className,
-}: {
-  error: ApiError | undefined;
-  className?: string;
-}) {
-  if (!error) return null;
-  return (
-    <p
-      role="alert"
-      className={cn(
-        "rounded-md border border-destructive/35 bg-destructive/12 px-3 py-2 text-2xs text-fail-fg",
-        className,
-      )}
-    >
-      {error.problem.code === "commit_unknown"
-        ? "未收到回应，结果未知。再次操作会沿用同一身份。"
-        : error.problem.message}
-    </p>
-  );
+  if (poll.loading) {
+    return (
+      <div className="space-y-1.5 px-4 py-3">
+        <Skeleton className="h-6 w-full" />
+        <Skeleton className="h-6 w-3/4" />
+      </div>
+    );
+  }
+  if (poll.error) {
+    return (
+      <div className="px-3 py-2">
+        <Banner tone="warn" variant="inline">
+          {poll.error.problem.message}
+        </Banner>
+      </div>
+    );
+  }
+  return <EmptyState compact={compact} title={empty} description={emptyHint} action={emptyAction} />;
 }

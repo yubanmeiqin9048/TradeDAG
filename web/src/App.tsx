@@ -1,4 +1,6 @@
 import { NAV, Shell } from "@/components/shell";
+import { Toaster } from "@/components/ui/toast";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { LiveProvider } from "@/hooks/use-live";
 import { useRoute } from "@/hooks/use-route";
 import { ExecutionPage } from "@/pages/execution";
@@ -12,24 +14,27 @@ import { WorkflowsPage } from "@/pages/workflows";
 export function App() {
   const { route, planId } = useRoute();
   return (
-    <LiveProvider>
-      <Shell route={route}>
-        {route === "pending" ? (
-          <PendingPage key={planId} planId={planId} />
-        ) : route === "system" ? (
-          <SystemPage />
-        ) : route === "units" ? (
-          <UnitsPage />
-        ) : route === "execution" ? (
-          <ExecutionPage />
-        ) : route === "workflows" ? (
-          <WorkflowsPage />
-        ) : route === "formulas" ? (
-          <FormulasPage />
-        ) : (
-          <Placeholder title={NAV.find((n) => n.id === route)?.label ?? ""} />
-        )}
-      </Shell>
-    </LiveProvider>
+    <TooltipProvider>
+      <LiveProvider>
+        <Shell route={route}>
+          {route === "pending" ? (
+            <PendingPage key={planId} planId={planId} />
+          ) : route === "system" ? (
+            <SystemPage />
+          ) : route === "units" ? (
+            <UnitsPage />
+          ) : route === "execution" ? (
+            <ExecutionPage />
+          ) : route === "workflows" ? (
+            <WorkflowsPage />
+          ) : route === "formulas" ? (
+            <FormulasPage />
+          ) : (
+            <Placeholder title={NAV.find((n) => n.id === route)?.label ?? ""} />
+          )}
+        </Shell>
+        <Toaster />
+      </LiveProvider>
+    </TooltipProvider>
   );
 }

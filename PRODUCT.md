@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-React + TypeScript + Tailwind CSS + shadcn/ui（用户指定）。Vite 构建到 `web/static`，由 FastAPI 同源托管于 `http://127.0.0.1:8765`；只允许本机回环同源访问。
+React + TypeScript + Tailwind CSS + Radix UI / shadcn 风格原语组件（`Dialog`、`AlertDialog`、`Sheet`、`Popover`、`DropdownMenu`、`Tooltip`、`Toast`、`Banner`、`Skeleton`、`EmptyState` 等）。Vite 构建到 `web/static`，由 FastAPI 同源托管于 `http://127.0.0.1:8765`；只允许本机回环同源访问。
 
 ## Users
 
@@ -37,6 +37,7 @@ React + TypeScript + Tailwind CSS + shadcn/ui（用户指定）。Vite 构建到
 - 计划有绝对截止（默认 60 秒），确认请求不能改价、改量或改费用；重复确认不产生第二张原单。
 - 发送超时不重发；撤单回显不释放预占；结果未知须按原身份核对。
 - 重启关闭全部图的提交授权、中断旧轮。
+- 工作流模块以全出血画布与右侧宽屏抽屉为核心信息载体：运行期优先保持画布与管线漏斗一眼可见，逐节点成员明细与执行进度在抽屉内连续巡检；高风险操作（授权、归档、放弃未保存草稿等）使用非阻塞模态确认，不影响盘中倒计时与实时推送。
 - 术语以仓库 `GLOSSARY.md` 为准（交易单元、未分配资产、持股名额、来源快照、交易批次、预提交、结果未知等）。
 
 ## Capabilities and Constraints
@@ -63,4 +64,4 @@ React + TypeScript + Tailwind CSS + shadcn/ui（用户指定）。Vite 构建到
 2. 未知就是未知：缺值、未读、结果未知必须可见，不显示为 0、空或成功。
 3. 动钱的动作显示其固定内容、截止与身份，确认后不可在界面中修改。
 4. 状态分开表达：运行、授权、确认方式、发送、受理、终结、撤单、核对各自独立。
-5. 秒级场景优先：竞价时段的信息密度与刷新及时性优先于装饰。
+5. 秒级场景优先：竞价时段的信息密度、画布视野与刷新及时性优先于装饰；瞬时提示条只用于轻量成功回执，错误与结果未知必须持久内联可见。

@@ -11,6 +11,7 @@ const button = cva(
         primary: "border-primary-edge bg-primary font-semibold text-primary-foreground hover:bg-primary-hover",
         secondary: "border-border bg-secondary text-body hover:bg-accent",
         ghost: "border-border bg-transparent text-muted-foreground hover:border-input hover:text-foreground",
+        danger: "border-destructive/80 bg-destructive font-semibold text-primary-foreground hover:bg-destructive/90",
       },
       size: {
         lg: "h-9 px-4 text-[12.5px]",

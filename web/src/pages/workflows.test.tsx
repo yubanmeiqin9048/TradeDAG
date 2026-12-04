@@ -14,6 +14,7 @@ import {
   type Run,
 } from "@/api/workbench";
 import { LiveProvider } from "@/hooks/use-live";
+import { toast } from "@/components/ui/toast";
 import { fakeEventSource, FakeEventSource } from "@/test/event-source";
 import { ApiError } from "@/api/client";
 import { GraphEditor } from "./graph-editor";
@@ -118,6 +119,7 @@ const SNAP: FormulaSnapshot = {
 };
 
 afterEach(() => {
+  toast.clear();
   vi.restoreAllMocks();
 });
 
@@ -369,29 +371,29 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
     />,
   );
 
-  const table = within(screen.getByRole("table", { name: "本轮节点结果" }));
-  expect(await table.findByText("1 个条件 · 全部满足")).toBeInTheDocument();
-  expect(table.getByText("加权 · 1 项")).toBeInTheDocument();
+  // 底部汇总表默认折叠；从底栏管线横条点选节点直接打开右侧抽屉，并在抽屉内一步切换相邻节点。
+  expect(screen.queryByRole("table", { name: "本轮节点结果" })).not.toBeInTheDocument();
+  const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
+  fireEvent.click(pipeline.getByRole("button", { name: /筛选 1/ }));
 
-  // 展开筛选节点：展示筛选条件规则、通过/未通过/不可计算切页、条件列和股票名称（代码）
-  fireEvent.click(table.getByText("1 个条件 · 全部满足"));
-  expect(await screen.findByText("浦发银行")).toBeInTheDocument();
-  expect(screen.getByText("（SH600000）")).toBeInTheDocument();
-  expect(screen.getByText("筛选条件（全部满足）")).toBeInTheDocument();
-  expect(screen.getByText("1. 涨幅(5) > 3")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "通过 1" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "未通过 1" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "不可计算 0" })).toBeInTheDocument();
-  expect(screen.getByText("条件（全部）")).toBeInTheDocument();
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(await drawer.findByText("浦发银行")).toBeInTheDocument();
+  expect(drawer.getByText("（SH600000）")).toBeInTheDocument();
+  expect(drawer.getByText("筛选条件（全部满足）")).toBeInTheDocument();
+  expect(drawer.getByText("1. 涨幅(5) > 3")).toBeInTheDocument();
+  expect(drawer.getByRole("button", { name: "通过 1" })).toBeInTheDocument();
+  expect(drawer.getByRole("button", { name: "未通过 1" })).toBeInTheDocument();
+  expect(drawer.getByRole("button", { name: "不可计算 0" })).toBeInTheDocument();
+  expect(drawer.getByText("条件（全部）")).toBeInTheDocument();
 
-  // 切换到排序节点：展示排序规则（加权）、名次与综合分列、方向与权重提示，不出现“未通过”切页
-  fireEvent.click(table.getByText("加权 · 1 项"));
-  expect(await screen.findByText("排序规则（加权）")).toBeInTheDocument();
-  expect(screen.getByText("1. 涨幅(5) ↓降序 · 权重 2")).toBeInTheDocument();
-  expect(screen.getByText("名次")).toBeInTheDocument();
-  expect(screen.getByText("综合分")).toBeInTheDocument();
-  expect(screen.getByText("↓ 权2")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /未通过/ })).not.toBeInTheDocument();
+  // 在抽屉内切换到下一节点（排序）：展示排序规则（加权）、名次与综合分列、方向与权重提示，不出现“未通过”切页
+  fireEvent.click(drawer.getByRole("button", { name: "下一节点" }));
+  expect(await drawer.findByText("排序规则（加权）")).toBeInTheDocument();
+  expect(drawer.getByText("1. 涨幅(5) ↓降序 · 权重 2")).toBeInTheDocument();
+  expect(drawer.getByText("名次")).toBeInTheDocument();
+  expect(drawer.getByText("综合分")).toBeInTheDocument();
+  expect(drawer.getByText("↓ 权2")).toBeInTheDocument();
+  expect(drawer.queryByRole("button", { name: /未通过/ })).not.toBeInTheDocument();
 });
 
 it("历史公式快照读取失败时保留原始原因及成员数值", async () => {
@@ -407,6 +409,7 @@ it("历史公式快照读取失败时保留原始原因及成员数值", async (
   }], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "snapshot").mockRejectedValue(new ApiError(503, { code: "read_failed", message: "快照读取失败" }));
   render(<RunDetail run={RUN} graph={{ nodes: [FILTER_NODE], edges: [] }} kindName={k => k} catalog={CATALOG} />);
+  fireEvent.click(screen.getByRole("button", { name: "汇总表" }));
   fireEvent.click(await screen.findByRole("row", { name: /1 个条件/ }));
   expect(await screen.findByText(/快照读取失败/)).toBeInTheDocument();
   expect(screen.getByText("6.8")).toBeInTheDocument();
@@ -430,6 +433,7 @@ it("翻页读取所选节点的成员，切换结果类别从第一页开始", a
     return { items: items.slice(offset, offset + limit), total: items.length, refreshed_at: NOW };
   });
   render(<RunDetail run={RUN} graph={{ nodes: [FILTER_NODE], edges: [] }} kindName={k => k} catalog={CATALOG} />);
+  fireEvent.click(screen.getByRole("button", { name: "汇总表" }));
   fireEvent.click(await screen.findByRole("row", { name: /1 个条件/ }));
   await screen.findByText("成员1");
   fireEvent.click(screen.getByRole("button", { name: "下一页" }));
@@ -465,6 +469,7 @@ it("轮次详情按实际截止显示来源超时原因和本轮固定期限", a
     }], total: 1, refreshed_at: NOW,
   });
   render(<RunDetail run={run} graph={{nodes: [node], edges: []}} kindName={k => k} catalog={CATALOG} />);
+  fireEvent.click(screen.getByRole("button", { name: "汇总表" }));
   const row = within(await screen.findByRole("row", {name: /已到来源等待截止时间/}));
   expect(row.getByText("截止 09:30:00")).toBeInTheDocument();
   expect(screen.getByText(/截止 09:32:00/)).toBeInTheDocument();
@@ -491,6 +496,7 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
   vi.spyOn(api, "batches").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
 
   render(<RunDetail run={{...RUN,node_ids:[node.node_id]}} graph={{nodes:[node],edges:[]}} kindName={(k) => k} catalog={CATALOG} />);
+  fireEvent.click(screen.getByRole("button", { name: "汇总表" }));
 
   expect(await screen.findByText("未提交 · 本轮未获提交授权")).toBeInTheDocument();
   expect(within(screen.getByRole("table")).getByText("意图已计算")).toBeInTheDocument();
@@ -570,6 +576,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
   });
 
   render(<RunDetail run={{...RUN,node_ids:nodes.map(n=>n.node_id)}} graph={{nodes,edges:[]}} kindName={(k) => k} catalog={CATALOG} />);
+  fireEvent.click(screen.getByRole("button", { name: "汇总表" }));
 
   expect(await screen.findAllByText("待人工确认（1）")).toHaveLength(2);
   expect(screen.getByText(/未提交 · 计划已失效：固定计划已过期（1）.*已生成原单（1）/)).toBeInTheDocument();
@@ -671,12 +678,14 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   expect(row.getByText(/每 45 秒/)).toBeInTheDocument();
   expect(row.getByText(/13:01:05/)).toBeInTheDocument();
   expect(row.getByRole("button",{name:"立即运行"})).toBeDisabled();
-  confirm.mockReturnValue(false);
   fireEvent.click(row.getByRole("button", { name: "授权入口提交" }));
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("开盘检查"));
+  const authDialog = await screen.findByRole("alertdialog");
+  expect(authDialog).toHaveTextContent("开盘检查");
+  expect(confirm).not.toHaveBeenCalled();
+  fireEvent.click(within(authDialog).getByRole("button", { name: "取消" }));
   expect(authorize).not.toHaveBeenCalled();
-  confirm.mockReturnValue(true);
   fireEvent.click(row.getByRole("button", { name: "授权入口提交" }));
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "确认授权" }));
   await waitFor(() => expect(authorize).toHaveBeenCalledWith(expect.any(String), "graph", entryId, true));
   expect(await row.findByRole("button", { name: "撤销入口授权" })).toBeEnabled();
   expect(row.getByRole("button", { name: "立即运行" })).toBeDisabled();
@@ -731,4 +740,96 @@ it("复制入口并删除原入口时，在同一次保存前说明两者的运�
   expect(expected_revision_id).toBe("r");
   expect(authorize).not.toHaveBeenCalled();
   expect(confirm).not.toHaveBeenCalled();
+});
+
+it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
+  vi.spyOn(api, "runResults").mockResolvedValue({
+    items: [
+      {
+        result_id: "res-drawer",
+        run_id: RUN.run_id,
+        node_id: FILTER_NODE.node_id,
+        status: "succeeded",
+        total: 1,
+        rejected_total: 0,
+        skipped_total: 0,
+        deadline: RUN.deadline,
+        inputs: [],
+        snapshot_ids: [SNAP.snapshot_id],
+        problem: null,
+        submission_problem: null,
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "members").mockResolvedValue({
+    items: [
+      {
+        subject: { market: "SH", code: "600519" },
+        name: "贵州茅台",
+        source_ids: [],
+        outputs: { [SNAP.snapshot_id]: { 涨幅: 4.5 } },
+        conditions: [true],
+        score: null,
+        rank: null,
+        sort_node_id: null,
+        shares: null,
+        problem: null,
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "snapshot").mockResolvedValue(SNAP);
+
+  render(
+    <RunDetail
+      run={{ ...RUN, node_ids: [FILTER_NODE.node_id] }}
+      graph={{ nodes: [FILTER_NODE], edges: [] }}
+      kindName={(k) => ({ filter: "筛选" }[k] ?? k)}
+      catalog={CATALOG}
+    />,
+  );
+
+  const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
+  fireEvent.click(pipeline.getByRole("button", { name: /筛选 1/ }));
+  const drawer = await screen.findByRole("dialog");
+  expect(within(drawer).getByText("筛选 · 成员明细")).toBeInTheDocument();
+  expect(await within(drawer).findByText("贵州茅台")).toBeInTheDocument();
+  fireEvent.click(within(drawer).getByRole("button", { name: "关闭抽屉" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草稿", async () => {
+  const wf = { workflow_id: "w", name: "草稿检查", revision_id: "r", paused: false, authorized: false, archived: false };
+  const revision = { workflow_id: "w", revision_id: "r", graph: { nodes: [], edges: [] } };
+  const empty = { items: [], total: 0, refreshed_at: NOW };
+  vi.spyOn(api, "units").mockResolvedValue(empty);
+  vi.spyOn(api, "strategies").mockResolvedValue(empty);
+  vi.spyOn(api, "formulas").mockResolvedValue(empty);
+  const onClose = vi.fn();
+  const confirm = vi.spyOn(window, "confirm");
+
+  render(
+    <GraphEditor
+      wf={wf}
+      revision={revision}
+      nodeTypes={[{ kind: "trigger", name: "触发入口", input_types: [] }]}
+      onSaved={() => {}}
+      onClose={onClose}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog).toHaveTextContent("放弃未保存的修改？");
+  expect(confirm).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "继续编辑" }));
+  expect(onClose).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "放弃修改" }));
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
 });

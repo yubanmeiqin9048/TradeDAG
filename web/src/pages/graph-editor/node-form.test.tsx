@@ -98,3 +98,24 @@ it("保存后重开保留各输出规则，切换公式时清除旧规则", () =
   expect(screen.getByLabelText("DIF 阈值")).toHaveValue("0");
   expect(screen.queryByLabelText("DEA 阈值")).not.toBeInTheDocument();
 });
+
+it("多项排序支持一键上移下移调整优先级顺序", () => {
+  let saved: NodeConfig;
+  function Editor() {
+    const [config, setConfig] = useState<NodeConfig>({
+      kind: "sort",
+      method: "lexicographic",
+      terms: [
+        { use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 12 } }, direction: "descending", weight: 1 },
+        { use: { ...emptyUse(), formula_id: "macd", outputs: ["DEA"], parameters: { N: 12 } }, direction: "ascending", weight: 1 },
+      ],
+    });
+    saved = config;
+    return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
+  }
+  render(<Editor />);
+  fireEvent.click(screen.getByRole("button", { name: "上移排序项 2" }));
+  expect(saved!.kind === "sort" && saved!.terms.map((term) => term.use.outputs[0])).toEqual(["DEA", "DIF"]);
+  fireEvent.click(screen.getByRole("button", { name: "下移排序项 1" }));
+  expect(saved!.kind === "sort" && saved!.terms.map((term) => term.use.outputs[0])).toEqual(["DIF", "DEA"]);
+});

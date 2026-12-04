@@ -1,21 +1,35 @@
 /**
  * 节点配置表单：按节点种类编辑草稿配置。合法性由 lib/graph 的本地校验与后端校验判定，这里只约束可选值。
  *
- * 版式约定：每个输入都有标签；两三个互斥选项用分段按钮，选项多时才用下拉；
- * 不常改的 K 线输入折叠为一行摘要。
+ * 版式约定：按语义分组为卡片区块，顶栏展示实时规则摘要；
+ * 两三个互斥选项用分段切换，多选项用统一样式下拉框；不常改的 K 线输入折叠为一行摘要胶囊。
  */
-import { ChevronRight, Plus, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Layers,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import type { Definition, Strategy, Unit } from "@/api/workbench";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
+import { Tip } from "@/components/ui/tooltip";
+import { yuan } from "@/lib/format";
 import {
   ENTRY_DURATIONS,
-  emptyUse,
   defaultComparison,
   emptyCondition,
+  emptyUse,
   type Comparison,
   type FormulaUse,
   type InputSpec,
@@ -37,16 +51,16 @@ type Pricing = TradeRule["pricing"];
 type Mode = Pricing["mode"];
 
 const SELECT =
-  "h-8 w-full min-w-0 rounded-md border border-input bg-inset px-1.5 text-xs disabled:opacity-45";
+  "h-8 w-full min-w-0 appearance-none rounded-md border border-input bg-card pr-7 pl-2.5 text-xs text-foreground transition-colors hover:border-muted-foreground/45 focus-visible:border-primary focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-45";
 
 const OPS: [Comparison["operator"], string][] = [
-  ["gt", "大于"],
-  ["ge", "大于等于"],
-  ["lt", "小于"],
-  ["le", "小于等于"],
-  ["eq", "等于"],
-  ["ne", "不等于"],
-  ["between", "介于（闭区间）"],
+  ["gt", "大于 (>)"],
+  ["ge", "大于等于 (≥)"],
+  ["lt", "小于 (<)"],
+  ["le", "小于等于 (≤)"],
+  ["eq", "等于 (=)"],
+  ["ne", "不等于 (≠)"],
+  ["between", "介于 [下限, 上限]"],
 ];
 
 const MODES: [Mode, string][] = [
@@ -99,9 +113,10 @@ function formulaText(use: FormulaUse, formulas: Definition[]): string {
 }
 
 function comparisonText(comparison: Comparison): string {
-  const rhs = comparison.operator === "between"
-    ? `[${comparison.threshold}, ${comparison.upper ?? comparison.threshold}]`
-    : String(comparison.threshold);
+  const rhs =
+    comparison.operator === "between"
+      ? `[${comparison.threshold}, ${comparison.upper ?? comparison.threshold}]`
+      : String(comparison.threshold);
   return `${OP_SIGN[comparison.operator]} ${rhs}`;
 }
 
@@ -109,7 +124,9 @@ function condText(cond: Cond, formulas: Definition[]): string {
   if (cond.kind === "scalar") {
     return `${cond.value === "score" ? "排序得分" : "排序名次"} ${comparisonText(cond.comparison)}`;
   }
-  const rules = cond.use.outputs.map((name) => `${name} ${comparisonText(cond.comparisons[name])}`);
+  const rules = cond.use.outputs.map(
+    (name) => `${name} ${comparisonText(cond.comparisons[name])}`,
+  );
   return `${formulaText(cond.use, formulas)} · ${rules.join(cond.combine === "all" ? " 且 " : " 或 ")}`;
 }
 
@@ -121,18 +138,23 @@ const shiftOpen = (open: number | null, i: number) =>
 
 export function Field({
   label,
+  aside,
   hint,
   className,
   children,
 }: {
   label: string;
+  aside?: ReactNode;
   hint?: ReactNode;
   className?: string;
   children: ReactNode;
 }) {
   return (
     <div className={cn("flex min-w-0 flex-col gap-1", className)}>
-      <span className="text-2xs text-muted-foreground">{label}</span>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-2xs font-medium text-muted-foreground">{label}</span>
+        {aside && <span className="truncate font-mono text-[10px] text-faint">{aside}</span>}
+      </div>
       {children}
       {hint && <span className="text-2xs leading-snug text-faint">{hint}</span>}
     </div>
@@ -155,31 +177,37 @@ export function Select<T extends string>({
   disabled?: boolean;
 }) {
   return (
-    <select
-      className={SELECT}
-      aria-label={ariaLabel}
-      value={value}
-      disabled={disabled}
-      onChange={(e) => onChange(e.target.value as T)}
-    >
-      {placeholder && (
-        <option value="" disabled>
-          {placeholder}
-        </option>
-      )}
-      {value && !options.some(([v]) => v === value) && (
-        <option value={value}>{value}（不可用）</option>
-      )}
-      {options.map(([v, label]) => (
-        <option key={v} value={v}>
-          {label}
-        </option>
-      ))}
-    </select>
+    <div className="relative min-w-0">
+      <select
+        className={SELECT}
+        aria-label={ariaLabel}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value as T)}
+      >
+        {placeholder && (
+          <option value="" disabled>
+            {placeholder}
+          </option>
+        )}
+        {value && !options.some(([v]) => v === value) && (
+          <option value={value}>{value}（不可用）</option>
+        )}
+        {options.map(([v, label]) => (
+          <option key={v} value={v}>
+            {label}
+          </option>
+        ))}
+      </select>
+      <ChevronDown
+        aria-hidden
+        className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-faint"
+      />
+    </div>
   );
 }
 
-/** 互斥小选项：一眼看全，一次点击。 */
+/** 互斥小选项：圆角滑槽 + 卡片高光态，一眼看全、一次点击。 */
 export function Segmented<T extends string>({
   value,
   options,
@@ -197,7 +225,7 @@ export function Segmented<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className="grid h-8 min-w-0 auto-cols-fr grid-flow-col gap-0.5 rounded-md border border-input bg-inset p-0.5"
+      className="grid h-8 min-w-0 auto-cols-fr grid-flow-col gap-0.5 rounded-lg bg-overlay/[.06] p-0.5"
     >
       {options.map(([v, text]) => {
         const on = v === value;
@@ -209,9 +237,9 @@ export function Segmented<T extends string>({
             aria-checked={on}
             disabled={disabled}
             className={cn(
-              "min-w-0 truncate rounded-[5px] px-1.5 text-2xs transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-45",
+              "min-w-0 truncate rounded-md px-2 text-2xs transition-all focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-45",
               on
-                ? "bg-secondary font-medium text-foreground shadow-sm shadow-black/30"
+                ? "bg-card font-medium text-foreground shadow-xs ring-1 ring-border"
                 : "text-muted-foreground hover:text-foreground",
             )}
             onClick={() => onChange(v)}
@@ -229,16 +257,41 @@ function Check({
   checked,
   onChange,
   disabled,
+  chip = false,
 }: {
   label: string;
   checked: boolean;
   onChange: (v: boolean) => void;
   disabled?: boolean;
+  /** chip 样式用于公式多输出勾选，选中有高亮边框与底色。 */
+  chip?: boolean;
 }) {
+  if (chip) {
+    return (
+      <label
+        className={cn(
+          "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors select-none has-disabled:opacity-45",
+          checked
+            ? "border-primary/40 bg-primary/10 font-medium text-info"
+            : "border-border-soft bg-card text-body hover:border-input",
+        )}
+      >
+        <input
+          type="checkbox"
+          className="size-3.5 accent-[var(--primary)]"
+          checked={checked}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        {label}
+      </label>
+    );
+  }
   return (
-    <label className="flex items-center gap-2 text-xs has-disabled:opacity-45">
+    <label className="flex cursor-pointer items-center gap-2 text-xs text-body select-none has-disabled:opacity-45">
       <input
         type="checkbox"
+        className="size-3.5 accent-[var(--primary)]"
         checked={checked}
         disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
@@ -248,7 +301,7 @@ function Check({
   );
 }
 
-/** 表单分段：小标题 + 可选的右侧摘要。 */
+/** 分组信息卡片：清晰界定配置块，标题右侧附带当前配置的实时摘要胶囊。 */
 function Section({
   title,
   aside,
@@ -259,11 +312,11 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-2.5 border-t border-border-soft pt-3 first:border-t-0 first:pt-0">
-      <div className="flex min-w-0 items-baseline gap-2">
-        <h4 className="shrink-0 text-2xs font-semibold text-body">{title}</h4>
+    <section className="flex flex-col gap-2.5 rounded-xl border border-border-soft bg-inset/45 p-3">
+      <div className="flex min-w-0 items-center gap-2">
+        <h4 className="shrink-0 text-xs font-semibold text-foreground">{title}</h4>
         {aside && (
-          <span className="ml-auto min-w-0 truncate font-mono text-2xs text-muted-foreground">
+          <span className="ml-auto max-w-[65%] truncate rounded-md border border-border-soft bg-card px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
             {aside}
           </span>
         )}
@@ -273,70 +326,110 @@ function Section({
   );
 }
 
-/** 可折叠、可删除的列表项（筛选条件、排序项）：收起时只显示一行摘要。 */
+/** 可折叠、可排序、可删除的规则卡片（筛选条件、排序项）：收起时以紧凑胶囊展示完整规则摘要。 */
 function Item({
+  index,
   title,
   summary,
   open,
   onToggle,
   removeLabel,
   onRemove,
+  onMoveUp,
+  onMoveDown,
   children,
 }: {
+  index: number;
   title: string;
   summary: string;
   open: boolean;
   onToggle: () => void;
   removeLabel: string;
   onRemove?: () => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
   children: ReactNode;
 }) {
   return (
     <div
       className={cn(
-        "rounded-md border border-border-soft",
-        open ? "bg-inset/40" : "bg-inset/20 hover:bg-inset/40",
+        "overflow-hidden rounded-xl border transition-all",
+        open
+          ? "border-primary/35 bg-card shadow-xs ring-1 ring-primary/10"
+          : "border-border-soft bg-card/70 hover:border-input hover:bg-card",
       )}
     >
-      <div className="flex h-8 items-center gap-1 pr-1">
+      <div className={cn("flex min-h-9 items-center gap-1 pr-1.5", open && "bg-inset/40")}>
         <button
           type="button"
           aria-expanded={open}
-          className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pl-2 text-left focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+          className="flex min-h-9 min-w-0 flex-1 items-center gap-2 pl-2.5 text-left focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
           onClick={onToggle}
         >
           <ChevronRight
             className={cn(
-              "size-3 shrink-0 text-faint transition-transform",
-              open && "rotate-90",
+              "size-3.5 shrink-0 text-faint transition-transform",
+              open && "rotate-90 text-foreground",
             )}
           />
-          <span className="shrink-0 text-2xs font-medium text-muted-foreground">
-            {title}
+          <span
+            className={cn(
+              "grid size-5 shrink-0 place-items-center rounded-md font-mono text-[10px] font-semibold",
+              open ? "bg-primary/14 text-info" : "bg-overlay/[.06] text-muted-foreground",
+            )}
+          >
+            {index + 1}
           </span>
+          <span className="shrink-0 text-xs font-medium text-foreground">{title}</span>
           {!open && (
-            <span
-              className="min-w-0 truncate font-mono text-2xs text-body"
-              title={summary}
-            >
-              {summary}
-            </span>
+            <Tip content={summary}>
+              <span className="min-w-0 truncate rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
+                {summary}
+              </span>
+            </Tip>
           )}
         </button>
-        {onRemove && (
-          <button
-            type="button"
-            aria-label={removeLabel}
-            title={removeLabel}
-            className="ml-auto grid size-6 place-items-center rounded text-faint hover:bg-overlay/5 hover:text-fail-fg focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-            onClick={onRemove}
-          >
-            <Trash2 className="size-3.5" />
-          </button>
-        )}
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          {onMoveUp && (
+            <Tip content="上移优先级">
+              <button
+                type="button"
+                aria-label={`上移${title}`}
+                className="grid size-6 place-items-center rounded-md text-faint hover:bg-overlay/[.06] hover:text-foreground"
+                onClick={onMoveUp}
+              >
+                <ArrowUp className="size-3" />
+              </button>
+            </Tip>
+          )}
+          {onMoveDown && (
+            <Tip content="下移优先级">
+              <button
+                type="button"
+                aria-label={`下移${title}`}
+                className="grid size-6 place-items-center rounded-md text-faint hover:bg-overlay/[.06] hover:text-foreground"
+                onClick={onMoveDown}
+              >
+                <ArrowDown className="size-3" />
+              </button>
+            </Tip>
+          )}
+          {onRemove && (
+            <Tip content={removeLabel}>
+              <button
+                type="button"
+                aria-label={removeLabel}
+                className="grid size-6 place-items-center rounded-md text-faint hover:bg-destructive/10 hover:text-fail-fg focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                onClick={onRemove}
+              >
+                <Trash2 className="size-3.5" />
+              </button>
+            </Tip>
+          )}
+        </div>
       </div>
       {open && (
-        <div className="flex flex-col gap-2.5 border-t border-border-soft p-2.5">
+        <div className="flex flex-col gap-3 border-t border-border-soft p-3">
           {children}
         </div>
       )}
@@ -345,13 +438,13 @@ function Item({
 }
 
 function AddButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
-  // 贴住配置栏底部：条件再多也不用滚到最后才能添加。
+  // 贴住检查器底部：条件或排序项较多时也随时可添加。
   return (
-    <div className="sticky -bottom-3 z-10 -mb-3 bg-card pt-1 pb-3">
+    <div className="sticky -bottom-3 z-10 -mb-3 bg-gradient-to-t from-card via-card to-transparent pt-2 pb-3">
       <Button
         size="sm"
         variant="ghost"
-        className="w-full border-dashed"
+        className="w-full rounded-lg border-dashed border-input bg-card hover:border-primary/45 hover:bg-primary/[.04] hover:text-info"
         onClick={onClick}
       >
         <Plus />
@@ -363,53 +456,189 @@ function AddButton({ onClick, children }: { onClick: () => void; children: React
 
 function Empty({ children }: { children: ReactNode }) {
   return (
-    <p className="rounded-md border border-dashed border-border-soft px-3 py-2.5 text-center text-2xs text-faint">
+    <p className="rounded-xl border border-dashed border-border-soft bg-inset/30 px-3 py-4 text-center text-2xs text-faint">
       {children}
     </p>
   );
 }
 
-function ClockField({ label, value, change }: { label: string; value: string; change: (value: string) => void }) {
-  return <Field label={label}><Input aria-label={label} type="time" step="1" value={value}
-    onChange={e => change(e.target.value.length === 5 ? e.target.value + ":00" : e.target.value)} /></Field>;
+function ClockField({
+  label,
+  value,
+  change,
+  compact = false,
+}: {
+  label: string;
+  value: string;
+  change: (value: string) => void;
+  compact?: boolean;
+}) {
+  const input = (
+    <Input
+      aria-label={label}
+      type="time"
+      step="1"
+      className="font-mono"
+      value={value}
+      onChange={(e) => change(e.target.value.length === 5 ? e.target.value + ":00" : e.target.value)}
+    />
+  );
+  return compact ? input : <Field label={label}>{input}</Field>;
 }
 
-function ScheduleForm({ schedule, change }: {
+function scheduleSummary(schedule: Of<"trigger">["schedule"]): string {
+  switch (schedule.mode) {
+    case "manual":
+      return "仅手动";
+    case "daily":
+      return `每日 ${schedule.at || "未设"}`;
+    case "interval":
+      return `每 ${schedule.seconds || "?"}s · ${schedule.windows.length} 个窗口`;
+  }
+}
+
+function ScheduleForm({
+  schedule,
+  change,
+}: {
   schedule: Of<"trigger">["schedule"];
   change: (schedule: Of<"trigger">["schedule"]) => void;
 }) {
-  return <>
-    <Field label="调度模式" hint="自动触发使用北京时间和沪深交易日历">
-      <select className={SELECT} aria-label="调度模式" value={schedule.mode} onChange={e => {
-        switch (e.target.value) {
-          case "manual": change({mode:"manual"}); break;
-          case "daily": change({mode:"daily", at:"09:30:00"}); break;
-          case "interval": change({mode:"interval", seconds:30, windows:[
-            {start:"09:30:00", end:"11:30:00"}, {start:"13:00:00", end:"15:00:00"},
-          ]}); break;
-        }
-      }}>
-        <option value="manual">仅手动</option><option value="daily">交易日指定时刻</option>
-        <option value="interval">交易日窗口内固定间隔</option>
-      </select>
-    </Field>
-    {schedule.mode === "daily" && <ClockField label="每日指定时刻" value={schedule.at}
-      change={at => change({...schedule, at})} />}
-    {schedule.mode === "interval" && <>
-      <Field label="间隔秒数" hint="从各窗口开始对齐，结束时刻和午休不触发">
-        <Input type="number" aria-label="间隔秒数" min={1} step={1} value={schedule.seconds || ""}
-          onChange={e => change({...schedule, seconds:Number(e.target.value)})} />
+  return (
+    <Section title="触发调度" aside={scheduleSummary(schedule)}>
+      <Field label="调度模式" hint="自动触发使用北京时间和沪深交易日历">
+        <div className="relative">
+          <select
+            className={SELECT}
+            aria-label="调度模式"
+            value={schedule.mode}
+            onChange={(e) => {
+              switch (e.target.value) {
+                case "manual":
+                  change({ mode: "manual" });
+                  break;
+                case "daily":
+                  change({ mode: "daily", at: "09:30:00" });
+                  break;
+                case "interval":
+                  change({
+                    mode: "interval",
+                    seconds: 30,
+                    windows: [
+                      { start: "09:30:00", end: "11:30:00" },
+                      { start: "13:00:00", end: "15:00:00" },
+                    ],
+                  });
+                  break;
+              }
+            }}
+          >
+            <option value="manual">仅手动</option>
+            <option value="daily">交易日指定时刻</option>
+            <option value="interval">交易日窗口内固定间隔</option>
+          </select>
+          <ChevronDown
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-faint"
+          />
+        </div>
       </Field>
-      {schedule.windows.map((win, idx) => <div key={idx} className="grid gap-1.5 rounded-md border p-2">
-        {(["start","end"] as const).map(key => <ClockField key={key}
-          label={`窗口 ${idx+1} ${key === "start" ? "开始" : "结束"}`} value={win[key]} change={v =>
-            change({...schedule, windows:schedule.windows.map((w,i) => i === idx ? {...w,[key]:v} : w)})} />)}
-        <Button size="sm" disabled={schedule.windows.length < 2} onClick={() =>
-          change({...schedule, windows:schedule.windows.filter((_,i) => i !== idx)})}>删除窗口</Button>
-      </div>)}
-      <Button size="sm" onClick={() => change({...schedule, windows:[...schedule.windows,{start:"",end:""}]})}>添加窗口</Button>
-    </>}
-  </>;
+
+      {schedule.mode === "daily" && (
+        <ClockField
+          label="每日指定时刻"
+          value={schedule.at}
+          change={(at) => change({ ...schedule, at })}
+        />
+      )}
+
+      {schedule.mode === "interval" && (
+        <>
+          <Field label="间隔秒数" hint="从各窗口开始对齐，结束时刻和午休不触发">
+            <div className="w-32">
+              <Input
+                type="number"
+                aria-label="间隔秒数"
+                className="font-mono"
+                min={1}
+                step={1}
+                value={schedule.seconds || ""}
+                onChange={(e) => change({ ...schedule, seconds: Number(e.target.value) })}
+              />
+            </div>
+          </Field>
+
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1 text-2xs font-medium text-muted-foreground">
+                <Clock aria-hidden className="size-3 text-faint" />
+                运行时间窗口
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 px-2"
+                onClick={() =>
+                  change({ ...schedule, windows: [...schedule.windows, { start: "", end: "" }] })
+                }
+              >
+                <Plus />
+                添加窗口
+              </Button>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              {schedule.windows.map((win, idx) => (
+                <div
+                  key={idx}
+                  className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_28px] items-center gap-1.5 rounded-lg border border-border-soft bg-card p-1.5"
+                >
+                  <ClockField
+                    compact
+                    label={`窗口 ${idx + 1} 开始`}
+                    value={win.start}
+                    change={(v) =>
+                      change({
+                        ...schedule,
+                        windows: schedule.windows.map((w, i) => (i === idx ? { ...w, start: v } : w)),
+                      })
+                    }
+                  />
+                  <span className="text-2xs text-faint">–</span>
+                  <ClockField
+                    compact
+                    label={`窗口 ${idx + 1} 结束`}
+                    value={win.end}
+                    change={(v) =>
+                      change({
+                        ...schedule,
+                        windows: schedule.windows.map((w, i) => (i === idx ? { ...w, end: v } : w)),
+                      })
+                    }
+                  />
+                  <Tip content={schedule.windows.length < 2 ? "至少保留一个窗口" : "删除窗口"}>
+                    <button
+                      type="button"
+                      aria-label="删除窗口"
+                      disabled={schedule.windows.length < 2}
+                      onClick={() =>
+                        change({
+                          ...schedule,
+                          windows: schedule.windows.filter((_, i) => i !== idx),
+                        })
+                      }
+                      className="grid size-7 place-items-center rounded-md text-faint transition-colors hover:bg-destructive/10 hover:text-fail-fg disabled:pointer-events-none disabled:opacity-35"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </Tip>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+    </Section>
+  );
 }
 
 /* ---------- 节点表单 ---------- */
@@ -429,33 +658,79 @@ export function NodeForm({
   const c = config;
   switch (c.kind) {
     case "trigger":
-      return <>
-        <Field label="入口名称"><Input aria-label="入口名称" value={c.name} onChange={event => onChange({...c,name:event.target.value})}/></Field>
-        <ScheduleForm schedule={c.schedule} change={schedule => onChange({...c,schedule})} />
-        {ENTRY_DURATIONS.map(({ key, label, hint }) => (
-          <Field key={key} label={`${label}（秒）`} hint={hint}>
-            <Input type="number" aria-label={`${label}（秒）`} min={1} step={1} value={c[key] || ""}
-              onChange={event => onChange({ ...c, [key]: Number(event.target.value) })} />
-          </Field>
-        ))}
-      </>;
+      return (
+        <>
+          <Section title="入口标识">
+            <Field label="入口名称">
+              <Input
+                aria-label="入口名称"
+                placeholder="如 开盘买入入口"
+                value={c.name}
+                onChange={(event) => onChange({ ...c, name: event.target.value })}
+              />
+            </Field>
+          </Section>
+
+          <ScheduleForm
+            schedule={c.schedule}
+            change={(schedule) => onChange({ ...c, schedule })}
+          />
+
+          <Section
+            title="执行期限"
+            aside={`${c.run_seconds}s / ${c.result_seconds}s / ${c.plan_seconds}s`}
+          >
+            <div className="grid grid-cols-1 gap-2.5">
+              {ENTRY_DURATIONS.map(({ key, label, hint }) => (
+                <div
+                  key={key}
+                  className="grid grid-cols-[minmax(0,1fr)_96px] items-center gap-2 rounded-lg border border-border-soft bg-card px-2.5 py-2"
+                >
+                  <div className="min-w-0">
+                    <span className="block text-xs font-medium text-foreground">
+                      {label}
+                    </span>
+                    <span className="block text-[10.5px] leading-snug text-faint">
+                      {hint}
+                    </span>
+                  </div>
+                  <Input
+                    type="number"
+                    aria-label={`${label}（秒）`}
+                    className="text-right font-mono"
+                    min={1}
+                    step={1}
+                    value={c[key] || ""}
+                    onChange={(event) =>
+                      onChange({ ...c, [key]: Number(event.target.value) })
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+          </Section>
+        </>
+      );
     case "source":
       return (
-        <Field
-          label="来源策略"
-          hint={
-            catalog.strategies.length
-              ? "每轮读取该策略当时选出的股票作为成员"
-              : "尚无可用策略"
-          }
-        >
-          <Select
-            value={c.strategy_id}
-            placeholder="选择策略"
-            options={catalog.strategies.map((s) => [s.strategy_id, s.name])}
-            onChange={(v) => onChange({ ...c, strategy_id: v })}
-          />
-        </Field>
+        <Section title="选股策略">
+          <Field
+            label="来源策略"
+            hint={
+              catalog.strategies.length
+                ? "每轮读取该策略当时选出的股票作为候选成员"
+                : "尚无可用策略"
+            }
+          >
+            <Select
+              ariaLabel="来源策略"
+              value={c.strategy_id}
+              placeholder="选择策略"
+              options={catalog.strategies.map((s) => [s.strategy_id, s.name])}
+              onChange={(v) => onChange({ ...c, strategy_id: v })}
+            />
+          </Field>
+        </Section>
       );
     case "positions": {
       const units = catalog.units.filter(
@@ -463,34 +738,48 @@ export function NodeForm({
       );
       return (
         <Section
-          title="读取哪些单元的持仓"
+          title="读取持仓范围"
           aside={units.length ? `已选 ${c.unit_ids.length} / ${units.length}` : undefined}
         >
           {units.length ? (
-            <div className="flex flex-col divide-y divide-border-soft rounded-md border border-border-soft">
-              {units.map((u) => (
-                <label
-                  key={u.unit_id}
-                  className="flex cursor-pointer items-center gap-2 px-2.5 py-2 text-xs hover:bg-overlay/[.02]"
-                >
-                  <input
-                    type="checkbox"
-                    checked={c.unit_ids.includes(u.unit_id)}
-                    onChange={(e) =>
-                      onChange({
-                        ...c,
-                        unit_ids: e.target.checked
-                          ? [...c.unit_ids, u.unit_id]
-                          : c.unit_ids.filter((x) => x !== u.unit_id),
-                      })
-                    }
-                  />
-                  <span className="min-w-0 truncate">{u.config.name}</span>
-                  {u.archived && (
-                    <span className="ml-auto text-2xs text-faint">已归档</span>
-                  )}
-                </label>
-              ))}
+            <div className="flex flex-col gap-1.5">
+              {units.map((u) => {
+                const checked = c.unit_ids.includes(u.unit_id);
+                return (
+                  <label
+                    key={u.unit_id}
+                    className={cn(
+                      "flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-xs transition-colors",
+                      checked
+                        ? "border-primary/35 bg-primary/[.07]"
+                        : "border-border-soft bg-card hover:border-input",
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      className="size-3.5 accent-[var(--primary)]"
+                      checked={checked}
+                      onChange={(e) =>
+                        onChange({
+                          ...c,
+                          unit_ids: e.target.checked
+                            ? [...c.unit_ids, u.unit_id]
+                            : c.unit_ids.filter((x) => x !== u.unit_id),
+                        })
+                      }
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium text-foreground">
+                        {u.config.name}
+                      </span>
+                      <span className="block font-mono text-2xs text-faint">
+                        名额 {u.occupied_slots}/{u.config.max_holdings} · 现金 {yuan(u.cash)}
+                      </span>
+                    </span>
+                    {u.archived && <Badge>已归档</Badge>}
+                  </label>
+                );
+              })}
             </div>
           ) : (
             <Empty>尚无交易单元</Empty>
@@ -504,9 +793,9 @@ export function NodeForm({
       );
     case "set":
       return (
-        <>
+        <Section title="集合运算">
           <Field
-            label="运算"
+            label="运算方式"
             hint={
               c.operation === "union"
                 ? "出现在任一上游中的成员"
@@ -541,6 +830,7 @@ export function NodeForm({
               hint={inputs.length ? undefined : "先把上游节点连到本节点"}
             >
               <Select
+                ariaLabel="主输入"
                 value={c.primary_node_id ?? ""}
                 placeholder={inputs.length ? "选择主输入" : "无上游"}
                 disabled={!inputs.length}
@@ -549,29 +839,40 @@ export function NodeForm({
               />
             </Field>
           )}
-        </>
+        </Section>
       );
     case "sort":
       return <SortForm c={c} onChange={onChange} formulas={catalog.formulas} />;
     case "take":
       return (
-        <Field label="保留前几项" hint="按上游的当前顺序截取；填 0 输出空集">
-          <div className="w-28">
-            <NumberInput
-              aria-label="保留数量"
-              integer
-              value={c.count}
-              onChange={(v) => onChange({ ...c, count: v })}
-            />
-          </div>
-        </Field>
+        <Section title="截取规则" aside={`前 ${c.count} 项`}>
+          <Field label="保留前几项" hint="按上游的当前顺序截取；填 0 输出空集">
+            <div className="w-32">
+              <NumberInput
+                aria-label="保留数量"
+                integer
+                value={c.count}
+                onChange={(v) => onChange({ ...c, count: v })}
+              />
+            </div>
+          </Field>
+        </Section>
       );
-    case "buy":
+    case "buy": {
+      const selectedUnit = catalog.units.find((u) => u.unit_id === c.unit_id);
       return (
         <>
-          <Section title="交易单元">
+          <Section
+            title="交易单元"
+            aside={
+              selectedUnit
+                ? `名额 ${selectedUnit.occupied_slots}/${selectedUnit.config.max_holdings}`
+                : undefined
+            }
+          >
             <Field label="买入计入">
               <Select
+                ariaLabel="买入计入"
                 value={c.unit_id}
                 placeholder="选择单元"
                 options={catalog.units
@@ -587,11 +888,15 @@ export function NodeForm({
           />
         </>
       );
+    }
     case "sell":
       return (
         <>
           <Section title="交易单元">
-            <p className="text-2xs text-faint">卖出意图沿用持仓的原交易单元。</p>
+            <p className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+              <Layers aria-hidden className="size-3.5 text-faint" />
+              卖出意图沿用持仓的原交易单元。
+            </p>
           </Section>
           <RuleForm
             rule={c.rule}
@@ -622,113 +927,139 @@ function FilterForm({
   return (
     <>
       {c.conditions.length > 1 && (
-        <Field label="条件之间">
-          <Segmented
-            label="条件组合"
-            value={c.combine}
-            options={[
-              ["all", "全部满足"],
-              ["any", "任一满足"],
-            ]}
-            onChange={(v) => onChange({ ...c, combine: v })}
-          />
-        </Field>
+        <Section title="组合逻辑" aside={`${c.conditions.length} 个条件`}>
+          <Field label="条件之间">
+            <Segmented
+              label="条件组合"
+              value={c.combine}
+              options={[
+                ["all", "全部满足（且）"],
+                ["any", "任一满足（或）"],
+              ]}
+              onChange={(v) => onChange({ ...c, combine: v })}
+            />
+          </Field>
+        </Section>
       )}
-      {!c.conditions.length && <Empty>尚无条件</Empty>}
-      {c.conditions.map((cond, i) => {
-        const source = cond.kind === "scalar" ? cond.value : "formula";
-        return (
-          <Item
-            key={i}
-            title={`条件 ${i + 1}`}
-            summary={condText(cond, formulas)}
-            open={open === i}
-            onToggle={() => setOpen(open === i ? null : i)}
-            removeLabel="删除条件"
-            onRemove={() => {
-              setOpen(shiftOpen(open, i));
-              onChange({
-                ...c,
-                conditions: c.conditions.filter((_, j) => j !== i),
-              });
-            }}
-          >
-            <Field label="比较对象">
-              <Segmented
-                label="比较对象"
-                value={source}
-                options={[
-                  ["formula", "公式输出"],
-                  ["score", "排序得分"],
-                  ["rank", "排序名次"],
-                ]}
-                onChange={(v) =>
-                  v !== source &&
-                  put(i, v === "formula"
-                    ? emptyCondition()
-                    : { kind: "scalar", value: v, comparison: defaultComparison() })
-                }
-              />
-            </Field>
-            {cond.kind === "formula" ? (
-              <>
-                <FormulaPicker
-                  use={cond.use}
-                  multiple
-                  formulas={formulas}
-                  onChange={(use) => put(i, {
-                    ...cond,
-                    use,
-                    comparisons: Object.fromEntries(use.outputs.map((name) => [
-                      name,
-                      use.formula_id === cond.use.formula_id
-                        ? cond.comparisons[name] ?? defaultComparison()
-                        : defaultComparison(),
-                    ])),
-                  })}
+      {!c.conditions.length && <Empty>尚无筛选条件，点击下方按钮添加</Empty>}
+      <div className="flex flex-col gap-2">
+        {c.conditions.map((cond, i) => {
+          const source = cond.kind === "scalar" ? cond.value : "formula";
+          return (
+            <Item
+              key={i}
+              index={i}
+              title={`条件 ${i + 1}`}
+              summary={condText(cond, formulas)}
+              open={open === i}
+              onToggle={() => setOpen(open === i ? null : i)}
+              removeLabel="删除条件"
+              onRemove={() => {
+                setOpen(shiftOpen(open, i));
+                onChange({
+                  ...c,
+                  conditions: c.conditions.filter((_, j) => j !== i),
+                });
+              }}
+            >
+              <Field label="比较对象">
+                <Segmented
+                  label="比较对象"
+                  value={source}
+                  options={[
+                    ["formula", "公式输出"],
+                    ["score", "排序得分"],
+                    ["rank", "排序名次"],
+                  ]}
+                  onChange={(v) =>
+                    v !== source &&
+                    put(
+                      i,
+                      v === "formula"
+                        ? emptyCondition()
+                        : { kind: "scalar", value: v, comparison: defaultComparison() },
+                    )
+                  }
                 />
-                {cond.use.outputs.length > 1 && (
-                  <Field label="所选输出之间" hint="各输出分别设置比较规则；任一输出不可计算时，当前条件不可计算。">
-                    <Segmented
-                      label="输出组合"
-                      value={cond.combine}
-                      options={[["all", "全部满足"], ["any", "任一满足"]]}
-                      onChange={(combine) => put(i, { ...cond, combine })}
-                    />
-                  </Field>
-                )}
-                {cond.use.outputs.map((name) => (
-                  <div key={`${cond.use.formula_id}:${name}`} className="flex flex-col gap-1.5 rounded-md border border-border-soft p-2">
-                    <span className="text-xs font-medium">{name}</span>
-                    <ComparisonForm
-                      label={name}
-                      comparison={cond.comparisons[name]}
-                      onChange={(comparison) => put(i, {
-                        ...cond, comparisons: { ...cond.comparisons, [name]: comparison },
-                      })}
-                    />
-                  </div>
-                ))}
-              </>
-            ) : (
-              <ComparisonForm
-                label={cond.value === "score" ? "排序得分" : "排序名次"}
-                comparison={cond.comparison}
-                onChange={(comparison) => put(i, { ...cond, comparison })}
-              />
-            )}
-          </Item>
-        );
-      })}
+              </Field>
+              {cond.kind === "formula" ? (
+                <>
+                  <FormulaPicker
+                    use={cond.use}
+                    multiple
+                    formulas={formulas}
+                    onChange={(use) =>
+                      put(i, {
+                        ...cond,
+                        use,
+                        comparisons: Object.fromEntries(
+                          use.outputs.map((name) => [
+                            name,
+                            use.formula_id === cond.use.formula_id
+                              ? cond.comparisons[name] ?? defaultComparison()
+                              : defaultComparison(),
+                          ]),
+                        ),
+                      })
+                    }
+                  />
+                  {cond.use.outputs.length > 1 && (
+                    <Field
+                      label="所选输出之间"
+                      hint="各输出分别设置比较规则；任一输出不可计算时，当前条件不可计算。"
+                    >
+                      <Segmented
+                        label="输出组合"
+                        value={cond.combine}
+                        options={[
+                          ["all", "全部满足"],
+                          ["any", "任一满足"],
+                        ]}
+                        onChange={(combine) => put(i, { ...cond, combine })}
+                      />
+                    </Field>
+                  )}
+                  {cond.use.outputs.map((name) => (
+                    <div
+                      key={`${cond.use.formula_id}:${name}`}
+                      className="flex flex-col gap-2 rounded-lg border border-border-soft border-l-2 border-l-primary/55 bg-inset/45 p-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-semibold text-foreground">{name}</span>
+                        <span className="rounded bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          {comparisonText(cond.comparisons[name])}
+                        </span>
+                      </div>
+                      <ComparisonForm
+                        label={name}
+                        comparison={cond.comparisons[name]}
+                        onChange={(comparison) =>
+                          put(i, {
+                            ...cond,
+                            comparisons: { ...cond.comparisons, [name]: comparison },
+                          })
+                        }
+                      />
+                    </div>
+                  ))}
+                </>
+              ) : (
+                <ComparisonForm
+                  label={cond.value === "score" ? "排序得分" : "排序名次"}
+                  comparison={cond.comparison}
+                  onChange={(comparison) => put(i, { ...cond, comparison })}
+                />
+              )}
+            </Item>
+          );
+        })}
+      </div>
       <AddButton
         onClick={() => {
           setOpen(c.conditions.length);
           onChange({
             ...c,
-            conditions: [
-              ...c.conditions,
-              emptyCondition(),
-            ],
+            conditions: [...c.conditions, emptyCondition()],
           });
         }}
       >
@@ -738,23 +1069,38 @@ function FilterForm({
   );
 }
 
-function ComparisonForm({ comparison, label, onChange }: {
+function ComparisonForm({
+  comparison,
+  label,
+  onChange,
+}: {
   comparison: Comparison;
   label: string;
   onChange: (value: Comparison) => void;
 }) {
   const between = comparison.operator === "between";
   return (
-    <div className={cn("grid gap-2", between ? "grid-cols-[1.3fr_1fr_1fr]" : "grid-cols-[1.3fr_1fr]")}>
+    <div
+      className={cn(
+        "grid gap-2",
+        between ? "grid-cols-[1.35fr_1fr_1fr]" : "grid-cols-[1.35fr_1fr]",
+      )}
+    >
       <Field label="比较符">
         <Select
           ariaLabel={`${label} 比较符`}
           value={comparison.operator}
           options={OPS}
-          onChange={(operator) => onChange({
-            ...comparison, operator,
-            upper: operator === "between" ? comparison.upper ?? comparison.threshold : null,
-          })}
+          onChange={(operator) =>
+            onChange({
+              ...comparison,
+              operator,
+              upper:
+                operator === "between"
+                  ? comparison.upper ?? comparison.threshold
+                  : null,
+            })
+          }
         />
       </Field>
       <Field label={between ? "下限" : "阈值"}>
@@ -795,6 +1141,15 @@ function SortForm({
   type Term = Of<"sort">["terms"][number];
   const put = (i: number, t: Term) =>
     onChange({ ...c, terms: c.terms.map((x, j) => (j === i ? t : x)) });
+  const move = (from: number, to: number) => {
+    if (to < 0 || to >= c.terms.length) return;
+    const next = [...c.terms];
+    const [picked] = next.splice(from, 1);
+    next.splice(to, 0, picked);
+    onChange({ ...c, terms: next });
+    if (open === from) setOpen(to);
+    else if (open === to) setOpen(from);
+  };
   // 同一公式的其他输出批量追加为新排序项：复用第 i 项的公式、参数与 K 线输入，仅替换输出名。
   const addForOutputs = (i: number, outputs: string[]) => {
     if (!outputs.length) return;
@@ -816,84 +1171,93 @@ function SortForm({
   const dirSign = (d: Term["direction"]) => (d === "descending" ? "↓" : "↑");
   return (
     <>
-      <Field label="排序方式" hint={METHOD_HINT[c.method]}>
-        <Segmented
-          label="排序方式"
-          value={c.method}
-          options={[
-            ["single", "单项"],
-            ["lexicographic", "逐条件"],
-            ["weighted", "加权"],
-          ]}
-          onChange={(method) => {
-            const terms = method === "single" ? c.terms.slice(0, 1) : c.terms;
-            onChange({
-              ...c,
-              method,
-              terms:
-                method === "weighted"
-                  ? terms
-                  : terms.map((t) => ({ ...t, weight: 1 })),
-            });
-          }}
-        />
-      </Field>
-      {c.terms.map((t, i) => (
-        <Item
-          key={i}
-          title={single ? "排序依据" : `排序项 ${i + 1}`}
-          summary={`${dirSign(t.direction)} ${formulaText(t.use, formulas)}${
-            weighted ? ` × ${t.weight}` : ""
-          }`}
-          open={single || open === i}
-          onToggle={() => !single && setOpen(open === i ? null : i)}
-          removeLabel="删除排序项"
-          onRemove={
-            c.terms.length > 1
-              ? () => {
-                  setOpen(shiftOpen(open, i));
-                  onChange({ ...c, terms: c.terms.filter((_, j) => j !== i) });
-                }
-              : undefined
-          }
-        >
-          <FormulaPicker
-            use={t.use}
-            formulas={formulas}
-            onChange={(use) => put(i, { ...t, use })}
-            onAddOutputs={
-              c.method !== "single"
-                ? (outputs) => addForOutputs(i, outputs)
+      <Section title="排序策略" aside={`${c.terms.length} 项`}>
+        <Field label="排序方式" hint={METHOD_HINT[c.method]}>
+          <Segmented
+            label="排序方式"
+            value={c.method}
+            options={[
+              ["single", "单项"],
+              ["lexicographic", "逐条件"],
+              ["weighted", "加权"],
+            ]}
+            onChange={(method) => {
+              const terms = method === "single" ? c.terms.slice(0, 1) : c.terms;
+              onChange({
+                ...c,
+                method,
+                terms:
+                  method === "weighted"
+                    ? terms
+                    : terms.map((t) => ({ ...t, weight: 1 })),
+              });
+            }}
+          />
+        </Field>
+      </Section>
+
+      <div className="flex flex-col gap-2">
+        {c.terms.map((t, i) => (
+          <Item
+            key={i}
+            index={i}
+            title={single ? "排序依据" : `排序项 ${i + 1}`}
+            summary={`${dirSign(t.direction)} ${formulaText(t.use, formulas)}${
+              weighted ? ` × ${t.weight}` : ""
+            }`}
+            open={single || open === i}
+            onToggle={() => !single && setOpen(open === i ? null : i)}
+            removeLabel="删除排序项"
+            onMoveUp={!single && i > 0 ? () => move(i, i - 1) : undefined}
+            onMoveDown={!single && i < c.terms.length - 1 ? () => move(i, i + 1) : undefined}
+            onRemove={
+              c.terms.length > 1
+                ? () => {
+                    setOpen(shiftOpen(open, i));
+                    onChange({ ...c, terms: c.terms.filter((_, j) => j !== i) });
+                  }
                 : undefined
             }
-            addLabel="排序项"
-          />
-          <div
-            className={cn("grid gap-2", weighted && "grid-cols-[minmax(0,1fr)_80px]")}
           >
-            <Field label="方向">
-              <Segmented
-                label="方向"
-                value={t.direction}
-                options={[
-                  ["descending", "从高到低"],
-                  ["ascending", "从低到高"],
-                ]}
-                onChange={(direction) => put(i, { ...t, direction })}
-              />
-            </Field>
-            {weighted && (
-              <Field label="权重">
-                <NumberInput
-                  aria-label="权重"
-                  value={t.weight}
-                  onChange={(weight) => put(i, { ...t, weight })}
+            <FormulaPicker
+              use={t.use}
+              formulas={formulas}
+              onChange={(use) => put(i, { ...t, use })}
+              onAddOutputs={
+                c.method !== "single"
+                  ? (outputs) => addForOutputs(i, outputs)
+                  : undefined
+              }
+              addLabel="排序项"
+            />
+            <div
+              className={cn("grid gap-2", weighted && "grid-cols-[minmax(0,1fr)_84px]")}
+            >
+              <Field label="方向">
+                <Segmented
+                  label="方向"
+                  value={t.direction}
+                  options={[
+                    ["descending", "从高到低"],
+                    ["ascending", "从低到高"],
+                  ]}
+                  onChange={(direction) => put(i, { ...t, direction })}
                 />
               </Field>
-            )}
-          </div>
-        </Item>
-      ))}
+              {weighted && (
+                <Field label="权重">
+                  <NumberInput
+                    aria-label="权重"
+                    value={t.weight}
+                    onChange={(weight) => put(i, { ...t, weight })}
+                  />
+                </Field>
+              )}
+            </div>
+          </Item>
+        ))}
+      </div>
+
       {c.method !== "single" && (
         <AddButton
           onClick={() => {
@@ -956,11 +1320,11 @@ function FormulaPicker({
     (o) => !use.outputs.includes(o.name),
   );
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2.5">
       <div
         className={cn(
           "grid gap-2",
-          multiOut && !multiple && "grid-cols-[minmax(0,1fr)_minmax(0,0.7fr)]",
+          multiOut && !multiple && "grid-cols-[minmax(0,1fr)_minmax(0,0.75fr)]",
         )}
       >
         <Field label="公式">
@@ -977,6 +1341,7 @@ function FormulaPicker({
         {multiOut && !multiple && (
           <Field label="输出">
             <Select
+              ariaLabel="输出"
               value={use.outputs[0] ?? ""}
               placeholder="输出"
               options={(def?.outputs ?? []).map((o) => [
@@ -988,12 +1353,14 @@ function FormulaPicker({
           </Field>
         )}
       </div>
+
       {multiple && def && (
         <Field label="选择输出" hint="在当前条件内比较所选输出，共用参数和 K 线输入。">
-          <div className="flex flex-wrap gap-x-3 gap-y-1">
+          <div className="flex flex-wrap gap-1.5">
             {def.outputs.map((o) => (
               <Check
                 key={o.name}
+                chip
                 label={o.kind === "signal" ? `${o.name} · 信号` : o.name}
                 checked={use.outputs.includes(o.name)}
                 onChange={(checked) =>
@@ -1001,7 +1368,9 @@ function FormulaPicker({
                     ...use,
                     outputs: def.outputs
                       .map((item) => item.name)
-                      .filter((name) => name === o.name ? checked : use.outputs.includes(name)),
+                      .filter((name) =>
+                        name === o.name ? checked : use.outputs.includes(name),
+                      ),
                   })
                 }
               />
@@ -1009,22 +1378,22 @@ function FormulaPicker({
           </div>
         </Field>
       )}
+
       {onAddOutputs && multiOut && otherOutputs.length > 0 && (
-        <div className="flex flex-col gap-1.5 rounded-md border border-dashed border-border-soft p-2">
+        <div className="flex flex-col gap-2 rounded-lg border border-dashed border-border-soft bg-inset/45 p-2.5">
           <span className="text-2xs text-muted-foreground">
             同一公式的其他输出，勾选后一次性追加为新{addLabel ?? "项"}
           </span>
-          <div className="flex flex-wrap gap-x-3 gap-y-1">
+          <div className="flex flex-wrap gap-1.5">
             {otherOutputs.map((o) => (
               <Check
                 key={o.name}
+                chip
                 label={o.kind === "signal" ? `${o.name} · 信号` : o.name}
                 checked={picked.includes(o.name)}
                 onChange={(checked) =>
                   setPicked((prev) =>
-                    checked
-                      ? [...prev, o.name]
-                      : prev.filter((n) => n !== o.name),
+                    checked ? [...prev, o.name] : prev.filter((n) => n !== o.name),
                   )
                 }
               />
@@ -1033,7 +1402,7 @@ function FormulaPicker({
           <Button
             size="sm"
             variant="ghost"
-            className="w-full border-dashed"
+            className="w-full border-dashed bg-card"
             disabled={!picked.length}
             onClick={() => {
               onAddOutputs(picked);
@@ -1046,42 +1415,54 @@ function FormulaPicker({
           </Button>
         </div>
       )}
+
       {def && def.parameters.length > 0 && (
-        <div className="grid grid-cols-3 gap-2">
-          {def.parameters.map((p) => (
-            <Field
-              key={`${use.formula_id}:${p.name}`}
-              label={p.name}
-              hint={`${p.minimum}–${p.maximum}`}
-            >
-              <NumberInput
-                aria-label={p.name}
-                integer={p.kind === "integer"}
-                value={use.parameters[p.name] ?? p.default}
-                onChange={(v) =>
-                  onChange({
-                    ...use,
-                    parameters: { ...use.parameters, [p.name]: v },
-                  })
-                }
-              />
-            </Field>
-          ))}
+        <div className="rounded-lg border border-border-soft bg-inset/50 p-2.5">
+          <span className="mb-2 block text-2xs font-medium text-muted-foreground">
+            公式参数
+          </span>
+          <div className="grid grid-cols-2 gap-2">
+            {def.parameters.map((p) => (
+              <Field
+                key={`${use.formula_id}:${p.name}`}
+                label={p.name}
+                aside={`${p.minimum}–${p.maximum}`}
+              >
+                <NumberInput
+                  aria-label={p.name}
+                  integer={p.kind === "integer"}
+                  value={use.parameters[p.name] ?? p.default}
+                  onChange={(v) =>
+                    onChange({
+                      ...use,
+                      parameters: { ...use.parameters, [p.name]: v },
+                    })
+                  }
+                />
+              </Field>
+            ))}
+          </div>
         </div>
       )}
-      <details className="group rounded-md border border-border-soft">
-        <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2 py-1.5 text-2xs text-muted-foreground select-none hover:text-foreground [&::-webkit-details-marker]:hidden">
+
+      <details className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35">
+        <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2.5 py-2 text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground [&::-webkit-details-marker]:hidden">
           <ChevronRight className="size-3 shrink-0 transition-transform group-open:rotate-90" />
-          K 线输入
-          <span className="ml-auto min-w-0 truncate font-mono text-faint">
-            {nameOf(PERIODS, inputs.period)} · {nameOf(ADJUST, inputs.adjustment)} ·{" "}
-            {inputs.window} 根{inputs.include_in_progress ? " · 含当前" : ""}
+          <SlidersHorizontal aria-hidden className="size-3 shrink-0 text-faint" />
+          <span className="font-medium">K 线输入</span>
+          <span className="ml-auto flex min-w-0 items-center gap-1 truncate font-mono text-[10.5px] text-faint">
+            <span className="rounded bg-card px-1 py-0.5">{nameOf(PERIODS, inputs.period)}</span>
+            <span className="rounded bg-card px-1 py-0.5">{nameOf(ADJUST, inputs.adjustment)}</span>
+            <span className="rounded bg-card px-1 py-0.5">
+              {inputs.window} 根{inputs.include_in_progress ? " · 含当前" : ""}
+            </span>
           </span>
         </summary>
-        <div className="flex flex-col gap-2 border-t border-border-soft p-2">
+        <div className="flex flex-col gap-2.5 border-t border-border-soft bg-card p-2.5">
           <div className="grid grid-cols-2 gap-2">
             <Field label="周期">
               <Select
+                ariaLabel="周期"
                 value={inputs.period}
                 options={PERIODS}
                 onChange={(period) => setInputs({ period })}
@@ -1158,31 +1539,43 @@ function RuleForm({
   return (
     <>
       <Section title="下单时段" aside={sessionsText(rule)}>
-        <div className="flex flex-col divide-y divide-border-soft rounded-md border border-border-soft">
-          {TRADING_SESSIONS.map((item) => (
-            <label
-              key={item.id}
-              className="flex cursor-pointer items-start gap-2 px-2.5 py-2 text-xs hover:bg-overlay/[.02]"
-            >
-              <input
-                type="checkbox"
-                aria-label={item.label}
-                className="mt-0.5"
-                checked={item.id === "continuous" || !!rule[item.id]}
-                disabled={item.id === "continuous" || book}
-                onChange={(e) => {
-                  if (item.id !== "continuous") onChange({ ...rule, [item.id]: e.target.checked });
-                }}
-              />
-              <span className="min-w-0 flex-1">
-                <span className="flex items-baseline justify-between gap-2">
-                  <span>{item.label}</span>
-                  <span className="font-mono text-2xs text-faint">{item.window}</span>
+        <div className="flex flex-col gap-1.5">
+          {TRADING_SESSIONS.map((item) => {
+            const checked = item.id === "continuous" || !!rule[item.id];
+            const disabled = item.id === "continuous" || book;
+            return (
+              <label
+                key={item.id}
+                className={cn(
+                  "flex cursor-pointer items-start gap-2.5 rounded-lg border px-2.5 py-2 text-xs transition-colors",
+                  checked
+                    ? "border-primary/30 bg-primary/[.05]"
+                    : "border-border-soft bg-card hover:border-input",
+                  disabled && "cursor-default opacity-75",
+                )}
+              >
+                <input
+                  type="checkbox"
+                  aria-label={item.label}
+                  className="mt-0.5 size-3.5 accent-[var(--primary)]"
+                  checked={checked}
+                  disabled={disabled}
+                  onChange={(e) => {
+                    if (item.id !== "continuous") {
+                      onChange({ ...rule, [item.id]: e.target.checked });
+                    }
+                  }}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-baseline justify-between gap-2">
+                    <span className="font-medium text-foreground">{item.label}</span>
+                    <span className="font-mono text-2xs text-faint">{item.window}</span>
+                  </span>
+                  <span className="mt-0.5 block text-2xs text-faint">{item.note}</span>
                 </span>
-                <span className="block text-2xs text-faint">{item.note}</span>
-              </span>
-            </label>
-          ))}
+              </label>
+            );
+          })}
         </div>
         {book && (
           <p className="text-2xs text-faint">
@@ -1190,7 +1583,8 @@ function RuleForm({
           </p>
         )}
       </Section>
-      <Section title="定价" aside={priceSummary(p)}>
+
+      <Section title="定价规则" aside={priceSummary(p)}>
         <Field label="价格基准">
           <Select ariaLabel="价格基准" value={p.mode} options={MODES} onChange={setMode} />
         </Field>
@@ -1224,7 +1618,7 @@ function RuleForm({
         )}
         {!book && p.mode !== "fixed" && (
           <Field label="偏移（%）" hint="正数上浮、负数下浮；5 即上浮 5%">
-            <div className="w-28">
+            <div className="w-32">
               <Input
                 className="font-mono"
                 inputMode="decimal"
@@ -1240,8 +1634,9 @@ function RuleForm({
           </Field>
         )}
       </Section>
-      <Section title="执行">
-        <div className="grid grid-cols-[minmax(0,1fr)_96px] gap-2">
+
+      <Section title="执行方式">
+        <div className="grid grid-cols-[minmax(0,1fr)_92px] gap-2">
           <Field label="确认方式">
             <Segmented
               label="确认方式"
@@ -1263,6 +1658,12 @@ function RuleForm({
           </Field>
         </div>
         <p className="-mt-1 text-2xs text-faint">优先级数字小的意图先提交。</p>
+        {rule.confirmation === "auto" && (
+          <p className="flex items-start gap-1.5 rounded-lg border border-warn/25 bg-warn/8 px-2.5 py-1.5 text-2xs text-warn-fg">
+            <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+            <span>整图与入口均已授权提交时，本节点生成的计划会自动发送原单。</span>
+          </p>
+        )}
       </Section>
     </>
   );

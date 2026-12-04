@@ -40,28 +40,29 @@ export type Selection = { node: string } | { edge: string } | undefined;
 /** 在节点右上角标记参与状态。 */
 export type Overlay = { label: string; tone: Tone; count?: string; title?: string };
 
-const snap = (v: number) => Math.max(0, Math.round(v / GRID) * GRID);
+/** 按 8px 网格对齐；允许负图坐标，避免居中偏移后画布上半/左半区域拖不上去。 */
+const snap = (v: number) => Math.round(v / GRID) * GRID;
 const clamp = (z: number) =>
   Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(z * 100) / 100));
 
 const NEUTRAL = "bg-overlay/[.06] text-muted-foreground";
 
-/** 节点类别的图标与色调：入口琥珀、起点蓝、处理中性、买入红、卖出绿（A 股习惯）。 */
-const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string }> = {
-  trigger: { icon: Zap, tone: "bg-warn/14 text-warn-fg" },
-  source: { icon: Database, tone: "bg-info/12 text-info" },
-  positions: { icon: Briefcase, tone: "bg-info/12 text-info" },
-  filter: { icon: Funnel, tone: NEUTRAL },
-  set: { icon: Merge, tone: NEUTRAL },
-  sort: { icon: ListOrdered, tone: NEUTRAL },
-  take: { icon: Scissors, tone: NEUTRAL },
-  buy: { icon: ArrowUpRight, tone: "bg-buy/12 text-buy" },
-  sell: { icon: ArrowDownRight, tone: "bg-sell/12 text-sell" },
+/** 节点类别的图标、色调与左侧语义色条：入口琥珀、起点蓝、处理中性、买入红、卖出绿（A 股习惯）。 */
+const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string; accent: string }> = {
+  trigger: { icon: Zap, tone: "bg-warn/14 text-warn-fg", accent: "bg-warn" },
+  source: { icon: Database, tone: "bg-info/12 text-info", accent: "bg-info" },
+  positions: { icon: Briefcase, tone: "bg-info/12 text-info", accent: "bg-info" },
+  filter: { icon: Funnel, tone: NEUTRAL, accent: "bg-muted-foreground/45" },
+  set: { icon: Merge, tone: NEUTRAL, accent: "bg-muted-foreground/45" },
+  sort: { icon: ListOrdered, tone: NEUTRAL, accent: "bg-muted-foreground/45" },
+  take: { icon: Scissors, tone: NEUTRAL, accent: "bg-muted-foreground/45" },
+  buy: { icon: ArrowUpRight, tone: "bg-buy/12 text-buy", accent: "bg-buy" },
+  sell: { icon: ArrowDownRight, tone: "bg-sell/12 text-sell", accent: "bg-sell" },
 };
 
 /** 节点类别图标块，画布、节点面板与结果表共用同一套视觉。 */
 export function KindIcon({ kind, className }: { kind: string; className?: string }) {
-  const visual = KIND_VISUAL[kind] ?? { icon: Funnel, tone: NEUTRAL };
+  const visual = KIND_VISUAL[kind] ?? { icon: Funnel, tone: NEUTRAL, accent: "bg-muted-foreground/45" };
   const Icon = visual.icon;
   return (
     <span aria-hidden className={cn("grid size-7 flex-none place-items-center rounded-md", visual.tone, className)}>
@@ -106,7 +107,14 @@ export function Canvas({
   /** 外层容器：尺寸不受滚动条影响，作为适应与铺底的视口尺寸来源。 */
   const frameRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
-  const [drag, setDrag] = useState<{ id: string; dx: number; dy: number }>();
+  const [drag, setDrag] = useState<{
+    id: string;
+    dx: number;
+    dy: number;
+    x: number;
+    y: number;
+    moved: boolean;
+  }>();
   const [link, setLink] = useState<{ from: string; x: number; y: number }>();
   const [pan, setPan] = useState<{
     cx: number;
@@ -126,7 +134,12 @@ export function Canvas({
   // 查看与编辑共用同一套偏移与适应规则，切换模式时图的位置和缩放保持一致。
   const [origin, setOrigin] = useState(() => ({ x: MARGIN - minX, y: MARGIN - minY }));
   const [view, setView] = useState({ w: 0, h: 0 });
-  const nodes = graph.nodes.map(n => ({ ...n, x: n.x + origin.x, y: n.y + origin.y }));
+  // 拖动期间在画布内本地覆写该节点坐标，松手时再提交给父组件，避免 60fps 触发整图校验与重绘。
+  const nodes = graph.nodes.map((n) => {
+    const gx = drag && drag.id === n.node_id ? drag.x : n.x;
+    const gy = drag && drag.id === n.node_id ? drag.y : n.y;
+    return { ...n, x: gx + origin.x, y: gy + origin.y };
+  });
   const byId = new Map(nodes.map((n) => [n.node_id, n]));
   // 平时只在最远节点外留边距并至少铺满视口；拖动节点时临时多留空间，便于往右下拖出。
   const room = drag ? PAD : MARGIN;
@@ -235,6 +248,7 @@ export function Canvas({
 
   const end = () => {
     if (pan && !pan.moved) onSelect?.(undefined);
+    if (drag && drag.moved) onMove?.(drag.id, drag.x, drag.y);
     setDrag(undefined);
     setLink(undefined);
     setPan(undefined);
@@ -245,8 +259,8 @@ export function Canvas({
       <div
         ref={ref}
         className={cn(
-          "h-full overflow-auto bg-inset [background-image:radial-gradient(var(--slot)_1.2px,transparent_1.2px)] [background-size:18px_18px]",
-         pan?.moved && "cursor-grabbing",
+          "h-full overflow-auto bg-inset [background-image:radial-gradient(var(--border)_1.1px,transparent_1.1px)] [background-size:20px_20px]",
+          pan?.moved && "cursor-grabbing",
         )}
         onPointerMove={(e) => {
           if (pan) {
@@ -259,10 +273,14 @@ export function Canvas({
           }
           if (drag) {
             const p = at(e);
-            // 渲染坐标不能为负：图坐标下限取 0 与视图左上边界中较大者。
-            const x = Math.max(snap(p.x - drag.dx), Math.ceil(-origin.x / GRID) * GRID);
-            const y = Math.max(snap(p.y - drag.dy), Math.ceil(-origin.y / GRID) * GRID);
-            onMove?.(drag.id, x, y);
+            // 允许自由拖到可视画布的上半与左半区域，仅确保渲染坐标保留顶部/左侧边距不跑出画布外。
+            const minGraphX = Math.ceil((MARGIN - origin.x) / GRID) * GRID;
+            const minGraphY = Math.ceil((MARGIN - origin.y) / GRID) * GRID;
+            const x = Math.max(snap(p.x - drag.dx), minGraphX);
+            const y = Math.max(snap(p.y - drag.dy), minGraphY);
+            if (x !== drag.x || y !== drag.y) {
+              setDrag({ ...drag, x, y, moved: true });
+            }
           } else if (link) setLink({ ...link, ...atView(e) });
         }}
         onPointerUp={end}
@@ -297,6 +315,20 @@ export function Canvas({
               height={height}
               className="pointer-events-none absolute top-0 left-0 overflow-visible"
             >
+              <defs>
+                <marker id="edge-arrow-data" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-muted-foreground/75" />
+                </marker>
+                <marker id="edge-arrow-start" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-warn/80" />
+                </marker>
+                <marker id="edge-arrow-active" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-primary" />
+                </marker>
+                <marker id="edge-arrow-bad" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-destructive" />
+                </marker>
+              </defs>
               {graph.edges.map((e) => {
                 const a = byId.get(e.source_node_id);
                 const b = byId.get(e.target_node_id);
@@ -304,7 +336,15 @@ export function Canvas({
                 const on =
                   selection && "edge" in selection && selection.edge === e.edge_id;
                 const bad = flagged?.has(e.edge_id);
-                const d = curve(a.x + NODE_W, a.y + NODE_H / 2, b.x, b.y + NODE_H / 2);
+                const startEdge = e.kind === "start";
+                const d = curve(a.x + NODE_W, a.y + NODE_H / 2, b.x - 2, b.y + NODE_H / 2);
+                const marker = bad
+                  ? "url(#edge-arrow-bad)"
+                  : on
+                    ? "url(#edge-arrow-active)"
+                    : startEdge
+                      ? "url(#edge-arrow-start)"
+                      : "url(#edge-arrow-data)";
                 return (
                   <g
                     key={e.edge_id}
@@ -314,19 +354,23 @@ export function Canvas({
                       onSelect?.({ edge: e.edge_id });
                     }}
                   >
-                    <path d={d} stroke="transparent" strokeWidth={12} fill="none" />
+                    <path d={d} stroke="transparent" strokeWidth={14} fill="none" />
                     <path
                       d={d}
                       fill="none"
                       strokeLinecap="round"
-                      strokeWidth={on ? 2.5 : 1.6}
-                      strokeDasharray={e.kind === "start" ? "5 4" : undefined}
+                      strokeWidth={on ? 2.5 : 1.75}
+                      strokeDasharray={startEdge ? "5 4" : undefined}
+                      markerEnd={marker}
                       className={cn(
+                        "transition-colors",
                         bad
                           ? "stroke-destructive"
                           : on
                             ? "stroke-primary"
-                            : "stroke-muted-foreground/70",
+                            : startEdge
+                              ? "stroke-warn/75"
+                              : "stroke-muted-foreground/65",
                       )}
                     />
                   </g>
@@ -339,8 +383,9 @@ export function Canvas({
                     <path
                       d={curve(a.x + NODE_W, a.y + NODE_H / 2, link.x, link.y)}
                       fill="none"
-                      strokeWidth={1.5}
+                      strokeWidth={2}
                       strokeDasharray="4 3"
+                      markerEnd="url(#edge-arrow-active)"
                       className="stroke-primary"
                     />
                   );
@@ -348,6 +393,7 @@ export function Canvas({
             </svg>
             {nodes.map((n) => {
               const kind = n.config.kind;
+              const visual = KIND_VISUAL[kind] ?? { icon: Funnel, tone: NEUTRAL, accent: "bg-muted-foreground/45" };
               const on =
                 selection && "node" in selection && selection.node === n.node_id;
               const bad = flagged?.has(n.node_id);
@@ -358,20 +404,24 @@ export function Canvas({
                   key={n.node_id}
                   style={{ left: n.x, top: n.y, width: NODE_W, height: NODE_H }}
                   className={cn(
-                    "absolute flex touch-none items-center gap-2.5 rounded-lg border bg-card pr-3 pl-2.5 shadow-[0_1px_2px_rgb(15_23_42/.06),0_2px_8px_rgb(15_23_42/.05)] transition-[border-color,box-shadow] select-none dark:shadow-[0_1px_2px_rgb(0_0_0/.4),0_4px_14px_rgb(0_0_0/.25)]",
-                    onSelect && "cursor-pointer hover:border-input",
+                    "absolute flex touch-none items-center gap-2.5 rounded-xl border bg-card pr-3 pl-3 shadow-[0_1px_2px_rgb(15_23_42/.06),0_4px_12px_rgb(15_23_42/.06)] transition-[border-color,box-shadow,transform] select-none dark:shadow-[0_2px_6px_rgb(0_0_0/.45),0_6px_18px_rgb(0_0_0/.3)]",
+                    onSelect && "cursor-pointer hover:border-input hover:shadow-[0_4px_16px_rgb(15_23_42/.1)] dark:hover:shadow-[0_6px_22px_rgb(0_0_0/.45)]",
                     onMove && "cursor-grab active:cursor-grabbing",
                     !n.enabled && "border-dashed opacity-55",
                     muted && "opacity-60",
-                    bad && "border-destructive/70",
-                    on && "border-primary/70 ring-3 ring-primary/20",
-                    link && link.from !== n.node_id && connectionKind(byId.get(link.from)!.config.kind,kind) && "border-primary/60",
+                    bad && "border-destructive/75 ring-2 ring-destructive/15",
+                    res?.tone === "fail" && !bad && "border-destructive/50",
+                    res?.tone === "live" && !on && "border-primary/45",
+                    on && "border-primary/80 ring-3 ring-primary/20",
+                    link && link.from !== n.node_id && connectionKind(byId.get(link.from)!.config.kind, kind) && "border-primary/70 ring-2 ring-primary/15",
                   )}
                   onPointerDown={(e) => {
                     e.stopPropagation();
                     if (onMove) {
                       const p = at(e);
-                      setDrag({ id: n.node_id, dx: p.x - (n.x - origin.x), dy: p.y - (n.y - origin.y) });
+                      const gx = n.x - origin.x;
+                      const gy = n.y - origin.y;
+                      setDrag({ id: n.node_id, dx: p.x - gx, dy: p.y - gy, x: gx, y: gy, moved: false });
                     }
                     onSelect?.({ node: n.node_id });
                   }}
@@ -379,6 +429,11 @@ export function Canvas({
                     link && link.from !== n.node_id && onConnect?.(link.from, n.node_id)
                   }
                 >
+                  {/* 左侧语义色条，一眼区分入口、起点、处理与买卖节点。 */}
+                  <span
+                    aria-hidden
+                    className={cn("pointer-events-none absolute top-2 bottom-2 left-0 w-[3px] rounded-r-full", visual.accent)}
+                  />
                   {kind !== "trigger" && (
                     <span className="absolute top-1/2 -left-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 border-input bg-card" />
                   )}
@@ -400,12 +455,12 @@ export function Canvas({
                       title={res.title}
                     >
                       {res.count && (
-                        <span className="rounded-[5px] border bg-card px-1 font-mono text-2xs leading-[18px] text-body tabular-nums">
+                        <span className="rounded-[5px] border bg-card px-1.5 font-mono text-2xs leading-[18px] text-body shadow-xs tabular-nums">
                           {res.count}
                         </span>
                       )}
                       {/* 徽标底色半透明，垫一层卡片底色，避免连线和点阵透出来。 */}
-                      <span className="rounded-[5px] bg-card">
+                      <span className="rounded-[5px] bg-card shadow-xs">
                         <Badge tone={res.tone} dot={res.tone === "live"}>
                           {res.label}
                         </Badge>
@@ -441,7 +496,7 @@ export function Canvas({
           </div>
         )}
       </div>
-      <div className="absolute right-3 bottom-3 flex items-center gap-0.5 rounded-lg border bg-card/95 p-0.5 shadow-popover backdrop-blur">
+      <div className="absolute right-4 bottom-4 flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-popover backdrop-blur-md">
         <button
           type="button"
           aria-label="缩小"
