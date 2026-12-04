@@ -429,7 +429,6 @@ def test_trial_collects_capital_and_reports_financial_evidence():
     market.history.assert_not_called()
 
 
-
 def test_initialization_writes_samples_and_reopen_preserves_edits_presets_and_snapshots(tmp_path):
     db = WorkbenchDatabase.initialize(tmp_path / "db", initialize_tables)
     library = FormulaService(db, ReferencesView())

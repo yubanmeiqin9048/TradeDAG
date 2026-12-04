@@ -142,6 +142,7 @@ def test_management_routes_use_contract(workflow_setup):
     assert client.get(url).json()["items"] == [data]
     assert len(client.get("/api/workbench/node-types").json()) == 9
 
+
 @pytest.mark.parametrize("command", ["validate", "save"])
 def test_source_requires_known_catalog_entry_without_writer_lock(workflow_setup, command):
     from contracts.common import Problem

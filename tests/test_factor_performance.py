@@ -48,9 +48,7 @@ def test_rolling_matches_independent_windows_with_recoverable_errors(op: str, pe
             assert value == pytest.approx(expected, abs=1e-10, rel=1e-12)
 
 
-@pytest.mark.parametrize(
-    "base,step", [(1e12, 0.001), (10.0, 0.01), (12.0, 0.0)]
-)
+@pytest.mark.parametrize("base,step", [(1e12, 0.001), (10.0, 0.01), (12.0, 0.0)])
 def test_std_keeps_sample_variance_for_large_offsets_and_tiny_spreads(base: float, step: float) -> None:
     values = [base + (i % 7) * step for i in range(250)]
     result = rolling("STD", values, 20, WHERE)

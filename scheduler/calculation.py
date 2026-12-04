@@ -172,7 +172,11 @@ def calculate(
                     proof.add(q.stamp, ttl if live else None)
                 if dep.position_fields:
                     # 保存图时已拒绝候选路径引用持仓字段，这里的成员必然是持仓。
-                    ck = (cast(PositionKey, sub), q.last if q and needs_return else None, "held_days" in dep.position_fields)
+                    ck = (
+                        cast(PositionKey, sub),
+                        q.last if q and needs_return else None,
+                        "held_days" in dep.position_fields,
+                    )
                     if ck not in contexts:
                         with service.uow.read() as tx:
                             contexts[ck] = service.ledger.context(tx, ck[0], day, ck[1], need_held_days=ck[2])
