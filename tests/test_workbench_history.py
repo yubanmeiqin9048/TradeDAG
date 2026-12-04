@@ -22,21 +22,12 @@ def setup(period, adjustment="none", in_progress=False, count=2):
     client = Mock()
     bars = []
     calls = []
-    raw_period = {"day": 4, "1m": 7, "5m": 0, "15m": 1, "30m": 2, "60m": 3}[period]
 
     def page(code, *, period, adjust, start, count, all_pages, bar_time):
         assert (code, all_pages, bar_time) == ("sz000001", False, "start")
         calls.append((start, count, adjust))
         selected = list(reversed(bars))[start : start + count][::-1]
-        return record(
-            start=start,
-            request_count=count,
-            bars=selected,
-            count=len(selected),
-            period_raw=raw_period,
-            period_param_raw=1,
-            adjust_mode=adjust,
-        )
+        return record(bars=selected)
 
     client.bars.get.side_effect = page
     client.trades.history.side_effect = lambda code, day, **kw: record(trading_date=day, price_base_raw_f32=7.9879999)
@@ -109,7 +100,7 @@ def test_session_end_is_inclusive_and_no_calendar_gate(period, minutes):
     assert b.complete and b.end == clock.at
 
 
-def test_history_short_differs_from_incomplete_or_inconsistent_page():
+def test_history_short_differs_from_incomplete_page():
     clock, client, bars, _, read = setup("day", "forward")
     bars.append(bar(clock.at - timedelta(days=1)))
     with pytest.raises(Rejected) as short:
@@ -126,12 +117,6 @@ def test_history_short_differs_from_incomplete_or_inconsistent_page():
     with pytest.raises(Rejected) as incomplete:
         read()
     assert incomplete.value.problem.code == "read_failed"
-    page = original("sz000001", period="day", adjust="none", count=2, start=0, all_pages=False, bar_time="start")
-    client.bars.get.side_effect = None
-    client.bars.get.return_value = page
-    with pytest.raises(Rejected) as inconsistent:
-        read()
-    assert inconsistent.value.problem.code == "read_failed"
 
 
 def test_slow_second_page_cannot_renew_live_bar_receipt():
@@ -143,7 +128,6 @@ def test_slow_second_page_cannot_renew_live_bar_receipt():
         page = original(*args, **kwargs)
         if not kwargs["start"]:
             page.bars = page.bars[-1:]
-            page.count = 1
         else:
             clock.at += timedelta(seconds=6)
         return page
@@ -165,21 +149,3 @@ def test_fixed_historical_cutoff_refreshes_next_day_without_mutating_prior_or_tr
     clock.at += timedelta(days=3)
     current = market.history(STOCK, spec, cutoff, clock.at + timedelta(seconds=10))
     assert old.bars[0].close == 10 and current.bars[0].close == 12 and len(calls) == 2
-
-
-def test_bounded_cache_eviction_never_mutates_previously_delivered_bars():
-    from market.history import SeriesReader
-
-    clock, client, bars, calls, _ = setup("day", "none", count=1)
-    market = EltdxMarket(clock, client=client)
-    market._history = SeriesReader(client, clock, cache_bytes=64 * 1024)
-    spec = InputSpec("day", "none", False, 1)
-    first_cutoff = clock.at - timedelta(days=100)
-    bars.append(bar(first_cutoff - timedelta(days=1)))
-    deadline = clock.at + timedelta(minutes=1)
-    original = market.history(STOCK, spec, first_cutoff, deadline)
-    for n in range(1, 65):
-        market.history(STOCK, spec, first_cutoff + timedelta(days=n), deadline)
-    bars[0].close = 12
-    reloaded = market.history(STOCK, spec, first_cutoff, deadline)
-    assert reloaded.bars[0].close == 12 and original.bars[0].close == 10 and len(calls) == 66

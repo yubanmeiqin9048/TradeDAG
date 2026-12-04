@@ -178,6 +178,11 @@ def test_input_collection_only_skips_member_scoped_missing_data(workflow_setup, 
             (),
             (),
             None,
+            None,
+            None,
+            None,
+            None,
+            (),
         )
 
     market.quote.side_effect = quote
@@ -221,6 +226,10 @@ def test_dynainfo_limit_read_failure_blocks_node_but_missing_limit_only_skips_me
             (),
             None,
             problems=problems,
+            high=None,
+            volume_shares=None,
+            amount=None,
+            low=None,
         )
 
     market.quote.side_effect = quote
@@ -261,6 +270,11 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
             (),
             (),
             None,
+            None,
+            None,
+            None,
+            None,
+            (),
         )
         for security, price, age in [(BAD, None, 0), (SEC, Decimal(7), 0 if expiry == "valid" else 59)]
     }

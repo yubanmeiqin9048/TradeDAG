@@ -50,7 +50,22 @@ class Market(MarketData):
     def quote(self, security: Security, deadline: datetime) -> Quote:
         levels = tuple(BookLevel(i, D(9 + i), D(200)) for i in range(1, 6))
         return Quote(
-            security, self.stamp("报价"), D(10), None, D(10), None, D(15), D(8), levels, levels, self.stamp("盘口")
+            security,
+            self.stamp("报价"),
+            D(10),
+            None,
+            D(10),
+            None,
+            D(15),
+            D(8),
+            levels,
+            levels,
+            self.stamp("盘口"),
+            None,
+            None,
+            None,
+            None,
+            (),
         )
 
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:

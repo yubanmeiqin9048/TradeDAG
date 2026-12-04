@@ -71,12 +71,11 @@ class Scene:
             start_index=0, count=2, records=[record(c, limit_up_price=11, limit_down_price=9) for c in codes]
         )
         settings = Settings(WorkbenchDatabase.initialize(path, _schema))
-        settings.update("gushi", "secret", "offline", "source", "credential")
+        settings.update("gushi", "secret", "offline")
         settings.configure_terminal(
             TerminalConfiguration(
                 plugin_id="xiadan", values={"path": str(path.parent / "xiadan.exe"), "account_id": "test"}
-            ),
-            "terminal",
+            )
         )
 
     def source(self, request):

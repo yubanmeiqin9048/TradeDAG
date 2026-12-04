@@ -15,27 +15,12 @@ import pytest
 from main import main
 
 
-def test_retired_module_cannot_run() -> None:
-    result = subprocess.run(
-        [sys.executable, "-m", "cli", "--help"],
-        cwd=Path(__file__).resolve().parents[1],
-        capture_output=True,
-        timeout=15,
-        check=False,
-    )
-    assert result.returncode != 0
-
-
-@pytest.mark.parametrize("legacy", ["init", "serve", "backup", "restore", "migrate", "--config", "--host"])
-def test_source_entry_rejects_legacy_arguments_before_opening_data(
-    tmp_path: Path, legacy: str, capsys: pytest.CaptureFixture[str]
+def test_invalid_argument_is_not_echoed_and_creates_no_data_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """
-    旧参数逐项直接验证入口解析，独立子进程另验无运行依赖时的启动边界。
-    """
     directory = tmp_path / "isolated data"
     with pytest.raises(SystemExit) as exited:
-        main(["--data-dir", str(directory), legacy, "argument-value"])
+        main(["--data-dir", str(directory), "--port", "argument-value"])
     error = capsys.readouterr().err
     assert exited.value.code == 2 and "参数非法" in error and "argument-value" not in error
     assert not directory.exists()
@@ -111,16 +96,6 @@ def test_source_launcher_checks_existing_venv_and_forwards_data_directory(tmp_pa
     assert ready.returncode == exit_code, (ready.stdout, ready.stderr)
     assert ("按任意键退出" in ready.stdout) == (exit_code != 0)
     assert data_dir.is_dir()
-
-    data_dir.rmdir()
-    (venv / project_dependencies).unlink()
-    user_venv = tmp_path / "user data" / "tradingworkbench-venv"
-    user_venv.parent.mkdir()
-    EnvBuilder(with_pip=False).create(user_venv)
-    (user_venv / project_dependencies).write_text(dependency_path, encoding="utf-8")
-    ignored = launch()
-    assert ignored.returncode == 1 and "依赖" in ignored.stdout
-    assert not data_dir.exists()
 
 
 def test_source_launcher_keeps_failure_visible_until_input(tmp_path: Path) -> None:

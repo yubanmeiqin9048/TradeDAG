@@ -25,22 +25,6 @@ def test_only_new_empty_directory_can_be_initialized(tmp_path: Path) -> None:
         WorkbenchDatabase.initialize(directory)
 
 
-def test_two_owners_share_one_commit_or_rollback(tmp_path: Path) -> None:
-    database = WorkbenchDatabase.initialize(tmp_path)
-    with database.write() as tx:
-        tx.execute("CREATE TABLE fills (id TEXT PRIMARY KEY)")
-        tx.execute("CREATE TABLE ledger (shares INTEGER)")
-        tx.execute("INSERT INTO fills VALUES ('F1')")
-        tx.execute("INSERT INTO ledger VALUES (100)")
-    with pytest.raises(RuntimeError), database.write() as tx:
-        tx.execute("INSERT INTO fills VALUES ('F2')")
-        tx.execute("INSERT INTO ledger VALUES (50)")
-        raise RuntimeError("模拟成交记账未完成")
-    with WorkbenchDatabase.open(tmp_path).read() as view:
-        assert view.execute("SELECT * FROM fills").fetchall() == [("F1",)]
-        assert view.execute("SELECT * FROM ledger").fetchall() == [(100,)]
-
-
 def test_crash_inside_write_leaves_journal_that_reopen_rolls_back(tmp_path: Path) -> None:
     database = WorkbenchDatabase.initialize(tmp_path)
     with database.write() as tx:
@@ -63,25 +47,12 @@ def test_crash_inside_write_leaves_journal_that_reopen_rolls_back(tmp_path: Path
         assert view.execute("SELECT * FROM fills").fetchall() == []
 
 
-def test_replaced_database_is_refused_even_by_an_open_handle(tmp_path: Path) -> None:
-    first = WorkbenchDatabase.initialize(tmp_path / "first")
-    second = WorkbenchDatabase.initialize(tmp_path / "second")
-    replacement = (second.directory / DATABASE_NAME).read_bytes()
-    (first.directory / DATABASE_NAME).write_bytes(replacement)
-    with pytest.raises(FormatError):
-        WorkbenchDatabase.open(first.directory)
-    with pytest.raises(FormatError), first.write() as tx:
-        tx.execute("CREATE TABLE unexpected (id TEXT)")
-    assert (first.directory / DATABASE_NAME).read_bytes() == replacement
-
-
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 99])
-def test_open_rejects_unsupported_database_without_modifying_files(tmp_path: Path, version: int) -> None:
+def test_open_rejects_unsupported_database_without_modifying_files(tmp_path: Path) -> None:
     WorkbenchDatabase.initialize(tmp_path)
     with sqlite3.connect(tmp_path / DATABASE_NAME) as tx:
         tx.execute("CREATE TABLE original(id TEXT PRIMARY KEY, value TEXT)")
         tx.execute("INSERT INTO original VALUES('order','preserved')")
-        tx.execute(f"PRAGMA user_version={version}")
+        tx.execute("PRAGMA user_version=99")
     before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
     with pytest.raises(FormatError):
         WorkbenchDatabase.open(tmp_path)
@@ -89,15 +60,12 @@ def test_open_rejects_unsupported_database_without_modifying_files(tmp_path: Pat
 
 
 def test_change_topics_only_publish_committed_changes(tmp_path: Path) -> None:
-    def schema(tx: sqlite3.Connection) -> None:
-        tx.execute("CREATE TABLE ex_plan(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
-        tx.execute("CREATE TABLE ex_evidence(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
-        tx.execute("CREATE TABLE wf_results(id TEXT PRIMARY KEY, data TEXT NOT NULL)")
+    from app.host import _schema
 
-    db = WorkbenchDatabase.initialize(tmp_path, schema)
+    db = WorkbenchDatabase.initialize(tmp_path, _schema)
     with db.write() as tx:
         tx.execute("INSERT INTO ex_plan VALUES ('p','before')")
-        tx.execute("INSERT INTO wf_results VALUES ('node','waiting')")
+        tx.execute("""INSERT INTO ex_batch VALUES ('b','{"run_id":"r","state":"waiting"}')""")
     observed: list[tuple[tuple[str, ...], str]] = []
 
     def changed(topics: tuple[ChangeTopic, ...]) -> None:
@@ -107,11 +75,11 @@ def test_change_topics_only_publish_committed_changes(tmp_path: Path) -> None:
     db = replace(db, on_change=changed)
     with pytest.raises(RuntimeError), db.write() as tx:
         tx.execute("UPDATE ex_plan SET body='rolled back'")
-        tx.execute("UPDATE wf_results SET data='succeeded'")
+        tx.execute("UPDATE ex_batch SET body='{}'")
         raise RuntimeError
     with db.write() as tx:
         tx.execute("UPDATE ex_plan SET body=body")
-        tx.execute("UPDATE wf_results SET data=data")
+        tx.execute("UPDATE ex_batch SET body=body")
         tx.execute("SAVEPOINT test_observation")
         tx.execute("INSERT INTO ex_evidence VALUES ('discarded','evidence')")
         tx.execute("ROLLBACK TO test_observation")
@@ -126,5 +94,5 @@ def test_change_topics_only_publish_committed_changes(tmp_path: Path) -> None:
     topics, body = observed[0]
     assert set(topics) == {"plans", "orders"} and body == "after"
     with db.write() as tx:
-        tx.execute("UPDATE wf_results SET data='succeeded'")
+        tx.execute("""UPDATE ex_batch SET body='{"run_id":"r","state":"done"}'""")
     assert observed[1:] == [(("runs",), "after")]

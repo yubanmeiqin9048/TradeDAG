@@ -35,7 +35,9 @@ def prepared(key: str, output: str):
     definition = CATALOG[key]
     snapshot, inputs = fixture(definition, output, 100, volume=40000)
     history = replace(inputs.history, bars=tuple(replace(b, high=D(12)) for b in inputs.history.bars))
-    quote = Quote(SECURITY, STAMP, D(12), D(10), D(10), D(20), D(11), D(9), (), (), None, D(15), D(200000), D(2400000))
+    quote = Quote(
+        SECURITY, STAMP, D(12), D(10), D(10), D(20), D(11), D(9), (), (), None, D(15), D(200000), D(2400000), None, ()
+    )
     facts = SecurityFacts(SECURITY, STAMP, "普通股", True, False, False, D(10000000), D(20000000), STAMP)
     if key.startswith("position-"):
         subject = PositionKey("unit", SECURITY)

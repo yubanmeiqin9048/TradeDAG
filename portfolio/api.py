@@ -4,12 +4,12 @@ P05 管理路由。P08 负责安装及统一异常映射；这里只调用本线
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Query
 
 from contracts.common import Page
 from contracts.ledger import AccountSnapshot, ExternalTrade, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
 from management.workbench_forms import Allocation, AllocationView, Unassigned
-from management.workbench_http import Key, contract_body
+from management.workbench_http import Key
 
 from .ledger import WorkbenchLedger
 
@@ -21,7 +21,7 @@ def router(ledger: WorkbenchLedger) -> APIRouter:
     """
     返回含完整 /api/workbench 前缀的同步业务路由，构造时不查询账户。
     """
-    api = APIRouter(prefix="/api/workbench", tags=["P05"], dependencies=[Depends(contract_body)])
+    api = APIRouter(prefix="/api/workbench", tags=["P05"])
 
     def page[T](items: tuple[T, ...], offset: int, limit: int) -> Page[T]:
         return Page(items[offset : offset + limit], len(items), ledger.clock.now())

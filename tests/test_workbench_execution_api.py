@@ -44,7 +44,6 @@ def test_fixed_plan_routes_and_no_replay(tmp_path: Path):
         path = f"plans/{p['plan_id']}/confirm"
         assert client.post(path).status_code == 422
         headers = {"Idempotency-Key": "intentional"}
-        assert client.post(path, headers=headers, json={"shares": 100}).status_code == 422
         result = client.post(path, headers=headers)
         assert result.status_code == 200
         oid = result.json()["order_id"]

@@ -435,7 +435,22 @@ def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
     market = Mock(spec=MarketData)
     configure_batches(market)
     market.quote.return_value = Quote(
-        STOCK, Stamp("q", NOW, None, NOW.date(), "测试"), D(11), None, None, None, None, None, (), (), None
+        STOCK,
+        Stamp("q", NOW, None, NOW.date(), "测试"),
+        D(11),
+        None,
+        None,
+        None,
+        None,
+        None,
+        (),
+        (),
+        None,
+        None,
+        None,
+        None,
+        None,
+        (),
     )
     definition = Definition(
         "f",

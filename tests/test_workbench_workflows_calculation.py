@@ -73,7 +73,9 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
     formulas.dependencies.return_value = Dependencies((), ("last",), ("return_pct",), 0)
     formulas.evaluate.side_effect = lambda snap, i: {"out": float(i.position.return_pct)}
     stamp = Stamp("q", now - timedelta(seconds=4), None, now.date(), "行情")
-    market.quote.return_value = Quote(SEC, stamp, Decimal(7), None, None, None, None, None, (), (), None)
+    market.quote.return_value = Quote(
+        SEC, stamp, Decimal(7), None, None, None, None, None, (), (), None, None, None, None, None, ()
+    )
     c = SortNode("sort", "weighted", (SortTerm(USE, "descending", 2), SortTerm(SKIP, "ascending", 0)))
     g = Graph(
         (
@@ -267,7 +269,10 @@ def test_factor_inputs_batch_quotes_after_all_histories(public_failure: bool) ->
         if public_failure:
             raise Rejected(Problem("read_failed", "公共读取失败"))
         stamp = Stamp("quotes", service.clock.now(), None, service.clock.now().date(), "测试报价")
-        return {sec: Quote(sec, stamp, Decimal(10), None, None, None, None, None, (), (), None) for sec in requested}
+        return {
+            sec: Quote(sec, stamp, Decimal(10), None, None, None, None, None, (), (), None, None, None, None, None, ())
+            for sec in requested
+        }
 
     service.market.history.side_effect = history
     service.market.quote_many.side_effect = quote_many
@@ -373,7 +378,24 @@ def test_serial_formula_slot_and_original_queue_expiry(workflow_setup, field: st
     queued = Event()
     lock = Lock()
     calls = []
-    q = Quote(SEC, Stamp("q", now, None, now.date(), "行情"), Decimal(7), None, None, None, None, None, (), (), None)
+    q = Quote(
+        SEC,
+        Stamp("q", now, None, now.date(), "行情"),
+        Decimal(7),
+        None,
+        None,
+        None,
+        None,
+        None,
+        (),
+        (),
+        None,
+        None,
+        None,
+        None,
+        None,
+        (),
+    )
 
     def quote(s, deadline):
         if entered.is_set():

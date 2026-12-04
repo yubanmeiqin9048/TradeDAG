@@ -213,7 +213,22 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(library, age, 
     configure_batches(market)
     clock.now.return_value = now
     market.quote.return_value = Quote(
-        sec, stamp, Decimal(12), Decimal(10), Decimal(10), Decimal(20), None, None, (), (), None, low=Decimal(9)
+        sec,
+        stamp,
+        Decimal(12),
+        Decimal(10),
+        Decimal(10),
+        Decimal(20),
+        None,
+        None,
+        (),
+        (),
+        None,
+        low=Decimal(9),
+        high=None,
+        volume_shares=None,
+        amount=None,
+        problems=(),
     )
     market.history.side_effect = Rejected(Problem("read_failed", "来源读取失败"))
     ledger.context.return_value = PositionContext(key, Decimal(9), now.date(), 5, Decimal(25))

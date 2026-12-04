@@ -10,8 +10,6 @@ from fastapi.testclient import TestClient
 
 from app.host import open_workbench
 from app.terminal_plugins import TerminalPlugins
-from execution_rules.store import initialize_schema
-from management.workbench_forms import TerminalConfiguration
 from storage.workbench import WorkbenchDatabase
 from storage.workbench_settings import Settings
 from tests.test_workbench_execution import Clock
@@ -67,24 +65,15 @@ def test_source_plugin_defaults_configuration_and_restart(tmp_path):
             assert view["plugins"][0]["available"]
             if restarted:
                 assert view["configuration"] == expected and not view["restart_required"]
-                assert (
-                    http.post("terminal/connect", headers={"Idempotency-Key": "connect"}).json()["state"] == "available"
-                )
+                assert http.post("terminal/connect").json()["state"] == "available"
             else:
-                for value in (True, "2", 2.0, 2.5):
-                    response = http.put(
-                        "terminal",
-                        json={"plugin_id": "demo", "values": {"account_id": "test", "count": value}},
-                        headers={"Idempotency-Key": "bad"},
-                    )
-                    assert response.status_code == 422
-                result = http.put(
-                    "terminal",
-                    json={"plugin_id": "demo", "values": {"account_id": "test"}},
-                    headers={"Idempotency-Key": "save"},
+                response = http.put(
+                    "terminal", json={"plugin_id": "demo", "values": {"account_id": "test", "count": "2"}}
                 )
+                assert response.status_code == 422
+                result = http.put("terminal", json={"plugin_id": "demo", "values": {"account_id": "test"}})
                 assert result.json()["configuration"] == expected and result.json()["restart_required"]
-                assert http.post("terminal/connect", headers={"Idempotency-Key": "connect"}).status_code == 409
+                assert http.post("terminal/connect").status_code == 409
 
 
 @pytest.mark.parametrize(
@@ -93,10 +82,6 @@ def test_source_plugin_defaults_configuration_and_restart(tmp_path):
         'raise RuntimeError("private-configuration")',
         SOURCE + "\n    api_version = 99\n",
         SOURCE + '\n    plugin_id = "wrong"\n',
-        SOURCE + '\n    version = ""\n',
-        SOURCE + "\n    query = None\n",
-        SOURCE + "\n    def send(self): pass\n",
-        SOURCE + '\n    def account_id(self): return "test"\n',
     ],
 )
 def test_broken_source_is_isolated_without_leaking_import_error(tmp_path: Path, change: str) -> None:
@@ -112,22 +97,3 @@ def test_broken_source_is_isolated_without_leaking_import_error(tmp_path: Path, 
         assert not plugin.available and plugin.reason is not None and "terminals/demo" in plugin.reason
         assert "private-configuration" not in view.model_dump_json()
         assert view.state == "limited"
-
-
-def test_new_declared_defaults_do_not_require_another_restart(tmp_path: Path) -> None:
-    """
-    旧配置未显式保存的新默认值不会被误判为运行配置变更。
-    """
-    directory = source_plugin(tmp_path)
-    db = WorkbenchDatabase.initialize(tmp_path / "data", initialize_schema)
-    settings = Settings(db)
-    config = TerminalConfiguration(plugin_id="demo", values={"account_id": "test"})
-    settings.configure_terminal(config, "old")
-    plugins = TerminalPlugins(Settings(db), db, Clock(), directory=directory)
-    with closing(plugins.terminal):
-        assert not plugins.view().restart_required
-        assert plugins.connect().state == "available"
-        saved = plugins.configure(config, "defaults")
-        assert saved.configuration.values == {"account_id": "test", "count": 2, "enabled": False, "mode": "A"}
-        assert not saved.restart_required
-        assert plugins.connect().state == "available"

@@ -61,8 +61,7 @@ def terminal_setup(tmp_path: Path) -> tuple[Scene, Control]:
         initialize_schema(tx)
     settings = Settings(scene.db)
     settings.configure_terminal(
-        TerminalConfiguration(plugin_id="xiadan", values={"path": str(tmp_path / "xiadan.exe"), "account_id": "test"}),
-        "terminal",
+        TerminalConfiguration(plugin_id="xiadan", values={"path": str(tmp_path / "xiadan.exe"), "account_id": "test"})
     )
     return scene, Control(scene.clock)
 

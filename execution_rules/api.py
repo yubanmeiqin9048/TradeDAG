@@ -4,7 +4,7 @@ P06 管理路由。路径已包含工作台前缀，业务拒绝由 P08 统一�
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Query
 
 from contracts.common import Page
 from contracts.execution import (
@@ -17,7 +17,7 @@ from contracts.execution import (
     PlanningSkip,
     PlanResources,
 )
-from management.workbench_http import Key, contract_body
+from management.workbench_http import Key
 
 from .planning import EXPIRED_REASON, PLANNED_REASON
 from .service import WorkbenchExecution
@@ -31,7 +31,7 @@ def router(execution: WorkbenchExecution) -> APIRouter:
     """
     创建绑定外部已装配服务的路由，不在导入或安装时读取数据库和终端。
     """
-    api = APIRouter(prefix="/api/workbench", tags=["P06"], dependencies=[Depends(contract_body)])
+    api = APIRouter(prefix="/api/workbench", tags=["P06"])
 
     def page[T](items: tuple[T, ...], offset: int, limit: int) -> Page[T]:
         return Page(items[offset : offset + limit], len(items), execution.clock.now())
