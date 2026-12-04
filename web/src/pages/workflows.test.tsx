@@ -374,7 +374,7 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
   // 底部汇总表默认折叠；从底栏管线横条点选节点直接打开右侧抽屉，并在抽屉内一步切换相邻节点。
   expect(screen.queryByRole("table", { name: "本轮节点结果" })).not.toBeInTheDocument();
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
-  fireEvent.click(pipeline.getByRole("button", { name: /筛选 1/ }));
+  fireEvent.click(pipeline.getByRole("button", { name: /筛选通过 1/ }));
 
   const drawer = within(await screen.findByRole("dialog"));
   expect(await drawer.findByText("浦发银行")).toBeInTheDocument();
@@ -793,12 +793,100 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
   );
 
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
-  fireEvent.click(pipeline.getByRole("button", { name: /筛选 1/ }));
+  fireEvent.click(pipeline.getByRole("button", { name: /筛选通过 1/ }));
   const drawer = await screen.findByRole("dialog");
   expect(within(drawer).getByText("筛选 · 成员明细")).toBeInTheDocument();
   expect(await within(drawer).findByText("贵州茅台")).toBeInTheDocument();
   fireEvent.click(within(drawer).getByRole("button", { name: "关闭抽屉" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动容器 top-0 吸顶不压住首行", async () => {
+  const nodes: GraphNode[] = [
+    { node_id: "n-source", x: 0, y: 0, enabled: true, config: { kind: "source", strategy_id: "auction_long" } },
+    { ...FILTER_NODE, node_id: "n-filter-1" },
+    { ...SORT_NODE, node_id: "n-sort" },
+    { node_id: "n-take", x: 200, y: 0, enabled: true, config: { kind: "take", count: 2 } },
+    { ...FILTER_NODE, node_id: "n-filter-2" },
+    { node_id: "n-buy", x: 300, y: 0, enabled: true, config: { kind: "buy", unit_id: "u1", rule: RULE } },
+    { ...FILTER_NODE, node_id: "n-filter-pending" },
+  ];
+  const counts = [8, 8, 8, 2, 2, 2, 0];
+  const results: NodeResult[] = nodes.map((n, idx) => ({
+    result_id: `res-${n.node_id}`,
+    run_id: RUN.run_id,
+    node_id: n.node_id,
+    status: n.node_id === "n-filter-pending" ? "waiting" : "succeeded",
+    total: counts[idx],
+    rejected_total: 0,
+    skipped_total: 0,
+    deadline: RUN.deadline,
+    inputs: [],
+    snapshot_ids: [SNAP.snapshot_id],
+    problem: null,
+    submission_problem: null,
+  }));
+  const sortMembers: Member[] = [
+    {
+      subject: { market: "SZ", code: "002432" },
+      name: "九安医疗",
+      source_ids: ["auction_long"],
+      outputs: { [SNAP.snapshot_id]: { 涨幅: 7.5 } },
+      conditions: [],
+      score: 82.284,
+      rank: 1,
+      sort_node_id: "n-sort",
+      shares: null,
+      problem: null,
+    },
+    {
+      subject: { market: "SH", code: "600000" },
+      name: "浦发银行",
+      source_ids: ["auction_long"],
+      outputs: { [SNAP.snapshot_id]: { 涨幅: 5.2 } },
+      conditions: [],
+      score: 71.5,
+      rank: 2,
+      sort_node_id: "n-sort",
+      shares: null,
+      problem: null,
+    },
+  ];
+
+  vi.spyOn(api, "runResults").mockResolvedValue({ items: results, total: results.length, refreshed_at: NOW });
+  vi.spyOn(api, "batches").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "members").mockResolvedValue({ items: sortMembers, total: sortMembers.length, refreshed_at: NOW });
+  vi.spyOn(api, "snapshot").mockResolvedValue(SNAP);
+
+  render(
+    <RunDetail
+      run={{ ...RUN, node_ids: nodes.map((n) => n.node_id) }}
+      graph={{ nodes, edges: [] }}
+      kindName={(k) => ({ source: "选股来源", filter: "筛选", sort: "排序", take: "截取", buy: "买入" }[k] ?? k)}
+      catalog={CATALOG}
+    />,
+  );
+
+  const expectedLabels = ["候选 8", "筛选通过 8", "已排序 8", "保留 2", "筛选通过 2", "买入意图 2", "筛选 —"];
+  const stepText = (btn: HTMLElement) => Array.from(btn.querySelectorAll("span"), (el) => el.textContent).join(" ");
+  const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
+  expect(pipeline.getAllByRole("button").map(stepText)).toEqual(expectedLabels);
+
+  fireEvent.click(pipeline.getByRole("button", { name: /已排序 8/ }));
+  const drawer = await screen.findByRole("dialog");
+  const drawerSteps = within(within(drawer).getByRole("navigation", { name: "抽屉步骤切换" }));
+  expect(drawerSteps.getAllByRole("button").map(stepText)).toEqual(expectedLabels);
+
+  expect(await within(drawer).findByText("九安医疗")).toBeInTheDocument();
+  const table = within(drawer).getByRole("table");
+  const headerRow = table.querySelector("thead tr")!;
+  expect(headerRow.className).toContain("[&>th]:top-0");
+  expect(headerRow.className).not.toContain("top-10");
+  expect(table.parentElement?.className).toContain("overflow-auto");
+  expect(table.parentElement?.className).not.toContain("overflow-x-auto");
+  const bodyRows = Array.from(table.querySelectorAll("tbody tr"));
+  expect(bodyRows[0]).toHaveTextContent("九安医疗");
+  expect(bodyRows[0]).toHaveTextContent("82.284");
 });
 
 it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草稿", async () => {

@@ -110,6 +110,34 @@ export function resultCountText(
   return `${noun} ${r.total}${rejected}${skipped}`;
 }
 
+/**
+ * 管线步骤胶囊的计数口径：单标签独立展示时同时交代环节与计数含义，
+ * 避免仅显示节点名加裸数字（如「买入 2」「筛选 8」）引起误读。
+ */
+const PIPELINE_STEP_NOUN: Record<NodeKind, string> = {
+  trigger: "入口",
+  source: "候选",
+  positions: "持仓",
+  filter: "筛选通过",
+  set: "集合结果",
+  sort: "已排序",
+  take: "保留",
+  buy: "买入意图",
+  sell: "卖出意图",
+};
+
+/**
+ * 管线步骤胶囊文案：已知总数时使用计数口径（如「筛选通过」「买入意图」），
+ * 尚未得出总数时回退为节点类型名。
+ */
+export function pipelineStepLabel(
+  kind: NodeKind | undefined,
+  known: boolean,
+  fallback: string,
+): string {
+  return known && kind ? PIPELINE_STEP_NOUN[kind] : fallback;
+}
+
 /** 展示顺序按交易日排列；连续竞价始终允许，其他时段对应现有规则开关。 */
 export const TRADING_SESSIONS = [
   { id: "opening_auction", label: "开盘集合竞价", window: "09:15–09:25", note: "09:20 后不可撤单" },

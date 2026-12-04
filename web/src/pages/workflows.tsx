@@ -92,6 +92,7 @@ import { beijingDateTime, beijingTime, shares, shortId } from "@/lib/format";
 import { reachableNodes, type Comparison, type FormulaUse } from "@/lib/graph";
 import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, type SummaryCatalog } from "@/lib/node-summary";
 import {
+  pipelineStepLabel,
   pricingText,
   RESULT_STATUS,
   RUN_STATUS,
@@ -2020,7 +2021,9 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                             {meta.summary ? ` · ${meta.summary}` : ""}
                           </div>
                           <div className="text-muted-foreground">
-                            {meta.badgeLabel} · 截止 {beijingTime(r.deadline)}
+                            {meta.badgeLabel}
+                            {meta.known && meta.kind ? ` · ${resultCountText(meta.kind, r)}` : ""}
+                            {" · "}截止 {beijingTime(r.deadline)}
                           </div>
                           {meta.outcome && <div className="text-warn-fg">{meta.outcome}</div>}
                           <div className="text-[10px] text-faint">点击在右侧抽屉查看详情</div>
@@ -2040,7 +2043,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                         )}
                       >
                         <i aria-hidden className={cn("size-1.5 rounded-full", TONE_DOT[dotTone])} />
-                        <span>{kindOf(r.node_id)}</span>
+                        <span>{pipelineStepLabel(meta.kind, meta.known, kindOf(r.node_id))}</span>
                         <span className="font-mono text-[11px] font-semibold tabular-nums">
                           {meta.known ? r.total : "—"}
                         </span>
@@ -2276,7 +2279,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
               <SheetHeader className="bg-inset/45 pb-3.5">
                 {list.length > 1 && (
                   <div className="mb-3 flex items-center gap-1.5 border-b border-border-soft pb-2.5">
-                    <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+                    <nav aria-label="抽屉步骤切换" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
                       {list.map((r, idx) => {
                         const active = r.result_id === drawerResult.result_id;
                         const itemMeta = describeResult(r);
@@ -2284,27 +2287,43 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                         return (
                           <div key={r.result_id} className="flex flex-none items-center gap-1">
                             {idx > 0 && <ChevronRight aria-hidden className="size-3 text-faint/60" />}
-                            <button
-                              type="button"
-                              aria-current={active ? "step" : undefined}
-                              onClick={() => openDrawerFor(r.result_id)}
-                              className={cn(
-                                "inline-flex h-6.5 items-center gap-1.5 rounded-md border px-2 text-2xs transition-colors",
-                                active
-                                  ? "border-primary/45 bg-primary/10 font-medium text-info"
-                                  : "border-border-soft bg-card text-muted-foreground hover:border-input hover:text-foreground",
-                              )}
+                            <Tip
+                              content={
+                                <div className="space-y-0.5">
+                                  <div className="font-semibold">
+                                    {kindOf(r.node_id)}
+                                    {itemMeta.summary ? ` · ${itemMeta.summary}` : ""}
+                                  </div>
+                                  <div className="text-muted-foreground">
+                                    {itemMeta.badgeLabel}
+                                    {itemMeta.known && itemMeta.kind ? ` · ${resultCountText(itemMeta.kind, r)}` : ""}
+                                  </div>
+                                  {itemMeta.outcome && <div className="text-warn-fg">{itemMeta.outcome}</div>}
+                                </div>
+                              }
                             >
-                              <i aria-hidden className={cn("size-1.5 rounded-full", TONE_DOT[dotTone])} />
-                              <span>{kindOf(r.node_id)}</span>
-                              <span className="font-mono text-[10.5px] font-semibold tabular-nums">
-                                {itemMeta.known ? r.total : "—"}
-                              </span>
-                            </button>
+                              <button
+                                type="button"
+                                aria-current={active ? "step" : undefined}
+                                onClick={() => openDrawerFor(r.result_id)}
+                                className={cn(
+                                  "inline-flex h-6.5 items-center gap-1.5 rounded-md border px-2 text-2xs transition-colors",
+                                  active
+                                    ? "border-primary/45 bg-primary/10 font-medium text-info"
+                                    : "border-border-soft bg-card text-muted-foreground hover:border-input hover:text-foreground",
+                                )}
+                              >
+                                <i aria-hidden className={cn("size-1.5 rounded-full", TONE_DOT[dotTone])} />
+                                <span>{pipelineStepLabel(itemMeta.kind, itemMeta.known, kindOf(r.node_id))}</span>
+                                <span className="font-mono text-[10.5px] font-semibold tabular-nums">
+                                  {itemMeta.known ? r.total : "—"}
+                                </span>
+                              </button>
+                            </Tip>
                           </div>
                         );
                       })}
-                    </div>
+                    </nav>
                     <div className="flex flex-none items-center gap-1 pl-1">
                       <Tip content="上一节点">
                         <Button
@@ -2429,7 +2448,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                   </div>
                 )}
               </SheetHeader>
-              <SheetBody>
+              <SheetBody className="flex flex-col overflow-hidden">
                 <Members
                   key={drawerResult.result_id}
                   result={drawerResult}
@@ -2622,12 +2641,12 @@ function Members({
         : "得分";
 
   return (
-    <div className="bg-card">
+    <div className={cn("bg-card", inDrawer && "flex min-h-0 flex-1 flex-col")}>
       <ErrorBanner error={snaps.error} className="m-2.5" />
       <div
         className={cn(
           "flex flex-wrap items-center gap-2 border-b border-border-soft bg-inset/40 px-4 py-2",
-          inDrawer && "sticky top-0 z-20 bg-card",
+          inDrawer && "flex-none bg-card",
         )}
       >
         {!inDrawer && <span className="text-xs font-semibold text-foreground">{title} · 成员</span>}
@@ -2682,7 +2701,12 @@ function Members({
         </div>
       </div>
       {configDetails && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border-soft bg-inset/25 px-4 py-2 text-2xs">
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border-soft bg-inset/25 px-4 py-2 text-2xs",
+            inDrawer && "max-h-28 flex-none overflow-y-auto",
+          )}
+        >
           <span className="inline-flex shrink-0 items-center gap-1 font-medium text-muted-foreground">
             <SlidersHorizontal aria-hidden className="size-3 text-faint" />
             {configDetails.heading}
@@ -2697,14 +2721,15 @@ function Members({
           ))}
         </div>
       )}
-      {!!list.length && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
+      {/* 抽屉内由独立滚动容器同时承接纵横滚动，表头相对自身容器 top-0 吸顶，避免被横向滚动容器压住首行。 */}
+      <div className={cn(inDrawer ? "min-h-0 flex-1 overflow-auto" : list.length > 0 && "overflow-x-auto")}>
+        {!!list.length && (
+          <table className="w-full border-separate border-spacing-0 text-xs">
             <thead>
               <tr
                 className={cn(
                   "text-2xs text-faint [&>th]:h-8 [&>th]:whitespace-nowrap [&>th]:border-b [&>th]:border-border-soft [&>th]:bg-inset/70 [&>th]:px-4 [&>th]:text-right [&>th]:font-medium",
-                  inDrawer && "[&>th]:sticky [&>th]:top-10 [&>th]:z-10 [&>th]:bg-inset",
+                  inDrawer && "[&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-inset",
                 )}
               >
                 {showSeq && <th className="w-14 !text-left">顺位</th>}
@@ -2771,7 +2796,7 @@ function Members({
               {list.map((m, i) => (
                 <tr
                   key={i}
-                  className="border-t border-border-soft tabular-nums transition-colors even:bg-overlay/[.012] hover:bg-primary/[.04] [&>td]:h-9 [&>td]:whitespace-nowrap [&>td]:px-4 [&>td]:text-right"
+                  className="tabular-nums transition-colors even:bg-overlay/[.012] hover:bg-primary/[.04] [&>td]:h-9 [&>td]:whitespace-nowrap [&>td]:border-b [&>td]:border-border-soft [&>td]:px-4 [&>td]:text-right [&:last-child>td]:border-b-0"
                 >
                   {showSeq && (
                     <td className="!text-left font-mono">
@@ -2894,32 +2919,32 @@ function Members({
               ))}
             </tbody>
           </table>
-        </div>
-      )}
-      {!page && !members.error ? (
-        <div className="space-y-1.5 px-4 py-3">
-          <Skeleton className="h-7 w-full" />
-          <Skeleton className="h-7 w-full" />
-          <Skeleton className="h-7 w-2/3" />
-        </div>
-      ) : (
-        <PollStatus
-          poll={{ loading: false, error: members.error }}
-          compact
-          empty={
-            needle
-              ? `本页没有匹配「${search.trim()}」的证券`
-              : kind === "skipped-members"
-                ? "没有不可计算成员"
-                : kind === "rejected-members"
-                  ? "没有未通过成员"
-                  : "没有成员"
-          }
-          count={list.length}
-        />
-      )}
+        )}
+        {!page && !members.error ? (
+          <div className="space-y-1.5 px-4 py-3">
+            <Skeleton className="h-7 w-full" />
+            <Skeleton className="h-7 w-full" />
+            <Skeleton className="h-7 w-2/3" />
+          </div>
+        ) : (
+          <PollStatus
+            poll={{ loading: false, error: members.error }}
+            compact
+            empty={
+              needle
+                ? `本页没有匹配「${search.trim()}」的证券`
+                : kind === "skipped-members"
+                  ? "没有不可计算成员"
+                  : kind === "rejected-members"
+                    ? "没有未通过成员"
+                    : "没有成员"
+            }
+            count={list.length}
+          />
+        )}
+      </div>
       {page && page.total > limit && (
-        <div className="flex items-center justify-end gap-2 border-t border-border-soft bg-inset/30 px-4 py-2 text-xs">
+        <div className="flex flex-none items-center justify-end gap-2 border-t border-border-soft bg-inset/30 px-4 py-2 text-xs">
           <span className="text-2xs text-muted-foreground">第 {offset + 1}–{offset + rawList.length} 项，共 {page.total} 项</span>
           <Button size="sm" disabled={!offset} onClick={() => setOffset(offset - limit)}>上一页</Button>
           <Button size="sm" disabled={offset + limit >= page.total} onClick={() => setOffset(offset + limit)}>下一页</Button>
