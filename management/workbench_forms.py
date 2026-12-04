@@ -154,7 +154,7 @@ class ConnectionSettings(Form):
     可返回的非秘密连接设置。地址不得内嵌凭据，更新不隐式清除凭据。
     """
 
-    endpoint: str = Field(description="来源、行情地址或终端位置，不含秘密")
+    endpoint: str = Field(description="不含凭据的 gushi HTTPS 根地址或 eltdx 主机:端口；eltdx 留空使用 SDK 默认主机")
 
 
 class ConnectionView(ConnectionSettings):

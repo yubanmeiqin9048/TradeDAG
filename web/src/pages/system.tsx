@@ -19,7 +19,7 @@ import { TerminalSettings } from "./terminal-settings";
 
 const CONNECTION_HINT: Record<ConnectionView["connection_id"], [string, string, string]> = {
   gushi: ["选股来源", "来源地址", "https://…"],
-  eltdx: ["行情", "行情地址", "主机:端口，如 119.147.212.81:7709"],
+  eltdx: ["行情", "行情地址", "主机:端口"],
 };
 
 export function SystemPage() {
@@ -31,7 +31,7 @@ export function SystemPage() {
   return (
     <div className="grid grid-cols-2 items-stretch gap-4 px-6 py-5">
       <Card className="flex min-w-0 flex-col">
-        <CardHeader title="连接" hint="地址不含秘密；凭据单独保存，保存后不再显示" />
+        <CardHeader title="连接" hint="eltdx 不需要凭据；gushi 令牌单独保存，不回显" />
         <div className="divide-y divide-border-soft">
           {(connections.data ?? []).map((c) => (
             <ConnectionRow key={`${c.connection_id}:${c.endpoint}`} view={c} onSaved={() => (connections.refresh(), status.refresh())} />
@@ -92,23 +92,26 @@ function ConnectionRow({ view, onSaved }: { view: ConnectionView; onSaved: () =>
   const setCred = useCommand(api.setCredential);
   const clearCred = useCommand(api.clearCredential);
   const [role, field, example] = CONNECTION_HINT[view.connection_id];
-  const dirty = endpoint.trim() !== view.endpoint;
+  const address = endpoint.trim();
+  const canSave = address !== view.endpoint && (address !== "" || view.connection_id === "eltdx") && !save.pending;
 
   return (
     <div className="px-4 py-3">
       <div className="flex items-center gap-2">
         <span className="text-xs font-semibold">{view.connection_id}</span>
         <span className="text-2xs text-faint">{role}</span>
-        <Badge tone={view.credential_configured ? "ok" : "warn"} className="ml-auto">
-          <KeyRound className="size-3" />
-          {view.credential_configured ? "凭据已配置" : "凭据未配置"}
-        </Badge>
+        {view.connection_id === "gushi" && (
+          <Badge tone={view.credential_configured ? "ok" : "warn"} className="ml-auto">
+            <KeyRound className="size-3" />
+            {view.credential_configured ? "凭据已配置" : "凭据未配置"}
+          </Badge>
+        )}
       </div>
       <form
         className="mt-2.5 grid grid-cols-[64px_1fr_auto] items-center gap-2"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (await save.run(view.connection_id, endpoint.trim())) onSaved();
+          if (canSave && await save.run(view.connection_id, address)) onSaved();
         }}
       >
         <label htmlFor={`ep-${view.connection_id}`} className="text-2xs text-faint">
@@ -117,49 +120,58 @@ function ConnectionRow({ view, onSaved }: { view: ConnectionView; onSaved: () =>
         <Input
           id={`ep-${view.connection_id}`}
           placeholder={example}
+          aria-describedby={view.connection_id === "eltdx" ? "eltdx-address-hint" : undefined}
           value={endpoint}
           onChange={(e) => setEndpoint(e.target.value)}
         />
-        <Button type="submit" size="md" disabled={!dirty || !endpoint.trim() || save.pending}>
+        <Button type="submit" size="md" disabled={!canSave}>
           {save.pending ? "保存中…" : "保存地址"}
         </Button>
       </form>
-      <form
-        className="mt-2 grid grid-cols-[64px_1fr_auto_auto] items-center gap-2"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (await setCred.run(view.connection_id, secret)) {
-            setSecret("");
-            onSaved();
-          }
-        }}
-      >
-        <label htmlFor={`cr-${view.connection_id}`} className="text-2xs text-faint">
-          凭据
-        </label>
-        <Input
-          id={`cr-${view.connection_id}`}
-          type="password"
-          autoComplete="off"
-          placeholder={view.credential_configured ? "输入新凭据以替换" : "输入凭据"}
-          value={secret}
-          onChange={(e) => setSecret(e.target.value)}
-        />
-        <Button type="submit" size="md" disabled={!secret || setCred.pending}>
-          {setCred.pending ? "保存中…" : view.credential_configured ? "替换" : "保存"}
-        </Button>
-        <Button
-          variant="ghost"
-          size="md"
-          disabled={!view.credential_configured || clearCred.pending}
-          onClick={async () => {
-            if (!window.confirm(`清除 ${view.connection_id} 的凭据？清除后该连接不可用。`)) return;
-            if (await clearCred.run(view.connection_id)) onSaved();
+      {view.connection_id === "eltdx" && (
+        <p id="eltdx-address-hint" className="mt-1.5 text-2xs text-faint">
+          清空地址并保存可恢复 SDK 默认主机，重启后生效。
+        </p>
+      )}
+      {view.connection_id === "gushi" && (
+        <form
+          className="mt-2 grid grid-cols-[64px_1fr_auto_auto] items-center gap-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (await setCred.run("gushi", secret)) {
+              setSecret("");
+              onSaved();
+            }
           }}
         >
-          清除
-        </Button>
-      </form>
+          <label htmlFor="cr-gushi" className="text-2xs text-faint">
+            凭据
+          </label>
+          <Input
+            id="cr-gushi"
+            type="password"
+            autoComplete="off"
+            placeholder={view.credential_configured ? "输入新凭据以替换" : "输入凭据"}
+            value={secret}
+            onChange={(e) => setSecret(e.target.value)}
+          />
+          <Button type="submit" size="md" disabled={!secret || setCred.pending}>
+            {setCred.pending ? "保存中…" : view.credential_configured ? "替换" : "保存"}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="md"
+            disabled={!view.credential_configured || clearCred.pending}
+            onClick={async () => {
+              if (!window.confirm("清除 gushi 的凭据？重启后该连接不可用。")) return;
+              if (await clearCred.run("gushi")) onSaved();
+            }}
+          >
+            清除
+          </Button>
+        </form>
+      )}
       <ErrorLine error={save.error ?? setCred.error ?? clearCred.error} className="mt-2" />
     </div>
   );

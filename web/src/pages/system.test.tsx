@@ -1,12 +1,54 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 
-import type { Backup, BackupEntry, Page, TerminalView } from "@/api/workbench";
+import type { Backup, BackupEntry, ConnectionView, Page, TerminalView } from "@/api/workbench";
 
 import { SystemPage } from "./system";
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("只为 gushi 显示凭据设置，eltdx 清空地址可恢复 SDK 默认主机", async () => {
+  let eltdxEndpoint = "quotes.example.invalid:7709";
+  const saved: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
+    const path = new URL(input, "http://localhost").pathname;
+    let data: unknown = [];
+    if (path.endsWith("/connections/eltdx") && options?.method === "PUT") {
+      const body = JSON.parse(String(options.body));
+      saved.push(body);
+      eltdxEndpoint = body.endpoint;
+      data = { connection_id: "eltdx", endpoint: eltdxEndpoint, credential_configured: false } satisfies ConnectionView;
+    } else if (path.endsWith("/connections")) {
+      data = [
+        { connection_id: "gushi", endpoint: "https://source.example.invalid/", credential_configured: false },
+        { connection_id: "eltdx", endpoint: eltdxEndpoint, credential_configured: false },
+      ] satisfies ConnectionView[];
+    } else if (path.endsWith("/terminal")) {
+      data = {
+        configuration: { plugin_id: "xiadan", values: {} }, plugins: [], state: "limited",
+        reason: "未找到终端插件", checked_at: null, restart_required: false,
+      } satisfies TerminalView;
+    }
+    return new Response(JSON.stringify(data));
+  }));
+
+  render(<SystemPage />);
+  const marketAddress = await screen.findByRole("textbox", { name: "行情地址" });
+  const sourceAddress = screen.getByRole("textbox", { name: "来源地址" });
+  const [saveSource, saveMarket] = screen.getAllByRole("button", { name: "保存地址" });
+  expect(screen.getAllByLabelText("凭据")).toHaveLength(1);
+  expect(screen.getAllByText("凭据未配置")).toHaveLength(1);
+
+  fireEvent.change(sourceAddress, { target: { value: "" } });
+  expect(saveSource).toBeDisabled();
+  fireEvent.change(marketAddress, { target: { value: "" } });
+  expect(saveMarket).toBeEnabled();
+  await act(async () => fireEvent.click(saveMarket));
+  expect(saved).toEqual([{ endpoint: "" }]);
+  expect(screen.getByRole("textbox", { name: "行情地址" })).toHaveValue("");
+  expect(screen.getAllByRole("button", { name: "保存地址" })[1]).toBeDisabled();
 });
 
 it("备份只在进入、创建及手动刷新时读取，校验失败覆盖成功且重新进入不保留结果", async () => {

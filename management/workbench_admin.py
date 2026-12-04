@@ -4,7 +4,7 @@
 
 from collections.abc import Callable
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
 
@@ -68,14 +68,14 @@ def router(
         return settings.update(connection_id, "endpoint", body.endpoint, key, "configure")
 
     @api.put("/connections/{connection_id}/credential", operation_id="set_credential")
-    def credential(connection_id: ConnectionId, body: Credential, key: Key) -> ConnectionView:
+    def credential(connection_id: Literal["gushi"], body: Credential, key: Key) -> ConnectionView:
         value = body.secret.get_secret_value()
-        if not value or connection_id == "eltdx":
-            raise Rejected(Problem("invalid", "凭据为空或连接不使用凭据"))
+        if not value:
+            raise Rejected(Problem("invalid", "凭据不能为空"))
         return settings.update(connection_id, "secret", value, key, "set")
 
     @api.delete("/connections/{connection_id}/credential", operation_id="clear_credential")
-    def clear(connection_id: ConnectionId, key: Key) -> ConnectionView:
+    def clear(connection_id: Literal["gushi"], key: Key) -> ConnectionView:
         return settings.update(connection_id, "secret", "", key, "clear")
 
     @api.get("/status", operation_id="get_status")

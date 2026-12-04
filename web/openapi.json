@@ -547,10 +547,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "gushi",
-                "eltdx"
-              ],
+              "const": "gushi",
               "type": "string",
               "title": "Connection Id"
             }
@@ -672,10 +669,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "gushi",
-                "eltdx"
-              ],
+              "const": "gushi",
               "type": "string",
               "title": "Connection Id"
             }
@@ -10669,7 +10663,7 @@
           "endpoint": {
             "type": "string",
             "title": "Endpoint",
-            "description": "来源、行情地址或终端位置，不含秘密"
+            "description": "不含凭据的 gushi HTTPS 根地址或 eltdx 主机:端口；eltdx 留空使用 SDK 默认主机"
           }
         },
         "additionalProperties": false,
@@ -10685,7 +10679,7 @@
           "endpoint": {
             "type": "string",
             "title": "Endpoint",
-            "description": "来源、行情地址或终端位置，不含秘密"
+            "description": "不含凭据的 gushi HTTPS 根地址或 eltdx 主机:端口；eltdx 留空使用 SDK 默认主机"
           },
           "connection_id": {
             "type": "string",

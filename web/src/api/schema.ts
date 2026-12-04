@@ -1641,7 +1641,7 @@ export interface components {
         ConnectionSettings: {
             /**
              * Endpoint
-             * @description 来源、行情地址或终端位置，不含秘密
+             * @description 不含凭据的 gushi HTTPS 根地址或 eltdx 主机:端口；eltdx 留空使用 SDK 默认主机
              */
             endpoint: string;
         };
@@ -1652,7 +1652,7 @@ export interface components {
         ConnectionView: {
             /**
              * Endpoint
-             * @description 来源、行情地址或终端位置，不含秘密
+             * @description 不含凭据的 gushi HTTPS 根地址或 eltdx 主机:端口；eltdx 留空使用 SDK 默认主机
              */
             endpoint: string;
             /**
@@ -4562,7 +4562,7 @@ export interface operations {
                 "Idempotency-Key": string;
             };
             path: {
-                connection_id: "gushi" | "eltdx";
+                connection_id: "gushi";
             };
             cookie?: never;
         };
@@ -4653,7 +4653,7 @@ export interface operations {
                 "Idempotency-Key": string;
             };
             path: {
-                connection_id: "gushi" | "eltdx";
+                connection_id: "gushi";
             };
             cookie?: never;
         };

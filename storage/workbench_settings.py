@@ -20,7 +20,9 @@ DEFAULTS: dict[ConnectionId, str] = {"gushi": "https://www.gushi.in/quant_api/v1
 
 
 def _endpoint(kind: ConnectionId, value: str) -> bool:
-    if not value or any(ord(c) < 32 for c in value) or any(c in value for c in "@?#"):
+    if not value:
+        return kind == "eltdx"
+    if any(ord(c) < 32 for c in value) or any(c in value for c in "@?#"):
         return False
     if " " in value:
         return False
@@ -54,7 +56,7 @@ class Settings:
                 not isinstance(record, dict)
                 or record.keys() != {"endpoint", "secret"}
                 or not all(isinstance(v, str) for v in record.values())
-                or (record["endpoint"] != default and not _endpoint(name, record["endpoint"]))
+                or not _endpoint(name, record["endpoint"])
             ):
                 raise FormatError("连接位置或凭据格式无效")
         self.document.setdefault("commands", {})

@@ -2,7 +2,7 @@
  * 工作台资源的类型化读取与命令。类型全部来自 OpenAPI 合同生成的 schema.ts。
  */
 import { command, get } from "./client";
-import type { components } from "./schema";
+import type { components, operations } from "./schema";
 
 type S = components["schemas"];
 
@@ -102,9 +102,9 @@ export const api = {
   connections: (signal?: AbortSignal) => get<ConnectionView[]>("/connections", undefined, signal),
   saveConnection: (key: string, id: ConnectionId, endpoint: string) =>
     command<ConnectionView>("PUT", `/connections/${seg(id)}`, key, { endpoint }),
-  setCredential: (key: string, id: ConnectionId, secret: string) =>
+  setCredential: (key: string, id: operations["set_credential"]["parameters"]["path"]["connection_id"], secret: string) =>
     command<ConnectionView>("PUT", `/connections/${seg(id)}/credential`, key, { secret }),
-  clearCredential: (key: string, id: ConnectionId) =>
+  clearCredential: (key: string, id: operations["clear_credential"]["parameters"]["path"]["connection_id"]) =>
     command<ConnectionView>("DELETE", `/connections/${seg(id)}/credential`, key),
   refreshStatus: (key: string) => command<ServiceStatus[]>("POST", "/status/refresh", key),
 

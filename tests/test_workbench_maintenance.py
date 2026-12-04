@@ -93,6 +93,41 @@ def test_refuses_legacy_input_without_writing_inside(tmp_path: Path) -> None:
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
 
 
+def test_eltdx_uses_default_address_without_credentials(tmp_path: Path) -> None:
+    base = "http://127.0.0.1:9001"
+    path = "connections/eltdx"
+    with (
+        open_workbench(tmp_path, port=9001) as app,
+        TestClient(
+            app,
+            base_url=base + "/api/workbench/",
+            client=("127.0.0.1", 3214),
+            headers={"Origin": base, "Idempotency-Key": "set-address"},
+        ) as http,
+    ):
+        initial = next(row for row in http.get("connections").json() if row["connection_id"] == "eltdx")
+        assert initial["endpoint"] == "" and initial["credential_configured"] is False
+        status = next(row for row in http.get("status").json() if row["service"] == "eltdx")
+        assert status["state"] == "unknown"
+
+        explicit = http.put(path, json={"endpoint": "quotes.example.invalid:7709"})
+        assert explicit.status_code == 200 and explicit.json()["endpoint"] == "quotes.example.invalid:7709"
+        credential = f"{path}/credential"
+        for result in (http.put(credential, json={"secret": "private-input"}), http.delete(credential)):
+            assert result.status_code == 422 and result.json()["code"] == "invalid"
+            assert "private-input" not in result.text
+
+        restored = http.put(path, json={"endpoint": ""}, headers={"Idempotency-Key": "restore-default"})
+        assert restored.status_code == 200 and restored.json() == initial
+        assert http.put("connections/gushi", json={"endpoint": ""}).status_code == 422
+
+    with (
+        open_workbench(tmp_path, port=9001) as app,
+        TestClient(app, base_url=base + "/api/workbench/", client=("127.0.0.1", 3214)) as http,
+    ):
+        assert initial in http.get("connections").json()
+
+
 def test_rejects_extra_command_fields_redacts_credentials_and_preserves_bad_backup(tmp_path: Path) -> None:
     base = "http://127.0.0.1:9001"
     live = tmp_path / "live"
