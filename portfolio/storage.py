@@ -34,4 +34,4 @@ def initialize_schema(tx: Connection) -> None:
             id TEXT PRIMARY KEY, body TEXT NOT NULL, status TEXT NOT NULL, confirmed_snapshot TEXT REFERENCES wb_account(id))""",
     ):
         tx.execute(ddl)
-    install_resource_triggers(tx)
+    install_resource_triggers(tx, "wb_posting", "wb_reservation")

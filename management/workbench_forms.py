@@ -273,6 +273,5 @@ class Restored(RestoreTarget):
     已验证并恢复的隔离副本，不表示已切换运行现场。
     """
 
-    restore_id: str = Field(description="本次隔离恢复的稳定身份")
     backup_id: str = Field(description="源备份身份")
     store_id: str = Field(description="已恢复库身份")

@@ -7,28 +7,17 @@ from decimal import Decimal
 from sqlite3 import DatabaseError
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, Header, Request, Response
+from fastapi import APIRouter, FastAPI, Header, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from contracts.common import Problem, Rejected
 from contracts.errors import StorageUnavailable
 
+# 交易命令的请求身份；只有走 ex_command 的交易路由使用。
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1, pattern=r"\S")]
-
-
-async def contract_body(request: Request) -> None:
-    """
-    无正文操作拒绝任何正文；命令身份和字段校验由路由类型执行。
-    """
-    route = request.scope.get("route")
-    if not isinstance(route, APIRoute):
-        return
-    if route.body_field is None and await request.body():
-        raise RequestValidationError([{"loc": ("body",), "msg": "此操作不接受正文", "type": "extra_forbidden"}])
 
 
 def _problem(problem: Problem, status: int) -> JSONResponse:
@@ -44,7 +33,6 @@ def create_http_app(routers: Sequence[APIRouter], port: int) -> FastAPI:
         version="1",
         docs_url=None,
         redoc_url=None,
-        dependencies=[Depends(contract_body)],
         responses={
             code: {"model": Problem, "description": label}
             for code, label in (

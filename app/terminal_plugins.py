@@ -6,7 +6,7 @@ from dataclasses import asdict
 from datetime import timedelta
 from pathlib import Path
 
-from app.terminal_api.loading import load_plugin, normalize_config, validate_plugin
+from app.terminal_api.loading import load_plugin, normalize_config
 from app.terminal_api.plugin import TerminalPlugin
 from app.terminal_api.session import ManagedSession
 from contracts.common import Clock, Problem, Rejected
@@ -84,7 +84,6 @@ class TerminalPlugins:
                 self.reason = "终端插件配置不完整或会话创建失败，请检查设置后重启"
 
     def _register(self, identity: str, plugin: type[TerminalPlugin]) -> None:
-        validate_plugin(plugin, identity)
         if identity in self.plugins:
             raise ValueError("插件身份重复")
         fields = tuple(TerminalField.model_validate(asdict(field)) for field in plugin.fields)
@@ -101,7 +100,7 @@ class TerminalPlugins:
             )
         )
 
-    def configure(self, configuration: TerminalConfiguration, key: str) -> TerminalView:
+    def configure(self, configuration: TerminalConfiguration) -> TerminalView:
         """
         插件校验后保存配置；不热替换已加载的会话。
         """
@@ -110,8 +109,8 @@ class TerminalPlugins:
             configuration = configuration.model_copy(update={"values": normalize_config(plugin, configuration.values)})
         except Exception as exc:
             raise Rejected(Problem("invalid", "终端配置无效，请按插件字段说明填写")) from exc
-        receipt = self.settings.configure_terminal(configuration, key)
-        return self.view().model_copy(update={"configuration": receipt})
+        self.settings.configure_terminal(configuration)
+        return self.view()
 
     def connect(self) -> TerminalView:
         """

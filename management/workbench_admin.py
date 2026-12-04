@@ -22,7 +22,6 @@ from management.workbench_forms import (
     TerminalConfiguration,
     TerminalView,
 )
-from management.workbench_http import Key
 from market.calendar import XshgCalendar
 from market.sources import BEIJING
 from storage.workbench_backups import Backups
@@ -54,29 +53,29 @@ def router(
         return terminal.view()
 
     @api.put("/terminal", operation_id="configure_terminal")
-    def configure_terminal(body: TerminalConfiguration, key: Key) -> TerminalView:
-        return terminal.configure(body, key)
+    def configure_terminal(body: TerminalConfiguration) -> TerminalView:
+        return terminal.configure(body)
 
     @api.post("/terminal/connect", operation_id="connect_terminal")
-    def connect_terminal(key: Key) -> TerminalView:
+    def connect_terminal() -> TerminalView:
         terminal.connect()
         reconcile()
         return terminal.view()
 
     @api.put("/connections/{connection_id}", operation_id="configure_connection")
-    def configure(connection_id: ConnectionId, body: ConnectionSettings, key: Key) -> ConnectionView:
-        return settings.update(connection_id, "endpoint", body.endpoint, key, "configure")
+    def configure(connection_id: ConnectionId, body: ConnectionSettings) -> ConnectionView:
+        return settings.update(connection_id, "endpoint", body.endpoint)
 
     @api.put("/connections/{connection_id}/credential", operation_id="set_credential")
-    def credential(connection_id: ConnectionId, body: Credential, key: Key) -> ConnectionView:
+    def credential(connection_id: ConnectionId, body: Credential) -> ConnectionView:
         value = body.secret.get_secret_value()
         if not value or connection_id == "eltdx":
             raise Rejected(Problem("invalid", "凭据为空或连接不使用凭据"))
-        return settings.update(connection_id, "secret", value, key, "set")
+        return settings.update(connection_id, "secret", value)
 
     @api.delete("/connections/{connection_id}/credential", operation_id="clear_credential")
-    def clear(connection_id: ConnectionId, key: Key) -> ConnectionView:
-        return settings.update(connection_id, "secret", "", key, "clear")
+    def clear(connection_id: ConnectionId) -> ConnectionView:
+        return settings.update(connection_id, "secret", "")
 
     @api.get("/status", operation_id="get_status")
     def status() -> tuple[ServiceStatus, ...]:
@@ -119,7 +118,7 @@ def router(
         return (*rows, terminal.status(), *worker_status())
 
     @api.post("/status/refresh", operation_id="refresh_status")
-    def refresh_status(key: Key) -> tuple[ServiceStatus, ...]:
+    def refresh_status() -> tuple[ServiceStatus, ...]:
         return status()
 
     @api.get("/backups", operation_id="list_backups")
@@ -130,15 +129,15 @@ def router(
         return Page(rows, total, clock.now())
 
     @api.post("/backups", operation_id="create_backup")
-    def create(key: Key) -> Backup:
-        return backups.create(key)
+    def create() -> Backup:
+        return backups.create()
 
     @api.post("/backups/{backup_id}/verify", operation_id="verify_backup")
-    def verify(backup_id: str, key: Key) -> Backup:
+    def verify(backup_id: str) -> Backup:
         return backups.verify(backup_id)
 
     @api.post("/backups/{backup_id}/restore", operation_id="restore_backup")
-    def restore(backup_id: str, body: RestoreTarget, key: Key) -> Restored:
-        return backups.restore(backup_id, body.directory, key)
+    def restore(backup_id: str, body: RestoreTarget) -> Restored:
+        return backups.restore(backup_id, body.directory)
 
     return api

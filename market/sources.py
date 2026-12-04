@@ -96,8 +96,6 @@ class GushiSources:
                 [self._endpoint, token, "publication/1", sorted(_BATCHED), _POLL_SECONDS, _READ_SECONDS]
             ).encode()
         ).hexdigest()
-        with uow.write() as tx:
-            source_store.create_tables(tx)
 
     def strategies(self, deadline: datetime) -> tuple[Strategy, ...]:
         """
