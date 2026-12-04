@@ -1891,31 +1891,55 @@ export interface components {
         };
         /**
          * FeeRule
-         * @description 费率均为成交额比例（0.001=千一），最低佣金为元；同原单累计计算、分位四舍五入。
+         * @description A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。
          */
         "FeeRule-Input": {
-            /** Commission Rate */
+            /**
+             * Commission Rate
+             * @description 买卖双向的佣金费率，按成交金额的比例填写
+             */
             commission_rate: number | string;
-            /** Minimum Commission */
+            /**
+             * Minimum Commission
+             * @description 每笔委托的最低佣金，单位元
+             */
             minimum_commission: number | string;
-            /** Buy Tax Rate */
-            buy_tax_rate: number | string;
-            /** Sell Tax Rate */
-            sell_tax_rate: number | string;
+            /**
+             * Transfer Fee Rate
+             * @description 买卖双向的过户费率，按成交金额的比例填写
+             */
+            transfer_fee_rate: number | string;
+            /**
+             * Stamp Tax Rate
+             * @description 仅卖出收取的证券交易印花税率，按成交金额的比例填写
+             */
+            stamp_tax_rate: number | string;
         };
         /**
          * FeeRule
-         * @description 费率均为成交额比例（0.001=千一），最低佣金为元；同原单累计计算、分位四舍五入。
+         * @description A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。
          */
         "FeeRule-Output": {
-            /** Commission Rate */
+            /**
+             * Commission Rate
+             * @description 买卖双向的佣金费率，按成交金额的比例填写
+             */
             commission_rate: string;
-            /** Minimum Commission */
+            /**
+             * Minimum Commission
+             * @description 每笔委托的最低佣金，单位元
+             */
             minimum_commission: string;
-            /** Buy Tax Rate */
-            buy_tax_rate: string;
-            /** Sell Tax Rate */
-            sell_tax_rate: string;
+            /**
+             * Transfer Fee Rate
+             * @description 买卖双向的过户费率，按成交金额的比例填写
+             */
+            transfer_fee_rate: string;
+            /**
+             * Stamp Tax Rate
+             * @description 仅卖出收取的证券交易印花税率，按成交金额的比例填写
+             */
+            stamp_tax_rate: string;
         };
         /**
          * Fill

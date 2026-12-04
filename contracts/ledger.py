@@ -89,13 +89,13 @@ class Lot:
 @dataclass(frozen=True)
 class FeeRule:
     """
-    费率均为成交额比例（0.001=千一），最低佣金为元；同原单累计计算、分位四舍五入。
+    A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。
     """
 
-    commission_rate: Decimal
-    minimum_commission: Decimal
-    buy_tax_rate: Decimal
-    sell_tax_rate: Decimal
+    commission_rate: Annotated[Decimal, Field(description="买卖双向的佣金费率，按成交金额的比例填写")]
+    minimum_commission: Annotated[Decimal, Field(description="每笔委托的最低佣金，单位元")]
+    transfer_fee_rate: Annotated[Decimal, Field(description="买卖双向的过户费率，按成交金额的比例填写")]
+    stamp_tax_rate: Annotated[Decimal, Field(description="仅卖出收取的证券交易印花税率，按成交金额的比例填写")]
 
 
 @dataclass(frozen=True)

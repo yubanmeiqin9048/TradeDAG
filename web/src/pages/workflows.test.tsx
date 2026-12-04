@@ -535,7 +535,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
       limit_price: "10",
       shares: 100,
       estimated_fee: "5",
-      fee_rule: { commission_rate: "0", minimum_commission: "5", buy_tax_rate: "0", sell_tax_rate: "0" },
+      fee_rule: { commission_rate: "0", minimum_commission: "5", transfer_fee_rate: "0", stamp_tax_rate: "0" },
       rule: RULE,
       input_ids: [],
       deadline: RUN.deadline,

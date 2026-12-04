@@ -11142,7 +11142,8 @@
                 "type": "string"
               }
             ],
-            "title": "Commission Rate"
+            "title": "Commission Rate",
+            "description": "买卖双向的佣金费率，按成交金额的比例填写"
           },
           "minimum_commission": {
             "anyOf": [
@@ -11153,9 +11154,10 @@
                 "type": "string"
               }
             ],
-            "title": "Minimum Commission"
+            "title": "Minimum Commission",
+            "description": "每笔委托的最低佣金，单位元"
           },
-          "buy_tax_rate": {
+          "transfer_fee_rate": {
             "anyOf": [
               {
                 "type": "number"
@@ -11164,9 +11166,10 @@
                 "type": "string"
               }
             ],
-            "title": "Buy Tax Rate"
+            "title": "Transfer Fee Rate",
+            "description": "买卖双向的过户费率，按成交金额的比例填写"
           },
-          "sell_tax_rate": {
+          "stamp_tax_rate": {
             "anyOf": [
               {
                 "type": "number"
@@ -11175,7 +11178,8 @@
                 "type": "string"
               }
             ],
-            "title": "Sell Tax Rate"
+            "title": "Stamp Tax Rate",
+            "description": "仅卖出收取的证券交易印花税率，按成交金额的比例填写"
           }
         },
         "additionalProperties": false,
@@ -11183,29 +11187,33 @@
         "required": [
           "commission_rate",
           "minimum_commission",
-          "buy_tax_rate",
-          "sell_tax_rate"
+          "transfer_fee_rate",
+          "stamp_tax_rate"
         ],
         "title": "FeeRule",
-        "description": "费率均为成交额比例（0.001=千一），最低佣金为元；同原单累计计算、分位四舍五入。"
+        "description": "A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。"
       },
       "FeeRule-Output": {
         "properties": {
           "commission_rate": {
             "type": "string",
-            "title": "Commission Rate"
+            "title": "Commission Rate",
+            "description": "买卖双向的佣金费率，按成交金额的比例填写"
           },
           "minimum_commission": {
             "type": "string",
-            "title": "Minimum Commission"
+            "title": "Minimum Commission",
+            "description": "每笔委托的最低佣金，单位元"
           },
-          "buy_tax_rate": {
+          "transfer_fee_rate": {
             "type": "string",
-            "title": "Buy Tax Rate"
+            "title": "Transfer Fee Rate",
+            "description": "买卖双向的过户费率，按成交金额的比例填写"
           },
-          "sell_tax_rate": {
+          "stamp_tax_rate": {
             "type": "string",
-            "title": "Sell Tax Rate"
+            "title": "Stamp Tax Rate",
+            "description": "仅卖出收取的证券交易印花税率，按成交金额的比例填写"
           }
         },
         "additionalProperties": false,
@@ -11213,11 +11221,11 @@
         "required": [
           "commission_rate",
           "minimum_commission",
-          "buy_tax_rate",
-          "sell_tax_rate"
+          "transfer_fee_rate",
+          "stamp_tax_rate"
         ],
         "title": "FeeRule",
-        "description": "费率均为成交额比例（0.001=千一），最低佣金为元；同原单累计计算、分位四舍五入。"
+        "description": "A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。"
       },
       "Fill-Input": {
         "properties": {

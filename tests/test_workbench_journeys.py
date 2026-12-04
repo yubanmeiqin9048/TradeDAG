@@ -115,11 +115,14 @@ class Scene:
         return response.json()
 
     def setup_unit(self, name, cash, lots=()):
-        self.call(
-            "PUT",
-            "account/fee-rule",
-            {"commission_rate": "0.001", "minimum_commission": "5", "buy_tax_rate": "0", "sell_tax_rate": "0.001"},
-        )
+        fee_rule = {
+            "commission_rate": "0.001",
+            "minimum_commission": "5",
+            "transfer_fee_rate": "0",
+            "stamp_tax_rate": "0.001",
+        }
+        assert self.call("PUT", "account/fee-rule", fee_rule) == fee_rule
+        assert self.call("GET", "account/fee-rule") == fee_rule
         unit = self.call("POST", "units", {"name": name, "max_holdings": 2, "allocation": "equal_batch"})["unit_id"]
         account = self.call("POST", "account/refresh")
         aid = self.call(

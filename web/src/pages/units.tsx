@@ -1,7 +1,7 @@
 /**
  * 交易单元：顶部账户概览（账户快照、未分配资产、待核对差异）；单元列表与创建；
  * 选中单元的配置、持仓、持仓批次、预占；把未分配资产归属到单元（预览后确认）。
- * 列表底部两个账户级条目：未分配资产、费用规则（对所有单元生效）。
+ * 列表底部两个账户级条目：未分配资产、A 股交易费用（对本账户所有交易单元生效）。
  */
 import { Archive, Plus, RefreshCw, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -23,7 +23,7 @@ type Poll<T> = { data: T | undefined; error: ApiError | undefined; loading: bool
 
 /** 左侧列表里「未分配资产」条目的选中值。 */
 const UNASSIGNED = "__unassigned__";
-/** 左侧列表里「费用规则」条目的选中值。 */
+/** 左侧列表里「A 股交易费用」条目的选中值。 */
 const FEE = "__fee__";
 
 /** 账户级条目的按钮样式。 */
@@ -161,13 +161,13 @@ export function UnitsPage() {
         </button>
         <button onClick={() => setSelected(FEE)} aria-current={viewingFee || undefined} className={entryClass(viewingFee)}>
           <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-body">费用规则</span>
+            <span className="text-xs font-medium text-body">A 股交易费用</span>
             {feeMissing && <Badge tone="warn">未配置</Badge>}
             <span className="ml-auto font-mono text-2xs text-faint">
               {fee.data ? (
                 <>
                   佣金 <b className="font-semibold text-foreground">{fee.data.commission_rate}</b>
-                  {" · "}最低 <b className="font-semibold text-foreground">{fee.data.minimum_commission}</b>
+                  {" · "}最低 <b className="font-semibold text-foreground">{fee.data.minimum_commission}</b> 元
                 </>
               ) : (
                 "—"
@@ -187,8 +187,8 @@ export function UnitsPage() {
           <FeeCard key={JSON.stringify(fee.data ?? null)} rule={fee.data} onSaved={fee.refresh} />
         ) : (
           <Card>
-            <CardHeader title="费用规则" />
-            <Status poll={fee} empty="尚无费用规则" count={undefined} />
+            <CardHeader title="A 股交易费用" />
+            <Status poll={fee} empty="尚无 A 股交易费用" count={undefined} />
           </Card>
         )
       ) : current ? (
@@ -208,7 +208,7 @@ function ExternalTrades({ units }: { units: Unit[] }) {
   const trades = usePoll((signal) => api.externalTrades({ offset, limit: 50 }, signal), [offset]);
   return (
     <Card>
-      <CardHeader title="人工成交归属" hint="费用按账户规则累计计算，非券商实际收费；每笔分摊入账后固定" />
+      <CardHeader title="人工成交归属" hint="费用按账户 A 股交易费用规则累计计算，非券商实际收费；每笔分摊入账后固定" />
       <Table head={["成交时间 / 编号", "证券 / 方向", "归属", "股数", "金额", "规则计算费用", "现金变化"]} rows={
         (trades.data?.items ?? []).flatMap((trade) => trade.allocations.map((part) => [
           `${beijingDateTime(trade.occurred_at)} / ${trade.fill_id}`,
@@ -686,16 +686,16 @@ function AllocationCard({
   );
 }
 
-const FEE_FIELDS: [keyof FeeRule, string, string][] = [
-  ["commission_rate", "佣金费率", "小数，如 0.00025"],
-  ["minimum_commission", "最低佣金", "元"],
-  ["buy_tax_rate", "买入税率", "小数"],
-  ["sell_tax_rate", "卖出税率", "小数，如 0.0005"],
+const FEE_FIELDS: [keyof FeeRule, string, string, string][] = [
+  ["commission_rate", "佣金费率", "买卖双向 · 小数", "如 0.00025"],
+  ["minimum_commission", "最低佣金（元）", "每笔委托", "如 5"],
+  ["transfer_fee_rate", "过户费率", "买卖双向 · 小数", "如 0.00001"],
+  ["stamp_tax_rate", "印花税率", "仅卖出 · 小数", "如 0.0005"],
 ];
 
-const EMPTY_FEE: FeeRule = { commission_rate: "", minimum_commission: "", buy_tax_rate: "", sell_tax_rate: "" };
+const EMPTY_FEE: FeeRule = { commission_rate: "", minimum_commission: "", transfer_fee_rate: "", stamp_tax_rate: "" };
 
-/** 费用规则：账户级，对所有交易单元生效。 */
+/** A 股交易费用：账户级，对本账户所有交易单元生效。 */
 function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved: () => void }) {
   const base = rule ?? EMPTY_FEE;
   const [draft, setDraft] = useState<FeeRule>(base);
@@ -706,8 +706,8 @@ function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved: () => 
   return (
     <Card>
       <CardHeader
-        title="费用规则"
-        hint="对所有交易单元生效；用于预估费用与成交后的费用计算，按十进制保存"
+        title="A 股交易费用"
+        hint="对本账户所有交易单元生效；用于预估与成交入账，按原单累计成交金额计算、各项分别四舍五入到分"
         aside={!rule && <Badge tone="warn">未配置</Badge>}
       />
       <form
@@ -719,7 +719,7 @@ function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved: () => 
         }}
       >
         <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 xl:grid-cols-4">
-          {FEE_FIELDS.map(([k, label, hint]) => (
+          {FEE_FIELDS.map(([k, label, hint, example]) => (
             <label key={k} className="flex flex-col gap-1">
               <span className="flex justify-between text-2xs text-faint">
                 {label}
@@ -728,6 +728,7 @@ function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved: () => 
               <Input
                 inputMode="decimal"
                 className="font-mono"
+                placeholder={example}
                 value={draft[k]}
                 onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
               />
@@ -741,7 +742,7 @@ function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved: () => 
             还原
           </Button>
           <Button type="submit" variant="primary" disabled={!dirty || !valid || save.pending}>
-            {save.pending ? "保存中…" : "保存费用规则"}
+            {save.pending ? "保存中…" : "保存 A 股交易费用"}
           </Button>
         </div>
       </form>

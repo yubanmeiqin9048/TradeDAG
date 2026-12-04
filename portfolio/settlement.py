@@ -25,7 +25,7 @@ def check_rule(rule: FeeRule) -> None:
     """
     费率和最低佣金均为有限非负数，不从终端猜测收费口径。
     """
-    values = (rule.commission_rate, rule.minimum_commission, rule.buy_tax_rate, rule.sell_tax_rate)
+    values = (rule.commission_rate, rule.minimum_commission, rule.transfer_fee_rate, rule.stamp_tax_rate)
     if any(not v.is_finite() or v < 0 for v in values):
         raise Rejected(Problem("invalid", "费用规则必须为有限非负数"))
 
@@ -181,7 +181,7 @@ class Settlement(Book):
 
     def cumulative_fee(self, rule: FeeRule, side: Side, amount: Decimal) -> Decimal:
         """
-        零成交无费用；累计佣金取最低值后与方向税费分别按半分向上舍入，最后相加。
+        零成交不收费；按原单累计成交金额计算，佣金取最低值，各费用项分别四舍五入到分。
         """
         check_rule(rule)
         if not amount.is_finite() or amount < 0 or side not in ("buy", "sell"):
@@ -189,8 +189,13 @@ class Settlement(Book):
         if not amount:
             return ZERO
         commission = max(rule.minimum_commission, amount * rule.commission_rate)
-        tax = amount * (rule.buy_tax_rate if side == "buy" else rule.sell_tax_rate)
-        return commission.quantize(CENT, rounding=ROUND_HALF_UP) + tax.quantize(CENT, rounding=ROUND_HALF_UP)
+        transfer_fee = amount * rule.transfer_fee_rate
+        stamp_tax = amount * rule.stamp_tax_rate if side == "sell" else ZERO
+        return (
+            commission.quantize(CENT, rounding=ROUND_HALF_UP)
+            + transfer_fee.quantize(CENT, rounding=ROUND_HALF_UP)
+            + stamp_tax.quantize(CENT, rounding=ROUND_HALF_UP)
+        )
 
     def release_remainder(self, tx: Connection, order_id: str) -> None:
         """

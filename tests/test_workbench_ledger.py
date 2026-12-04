@@ -182,11 +182,12 @@ def test_fixed_buy_fees_partial_fills_rollback_and_repeat(desk):
     ledger, db, facts = desk
     uid = ledger.create_unit(CONFIG, "u").unit_id
     allocate(ledger, uid, 4000)
-    p = plan(uid)
-    ledger.set_fee_rule(RULE, "initial")
+    rule = replace(RULE, transfer_fee_rate=D("0.00001"), stamp_tax_rate=D("0.0005"))
+    p = replace(plan(uid, fee="6.03"), fee_rule=rule)
+    ledger.set_fee_rule(rule, "initial")
     with db.write() as tx:
         ledger.reserve(tx, "o", p, facts.snapshot)
-    ledger.set_fee_rule(replace(RULE, minimum_commission=D(50)), "changed")
+    ledger.set_fee_rule(replace(rule, minimum_commission=D(50)), "changed")
     one = Fill("f1", "o", "ext", NOW.date(), 100, D(900))
     two = Fill("f2", "o", "ext", NOW.date(), 200, D(1900))
     with pytest.raises(RuntimeError), db.write() as tx:
@@ -199,13 +200,22 @@ def test_fixed_buy_fees_partial_fills_rollback_and_repeat(desk):
         ledger.apply_fill(tx, p, one, D(0))
         ledger.apply_fill(tx, p, one, D(0))
         unit = ledger.get_unit(tx, uid)
-        assert (unit.cash, unit.reserved_cash, unit.occupied_slots) == (D(3095), D("2000.80"), 1)
+        assert (unit.cash, unit.reserved_cash, unit.occupied_slots) == (D("3094.99"), D("2000.82"), 1)
         ledger.apply_fill(tx, p, two, D(900))
-        assert ledger.get_unit(tx, uid).cash == D("1194.40")
+        assert ledger.get_unit(tx, uid).cash == D("1194.37")
         assert ledger.reservations(tx, ())[0].status == "consumed"
-        assert [lot.remaining_fee for lot in ledger.lots(tx, (uid,))] == [5, D("0.60")]
+        assert [lot.remaining_fee for lot in ledger.lots(tx, (uid,))] == [D("5.01"), D("0.62")]
         assert ledger.positions(tx, (uid,))[0].sellable_shares == 0
-        assert ledger.cumulative_fee(RULE, "sell", D("2502.50")) == D("7.51")
+
+
+def test_a_share_fees_round_each_component_before_adding(desk):
+    ledger, _, _ = desk
+    rule = FeeRule(D("0.0000741"), D(5), D("0.00001"), D("0.0005"))
+    assert ledger.cumulative_fee(rule, "sell", D(0)) == 0
+    assert ledger.cumulative_fee(rule, "buy", D(499)) == D("5.00")
+    assert ledger.cumulative_fee(rule, "sell", D(499)) == D("5.25")
+    assert ledger.cumulative_fee(rule, "buy", D(500)) == D("5.01")
+    assert ledger.cumulative_fee(rule, "sell", D(500)) == D("5.26")
 
 
 def test_terminal_fill_can_replay_but_new_fact_cannot_spend_released_assets(desk):
