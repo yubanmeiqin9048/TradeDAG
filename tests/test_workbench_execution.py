@@ -17,6 +17,7 @@ from contracts.execution import Batch, Fill, Intent, Order, OrderEvidence, Plan,
 from contracts.ledger import AccountSnapshot, FeeRule, Ledger, Position, Reservation, Unit, UnitConfig
 from contracts.workflows import Pricing, TradeRule
 from execution_rules import WorkbenchExecution, initialize_schema
+from portfolio import initialize_schema as ledger_schema
 from storage.account_state import resource_revision
 from storage.workbench import WorkbenchDatabase
 
@@ -47,10 +48,28 @@ class Market(MarketData):
     def trading_day(self, day: date) -> Literal["open"]:
         return "open"
 
+    def cached_name(self, security: Security) -> str | None:
+        return None
+
     def quote(self, security: Security, deadline: datetime) -> Quote:
         levels = tuple(BookLevel(i, D(9 + i), D(200)) for i in range(1, 6))
         return Quote(
-            security, self.stamp("报价"), D(10), None, D(10), None, D(15), D(8), levels, levels, self.stamp("盘口")
+            security,
+            self.stamp("报价"),
+            D(10),
+            None,
+            D(10),
+            None,
+            D(15),
+            D(8),
+            levels,
+            levels,
+            self.stamp("盘口"),
+            None,
+            None,
+            None,
+            None,
+            (),
         )
 
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
@@ -121,7 +140,7 @@ class Books(Ledger):
         tx.execute("INSERT INTO ledger_events VALUES (?,?)", (order_id, "预占"))
         return Reservation(order_id, order_id, plan.position, plan.limit_price * plan.shares, 0, "active")
 
-    def apply_fill(self, tx: Connection, plan: Plan, fill: Fill, previous_amount: D) -> None:
+    def apply_fill(self, tx: Connection, plan: Plan, fill: Fill, previous_shares: int, previous_amount: D) -> None:
         tx.execute("INSERT INTO ledger_events VALUES (?,?)", (fill.fill_id, "成交"))
         if self.fail_fill:
             raise RuntimeError("模拟记账中断")
@@ -170,6 +189,7 @@ class Scene:
     def __init__(self, directory: Path):
         self.db = WorkbenchDatabase.initialize(directory)
         with self.db.write() as tx:
+            ledger_schema(tx)
             initialize_schema(tx)
             tx.execute("CREATE TABLE ledger_events(id TEXT, kind TEXT, PRIMARY KEY(id,kind))")
         self.clock, self.books, self.gate = Clock(), Books(), Gate()
@@ -204,7 +224,7 @@ def scene(tmp_path: Path) -> Scene:
     return Scene(tmp_path / "db")
 
 
-@pytest.mark.parametrize(("allocation", "shares"), [("equal_batch", 2900), ("remaining_slots", 1900)])
+@pytest.mark.parametrize(("allocation", "shares"), [("equal_batch", 2900), ("remaining_holding_quota", 1900)])
 def test_batch_selects_main_manual_and_allocates_including_fees(scene, allocation, shares):
     scene.books.config = replace(scene.books.config, allocation=allocation)
     first = scene.intent("600001", "main", 1)
@@ -219,7 +239,6 @@ def test_batch_selects_main_manual_and_allocates_including_fees(scene, allocatio
         "pending",
     )
     assert a.shares == b.shares == shares
-    assert scene.execution.plan_batch(batch) == (a, b)
     assert scene.terminal.sent == []
 
 

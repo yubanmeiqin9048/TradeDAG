@@ -15,7 +15,7 @@ from execution_rules import WorkbenchExecution
 from execution_rules.store import FILLS
 from execution_rules.terminal import WorkbenchTerminal
 from management.workbench_forms import Allocation
-from portfolio import WorkbenchLedger, initialize_schema
+from portfolio import WorkbenchLedger
 from tests.terminal_fake import Control, OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_workbench_execution import Scene
 
@@ -136,8 +136,6 @@ def test_matching_contract_from_different_account_is_not_evidence(tmp_path: Path
 @pytest.fixture
 def original(tmp_path):
     scene = Scene(tmp_path / "db")
-    with scene.db.write() as tx:
-        initialize_schema(tx)
     control = Control(scene.clock)
     terminal = WorkbenchTerminal(
         scene.db,
@@ -155,12 +153,12 @@ def original(tmp_path):
         collect_account=lambda: (),
         account_submission_check=lambda tx, plan: None,
     )
-    unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"), "create")
-    ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(0)), "fees")
+    unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"))
+    ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(0)))
     alloc = Allocation(
         unit_id=unit.unit_id, account_snapshot_id=ledger.account_snapshot().account_snapshot_id, cash=D(2005), lots=()
     )
-    ledger.confirm_allocation(ledger.preview_allocation(alloc, "preview").allocation_id, "confirm")
+    ledger.confirm_allocation(ledger.preview_allocation(alloc).allocation_id)
     i = scene.intent("600001", "n", 1)
     (p,) = ex.plan_batch(Batch("b", "w", "r", (replace(i, position=replace(i.position, unit_id=unit.unit_id)),)))
     assert p.shares == 200
@@ -284,13 +282,45 @@ def test_inconsistent_partial_amount_preserves_cash_and_reservation(original, ma
         assert (u.cash, u.reserved_cash, ledger.positions(tx, ())) == (2005, 2005, ())
 
 
-def test_native_account_keeps_ineligible_holdings_visible(original, monkeypatch):
-    scene, control, ledger, *_ = original
+@pytest.mark.parametrize("case", ["sellable_exceeds_total", "duplicate_position", "buy_freeze_with_shares"])
+def test_account_boundary_rejects_inconsistent_plugin_facts(original, monkeypatch, case):
+    """
+    插件持仓与逐单冻结只在终端适配边界校验一次，账本计算不再重验。
+    """
     from datetime import timedelta
 
+    from app.terminal_api.plugin import OrderFreeze
+    from contracts.common import Rejected
+
+    scene, control, ledger, *_ = original
     scene.clock.at += timedelta(seconds=6)
-    control.holdings = (position_fact("689009", "SH", 100, 100), position_fact("510300", "SH", 200, 200))
-    assert {h.security.code for h in ledger.unassigned_assets().holdings} == {"689009", "510300"}
+    if case == "sellable_exceeds_total":
+        control.holdings = (position_fact("600001", "SH", 100, 200),)
+    elif case == "duplicate_position":
+        control.holdings = (position_fact("600001", "SH", 100, 100),) * 2
+    else:
+        frozen = order_fact(
+            "600001",
+            "SH",
+            "买入",
+            "0007",
+            "20261120",
+            quantity="200",
+            filled="0",
+            price="10.00",
+            status="已报",
+            cancelled="0",
+            amount="0",
+        )
+        account = OfflinePlugin.account
+        monkeypatch.setattr(
+            OfflinePlugin,
+            "account",
+            lambda self, context: replace(account(self, context), freezes=(OrderFreeze(frozen, D(0), 100),)),
+        )
+    with pytest.raises(Rejected) as rejected:
+        ledger.refresh_account()
+    assert rejected.value.problem.code == "insufficient_evidence"
 
 
 def test_cancelled_remainder_uses_final_quantity_money_and_deduplicated_details(original):

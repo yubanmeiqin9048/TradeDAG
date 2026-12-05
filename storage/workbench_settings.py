@@ -1,8 +1,7 @@
 """
-本机连接配置与命令收据；凭据只写入配对配置，不进入业务库和管理视图。
+本机连接配置；凭据只写入配对配置，不进入业务库和管理视图。
 """
 
-import hashlib
 import json
 import os
 import re
@@ -39,29 +38,18 @@ def _endpoint(kind: ConnectionId, value: str) -> bool:
 class Settings:
     """
     配置与备份共用进程锁，整份原子替换；新连接仅在下次启动统一装配。
+    配置文件只由初始化和本类写入，加载时只校验一次终端配置。
     """
 
     def __init__(self, db: WorkbenchDatabase) -> None:
         self.path = db.directory / CONFIG_NAME
         self.lock = RLock()
         self.document: dict[str, Any] = json.loads(self.path.read_text(encoding="utf-8"))
-        if self.document.keys() - {"format", "store_id", "connections", "commands", "terminal"}:
-            raise FormatError("配置含不支持的字段")
         connections = self.document.setdefault("connections", {})
-        if not isinstance(connections, dict) or connections.keys() - DEFAULTS.keys():
-            raise FormatError("不支持的连接配置")
         for name, default in DEFAULTS.items():
-            record = connections.setdefault(name, {"endpoint": default, "secret": ""})
-            if (
-                not isinstance(record, dict)
-                or record.keys() != {"endpoint", "secret"}
-                or not all(isinstance(v, str) for v in record.values())
-                or not _endpoint(name, record["endpoint"])
-            ):
-                raise FormatError("连接位置或凭据格式无效")
-        self.document.setdefault("commands", {})
+            connections.setdefault(name, {"endpoint": default, "secret": ""})
         try:
-            TerminalConfiguration.model_validate(self.document["terminal"])
+            self._terminal = TerminalConfiguration.model_validate(self.document["terminal"])
         except (KeyError, ValueError) as exc:
             raise FormatError("终端插件配置格式无效") from exc
 
@@ -70,24 +58,17 @@ class Settings:
         返回已保存的插件选择与配置；运行会话在重启后采用。
         """
         with self.lock:
-            return TerminalConfiguration.model_validate(self.document["terminal"])
+            return self._terminal
 
-    def configure_terminal(self, configuration: TerminalConfiguration, key: str) -> TerminalConfiguration:
+    def configure_terminal(self, configuration: TerminalConfiguration) -> TerminalConfiguration:
         """
-        原子保存已由插件校验的配置；同一命令不能改变内容。
+        原子保存已由插件校验的配置；重复保存相同内容结果不变。
         """
         with self.lock:
-            scope = json.dumps(["terminal", key])
-            value = configuration.model_dump()
-            previous = self.document["commands"].get(scope)
-            if previous is not None:
-                if previous != value:
-                    raise Rejected(Problem("busy", "同一命令身份对应不同终端配置"))
-                return TerminalConfiguration.model_validate(previous)
             updated = json.loads(json.dumps(self.document))
-            updated["terminal"] = value
-            updated["commands"][scope] = value
+            updated["terminal"] = configuration.model_dump()
             self._save(updated)
+            self._terminal = configuration
             return configuration
 
     def _save(self, updated: dict[str, Any]) -> None:
@@ -114,29 +95,14 @@ class Settings:
         endpoint, secret = self.parameters(kind)
         return ConnectionView(connection_id=kind, endpoint=endpoint, credential_configured=bool(secret))
 
-    def update(
-        self, kind: ConnectionId, field: Literal["endpoint", "secret"], value: str, key: str, action: str
-    ) -> ConnectionView:
+    def update(self, kind: ConnectionId, field: Literal["endpoint", "secret"], value: str) -> ConnectionView:
         """
-        同操作重放返回原结果；命令收据不保存旧凭据。
+        校验连接位置后原子覆盖写入；重复提交相同设置结果不变。
         """
         if field == "endpoint" and not _endpoint(kind, value):
             raise Rejected(Problem("invalid", "连接位置不合法或含凭据"))
         with self.lock:
-            scope = json.dumps([action, kind, key])
-            commands = self.document["commands"]
-            salt = commands[scope][0] if scope in commands else uuid4().hex
-            digest = hashlib.pbkdf2_hmac("sha256", value.encode(), salt.encode(), 100000).hex()
-            if scope in commands:
-                if digest != commands[scope][1]:
-                    raise Rejected(Problem("busy", "同一命令身份对应不同设置"))
-                return ConnectionView.model_validate(commands[scope][2])
             updated = json.loads(json.dumps(self.document))
-            entry = updated["connections"][kind]
-            entry[field] = value
-            result = ConnectionView(
-                connection_id=kind, endpoint=entry["endpoint"], credential_configured=bool(entry["secret"])
-            )
-            updated["commands"][scope] = [salt, digest, result.model_dump()]
+            updated["connections"][kind][field] = value
             self._save(updated)
-            return result
+        return self.view(kind)

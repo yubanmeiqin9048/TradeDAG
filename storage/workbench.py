@@ -13,7 +13,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from .account_state import initialize_account_state
-from .workbench_revisions import ChangeTopic, change_revisions, install_change_tracking
+from .workbench_revisions import ChangeTopic, change_revisions
 
 CONFIG_FORMAT = "trading.workbench.config/2"
 BACKUP_FORMAT = "trading.workbench.backup/1"
@@ -70,7 +70,6 @@ class WorkbenchDatabase:
             initialize_account_state(connection)
             if schema is not None:
                 schema(connection)
-            install_change_tracking(connection)
         with (directory / CONFIG_NAME).open("x", encoding="utf-8") as config:
             json.dump(
                 {
@@ -103,7 +102,7 @@ class WorkbenchDatabase:
     @contextmanager
     def write(self) -> Generator[sqlite3.Connection]:
         """
-        在校验前取得写入权，正常退出提交；异常回滚。参与方只执行 SQL，不自行提交。
+        取得写入权，正常退出提交；异常回滚。参与方只执行 SQL，不自行提交。库身份只在 open 时验证。
         """
         uri = (self.directory / DATABASE_NAME).as_uri()
         change = self.on_change
@@ -111,7 +110,6 @@ class WorkbenchDatabase:
             tx.execute("PRAGMA foreign_keys=ON")
             tx.execute("PRAGMA synchronous=FULL")
             tx.execute("BEGIN IMMEDIATE")
-            _verify_identity(tx, self.store_id)
             before = change_revisions(tx) if change is not None else {}
             yield tx
             after = change_revisions(tx) if change is not None else {}
@@ -128,5 +126,4 @@ class WorkbenchDatabase:
         uri = (self.directory / DATABASE_NAME).as_uri()
         with closing(sqlite3.connect(f"{uri}?mode=ro", uri=True)) as tx:
             tx.execute("BEGIN")
-            _verify_identity(tx, self.store_id)
             yield tx

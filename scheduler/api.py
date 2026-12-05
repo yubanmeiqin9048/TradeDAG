@@ -56,44 +56,44 @@ def router(service: WorkflowService) -> APIRouter:
         return service.list_workflows(offset, limit)
 
     @api.post("/workflows", operation_id="create_workflow")
-    def create_workflow(body: Name, key: Key) -> Workflow:
-        return service.create(body.name, key)
+    def create_workflow(body: Name) -> Workflow:
+        return service.create(body.name)
 
     @api.get("/workflows/{workflow_id}", operation_id="get_workflow")
     def get_workflow(workflow_id: str) -> Workflow:
         return service.get_workflow(workflow_id)
 
     @api.patch("/workflows/{workflow_id}", operation_id="rename_workflow")
-    def rename_workflow(workflow_id: str, body: Name, key: Key) -> Workflow:
-        return service.control(workflow_id, "rename", key, body.name)
+    def rename_workflow(workflow_id: str, body: Name) -> Workflow:
+        return service.rename(workflow_id, body.name)
 
     @api.post("/workflows/{workflow_id}/copy", operation_id="copy_workflow")
-    def copy_workflow(workflow_id: str, body: Name, key: Key) -> Workflow:
-        return service.copy(workflow_id, body.name, key)
+    def copy_workflow(workflow_id: str, body: Name) -> Workflow:
+        return service.copy(workflow_id, body.name)
 
     def register(action: Literal["archive", "restore", "pause", "resume"]) -> None:
         @api.post("/workflows/{workflow_id}/" + action, operation_id=f"{action}_workflow")
-        def control(workflow_id: str, key: Key) -> Workflow:
-            return service.control(workflow_id, action, key)
+        def control(workflow_id: str) -> Workflow:
+            return service.control(workflow_id, action)
 
     for action in ("archive", "restore", "pause", "resume"):
         register(action)
 
     @api.put("/workflows/{workflow_id}/authorization", operation_id="set_authorization")
-    def authorization(workflow_id: str, body: Permission, key: Key) -> Workflow:
-        return service.control(workflow_id, "authorization", key, body.authorized)
+    def authorization(workflow_id: str, body: Permission) -> Workflow:
+        return service.authorize(workflow_id, body.authorized)
 
     @api.post("/workflows/{workflow_id}/validate", operation_id="validate_graph")
-    def validate_graph(workflow_id: str, body: Graph, key: Key) -> Validation:
+    def validate_graph(workflow_id: str, body: Graph) -> Validation:
         service.validate(workflow_id, body)
         return Validation(valid=True)
 
     @api.post("/workflows/{workflow_id}/revisions", operation_id="save_revision")
-    def save_revision(workflow_id: str, body: SaveGraph, key: Key) -> SavedRevision:
-        return service.save(workflow_id, body.expected_revision_id, body.graph, key)
+    def save_revision(workflow_id: str, body: SaveGraph) -> SavedRevision:
+        return service.save(workflow_id, body.expected_revision_id, body.graph)
 
     @api.post("/workflows/{workflow_id}/revision-impact", operation_id="preview_revision_impact")
-    def preview_revision_impact(workflow_id: str, body: SaveGraph, key: Key) -> tuple[EntryImpact, ...]:
+    def preview_revision_impact(workflow_id: str, body: SaveGraph) -> tuple[EntryImpact, ...]:
         return service.preview_impact(workflow_id, body.expected_revision_id, body.graph)
 
     @api.get("/workflows/{workflow_id}/revisions/{revision_id}", operation_id="get_revision")
@@ -109,16 +109,16 @@ def router(service: WorkflowService) -> APIRouter:
         return service.list_skips(workflow_id, entry_id, offset, limit)
 
     @api.post("/workflows/{workflow_id}/entries/{entry_id}/pause", operation_id="pause_entry")
-    def pause_entry(workflow_id: str, entry_id: str, key: Key) -> Entry:
-        return service.control_entry(workflow_id, entry_id, "pause", key)
+    def pause_entry(workflow_id: str, entry_id: str) -> Entry:
+        return service.control_entry(workflow_id, entry_id, "pause")
 
     @api.post("/workflows/{workflow_id}/entries/{entry_id}/resume", operation_id="resume_entry")
-    def resume_entry(workflow_id: str, entry_id: str, key: Key) -> Entry:
-        return service.control_entry(workflow_id, entry_id, "resume", key)
+    def resume_entry(workflow_id: str, entry_id: str) -> Entry:
+        return service.control_entry(workflow_id, entry_id, "resume")
 
     @api.put("/workflows/{workflow_id}/entries/{entry_id}/authorization", operation_id="set_entry_authorization")
-    def entry_authorization(workflow_id: str, entry_id: str, body: Permission, key: Key) -> Entry:
-        return service.authorize_entry(workflow_id, entry_id, body.authorized, key)
+    def entry_authorization(workflow_id: str, entry_id: str, body: Permission) -> Entry:
+        return service.authorize_entry(workflow_id, entry_id, body.authorized)
 
     @api.post("/workflows/{workflow_id}/entries/{entry_id}/runs", operation_id="trigger_run")
     def trigger_run(workflow_id: str, entry_id: str, body: Trigger, key: Key) -> Run:

@@ -25,9 +25,10 @@ from management.web import mount_web
 from management.workbench_api import create_app
 from management.workbench_events import ChangeFeed
 from management.workbench_forms import ServiceStatus
+from market import source_store
 from market.market import EltdxMarket
 from market.requests import native_client
-from market.sources import BEIJING, GushiSources
+from market.sources import GushiSources
 from portfolio.storage import initialize_schema as ledger_schema
 from scheduler.store import create_tables
 from storage.workbench import FormatError, WorkbenchDatabase
@@ -41,9 +42,8 @@ def _schema(tx: Connection) -> None:
     create_tables(tx)
     ledger_schema(tx)
     execution_schema(tx)
-    tx.execute(
-        "CREATE TABLE wb_restore(backup TEXT, command TEXT, destination TEXT NOT NULL, PRIMARY KEY(backup, command))"
-    )
+    source_store.create_tables(tx)
+    install_change_tracking(tx)
 
 
 @contextmanager
@@ -70,8 +70,6 @@ def open_workbench(
             raise FormatError("备份不是运行现场，请先隔离恢复")
         if any(directory.iterdir()):
             db = WorkbenchDatabase.open(directory)
-            with db.write() as tx:
-                install_change_tracking(tx)
         else:
             db = WorkbenchDatabase.initialize(directory, _schema)
         db = replace(db, on_change=feed.publish)
@@ -96,7 +94,7 @@ def open_workbench(
         workflows, execution = services.workflows, services.execution
         ledger, formulas, collection = services.ledger, services.formulas, services.collection
         stack.callback(workflows.close)
-        workflows.recover(clock.now().astimezone(BEIJING).date())
+        workflows.recover()
         execution.recover()
         stop = Event()
 

@@ -35,7 +35,9 @@ def prepared(key: str, output: str):
     definition = CATALOG[key]
     snapshot, inputs = fixture(definition, output, 100, volume=40000)
     history = replace(inputs.history, bars=tuple(replace(b, high=D(12)) for b in inputs.history.bars))
-    quote = Quote(SECURITY, STAMP, D(12), D(10), D(10), D(20), D(11), D(9), (), (), None, D(15), D(200000), D(2400000))
+    quote = Quote(
+        SECURITY, STAMP, D(12), D(10), D(10), D(20), D(11), D(9), (), (), None, D(15), D(200000), D(2400000), None, ()
+    )
     facts = SecurityFacts(SECURITY, STAMP, "普通股", True, False, False, D(10000000), D(20000000), STAMP)
     if key.startswith("position-"):
         subject = PositionKey("unit", SECURITY)
@@ -119,8 +121,6 @@ def test_position_return_workflow_thresholds_include_equality(value, expected):
     )
     with pytest.raises(Rejected):
         evaluate(snapshot, replace(inputs, subject=SECURITY, position=None))
-    with pytest.raises(Rejected):
-        evaluate(snapshot, replace(inputs, position=replace(inputs.position, position=PositionKey("other", SECURITY))))
 
 
 def test_held_days_use_position_without_quote_and_missing_days_are_not_zero():
@@ -429,11 +429,6 @@ def test_trial_collects_capital_and_reports_financial_evidence():
     assert inputs.facts.finance_stamp in result.inputs
     market.facts.assert_called_once_with(SECURITY, NOW + timedelta(seconds=60), financial=True)
     market.history.assert_not_called()
-    market.facts.return_value = replace(
-        inputs.facts, finance_stamp=replace(STAMP, trading_date=NOW.date() - timedelta(days=1))
-    )
-    with pytest.raises(Rejected, match="已跨日"):
-        trial_formula(Mock(evaluate=evaluate), market, Mock(), clock, trial)
 
 
 def test_initialization_writes_samples_and_reopen_preserves_edits_presets_and_snapshots(tmp_path):
@@ -444,9 +439,9 @@ def test_initialization_writes_samples_and_reopen_preserves_edits_presets_and_sn
     for definition in SAMPLES:
         assert library.get_formula(definition.formula_id) == definition
     changed = replace(CATALOG["rsi"], text="RSI:50;", archived=True)
-    library.save_formula(changed, "edit")
+    library.save_formula(changed)
     preset = Preset(formula_id=changed.formula_id, preset_id="six", name="六周期", parameters={"N": 6})
-    library.save_preset(preset, "preset")
+    library.save_preset(preset)
     use = FormulaUse(changed.formula_id, ("RSI",), {"N": 6}, InputSpec("day", "none", False, 1))
     with db.write() as tx:
         old = library.snapshot(tx, "old-run", use)

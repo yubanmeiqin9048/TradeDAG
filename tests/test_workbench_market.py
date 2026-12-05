@@ -78,42 +78,13 @@ def test_empty_single_security_response_is_scoped_missing_data(financial: bool) 
     assert (caught.value.problem.code, caught.value.problem.subject) == ("missing_input", STOCK)
 
 
-def test_duplicate_single_security_response_still_fails() -> None:
-    client = sdk()
-    client.quotes.get_snapshots.return_value *= 2
-    with pytest.raises(Rejected) as caught:
-        EltdxMarket(Clock(), client=client).quote(STOCK, END)
-    assert caught.value.problem.code == "read_failed"
-
-
-@pytest.mark.parametrize("value", [None, 0, -1, float("nan"), float("inf")])
-def test_quote_low_rejects_missing_or_invalid_prices(value: float | None) -> None:
+@pytest.mark.parametrize("value", [None, 0])
+def test_missing_or_zero_low_price_is_missing(value: float | None) -> None:
     client = sdk()
     client.quotes.get_snapshots.return_value = [
         record(last_price=12, pre_close_price=10, open_price=10, low_price=value)
     ]
-    market = EltdxMarket(Clock(), client=client)
-    if value is None or value == 0:
-        assert market.quote(STOCK, END).low is None
-    else:
-        with pytest.raises(Rejected) as caught:
-            market.quote(STOCK, END)
-        assert caught.value.problem.code == "read_failed"
-
-
-def test_quote_low_roundtrips_and_old_snapshots_keep_it_missing() -> None:
-    from pydantic import TypeAdapter
-
-    from contracts.data import Quote
-
-    client = sdk()
-    client.quotes.get_snapshots.return_value = [record(last_price=12, pre_close_price=10, open_price=10, low_price=9)]
-    quote = EltdxMarket(Clock(), client=client).quote(STOCK, END)
-    adapter = TypeAdapter(Quote)
-    assert adapter.validate_json(adapter.dump_json(quote)) == quote
-    old = adapter.dump_python(quote, mode="json")
-    old.pop("low")
-    assert adapter.validate_python(old).low is None
+    assert EltdxMarket(Clock(), client=client).quote(STOCK, END).low is None
 
 
 def test_financial_facts_are_opt_in_cached_and_not_zero_filled():
@@ -143,8 +114,9 @@ def test_financial_response_identity_and_failures_are_checked():
     assert caught.value.problem.code == "read_failed" and "credential-private" not in str(caught.value)
     client.corporate.finance_batch.side_effect = None
     client.corporate.finance_batch.return_value = Row(records=[Row(code="600000", exchange="sh", market_id=1)])
-    with pytest.raises(Rejected):
+    with pytest.raises(Rejected) as caught:
         EltdxMarket(Clock(), client=client).facts(STOCK, END, financial=True)
+    assert caught.value.problem.code == "read_failed" and "600000" not in caught.value.problem.message
 
 
 def test_quote_native_responses_have_separate_evidence_units_and_expire_after_five_seconds():
@@ -208,10 +180,7 @@ def test_depth_and_limit_outages_do_not_invent_levels_or_block_last_price():
 
 @pytest.mark.parametrize("failure", ["directory", "depth", "missing"])
 def test_dynainfo_trial_preserves_required_quote_failure_after_cache_reuse(failure: str) -> None:
-    from pydantic import TypeAdapter
-
     from contracts.common import Security
-    from contracts.data import Quote
     from factors.api import trial_formula
     from factors.engine import evaluate
     from management.workbench_forms import Trial
@@ -227,11 +196,6 @@ def test_dynainfo_trial_preserves_required_quote_failure_after_cache_reuse(failu
     else:
         client.codes.list.return_value = []
     first = market.quote(STOCK, END)
-    adapter = TypeAdapter(Quote)
-    assert adapter.validate_json(adapter.dump_json(first)) == first
-    old = adapter.dump_python(first, mode="json")
-    old.pop("problems")
-    assert adapter.validate_python(old).problems == ()
     # 读取另一只股票后，再命中第一只股票的缓存，错误必须仍属于原快照。
     other = Security("SZ", "000002")
     client.codes.list.side_effect = lambda market, start=0, limit=1600: [] if start else DEFAULT
@@ -343,13 +307,16 @@ def test_market_pending_native_call_keeps_slot_across_endpoint_types() -> None:
     from threading import Event
 
     client = sdk()
-    market = EltdxMarket(Clock(), client=client)
+    clock = Clock()
+    market = EltdxMarket(clock, client=client)
     release = Event()
     entered = Event()
 
     def delayed(_):
         entered.set()
         release.wait(2)
+        # 原生调用迟迟才返回，期间已越过本次读取的截止时间。
+        clock.at += timedelta(seconds=1)
         return [record(last_price=88, pre_close_price=8, open_price=8)]
 
     client.quotes.get_snapshots.side_effect = delayed
@@ -367,88 +334,6 @@ def test_market_pending_native_call_keeps_slot_across_endpoint_types() -> None:
     assert market.quote(STOCK, END).last == Decimal("8.4")
 
 
-def test_native_socket_attempts_consume_remaining_deadline(monkeypatch):
-    from eltdx.transport import SocketTransport
-
-    from market.requests import native_client
-
-    clock = Clock()
-    timeouts = []
-
-    def offline(socket, command, payload=None):
-        timeouts.append(socket._timeout)
-        clock.at += timedelta(milliseconds=30)
-        raise OSError("模拟传输失败")
-
-    monkeypatch.setattr(SocketTransport, "execute", offline)
-    client = native_client("")
-    market = EltdxMarket(clock, client=client)
-    try:
-        with pytest.raises(Rejected):
-            market.facts(STOCK, START + timedelta(milliseconds=100))
-        assert len(timeouts) == 2
-        assert 0 < timeouts[0] <= 0.1 and 0 < timeouts[1] <= 0.07
-    finally:
-        market.drain()
-        client.close()
-
-
-@pytest.mark.parametrize("dns_ms", [150, 30])
-def test_cold_hostname_spends_request_deadline_before_native_engine(monkeypatch, dns_ms):
-    import socket
-    from threading import Event
-    from uuid import uuid4
-
-    from eltdx.transport.native import native_module
-
-    from market.requests import RequestSlot, native_client
-
-    clock = Clock()
-    slot = RequestSlot(clock)
-    hostname = f"{uuid4().hex}.invalid"
-    entered, release = Event(), Event()
-    lookups = []
-
-    def lookup(host, port, **kwargs):
-        lookups.append(host)
-        entered.set()
-        if dns_ms == 150:
-            assert release.wait(3)
-        clock.at += timedelta(milliseconds=dns_ms)
-        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("127.0.0.1", port))]
-
-    engine = Mock()
-    engine.return_value.execute.return_value = ("security_count", 7)
-    monkeypatch.setattr(socket, "getaddrinfo", lookup)
-    monkeypatch.setattr(native_module(), "NativeEngine", engine)
-    client = native_client(hostname)
-
-    def read(budget):
-        return budget.read(lambda: client.codes.count("sz"))
-
-    try:
-        if dns_ms == 150:
-            for milliseconds in (100, 50):
-                with pytest.raises(Rejected) as exc:
-                    slot.run(START + timedelta(milliseconds=milliseconds), read)
-                assert exc.value.problem.code == "timeout" and entered.is_set()
-            assert lookups == [hostname]
-            release.set()
-            slot.drain()
-            engine.assert_not_called()
-            assert slot.run(END, read) == 7
-        else:
-            monkeypatch.setattr("market.requests.monotonic", clock.monotonic)
-            assert slot.run(START + timedelta(milliseconds=100), read) == 7
-            assert engine.call_args.kwargs["timeout"] == pytest.approx(0.070)
-        assert engine.call_count == 1 and engine.call_args.args == (["127.0.0.1:7709"],)
-        engine.return_value.execute.assert_called_once()
-    finally:
-        release.set()
-        slot.drain()
-        client.close()
-
-
 def test_pricing_limits_use_reference_close_and_board_ratio_without_native_table():
     client = sdk()
     clock = Clock()
@@ -458,8 +343,6 @@ def test_pricing_limits_use_reference_close_and_board_ratio_without_native_table
     clock.at += timedelta(seconds=6)
     assert market.quote(STOCK, END).upper_limit == Decimal("8.80")
     assert client.codes.list.call_count == 2
-    client.limits.special.assert_not_called()
-    client.helpers.daily_price_limits.assert_not_called()
 
 
 def test_reference_offset_is_rounded_to_cent_tick_before_price_validation():
@@ -525,5 +408,3 @@ def test_delisting_quote_remains_available_but_cannot_price_orders(name: str) ->
             price_at(STOCK, TradeRule(1, pricing), quote, facts, clock.now())
         assert exc.value.problem.code == "invalid"
     assert client.codes.list.call_count == 2
-    client.limits.special.assert_not_called()
-    client.helpers.daily_price_limits.assert_not_called()

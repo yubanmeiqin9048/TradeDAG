@@ -11,6 +11,7 @@ import httpx2
 import pytest
 
 from contracts.common import Rejected, Security
+from market import source_store
 from market.sources import GushiSources
 from storage.workbench import WorkbenchDatabase
 from tests.test_workbench_data import END, START, Clock, payload
@@ -19,7 +20,7 @@ from tests.test_workbench_data import END, START, Clock, payload
 @pytest.fixture
 def setup(tmp_path):
     clock = Clock()
-    db = WorkbenchDatabase.initialize(tmp_path / "db")
+    db = WorkbenchDatabase.initialize(tmp_path / "db", source_store.create_tables)
     clients = []
 
     def create(send, *, token="private", endpoint="https://example.invalid/", reopen=False):

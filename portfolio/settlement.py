@@ -1,8 +1,7 @@
 """
-原单累计费用与成交核算；各方法只参与执行方的原单事务。
+原单累计费用与成交核算；各方法只参与执行方的原单事务，信任调用方已完成的证据校验。
 """
 
-from dataclasses import replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from sqlite3 import Connection
@@ -16,18 +15,9 @@ from contracts.execution import Fill, Plan
 from contracts.formulas import PositionContext
 from contracts.ledger import FeeRule
 
-from .book import BEIJING, ZERO, Book
+from .book import ZERO, Book
 
 CENT = Decimal("0.01")
-
-
-def check_rule(rule: FeeRule) -> None:
-    """
-    费率和最低佣金均为有限非负数，不从终端猜测收费口径。
-    """
-    values = (rule.commission_rate, rule.minimum_commission, rule.transfer_fee_rate, rule.stamp_tax_rate)
-    if any(not v.is_finite() or v < 0 for v in values):
-        raise Rejected(Problem("invalid", "费用规则必须为有限非负数"))
 
 
 class Settlement(Book):
@@ -37,39 +27,16 @@ class Settlement(Book):
 
     market: MarketData
 
-    def apply_fill(self, tx: Connection, plan: Plan, fill: Fill, previous_amount: Decimal) -> None:
+    def apply_fill(
+        self, tx: Connection, plan: Plan, fill: Fill, previous_shares: int, previous_amount: Decimal
+    ) -> None:
         """
         在去重与原单进度的同一事务内按确认成交核算。费用取累计差额，不能按单笔重收最低佣金。
+
+        :param previous_shares: 本笔之前原单已入账的累计成交股数，来自执行方原单进度。
+        :param previous_amount: 本笔之前原单已入账的累计成交金额（元）。
         """
-        row = tx.execute(
-            "SELECT plan,filled_shares,filled_amount,status FROM wb_reservation WHERE order_id=?", (fill.order_id,)
-        ).fetchone()
-        if row is None or not self._same_plan(row[0], plan):
-            raise Rejected(Problem("insufficient_evidence", "成交不能对应原单固定计划"))
-        prior = tx.execute("SELECT evidence FROM wb_posting WHERE fill_id=?", (fill.fill_id,)).fetchone()
-        adapter = TypeAdapter(Fill)
-        if prior:
-            if adapter.validate_json(prior[0]) != fill:
-                raise Rejected(Problem("insufficient_evidence", "同一成交身份出现矛盾证据"))
-            return
-        if row[3] != "active":
-            raise Rejected(Problem("insufficient_evidence", "原单预占已经消耗或释放，新成交与终结事实矛盾"))
-        remaining = plan.shares - row[1] - fill.shares
-        if (
-            not fill.fill_id
-            or not fill.external_order_id
-            or not fill.amount.is_finite()
-            or fill.amount <= 0
-            or fill.shares <= 0
-            or remaining < 0
-            or previous_amount != Decimal(row[2])
-            or fill.trading_date > self.clock.now().astimezone(BEIJING).date()
-            or self.market.trading_day(fill.trading_date) != "open"
-        ):
-            raise Rejected(Problem("insufficient_evidence", "成交证据或累计进度无效"))
-        limit = plan.limit_price * fill.shares
-        if (plan.side == "buy" and fill.amount > limit) or (plan.side == "sell" and fill.amount < limit):
-            raise Rejected(Problem("insufficient_evidence", "成交金额不符合原单限价"))
+        remaining = plan.shares - previous_shares - fill.shares
         pos = plan.position
         total = previous_amount + fill.amount
         total_fee = self.cumulative_fee(plan.fee_rule, plan.side, total)
@@ -102,18 +69,11 @@ class Settlement(Book):
         tx.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(cash), pos.unit_id))
         tx.execute(
             "INSERT INTO wb_posting VALUES(?,?,?,?,?)",
-            (fill.fill_id, fill.order_id, adapter.dump_json(fill).decode(), str(fee), str(removed)),
+            (fill.fill_id, fill.order_id, TypeAdapter(Fill).dump_json(fill).decode(), str(fee), str(removed)),
         )
         tx.execute(
-            "UPDATE wb_reservation SET cash=?,shares=?,status=?,filled_shares=?,filled_amount=? WHERE order_id=?",
-            (
-                str(reserved),
-                reserved_shares,
-                row[3] if remaining else "consumed",
-                row[1] + fill.shares,
-                str(total),
-                fill.order_id,
-            ),
+            "UPDATE wb_reservation SET cash=?,shares=?,status=? WHERE order_id=?",
+            (str(reserved), reserved_shares, "active" if remaining else "consumed", fill.order_id),
         )
 
     def _sell_lots(self, tx: Connection, plan: Plan, fill: Fill) -> Decimal:
@@ -174,18 +134,11 @@ class Settlement(Book):
             (last / cost - 1) * 100 if last is not None else None,
         )
 
-    @staticmethod
-    def _same_plan(stored: str, plan: Plan) -> bool:
-        fixed = TypeAdapter(Plan).validate_json(stored)
-        return fixed == replace(plan, status=fixed.status, reason=fixed.reason)
-
     def cumulative_fee(self, rule: FeeRule, side: Side, amount: Decimal) -> Decimal:
         """
         零成交不收费；按原单累计成交金额计算，佣金取最低值，各费用项分别四舍五入到分。
+        规则写入时已校验非负，金额来自已校验的成交或计划，这里只做计算。
         """
-        check_rule(rule)
-        if not amount.is_finite() or amount < 0 or side not in ("buy", "sell"):
-            raise Rejected(Problem("invalid", "成交金额或方向无效"))
         if not amount:
             return ZERO
         commission = max(rule.minimum_commission, amount * rule.commission_rate)

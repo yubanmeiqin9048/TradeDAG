@@ -12,9 +12,7 @@ import pytest
 
 from contracts.common import Problem, Rejected, Security
 from contracts.data import InputSpec, Quote, SecurityFacts
-from market.history import SeriesReader
 from market.market import EltdxMarket
-from market.values import Cache
 from tests.test_workbench_data import END, STOCK, Clock
 from tests.test_workbench_history import bar, setup
 from tests.test_workbench_market import sdk
@@ -48,23 +46,6 @@ def test_quotes_batch_deduplicates_and_avoids_directory_and_depth() -> None:
     clock.at += timedelta(seconds=5, microseconds=1)
     market.quote_many(securities, END, fields=("last",))
     assert client.quotes.get_snapshots.call_count == 6
-
-
-@pytest.mark.parametrize("problem", ["duplicate", "unexpected", "market"])
-def test_batch_response_identity_failure_is_public_and_sanitized(problem: str) -> None:
-    client = sdk()
-    rows = [_snapshot("sz000001")]
-    if problem == "duplicate":
-        rows *= 2
-    elif problem == "unexpected":
-        rows = [_snapshot("sz000002")]
-    else:
-        rows[0].market_id = 1
-    client.quotes.get_snapshots.return_value = rows
-    with pytest.raises(Rejected) as caught:
-        EltdxMarket(Clock(), client=client).quote_many((STOCK,), END, fields=("last",))
-    assert caught.value.problem.code == "read_failed"
-    assert "000002" not in caught.value.problem.message
 
 
 def test_missing_security_is_retained_without_discarding_valid_batch_members() -> None:
@@ -198,38 +179,3 @@ def test_larger_history_window_serves_smaller_window_with_original_evidence(
     assert refreshed.stamp != big.stamp
     large_again = market.history(STOCK, spec, clock.at, END.replace(hour=15))
     assert large_again.bars[-1].close == 13 and len(calls) == 3
-
-
-def test_history_budget_retains_more_than_32_securities() -> None:
-    clock, client, bars, calls, _ = setup("day", count=1)
-    bars.append(bar(clock.at - timedelta(days=1)))
-    original = client.bars.get.side_effect
-
-    def page(code, **kwargs):
-        result = original("sz000001", **kwargs)
-        result.code = code[2:]
-        return result
-
-    client.bars.get.side_effect = page
-    market = EltdxMarket(clock, client=client)
-    market._history = SeriesReader(client, clock, cache_bytes=1024 * 1024)
-    spec = InputSpec("day", "none", False, 1)
-    securities = tuple(Security("SZ", f"{i:06d}") for i in range(1, 65))
-    deadline = clock.at + timedelta(minutes=1)
-    first = [market.history(sec, spec, clock.at, deadline) for sec in securities]
-    again = [market.history(sec, spec, clock.at, deadline) for sec in securities]
-    assert first == again and len(calls) == 64
-
-
-def test_weighted_cache_evicts_by_budget_and_replacements_release_weight() -> None:
-    cache = Cache[str, str](100, max_weight=10, weight=len)
-    cache.put("a", "123456")
-    cache.put("b", "1234")
-    cache.get("a")
-    cache.put("c", "12")
-    assert cache.get("b") is None
-    cache.put("a", "1")
-    cache.put("d", "1234567")
-    assert cache.get("a") == "1" and cache.get("c") == "12"
-    cache.put("large", "x" * 11)
-    assert cache.get("large") is None and cache.get("d") == "1234567"

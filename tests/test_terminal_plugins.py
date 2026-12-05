@@ -16,7 +16,7 @@ from contracts.ledger import UnitConfig
 from execution_rules import WorkbenchExecution
 from execution_rules.collection import AccountCollection
 from management.workbench_forms import TerminalConfiguration
-from portfolio import WorkbenchLedger, initialize_schema
+from portfolio import WorkbenchLedger
 from storage.workbench_settings import Settings
 from tests.terminal_fake import Control, OfflinePlugin
 from tests.test_workbench_execution import Scene
@@ -57,12 +57,9 @@ def terminal_setup(tmp_path: Path) -> tuple[Scene, Control]:
     仅创建插件、执行和账本所需数据，不加载 Web、工作流或行情 SDK。
     """
     scene = Scene(tmp_path / "db")
-    with scene.db.write() as tx:
-        initialize_schema(tx)
     settings = Settings(scene.db)
     settings.configure_terminal(
-        TerminalConfiguration(plugin_id="xiadan", values={"path": str(tmp_path / "xiadan.exe"), "account_id": "test"}),
-        "terminal",
+        TerminalConfiguration(plugin_id="xiadan", values={"path": str(tmp_path / "xiadan.exe"), "account_id": "test"})
     )
     return scene, Control(scene.clock)
 
@@ -73,7 +70,7 @@ def test_configuration_reconnects_and_preserves_unit_after_restart(terminal_setu
     """
     scene, control = terminal_setup
     with _services(scene, control) as (_, ledger, _):
-        unit = ledger.create_unit(UnitConfig("原单元", 2, "equal_batch"), "create")
+        unit = ledger.create_unit(UnitConfig("原单元", 2, "equal_batch"))
         allocate(ledger, unit.unit_id, 2005)
         with scene.db.read() as tx:
             before = ledger.get_unit(tx, unit.unit_id)
@@ -103,8 +100,8 @@ def test_unknown_send_preserves_reservation_through_reconnect_and_missing_plugin
     """
     scene, control = terminal_setup
     with _services(scene, control) as (plugins, ledger, execution):
-        unit = ledger.create_unit(UnitConfig("原单元", 2, "equal_batch"), "create")
-        ledger.set_fee_rule(RULE, "fees")
+        unit = ledger.create_unit(UnitConfig("原单元", 2, "equal_batch"))
+        ledger.set_fee_rule(RULE)
         allocate(ledger, unit.unit_id, 6000)
         intent = scene.intent("600001", "buy", 0)
         intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))

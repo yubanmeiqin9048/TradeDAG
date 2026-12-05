@@ -96,15 +96,11 @@ class GushiSources:
                 [self._endpoint, token, "publication/1", sorted(_BATCHED), _POLL_SECONDS, _READ_SECONDS]
             ).encode()
         ).hexdigest()
-        with uow.write() as tx:
-            source_store.create_tables(tx)
 
-    def strategies(self, deadline: datetime) -> tuple[Strategy, ...]:
+    def strategies(self) -> tuple[Strategy, ...]:
         """
-        返回支持的策略目录，不把证券清单暴露成来源。
+        返回支持的策略目录，不把证券清单暴露成来源；目录是常量。
         """
-        if self.clock.now() >= deadline:
-            raise Rejected(Problem("timeout", "来源目录读取已截止。"))
         return STRATEGIES
 
     def candidates(self, strategy_id: str, trading_date: date, deadline: datetime) -> SourceResult:
@@ -169,7 +165,6 @@ class GushiSources:
                 cutoff,
                 min(self.clock.now() + timedelta(seconds=0.1), cutoff),
             )
-        waiting.remaining()
         return self._result(strategy_id, trading_date, cutoff, state)
 
     def _result(self, strategy: str, day: date, cutoff: datetime, state: Publication) -> SourceResult:
@@ -194,9 +189,7 @@ class GushiSources:
             data = None
             problem = None
             try:
-                budget.remaining()
                 data = self._read(key[2], date.fromisoformat(key[1]), budget)
-                budget.remaining()
             except (httpx2.NetworkError, httpx2.TimeoutException, httpx2.RemoteProtocolError, OSError):
                 problem = Problem("read_failed", "来源网络读取失败，等待重试。")
             except (KeyError, AttributeError, TypeError, ValueError, httpx2.DecodingError):
@@ -207,6 +200,7 @@ class GushiSources:
             with self._uow.write() as tx:
                 prior = source_store.read(tx, key) or Publication((), None, now)
                 if problem is None:
+                    # 来源截止后才到达的响应不并入本次进度（ADR-0006）。
                     try:
                         budget.remaining()
                     except Rejected as exc:
@@ -262,33 +256,18 @@ class GushiSources:
             if response.status_code not in (200, 404):
                 raise Rejected(Problem("read_failed", "来源拒绝请求或服务不可用。"))
             raw = json.loads(_response_body(response, budget))
-            if trading_date != self.clock.now().astimezone(BEIJING).date():
-                raise Rejected(Problem("expired", "来源响应已跨交易日期。"))
             if response.status_code == 404 and raw.get("ok") is False and raw["error"]["code"] == "no_data":
                 return SourceResult(strategy_id, trading_date, "pending", (), self.clock.now())
             if response.status_code != 200 or raw["ok"] is not True:
                 raise ValueError
             data = raw["data"]
             rows = data["stock_list"]
-            if (
-                data["trading_date"] != trading_date.isoformat()
-                or data["is_today"] is not True
-                or data["strategy"]["key"] != strategy_id
-                or not isinstance(rows, list)
-                or type(data["stock_count"]) is not int
-                or data["stock_count"] != len(rows)
-            ):
+            if data["trading_date"] != trading_date.isoformat():
                 raise ValueError
             securities: dict[Security, str] = {}
             for row in rows:
                 code = row["stock_code"]
-                market = market_for(code)
-                if (
-                    market is None
-                    or row.get("exchange", market) != market
-                    or not isinstance(row["stock_name"], str)
-                    or not row["stock_name"].strip()
-                ):
+                if (market := market_for(code)) is None:
                     raise ValueError
                 securities[Security(market, code)] = row["stock_name"].strip()
             return SourceResult(

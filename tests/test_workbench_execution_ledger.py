@@ -15,7 +15,7 @@ from contracts.ledger import AccountHolding, FeeRule, UnitConfig
 from execution_rules import WorkbenchExecution
 from execution_rules.store import EVIDENCE, FILLS
 from management.workbench_forms import AllocateLot, Allocation
-from portfolio import WorkbenchLedger, initialize_schema
+from portfolio import WorkbenchLedger
 from tests.test_workbench_execution import Scene
 from tests.test_workbench_ledger import allocate
 
@@ -29,8 +29,6 @@ def test_final_amount_constrains_partial_details_across_reports(
     直接核对跨凭证的累计与逐笔金额；冲突不能改变原单、账本、占用或已存凭证。
     """
     scene = Scene(tmp_path / "db")
-    with scene.db.write() as tx:
-        initialize_schema(tx)
     ledger = WorkbenchLedger(scene.db, scene.market, scene.terminal, scene.clock)
     execution = WorkbenchExecution(
         scene.db,
@@ -42,8 +40,8 @@ def test_final_amount_constrains_partial_details_across_reports(
         collect_account=lambda: (),
         account_submission_check=lambda tx, plan: None,
     )
-    unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"), "create")
-    ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(".001")), "fees")
+    unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"))
+    ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(".001")))
     intent = scene.intent("600001", "trade", 0, side=side)
     intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
     lots = ()
@@ -103,8 +101,6 @@ def test_final_amount_constrains_partial_details_across_reports(
 
 def test_isolated_ledger_execution_commit_and_late_remainder(tmp_path: Path, monkeypatch):
     s = Scene(tmp_path / "db")
-    with s.db.write() as tx:
-        initialize_schema(tx)
     ledger = WorkbenchLedger(s.db, s.market, s.terminal, s.clock)
     ex = WorkbenchExecution(
         s.db,
@@ -116,15 +112,14 @@ def test_isolated_ledger_execution_commit_and_late_remainder(tmp_path: Path, mon
         collect_account=lambda: (),
         account_submission_check=lambda tx, plan: None,
     )
-    u = ledger.create_unit(UnitConfig("测试单元", 2, "equal_batch"), "create")
-    ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(".001")), "fees")
+    u = ledger.create_unit(UnitConfig("测试单元", 2, "equal_batch"))
+    ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(".001")))
     preview = ledger.preview_allocation(
         Allocation(
             unit_id=u.unit_id, account_snapshot_id=ledger.account_snapshot().account_snapshot_id, cash=D(6000), lots=()
-        ),
-        "preview",
+        )
     )
-    ledger.confirm_allocation(preview.allocation_id, "allocate")
+    ledger.confirm_allocation(preview.allocation_id)
     i = s.intent("600001", "n", 1)
     (p,) = ex.plan_batch(Batch("b", "w", "r", (replace(i, position=replace(i.position, unit_id=u.unit_id)),)))
     assert (p.shares, p.estimated_fee) == (500, D("5.00"))

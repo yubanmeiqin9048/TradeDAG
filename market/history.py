@@ -13,13 +13,10 @@ from .requests import Budget
 from .sources import BEIJING
 from .values import Cache, check_identity, fresh, number, stamp, symbol
 
-_PERIOD = {"day": 4, "1m": 7, "5m": 0, "15m": 1, "30m": 2, "60m": 3}
 _ADJUST = {"none": "none", "forward": "qfq", "backward": "hfq"}
 
 
 def _interval(raw: Any, period: str) -> tuple[datetime, datetime]:
-    if not isinstance(raw.time, datetime) or raw.time.utcoffset() is None:
-        raise ValueError("K 线时间缺少时区。")
     at = raw.time.astimezone(BEIJING)
     if period == "day":
         return datetime.combine(at.date(), time(9, 30), BEIJING), datetime.combine(at.date(), time(15), BEIJING)
@@ -38,10 +35,6 @@ def _interval(raw: Any, period: str) -> tuple[datetime, datetime]:
 
 def _bar(raw: Any, start: datetime, end: datetime, complete: bool) -> Bar:
     opening, high, low, close = (number(getattr(raw, k, None), price=True) for k in ("open", "high", "low", "close"))
-    if (high is not None and any(v > high for v in (opening, low, close) if v is not None)) or (
-        low is not None and any(v < low for v in (opening, close) if v is not None)
-    ):
-        raise ValueError("K 线高低价矛盾。")
     lots = number(getattr(raw, "volume_lots", None))
     return Bar(
         start,
@@ -86,15 +79,6 @@ class SeriesReader:
         按 SDK 开始时间请求；只有实际空页表示取尽。进行中的记录不当作完成历史。
         """
         code = symbol(security)
-        if (
-            spec.period not in _PERIOD
-            or spec.adjustment not in _ADJUST
-            or type(spec.window) is not int
-            or spec.window < 1
-            or as_of.utcoffset() is None
-            or as_of > self._clock.now()
-        ):
-            raise Rejected(Problem("invalid", "K 线输入规范或截止时点无效。", subject=security))
         as_of = as_of.astimezone(BEIJING)
         bucket, active = _cutoff(as_of, spec)
         # 同口径、同截止桶只保存最大已读窗口；交付时仍使用调用方原来的 InputSpec。
@@ -127,11 +111,8 @@ class SeriesReader:
                     prefix, boundary, target = previous.bars, cutoff, delta
         rows: list[Bar] = []
         offset = 0
-        oldest = None
         live_stamp = None
         while len(rows) < target:
-            if offset > 65535:
-                raise Rejected(Problem("read_failed", "超出 K 线可寻址范围。", subject=security))
             # 首次只取所需根数。历史截止早于主站最新页时按原生页长回溯，而非逐根请求。
             count = min(800, target - len(rows)) if not offset or rows else 800
             page = budget.read(
@@ -147,20 +128,10 @@ class SeriesReader:
             )
             received = stamp(self._clock)
             check_identity(page, security)
-            if (
-                (page.start, page.request_count, page.period_raw, page.period_param_raw, page.adjust_mode)
-                != (offset, count, _PERIOD[spec.period], 1, _ADJUST[spec.adjustment])
-                or page.count != len(page.bars)
-                or page.count > count
-            ):
-                raise ValueError("K 线响应口径或数量不符。")
-            if not page.count:
+            if not page.bars:
                 raise Rejected(Problem("history_short", "实际 K 线根数不足。", subject=security))
             for raw in reversed(page.bars):
                 start, end = _interval(raw, spec.period)
-                if oldest is not None and end > oldest:
-                    raise ValueError("K 线分页重叠或顺序非法。")
-                oldest = start
                 if boundary is not None and end <= boundary:
                     target = len(rows)
                     break
@@ -171,7 +142,7 @@ class SeriesReader:
                     rows.append(_bar(raw, start, end, complete))
                     if len(rows) == target:
                         break
-            offset += page.count
+            offset += len(page.bars)
         evidence = live_stamp or stamp(self._clock)
         rows.reverse()
         if rows and not rows[-1].complete and not fresh(self._clock, evidence):

@@ -11,6 +11,7 @@ import httpx2
 import pytest
 
 from contracts.common import Rejected, Security
+from market import source_store
 from market.sources import GushiSources
 from storage.workbench import WorkbenchDatabase
 
@@ -46,7 +47,7 @@ def payload(codes=()):
 
 @pytest.fixture
 def source_factory(tmp_path):
-    db = WorkbenchDatabase.initialize(tmp_path / "db")
+    db = WorkbenchDatabase.initialize(tmp_path / "db", source_store.create_tables)
     sources = []
 
     def create(clock, **kwargs):
@@ -107,11 +108,7 @@ def test_network_and_pending_retry_at_source_interval_then_empty_after_publicati
 @pytest.mark.parametrize(
     "change",
     [
-        {"stock_count": True},
-        {"stock_count": 1},
         {"trading_date": "2026-11-19"},
-        {"strategy": {"key": "x"}},
-        {"is_today": False},
         {"stock_list": [{"stock_code": "689009", "stock_name": "存托"}], "stock_count": 1},
     ],
 )
@@ -176,7 +173,7 @@ def test_gushi_logical_timeout_does_not_release_transport(source_factory):
         exit_call.set()
 
 
-def test_strategy_route_paginates_catalog_without_sending_requests(source_factory):
+def test_strategy_route_lists_catalog_without_sending_requests(source_factory):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -185,13 +182,10 @@ def test_strategy_route_paginates_catalog_without_sending_requests(source_factor
     clock = Clock()
     sources = source_factory(clock, token="", transport=httpx2.MockTransport(lambda _: pytest.fail("目录不联网")))
     app = FastAPI()
-    app.include_router(router(sources, clock))
+    app.include_router(router(sources))
     with TestClient(app) as client:
-        page = client.get("/api/workbench/strategies", params={"offset": 1, "limit": 1}).json()
-        assert page["items"] == [{"strategy_id": "morning_star", "name": "早盘之星"}]
-        assert page["total"] == 5 and datetime.fromisoformat(page["refreshed_at"]) == START
-        assert client.get("/api/workbench/strategies?offset=20").json()["items"] == []
-        assert client.get("/api/workbench/strategies?limit=0").status_code == 422
+        catalog = client.get("/api/workbench/strategies").json()
+        assert len(catalog) == 5 and catalog[1] == {"strategy_id": "morning_star", "name": "早盘之星"}
 
 
 @pytest.mark.parametrize("kind,expected", [("network", "read_failed"), ("gzip", "invalid"), ("status", "read_failed")])

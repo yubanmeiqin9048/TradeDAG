@@ -94,11 +94,11 @@ class Quote:
     bids: tuple[BookLevel, ...]
     asks: tuple[BookLevel, ...]
     book_stamp: Stamp | None
-    high: Decimal | None = None
-    volume_shares: Decimal | None = None
-    amount: Decimal | None = None
-    low: Decimal | None = None
-    problems: tuple[Problem, ...] = ()
+    high: Decimal | None
+    volume_shares: Decimal | None
+    amount: Decimal | None
+    low: Decimal | None
+    problems: tuple[Problem, ...]
 
 
 @dataclass(frozen=True)
@@ -153,7 +153,7 @@ class Sources(Protocol):
     P02 管理发布、共享进度及完整快照；P04 按返回的期限和下次检查时刻推进本轮。
     """
 
-    def strategies(self, deadline: datetime) -> tuple[Strategy, ...]: ...
+    def strategies(self) -> tuple[Strategy, ...]: ...
     def candidates(self, strategy_id: str, trading_date: date, deadline: datetime) -> SourceResult: ...
 
 
@@ -183,5 +183,11 @@ class MarketData(Protocol):
         self, security: Security, spec: InputSpec, as_of: datetime, deadline: datetime, *, refresh: bool = False
     ) -> History: ...
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts: ...
+    def cached_name(self, security: Security) -> str | None:
+        """
+        只读本进程已缓存的证券名称，不发起外部读取；未知时返回 None。
+        """
+        ...
+
     def trading_day(self, day: date) -> Literal["open", "closed", "unknown"]: ...
     def held_days(self, bought: date, as_of: date) -> int: ...

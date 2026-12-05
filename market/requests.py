@@ -7,7 +7,6 @@ from concurrent.futures import Future
 from contextvars import ContextVar
 from datetime import datetime
 from threading import Lock, Thread
-from time import monotonic
 from typing import Any
 
 import httpx2
@@ -25,25 +24,19 @@ def _timeout() -> Rejected:
 
 class Budget:
     """
-    同一次读取共用原墙钟截止与单调预算，排队、分页和最多一次网络错误重试均计时。
+    同一次读取共用一个单调截止，排队、分页和最多一次网络错误重试均计时。
+    截止只限制何时停止发起或等待读取；已经成功返回的值直接交付，新鲜度由缓存复用规则约束。
     """
 
     def __init__(self, clock: Clock, deadline: datetime, seconds: float) -> None:
         self.clock = clock
-        self.deadline = deadline
-        duration = min(seconds, (deadline - clock.now()).total_seconds())
-        self._end = clock.monotonic() + duration
-        self._wait_end = monotonic() + duration
+        self._end = clock.monotonic() + min(seconds, (deadline - clock.now()).total_seconds())
 
     def remaining(self) -> float:
         """
         返回可用于实际传输或等候的剩余秒数；等于零即拒收。
         """
-        left = min(
-            (self.deadline - self.clock.now()).total_seconds(),
-            self._end - self.clock.monotonic(),
-            self._wait_end - monotonic(),
-        )
+        left = self._end - self.clock.monotonic()
         if left <= 0:
             raise _timeout()
         return left
@@ -55,7 +48,7 @@ class Budget:
         for attempt in range(2):
             self.remaining()
             try:
-                value = operation()
+                return operation()
             except (
                 httpx2.NetworkError,
                 httpx2.TimeoutException,
@@ -63,14 +56,10 @@ class Budget:
                 TransportError,
                 OSError,
             ) as exc:
-                self.remaining()
-                if not attempt:
-                    continue
-                if isinstance(exc, (httpx2.TimeoutException, ResponseTimeoutError, TimeoutError)):
-                    raise _timeout() from None
-                raise Rejected(Problem("read_failed", "上游数据读取失败。")) from None
-            self.remaining()
-            return value
+                if attempt:
+                    if isinstance(exc, (httpx2.TimeoutException, ResponseTimeoutError, TimeoutError)):
+                        raise _timeout() from None
+                    raise Rejected(Problem("read_failed", "上游数据读取失败。")) from None
         raise AssertionError
 
 
@@ -150,7 +139,7 @@ class RequestSlot:
 
     def run[T](self, deadline: datetime, operation: Callable[[Budget], T], *, seconds: float = 15) -> T:
         """
-        有限等待；只有实际工作退出才释放槽，迟到的返回值不交付。
+        有限等待；只有实际工作退出才释放槽，调用方停止等待后迟到的返回值不交付。
         """
         budget = Budget(self.clock, deadline, seconds)
         if not self._slot.acquire(timeout=budget.remaining()):
@@ -160,9 +149,7 @@ class RequestSlot:
         def work() -> None:
             token = _active_budget.set(budget)
             try:
-                budget.remaining()
                 value = operation(budget)
-                budget.remaining()
                 self.observation = (self.clock.now(), True)
                 done.set_result(value)
             except Rejected as exc:
@@ -177,8 +164,6 @@ class RequestSlot:
 
         Thread(target=work, daemon=True).start()
         try:
-            value = done.result(timeout=budget.remaining())
+            return done.result(timeout=budget.remaining())
         except TimeoutError:
             raise _timeout() from None
-        budget.remaining()
-        return value

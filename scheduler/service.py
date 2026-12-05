@@ -4,7 +4,7 @@
 
 import logging
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import datetime
 from sqlite3 import Connection
 from threading import Event, RLock, Thread
 from typing import Literal
@@ -23,7 +23,6 @@ from contracts.workflows import (
     SavedRevision,
     ScheduleSkip,
     TriggerNode,
-    UncheckedRange,
     Workflow,
 )
 from scheduler.commands import WorkflowCommands, _expected
@@ -56,52 +55,21 @@ class WorkflowService(WorkflowCommands):
 
     def trigger(self, workflow_id: str, entry_id: str, revision_id: str, trigger_id: str) -> Run:
         """
-        原子接纳手动入口轮次。重放返回原回执，忙时定位当前活动轮次。
+        原子接纳手动入口轮次。同一触发身份已接纳时返回原轮次；拒绝不记录，重试按当前状态重新判定。
         """
-        if not trigger_id.strip():
-            raise Rejected(Problem("invalid", "触发身份不能为空"))
         with self._lock:
             if self._closed:
                 raise Rejected(Problem("paused", "调度器已关闭"))
             with self.uow.write() as tx:
-                command = (workflow_id, entry_id, trigger_id)
                 prior = tx.execute(
-                    "SELECT revision,accepted,response FROM wf_manual_commands WHERE workflow=? AND entry=? AND key=?",
-                    command,
+                    "SELECT data FROM wf_runs WHERE workflow=? AND entry=? AND trigger=?",
+                    (workflow_id, entry_id, trigger_id),
                 ).fetchone()
                 if prior:
-                    if prior[0] != revision_id:
-                        raise Rejected(
-                            Problem(
-                                "revision_conflict",
-                                "同一请求身份不可更改修订",
-                                workflow_id,
-                                revision_id,
-                                prior[0],
-                                entry_id=entry_id,
-                            )
-                        )
-                    if not prior[1]:
-                        raise Rejected(load(Problem, prior[2]))
-                    return load(Run, prior[2])
-                w = workflow(tx, workflow_id)
-                tx.execute("SAVEPOINT manual_admission")
-                try:
-                    runner = self._admit_manual(tx, w, entry_id, revision_id, trigger_id)
-                except Rejected as exc:
-                    tx.execute("ROLLBACK TO manual_admission")
-                    outcome = exc.problem
-                else:
-                    outcome = runner.run
-                tx.execute("RELEASE manual_admission")
-                tx.execute(
-                    "INSERT INTO wf_manual_commands VALUES (?,?,?,?,?,?)",
-                    (*command, revision_id, isinstance(outcome, Run), dump(outcome)),
-                )
-            if isinstance(outcome, Problem):
-                raise Rejected(outcome)
+                    return load(Run, prior[0])
+                runner = self._admit_manual(tx, workflow(tx, workflow_id), entry_id, revision_id, trigger_id)
             self._start(runner)
-            return outcome
+            return runner.run
 
     def _admit_manual(self, tx: Connection, w: Workflow, entry_id: str, revision_id: str, trigger_id: str) -> Round:
         workflow_id = w.workflow_id
@@ -198,18 +166,12 @@ class WorkflowService(WorkflowCommands):
             with self._lock:
                 self._workers.pop(runner.run.run_id, None)
 
-    def control(
-        self,
-        wid: str,
-        action: Literal["rename", "pause", "resume", "archive", "restore", "authorization"],
-        key: str,
-        value: str | bool | None = None,
-    ) -> Workflow:
+    def control(self, wid: str, action: Literal["pause", "resume", "archive", "restore"]) -> Workflow:
         """
-        停止已中断轮次的等待。幂等重放不打断后续新轮。
+        控制事务提交后停止已中断轮次的等待。
         """
         with self._lock:
-            w = super().control(wid, action, key, value)
+            w = super().control(wid, action)
             if action in ("pause", "archive"):
                 self._wake_interrupted()
             return w
@@ -220,20 +182,20 @@ class WorkflowService(WorkflowCommands):
                 if run_by_id(tx, rid).status == "interrupted":
                     stop.set()
 
-    def control_entry(self, wid: str, entry_id: str, action: Literal["pause", "resume"], key: str) -> Entry:
+    def control_entry(self, wid: str, entry_id: str, action: Literal["pause", "resume"]) -> Entry:
         """
         控制事务提交后唤醒已中断的入口轮次。
         """
-        result = super().control_entry(wid, entry_id, action, key)
+        result = super().control_entry(wid, entry_id, action)
         if action == "pause":
             self._wake_interrupted()
         return result
 
-    def save(self, wid: str, expected_revision_id: str, graph: Graph, key: str) -> SavedRevision:
+    def save(self, wid: str, expected_revision_id: str, graph: Graph) -> SavedRevision:
         """
         保存新修订，唤醒因入口删除而中断的等待轮次。
         """
-        result = super().save(wid, expected_revision_id, graph, key)
+        result = super().save(wid, expected_revision_id, graph)
         self._wake_interrupted()
         return result
 
@@ -256,16 +218,14 @@ class WorkflowService(WorkflowCommands):
 
                 rows = tx.execute(
                     "SELECT e.workflow,e.entry,e.config,e.authorized,w.data FROM wf_entries e "
-                    "JOIN wf_workflows w ON w.id=e.workflow WHERE e.paused=0 AND e.eligible_after<? "
+                    "JOIN wf_workflows w ON w.id=e.workflow WHERE e.paused=0 "
                     "AND json_extract(e.config,'$.schedule.mode')!='manual' AND json_extract(w.data,'$.paused')=0 "
-                    "AND json_extract(w.data,'$.archived')=0",
-                    (at.isoformat(),),
+                    "AND json_extract(w.data,'$.archived')=0"
                 ).fetchall()
                 for wid, eid, config, authorized, data in rows:
                     runner = self._scheduled_round(tx, wid, eid, config, authorized, data, at)
                     if runner is not None:
                         pending.append(runner)
-                self._checkpoint(tx, at, recovery=False)
             self._last_tick = at
             for runner in pending:
                 self._start(runner)
@@ -291,49 +251,28 @@ class WorkflowService(WorkflowCommands):
         elif active:
             skip = ScheduleSkip(w.revision_id, at, actual, "busy", active[0])
         else:
-            # 固定公式和修订可能失败或跨秒；局部撤回整轮，保留同秒其他入口的裁决。
+            # 固定公式和修订按保存校验不会失败；仍局部撤回整轮，避免连累同秒其他入口。
             tx.execute("SAVEPOINT entry_admission")
             try:
                 runner = self._new_round(
                     tx, w, eid, identity(), bool(w.authorized and authorized), scheduled_at=at, accepted_at=actual
                 )
             except Rejected as exc:
-                skip = ScheduleSkip(w.revision_id, at, self.clock.now(), "rejected", None, exc.problem.message)
-            else:
-                checked = self.clock.now()
-                if checked.astimezone(BEIJING).replace(microsecond=0) == at:
-                    tx.execute("RELEASE entry_admission")
-                    tx.execute("INSERT INTO wf_schedule_checks VALUES (?,?,?,0,?)", (*slot, dump(runner.run.run_id)))
-                    return runner
-                skip = ScheduleSkip(w.revision_id, at, checked, "check_elapsed", None)
-            tx.execute("ROLLBACK TO entry_admission")
+                tx.execute("ROLLBACK TO entry_admission")
+                tx.execute("RELEASE entry_admission")
+                logging.getLogger(__name__).warning("自动轮次接纳失败：%s %s %s", wid, eid, exc.problem.code)
+                return None
             tx.execute("RELEASE entry_admission")
+            tx.execute("INSERT INTO wf_schedule_checks VALUES (?,?,?,0,?)", (*slot, dump(runner.run.run_id)))
+            return runner
         tx.execute("INSERT INTO wf_schedule_checks VALUES (?,?,?,1,?)", (*slot, dump(skip)))
         return None
 
-    def _checkpoint(self, tx: Connection, at: datetime, *, recovery: bool) -> None:
-        previous = self._last_tick
-        if recovery:
-            row = tx.execute("SELECT last_tick FROM wf_scheduler_clock WHERE id=1").fetchone()
-            previous = datetime.fromisoformat(row[0]) if row else None
-        # 重启所在整秒同样不补查。时钟回拨时保留已经检查到的最晚整秒。
-        end = at + timedelta(seconds=1) if recovery else at
-        gap = None
-        if previous is not None and previous + timedelta(seconds=1) < end:
-            gap = dump(UncheckedRange(previous + timedelta(seconds=1), end))
-        tx.execute(
-            "INSERT INTO wf_scheduler_clock VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET "
-            "last_tick=max(last_tick,excluded.last_tick),last_unchecked=coalesce(excluded.last_unchecked,last_unchecked)",
-            (at.isoformat(), gap),
-        )
-
-    def recover(self, trading_date: date) -> None:
+    def recover(self) -> None:
         """
-        重启只恢复未来调度；原单另由执行方核对，不因业务日期切换而释放。
+        重启只恢复未来调度，重启所在整秒不补查；原单另由执行方核对。
         """
         with self._lock, self.uow.write() as tx:
-            for _, stop in self._workers.values():
-                stop.set()
             for (data,) in tx.execute("SELECT data FROM wf_workflows").fetchall():
                 w = load(Workflow, data)
                 self._interrupt(tx, w.workflow_id)
@@ -343,11 +282,7 @@ class WorkflowService(WorkflowCommands):
                 )
             tx.execute("UPDATE wf_entries SET authorized=0")
             tx.execute("UPDATE wf_runs SET permitted=0")
-            at = self.clock.now().astimezone(BEIJING).replace(microsecond=0)
-            self._checkpoint(tx, at, recovery=True)
-            self._last_tick = datetime.fromisoformat(
-                tx.execute("SELECT last_tick FROM wf_scheduler_clock").fetchone()[0]
-            )
+            self._last_tick = self.clock.now().astimezone(BEIJING).replace(microsecond=0)
 
     def close(self) -> None:
         """

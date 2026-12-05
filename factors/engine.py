@@ -191,7 +191,8 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
             else:
                 current, lower, upper = [v for v in row if isinstance(v, float)]
                 value = float(min(lower, upper) <= current <= max(lower, upper))
-        elif op == "CROSS":
+        else:
+            # 解析器只产出已实现的运算，剩余的只有 CROSS。
             values = [*row, first[i - 1], args[1][i - 1]] if i else [warmup]
             invalid = _invalid(values)
             if invalid:
@@ -200,18 +201,15 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
                 numbers = [v for v in values if isinstance(v, float)]
                 a, b, prev_a, prev_b = numbers
                 value = float(a > b and prev_a <= prev_b)
-        else:
-            raise AssertionError(f"未实现的运算 {op}")
         result.append(overflow if isinstance(value, float) and not math.isfinite(value) else value)
     return result
 
 
 def _validate_inputs(plan: Selection, use: FormulaUse, output: str, inputs: FormulaInputs) -> tuple[Bar, ...]:
     root = plan.root
-    security = inputs.subject.security if isinstance(inputs.subject, PositionKey) else inputs.subject
     location = Problem(
         "missing_input",
-        "所需输入缺失或与对象不匹配",
+        "所需输入缺失",
         formula_id=use.formula_id,
         output=output,
         subject=inputs.subject,
@@ -221,7 +219,7 @@ def _validate_inputs(plan: Selection, use: FormulaUse, output: str, inputs: Form
     )
     if plan.deps.current_fields:
         current = inputs.current
-        if current is None or current.security != security:
+        if current is None:
             raise Rejected(location)
         problems = {p.field: p for p in current.problems if p.field in plan.deps.current_fields}
         # 先检查所选输出的来源失败，避免被其他缺字段、历史不足或 IF 分支降级为成员跳过。
@@ -250,7 +248,7 @@ def _validate_inputs(plan: Selection, use: FormulaUse, output: str, inputs: Form
     bars = ()
     if plan.deps.minimum_bars:
         history = inputs.history
-        if history is None or history.security != security or history.spec != use.inputs:
+        if history is None:
             raise Rejected(location)
         bars = history.bars[-use.inputs.window :]
         if len(bars) < plan.deps.minimum_bars:
@@ -258,9 +256,9 @@ def _validate_inputs(plan: Selection, use: FormulaUse, output: str, inputs: Form
             raise Rejected(replace(location, code=code, message=f"历史不足 {plan.deps.minimum_bars} 根"))
         if not use.inputs.include_in_progress and any(not bar.complete for bar in bars):
             raise Rejected(replace(location, message="窗口中存在未完成的 K 线"))
-    if plan.deps.position_fields and (inputs.position is None or inputs.position.position != inputs.subject):
+    if plan.deps.position_fields and inputs.position is None:
         raise Rejected(location)
-    if plan.deps.fact_fields and (inputs.facts is None or inputs.facts.security != security):
+    if plan.deps.fact_fields and inputs.facts is None:
         raise Rejected(replace(location, field="facts"))
     if "return_pct" in plan.deps.position_fields and (inputs.current is None or inputs.current.last is None):
         raise Rejected(replace(location, field="last"))

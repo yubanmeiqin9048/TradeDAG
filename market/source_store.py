@@ -40,10 +40,10 @@ _PUBLICATION = TypeAdapter(Publication)
 
 def create_tables(tx: Connection) -> None:
     """
-    在已验证的新格式库幂等建立来源表，供新建或已有工作台启用共享进度。
+    在新工作台初始化事务内创建来源进度表，不打开连接或提交。
     """
     tx.execute(
-        "CREATE TABLE IF NOT EXISTS source_publications "
+        "CREATE TABLE source_publications "
         "(context TEXT, trading_date TEXT, strategy TEXT, data TEXT NOT NULL, "
         "PRIMARY KEY(context,trading_date,strategy))"
     )

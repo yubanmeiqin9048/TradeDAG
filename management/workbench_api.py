@@ -61,7 +61,7 @@ def create_app(
             admin_router(
                 settings, backups, calendar, clock, observation, worker_status, terminal, reconcile, active_connections
             ),
-            source_router(sources, clock),
+            source_router(sources),
             formula_router(formulas, market, ledger, clock),
             workflow_router(workflows),
             ledger_router(ledger),

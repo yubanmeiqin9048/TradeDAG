@@ -1,10 +1,11 @@
 """
-单轮推进：只消费本轮已完整持久化的节点集合，等待发布不占公式计算位置。
+单轮推进：只消费本轮已完整持久化的节点集合。
 """
 
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from threading import Event
+from typing import cast
 
 from contracts.common import PositionKey, Problem, Rejected, Security
 from contracts.data import SourceResult, Stamp
@@ -110,13 +111,14 @@ class Round:
                             )
                             fetched = self._execute(step, rows, cache, evidence)
                             if isinstance(fetched, SourceResult):
-                                assert fetched.next_check_at is not None
-                                next_read[nid] = fetched.next_check_at
+                                # 响应交接期间检查时刻可能已到，下一次循环直接重查，截止仍沿用原值。
+                                wait_until = self.source_deadlines[nid]
+                                next_read[nid] = min(wait_until, fetched.next_check_at or wait_until)
                                 self._publish(
                                     replace(
                                         state,
                                         status="waiting",
-                                        deadline=self.source_deadlines[nid],
+                                        deadline=wait_until,
                                         problem=fetched.problem,
                                     ),
                                     (),
@@ -196,16 +198,15 @@ class Round:
                 self._publish(
                     replace(state, status="expired", problem=Problem("expired", "收拢前结果已过期", node_id=n.node_id)),
                     (),
-                    keep=True,
                 )
                 continue
             for sequence, m in enumerate((m for m in rows[n.node_id] if m.problem is None), 1):
-                if isinstance(cfg, BuyNode) and isinstance(m.subject, Security):
-                    pos = PositionKey(cfg.unit_id, m.subject)
-                elif isinstance(cfg, SellNode) and isinstance(m.subject, PositionKey):
-                    pos = m.subject
-                else:
-                    raise TypeError("非法意图类型")
+                # 图校验保证买入只接候选、卖出只接持仓。
+                pos = (
+                    PositionKey(cfg.unit_id, cast(Security, m.subject))
+                    if isinstance(cfg, BuyNode)
+                    else cast(PositionKey, m.subject)
+                )
                 intents.append(
                     Intent(identity(), state.result_id, n.node_id, sequence, pos, cfg.kind, cfg.rule, state.deadline)
                 )
@@ -233,7 +234,6 @@ class Round:
                     self._publish(
                         replace(state, submission_problem=replace(problem, workflow_id=r.workflow_id, node_id=node_id)),
                         (),
-                        keep=True,
                     )
 
     def _finish(self, status) -> None:
@@ -241,21 +241,11 @@ class Round:
             if run_by_id(tx, self.run.run_id).status == "running":
                 self.service._end(tx, self.run, status)
 
-    def _publish(self, state: NodeResult, rows: tuple[Member, ...], *, keep: bool = False) -> None:
+    def _publish(self, state: NodeResult, rows: tuple[Member, ...]) -> None:
         with self.service.uow.write() as tx:
             if self.stop.is_set() or run_by_id(tx, self.run.run_id).status != "running":
                 raise _Interrupted
-            if not keep and state.status in ("succeeded", "partial") and self.service.clock.now() >= state.deadline:
-                state = replace(
-                    state,
-                    status="expired",
-                    total=0,
-                    rejected_total=0,
-                    skipped_total=0,
-                    problem=Problem("expired", "交付时结果已过期", node_id=state.node_id),
-                )
-                rows = ()
-            if not keep and rows:
+            if rows:
                 tx.executemany(
                     "INSERT INTO wf_members VALUES (?,?,?)", ((state.result_id, i, dump(m)) for i, m in enumerate(rows))
                 )
@@ -293,16 +283,10 @@ class Round:
             e.deadline = min(e.deadline, data.deadline or e.deadline)
             if svc.clock.now() >= e.deadline or data.received_at >= e.deadline:
                 raise Rejected(Problem("timeout", "来源响应晚于本轮等待窗口"))
-            if data.strategy_id != c.strategy_id or data.trading_date != day:
-                raise Rejected(Problem("invalid", "来源策略或日期不符"))
             if data.status == "pending":
-                if data.members or data.next_check_at is None:
-                    raise Rejected(Problem("invalid", "来源等待结果缺少下次检查时刻或错误交付部分名单"))
                 self.source_deadlines[s.node.node_id] = e.deadline
-                # 响应交接期间检查时刻可能已到，下一次循环直接重查，截止仍沿用原值。
-                return replace(data, next_check_at=min(e.deadline, data.next_check_at))
-            if not data.snapshot_id:
-                raise Rejected(Problem("invalid", "完整来源名单缺少快照身份"))
+                return data
+            assert data.snapshot_id is not None
             # 完整发布已及时取得；来源等待时间只约束获取，下游沿用本轮结果期限。
             e.deadline = result_deadline
             e.add(Stamp(data.snapshot_id, data.received_at, None, day, c.strategy_id))
@@ -314,7 +298,6 @@ class Round:
             with svc.uow.read() as tx:
                 positions = svc.ledger.positions(tx, c.unit_ids)
             e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.run.result_seconds)
-            lookup = getattr(svc.market, "cached_name", None)
             return tuple(
                 Member(
                     p.position,
@@ -325,7 +308,7 @@ class Round:
                     None,
                     None,
                     p.shares,
-                    name=lookup(p.position.security) if callable(lookup) else None,
+                    name=svc.market.cached_name(p.position.security),
                 )
                 for p in sorted(positions, key=lambda p: order_key(p.position))
             )

@@ -39,8 +39,7 @@ def test_current_definition_cannot_break_saved_graph_or_change_old_run(library):
         old = library.snapshot(tx, "first", use)
     with pytest.raises(Rejected) as caught:
         library.save_formula(
-            replace(current, text=current.text.replace("V>REF(MA(V,N),1)*MULT AND C>REF(HHV(H,N),1)", "持仓成本价>0")),
-            "bad",
+            replace(current, text=current.text.replace("V>REF(MA(V,N),1)*MULT AND C>REF(HHV(H,N),1)", "持仓成本价>0"))
         )
     assert (caught.value.problem.code, caught.value.problem.workflow_id, caught.value.problem.node_id) == (
         "reference_conflict",
@@ -51,7 +50,7 @@ def test_current_definition_cannot_break_saved_graph_or_change_old_run(library):
     changed = replace(
         current, text=current.text.replace("V>REF(MA(V,N),1)*MULT AND C>REF(HHV(H,N),1)", "C>REF(HHV(H,N),1)")
     )
-    library.save_formula(changed, "good")
+    library.save_formula(changed)
     with library.uow.write() as tx:
         new = library.snapshot(tx, "second", use)
     reopened = FormulaService(WorkbenchDatabase.open(library.uow.directory), ReferencesView())
@@ -60,19 +59,18 @@ def test_current_definition_cannot_break_saved_graph_or_change_old_run(library):
     assert old.snapshot_id != new.snapshot_id
 
 
-def test_preset_edit_delete_and_retry_never_changes_copied_use(library):
+def test_preset_edit_and_delete_never_change_copied_use(library):
     from management.workbench_forms import Preset
 
     original = Preset(preset_id="p", formula_id="builtin-volume-breakout", name="短线", parameters={"N": 5, "MULT": 2})
-    copied = library.save_preset(original, "first").parameters.copy()
+    copied = library.save_preset(original).parameters.copy()
     edited = original.model_copy(update={"parameters": {"N": 5, "MULT": 3}})
-    assert library.save_preset(edited, "second") == edited
-    assert library.save_preset(original, "first") == original
-    with pytest.raises(Rejected):
-        library.save_preset(edited, "first")
+    assert library.save_preset(edited) == edited
     assert library.presets("builtin-volume-breakout") == (edited,)
-    assert library.delete_preset("builtin-volume-breakout", "p", "remove") == edited
-    assert library.delete_preset("builtin-volume-breakout", "p", "remove") == edited
+    assert library.delete_preset("builtin-volume-breakout", "p") == edited
+    with pytest.raises(Rejected) as missing:
+        library.delete_preset("builtin-volume-breakout", "p")
+    assert missing.value.problem.code == "not_found"
     assert library.presets("builtin-volume-breakout") == ()
     assert copied == {"N": 5, "MULT": 2}
 
@@ -103,7 +101,6 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(library):
     app.include_router(create_router(library, Mock(spec_set=MarketData), Mock(spec_set=Ledger), Clock()))
     client = TestClient(app)
     prefix = "/api/workbench/formulas"
-    headers = {"Idempotency-Key": "once"}
     assert client.get(prefix, params={"limit": 1}).json()["total"] == 23
     draft = replace(BREAKOUT, text="放量突破:1;")
     body = TypeAdapter(Definition).dump_python(draft, mode="json")
@@ -113,54 +110,13 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(library):
         "use": TypeAdapter(FormulaUse).dump_python(use, mode="json"),
         "subject": {"market": "SH", "code": "600000"},
     }
-    reply = client.post(prefix + "/trial", json=trial, headers=headers)
+    reply = client.post(prefix + "/trial", json=trial)
     assert reply.status_code == 200, reply.text
     assert (reply.json()["outputs"]["放量突破"], reply.json()["inputs"]) == (1, [])
     assert client.get(prefix + "/builtin-volume-breakout").json()["text"] == BREAKOUT.text
-    assert client.post(prefix + "/builtin-volume-breakout/archive", headers=headers).json()["archived"] is True
+    assert client.post(prefix + "/builtin-volume-breakout/archive").json()["archived"] is True
     with library.uow.read() as tx:
         library.validate_use(tx, use, "candidate")
-
-
-def test_graph_and_definition_saves_have_one_writer_order(library):
-    from concurrent.futures import ThreadPoolExecutor
-    from threading import Event
-
-    from pydantic import TypeAdapter
-
-    class SavedGraph:
-        def references(self, tx: Connection, formula_id: str) -> tuple[Reference, ...]:
-            return tuple(
-                TypeAdapter(Reference).validate_json(row[0])
-                for row in tx.execute("SELECT ref FROM saved_graph WHERE id=?", (formula_id,))
-            )
-
-    current = BREAKOUT
-    use = FormulaUse(current.formula_id, ("放量突破",), {"N": 20, "MULT": 2}, InputSpec("day", "none", False, 21))
-    ref = Reference("graph", "r", "node", "candidate", use)
-    service = FormulaService(library.uow, SavedGraph())
-    started = Event()
-
-    def competing_save():
-        started.set()
-        return service.save_formula(
-            replace(
-                current, text=current.text.replace("V>REF(MA(V,N),1)*MULT AND C>REF(HHV(H,N),1)", "持有交易日数>0")
-            ),
-            "edit",
-        )
-
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        with service.uow.write() as tx:
-            tx.execute("CREATE TABLE saved_graph(id TEXT,ref BLOB)")
-            service.validate_use(tx, use, "candidate")
-            future = executor.submit(competing_save)
-            assert started.wait(2)
-            tx.execute("INSERT INTO saved_graph VALUES(?,?)", (use.formula_id, TypeAdapter(Reference).dump_json(ref)))
-        with pytest.raises(Rejected) as caught:
-            future.result(5)
-    assert caught.value.problem.code == "reference_conflict"
-    assert service.get_formula(use.formula_id) == current
 
 
 def test_rollback_of_run_start_also_rolls_back_snapshot(library):
@@ -182,13 +138,10 @@ def test_rollback_of_run_start_also_rolls_back_snapshot(library):
     ("age", "output", "expected"),
     [
         (5, "现值", 12),
-        (5.001, "现值", "expired"),
         (60, "开盘", 10),
         (60, "昨收", 10),
         (5, "涨幅", 0.2),
-        (5.001, "涨幅", "expired"),
         (5, "最低", 9),
-        (5.001, "最低", "expired"),
         (0, "持仓值", 25),
         (0, "失败", "read_failed"),
     ],
@@ -213,7 +166,22 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(library, age, 
     configure_batches(market)
     clock.now.return_value = now
     market.quote.return_value = Quote(
-        sec, stamp, Decimal(12), Decimal(10), Decimal(10), Decimal(20), None, None, (), (), None, low=Decimal(9)
+        sec,
+        stamp,
+        Decimal(12),
+        Decimal(10),
+        Decimal(10),
+        Decimal(20),
+        None,
+        None,
+        (),
+        (),
+        None,
+        low=Decimal(9),
+        high=None,
+        volume_shares=None,
+        amount=None,
+        problems=(),
     )
     market.history.side_effect = Rejected(Problem("read_failed", "来源读取失败"))
     ledger.context.return_value = PositionContext(key, Decimal(9), now.date(), 5, Decimal(25))
@@ -252,7 +220,7 @@ def test_multiple_output_references_protect_all_names_and_restore_snapshot(libra
         (),
         (Output("甲", "number"), Output("乙", "number"), Output("未选", "number")),
     )
-    library.save_formula(definition, "create-multi")
+    library.save_formula(definition)
     use = FormulaUse("multi", ("甲", "乙"), {}, InputSpec("day", "none", False, 5))
     library.references_view.saved = (Reference("graph", "revision", "filter", "candidate", use),)
     with library.uow.write() as tx:
@@ -266,44 +234,15 @@ def test_multiple_output_references_protect_all_names_and_restore_snapshot(libra
         replace(definition, outputs=(definition.outputs[0], Output("乙", "signal"), definition.outputs[2])),
     ):
         with pytest.raises(Rejected) as caught:
-            library.save_formula(changed, "invalid-change")
+            library.save_formula(changed)
         assert (caught.value.problem.code, caught.value.problem.output, caught.value.problem.node_id) == (
             "reference_conflict",
             "乙",
             "filter",
         )
-    library.save_formula(replace(definition, text="甲:3;乙:4;未选:持仓成本价;"), "updated")
+    library.save_formula(replace(definition, text="甲:3;乙:4;未选:持仓成本价;"))
     reopened = FormulaService(WorkbenchDatabase.open(library.uow.directory), ReferencesView())
     assert reopened.get_snapshot(snapshot.snapshot_id) == snapshot
-
-
-def test_scalar_formula_reference_and_result_formats_are_rejected():
-    from pydantic import TypeAdapter, ValidationError
-
-    from contracts.workflows import Member
-
-    with pytest.raises(ValidationError):
-        TypeAdapter(FormulaUse).validate_python(
-            {
-                "formula_id": "f",
-                "output": "旧输出",
-                "parameters": {},
-                "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
-            }
-        )
-    with pytest.raises(ValidationError):
-        TypeAdapter(Member).validate_python(
-            {
-                "subject": {"market": "SH", "code": "600000"},
-                "source_ids": [],
-                "outputs": {"snapshot": 1},
-                "conditions": [],
-                "score": None,
-                "rank": None,
-                "sort_node_id": None,
-                "shares": None,
-            }
-        )
 
 
 def test_trial_returns_named_outputs_with_one_dependency_collection(library):

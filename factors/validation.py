@@ -44,16 +44,13 @@ def _compile(
     for p in definition.parameters:
         values = (p.minimum, p.default, p.maximum, parameters[p.name])
         if (
-            p.kind not in {"integer", "number"}
-            or not all(math.isfinite(v) and not isinstance(v, bool) for v in values)
+            not all(math.isfinite(v) for v in values)
             or not p.minimum <= p.default <= p.maximum
             or not p.minimum <= parameters[p.name] <= p.maximum
             or p.kind == "integer"
             and not all(float(v).is_integer() for v in values)
         ):
             raise Rejected(replace(problem, parameter=p.name))
-    if any(o.kind not in {"number", "signal"} for o in definition.outputs):
-        raise Rejected(problem)
     parser = _Parser(definition, parameters)
     info: dict[Expr, tuple[str, int, bool]] = {}
 
@@ -146,14 +143,7 @@ def select(definition: Definition, use: FormulaUse) -> dict[str, Selection]:
     按完整定义和引用复用有界编译计划；返回独立映射，不缓存输入、结果或成员错误。
     """
     parameters = tuple(sorted(use.parameters.items()))
-    # bool 与整数、整数与浮点的哈希可能相等，缓存命中不能绕过原来的类型校验。
-    value_types = (
-        type(use.inputs.window),
-        type(use.inputs.include_in_progress),
-        *(type(v) for _, v in parameters),
-        *(type(v) for p in definition.parameters for v in (p.minimum, p.default, p.maximum)),
-    )
-    return dict(_selected(definition, use.formula_id, use.outputs, parameters, use.inputs, value_types))
+    return dict(_selected(definition, use.formula_id, use.outputs, parameters, use.inputs))
 
 
 @lru_cache(maxsize=256)
@@ -163,7 +153,6 @@ def _selected(
     names: tuple[str, ...],
     parameters: tuple[tuple[str, float], ...],
     inputs: InputSpec,
-    value_types: tuple[type, ...],
 ) -> tuple[tuple[str, Selection], ...]:
     use = FormulaUse(formula_id, names, dict(parameters), inputs)
     outputs, info = _compile(definition, use.parameters)
@@ -202,15 +191,7 @@ def _select(
         line=1,
         column=1,
     )
-    if (
-        use.formula_id != definition.formula_id
-        or name not in outputs
-        or spec.period not in {"day", "1m", "5m", "15m", "30m", "60m"}
-        or spec.adjustment not in {"none", "forward", "backward"}
-        or type(spec.include_in_progress) is not bool
-        or type(spec.window) is not int
-        or spec.window < 1
-    ):
+    if use.formula_id != definition.formula_id or name not in outputs or spec.window < 1:
         raise Rejected(where)
     root = outputs[name]
     _, bars, recursive = info[root]

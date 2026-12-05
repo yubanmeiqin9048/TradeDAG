@@ -12,11 +12,10 @@ TOPICS: tuple[ChangeTopic, ...] = ("plans", "orders", "runs")
 
 def install_change_tracking(tx: Connection) -> None:
     """
-    为已安装的业务表添加版本触发器；不改写现有计划、原单及轮次。
+    在全部业务表建好后的初始化事务内，按固定顺序安装查询版本表与触发器。
     """
-    tx.execute("CREATE TABLE IF NOT EXISTS wb_change_revision(topic TEXT PRIMARY KEY, value INTEGER NOT NULL)")
-    tx.executemany("INSERT OR IGNORE INTO wb_change_revision VALUES (?,0)", ((topic,) for topic in TOPICS))
-    tables = {row[0] for row in tx.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    tx.execute("CREATE TABLE wb_change_revision(topic TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+    tx.executemany("INSERT INTO wb_change_revision VALUES (?,0)", ((topic,) for topic in TOPICS))
     for table, column, topic in (
         ("ex_plan", "body", "plans"),
         ("ex_order", "body", "orders"),
@@ -27,11 +26,9 @@ def install_change_tracking(tx: Connection) -> None:
         ("wf_results", "data", "runs"),
         ("wf_schedule_checks", "data", "runs"),
     ):
-        if table not in tables:
-            continue
         for event, condition in (("INSERT", "1"), ("UPDATE", f"NEW.{column} IS NOT OLD.{column}"), ("DELETE", "1")):
             tx.execute(
-                f"CREATE TRIGGER IF NOT EXISTS {table}_change_{event.lower()} AFTER {event} ON {table} WHEN {condition} "
+                f"CREATE TRIGGER {table}_change_{event.lower()} AFTER {event} ON {table} WHEN {condition} "
                 f"BEGIN UPDATE wb_change_revision SET value=value+1 WHERE topic='{topic}'; END"
             )
 

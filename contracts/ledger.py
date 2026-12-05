@@ -19,27 +19,53 @@ if TYPE_CHECKING:
     from .execution import Fill, Plan, PlanResources
 
 
-CASH_UNAVAILABLE = "现金证据暂不可用"
-CASH_DEFICIT = "账户资金少于已归属现金"
+type DifferenceCode = Literal["cash_unavailable", "cash_deficit", "holding_shortfall"]
+
+# 现金类差异只限制买入；卖出按 ADR-0007 不因现金读取失败或现金差异阻断。
+CASH_DIFFERENCES: frozenset[DifferenceCode] = frozenset(("cash_unavailable", "cash_deficit"))
 
 
-def submission_blockers(blockers: tuple[str, ...], side: Side) -> tuple[str, ...]:
+@dataclass(frozen=True)
+class UnitBlocker:
     """
-    旧账本差异原因原文保留兼容；现金差异仅限制买入，两处准入共享同一口径。
+    账户核对得到的单元差异；准入按 code 判断，message 只供展示。
     """
-    return tuple(reason for reason in blockers if side == "buy" or reason not in (CASH_UNAVAILABLE, CASH_DEFICIT))
+
+    code: Annotated[DifferenceCode, Field(description="差异类型码：现金不可用、现金不足或持仓少于已归属份额")]
+    security: Annotated[Security | None, Field(description="持仓差异涉及的证券；现金差异为空")]
+    message: Annotated[str, Field(description="面向用户的中文差异说明")]
+
+
+def difference_blocker(code: DifferenceCode, security: Security | None = None) -> UnitBlocker:
+    """
+    按差异类型码生成单元阻断及其展示文案。
+    """
+    if code == "cash_unavailable":
+        message = "现金证据暂不可用"
+    elif code == "cash_deficit":
+        message = "账户资金少于已归属现金"
+    else:
+        message = f"账户持仓少于已归属份额：{security.market}{security.code}" if security else "账户持仓少于已归属份额"
+    return UnitBlocker(code, security, message)
+
+
+def submission_blockers(blockers: tuple[UnitBlocker, ...], side: Side) -> tuple[UnitBlocker, ...]:
+    """
+    返回会阻止该方向新委托的差异；现金差异仅限制买入，规划与预占两处准入共享同一口径。
+    """
+    return tuple(b for b in blockers if side == "buy" or b.code not in CASH_DIFFERENCES)
 
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class UnitConfig:
     """
-    名额按不同证券计，分配仅针对本批新目标。
+    持股名额按不同证券计，分配仅针对本批新目标。
     """
 
     name: str
     max_holdings: int
-    allocation: Literal["equal_batch", "remaining_slots"]
+    allocation: Literal["equal_batch", "remaining_holding_quota"]
 
 
 @dataclass(frozen=True)
@@ -53,8 +79,8 @@ class Unit:
     archived: bool
     cash: Decimal
     reserved_cash: Decimal
-    occupied_slots: int
-    blockers: tuple[str, ...]
+    occupied_holding_quota: Annotated[int, Field(description="已占用的持股名额数：持仓证券与在途买单证券去重计数")]
+    blockers: Annotated[tuple[UnitBlocker, ...], Field(description="待核对的账户差异；存在时受影响方向不得新委托")]
 
 
 @dataclass(frozen=True)
@@ -90,12 +116,15 @@ class Lot:
 class FeeRule:
     """
     A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。
+    写入时由字段约束拒绝负数和非有限值，计算时不再重验。
     """
 
-    commission_rate: Annotated[Decimal, Field(description="买卖双向的佣金费率，按成交金额的比例填写")]
-    minimum_commission: Annotated[Decimal, Field(description="每笔委托的最低佣金，单位元")]
-    transfer_fee_rate: Annotated[Decimal, Field(description="买卖双向的过户费率，按成交金额的比例填写")]
-    stamp_tax_rate: Annotated[Decimal, Field(description="仅卖出收取的证券交易印花税率，按成交金额的比例填写")]
+    commission_rate: Annotated[Decimal, Field(ge=0, description="买卖双向的佣金费率，按成交金额的比例填写，非负")]
+    minimum_commission: Annotated[Decimal, Field(ge=0, description="每笔委托的最低佣金，单位元，非负")]
+    transfer_fee_rate: Annotated[Decimal, Field(ge=0, description="买卖双向的过户费率，按成交金额的比例填写，非负")]
+    stamp_tax_rate: Annotated[
+        Decimal, Field(ge=0, description="仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负")
+    ]
 
 
 @dataclass(frozen=True)
@@ -213,5 +242,7 @@ class Ledger(Protocol):
     def fee_rule(self, tx: Connection) -> FeeRule: ...
     def cumulative_fee(self, rule: FeeRule, side: Literal["buy", "sell"], amount: Decimal) -> Decimal: ...
     def reserve(self, tx: Connection, order_id: str, plan: Plan, account: AccountSnapshot) -> Reservation: ...
-    def apply_fill(self, tx: Connection, plan: Plan, fill: Fill, previous_amount: Decimal) -> None: ...
+    def apply_fill(
+        self, tx: Connection, plan: Plan, fill: Fill, previous_shares: int, previous_amount: Decimal
+    ) -> None: ...
     def release_remainder(self, tx: Connection, order_id: str) -> None: ...

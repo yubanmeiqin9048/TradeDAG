@@ -3,7 +3,6 @@
 """
 
 import math
-import sys
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import replace
@@ -12,8 +11,6 @@ from statistics import stdev
 from contracts.common import Problem
 
 type Cell = float | Problem
-
-_MIN_NORMAL_ROOT = math.sqrt(sys.float_info.min)
 
 
 class _Sum:
@@ -44,7 +41,6 @@ def rolling(op: str, source: Sequence[Cell], period: int, where: Problem) -> lis
     overflow = replace(where, code="overflow", message="双精度结果不是有限值")
     total, squares = _Sum(), _Sum()
     origin = 0.0
-    small_squares = False
     count = 0
     for i, current in enumerate(source):
         start = max(0, i + 1 - period)
@@ -66,7 +62,6 @@ def rolling(op: str, source: Sequence[Cell], period: int, where: Problem) -> lis
                 total.add(value)
                 if op == "STD":
                     squares.add(value * value)
-                    small_squares |= 0 < abs(value) < _MIN_NORMAL_ROOT
             if op in {"HHV", "LLV"}:
                 while extrema and (extrema[-1][1] < current if op == "HHV" else extrema[-1][1] > current):
                     extrema.pop()
@@ -75,9 +70,8 @@ def rolling(op: str, source: Sequence[Cell], period: int, where: Problem) -> lis
             while queue and queue[0][0] < start:
                 queue.popleft()
         # 每 N 根重建一次，限制删除误差；总重建工作量仍与输入长度成正比。
-        if op in {"SUM", "MA", "STD"} and (i % period == 0 or not math.isfinite(total.value())):
+        if op in {"SUM", "MA", "STD"} and i % period == 0:
             total, squares = _Sum(), _Sum()
-            small_squares = False
             numbers = [v for v in source[start : i + 1] if isinstance(v, float)]
             if op == "STD":
                 origin = numbers[0] if numbers else 0.0
@@ -86,7 +80,6 @@ def rolling(op: str, source: Sequence[Cell], period: int, where: Problem) -> lis
                 total.add(value)
                 if op == "STD":
                     squares.add(value * value)
-                    small_squares |= 0 < abs(value) < _MIN_NORMAL_ROOT
         if missing or errors:
             result.append((missing or errors)[0][1])
             continue
@@ -101,20 +94,15 @@ def rolling(op: str, source: Sequence[Cell], period: int, where: Problem) -> lis
             square_sum = squares.value()
             correction = total.value() / period * total.value()
             variance = (square_sum - correction) / (period - 1)
-            # 平方进入次正规范围时可能失去有效位，甚至把非零波动压成零。
-            if small_squares:
-                value = stdev(v for v in source[start : i + 1] if isinstance(v, float))
-            elif square_sum == correction == 0:
+            if square_sum == correction == 0:
                 value = 0.0
-            elif not math.isfinite(variance) or variance <= 1e-12 * max(abs(square_sum), abs(correction)):
+            elif variance <= 1e-12 * max(abs(square_sum), abs(correction)):
+                # 严重抵消时丢失有效位，改用逐项的参考算法。
                 value = stdev(v for v in source[start : i + 1] if isinstance(v, float))
             else:
                 value = math.sqrt(variance)
         else:
             value = total.value()
-            if not math.isfinite(value):
-                # 极大数的中间溢出不能污染之后的有限窗口，也保留原来 sum 的溢出口径。
-                value = sum(v for v in source[start : i + 1] if isinstance(v, float))
             if op == "MA":
                 value /= period
         result.append(value if math.isfinite(value) else overflow)

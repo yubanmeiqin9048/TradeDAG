@@ -14,6 +14,7 @@ from contracts.data import MarketData, SourceResult, Sources, Strategy
 from contracts.execution import Execution
 from contracts.formulas import Formulas
 from contracts.ledger import Ledger
+from market import source_store
 from scheduler.service import WorkflowService
 from scheduler.store import create_tables
 from storage.workbench import WorkbenchDatabase
@@ -30,6 +31,7 @@ def workflow_setup(
     db = WorkbenchDatabase.initialize(tmp_path / "db")
     with db.write() as tx:
         create_tables(tx)
+        source_store.create_tables(tx)
     sources, market, formulas, ledger, execution, clock = (
         create_autospec(t, instance=True) for t in (Sources, MarketData, Formulas, Ledger, Execution, Clock)
     )
@@ -41,6 +43,7 @@ def workflow_setup(
         s, d, "ready", (), clock.now(), deadline, snapshot_id=f"source-{s}"
     )
     market.trading_day.return_value = "open"
+    market.cached_name.return_value = None
     configure_batches(market)
     service = WorkflowService(db, sources, market, formulas, ledger, execution, clock)
     yield service, db, sources, market, formulas, ledger, execution, clock

@@ -2,7 +2,6 @@
 按单元和证券读取剩余批次、在途预占；外部证据只能限制本地资产，不能增加归属。
 """
 
-import re
 from collections import defaultdict
 from datetime import date, timedelta, timezone
 from decimal import Decimal
@@ -75,50 +74,11 @@ class Book:
         return tuple(result)
 
     def _resources(self, tx: Connection, account: AccountSnapshot) -> tuple[Decimal, dict[Security, int]]:
-        invalid = Rejected(Problem("insufficient_evidence", "账户快照或原单冻结证据不一致"))
-        if (
-            not account.account_snapshot_id
-            or account.received_at.utcoffset() is None
-            or any(
-                n is not None and (not n.is_finite() or n < 0) for n in (account.available_cash, account.frozen_cash)
-            )
-            or (account.available_cash is None) != (account.frozen_cash is None)
-        ):
-            raise invalid
-        holdings = {h.security: h for h in account.holdings}
-        if len(holdings) != len(account.holdings) or any(
-            (h.security.market not in ("SH", "SZ") or re.fullmatch(r"[0-9]{6}", h.security.code) is None)
-            or not 0 <= h.sellable_shares <= h.shares
-            for h in account.holdings
-        ):
-            raise invalid
-        reservations = {r.order_id: r for r in self.reservations(tx, ())}
+        # 快照只由终端适配层在采集边界校验一次；这里只用逐原单冻结抵扣本地预占。
         freezes = {f.order_id: f for f in account.order_freezes}
-        if len(freezes) != len(account.order_freezes):
-            raise invalid
-        frozen_cash = ZERO
-        frozen_shares: dict[Security, int] = defaultdict(int)
-        for f in freezes.values():
-            r = reservations.get(f.order_id)
-            if (
-                r is None
-                or not f.cash.is_finite()
-                or f.cash < 0
-                or f.shares < 0
-                or (f.cash and f.shares)
-                or (r.status == "active" and ((r.shares and f.cash) or (r.cash and f.shares)))
-            ):
-                raise invalid
-            frozen_cash += f.cash
-            frozen_shares[r.position.security] += f.shares
-        if (account.frozen_cash is not None and frozen_cash > account.frozen_cash) or any(
-            q > (holdings[s].shares - holdings[s].sellable_shares if s in holdings else 0)
-            for s, q in frozen_shares.items()
-        ):
-            raise invalid
         cash = account.available_cash if account.available_cash is not None else ZERO
-        shares = {s: h.sellable_shares for s, h in holdings.items()}
-        for r in reservations.values():
+        shares = {h.security: h.sellable_shares for h in account.holdings}
+        for r in self.reservations(tx, ()):
             if r.status != "active":
                 continue
             freeze = freezes.get(r.order_id)

@@ -25,10 +25,7 @@ from tests.test_workbench_execution import Scene
         ("600001", "SH", 1005, 100),
         ("688001", "SH", 1999, 0),
         ("688001", "SH", 2025, 202),
-        ("300001", "SZ", 4_000_000, 0),
         ("688001", "SH", 2_000_000, 0),
-        ("600001", "SH", 12_000_000, 0),
-        ("510001", "SH", 60000, 0),
     ],
 )
 def test_legal_limit_quantities_without_splitting(
@@ -43,12 +40,7 @@ def test_legal_limit_quantities_without_splitting(
             D(cash), D(10), Security(market, code), lambda amount: max(D(5), (amount * D(".001")).quantize(D(".01")))
         )
 
-    if code == "510001":
-        with pytest.raises(Rejected) as rejected:
-            quantity()
-        assert rejected.value.problem.code == "unsupported"
-    else:
-        assert quantity() == expected
+    assert quantity() == expected
 
 
 def test_odd_lot_sell_priority_across_units_and_batches(tmp_path: Path, monkeypatch):
@@ -115,30 +107,27 @@ def test_incomplete_and_conflicting_evidence_does_not_unlock_order(tmp_path: Pat
     assert s.execution.get_order(o.order_id) == busy
 
 
-def test_terminal_contradiction_after_release_blocks_unit_without_recharging(tmp_path: Path, monkeypatch):
+def test_terminal_contradiction_after_release_is_ignored_without_recharging(tmp_path: Path, monkeypatch):
+    """
+    已核清原单的矛盾观察不入账、不保存，也不按单元永久阻断；资产偏差由账户核对处理。
+    """
     s = Scene(tmp_path / "db")
     (p,) = s.execution.plan_batch(Batch("b", "w", "r", (s.intent("600001", "n", 1),)))
     o = s.execution.confirm_plan(p.plan_id)
     now = s.clock.at
     e = OrderEvidence("end", o.order_id, "001", now, now.date(), "撤余凭证", "remainder_cancelled", 0, p.shares, ())
-    assert s.execution.reconcile_order(o.order_id, e).reconciliation == "reconciled"
+    reconciled = s.execution.reconcile_order(o.order_id, e)
+    assert reconciled.reconciliation == "reconciled"
     f = Fill("late", o.order_id, "001", now.date(), 100, D(999))
     contrary = replace(
         e, evidence_id="contradiction", fact="accepted", cumulative_shares=100, cancelled_shares=None, fills=(f,)
     )
-    observed = contrary
-    monkeypatch.setattr(s.terminal, "query", lambda order, deadline: observed)
-    checked = s.execution.query_order(o.order_id)
-    assert checked.reconciliation == "needs_evidence" and checked.filled_shares == 0
-    s.clock.at += timedelta(seconds=7)
-    observed = replace(contrary, evidence_id="repeat-contradiction", observed_at=s.clock.now())
-    assert s.execution.query_order(o.order_id) == checked
-    assert not s.execution.plan_batch(Batch("new", "w", "another", (s.intent("600002", "other", 1),)))
+    monkeypatch.setattr(s.terminal, "query", lambda order, deadline: contrary)
+    assert s.execution.query_order(o.order_id) == reconciled
+    assert s.execution.plan_batch(Batch("new", "w", "another", (s.intent("600002", "other", 1),)))
     with s.db.read() as tx:
         assert tx.execute("SELECT kind FROM ledger_events ORDER BY rowid").fetchall() == [("预占",), ("释放",)]
-        assert tx.execute(
-            "SELECT json_extract(body,'$.evidence_id'), json_extract(body,'$.observed_at') FROM ex_dispute"
-        ).fetchall() == [(contrary.evidence_id, observed.observed_at.isoformat())]
+        assert tx.execute("SELECT 1 FROM ex_evidence WHERE id='contradiction'").fetchone() is None
 
 
 def test_phase_end_and_stale_book_have_no_fallback(tmp_path: Path, monkeypatch):

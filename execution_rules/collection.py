@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from sqlite3 import Connection
 from threading import Lock
+from typing import cast
 
 from pydantic import TypeAdapter
 
@@ -63,7 +64,7 @@ class AccountCollection:
             or (scope == "cash" and plan.side == "buy")
             or (scope == "security" and (market, code) == (plan.position.security.market, plan.position.security.code))
         ]
-        if not row or not row[0] or not row[1] or relevant or (row[2] and not blockers):
+        if not row or not row[0] or not row[1] or relevant:
             raise Rejected(Problem("read_failed", row[2] if row and row[2] else "等待账户基准及连续成交核对"))
         checked = datetime.fromisoformat(row[1])
         if (
@@ -143,68 +144,72 @@ class AccountCollection:
         self._observed = activity.observed_at
         external_orders = {o.reference: o for o in activity.orders}
         with self.uow.read() as tx:
-            local = ORDERS.select(tx)
-            origins = {oid: date.fromisoformat(day) for oid, day in tx.execute("SELECT id,day FROM ex_origin")}
-        known = {
-            ExternalOrderReference(activity.account_id, origins[o.order_id], o.external_order_id): o
-            for o in local
-            if o.external_order_id
-        }
-        classified = {o.order_id: o.external_order_id for o in local}
+            known = self._known(tx, activity.account_id)
         results = []
+        contradicted = False
         for reference, order in known.items():
             if order.reconciliation != "reconciled" or reference in external_orders:
                 evidence = QueryEvidence(
                     external_orders.get(reference), tuple(f for f in activity.fills if f.reference == reference)
                 )
-                results.append(self.execution._observe(order.order_id, self.terminal.order_evidence(order, evidence)))
+                observed, conflict = self.execution.observe_terminal(
+                    order.order_id, self.terminal.order_evidence(order, evidence)
+                )
+                results.append(observed)
+                contradicted = contradicted or conflict
         # 本地原单先记账；人工归属在独立的同一事务中失败可回滚整个批次。
         with self.uow.read() as tx:
-            remaining = tuple(o for o in ORDERS.select(tx) if o.reconciliation == "needs_evidence")
-        manual = [f for f in activity.fills if f.reference not in known]
-        if manual and any(o.external_order_id is None and o.send_state != "not_sent" for o in remaining):
-            raise Rejected(Problem("blocked", "存在无合同号未知原单，不能把未关联成交确定为人工成交"))
+            remaining = any(o.reconciliation == "needs_evidence" for o in ORDERS.select(tx))
+            # 只用于决定本轮是否读取账户和失败时的阻断范围；人工成交的归类与去重以写事务为准。
+            unseen = tuple(
+                f
+                for f in activity.fills
+                if f.reference not in known
+                and not tx.execute("SELECT 1 FROM wb_activity_seen WHERE id=?", (external_identity(f),)).fetchone()
+            )
+            revision = resource_revision(tx)
+            cash_blocked = tx.execute("SELECT 1 FROM wb_collection_blocker WHERE scope='cash'").fetchone() is not None
         if remaining and (baseline is None or start != today):
             raise Rejected(Problem("read_failed", "原单累计与逐笔尚未核清，等待有效证据"))
-        adapter = TypeAdapter(FillEvidence)
-        with self.uow.read() as tx:
-            fresh = [
-                f
-                for f in manual
-                if not tx.execute("SELECT 1 FROM wb_activity_seen WHERE id=?", (external_identity(f),)).fetchone()
-            ]
-            revision = resource_revision(tx)
-            reconciled_local = ORDERS.select(tx)
-            if {o.order_id: o.external_order_id for o in reconciled_local} != classified:
-                raise Rejected(Problem("busy", "人工成交分类期间本地原单身份变化，等待重新核对"))
-            cash_blocked = tx.execute("SELECT 1 FROM wb_collection_blocker WHERE scope='cash'").fetchone() is not None
-        self._manual = tuple(fresh)
+        self._manual = unseen
+        # 已核清原单出现矛盾成交时不入账，须读取账户由资产核对按证券和现金阻断真实偏差。
         needs_account = (
-            baseline is None or bool(fresh) or not row or not row[2] or bool(row[3]) or start != today or cash_blocked
+            baseline is None
+            or bool(unseen)
+            or contradicted
+            or not row
+            or not row[2]
+            or bool(row[3])
+            or start != today
+            or cash_blocked
         )
         account = None
         if needs_account:
             self.terminal.invalidate_account()
             account = self.terminal.account(self.clock.now() + timedelta(seconds=5))
-        if baseline is None:
-            # 首次快照读取不是原子操作；再采一次活动，期间有成交则拒绝建立混合时点基准。
-            verified = self.terminal.activity(start, today, self.clock.now() + timedelta(seconds=5))
-            if verified.fills != activity.fills or verified.orders != activity.orders:
-                raise Rejected(Problem("busy", "建立账户基准期间活动变化，请重新采集"))
+        adapter = TypeAdapter(FillEvidence)
         with self.uow.write() as tx:
-            if resource_revision(tx) != revision or ORDERS.select(tx) != reconciled_local:
+            if resource_revision(tx) != revision:
                 raise Rejected(Problem("busy", "采集期间本地原单或资源变化，等待重新核对"))
             current = ORDERS.select(tx)
-            if (
-                any(
-                    o.external_order_id is None and o.send_state != "not_sent" and o.reconciliation != "reconciled"
-                    for o in current
-                )
-                and fresh
+            known = self._known(tx, activity.account_id)
+            manual = [f for f in activity.fills if f.reference not in known]
+            fresh = []
+            for fill in manual:
+                seen = tx.execute(
+                    "SELECT evidence FROM wb_activity_seen WHERE id=?", (external_identity(fill),)
+                ).fetchone()
+                if seen is None:
+                    fresh.append(fill)
+                elif adapter.validate_json(seen[0]) != fill:
+                    raise Rejected(Problem("insufficient_evidence", "历史成交身份出现矛盾事实"))
+            if fresh and any(
+                o.external_order_id is None and o.send_state != "not_sent" and o.reconciliation != "reconciled"
+                for o in current
             ):
                 raise Rejected(Problem("blocked", "仍有未知本地原单，不能自动归属外部成交"))
             if baseline is None:
-                if any(o.reconciliation != "reconciled" for o in ORDERS.select(tx)):
+                if any(o.reconciliation != "reconciled" for o in current):
                     raise Rejected(Problem("blocked", "首次基准须先核清所有未决原单"))
                 if account is None:
                     raise Rejected(Problem("read_failed", "基准缺少账户证据"))
@@ -212,23 +217,13 @@ class AccountCollection:
                 self.ledger.establish_external_fees(tx, tuple(manual))
                 baseline = activity.observed_at
             else:
+                if fresh and account is None:
+                    raise Rejected(Problem("busy", "人工成交归类期间活动变化，等待重新核对"))
+                # 终端活动边界已保证人工成交带有时区成交时间。
                 for fill in sorted(
-                    manual,
-                    key=lambda f: (
-                        f.fill_date,
-                        f.occurred_at.isoformat() if f.occurred_at else "",
-                        external_identity(f),
-                    ),
+                    fresh, key=lambda f: (f.fill_date, cast(datetime, f.occurred_at), external_identity(f))
                 ):
-                    identity = external_identity(fill)
-                    seen = tx.execute("SELECT evidence FROM wb_activity_seen WHERE id=?", (identity,)).fetchone()
-                    if seen:
-                        if adapter.validate_json(seen[0]) != fill:
-                            raise Rejected(Problem("insufficient_evidence", "历史成交身份出现矛盾事实"))
-                        continue
-                    if fill.occurred_at is None:
-                        raise Rejected(Problem("insufficient_evidence", "缺少成交时间，无法确定基准边界"))
-                    if fill.occurred_at <= baseline:
+                    if cast(datetime, fill.occurred_at) <= baseline:
                         raise AccountDifference(
                             {("cash", "", ""), ("security", fill.security.exchange.value, fill.security.code)},
                             "出现基准覆盖中未记录的旧成交，须核对基准完整性",
@@ -250,6 +245,15 @@ class AccountCollection:
         if fresh:
             self.terminal.invalidate_account()
         return tuple(results)
+
+    @staticmethod
+    def _known(tx: Connection, account_id: str) -> dict[ExternalOrderReference, Order]:
+        origins = {oid: date.fromisoformat(day) for oid, day in tx.execute("SELECT id,day FROM ex_origin")}
+        return {
+            ExternalOrderReference(account_id, origins[o.order_id], o.external_order_id): o
+            for o in ORDERS.select(tx)
+            if o.external_order_id
+        }
 
     def _reconcile_assets(self, tx: Connection, account: AccountSnapshot) -> None:
         external_cash = Decimal(tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0])

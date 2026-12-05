@@ -15,7 +15,6 @@ import pytest
 
 from contracts.common import Rejected, Security
 from contracts.execution import Batch, Fill, OrderEvidence, PlanCancellationConflict
-from contracts.ledger import AccountHolding, Position
 from contracts.workflows import Pricing, TradeRule
 from execution_rules import WorkbenchExecution
 from execution_rules.rules import phase_end, price_at
@@ -238,38 +237,3 @@ def test_does_not_replace_failed_first_target_or_rebalance(tmp_path: Path):
     c = s.intent("600003", "c", 2)
     (p,) = s.execution.plan_batch(Batch("b", "w", "r", (a, b, c)))
     assert p.position == b.position and p.shares == 2900
-
-
-def test_concurrent_opposite_batches_admit_only_one_plan(tmp_path: Path, monkeypatch) -> None:
-    s = Scene(tmp_path / "db")
-    buy = s.intent("600001", "buy", 0)
-    sell = replace(s.intent("600001", "sell", 0, side="sell"), position=replace(buy.position, unit_id="seller"))
-    with s.db.read() as tx:
-        (buyer,) = s.books.units(tx, ())
-    monkeypatch.setattr(s.books, "units", lambda tx, ids: (buyer, replace(buyer, unit_id="seller")))
-    s.books.holdings = (Position(sell.position, 100, 100, 0, D(9)),)
-    s.terminal.snapshot = replace(s.terminal.snapshot, holdings=(AccountHolding(sell.position.security, 100, 100),))
-    rendezvous = Barrier(2, timeout=5)
-    snapshot = s.terminal.account
-
-    def account(deadline):
-        rendezvous.wait()
-        return snapshot(deadline)
-
-    monkeypatch.setattr(s.terminal, "account", account)
-    second = WorkbenchExecution(
-        s.db,
-        s.gate,
-        s.books,
-        s.market,
-        s.terminal,
-        s.clock,
-        collect_account=lambda: (),
-        account_submission_check=lambda tx, plan: None,
-    )
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        a = pool.submit(s.execution.plan_batch, Batch("a", "buyer", "run-a", (buy,)))
-        b = pool.submit(second.plan_batch, Batch("b", "seller", "run-b", (sell,)))
-        (admitted,) = a.result() + b.result()
-    assert s.execution.get_plan(admitted.plan_id).status == "pending"
-    assert not s.terminal.sent

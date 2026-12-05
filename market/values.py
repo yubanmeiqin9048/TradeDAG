@@ -68,27 +68,19 @@ def symbol(security: Security) -> str:
 
 def check_identity(raw: Any, security: Security) -> None:
     """
-    逐项核对返回的市场名称、编号与代码。
+    核对单证券响应的市场与代码；不符时由请求槽统一转换为脱敏的 read_failed。
     """
-    if (raw.exchange, raw.market_id, raw.code) != (
-        security.market.lower(),
-        int(security.market == "SH"),
-        security.code,
-    ):
+    if Security(raw.exchange.upper(), raw.code) != security:
         raise ValueError("证券身份不匹配。")
 
 
 def number(value: Any, *, price: bool = False) -> Decimal | None:
     """
-    非负有限数值；价格零是缺失，量额零是实际零。
+    转为十进制；价格零是缺失，量额零是实际零。
     """
     if value is None:
         return None
-    if not isinstance(value, (int, float, Decimal)) or isinstance(value, bool):
-        raise TypeError("字段不是数值。")
     result = Decimal(str(value))
-    if not result.is_finite() or result < 0:
-        raise ValueError("数值超出范围。")
     return None if price and not result else result
 
 
@@ -97,8 +89,6 @@ def stamp(clock: Clock, source_time: datetime | None = None) -> Stamp:
     为独立成功响应记录采集身份，不解码含义未定的原始时刻。
     """
     now = clock.now()
-    if source_time is not None and (not isinstance(source_time, datetime) or source_time.utcoffset() is None):
-        raise ValueError("来源时点缺少时区。")
     return Stamp(uuid4().hex, now, source_time, now.astimezone(BEIJING).date(), "eltdx")
 
 
