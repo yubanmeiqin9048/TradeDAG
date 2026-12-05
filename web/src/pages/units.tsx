@@ -676,7 +676,7 @@ export function UnitsPage() {
   );
 }
 
-/** 顶部账户资金与快照总览条：支持快捷跳转未分配资产、查看快照详情浮层、一键刷新快照与通栏差异警示。 */
+/** 账户实测、核对基准和本地推算总览。 */
 function AccountStrip({
   account,
   unassigned,
@@ -692,10 +692,12 @@ function AccountStrip({
 }) {
   const refresh = useAction(api.refreshAccount);
   const reconciliation = usePoll((signal) => api.accountReconciliation(signal), [], { polling: false });
+  const resources = usePoll((signal) => api.accountResources(signal), []);
   const latestCheck = reconciliation.data;
+  const projected = resources.data;
+  const basis = projected?.baseline;
   const a = account.data;
   const u = unassigned.data;
-  const expired = a ? Date.now() - new Date(a.received_at).getTime() > 5000 : false;
   const missing =
     account.error && account.error.problem.code !== "not_found" ? account.error.problem.message : "尚无账户快照";
   const hasUnassignedCash = isPositiveDecimal(u?.cash);
@@ -704,24 +706,30 @@ function AccountStrip({
   return (
     <Card className="flex-none overflow-hidden">
       <div className="flex items-stretch">
-        <div className="grid min-w-0 flex-1 grid-cols-5 [&>*]:px-[18px] [&>*]:py-3 [&>*+*]:border-l [&>*+*]:border-border-soft">
+        <div className="grid min-w-0 flex-1 grid-cols-6 [&>*]:px-3 [&>*]:py-3 [&>*+*]:border-l [&>*+*]:border-border-soft">
           <Figure
-            label="账户可用现金"
+            label="实测可用现金"
             value={a ? yuan(a.available_cash) : "—"}
             unit={a ? "元" : undefined}
             loading={account.loading && !a}
           />
           <Figure
-            label="账户冻结现金"
+            label="实测冻结现金"
             value={a ? yuan(a.frozen_cash) : "—"}
             unit={a ? "元" : undefined}
             loading={account.loading && !a}
           />
           <Figure
-            label="账户持仓"
+            label="实测持仓"
             value={a ? String(a.holdings.length) : "—"}
             unit={a ? "只" : undefined}
             loading={account.loading && !a}
+          />
+          <Figure
+            label="推算可用现金"
+            value={yuan(projected?.available_cash)}
+            unit={projected?.available_cash != null ? "元" : undefined}
+            loading={resources.loading && !projected}
           />
           <button
             type="button"
@@ -760,19 +768,8 @@ function AccountStrip({
         <div className="flex flex-none items-center gap-3 border-l border-border-soft bg-inset/35 px-[18px] py-2.5">
           <div className="text-right text-2xs text-faint">
             <div className="flex items-center justify-end gap-1.5">
-              <i
-                aria-hidden
-                className={cn("size-1.5 rounded-full", !a ? "bg-faint" : expired ? "bg-warn" : "bg-ok")}
-              />
-              <span>账户快照 · 下单终端</span>
-              {a ? (
-                expired ? (
-                  <Badge tone="warn">已过期</Badge>
-                ) : (
-                  <Badge tone="ok">最新</Badge>
-                )
-              ) : null}
-              {a && <SnapshotPopover snapshot={a} expired={expired} />}
+              <span>下单终端实测</span>
+              {a && <SnapshotPopover snapshot={a} />}
             </div>
             <span className="mt-1 block">
               {a ? (
@@ -795,6 +792,7 @@ function AccountStrip({
                   account.refresh();
                   unassigned.refresh();
                   reconciliation.refresh();
+                  resources.refresh();
                   onRefreshed();
                   reportReconciliation(snap);
                 }
@@ -808,6 +806,44 @@ function AccountStrip({
       </div>
 
       {refresh.error && <ErrorBanner error={refresh.error} className="mx-[18px] mb-3" />}
+      {projected && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border-soft px-[18px] py-2 text-xs text-faint">
+          {basis && (
+            <>
+              <span>基准实测于 {beijingDateTime(basis.snapshot_received_at)}</span>
+              <span>核对于 {beijingDateTime(basis.checked_at)}</span>
+              <span>活动覆盖 {basis.covered_from} 至 {basis.covered_through}</span>
+              <span>推算采用本地费用规则</span>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button size="sm" variant="secondary" aria-label="查看账户推算持仓">推算持仓</Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="max-h-72 w-72 overflow-auto p-3 text-xs">
+                  {projected.holdings.length ? (
+                    <table className="w-full text-right">
+                      <thead><tr><th className="text-left">证券</th><th>持有股数</th><th>可卖股数</th></tr></thead>
+                      <tbody>
+                        {projected.holdings.map((holding) => (
+                          <tr key={`${holding.security.market}${holding.security.code}`}>
+                            <td className="text-left">{holding.security.code}</td>
+                            <td>{holding.shares ?? "—"}</td>
+                            <td>{holding.sellable_shares ?? "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : projected.issues.some((issue) => issue.scope === "all" || issue.scope === "holdings") ? "推算持仓未知" : "无持仓"}
+                </PopoverContent>
+              </Popover>
+            </>
+          )}
+          {projected.issues.map((issue) => (
+            <span className="text-warn-fg" key={`${issue.scope}:${issue.security?.market ?? ""}:${issue.security?.code ?? ""}`}>
+              {issue.security ? `${issue.security.market}${issue.security.code}` : { all: "全部资源", cash: "现金", holdings: "持仓", security: "证券" }[issue.scope]}：{issue.reason}
+            </span>
+          ))}
+        </div>
+      )}
 
       {latestCheck && !latestCheck.complete && (
         <Banner tone="warn" variant="strip" className="border-t border-b-0 border-warn/25 px-[18px] py-2">
@@ -851,8 +887,8 @@ function AccountStrip({
   );
 }
 
-/** 账户快照元数据浮层：展示完整快照编号、本地资源版本及鲜度口径。 */
-function SnapshotPopover({ snapshot, expired }: { snapshot: Account; expired: boolean }) {
+/** 账户快照元数据浮层，保留实测时间及快照身份。 */
+function SnapshotPopover({ snapshot }: { snapshot: Account }) {
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -867,7 +903,6 @@ function SnapshotPopover({ snapshot, expired }: { snapshot: Account; expired: bo
       <PopoverContent align="end" className="w-72 p-3.5 text-2xs">
         <div className="flex items-center justify-between gap-2 pb-2">
           <span className="text-xs font-semibold text-foreground">账户快照详情</span>
-          <Badge tone={expired ? "warn" : "ok"}>{expired ? "已过期" : "鲜度有效"}</Badge>
         </div>
         <dl className="flex flex-col gap-1.5 border-t border-border-soft pt-2.5 text-muted-foreground">
           <div className="flex items-center justify-between gap-2">
@@ -892,9 +927,6 @@ function SnapshotPopover({ snapshot, expired }: { snapshot: Account; expired: bo
             <dd className="font-mono text-body">#{snapshot.resource_revision}</dd>
           </div>
         </dl>
-        <p className="mt-2.5 rounded-md border border-border-soft bg-inset px-2.5 py-1.5 leading-relaxed text-faint">
-          超过 5 秒未重新采集的快照会标记为「已过期」，提交计划或归属未分配资产前建议先刷新。
-        </p>
       </PopoverContent>
     </Popover>
   );

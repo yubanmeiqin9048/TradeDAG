@@ -357,15 +357,16 @@ def test_plans_show_amount_and_spendable_resources_then_recheck_at_send(tmp_path
         reconciliation = s.call("POST", "account/refresh")
         assert reconciliation["complete"], reconciliation
         observed = reconciliation["snapshot"]["received_at"]
-        s.clock.at = datetime.fromisoformat(observed) + timedelta(seconds=5)
-        fresh = s.call("GET", path + "/resources")
-        assert fresh["account_available_cash"] is not None
-        for age in (timedelta(seconds=5, microseconds=1), timedelta(days=1)):
-            s.clock.at = datetime.fromisoformat(observed) + age
-            stale = s.call("GET", path + "/resources")
-            assert stale["account_observed_at"] == observed
-            assert stale["account_evidence_expired"] is True
-            assert stale["account_available_cash"] is stale["account_sellable_shares"] is None
+        s.clock.at = datetime.fromisoformat(observed) + timedelta(seconds=20)
+        saved = s.call("GET", path + "/resources")
+        assert Decimal(saved["account_available_cash"]) == 39940
+        assert saved["account_baseline"]["snapshot_received_at"] == observed
+        assert saved["account_resource_issues"] == []
+        s.clock.at += timedelta(days=1)
+        stale = s.call("GET", path + "/resources")
+        assert stale["account_baseline"] == saved["account_baseline"]
+        assert stale["account_resource_issues"][0]["scope"] == "all"
+        assert stale["account_available_cash"] is stale["account_sellable_shares"] is None
 
 
 def test_unauthorized_trade_round_records_why_no_plan_was_created(tmp_path: Path):

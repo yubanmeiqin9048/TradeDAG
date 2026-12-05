@@ -17,7 +17,13 @@ from app.terminal_api.models import ExternalOrderReference, FillEvidence
 from app.terminal_api.plugin import ActivityEvidence, CashTransferEvidence, QueryEvidence
 from contracts.common import Problem, Rejected
 from contracts.execution import Order, Plan
-from contracts.ledger import AccountReconciliation, AccountSnapshot, ReconciliationCheck, ReconciliationChecks
+from contracts.ledger import (
+    AccountBaseline,
+    AccountReconciliation,
+    AccountSnapshot,
+    ReconciliationCheck,
+    ReconciliationChecks,
+)
 from portfolio.external import external_identity
 from portfolio.ledger import WorkbenchLedger
 from storage.account_state import resource_revision
@@ -182,7 +188,6 @@ class AccountCollection:
                     "INSERT INTO wb_collection(id,reason) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET reason=excluded.reason",
                     (reason,),
                 )
-                tx.execute("DELETE FROM wb_collection_blocker")
                 scopes = (
                     {
                         ("cash", "", ""),
@@ -193,9 +198,12 @@ class AccountCollection:
                 )
                 if isinstance(exc, AccountDifference):
                     scopes = exc.scopes | (scopes if self._manual else set())
-                tx.executemany(
-                    "INSERT INTO wb_collection_blocker VALUES(?,?,?,?)", ((*scope, reason) for scope in scopes)
-                )
+                # 并发事务导致本轮无法建立新基准，旧基准仍可叠加已确认的变化。
+                if not isinstance(exc, Rejected) or exc.problem.code != "busy":
+                    tx.execute("DELETE FROM wb_collection_blocker")
+                    tx.executemany(
+                        "INSERT INTO wb_collection_blocker VALUES(?,?,?,?)", ((*scope, reason) for scope in scopes)
+                    )
                 if full is not None:
                     if all(
                         check.state == "verified"
@@ -255,7 +263,7 @@ class AccountCollection:
                 contradicted = contradicted or conflict
         # 本地原单先记账；人工归属在独立的同一事务中失败可回滚整个批次。
         with self.uow.read() as tx:
-            remaining = any(o.reconciliation == "needs_evidence" for o in ORDERS.select(tx))
+            remaining = tuple(o for o in ORDERS.select(tx) if o.reconciliation == "needs_evidence")
             # 只用于决定本轮是否读取账户和失败时的阻断范围；人工成交的归类与去重以写事务为准。
             unseen = tuple(
                 f
@@ -267,7 +275,12 @@ class AccountCollection:
             if revision_before_capture is not None and revision_before_capture != revision:
                 raise Rejected(Problem("busy", "采集期间本地原单或资源变化，等待重新核对"))
             cash_blocked = tx.execute("SELECT 1 FROM wb_collection_blocker WHERE scope='cash'").fetchone() is not None
-        if remaining and (full is not None or baseline is None or start != today):
+        # 结果未知的原单可随现有基准继续预占。已获受理但累计明细未齐时不能把差额纳入新基准。
+        if remaining and (
+            baseline is None
+            or (full is None and start != today)
+            or (full is not None and any(o.acceptance == "accepted" for o in remaining))
+        ):
             raise Rejected(Problem("read_failed", "原单累计与逐笔尚未核清，等待有效证据"))
         self._manual = unseen
         # 已核清原单出现矛盾成交时不入账，须读取账户由资产核对按证券和现金阻断真实偏差。
@@ -351,7 +364,7 @@ class AccountCollection:
                         self.ledger.apply_external_fill(tx, item)
                 if account is not None:
                     try:
-                        self._reconcile_assets(tx, account)
+                        self._reconcile_assets(tx, account, disputed_cash=contradicted)
                     except AccountDifference as exc:
                         if full is not None:
                             full.holdings = _failed(exc.problem.message)
@@ -378,6 +391,19 @@ class AccountCollection:
             )
             tx.execute("DELETE FROM wb_collection_blocker WHERE scope != 'cash'")
             result = full.save(tx, self.clock.now()) if full is not None else None
+            if result and result.complete and result.snapshot:
+                self.ledger.save_account_baseline(
+                    tx,
+                    AccountBaseline(
+                        result.snapshot.account_snapshot_id,
+                        result.snapshot.received_at,
+                        result.checked_at,
+                        activity.observed_at,
+                        start,
+                        today,
+                        resource_revision(tx),
+                    ),
+                )
         if fresh:
             self.terminal.invalidate_account()
         return tuple(results), result
@@ -470,7 +496,7 @@ class AccountCollection:
             if o.external_order_id
         }
 
-    def _reconcile_assets(self, tx: Connection, account: AccountSnapshot) -> None:
+    def _reconcile_assets(self, tx: Connection, account: AccountSnapshot, *, disputed_cash: bool) -> None:
         external_cash = Decimal(tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0])
         owned = sum((u.cash for u in self.ledger.units(tx, ())), Decimal(0))
         tx.execute("DELETE FROM wb_collection_blocker WHERE scope='cash'")
@@ -490,5 +516,6 @@ class AccountCollection:
                 for market, code in expected.keys() | actual.keys()
                 if expected[(market, code)] != actual[(market, code)]
             }
-            scopes.add(("cash", "", ""))
+            if disputed_cash or tx.execute("SELECT 1 FROM wb_collection_blocker WHERE scope='cash'").fetchone():
+                scopes.add(("cash", "", ""))
             raise AccountDifference(scopes, "账户持仓与成交账本有未解释差额")

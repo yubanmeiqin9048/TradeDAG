@@ -948,6 +948,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/account/resources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Account Resources */
+        get: operations["account_resources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/account/refresh": {
         parameters: {
             query?: never;
@@ -1318,6 +1335,52 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * AccountBaseline
+         * @description 成功核对后确定的账户推算起点；活动范围为北京时间日期，含起止两端。
+         */
+        AccountBaseline: {
+            /**
+             * Account Snapshot Id
+             * @description 作为核对依据的终端实测快照身份
+             */
+            account_snapshot_id: string;
+            /**
+             * Snapshot Received At
+             * Format: date-time
+             * @description 基准快照的原始采集时间
+             */
+            snapshot_received_at: string;
+            /**
+             * Checked At
+             * Format: date-time
+             * @description 建立本基准的核对结束时间
+             */
+            checked_at: string;
+            /**
+             * Activity Observed At
+             * Format: date-time
+             * @description 建立本基准的账户活动观测时间
+             */
+            activity_observed_at: string;
+            /**
+             * Covered From
+             * Format: date
+             * @description 建立本基准的重叠补采起始日
+             */
+            covered_from: string;
+            /**
+             * Covered Through
+             * Format: date
+             * @description 建立本基准时连续活动覆盖的结束日
+             */
+            covered_through: string;
+            /**
+             * Resource Revision
+             * @description 基准已纳入的本地资源版本
+             */
+            resource_revision: number;
+        };
+        /**
          * AccountFreeze
          * @description 终端证据已与本地原单身份明确匹配的冻结金额（元）或数量（股），不能从汇总冻结推断。
          */
@@ -1369,6 +1432,48 @@ export interface components {
             checks: components["schemas"]["ReconciliationChecks"];
             /** @description 本轮取得的账户快照，未取得时为空 */
             snapshot: components["schemas"]["AccountSnapshot"] | null;
+        };
+        /**
+         * AccountResourceIssue
+         * @description 账户推算受影响的范围及待核对原因。
+         */
+        AccountResourceIssue: {
+            /**
+             * Scope
+             * @description 失效范围
+             * @enum {string}
+             */
+            scope: "all" | "cash" | "holdings" | "security";
+            /** @description 仅局部证券异常时提供证券身份 */
+            security: components["schemas"]["Security-Output"] | null;
+            /**
+             * Reason
+             * @description 证据缺失或差异原因
+             */
+            reason: string;
+        };
+        /**
+         * AccountResources
+         * @description 以账户核对基准和当前本地账本推算的账户层资源，费用按本地规则计算。
+         */
+        AccountResources: {
+            /** @description 推算依据，尚未成功核对时为空 */
+            baseline: components["schemas"]["AccountBaseline"] | null;
+            /**
+             * Available Cash
+             * @description 扣除冻结及预占的推算可用现金，单位元，未知时为空
+             */
+            available_cash: string | null;
+            /**
+             * Holdings
+             * @description 推算持仓及按证券区分的可卖股数
+             */
+            holdings: components["schemas"]["ProjectedAccountHolding"][];
+            /**
+             * Issues
+             * @description 阻断推算的证据影响范围及原因
+             */
+            issues: components["schemas"]["AccountResourceIssue"][];
         };
         /**
          * AccountSnapshot
@@ -3061,16 +3166,13 @@ export interface components {
              * @description 本单元剩余可用持股名额
              */
             remaining_holding_quota: number;
+            /** @description 本地推算使用的账户核对基准 */
+            account_baseline: components["schemas"]["AccountBaseline"] | null;
             /**
-             * Account Evidence Expired
-             * @description 已有快照超出同日五秒有效期或资源版本已失效
+             * Account Resource Issues
+             * @description 与本计划有关的推算证据异常
              */
-            account_evidence_expired: boolean;
-            /**
-             * Account Observed At
-             * @description 账户快照采集时间，无快照时为空
-             */
-            account_observed_at: string | null;
+            account_resource_issues: components["schemas"]["AccountResourceIssue"][];
             /**
              * Account Available Cash
              * @description 账户扣除在途预占后的可用现金，单位元，证据不足时为空
@@ -3276,6 +3378,23 @@ export interface components {
              * @description 读取失败或不存在的工作流修订身份
              */
             revision_id?: string | null;
+        };
+        /**
+         * ProjectedAccountHolding
+         * @description 账户层推算份额，受证据异常影响的数量为空。
+         */
+        ProjectedAccountHolding: {
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Shares
+             * @description 推算持有股数，证据不可用时为空
+             */
+            shares: number | null;
+            /**
+             * Sellable Shares
+             * @description 扣除冻结及预占的推算可卖股数，证据不可用时为空
+             */
+            sellable_shares: number | null;
         };
         /**
          * ReconciliationCheck
@@ -9645,6 +9764,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountReconciliation"] | null;
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    account_resources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountResources"];
                 };
             };
             /** @description 正文无法解析 */

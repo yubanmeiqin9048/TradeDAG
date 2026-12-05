@@ -1432,7 +1432,7 @@ function PlanDetail({
             {plan.side === "buy" ? (
               <>
                 <Stat
-                  label="账户可用现金"
+                  label="账户推算可用现金"
                   value={yuan(available?.account_available_cash)}
                   loading={resourcesLoading}
                   unit="元"
@@ -1449,7 +1449,7 @@ function PlanDetail({
             ) : (
               <>
                 <Stat
-                  label="账户可卖数量"
+                  label="账户推算可卖数量"
                   value={shares(available?.account_sellable_shares)}
                   loading={resourcesLoading}
                   unit="股"
@@ -1466,14 +1466,20 @@ function PlanDetail({
             )}
           </div>
           <p className="mt-1.5 text-2xs leading-relaxed text-faint">
-            计划金额未含费用。发送前核验并预占资源。账户采集于{" "}
-            <span className="font-mono">{beijingDateTime(available?.account_observed_at)}</span>
+            计划金额未含费用。账户推算使用本地费用规则，发送前另行核验并预占资源。
           </p>
-          {available?.account_evidence_expired && (
-            <Banner tone="warn" variant="inline" className="mt-2">
-              账户证据已过期，提交前需等待最新有效账户快照。
-            </Banner>
+          {available?.account_baseline && (
+            <div className="mt-1.5 space-y-0.5 text-2xs text-faint">
+              <p>基准实测于 {beijingDateTime(available.account_baseline.snapshot_received_at)}</p>
+              <p>核对于 {beijingDateTime(available.account_baseline.checked_at)}</p>
+              <p>活动覆盖 {available.account_baseline.covered_from} 至 {available.account_baseline.covered_through}</p>
+            </div>
           )}
+          {available?.account_resource_issues.map((issue) => (
+            <Banner key={`${issue.scope}:${issue.security?.code ?? ""}`} tone="warn" variant="inline" className="mt-2">
+              {issue.security ? `${issue.security.market}${issue.security.code}：` : ""}{issue.reason}
+            </Banner>
+          ))}
           <ErrorBanner error={resources.error} className="mt-2" />
         </section>
         <section>

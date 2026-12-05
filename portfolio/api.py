@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query
 from contracts.common import Page, Problem, Rejected
 from contracts.ledger import (
     AccountReconciliation,
+    AccountResources,
     AccountSnapshot,
     ExternalTrade,
     FeeRule,
@@ -98,6 +99,11 @@ def router(ledger: WorkbenchLedger) -> APIRouter:
     @api.get("/account/reconciliation", operation_id="account_reconciliation")
     def account_reconciliation() -> AccountReconciliation | None:
         return ledger.latest_reconciliation()
+
+    @api.get("/account/resources", operation_id="account_resources")
+    def account_resources() -> AccountResources:
+        with ledger.uow.read() as tx:
+            return ledger.account_resources(tx)
 
     @api.post("/account/refresh", operation_id="refresh_account")
     def refresh_account() -> AccountReconciliation:
