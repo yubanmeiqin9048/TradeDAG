@@ -90,8 +90,11 @@ class WorkbenchTerminal:
         request_id: str = "",
         allowed: Callable[[], bool] | None = None,
         permit_send: Callable[[Callable[[], None]], None] | None = None,
+        *,
+        read_only: bool = False,
     ) -> TerminalCall:
-        budget = min(5.0, (deadline - self.clock.now()).total_seconds())
+        # 历史补采可跨多个日期段；仍以调用方原截止时间为上限，发撤命令保持五秒预算。
+        budget = min(120.0 if read_only else 5.0, (deadline - self.clock.now()).total_seconds())
         on_dispatch = self.on_dispatch
         return TerminalCall(
             deadline=self.clock.monotonic() + budget,
@@ -138,7 +141,7 @@ class WorkbenchTerminal:
         以一个终端调用取得完整或按需核对证据，身份或日期核验失败时拒绝整轮。
         """
         try:
-            session, call = self._session(), self._call(deadline)
+            session, call = self._session(), self._call(deadline, read_only=True)
             if activity is not None:
                 return session.reconciliation_from_activity(activity, call)
             if scope is not None:
@@ -329,7 +332,7 @@ class WorkbenchTerminal:
         """
         session = self._session()
         try:
-            result = session.activity(start, end, self._call(deadline))
+            result = session.activity(start, end, self._call(deadline, read_only=True))
         except AccountIdentityError as exc:
             raise Rejected(Problem("blocked", "终端原账户或日期核验失败")) from exc
         # 连续活动可建立账户绑定；历史缺口交由采集方保留部分证据和阻断原因。

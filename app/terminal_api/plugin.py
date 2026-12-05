@@ -1,5 +1,5 @@
 """
-插件 API 主版本为 6；每次调用使用一个单调时钟截止时间，禁止内部重试发送。
+插件 API 主版本为 7；每次调用使用一个单调时钟截止时间，禁止内部重试发送。
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from .models import (
 if TYPE_CHECKING:
     from .context import CommandContext
 
-API_VERSION = 6
+API_VERSION = 7
 type ConfigValue = str | int | bool
 type ResourceScope = Literal["cash"] | Security
 
@@ -160,11 +160,14 @@ class ActivityEvidence:
 class CashTransferEvidence:
     """
     银证记录确认的转入资金，金额单位为元；转账身份在同一资金账户内稳定。
+
+    :param occurred_at: 带时区 datetime 表示确切时刻；date 仅证明北京时间自然日，
+        不得补成午夜或据此推断与同日成交的先后。
     """
 
     account_id: str
     transfer_id: str
-    occurred_at: datetime
+    occurred_at: datetime | date
     amount: Decimal
 
 
@@ -172,11 +175,15 @@ class CashTransferEvidence:
 class ReconciliationEvidence:
     """
     同一串行调用中的独立活动和资产证据；任一读取失败时保留另一项，身份失配须抛错。
+
+    :param cash_transfer_error: 资金流水读取失败的中文脱敏原因，不含账户、路径、配置值或原始响应；
+        非空时现金不可用于核对，但保留独立的持仓与活动证据。
     """
 
     activity: ActivityEvidence | None
     account: AccountEvidence | None
     cash_transfers: tuple[CashTransferEvidence, ...] = ()
+    cash_transfer_error: str | None = None
 
 
 class TerminalSession(Protocol):

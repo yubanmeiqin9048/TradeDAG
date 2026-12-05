@@ -16,6 +16,7 @@ from pydantic import TypeAdapter
 
 from app.terminal_api.models import Exchange, ExternalOrderReference, FillEvidence
 from app.terminal_api.models import Security as TerminalSecurity
+from app.terminal_api.models import Side as TerminalSide
 from app.terminal_api.plugin import ActivityEvidence, CashTransferEvidence, QueryEvidence, ResourceScope
 from contracts.common import Problem, Rejected, Security
 from contracts.execution import Order, Plan
@@ -63,8 +64,25 @@ def _failed(reason: str) -> ReconciliationCheck:
 
 def _activity_sort_key(item: FillEvidence | CashTransferEvidence) -> tuple[datetime, str]:
     if isinstance(item, CashTransferEvidence):
-        return item.occurred_at, item.transfer_id
+        # 日精度只在已排除同日买入顺序歧义后排序，不用该排序值判断基准覆盖。
+        at = item.occurred_at
+        return (at if isinstance(at, datetime) else datetime.combine(at, time.min, BEIJING)), item.transfer_id
     return cast(datetime, item.occurred_at), external_identity(item)
+
+
+def _transfer_after_baseline(transfer: CashTransferEvidence, baseline: datetime) -> bool:
+    at = transfer.occurred_at
+    # 基准日当天的日期凭证无法由时刻截断；去重后须结合实测资产核对决定能否提交。
+    return at > baseline if isinstance(at, datetime) else at >= baseline.astimezone(BEIJING).date()
+
+
+def _transfers_need_reconciliation(tx: Connection, transfers: tuple[CashTransferEvidence, ...]) -> bool:
+    adapter = TypeAdapter(CashTransferEvidence)
+    for transfer in transfers:
+        row = tx.execute("SELECT evidence FROM wb_cash_transfer WHERE id=?", (transfer.transfer_id,)).fetchone()
+        if row is None or adapter.validate_json(row[0]) != transfer:
+            return True
+    return False
 
 
 @dataclass
@@ -594,7 +612,10 @@ class AccountCollection:
         for order in unresolved:
             if order.external_order_id is None and self.execution.activity_covers(order.order_id, started):
                 self.execution.query_order(order.order_id, deadline=deadline)
-        deadline = deadline or started + timedelta(seconds=5)
+        if deadline is None:
+            # 补采覆盖首尾月份，给每月历史四秒、当日与资产八秒；固定计划的原期限绝不延长。
+            months = (today.year - start.year) * 12 + today.month - start.month + 1
+            deadline = started + timedelta(seconds=min(120, months * 4 + 8))
         tracked = {o.order_id for o in local if self.execution.activity_covers(o.order_id, started)}
         account = None
         revision_before_capture = None
@@ -664,6 +685,7 @@ class AccountCollection:
                 if f.reference not in known
                 and not tx.execute("SELECT 1 FROM wb_activity_seen WHERE id=?", (external_identity(f),)).fetchone()
             )
+            changed_transfers = scope is not None and _transfers_need_reconciliation(tx, evidence.transfers)
             revision = resource_revision(tx)
             if revision_before_capture is not None and revision_before_capture != revision:
                 raise Rejected(Problem("busy", "采集期间本地原单或资源变化，等待重新核对"))
@@ -679,7 +701,7 @@ class AccountCollection:
             raise Rejected(Problem("read_failed", "原单累计与逐笔尚未核清，等待有效证据"))
         self._manual = unseen
         reusable = _ReusableActivity(activity, started, generation, action_revision, revision)
-        if scope is not None and (unseen or contradicted or evidence.outside_scope or evidence.transfers):
+        if scope is not None and (unseen or contradicted or evidence.outside_scope or changed_transfers):
             raise _FullReadNeeded(reusable)
         if scope is not None and remaining:
             with self.uow.read() as tx:
@@ -767,11 +789,54 @@ class AccountCollection:
             else:
                 if fresh and account is None:
                     raise Rejected(Problem("busy", "人工成交归类期间活动变化，等待重新核对"))
+                date_transfers = {
+                    transfer.occurred_at
+                    for transfer in transfers
+                    if not isinstance(transfer.occurred_at, datetime) and _transfer_after_baseline(transfer, baseline)
+                }
+                # 已登记的日精度流水只证明在成功核对时已存在；迟到的更早买入仍不能猜顺序。
+                saved_days: set[date] = set()
+                known_through = baseline
+                if any(fill.side == TerminalSide.BUY for fill in fresh):
+                    transfer_adapter = TypeAdapter(CashTransferEvidence)
+                    saved_transfers = (
+                        transfer_adapter.validate_json(row[0])
+                        for row in tx.execute("SELECT evidence FROM wb_cash_transfer")
+                    )
+                    saved_days = {t.occurred_at for t in saved_transfers if not isinstance(t.occurred_at, datetime)}
+                    saved_basis = tx.execute("SELECT body FROM wb_account_baseline WHERE id=1").fetchone()
+                    if saved_basis:
+                        known_through = TypeAdapter(AccountBaseline).validate_json(saved_basis[0]).checked_at
+                ambiguous_buys = [
+                    fill
+                    for fill in manual
+                    if fill.side == TerminalSide.BUY
+                    and cast(datetime, fill.occurred_at) > baseline
+                    and (
+                        fill.fill_date in date_transfers
+                        or (
+                            fill in fresh
+                            and fill.fill_date in saved_days
+                            and cast(datetime, fill.occurred_at) <= known_through
+                        )
+                    )
+                ]
+                if ambiguous_buys:
+                    reason = "日精度转入与同日人工买入先后不明，须核对资金归属"
+                    assert full is not None
+                    full.cash = _failed(reason)
+                    raise AccountDifference(
+                        {
+                            ("cash", "", ""),
+                            *(("security", f.security.exchange.value, f.security.code) for f in ambiguous_buys),
+                        },
+                        reason,
+                    )
                 # 按实际发生时间依次分摊；转入资金只能用于其后的人工买入。
                 for item in sorted([*fresh, *transfers], key=_activity_sort_key):
                     occurred_at, _ = _activity_sort_key(item)
                     if isinstance(item, CashTransferEvidence):
-                        if occurred_at > baseline:
+                        if _transfer_after_baseline(item, baseline):
                             self.ledger.credit_transfer(tx, item.amount)
                     elif occurred_at <= baseline:
                         raise AccountDifference(
@@ -869,6 +934,8 @@ class AccountCollection:
             raise Rejected(Problem("insufficient_evidence", "补读资产时活动证据发生变化"))
         self._validate_activity(full, evidence.activity, start, end)
         activity_error = full.activity_error
+        if evidence.cash_transfer_error and evidence.account is not None:
+            evidence = replace(evidence, account=replace(evidence.account, available_cash=None, frozen_cash=None))
         if evidence.account is None:
             full.cash = full.holdings = full.freezes = _failed("未取得资产核对证据")
         else:
@@ -905,18 +972,32 @@ class AccountCollection:
                         )
                     )
                 )
+        if evidence.cash_transfer_error:
+            # 插件契约要求返回脱敏业务原因；额外遮蔽已绑定账户，避免错误回显账户标识。
+            reason = evidence.cash_transfer_error
+            for account in (evidence.activity, evidence.account):
+                if account is not None and account.account_id:
+                    reason = reason.replace(account.account_id, "***")
+            full.cash = _failed(reason)
         if evidence.activity is None and activity_error is not None:
             raise activity_error
         assert evidence.activity is not None
         if activity_error is not None:
             return evidence.activity, full.snapshot
         for transfer in evidence.cash_transfers:
+            at = transfer.occurred_at
+            if isinstance(at, datetime):
+                valid_time = (
+                    at.utcoffset() is not None
+                    and start <= at.astimezone(BEIJING).date() <= end
+                    and at <= self.clock.now()
+                )
+            else:
+                valid_time = isinstance(at, date) and start <= at <= end
             if (
                 transfer.account_id != evidence.activity.account_id
                 or not transfer.transfer_id
-                or transfer.occurred_at.utcoffset() is None
-                or not start <= transfer.occurred_at.astimezone(BEIJING).date() <= end
-                or transfer.occurred_at > self.clock.now()
+                or not valid_time
                 or not transfer.amount.is_finite()
                 or transfer.amount <= 0
                 or transfer.amount % Decimal("0.01")

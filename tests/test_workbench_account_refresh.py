@@ -4,7 +4,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
@@ -12,7 +12,7 @@ from threading import Event
 import pytest
 
 from app.terminal_api.context import CommandContext
-from app.terminal_api.models import SendEvidence, SendStatus
+from app.terminal_api.models import ExternalOrderReference, SendEvidence, SendStatus
 from app.terminal_api.plugin import (
     AccountEvidence,
     ActivityEvidence,
@@ -22,8 +22,10 @@ from app.terminal_api.plugin import (
     OrderFreeze,
     OrderRequest,
     ReconciliationEvidence,
+    ResourceScope,
 )
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
+from tests.test_workbench_demand_resources import DemandScene
 from tests.test_workbench_journeys import Scene, source, trade
 
 
@@ -497,6 +499,362 @@ def test_refresh_credits_only_verified_transfers_to_unassigned_cash(tmp_path: Pa
             assert Decimal(workbench.call("GET", "account/unassigned")["cash"]) == 12000
             assert Decimal(workbench.call("GET", f"units/{unit}")["cash"]) == 50000
             assert workbench.call("GET", "account/external-trades")["total"] == 0
+
+
+def test_refresh_credits_same_day_date_transfers_once_across_restart(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    transfers: tuple[CashTransferEvidence, ...] = ()
+    cash_known = True
+
+    class TransferPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def account(self, context: CommandContext) -> AccountEvidence:
+            account = super().account(context)
+            return account if cash_known else replace(account, available_cash=None, frozen_cash=None)
+
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            return replace(super().reconciliation(start_date, end_date, context), cash_transfers=transfers)
+
+    scene.plugin = TransferPlugin
+    with scene.open():
+        unit = scene.setup_unit("甲", 50000)
+        scene.clock.at += timedelta(seconds=1)
+        scene.window.available_cash = Decimal(62000)
+        transfer = CashTransferEvidence("test", "bank-date-001", scene.clock.now().date(), Decimal(2000))
+        transfers = (transfer, transfer)
+        cash_known = False
+        failed = scene.call("POST", "account/refresh")
+        assert not failed["complete"]
+        assert failed["checks"]["cash"]["state"] == "failed"
+        assert Decimal(scene.call("GET", "account/unassigned")["cash"]) == 10000
+        cash_known = True
+        for _ in range(2):
+            refreshed = scene.call("POST", "account/refresh")
+            assert refreshed["complete"], refreshed
+            assert Decimal(scene.call("GET", "account/unassigned")["cash"]) == 12000
+            assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 50000
+    with scene.open():
+        refreshed = scene.call("POST", "account/refresh")
+        assert refreshed["complete"], refreshed
+        assert Decimal(scene.call("GET", "account/unassigned")["cash"]) == 12000
+        assert Decimal(scene.call("GET", "account/resources")["available_cash"]) == 62000
+        assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 50000
+
+
+@pytest.mark.parametrize("transfer_seen", [True, False])
+def test_date_transfer_and_same_day_manual_buy_require_order_review(tmp_path: Path, transfer_seen: bool) -> None:
+    scene = Scene(tmp_path / "live")
+    transfers: tuple[CashTransferEvidence, ...] = ()
+
+    class TransferPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            return replace(super().reconciliation(start_date, end_date, context), cash_transfers=transfers)
+
+    scene.plugin = TransferPlugin
+    with scene.open():
+        unit = scene.setup_unit("甲", 59000)
+        scene.clock.at += timedelta(seconds=1)
+        bought_at = scene.clock.now()
+        day = scene.clock.now().strftime("%Y%m%d")
+        transfers = (CashTransferEvidence("test", "bank-date-001", scene.clock.now().date(), Decimal(2000)),)
+        if transfer_seen:
+            scene.clock.at += timedelta(seconds=1)
+            scene.window.available_cash = Decimal(62000)
+            assert scene.call("POST", "account/refresh")["complete"]
+        scene.window.fills = (
+            replace(
+                fill_fact(
+                    "000001", "SZ", "买入", "0099", day, filled_day=day, identity="f1", quantity=200, amount=2000
+                ),
+                occurred_at=bought_at,
+            ),
+        )
+        scene.window.available_cash = Decimal(59995)
+        scene.window.holdings = (position_fact("000001", "SZ", 200, 0),)
+        result = scene.call("POST", "account/refresh")
+        assert not result["complete"]
+        assert "先后" in result["checks"]["cash"]["reason"]
+        assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 59000
+        assert Decimal(scene.call("GET", "account/unassigned")["cash"]) == (3000 if transfer_seen else 1000)
+        assert scene.call("GET", "account/external-trades")["total"] == 0
+    with scene.open():
+        result = scene.call("POST", "account/refresh")
+        assert not result["complete"]
+        assert "先后" in result["checks"]["cash"]["reason"]
+        assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 59000
+        assert scene.call("GET", "account/external-trades")["total"] == 0
+
+
+@pytest.mark.parametrize("initially_visible", [True, False])
+def test_baseline_date_transfer_cannot_be_credited_again_after_read_failure(
+    tmp_path: Path, initially_visible: bool
+) -> None:
+    scene = Scene(tmp_path / "live")
+    transfer = CashTransferEvidence("test", "baseline-bank", scene.clock.now().date(), Decimal(2000))
+    transfers = (transfer,) if initially_visible else ()
+    cash_known = True
+
+    class TransferPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def account(self, context: CommandContext) -> AccountEvidence:
+            account = super().account(context)
+            return account if cash_known else replace(account, available_cash=None, frozen_cash=None)
+
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            return replace(super().reconciliation(start_date, end_date, context), cash_transfers=transfers)
+
+    scene.plugin = TransferPlugin
+    with scene.open():
+        unit = scene.setup_unit("基准已含入金", 50000)
+        assert Decimal(scene.call("GET", "account/unassigned")["cash"]) == 10000
+        cash_known = False
+        transfers = ()
+        failed = scene.call("POST", "account/refresh")
+        assert not failed["complete"]
+        assert failed["checks"]["cash"]["state"] == "failed"
+    cash_known = True
+    transfers = (transfer,)
+    with scene.open():
+        for _ in range(2):
+            recovered = scene.call("POST", "account/refresh")
+            assert recovered["complete"] is initially_visible
+            if not initially_visible:
+                assert "未解释差额" in recovered["checks"]["cash"]["reason"]
+            assert Decimal(scene.call("GET", "account/unassigned")["cash"]) == 10000
+            assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 50000
+
+
+@pytest.mark.parametrize("already_seen", [True, False])
+def test_cash_resource_read_escalates_only_unseen_transfers(tmp_path: Path, already_seen: bool) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    transfer = CashTransferEvidence("test", "bank-date-001", scene.clock.now().date(), Decimal(2000))
+    transfers = (transfer,) if already_seen else ()
+    reads: list[str] = []
+
+    class TransferPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
+            super().send(request, context)
+            reference = ExternalOrderReference(self.account_id, request.order_date, "0007")
+            return SendEvidence(SendStatus.REJECTED, reference, "券商证实可用资金不足", resource_rejected=True)
+
+        def resources(
+            self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
+        ) -> ReconciliationEvidence:
+            assert scope == "cash"
+            reads.append("现金补查")
+            return replace(super().resources(start_date, end_date, scope, context), cash_transfers=transfers)
+
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            reads.append("完整核对")
+            return replace(super().reconciliation(start_date, end_date, context), cash_transfers=transfers)
+
+        def reconciliation_from_activity(
+            self, activity: ActivityEvidence, context: CommandContext
+        ) -> ReconciliationEvidence:
+            reads.append("活动升级")
+            return replace(super().reconciliation_from_activity(activity, context), cash_transfers=transfers)
+
+    scene.plugin = TransferPlugin
+    with scene.open():
+        unit = scene.setup_unit("补查转入", 3000)
+        scene.clock.at += timedelta(seconds=1)
+        transfers = (transfer,)
+        if not already_seen:
+            scene.window.available_cash = Decimal(62000)
+        scene.run(*scene.graph({"s": source("auction_long"), "b": trade(unit)}, [("s", "b")]))
+        (plan,) = scene.call("GET", "plans?status=pending")["items"]
+        reads.clear()
+        order = scene.call("POST", f"plans/{plan['plan_id']}/confirm")
+        assert order["reconciliation"] == "reconciled"
+        assert reads == (["现金补查"] if already_seen else ["现金补查", "活动升级"])
+        assert Decimal(scene.call("GET", "account/unassigned")["cash"]) == (57000 if already_seen else 59000)
+        assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 3000
+        assert scene.call("GET", "account/resources")["issues"] == []
+        assert len(scene.window.commands) == 1
+
+
+def test_mixed_transfer_precision_keeps_cross_day_order_and_timestamp_cutoff(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    transfers: tuple[CashTransferEvidence, ...] = ()
+
+    class TransferPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            return replace(super().reconciliation(start_date, end_date, context), cash_transfers=transfers)
+
+    scene.plugin = TransferPlugin
+    with scene.open():
+        unit = scene.setup_unit("按真实时序归属", 59000)
+        baseline_at = scene.clock.now()
+        scene.clock.at += timedelta(days=1)
+        day = scene.clock.now().strftime("%Y%m%d")
+        scene.window.fills = (
+            replace(
+                fill_fact(
+                    "000001", "SZ", "买入", "0099", day, filled_day=day, identity="f1", quantity=400, amount=4000
+                ),
+                occurred_at=scene.clock.now(),
+            ),
+        )
+        scene.clock.at += timedelta(seconds=1)
+        transfers = (
+            CashTransferEvidence("test", "after-buy", scene.clock.now(), Decimal(2000)),
+            CashTransferEvidence("test", "in-baseline", baseline_at, Decimal(7000)),
+            CashTransferEvidence("test", "previous-day", baseline_at.date(), Decimal(2000)),
+        )
+        scene.window.available_cash = Decimal(59995)
+        scene.window.holdings = (position_fact("000001", "SZ", 400, 0),)
+        result = scene.call("POST", "account/refresh")
+        assert result["complete"], result
+        assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 57995
+        assert Decimal(scene.call("GET", "account/unassigned")["cash"]) == 2000
+        assert scene.call("GET", "account/external-trades")["total"] == 1
+
+
+@pytest.mark.parametrize(
+    "occurred_at",
+    [
+        date(2026, 11, 19),
+        date(2026, 11, 21),
+        datetime.fromisoformat("2026-11-20T10:00:00"),
+        datetime.fromisoformat("2026-11-20T10:00:01+08:00"),
+    ],
+)
+def test_invalid_transfer_time_fails_cash_without_changing_saved_assets(
+    tmp_path: Path, occurred_at: datetime | date
+) -> None:
+    scene = Scene(tmp_path / "live")
+    transfers: tuple[CashTransferEvidence, ...] = ()
+
+    class TransferPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            return replace(super().reconciliation(start_date, end_date, context), cash_transfers=transfers)
+
+    scene.plugin = TransferPlugin
+    with scene.open():
+        unit = scene.setup_unit("保留已核验资产", 50000)
+        transfers = (CashTransferEvidence("test", "invalid-date", occurred_at, Decimal(2000)),)
+        result = scene.call("POST", "account/refresh")
+        assert not result["complete"]
+        assert "无效或超出核对范围" in result["checks"]["cash"]["reason"]
+        assert Decimal(scene.call("GET", "account/unassigned")["cash"]) == 10000
+        assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 50000
+
+
+@pytest.mark.parametrize(("months", "expected_budget"), [(0, 12), (2, 20), (40, 120)])
+def test_default_collection_budget_covers_history_months(tmp_path: Path, months: int, expected_budget: int) -> None:
+    scene = Scene(tmp_path / "live")
+    budgets: list[float] = []
+    elapsed = 0
+
+    class BudgetPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            budgets.append(context.remaining())
+            scene.clock.at += timedelta(seconds=elapsed)
+            context.check()
+            return super().reconciliation(start_date, end_date, context)
+
+    scene.plugin = BudgetPlugin
+    with scene.open():
+        assert scene.call("POST", "account/refresh")["complete"]
+        month_index = scene.clock.at.month - 1 + months
+        scene.clock.at = scene.clock.at.replace(
+            year=scene.clock.at.year + month_index // 12, month=month_index % 12 + 1
+        )
+        budgets.clear()
+        elapsed = 6 if months == 0 else 13
+        assert scene.call("POST", "account/refresh")["complete"]
+        assert budgets == [expected_budget]
+
+
+def test_transfer_escalation_keeps_fixed_plan_deadline(tmp_path: Path) -> None:
+    scene = DemandScene(tmp_path / "live")
+    budgets: list[float] = []
+    transfers: tuple[CashTransferEvidence, ...] = ()
+
+    class BudgetPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def resources(
+            self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
+        ) -> ReconciliationEvidence:
+            budgets.append(context.remaining())
+            return replace(super().resources(start_date, end_date, scope, context), cash_transfers=transfers)
+
+        def reconciliation_from_activity(
+            self, activity: ActivityEvidence, context: CommandContext
+        ) -> ReconciliationEvidence:
+            budgets.append(context.remaining())
+            scene.clock.at += timedelta(seconds=4)
+            context.check()
+            return replace(super().reconciliation_from_activity(activity, context), cash_transfers=transfers)
+
+    scene.plugin = BudgetPlugin
+    with scene.open():
+        unit = scene.setup_unit("保留固定期限", 3000)
+        first, second = scene.competing_plans(unit)
+        scene.call("POST", f"plans/{first['plan_id']}/confirm")
+        scene.clock.at = datetime.fromisoformat(second["deadline"]) - timedelta(seconds=3)
+        transfers = (CashTransferEvidence("test", "new-transfer", scene.clock.now().date(), Decimal(2000)),)
+        scene.window.available_cash = Decimal(62000)
+        path = f"plans/{second['plan_id']}"
+        response = scene.http.post(path + "/confirm", headers={"Idempotency-Key": "deadline-not-extended"})
+        assert not response.is_success
+        assert budgets == [3, 3]
+        assert scene.call("GET", path)["deadline"] == second["deadline"]
+        assert len(scene.window.commands) == 1
+        assert Decimal(scene.call("GET", "account/unassigned")["cash"]) == 57000
+
+
+def test_cash_transfer_failure_preserves_reason_and_independent_holdings(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    reason: str | None = None
+
+    class MissingTransfersPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            return replace(super().reconciliation(start_date, end_date, context), cash_transfer_error=reason)
+
+    scene.plugin = MissingTransfersPlugin
+    scene.window.holdings = (position_fact("000001", "SZ", 200, 200),)
+    with scene.open():
+        unit = scene.setup_unit("流水失败保留资产", 50000)
+        reason = "资金流水缺少成交日期列：账户test"
+        result = scene.call("POST", "account/refresh")
+        assert not result["complete"]
+        assert result["checks"]["cash"] == {"state": "failed", "reason": "资金流水缺少成交日期列：账户***"}
+        assert result["checks"]["holdings"]["state"] == "verified"
+        assert result["checks"]["activity"]["state"] == "verified"
+        resources = scene.call("GET", "account/resources")
+        assert resources["available_cash"] is None
+        assert resources["holdings"][0]["shares"] == 200
+        assert [item["scope"] for item in resources["issues"]] == ["cash"]
+        assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 50000
+        reason = None
+        assert scene.call("POST", "account/refresh")["complete"]
+        assert Decimal(scene.call("GET", "account/unassigned")["cash"]) == 10000
 
 
 def test_concurrent_refreshes_share_one_round_and_page_reads_do_not_collect(tmp_path: Path) -> None:

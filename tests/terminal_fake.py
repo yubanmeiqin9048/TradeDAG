@@ -78,7 +78,7 @@ class OfflinePlugin(TerminalPlugin):
     仅用于离线测试的宿主适配类，不加载窗口驱动。
     """
 
-    api_version = 6
+    api_version = 7
     plugin_id = "xiadan"
     name = "离线终端替身"
     version = "1.0.0"

@@ -1,6 +1,6 @@
 # 终端插件安装与开发
 
-工作台通过宿主的 [`app.terminal_api`](../app/terminal_api/) 加载源码插件，当前接口主版本为 **6**。本工作区使用 `terminals/xiadan/` 中的 `xiadan`。该目录本身是独立 Git 仓库，既是插件开发目录，也是工作台加载的目录。主仓库忽略 `terminals/`，因此只检出主仓库不会取得插件。`xiadan` 的依赖、驱动行为、测试和现场验收状态以 `terminals/xiadan/README.md` 为准。
+工作台通过宿主的 [`app.terminal_api`](../app/terminal_api/) 加载源码插件，当前接口主版本为 **7**。本工作区使用 `terminals/xiadan/` 中的 `xiadan`。该目录本身是独立 Git 仓库，既是插件开发目录，也是工作台加载的目录。主仓库忽略 `terminals/`，因此只检出主仓库不会取得插件。`xiadan` 的依赖、驱动行为、测试和现场验收状态以 `terminals/xiadan/README.md` 为准。
 
 ## 安装与更新
 
@@ -29,6 +29,8 @@
 5. `resources` 在同一串行槽取得活动与固定计划所需的现金或证券证据，并复用当日委托表核验冻结。未请求或读取失败的字段为空，真实零值或合法空表仍表示已核实。即使复制整张持仓表，卖出也只依赖目标证券的数量和冻结。
 
 6. 原单跟踪通过 `activity` 读取委托和成交。连续历史无法证实时，可在 `ActivityEvidence.current` 返回独立核验的当日活动。宿主仅将该字段用于精确匹配的当日原单。依赖委托表核验资产冻结的插件应在 `ActivityEvidence.freezes` 返回已读数据，并实现 `reconciliation_from_activity`。发现异常时，该方法在串行槽内复用活动证据，补读资产及可核实的资金流水。
+
+7. `CashTransferEvidence.occurred_at` 保留流水实际时间精度：有带时区时间时返回 `datetime`，仅有日期时返回 `date`，不得编造午夜时间。转入身份须跨查询范围和重启保持稳定。日精度转入与同日人工买入无法确定顺序时，宿主保留核对限制，避免改变现金归属。
 
 工作台测试使用离线插件或终端事实替身，不要求安装真实插件。`xiadan` 测试随独立仓库维护，使用宿主的虚拟环境；在工作台根目录可单独运行：
 

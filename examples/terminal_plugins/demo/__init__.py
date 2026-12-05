@@ -23,7 +23,7 @@ class Plugin(TerminalPlugin):
     只演示开发契约；账户读取明确失败，避免把未实现的读取当成空账户。
     """
 
-    api_version = 6
+    api_version = 7
     plugin_id = "demo"
     name = "开发示例（不可交易）"
     version = "1.0.0"
