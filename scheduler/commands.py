@@ -1,8 +1,7 @@
 """
-工作流管理命令与历史读取；所有变更（包括幂等回执）使用一个短事务。
+工作流管理命令与历史读取；每个变更使用一个短事务。
 """
 
-from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 from sqlite3 import Connection
@@ -26,17 +25,22 @@ from contracts.workflows import (
     ScheduleSkip,
     SourceNode,
     TriggerNode,
-    UncheckedRange,
     Workflow,
 )
 from scheduler.graph import Step, analyze, revision_impact, unit_ids, uses
-from scheduler.schedules import BEIJING, next_slot
+from scheduler.schedules import next_slot
 from scheduler.store import dump, identity, load, result_by_id, revision, run_by_id, workflow
 
 
 def _expected(w: Workflow, rid: str) -> None:
     if w.revision_id != rid:
         raise Rejected(Problem("revision_conflict", "当前修订已改变，请重新载入", w.workflow_id, rid, w.revision_id))
+
+
+def _named(name: str) -> str:
+    if not name.strip():
+        raise Rejected(Problem("invalid", "名称不能为空", field="name"))
+    return name
 
 
 class WorkflowCommands:
@@ -61,27 +65,6 @@ class WorkflowCommands:
         self.ledger = ledger
         self.execution = execution
         self.clock = clock
-
-    def _command[T](
-        self, op: str, target: str, key: str, body: object, model: type[T], apply: Callable[[Connection], T]
-    ) -> T:
-        if not key.strip():
-            raise Rejected(Problem("invalid", "请求身份不能为空"))
-        with self.uow.write() as tx:
-            row = tx.execute(
-                "SELECT request,response FROM wf_commands WHERE operation=? AND target=? AND key=?", (op, target, key)
-            ).fetchone()
-            if row:
-                try:
-                    matches = row[0] == dump(body)
-                except ValueError:
-                    matches = False
-                if not matches:
-                    raise Rejected(Problem("busy", "同一请求身份不能更改内容"))
-                return load(model, row[1])
-            result = apply(tx)
-            tx.execute("INSERT INTO wf_commands VALUES (?,?,?,?,?)", (op, target, key, dump(body), dump(result)))
-            return result
 
     def _validate(self, tx: Connection, wid: str, g: Graph) -> tuple[Step, ...]:
         steps = analyze(g)
@@ -115,9 +98,7 @@ class WorkflowCommands:
             self._validate(tx, wid, graph)
 
     def _new(self, tx: Connection, name: str, graph: Graph) -> Workflow:
-        if not name.strip():
-            raise Rejected(Problem("invalid", "名称不能为空", field="name"))
-        w = Workflow(identity(), name, identity(), True, False, False)
+        w = Workflow(identity(), _named(name), identity(), True, False, False)
         self._validate(tx, w.workflow_id, graph)
         tx.execute("INSERT INTO wf_workflows VALUES (?,?,?)", (w.workflow_id, w.revision_id, dump(w)))
         tx.execute(
@@ -132,18 +113,9 @@ class WorkflowCommands:
         for node in graph.nodes:
             if isinstance(node.config, TriggerNode):
                 tx.execute(
-                    "INSERT INTO wf_entries (workflow,entry,name,paused,authorized,config,eligible_after) "
-                    "VALUES (?,?,?,1,0,?,?) ON CONFLICT(workflow,entry) DO UPDATE SET "
-                    "name=excluded.name, config=excluded.config, eligible_after=CASE "
-                    "WHEN json_extract(excluded.config,'$.schedule')=json_extract(wf_entries.config,'$.schedule') "
-                    "THEN wf_entries.eligible_after ELSE excluded.eligible_after END",
-                    (
-                        wid,
-                        node.node_id,
-                        node.config.name,
-                        dump(node.config),
-                        self.clock.now().astimezone(BEIJING).isoformat(),
-                    ),
+                    "INSERT INTO wf_entries (workflow,entry,name,paused,authorized,config) VALUES (?,?,?,1,0,?) "
+                    "ON CONFLICT(workflow,entry) DO UPDATE SET name=excluded.name, config=excluded.config",
+                    (wid, node.node_id, node.config.name, dump(node.config)),
                 )
                 current.discard(node.node_id)
         for entry_id in current:
@@ -155,13 +127,9 @@ class WorkflowCommands:
         """
         分页查询当前入口状态和下一次自动调度，按创建顺序返回。
         """
-        if offset < 0 or limit <= 0:
-            raise Rejected(Problem("invalid", "分页范围无效"))
         now = self.clock.now()
         with self.uow.read() as tx:
             w = workflow(tx, wid)
-            checkpoint = tx.execute("SELECT last_unchecked FROM wf_scheduler_clock WHERE id=1").fetchone()
-            gap = load(UncheckedRange, checkpoint[0]) if checkpoint and checkpoint[0] else None
             total = tx.execute("SELECT count(*) FROM wf_entries WHERE workflow=?", (wid,)).fetchone()[0]
             entries = []
             for eid, name, paused, authorized, config in tx.execute(
@@ -187,7 +155,6 @@ class WorkflowCommands:
                         reason,
                         active[0] if active else None,
                         next(iter(skips.items), None),
-                        gap,
                         skips.total,
                     )
                 )
@@ -212,12 +179,11 @@ class WorkflowCommands:
             workflow(tx, wid)
             return self._skips(tx, wid, eid, offset, limit)
 
-    def control_entry(self, wid: str, entry_id: str, action: Literal["pause", "resume"], key: str) -> Entry:
+    def control_entry(self, wid: str, entry_id: str, action: Literal["pause", "resume"]) -> Entry:
         """
-        暂停只中断该入口的活动轮次，重放命令返回原回执。
+        暂停只中断该入口的活动轮次；重复请求只是再次写入相同状态。
         """
-
-        def apply(tx: Connection) -> Entry:
+        with self.uow.write() as tx:
             if workflow(tx, wid).archived:
                 raise Rejected(Problem("paused", "归档图须先恢复", wid, entry_id=entry_id))
             row = tx.execute(
@@ -226,23 +192,17 @@ class WorkflowCommands:
             if row is None:
                 raise Rejected(Problem("not_found", "未找到入口", wid, entry_id=entry_id))
             paused = action == "pause"
-            tx.execute(
-                "UPDATE wf_entries SET paused=?,eligible_after=? WHERE workflow=? AND entry=? AND paused!=?",
-                (paused, self.clock.now().astimezone(BEIJING).isoformat(), wid, entry_id, paused),
-            )
+            tx.execute("UPDATE wf_entries SET paused=? WHERE workflow=? AND entry=?", (paused, wid, entry_id))
             if paused:
                 self._revoke_entry(tx, wid, entry_id, "入口已暂停")
                 self._interrupt(tx, wid, entry_id)
             return Entry(entry_id, row[0], paused, bool(row[1]))
 
-        return self._command(f"entry-{action}", dump((wid, entry_id)), key, None, Entry, apply)
-
-    def authorize_entry(self, wid: str, entry_id: str, authorized: bool, key: str) -> Entry:
+    def authorize_entry(self, wid: str, entry_id: str, authorized: bool) -> Entry:
         """
-        修改入口提交许可，保持计算控制状态；重复请求返回原回执。
+        修改入口提交许可，保持计算控制状态。
         """
-
-        def apply(tx: Connection) -> Entry:
+        with self.uow.write() as tx:
             if workflow(tx, wid).archived:
                 raise Rejected(Problem("paused", "归档图须先恢复", wid, entry_id=entry_id))
             row = tx.execute(
@@ -255,20 +215,18 @@ class WorkflowCommands:
                 self._revoke_entry(tx, wid, entry_id, "入口已撤销提交授权")
             return Entry(entry_id, row[0], bool(row[1]), authorized)
 
-        return self._command("entry-authorization", dump((wid, entry_id)), key, authorized, Entry, apply)
-
-    def create(self, name: str, key: str) -> Workflow:
+    def create(self, name: str) -> Workflow:
         """
         新图从空修订开始，暂停且不授权。
         """
-        return self._command("create", "", key, name, Workflow, lambda tx: self._new(tx, name, Graph((), ())))
+        with self.uow.write() as tx:
+            return self._new(tx, name, Graph((), ()))
 
-    def copy(self, wid: str, name: str, key: str) -> Workflow:
+    def copy(self, wid: str, name: str) -> Workflow:
         """
         复制当前修订，不继承许可、运行或历史。
         """
-
-        def apply(tx: Connection) -> Workflow:
+        with self.uow.write() as tx:
             graph = revision(tx, wid, workflow(tx, wid).revision_id).graph
             entries = {n.node_id: identity() for n in graph.nodes if isinstance(n.config, TriggerNode)}
             copied = Graph(
@@ -280,24 +238,15 @@ class WorkflowCommands:
             )
             return self._new(tx, name, copied)
 
-        return self._command("copy", wid, key, name, Workflow, apply)
-
-    def save(self, wid: str, expected_revision_id: str, graph: Graph, key: str) -> SavedRevision:
+    def save(self, wid: str, expected_revision_id: str, graph: Graph) -> SavedRevision:
         """
         事务内检查预期修订、引用及完整图；保存不影响已开始的轮次。
         """
-
-        # 回执不依赖目录持续可用。新命令先在事务外取目录；写入时仍重验回执和预期修订。
+        # 来源目录需要外部读取，先在事务外检查；写入时仍重验预期修订。
         with self.uow.read() as tx:
-            replay = tx.execute(
-                "SELECT 1 FROM wf_commands WHERE operation='save' AND target=? AND key=?", (wid, key)
-            ).fetchone()
-            if not replay:
-                _expected(workflow(tx, wid), expected_revision_id)
-        if not replay:
-            self._validate_sources(wid, graph)
-
-        def apply(tx: Connection) -> SavedRevision:
+            _expected(workflow(tx, wid), expected_revision_id)
+        self._validate_sources(wid, graph)
+        with self.uow.write() as tx:
             w = workflow(tx, wid)
             _expected(w, expected_revision_id)
             if w.archived:
@@ -313,8 +262,6 @@ class WorkflowCommands:
             )
             return SavedRevision(wid, r.revision_id, graph, impact)
 
-        return self._command("save", wid, key, (expected_revision_id, graph), SavedRevision, apply)
-
     def preview_impact(self, wid: str, expected_revision_id: str, graph: Graph) -> tuple[EntryImpact, ...]:
         """
         与编辑器底稿比较入口覆盖，不发起外部读取或写入修订。
@@ -324,60 +271,57 @@ class WorkflowCommands:
             _expected(w, expected_revision_id)
             return revision_impact(w, revision(tx, wid, expected_revision_id).graph, graph, analyze(graph))
 
-    def control(
-        self,
-        wid: str,
-        action: Literal["rename", "pause", "resume", "archive", "restore", "authorization"],
-        key: str,
-        value: str | bool | None = None,
-    ) -> Workflow:
-        """
-        更改控制状态；中断或关闭许可与未发计划失效在同一事务内。
-        """
+    def _active(self, tx: Connection, wid: str) -> Workflow:
+        w = workflow(tx, wid)
+        if w.archived:
+            raise Rejected(Problem("paused", "归档图须先恢复"))
+        return w
 
-        def apply(tx: Connection) -> Workflow:
+    def rename(self, wid: str, name: str) -> Workflow:
+        """
+        改名不影响轮次、暂停或提交许可。
+        """
+        with self.uow.write() as tx:
+            w = replace(self._active(tx, wid), name=_named(name))
+            tx.execute("UPDATE wf_workflows SET data=? WHERE id=?", (dump(w), wid))
+            return w
+
+    def authorize(self, wid: str, authorized: bool) -> Workflow:
+        """
+        修改整图提交许可；关闭许可与未发计划失效在同一事务内，重新开启不恢复旧轮。
+        """
+        with self.uow.write() as tx:
+            w = replace(self._active(tx, wid), authorized=authorized)
+            if not authorized:
+                self.execution.invalidate_unsent(tx, wid, "关闭授权")
+                tx.execute("UPDATE wf_runs SET permitted=0 WHERE workflow=?", (wid,))
+            tx.execute("UPDATE wf_workflows SET data=? WHERE id=?", (dump(w), wid))
+            return w
+
+    def control(self, wid: str, action: Literal["pause", "resume", "archive", "restore"]) -> Workflow:
+        """
+        更改运行控制状态；暂停或归档的中断、许可撤回与未发计划失效在同一事务内。
+        """
+        with self.uow.write() as tx:
             w = workflow(tx, wid)
-            if w.archived and action not in ("restore", "archive"):
-                raise Rejected(Problem("paused", "归档图须先恢复"))
-            if action == "rename":
-                if not isinstance(value, str) or not value.strip():
-                    raise Rejected(Problem("invalid", "名称不能为空"))
-                w = replace(w, name=value)
-            elif action == "resume":
-                if w.paused:
-                    tx.execute(
-                        "UPDATE wf_entries SET eligible_after=? WHERE workflow=?",
-                        (self.clock.now().astimezone(BEIJING).isoformat(), wid),
-                    )
-                w = replace(w, paused=False)
-            elif action == "restore":
+            if action == "restore":
                 if not w.archived:
                     raise Rejected(Problem("busy", "图未归档"))
                 self._validate(tx, wid, revision(tx, wid, w.revision_id).graph)
                 w = replace(w, archived=False, paused=True, authorized=False)
                 tx.execute("UPDATE wf_entries SET paused=1,authorized=0 WHERE workflow=?", (wid,))
-            elif action == "authorization":
-                if not isinstance(value, bool):
-                    raise Rejected(Problem("invalid", "须明确提交许可"))
-                w = replace(w, authorized=value)
-            elif action in ("archive", "pause"):
-                w = replace(
-                    w,
-                    paused=True,
-                    archived=action == "archive",
-                    authorized=False if action == "archive" else w.authorized,
-                )
-            if action in ("archive", "pause") or action == "authorization" and not value:
-                self.execution.invalidate_unsent(
-                    tx, wid, {"archive": "归档", "pause": "暂停", "authorization": "关闭授权"}[action]
-                )
+            elif action == "resume":
+                w = replace(self._active(tx, wid), paused=False)
+            else:
+                if action == "pause":
+                    w = replace(self._active(tx, wid), paused=True)
+                else:
+                    w = replace(w, paused=True, archived=True, authorized=False)
+                self.execution.invalidate_unsent(tx, wid, {"archive": "归档", "pause": "暂停"}[action])
                 tx.execute("UPDATE wf_runs SET permitted=0 WHERE workflow=?", (wid,))
-            if action in ("pause", "archive"):
                 self._interrupt(tx, wid)
             tx.execute("UPDATE wf_workflows SET data=? WHERE id=?", (dump(w), wid))
             return w
-
-        return self._command(action, wid, key, value, Workflow, apply)
 
     def _revoke_entry(self, tx: Connection, wid: str, entry_id: str, reason: str) -> None:
         # 已完成计算的轮次也可能还有待确认计划。按原轮身份失效，保留同图其他入口。
@@ -438,8 +382,6 @@ class WorkflowCommands:
     def _page[T](
         self, tx: Connection, model: type[T], source: str, args: tuple, order: str, offset: int, limit: int
     ) -> Page[T]:
-        if offset < 0 or limit <= 0:
-            raise Rejected(Problem("invalid", "分页范围无效"))
         total = tx.execute(f"SELECT count(*) FROM {source}", args).fetchone()[0]
         rows = tx.execute(f"SELECT data FROM {source} ORDER BY {order} LIMIT ? OFFSET ?", (*args, limit, offset))
         return Page(tuple(load(model, row[0]) for row in rows), total, self.clock.now())
@@ -489,8 +431,6 @@ class WorkflowCommands:
         """
         with self.uow.read() as tx:
             state = result_by_id(tx, result_id)
-            if rejected and skipped:
-                raise Rejected(Problem("invalid", "不可同时选择未通过和不可计算成员"))
             # 同次发布依次存输出、未通过、不可计算，各自保持原顺序。
             start = state.total + state.rejected_total if skipped else state.total if rejected else 0
             count = state.skipped_total if skipped else state.rejected_total if rejected else state.total
@@ -503,15 +443,10 @@ class WorkflowCommands:
                 offset,
                 limit,
             )
-            lookup = getattr(self.market, "cached_name", None)
-            if not callable(lookup) or all(m.name for m in page.items):
-                return page
-            enriched = []
-            for m in page.items:
-                if m.name:
-                    enriched.append(m)
-                else:
-                    sec = m.subject.security if isinstance(m.subject, PositionKey) else m.subject
-                    resolved = lookup(sec)
-                    enriched.append(replace(m, name=resolved) if isinstance(resolved, str) and resolved else m)
-            return replace(page, items=tuple(enriched))
+        if all(m.name for m in page.items):
+            return page
+        enriched = []
+        for m in page.items:
+            sec = m.subject.security if isinstance(m.subject, PositionKey) else m.subject
+            enriched.append(m if m.name else replace(m, name=self.market.cached_name(sec)))
+        return replace(page, items=tuple(enriched))

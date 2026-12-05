@@ -25,13 +25,11 @@ def create_tables(tx: Connection) -> None:
     for sql in (
         "CREATE TABLE wf_workflows (id TEXT PRIMARY KEY, revision TEXT NOT NULL, data TEXT NOT NULL)",
         "CREATE TABLE wf_revisions (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), data TEXT NOT NULL)",
-        "CREATE TABLE wf_entries (workflow TEXT REFERENCES wf_workflows(id), entry TEXT, name TEXT NOT NULL, paused INTEGER NOT NULL, authorized INTEGER NOT NULL, config TEXT NOT NULL, eligible_after TEXT NOT NULL, PRIMARY KEY(workflow,entry))",
-        "CREATE TABLE wf_scheduler_clock (id INTEGER PRIMARY KEY CHECK(id=1), last_tick TEXT NOT NULL, last_unchecked TEXT)",
+        "CREATE TABLE wf_entries (workflow TEXT REFERENCES wf_workflows(id), entry TEXT, name TEXT NOT NULL, paused INTEGER NOT NULL, authorized INTEGER NOT NULL, config TEXT NOT NULL, PRIMARY KEY(workflow,entry))",
         "CREATE TABLE wf_schedule_checks (workflow TEXT NOT NULL REFERENCES wf_workflows(id), entry TEXT NOT NULL, scheduled TEXT NOT NULL, skipped INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(workflow,entry,scheduled))",
         "CREATE INDEX wf_skips ON wf_schedule_checks(workflow,entry,scheduled DESC) WHERE skipped=1",
-        "CREATE TABLE wf_manual_commands (workflow TEXT REFERENCES wf_workflows(id), entry TEXT, key TEXT, revision TEXT NOT NULL, accepted INTEGER NOT NULL, response TEXT NOT NULL, PRIMARY KEY(workflow,entry,key))",
-        "CREATE TABLE wf_commands (operation TEXT, target TEXT, key TEXT, request TEXT NOT NULL, response TEXT NOT NULL, PRIMARY KEY(operation,target,key))",
         "CREATE TABLE wf_runs (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), revision TEXT NOT NULL REFERENCES wf_revisions(id), entry TEXT NOT NULL, trigger TEXT NOT NULL, active INTEGER NOT NULL, permitted INTEGER NOT NULL, data TEXT NOT NULL)",
+        "CREATE UNIQUE INDEX wf_trigger_once ON wf_runs(workflow,entry,trigger)",
         "CREATE UNIQUE INDEX wf_one_active ON wf_runs(workflow,entry) WHERE active=1",
         "CREATE TABLE wf_results (id TEXT PRIMARY KEY, run TEXT NOT NULL REFERENCES wf_runs(id), node TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(run,node))",
         "CREATE TABLE wf_members (result TEXT NOT NULL REFERENCES wf_results(id), ordinal INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(result,ordinal))",
@@ -48,7 +46,7 @@ def identity() -> str:
 
 def dump(value: object) -> str:
     """
-    生成稳定 JSON 用于持久化及请求重试比较。
+    生成稳定 JSON 用于持久化。
     """
     return json.dumps(
         to_jsonable_python(value), ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")
@@ -93,12 +91,9 @@ def revision(tx: Connection, wid: str, rid: str) -> Revision:
         raise Rejected(Problem("not_found", "未找到指定工作流的修订", workflow_id=wid, revision_id=rid))
     unreadable = Problem("read_failed", "工作流修订内容无法读取", workflow_id=wid, revision_id=rid)
     try:
-        saved = load(Revision, row[0])
+        return load(Revision, row[0])
     except ValidationError as exc:
         raise Rejected(unreadable) from exc
-    if (saved.workflow_id, saved.revision_id) != (wid, rid):
-        raise Rejected(unreadable)
-    return saved
 
 
 def run_by_id(tx: Connection, rid: str) -> Run:

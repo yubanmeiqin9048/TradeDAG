@@ -312,21 +312,10 @@ class ScheduleSkip:
     scheduled_at: Annotated[datetime, Field(description="发生跳过的北京时间格点")]
     checked_at: Annotated[datetime, Field(description="实际检查时间")]
     reason: Annotated[
-        Literal["busy", "calendar_unknown", "check_elapsed", "rejected"],
-        Field(description="入口忙、交易日未知、检查跨秒或接纳依据被拒绝"),
+        Literal["busy", "calendar_unknown", "check_elapsed"],
+        Field(description="入口忙、交易日未知或检查时已跨过预定整秒"),
     ]
     current_run_id: Annotated[str | None, Field(description="当时占用入口的轮次")]
-    detail: Annotated[str | None, Field(description="固定接纳依据失败的具体原因")] = None
-
-
-@dataclass(frozen=True)
-class UncheckedRange:
-    """
-    宿主两次检查之间实际未经调度的整秒区间，不推断逐次跳过。
-    """
-
-    start: Annotated[datetime, Field(description="第一个未经检查的整秒（含）")]
-    end: Annotated[datetime, Field(description="检查恢复的边界（不含）")]
 
 
 @dataclass(frozen=True)
@@ -340,7 +329,6 @@ class EntryOverview(Entry):
     schedule_problem: Annotated[str | None, Field(description="无法确定下次时间的原因")]
     current_run_id: Annotated[str | None, Field(description="当前活动轮次")]
     latest_skip: Annotated[ScheduleSkip | None, Field(description="最近一次实际检查到的跳过证据")]
-    last_unchecked: Annotated[UncheckedRange | None, Field(description="宿主最近未检查的时间范围，与具体轮次无关")]
     skip_count: Annotated[int, Field(description="实际记录的跳过总数")]
 
 
@@ -367,7 +355,7 @@ class SavedRevision(Revision):
 @dataclass(frozen=True)
 class Run:
     """
-    同触发重复请求返回原 run_id。
+    同一手动触发身份重复请求返回原 run_id。
     """
 
     run_id: str

@@ -47,6 +47,9 @@ class Market(MarketData):
     def trading_day(self, day: date) -> Literal["open"]:
         return "open"
 
+    def cached_name(self, security: Security) -> str | None:
+        return None
+
     def quote(self, security: Security, deadline: datetime) -> Quote:
         levels = tuple(BookLevel(i, D(9 + i), D(200)) for i in range(1, 6))
         return Quote(

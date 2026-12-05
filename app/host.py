@@ -28,7 +28,7 @@ from management.workbench_forms import ServiceStatus
 from market import source_store
 from market.market import EltdxMarket
 from market.requests import native_client
-from market.sources import BEIJING, GushiSources
+from market.sources import GushiSources
 from portfolio.storage import initialize_schema as ledger_schema
 from scheduler.store import create_tables
 from storage.workbench import FormatError, WorkbenchDatabase
@@ -94,7 +94,7 @@ def open_workbench(
         workflows, execution = services.workflows, services.execution
         ledger, formulas, collection = services.ledger, services.formulas, services.collection
         stack.callback(workflows.close)
-        workflows.recover(clock.now().astimezone(BEIJING).date())
+        workflows.recover()
         execution.recover()
         stop = Event()
 

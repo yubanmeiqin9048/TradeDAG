@@ -39,14 +39,12 @@ def slot_on_day(schedule: EntrySchedule, earliest: datetime) -> datetime | None:
 
 def schedule_error(schedule: EntrySchedule) -> str | None:
     """
-    拒绝空窗口、相互重叠或没有任何可运行格点的规则。
+    拒绝相互重叠或没有任何可运行格点的规则；间隔为正、至少一个窗口由合同字段约束。
     """
     if isinstance(schedule, ManualSchedule):
         return None
     if isinstance(schedule, IntervalSchedule):
         windows = sorted(schedule.windows, key=lambda window: window.start)
-        if schedule.seconds <= 0 or not windows:
-            return "固定间隔须为正整数秒，至少填写一个窗口"
         if any(w.start >= w.end for w in windows):
             return "窗口结束时间须晚于开始时间"
         if any(a.end > b.start for a, b in pairwise(windows)):

@@ -253,10 +253,9 @@ def test_dynainfo_limit_read_failure_blocks_node_but_missing_limit_only_skips_me
 
 
 @pytest.mark.parametrize("missing_first", [True, False])
-@pytest.mark.parametrize("expiry", ["skipped", "inherited", "valid", "queue"])
-def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: bool, expiry: str) -> None:
+def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: bool) -> None:
     snapshot, _ = expression("结果:DYNAINFO(7);")
-    evidence = Evidence(NOW + timedelta(seconds=60 if expiry == "inherited" else 180))
+    evidence = Evidence(NOW + timedelta(seconds=180))
     quotes = {
         security: Quote(
             security,
@@ -276,10 +275,10 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
             None,
             (),
         )
-        for security, price, age in [(BAD, None, 0), (SEC, Decimal(7), 0 if expiry == "valid" else 59)]
+        for security, price, age in [(BAD, None, 0), (SEC, Decimal(7), 59)]
     }
     service = Mock()
-    service.clock.now.return_value = NOW + timedelta(seconds=60 if expiry == "queue" else 59)
+    service.clock.now.return_value = NOW + timedelta(seconds=59)
     service.market.quote.side_effect = lambda security, deadline: quotes[security]
     configure_batches(service.market)
     service.formulas.dependencies.side_effect = lambda definition, use: dependencies(select(definition, use))
@@ -301,18 +300,10 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
         if service.clock.now() >= evidence.deadline:
             raise Rejected(Problem("expired", "原期限已到"))
 
-    def run():
-        return calculate(service, "filter", config, members, {dump(snapshot.use): snapshot}, {}, evidence, 60, check)
-
-    if expiry != "skipped":
-        with pytest.raises(Rejected) as caught:
-            run()
-        assert caught.value.problem.code == "expired"
-        if expiry == "queue":
-            service.formulas.evaluate.assert_not_called()
-    else:
-        valid, skipped = run()
-        assert valid.subject == SEC and valid.outputs[snapshot.snapshot_id] == {"结果": 7}
-        assert skipped.subject == BAD and skipped.problem is not None and skipped.problem.code == "missing_input"
-        assert evidence.deadline == NOW + timedelta(seconds=119)
-        assert tuple(evidence.stamps) == (SEC.code,)
+    valid, skipped = calculate(
+        service, "filter", config, members, {dump(snapshot.use): snapshot}, {}, evidence, 60, check
+    )
+    assert valid.subject == SEC and valid.outputs[snapshot.snapshot_id] == {"结果": 7}
+    assert skipped.subject == BAD and skipped.problem is not None and skipped.problem.code == "missing_input"
+    assert evidence.deadline == NOW + timedelta(seconds=119)
+    assert tuple(evidence.stamps) == (SEC.code,)

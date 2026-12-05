@@ -14,7 +14,6 @@ from contracts.data import MarketData
 from contracts.formulas import Definition, FormulaInputs, FormulaSnapshot, Reference, SavedFormula
 from contracts.ledger import Ledger
 from management.workbench_forms import Preset, Trial, TrialValue, Validation
-from management.workbench_http import Key
 
 from .service import FormulaService
 from .validation import dependencies, select, validate_definition
@@ -73,18 +72,6 @@ def trial_formula(
             raise Rejected(current)
         position = None
         as_of = clock.now().astimezone(ZoneInfo("Asia/Shanghai")).date()
-        if facts and (
-            facts.stamp.trading_date != as_of or facts.finance_stamp and facts.finance_stamp.trading_date != as_of
-        ):
-            raise Rejected(replace(where, code="expired", message="证券资料已跨日"))
-        if current and (
-            current.stamp.trading_date != as_of
-            or (
-                set(deps.current_fields) & {"last", "change_pct", "high", "low", "volume_shares", "amount"}
-                and clock.now() - current.stamp.received_at > timedelta(seconds=5)
-            )
-        ):
-            raise Rejected(replace(where, code="expired", message="当前行情不在要求的有效期内"))
         if deps.position_fields and isinstance(subject, PositionKey):
             with service.uow.read() as tx:
                 position = ledger.context(
@@ -136,12 +123,12 @@ def create_router(service: FormulaService, market: MarketData, ledger: Ledger, c
         return page(service.list_formulas(), offset, limit)
 
     @router.post("/formulas/validate", operation_id="validate_formula")
-    def validate(body: Definition, key: Key) -> Validation:
+    def validate(body: Definition) -> Validation:
         validate_definition(body)
         return Validation(valid=True)
 
     @router.post("/formulas/trial", operation_id="trial_formula")
-    def trial(body: Trial, key: Key) -> TrialValue:
+    def trial(body: Trial) -> TrialValue:
         return trial_formula(service, market, ledger, clock, body)
 
     @router.get("/formulas/{formula_id}", operation_id="get_formula")
@@ -149,14 +136,14 @@ def create_router(service: FormulaService, market: MarketData, ledger: Ledger, c
         return service.get_formula(formula_id)
 
     @router.put("/formulas/{formula_id}", operation_id="save_formula")
-    def save(formula_id: str, body: Definition, key: Key) -> SavedFormula:
+    def save(formula_id: str, body: Definition) -> SavedFormula:
         if formula_id != body.formula_id:
             raise Rejected(Problem("invalid", "路径与正文的公式身份不一致", formula_id=formula_id))
-        return service.save_formula(body, key)
+        return service.save_formula(body)
 
     @router.post("/formulas/{formula_id}/archive", operation_id="archive_formula")
-    def archive(formula_id: str, key: Key) -> Definition:
-        return service.archive(formula_id, key)
+    def archive(formula_id: str) -> Definition:
+        return service.archive(formula_id)
 
     @router.get("/formulas/{formula_id}/references", operation_id="formula_references")
     def references(formula_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Reference]:
@@ -171,13 +158,13 @@ def create_router(service: FormulaService, market: MarketData, ledger: Ledger, c
         return page(service.presets(formula_id), offset, limit)
 
     @router.put("/formulas/{formula_id}/presets/{preset_id}", operation_id="save_preset")
-    def save_preset(formula_id: str, preset_id: str, body: Preset, key: Key) -> Preset:
+    def save_preset(formula_id: str, preset_id: str, body: Preset) -> Preset:
         if formula_id != body.formula_id or preset_id != body.preset_id:
             raise Rejected(Problem("invalid", "路径与正文的预设身份不一致", formula_id=formula_id))
-        return service.save_preset(body, key)
+        return service.save_preset(body)
 
     @router.delete("/formulas/{formula_id}/presets/{preset_id}", operation_id="delete_preset")
-    def delete(formula_id: str, preset_id: str, key: Key) -> Preset:
-        return service.delete_preset(formula_id, preset_id, key)
+    def delete(formula_id: str, preset_id: str) -> Preset:
+        return service.delete_preset(formula_id, preset_id)
 
     return router

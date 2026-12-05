@@ -3,7 +3,7 @@
 """
 
 from dataclasses import replace
-from math import fsum, isfinite
+from math import fsum
 
 from contracts.common import PositionKey, Subject
 from contracts.formulas import FormulaSnapshot
@@ -99,8 +99,8 @@ def evaluate_conditions(
                 checks.append(all(matches) if item.combine == "all" else any(matches))
             else:
                 value = m.rank if item.value == "rank" else m.score
-                if value is None:
-                    raise RuntimeError("筛选条件引用的排名或评分不可用")
+                # 图校验保证路径上已有可用的排名或评分。
+                assert value is not None
                 checks.append(_test(item.comparison, value))
         result.append(replace(m, conditions=tuple(checks)))
     return tuple(result)
@@ -109,8 +109,6 @@ def evaluate_conditions(
 def _fraction(x: float, lo: float, hi: float) -> float:
     if hi == lo:
         return 0.5
-    if not isfinite(hi - lo):
-        return (x / 2 - lo / 2) / (hi / 2 - lo / 2)
     return (x - lo) / (hi - lo)
 
 

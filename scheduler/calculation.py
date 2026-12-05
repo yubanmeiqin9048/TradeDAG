@@ -1,14 +1,11 @@
 """
-按节点固定所需完整输入，再进入单进程共享计算位置；仅同轮复用完全相同计算。
+按节点固定所需完整输入后求值；仅同轮复用完全相同计算。
 """
 
-from collections import deque
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
-from math import isfinite
-from threading import Condition
+from typing import cast
 
 from contracts.common import PositionKey, Problem, Rejected, Security, Subject, deadline_after
 from contracts.data import History, InputSpec, Quote, SecurityFacts, Stamp
@@ -20,26 +17,6 @@ from scheduler.graph import uses
 from scheduler.store import dump, identity
 
 BEIJING = timezone(timedelta(hours=8))
-_CONDITION = Condition()
-_QUEUE: deque[object] = deque()
-
-
-@contextmanager
-def _slot(check: Callable[[], None]) -> Generator[None]:
-    ticket = object()
-    with _CONDITION:
-        _QUEUE.append(ticket)
-    try:
-        with _CONDITION:
-            while _QUEUE[0] is not ticket:
-                check()
-                _CONDITION.wait(0.1)
-        check()
-        yield
-    finally:
-        with _CONDITION:
-            _QUEUE.remove(ticket)
-            _CONDITION.notify_all()
 
 
 @dataclass
@@ -194,12 +171,15 @@ def calculate(
                     )
                     proof.add(q.stamp, ttl if live else None)
                 if dep.position_fields:
-                    if not isinstance(sub, PositionKey):
-                        raise Rejected(Problem("missing_input", "候选没有持仓上下文"))
-                    ck = (sub, q.last if q and needs_return else None, "held_days" in dep.position_fields)
+                    # 保存图时已拒绝候选路径引用持仓字段，这里的成员必然是持仓。
+                    ck = (
+                        cast(PositionKey, sub),
+                        q.last if q and needs_return else None,
+                        "held_days" in dep.position_fields,
+                    )
                     if ck not in contexts:
                         with service.uow.read() as tx:
-                            contexts[ck] = service.ledger.context(tx, sub, day, ck[1], need_held_days=ck[2])
+                            contexts[ck] = service.ledger.context(tx, ck[0], day, ck[1], need_held_days=ck[2])
                         proof.add(Stamp(identity(), service.clock.now(), None, day, "ledger.context"))
                     p = contexts[ck]
                 fixed[snap.snapshot_id, sub] = replace(fixed[snap.snapshot_id, sub], current=q, position=p)
@@ -220,66 +200,56 @@ def calculate(
     for (security, _), value in facts.items():
         if isinstance(value, SecurityFacts) and value.name:
             names.setdefault(security, value.name)
-    lookup_name = getattr(service.market, "cached_name", None)
-    with _slot(check_inputs):
-        result = []
-        for m in rows:
-            if m.subject in skipped:
-                continue
-            outputs = m.outputs.copy()
-            for snap in active:
-                check_inputs()
-                i = fixed[snap.snapshot_id, m.subject]
-                key = (
-                    snap.snapshot_id,
-                    m.subject,
-                    i.history.stamp.input_id if i.history else None,
-                    i.current.stamp.input_id if i.current else None,
-                    i.position,
-                    i.facts,
-                )
-                if key not in cache:
-                    try:
-                        value = service.formulas.evaluate(snap, i)
-                        if not all(isfinite(v) for v in value.values()):
-                            raise Rejected(Problem("overflow", "公式结果不是有限数值"))
-                    except Rejected as exc:
-                        problem = replace(
-                            exc.problem,
-                            node_id=node_id,
-                            subject=m.subject,
-                            formula_id=snap.use.formula_id,
-                            output=exc.problem.output or (snap.use.outputs[0] if len(snap.use.outputs) == 1 else None),
-                        )
-                        if problem.code not in {
-                            "missing_input",
-                            "history_short",
-                            "warmup_short",
-                            "division_by_zero",
-                            "overflow",
-                        }:
-                            raise Rejected(problem) from exc
-                        skipped[m.subject] = replace(m, outputs=outputs, problem=problem)
-                        input_deadline = remaining_deadline()
-                        break
-                    cache[key] = value
-                outputs[snap.snapshot_id] = cache[key]
-            if m.subject not in skipped:
-                sec = m.subject.security if isinstance(m.subject, PositionKey) else m.subject
-                name = m.name
-                if name is None:
-                    name = names.get(sec)
-                    if name is None and callable(lookup_name):
-                        resolved = lookup_name(sec)
-                        if isinstance(resolved, str) and resolved:
-                            name = resolved
-                result.append(replace(m, outputs=outputs, name=name))
-                proof = member_evidence[m.subject]
-                evidence.deadline = min(evidence.deadline, proof.deadline)
-                evidence.stamps.update(proof.stamps)
-        check_inputs()
-        if isinstance(config, FilterNode):
-            computed = evaluate_conditions(config, tuple(result), snapshots)
-        else:
-            computed = rank(node_id, config, tuple(result), snapshots)
-        return computed + tuple(skipped[m.subject] for m in rows if m.subject in skipped)
+    result = []
+    for m in rows:
+        if m.subject in skipped:
+            continue
+        outputs = m.outputs.copy()
+        for snap in active:
+            check_inputs()
+            i = fixed[snap.snapshot_id, m.subject]
+            key = (
+                snap.snapshot_id,
+                m.subject,
+                i.history.stamp.input_id if i.history else None,
+                i.current.stamp.input_id if i.current else None,
+                i.position,
+                i.facts,
+            )
+            if key not in cache:
+                try:
+                    value = service.formulas.evaluate(snap, i)
+                except Rejected as exc:
+                    problem = replace(
+                        exc.problem,
+                        node_id=node_id,
+                        subject=m.subject,
+                        formula_id=snap.use.formula_id,
+                        output=exc.problem.output or (snap.use.outputs[0] if len(snap.use.outputs) == 1 else None),
+                    )
+                    if problem.code not in {
+                        "missing_input",
+                        "history_short",
+                        "warmup_short",
+                        "division_by_zero",
+                        "overflow",
+                    }:
+                        raise Rejected(problem) from exc
+                    skipped[m.subject] = replace(m, outputs=outputs, problem=problem)
+                    input_deadline = remaining_deadline()
+                    break
+                cache[key] = value
+            outputs[snap.snapshot_id] = cache[key]
+        if m.subject not in skipped:
+            sec = m.subject.security if isinstance(m.subject, PositionKey) else m.subject
+            name = m.name or names.get(sec) or service.market.cached_name(sec)
+            result.append(replace(m, outputs=outputs, name=name))
+            proof = member_evidence[m.subject]
+            evidence.deadline = min(evidence.deadline, proof.deadline)
+            evidence.stamps.update(proof.stamps)
+    check_inputs()
+    if isinstance(config, FilterNode):
+        computed = evaluate_conditions(config, tuple(result), snapshots)
+    else:
+        computed = rank(node_id, config, tuple(result), snapshots)
+    return computed + tuple(skipped[m.subject] for m in rows if m.subject in skipped)

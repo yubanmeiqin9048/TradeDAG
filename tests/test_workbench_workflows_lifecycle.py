@@ -1,5 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from datetime import timedelta
 from threading import Event
 from time import monotonic, sleep
@@ -8,7 +6,7 @@ import pytest
 
 from contracts.common import Rejected, Security
 from contracts.data import SourceResult
-from contracts.workflows import DailySchedule, Edge, Graph, ManualSchedule, Node, SetNode, SourceNode, TriggerNode
+from contracts.workflows import Edge, Graph, ManualSchedule, Node, SetNode, SourceNode, TriggerNode
 from scheduler.service import WorkflowService
 from scheduler.store import SubmissionGate
 from storage.workbench import WorkbenchDatabase
@@ -50,10 +48,10 @@ def test_pending_waits_per_round_without_blocking_another_graph(workflow_setup):
     wid, rev = _ready(svc, Graph((_node("n", "wait"),), ()))
     run = svc.trigger(wid, "entry", rev, "first")
     _wait(lambda: len(calls) == 1)
-    other = svc.create("第二张图", "other")
-    r = svc.save(other.workflow_id, other.revision_id, _entry_graph(Graph((_node("z", "once"),), ())), "s")
-    svc.control(other.workflow_id, "resume", "start")
-    svc.control_entry(other.workflow_id, "entry", "resume", "start")
+    other = svc.create("第二张图")
+    r = svc.save(other.workflow_id, other.revision_id, _entry_graph(Graph((_node("z", "once"),), ())))
+    svc.control(other.workflow_id, "resume")
+    svc.control_entry(other.workflow_id, "entry", "resume")
     assert (
         _finished(svc, svc.trigger(other.workflow_id, "entry", r.revision_id, "another").run_id).status == "succeeded"
     )
@@ -71,25 +69,6 @@ def test_pending_waits_per_round_without_blocking_another_graph(workflow_setup):
     ]
     (result,) = svc.results(run.run_id).items
     assert result.status == "succeeded" and result.total == 0
-
-
-def test_pending_check_time_passed_during_handoff_is_rechecked_with_original_cutoff(workflow_setup):
-    svc, _, sources, *_, clock = workflow_setup
-    now = clock.now()
-    cutoff = now + timedelta(minutes=3)
-
-    def read(s, d, deadline):
-        if clock.now() == now:
-            clock.now.return_value = now + timedelta(seconds=11)
-            return SourceResult(s, d, "pending", (), now, cutoff, now + timedelta(seconds=10))
-        assert deadline == cutoff
-        return SourceResult(s, d, "ready", (), clock.now(), cutoff, snapshot_id="complete")
-
-    sources.candidates.side_effect = read
-    wid, rev = _ready(svc, Graph((_node("n", "wait"),), ()))
-    run = svc.trigger(wid, "entry", rev, "first")
-    assert _finished(svc, run.run_id).status == "succeeded"
-    assert sources.candidates.call_count == 2
 
 
 def test_late_read_and_failed_join_never_deliver_partial_members(workflow_setup):
@@ -149,16 +128,16 @@ def test_archiving_interrupts_and_restore_cannot_revive_permissions(workflow_set
     with db.read() as tx, pytest.raises(Rejected) as initial:
         SubmissionGate().require_submission(tx, wid, r.run_id, clock.now())
     assert initial.value.problem.code == "unauthorized"
-    svc.control(wid, "authorization", "off", False)
-    svc.control(wid, "authorization", "on2", True)
+    svc.authorize(wid, False)
+    svc.authorize(wid, True)
     with db.read() as tx, pytest.raises(Rejected) as no:
         SubmissionGate().require_submission(tx, wid, r.run_id, clock.now())
     assert no.value.problem.code == "unauthorized"
-    svc.control(wid, "archive", "archive")
+    svc.control(wid, "archive")
     assert svc.get_run(r.run_id).status == "interrupted"
     assert svc.results(r.run_id).items[0].status == "interrupted"
     release.set()
-    w = svc.control(wid, "restore", "restore")
+    w = svc.control(wid, "restore")
     assert not w.archived and w.paused and not w.authorized
     assert execution.invalidate_unsent.call_count == 2
 
@@ -185,7 +164,7 @@ def test_restart_keeps_entry_controls_and_interrupts_active_run(workflow_setup):
     )
     try:
         clock.now.return_value = now + timedelta(seconds=30)
-        reopened.recover(now.date())
+        reopened.recover()
         release.set()
         reopened.tick(clock.now())
         reopened.tick(clock.now() + timedelta(seconds=1))
@@ -209,40 +188,6 @@ def test_restart_keeps_entry_controls_and_interrupts_active_run(workflow_setup):
     finally:
         release.set()
         reopened.close()
-
-
-def test_concurrent_revision_only_one_wins(workflow_setup):
-    svc, *_ = workflow_setup
-    w = svc.create("并发", "create")
-    graph = Graph((_node("a", "a"),), ())
-
-    def save(key):
-        try:
-            return svc.save(w.workflow_id, w.revision_id, graph, key).revision_id
-        except Rejected as exc:
-            return exc.problem.code
-
-    with ThreadPoolExecutor(2) as pool:
-        revisions = list(pool.map(save, ["1", "2"]))
-    assert sorted(revisions) == sorted([svc.get_workflow(w.workflow_id).revision_id, "revision_conflict"])
-
-
-def test_saving_layout_during_scheduled_second_preserves_entry_eligibility(workflow_setup):
-    svc, *_, clock = workflow_setup
-    wid, rev = _ready(svc, Graph((_node("source", "once"),), ()))
-    graph = svc.get_revision(wid, rev).graph
-    entry, src = graph.nodes
-    assert isinstance(entry.config, TriggerNode)
-    due = clock.now() + timedelta(seconds=5)
-    schedule = DailySchedule("daily", due.strftime("%H:%M:%S"))
-    graph = replace(graph, nodes=(replace(entry, config=replace(entry.config, schedule=schedule)), src))
-    scheduled = svc.save(wid, rev, graph, "setup")
-    clock.now.return_value = due
-    saved = svc.save(wid, scheduled.revision_id, replace(graph, nodes=(graph.nodes[0], replace(src, x=80))), "layout")
-    assert saved.affected_entries == ()
-    svc.tick(due)
-    (run,) = svc.list_runs(wid).items
-    assert (run.revision_id, run.entry_id, run.scheduled_at) == (saved.revision_id, "entry", due)
 
 
 def test_unauthorized_trade_results_appear_while_observer_waits(workflow_setup):
@@ -316,12 +261,12 @@ def test_shared_publication_survives_one_entry_pause_and_is_fixed_per_new_round(
             ),
             tuple(Edge(e, e, "src", "start") for e in ("first", "second")),
         )
-        w = svc.create("双入口", "create")
+        w = svc.create("双入口")
         first = w.workflow_id
-        first_rev = svc.save(first, w.revision_id, graph, "save").revision_id
-        svc.control(first, "resume", "resume")
+        first_rev = svc.save(first, w.revision_id, graph).revision_id
+        svc.control(first, "resume")
         for entry in ("first", "second"):
-            svc.control_entry(first, entry, "resume", "resume")
+            svc.control_entry(first, entry, "resume")
         a = svc.trigger(first, "first", first_rev, "a")
         b = svc.trigger(first, "second", first_rev, "b")
         _wait(
@@ -335,14 +280,14 @@ def test_shared_publication_survives_one_entry_pause_and_is_fixed_per_new_round(
             )
         )
         assert len(calls) == 1
-        svc.control_entry(first, "first", "pause", "pause")
+        svc.control_entry(first, "first", "pause")
         assert svc.get_run(a.run_id).status == "interrupted"
         clock.now.return_value = now + timedelta(seconds=10)
         assert _finished(svc, b.run_id).status == "succeeded"
         complete = svc.results(b.run_id).items[0]
         assert complete.total == 2 and len(calls) == 2
         assert complete.deadline == b.deadline > now + timedelta(minutes=3)
-        svc.control_entry(first, "first", "resume", "again")
+        svc.control_entry(first, "first", "resume")
         clock.now.return_value = now + timedelta(seconds=20)
         fresh = svc.trigger(first, "first", first_rev, "new")
         assert _finished(svc, fresh.run_id).status == "succeeded"

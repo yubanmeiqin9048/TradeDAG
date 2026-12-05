@@ -43,6 +43,7 @@ def workflow_setup(
         s, d, "ready", (), clock.now(), deadline, snapshot_id=f"source-{s}"
     )
     market.trading_day.return_value = "open"
+    market.cached_name.return_value = None
     configure_batches(market)
     service = WorkflowService(db, sources, market, formulas, ledger, execution, clock)
     yield service, db, sources, market, formulas, ledger, execution, clock
