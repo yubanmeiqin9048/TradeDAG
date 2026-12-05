@@ -40,10 +40,11 @@ class ScopedReadNeeded(Rejected):
 
 class WorkbenchExecution(Planner):
     """
-    同一实例处理账户内批次与原单；构造不探测终端。所有外部 I/O 在事务外。
+    同一实例处理账户内批次与原单；发送事务只覆盖许可复核和同步原生命令提交。
     """
 
     notify_authorized_plans: Callable[[], None] | None = None
+    block_rejected_resource: Callable[[Connection, Plan], None] | None = None
 
     def __init__(
         self,
@@ -67,6 +68,7 @@ class WorkbenchExecution(Planner):
         self._confirmations: dict[str, Future[Order]] = {}
         self._action_lock = Lock()
         self._order_actions: dict[str, datetime | None] = {}
+        self._actions_in_flight: set[str] = set()
         self._action_revision = 0
 
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]:
@@ -106,7 +108,7 @@ class WorkbenchExecution(Planner):
 
     def tracking_due(self, now: datetime, interval: timedelta) -> bool:
         """
-        账户内至少一笔未决原单已到查询时间。动作在途时等待其回报落盘。
+        账户内至少一笔未决原单已到查询时间。首次间隔从实际发送许可起算，回报仍在途时先等关联落盘。
         """
         with self.uow.read() as tx:
             pending = (
@@ -116,13 +118,15 @@ class WorkbenchExecution(Planner):
         with self._action_lock:
             pending_ids = {order.order_id for order in pending}
             self._order_actions = {
-                oid: at for oid, at in self._order_actions.items() if oid in pending_ids or at is None or at >= now
+                oid: at
+                for oid, at in self._order_actions.items()
+                if oid in pending_ids or oid in self._actions_in_flight
             }
             due = [
                 order
                 for order in pending
-                if order.order_id not in self._order_actions
-                or ((at := self._order_actions[order.order_id]) is not None and at + interval <= now)
+                if order.order_id not in self._actions_in_flight
+                and ((sent_at := self._order_actions.get(order.order_id)) is None or sent_at + interval <= now)
             ]
         if not due:
             return False
@@ -136,11 +140,22 @@ class WorkbenchExecution(Planner):
     def _start_order_action(self, order_id: str) -> None:
         with self._action_lock:
             self._order_actions[order_id] = None
+            self._actions_in_flight.add(order_id)
+            self._action_revision += 1
+
+    def mark_dispatched(self, order_id: str) -> None:
+        """
+        在原生发送前记录首次查询的起点；此时原单及预占已经提交，进程退出后只核对原单。
+        """
+        with self._action_lock:
+            self._order_actions[order_id] = self.clock.now()
             self._action_revision += 1
 
     def _finish_order_action(self, order_id: str) -> None:
         with self._action_lock:
-            self._order_actions[order_id] = self.clock.now()
+            self._actions_in_flight.discard(order_id)
+            if self._order_actions.get(order_id) is None:
+                self._order_actions[order_id] = self.clock.now()
             self._action_revision += 1
 
     def action_revision(self) -> int:
@@ -156,7 +171,7 @@ class WorkbenchExecution(Planner):
         """
         with self._action_lock:
             at = self._order_actions.get(order_id, started)
-            return at is not None and at <= started
+            return order_id not in self._actions_in_flight and at is not None and at <= started
 
     def get_plan(self, plan_id: str) -> Plan:
         """
@@ -416,7 +431,8 @@ class WorkbenchExecution(Planner):
 
     def permit_send(self, order_id: str, plan: Plan, dispatch: Callable[[], None]) -> None:
         """
-        与暂停、授权变化及账户核对事务串行，在原生发送点前复查已预占的固定计划。
+        与暂停、授权变化及账户核对事务串行，复查已预占的固定计划并同步提交原生命令。
+        原单先前已提交，跨发送点后即使本事务退出失败也只能核对。回显等待由调用方在事务外完成。
         """
         try:
             with self.uow.write() as tx:
@@ -503,12 +519,8 @@ class WorkbenchExecution(Planner):
         ).rowcount
         if not inserted:
             return None
-        security = plan.position.security
-        scope = ("cash", "", "") if plan.side == "buy" else ("security", security.market, security.code)
-        tx.execute(
-            "INSERT OR IGNORE INTO wb_collection_blocker VALUES(?,?,?,?)",
-            (*scope, "终端资源不足拒单，等待相关资源核对"),
-        )
+        if self.block_rejected_resource is not None:
+            self.block_rejected_resource(tx, plan)
         return plan
 
     def _check_rejection(self, order_id: str, plan: Plan) -> None:
@@ -620,6 +632,16 @@ class WorkbenchExecution(Planner):
             except Rejected as exc:
                 if exc.problem.code == "commit_unknown":
                     raise
+
+    def has_pending_work(self) -> bool:
+        """
+        返回是否有待提交的授权计划或待补查的资源拒单，供宿主决定是否运行后台任务。
+        """
+        with self.uow.read() as tx:
+            return bool(
+                PLANS.select(tx, status="authorized")
+                or tx.execute("SELECT 1 FROM ex_resource_rejection WHERE state='pending' LIMIT 1").fetchone()
+            )
 
     def recover(self) -> None:
         """

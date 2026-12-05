@@ -62,10 +62,12 @@ class Control:
             if self.identity(context) != request.account_id:
                 raise AccountIdentityError("发送点账户不一致")
 
-        context.before_send(verify_identity)
-        self.commands.append(
-            f"{request.side.value} {request.security.code} {request.limit_price:.2f} {request.quantity} -notip"
-        )
+        def dispatch() -> None:
+            self.commands.append(
+                f"{request.side.value} {request.security.code} {request.limit_price:.2f} {request.quantity} -notip"
+            )
+
+        context.before_send(dispatch, verify_identity=verify_identity)
         return SendEvidence(
             SendStatus.ECHO, ExternalOrderReference(self.account_id, request.order_date, self.contract), "回显"
         )
@@ -76,7 +78,7 @@ class OfflinePlugin(TerminalPlugin):
     仅用于离线测试的宿主适配类，不加载窗口驱动。
     """
 
-    api_version = 5
+    api_version = 6
     plugin_id = "xiadan"
     name = "离线终端替身"
     version = "1.0.0"
@@ -175,8 +177,7 @@ class OfflinePlugin(TerminalPlugin):
         """
         if self.control.identity(context) != self.account_id:
             raise AccountIdentityError("账户不一致")
-        context.before_send()
-        self.control.commands.append(f"cancel -h {reference.contract_number}")
+        context.before_send(lambda: self.control.commands.append(f"cancel -h {reference.contract_number}"))
         return SendEvidence(SendStatus.ECHO, reference, "撤单回显")
 
     def close(self) -> None:

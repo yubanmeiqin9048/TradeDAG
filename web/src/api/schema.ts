@@ -3408,6 +3408,7 @@ export interface components {
          * @description 账户层推算份额，受证据异常影响的数量为空。
          */
         ProjectedAccountHolding: {
+            /** @description 推算份额对应的证券身份 */
             security: components["schemas"]["Security-Output"];
             /**
              * Shares
@@ -3442,10 +3443,15 @@ export interface components {
          * @description 各项证据的独立核对结果。
          */
         ReconciliationChecks: {
+            /** @description 当前终端资金账户与交易日的身份核对 */
             identity: components["schemas"]["ReconciliationCheck"];
+            /** @description 委托、成交的连续区间覆盖及一致性核对 */
             activity: components["schemas"]["ReconciliationCheck"];
+            /** @description 可用现金、冻结现金及现金总额的核对 */
             cash: components["schemas"]["ReconciliationCheck"];
+            /** @description 总持仓、可卖数量及账本份额的核对 */
             holdings: components["schemas"]["ReconciliationCheck"];
+            /** @description 逐单资金和证券冻结的证据核对 */
             freezes: components["schemas"]["ReconciliationCheck"];
         };
         /**

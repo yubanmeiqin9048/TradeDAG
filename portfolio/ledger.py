@@ -296,8 +296,29 @@ class WorkbenchLedger(ExternalSettlement):
             return AccountResources(None, None, (), issues or (AccountResourceIssue("all", None, "尚无账户核对基准"),))
         baseline = TypeAdapter(AccountBaseline).validate_json(row[0])
         snapshot = TypeAdapter(AccountSnapshot).validate_json(row[1])
-        if baseline.covered_through != self.clock.now().astimezone(BEIJING).date():
-            issues += (AccountResourceIssue("all", None, "等待当日账户核对"),)
+        today = self.clock.now().astimezone(BEIJING).date()
+        basis_rows = [
+            (market, code, TypeAdapter(AccountSnapshot).validate_json(evidence), cash, holdings, reservations)
+            for market, code, evidence, cash, holdings, reservations in tx.execute(
+                "SELECT market,code,snapshot,cash,holdings,reservations FROM wb_account_resource_basis ORDER BY code"
+            )
+        ]
+        if baseline.covered_through != today:
+            current = {
+                market
+                for market, _, evidence, *_ in basis_rows
+                if evidence.received_at.astimezone(BEIJING).date() == today
+            }
+            missing = (
+                ("all",)
+                if not current
+                else tuple(scope for market, scope in (("", "cash"), ("holdings", "holdings")) if market not in current)
+            )
+            issues += tuple(
+                AccountResourceIssue(scope, None, "等待当日账户核对")
+                for scope in missing
+                if not any(issue.scope in ("all", scope) for issue in issues)
+            )
         # 表单在证据待核实时继续显示保存的依据和差异；发送仍使用按故障范围遮蔽的值。
         scopes = set() if saved_basis else {issue.scope for issue in issues}
         blocked_securities = {issue.security for issue in issues if issue.security is not None and not saved_basis}
@@ -307,19 +328,23 @@ class WorkbenchLedger(ExternalSettlement):
         available, projected = self._project(
             snapshot, Decimal(row[2]), covered_holdings, row[4], cash, holdings, active
         )
-        for market, code, evidence, cash_at_read, holdings_at_read, reservations_at_read in tx.execute(
-            "SELECT market,code,snapshot,cash,holdings,reservations FROM wb_account_resource_basis"
-        ):
+        for market, code, evidence, cash_at_read, holdings_at_read, reservations_at_read in basis_rows:
+            evidence_day = evidence.received_at.astimezone(BEIJING).date()
+            current_cash, current_holdings = (
+                (cash, holdings) if evidence_day == baseline.covered_through else self._account_book(tx, evidence_day)
+            )
             scoped_cash, scoped_holdings = self._project(
-                TypeAdapter(AccountSnapshot).validate_json(evidence),
+                evidence,
                 Decimal(cash_at_read),
                 holdings_at_read,
                 reservations_at_read,
-                cash,
-                holdings,
+                current_cash,
+                current_holdings,
                 active,
             )
-            if market:
+            if market == "holdings":
+                projected = scoped_holdings
+            elif market:
                 security = Security(market, code)
                 projected.pop(security, None)
                 if security in scoped_holdings:
@@ -417,6 +442,55 @@ class WorkbenchLedger(ExternalSettlement):
         )
         tx.execute("DELETE FROM wb_account_resource_basis")
 
+    def basis_matches(self, tx: Connection, snapshot_id: str) -> bool:
+        """
+        在调用方事务内核验指定实测快照仍对应当前推算基准。
+        """
+        return tx.execute("SELECT snapshot_id FROM wb_account_baseline WHERE id=1").fetchone() == (snapshot_id,)
+
+    def account_totals_match(self, tx: Connection, account: AccountSnapshot) -> tuple[bool, set[Security]]:
+        """
+        对照实测现金总额及持仓总股数，返回现金是否相符和存在差异的证券。
+        调用方按独立读取状态决定是否使用对应结果；可卖量使用实测值。
+        """
+        cash, holdings = self._account_book(tx, account.received_at.astimezone(BEIJING).date())
+        expected = {security: holding.shares for security, holding in holdings.items()}
+        actual = {holding.security: holding.shares for holding in account.holdings}
+        matches = (
+            account.available_cash is not None
+            and account.frozen_cash is not None
+            and cash == account.available_cash + account.frozen_cash
+        )
+        return matches, {
+            security
+            for security in expected.keys() | actual.keys()
+            if expected.get(security, 0) != actual.get(security, 0)
+        }
+
+    def unconfirmed_holdings(self, tx: Connection, account: AccountSnapshot) -> set[Security]:
+        """
+        全量归属无法提交时，找出新持仓总量不符或可卖量低于当前推算的证券。
+        比较可卖量时统一扣除本地仍在途的预占。
+        """
+        _, mismatched = self.account_totals_match(tx, account)
+        day = account.received_at.astimezone(BEIJING).date()
+        cash, holdings = self._account_book(tx, day)
+        reservations = tuple(r for r in self.reservations(tx, ()) if r.status == "active")
+        _, measured = self._project(
+            account, cash, _json(tuple(holdings.values())), _json(reservations), cash, holdings, reservations
+        )
+        previous = self._project_resources(tx, saved_basis=True)
+        mismatched.update(
+            holding.security
+            for holding in previous.holdings
+            if holding.sellable_shares
+            and (
+                holding.security not in measured
+                or (measured[holding.security].sellable_shares or 0) < holding.sellable_shares
+            )
+        )
+        return mismatched
+
     def save_resource_basis(self, tx: Connection, account: AccountSnapshot, security: Security | None) -> bool:
         """
         核对所需资产总量并固定其局部推算依据。现金范围的证券为空；账本存在未解释差额时不保存。
@@ -433,12 +507,36 @@ class WorkbenchLedger(ExternalSettlement):
                 return False
             holdings = {security: expected}
         market, code = (security.market, security.code) if security else ("", "")
+        self._store_resource_basis(tx, market, code, account, cash, holdings)
+        return True
+
+    def save_partial_resource_basis(
+        self, tx: Connection, account: AccountSnapshot, *, cash_verified: bool, holdings_observed: bool
+    ) -> None:
+        """
+        更新有效的局部推算依据；有差额的证券由同一核对事务中的阻断记录遮蔽。
+        """
+        cash, holdings = self._account_book(tx, account.received_at.astimezone(BEIJING).date())
+        if cash_verified:
+            self._store_resource_basis(tx, "", "", account, cash, {})
+        if holdings_observed:
+            tx.execute("DELETE FROM wb_account_resource_basis WHERE market != ''")
+            self._store_resource_basis(tx, "holdings", "", account, cash, holdings)
+
+    def _store_resource_basis(
+        self,
+        tx: Connection,
+        market: str,
+        code: str,
+        account: AccountSnapshot,
+        cash: Decimal,
+        holdings: dict[Security, AccountHolding],
+    ) -> None:
         active = tuple(r for r in self.reservations(tx, ()) if r.status == "active")
         tx.execute(
             """INSERT OR REPLACE INTO wb_account_resource_basis VALUES (?,?,?,?,?,?)""",
             (market, code, _json(account), str(cash), _json(tuple(holdings.values())), _json(active)),
         )
-        return True
 
     def latest_unassigned(self) -> Unassigned:
         """
@@ -456,8 +554,7 @@ class WorkbenchLedger(ExternalSettlement):
             return self._assets(tx, snapshot)[0]
         units = self.units(tx, ())
         unit_cash = sum((unit.cash - unit.reserved_cash for unit in units), ZERO)
-        assert account.available_cash is not None
-        cash = max(ZERO, account.available_cash - unit_cash)
+        cash = None if account.available_cash is None else max(ZERO, account.available_cash - unit_cash)
         owned: Counter[Security] = Counter()
         sellable: Counter[Security] = Counter()
         for position in self.positions(tx, (), as_of=account.baseline.covered_through):
@@ -693,7 +790,7 @@ class WorkbenchLedger(ExternalSettlement):
         key = pos.unit_id
         amount = plan.limit_price * plan.shares
         unit = self.get_unit(tx, key)
-        blockers = submission_blockers(unit.blockers, side)
+        blockers = submission_blockers(unit.blockers, side, pos.security)
         if unit.archived or blockers:
             raise Rejected(Problem("blocked", "单元已归档或存在待核对差异"))
         rs = [r for r in self.reservations(tx, ()) if r.status == "active" and r.position.security == pos.security]

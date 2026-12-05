@@ -252,7 +252,8 @@ def test_scoped_cash_failure_backs_off_and_preserves_original_deadline(tmp_path:
         assert len(scene.window.commands) == 1
 
 
-def test_cash_evidence_failure_preserves_sale_with_confirmed_share_basis(tmp_path: Path) -> None:
+@pytest.mark.parametrize("sellable", [100, 0, None])
+def test_cash_evidence_failure_preserves_sale_with_confirmed_share_basis(tmp_path: Path, sellable: int | None) -> None:
     scene = Scene(tmp_path / "live")
     scene.auction_codes = ["000001"]
     scene.window.holdings = (position_fact("000002", "SZ", 100, 100),)
@@ -286,13 +287,16 @@ def test_cash_evidence_failure_preserves_sale_with_confirmed_share_basis(tmp_pat
         s.run(*s.graph({"s": source("auction_long"), "b": trade(buyer)}, [("s", "b")]))
         plans = {p["side"]: p for p in s.call("GET", "plans?status=pending")["items"]}
         cash_fails = True
-        failure = s.call("POST", "account/refresh")
-        assert failure["checks"]["cash"]["state"] == "failed" and failure["checks"]["holdings"]["state"] == "verified"
+        scene.window.holdings = () if sellable is None else (position_fact("000002", "SZ", 100, sellable),)
+        s.call("POST", "terminal/connect")
+        failure = s.call("GET", "account/reconciliation")
+        assert failure["checks"]["cash"]["state"] == "failed"
+        assert failure["checks"]["holdings"]["state"] == ("failed" if sellable is None else "verified")
         buy = s.http.post(f"plans/{plans['buy']['plan_id']}/confirm", headers={"Idempotency-Key": "cash-missing"})
         assert buy.status_code == 503
-        sale = s.call("POST", f"plans/{plans['sell']['plan_id']}/confirm")
-        assert sale["plan_id"] == plans["sell"]["plan_id"]
-        assert scene.window.commands == ["sell 000002 10.00 100 -notip"]
+        sale = s.http.post(f"plans/{plans['sell']['plan_id']}/confirm", headers={"Idempotency-Key": "current-holdings"})
+        assert sale.status_code == {100: 200, 0: 409, None: 503}[sellable]
+        assert scene.window.commands == (["sell 000002 10.00 100 -notip"] if sellable == 100 else [])
 
 
 def test_scoped_cash_check_discovers_external_change_and_keeps_fixed_buy(tmp_path: Path) -> None:
@@ -305,9 +309,15 @@ def test_scoped_cash_check_discovers_external_change_and_keeps_fixed_buy(tmp_pat
         def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
             super().__init__(config, clock, control=scene.window)
 
-        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
-            reads.append("完整核对")
-            return super().reconciliation(start_date, end_date, context)
+        def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
+            reads.append("活动")
+            return super().activity(start_date, end_date, context)
+
+        def reconciliation_from_activity(
+            self, activity: ActivityEvidence, context: CommandContext
+        ) -> ReconciliationEvidence:
+            reads.append("补读资产")
+            return super().reconciliation_from_activity(activity, context)
 
         def resources(
             self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
@@ -354,8 +364,58 @@ def test_scoped_cash_check_discovers_external_change_and_keeps_fixed_buy(tmp_pat
         result = s.call("POST", replacement + "/confirm")
         assert result["plan_id"] == second["plan_id"]
         assert s.call("GET", f"orders/{sent['order_id']}")["termination"] == "remainder_cancelled"
-        assert reads == ["cash", "完整核对"]
+        assert reads == ["cash", "活动", "补读资产"]
         assert s.call("GET", "account/external-trades")["total"] == 1
         assert Decimal(s.call("GET", "account/unassigned")["cash"]) == 994
         assert s.call("GET", replacement) == {**second, "status": "submitted", "reason": None}
         assert scene.window.commands == ["buy 000002 10.00 200 -notip", "buy 000001 10.00 200 -notip"]
+
+
+def test_pause_serializes_with_native_dispatch_and_can_commit_during_echo(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    at_native, allow_native, waiting_echo, allow_echo, pausing = (Event() for _ in range(5))
+
+    class SlowDispatchPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
+            def dispatch() -> None:
+                at_native.set()
+                assert allow_native.wait(3)
+                scene.window.commands.append("已原生发送")
+
+            context.before_send(dispatch)
+            waiting_echo.set()
+            assert allow_echo.wait(3)
+            return SendEvidence(
+                SendStatus.ECHO, ExternalOrderReference(self.account_id, request.order_date, "1"), "回显"
+            )
+
+    scene.plugin = SlowDispatchPlugin
+    with scene.open() as s, ThreadPoolExecutor(2) as pool:
+        unit = s.setup_unit("暂停与发送串行", 3000)
+        workflow, revision = s.graph({"s": source("auction_long"), "b": trade(unit)}, [("s", "b")])
+        s.run(workflow, revision)
+        (plan,) = s.call("GET", "plans")["items"]
+        sending = pool.submit(s.call, "POST", f"plans/{plan['plan_id']}/confirm")
+
+        def pause() -> None:
+            pausing.set()
+            s.call("POST", f"workflows/{workflow}/pause")
+
+        try:
+            assert at_native.wait(2)
+            paused = pool.submit(pause)
+            assert pausing.wait(2)
+            with pytest.raises(TimeoutError):
+                paused.result(timeout=0.15)
+            allow_native.set()
+            assert waiting_echo.wait(2)
+            paused.result(timeout=2)
+            assert not sending.done() and scene.window.commands == ["已原生发送"]
+        finally:
+            allow_native.set()
+            allow_echo.set()
+        assert sending.result(timeout=2)["send_state"] == "terminal_received"

@@ -14130,7 +14130,8 @@
       "ProjectedAccountHolding": {
         "properties": {
           "security": {
-            "$ref": "#/components/schemas/Security-Output"
+            "$ref": "#/components/schemas/Security-Output",
+            "description": "推算份额对应的证券身份"
           },
           "shares": {
             "anyOf": [
@@ -14202,19 +14203,24 @@
       "ReconciliationChecks": {
         "properties": {
           "identity": {
-            "$ref": "#/components/schemas/ReconciliationCheck"
+            "$ref": "#/components/schemas/ReconciliationCheck",
+            "description": "当前终端资金账户与交易日的身份核对"
           },
           "activity": {
-            "$ref": "#/components/schemas/ReconciliationCheck"
+            "$ref": "#/components/schemas/ReconciliationCheck",
+            "description": "委托、成交的连续区间覆盖及一致性核对"
           },
           "cash": {
-            "$ref": "#/components/schemas/ReconciliationCheck"
+            "$ref": "#/components/schemas/ReconciliationCheck",
+            "description": "可用现金、冻结现金及现金总额的核对"
           },
           "holdings": {
-            "$ref": "#/components/schemas/ReconciliationCheck"
+            "$ref": "#/components/schemas/ReconciliationCheck",
+            "description": "总持仓、可卖数量及账本份额的核对"
           },
           "freezes": {
-            "$ref": "#/components/schemas/ReconciliationCheck"
+            "$ref": "#/components/schemas/ReconciliationCheck",
+            "description": "逐单资金和证券冻结的证据核对"
           }
         },
         "type": "object",

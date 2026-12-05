@@ -74,6 +74,7 @@ class WorkbenchTerminal:
         self.uow, self.clock, self.session = uow, clock, session
         self.observation: tuple[datetime, bool] | None = None
         self.submission_permit: Callable[[str, Plan, Callable[[], None]], None] | None = None
+        self.on_dispatch: Callable[[str], None] | None = None
         self.account_identity_failed: Callable[[], None] | None = None
         # 会话随启动固定、不热替换，账户绑定核验通过一次后在进程内有效。
         self._bound = False
@@ -91,12 +92,14 @@ class WorkbenchTerminal:
         permit_send: Callable[[Callable[[], None]], None] | None = None,
     ) -> TerminalCall:
         budget = min(5.0, (deadline - self.clock.now()).total_seconds())
+        on_dispatch = self.on_dispatch
         return TerminalCall(
-            self.clock.monotonic() + budget,
-            CallStop(lambda: self.clock.now() < deadline and (allowed is None or allowed())),
-            request_id,
-            permit_send,
-            self.account_identity_failed,
+            deadline=self.clock.monotonic() + budget,
+            stop=CallStop(lambda: self.clock.now() < deadline and (allowed is None or allowed())),
+            request_id=request_id,
+            permit_send=permit_send,
+            identity_failed=self.account_identity_failed,
+            on_dispatch=(lambda: on_dispatch(request_id)) if request_id and on_dispatch is not None else None,
         )
 
     def _binding(self, *, establish: bool = False) -> None:
@@ -322,15 +325,15 @@ class WorkbenchTerminal:
 
     def activity(self, start: date, end: date, deadline: datetime) -> ActivityEvidence:
         """
-        获取完整覆盖范围并核验账户、日期和逐笔身份、方向、数量、金额（到分）与市场。
-        这是人工成交归属唯一的证据校验边界，下游账本只做分摊计算。
+        读取原始活动。采集方分别核验连续覆盖及可用于当日原单的独立证据。
         """
         session = self._session()
         try:
             result = session.activity(start, end, self._call(deadline))
         except AccountIdentityError as exc:
             raise Rejected(Problem("blocked", "终端原账户或日期核验失败")) from exc
-        return self.activity_evidence(result, start, end)
+        # 连续活动可建立账户绑定；历史缺口交由采集方保留部分证据和阻断原因。
+        return self.activity_evidence(result, start, end) if result.complete else result
 
     def activity_evidence(self, result: ActivityEvidence, start: date, end: date) -> ActivityEvidence:
         """
@@ -436,7 +439,9 @@ class WorkbenchTerminal:
             raise Rejected(Problem("unsupported", "缺合同号或不在允许撤单时段"))
         ref = ExternalOrderReference(self._session().account_id, day, ext)
         proof = self._session().cancel(
-            self._request(plan, day), ref, self._call(deadline, allowed=lambda: cancellable(self.clock.now()))
+            self._request(plan, day),
+            ref,
+            self._call(deadline, order.order_id, allowed=lambda: cancellable(self.clock.now())),
         )
         if proof.status == SendStatus.NOT_SENT:
             raise Rejected(Problem("unsupported", "撤单在发送点之前停止"))

@@ -14,6 +14,7 @@ from pydantic import TypeAdapter
 
 from app.terminal_api.models import FillEvidence
 from app.terminal_api.models import Side as TerminalSide
+from app.terminal_api.plugin import CashTransferEvidence
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
 from contracts.ledger import AccountSnapshot, ExternalAllocation, ExternalTrade, FeeRule
 
@@ -135,6 +136,34 @@ class ExternalSettlement(Settlement):
                         "INSERT INTO wb_external_lot VALUES(?,?,?,?,?)",
                         (uuid4().hex, holding.security.market, holding.security.code, bought.isoformat(), shares),
                     )
+
+    def unseen_transfers(
+        self, tx: Connection, transfers: tuple[CashTransferEvidence, ...]
+    ) -> tuple[CashTransferEvidence, ...]:
+        """
+        在调用方核对事务中登记转入身份，返回首次核验的流水；重复身份出现不同事实时拒绝整批。
+        """
+        adapter = TypeAdapter(CashTransferEvidence)
+        fresh = []
+        for transfer in transfers:
+            row = tx.execute("SELECT evidence FROM wb_cash_transfer WHERE id=?", (transfer.transfer_id,)).fetchone()
+            if row is None:
+                tx.execute(
+                    "INSERT INTO wb_cash_transfer VALUES(?,?)",
+                    (transfer.transfer_id, adapter.dump_json(transfer).decode()),
+                )
+                fresh.append(transfer)
+            elif adapter.validate_json(row[0]) != transfer:
+                raise Rejected(Problem("insufficient_evidence", "同一现金转入编号对应的证据不一致"))
+        return tuple(fresh)
+
+    def credit_transfer(self, tx: Connection, amount: Decimal) -> None:
+        """
+        将已核验且去重的转入金额（元）记入未分配现金，与活动覆盖在调用方事务内一起提交。
+        """
+        (cash,) = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
+        tx.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(Decimal(cash) + amount),))
+        tx.execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
 
     def apply_external_fill(self, tx: Connection, fill: FillEvidence) -> tuple[ExternalAllocation, ...]:
         """

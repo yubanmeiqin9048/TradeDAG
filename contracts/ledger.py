@@ -49,11 +49,11 @@ def difference_blocker(code: DifferenceCode, security: Security | None = None) -
     return UnitBlocker(code, security, message)
 
 
-def submission_blockers(blockers: tuple[UnitBlocker, ...], side: Side) -> tuple[UnitBlocker, ...]:
+def submission_blockers(blockers: tuple[UnitBlocker, ...], side: Side, security: Security) -> tuple[UnitBlocker, ...]:
     """
-    返回会阻止该方向新委托的差异；现金差异仅限制买入。
+    返回会阻止该方向及证券的新委托差异；现金差异仅限制买入。
     """
-    return tuple(b for b in blockers if side == "buy" or b.code not in CASH_DIFFERENCES)
+    return tuple(b for b in blockers if (side == "buy" and b.code in CASH_DIFFERENCES) or b.security == security)
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -212,11 +212,11 @@ class ReconciliationChecks:
     各项证据的独立核对结果。
     """
 
-    identity: ReconciliationCheck
-    activity: ReconciliationCheck
-    cash: ReconciliationCheck
-    holdings: ReconciliationCheck
-    freezes: ReconciliationCheck
+    identity: Annotated[ReconciliationCheck, Field(description="当前终端资金账户与交易日的身份核对")]
+    activity: Annotated[ReconciliationCheck, Field(description="委托、成交的连续区间覆盖及一致性核对")]
+    cash: Annotated[ReconciliationCheck, Field(description="可用现金、冻结现金及现金总额的核对")]
+    holdings: Annotated[ReconciliationCheck, Field(description="总持仓、可卖数量及账本份额的核对")]
+    freezes: Annotated[ReconciliationCheck, Field(description="逐单资金和证券冻结的证据核对")]
 
 
 @dataclass(frozen=True)
@@ -264,7 +264,7 @@ class ProjectedAccountHolding:
     账户层推算份额，受证据异常影响的数量为空。
     """
 
-    security: Security
+    security: Annotated[Security, Field(description="推算份额对应的证券身份")]
     shares: Annotated[int | None, Field(description="推算持有股数，证据不可用时为空")]
     sellable_shares: Annotated[int | None, Field(description="扣除冻结及预占的推算可卖股数，证据不可用时为空")]
 
@@ -316,7 +316,12 @@ class Ledger(Protocol):
     def fee_rule(self, tx: Connection) -> FeeRule: ...
     def cumulative_fee(self, rule: FeeRule, side: Literal["buy", "sell"], amount: Decimal) -> Decimal: ...
     def reserve(self, tx: Connection, order_id: str, plan: Plan, account: AccountResources) -> Reservation: ...
-    def check_reserved_submission(self, tx: Connection, order_id: str, plan: Plan) -> AccountResources: ...
+    def check_reserved_submission(self, tx: Connection, order_id: str, plan: Plan) -> AccountResources:
+        """
+        在同步原生发送前重验固定计划。返回扣除其他原单占用的资源；当前原单预占不符或资源不足时拒绝许可。
+        """
+        ...
+
     def apply_fill(
         self, tx: Connection, plan: Plan, fill: Fill, previous_shares: int, previous_amount: Decimal
     ) -> None: ...

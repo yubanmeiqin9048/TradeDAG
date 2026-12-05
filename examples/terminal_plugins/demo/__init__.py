@@ -23,7 +23,7 @@ class Plugin(TerminalPlugin):
     只演示开发契约；账户读取明确失败，避免把未实现的读取当成空账户。
     """
 
-    api_version = 5
+    api_version = 6
     plugin_id = "demo"
     name = "开发示例（不可交易）"
     version = "1.0.0"
@@ -64,7 +64,7 @@ class Plugin(TerminalPlugin):
 
     def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
         """
-        示例不发送；真实驱动须在实际发送前调用 context.before_send()。
+        此示例仅用于离线验证。真实驱动通过 context.before_send(dispatch) 同步提交原生命令。
         """
         return SendEvidence(SendStatus.NOT_SENT, None, "开发示例不发送委托")
 
