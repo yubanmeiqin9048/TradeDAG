@@ -127,10 +127,36 @@ def test_cross_day_failed_full_round_keeps_fixed_plan_until_recovery(tmp_path: P
         assert held["status"] == "authorized" and held["deadline"] == pending["deadline"]
         assert s.call("GET", f"units/{unit}")["cash"] == "6000"
         assert s.call("GET", "orders")["total"] == 0 and scene.window.commands == []
+
+        end = monotonic() + 2
+        while monotonic() < end:
+            failed = s.call("GET", "account/reconciliation")
+            status = next(row for row in s.call("GET", "status") if row["service"] == "reconciliation")
+            if (
+                not failed["complete"]
+                and failed["checks"]["cash"]["state"] == "failed"
+                and datetime.fromisoformat(failed["checked_at"]) == scene.clock.now()
+                and status["state"] == "limited"
+                and status["checked_at"] == failed["checked_at"]
+            ):
+                break
+            sleep(0.01)
+        else:
+            raise AssertionError("跨日核对失败未落盘")
+        # 后台状态在本轮完成后更新，此时下次核对时间已经登记。
+        failed_at = datetime.fromisoformat(failed["checked_at"])
         available = True
-        scene.clock.at += timedelta(seconds=6)
+        scene.clock.at = failed_at + timedelta(seconds=6)
         _reconciliation(s, "2026-11-23")
-        order = s.call("POST", path + "/confirm")
+        end = monotonic() + 2
+        while monotonic() < end:
+            orders = s.call("GET", "orders")["items"]
+            if orders and orders[0]["external_order_id"]:
+                (order,) = orders
+                break
+            sleep(0.01)
+        else:
+            raise AssertionError("经核对恢复的固定计划未由后台提交")
         assert order["plan_id"] == pending["plan_id"] and len(scene.window.commands) == 1
 
 

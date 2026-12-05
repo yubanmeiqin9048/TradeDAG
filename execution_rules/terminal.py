@@ -187,13 +187,21 @@ class WorkbenchTerminal:
             self._latest = None
 
     def reconciliation(
-        self, start: date, end: date, deadline: datetime, *, scope: ResourceScope | None = None
+        self,
+        start: date,
+        end: date,
+        deadline: datetime,
+        *,
+        scope: ResourceScope | None = None,
+        activity: ActivityEvidence | None = None,
     ) -> ReconciliationEvidence:
         """
         以一个终端调用取得完整或按需核对证据，身份或日期核验失败时拒绝整轮。
         """
         try:
             session, call = self._session(), self._call(deadline)
+            if activity is not None:
+                return session.reconciliation_from_activity(activity, call)
             if scope is not None:
                 return session.resources(start, end, scope, call)
             return session.reconciliation(start, end, call)

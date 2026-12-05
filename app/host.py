@@ -118,7 +118,7 @@ def open_workbench(
                     service="reconciliation",
                     state="limited",
                     reason=(row[1] if row else None) or "；".join(blockers) or wait_reason,
-                    checked_at=None,
+                    checked_at=status.checked_at,
                 )
             elif row and row[0]:
                 result["reconciliation"] = status.model_copy(
@@ -166,32 +166,30 @@ def open_workbench(
 
         def tick() -> datetime:
             now = clock.now()
-            if collection.lifecycle_due(now) or execution.resource_retry_due(now):
+            if collection.lifecycle_due(now) or execution.resource_retry_due(now) or collection.tracking_due(now):
                 reconciliation_wake.set()
             workflows.tick(now)
             execution.expire_due_plans(now)
             return now
 
-        def reconcile() -> Literal["idle"] | None:
-            if collection.run_lifecycle(clock.now()) is not None:
-                return None
+        def reconcile() -> datetime | Literal["idle"] | None:
+            lifecycle = collection.run_lifecycle(clock.now())
+            tracking = collection.tracking_due(clock.now())
             with db.read() as tx:
-                active = tx.execute(
-                    "SELECT 1 FROM wf_workflows WHERE json_extract(data,'$.paused')=0 AND json_extract(data,'$.archived')=0 LIMIT 1"
-                ).fetchone()
-                pending = tx.execute(
-                    "SELECT 1 FROM ex_order WHERE json_extract(body,'$.reconciliation') != 'reconciled' LIMIT 1"
-                ).fetchone()
                 waiting = tx.execute(
                     "SELECT 1 FROM ex_plan WHERE json_extract(body,'$.status')='authorized' LIMIT 1"
                 ).fetchone()
                 resource_rejection = tx.execute(
                     "SELECT 1 FROM ex_resource_rejection WHERE state='pending' LIMIT 1"
                 ).fetchone()
-            if not (active or pending or waiting or resource_rejection):
-                return "idle"
-            execution.track_open(collect=bool(active or pending) and not execution.resource_retry_due(clock.now()))
-            return None
+            if not (tracking or waiting or resource_rejection):
+                return "idle" if lifecycle is None else lifecycle.checked_at
+            if tracking and execution.resource_retry_due(clock.now()):
+                execution.track_open(collect=False)
+                collection.collect()
+            else:
+                execution.track_open(collect=tracking)
+            return lifecycle.checked_at if lifecycle is not None else None
 
         for name, action, seconds in (("scheduler", tick, 0.25), ("reconciliation", reconcile, 5.0)):
             with lock:
