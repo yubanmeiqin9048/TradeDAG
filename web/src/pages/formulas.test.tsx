@@ -114,12 +114,13 @@ it("支持分类筛选、按输出/参数搜索，以及内置公式只读查阅
   fireEvent.click(screen.getByRole("tab", { name: /已归档/ }));
   expect(screen.getByRole("button", { name: /旧版回撤/ })).toBeInTheDocument();
 
-  // 切到内置标签页并复制为新公式
+  // 切到内置标签页并复制为新公式（只读说明收进「内置 · 只读」徽标提示，不重复出现第二个复制按钮）
   fireEvent.click(screen.getByRole("tab", { name: /内置/ }));
   fireEvent.click(screen.getByRole("button", { name: /双均线金叉/ }));
-  expect(await screen.findByText(/内置公式为只读模板/)).toBeInTheDocument();
+  expect(await screen.findByText("内置 · 只读")).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "复制为新公式" })).toHaveLength(1);
 
-  fireEvent.click(screen.getAllByRole("button", { name: "复制为新公式" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "复制为新公式" }));
   expect(await screen.findByDisplayValue("双均线金叉 副本")).toBeInTheDocument();
   expect(screen.getAllByText("未保存").length).toBeGreaterThanOrEqual(1);
 });
@@ -185,7 +186,9 @@ it("未保存切换时通过 ConfirmDialog 拦截，归档通过更多菜单与 
   expect(await screen.findByDisplayValue("成交额排名")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("tab", { name: /已归档/ }));
   fireEvent.click(await screen.findByRole("button", { name: /动量主信号/ }));
-  expect(await screen.findByText(/该公式已归档，仅支持查阅与试算/)).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "动量主信号" })).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "公式名称" })).not.toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "复制为新公式" })).toHaveLength(1);
 });
 
 it("在弹窗中新增参数预设并处理 commit_unknown 重试、套用到多输出试算、以及确认删除预设", async () => {

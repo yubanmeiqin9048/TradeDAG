@@ -723,9 +723,12 @@ it("复制入口并删除原入口时，在同一次保存前说明两者的运�
   const authorize = vi.spyOn(api, "authorizeEntry");
   const confirm = vi.spyOn(window, "confirm");
   render(<GraphEditor wf={wf} revision={revision} nodeTypes={[]} onSaved={() => {}} onClose={() => {}} />);
-  fireEvent.pointerDown(screen.getByText("观察", { exact: true }));
+  const originNode = screen.getByText("观察", { exact: true });
+  fireEvent.pointerDown(originNode);
+  fireEvent.pointerUp(originNode);
   fireEvent.click(screen.getByRole("button", { name: "复制入口" }));
-  fireEvent.pointerDown(screen.getByText("观察", { exact: true }));
+  fireEvent.pointerDown(originNode);
+  fireEvent.pointerUp(originNode);
   fireEvent.click(screen.getByRole("button", { name: "删除节点" }));
   const preview = within(await screen.findByRole("region", { name: "保存影响预览" }));
   expect(preview.getByText(/中断活动轮次并使未发送计划失效/)).toBeInTheDocument();
@@ -920,4 +923,57 @@ it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草�
   fireEvent.click(screen.getByRole("button", { name: "关闭" }));
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "放弃修改" }));
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+});
+
+it("超过 2 个触发入口时顶部控制坞默认单行横向滚动，并支持展开网格与收起为单行", async () => {
+  const wf = {
+    workflow_id: "w-multi",
+    name: "多入口策略",
+    revision_id: "r1",
+    paused: false,
+    authorized: false,
+    archived: false,
+  };
+  const makeEntry = (idx: number): EntryOverview => ({
+    entry_id: `e-${idx}`,
+    name: `入口${idx}`,
+    paused: false,
+    authorized: false,
+    schedule: { mode: "manual" },
+    next_scheduled_at: null,
+    schedule_problem: null,
+    current_run_id: null,
+    last_unchecked: null,
+    skip_count: 0,
+    latest_skip: null,
+  });
+  const empty = { items: [], total: 0, refreshed_at: NOW };
+  vi.spyOn(api, "workflows").mockResolvedValue({ items: [wf], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "nodeTypes").mockResolvedValue([]);
+  vi.spyOn(api, "units").mockResolvedValue(empty);
+  vi.spyOn(api, "strategies").mockResolvedValue(empty);
+  vi.spyOn(api, "formulas").mockResolvedValue(empty);
+  vi.spyOn(api, "workflowRuns").mockResolvedValue(empty);
+  vi.spyOn(api, "entries").mockResolvedValue({
+    items: [makeEntry(1), makeEntry(2), makeEntry(3)],
+    total: 3,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "revision").mockResolvedValue({
+    workflow_id: "w-multi",
+    revision_id: "r1",
+    graph: { nodes: [], edges: [] },
+  });
+
+  render(<WorkflowsPage />);
+  const dock = within(await screen.findByRole("region", { name: "触发入口控制坞" }));
+  expect(await dock.findByRole("region", { name: "入口3" })).toBeInTheDocument();
+  expect(dock.getByRole("button", { name: "向左滚动入口" })).toBeInTheDocument();
+  expect(dock.getByRole("button", { name: "向右滚动入口" })).toBeInTheDocument();
+
+  // 一键展开为网格视图，再收起回单行横向条
+  fireEvent.click(dock.getByRole("button", { name: "展开全部入口" }));
+  expect(dock.getByText("全部 3 个触发入口")).toBeInTheDocument();
+  fireEvent.click(dock.getByRole("button", { name: "收起为单行" }));
+  expect(dock.getByRole("button", { name: "展开全部入口" })).toBeInTheDocument();
 });

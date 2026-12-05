@@ -257,15 +257,6 @@ export function PendingPage({ planId }: { planId?: string }) {
     setSelection(undefined);
   };
 
-  const filterTabs: { id: QueueFilter; label: string; count: number; show: boolean }[] = [
-    { id: "all", label: "全部", count: items.length, show: true },
-    { id: "pending", label: "待确认", count: counts.pending, show: true },
-    { id: "authorized", label: "等待证据", count: counts.authorized, show: counts.authorized > 0 || filter === "authorized" },
-    { id: "unknown", label: "结果未知", count: counts.unknown, show: true },
-    { id: "evidence", label: "需补证据", count: counts.evidence, show: true },
-    { id: "run", label: "失败轮次", count: counts.run, show: true },
-  ];
-
   const isFiltered = filter !== "all" || keyword !== "";
 
   return (
@@ -377,7 +368,20 @@ export function PendingPage({ planId }: { planId?: string }) {
                 待处理队列
                 <Count value={items.length} tone={counts.pending > 0 ? "warn" : undefined} />
                 {isFiltered && (
-                  <span className="text-2xs font-normal text-info">已筛选 {filteredItems.length} 项</span>
+                  <span className="inline-flex items-center gap-1.5 text-2xs font-normal text-info">
+                    <span>已筛选 {filteredItems.length} 项</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilter("all");
+                        setSearch("");
+                        setSelection(undefined);
+                      }}
+                      className="rounded px-1 py-0.5 text-faint transition-colors hover:bg-overlay/[.05] hover:text-foreground"
+                    >
+                      显示全部
+                    </button>
+                  </span>
                 )}
               </>
             }
@@ -406,68 +410,31 @@ export function PendingPage({ planId }: { planId?: string }) {
             }
           />
 
-          {(items.length > 0 || isFiltered) && (
-            <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b bg-inset/60 px-4 py-2">
-              <div role="tablist" aria-label="队列分类筛选" className="flex flex-wrap items-center gap-1">
-                {filterTabs
-                  .filter((tab) => tab.show)
-                  .map((tab) => {
-                    const active = filter === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => {
-                          setFilter(tab.id);
-                          setSelection(undefined);
-                        }}
-                        className={cn(
-                          "inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-2xs font-medium transition-colors",
-                          active
-                            ? "border-primary/35 bg-primary/12 text-info"
-                            : "border-transparent bg-transparent text-muted-foreground hover:bg-overlay/[.04] hover:text-foreground",
-                        )}
-                      >
-                        <span>{tab.label}</span>
-                        <span
-                          className={cn(
-                            "font-mono text-[10.5px]",
-                            active ? "text-info" : tab.count > 0 ? "text-body" : "text-faint",
-                          )}
-                        >
-                          {tab.count}
-                        </span>
-                      </button>
-                    );
-                  })}
+          {(items.length > 4 || keyword !== "") && (
+            <div className="flex flex-none items-center justify-end border-b bg-inset/60 px-4 py-2">
+              <div className="relative w-60">
+                <Search
+                  aria-hidden
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
+                />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="搜索代码、单元、工作流或编号"
+                  aria-label="搜索待处理事项"
+                  className="h-7 bg-card pr-7 pl-8 text-2xs"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    aria-label="清空搜索"
+                    onClick={() => setSearch("")}
+                    className="absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded text-faint hover:bg-overlay/5 hover:text-foreground"
+                  >
+                    <X className="size-3" />
+                  </button>
+                )}
               </div>
-              {(items.length > 4 || keyword !== "") && (
-                <div className="relative w-52">
-                  <Search
-                    aria-hidden
-                    className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
-                  />
-                  <Input
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="搜索代码、单元、工作流或编号"
-                    aria-label="搜索待处理事项"
-                    className="h-7 bg-card pr-7 pl-8 text-2xs"
-                  />
-                  {search && (
-                    <button
-                      type="button"
-                      aria-label="清空搜索"
-                      onClick={() => setSearch("")}
-                      className="absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded text-faint hover:bg-overlay/5 hover:text-foreground"
-                    >
-                      <X className="size-3" />
-                    </button>
-                  )}
-                </div>
-              )}
             </div>
           )}
 

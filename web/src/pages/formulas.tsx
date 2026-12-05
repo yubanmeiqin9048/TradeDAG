@@ -1,6 +1,6 @@
 /**
- * 公式库：顶部公式分类概览条 + 视口锁定双栏工作区；
- * 左栏独立滚动公式列表（分类切页、关键字检索、手动刷新与未保存切换保护），
+ * 公式库：视口锁定双栏工作区；
+ * 左栏独立滚动公式列表（带图标的分类切页导航、关键字检索、手动刷新与未保存切换保护），
  * 右栏独立滚动详情（公式文本编辑器与语法速查、参数与输出结构化配置、多输出试算工坊、参数预设与工作流引用），
  * 底部吸底保存操作坞（实时校验提示、跨工作流入口影响预览/回执与按原身份重试）；
  * 归档、删除预设与放弃未保存修改均采用非阻塞 ConfirmDialog，新增预设使用 Dialog。
@@ -15,6 +15,7 @@ import {
   FileCode2,
   FlaskConical,
   GitBranch,
+  Info,
   MoreHorizontal,
   Play,
   Plus,
@@ -86,11 +87,14 @@ type FilterKey = "active" | "custom" | "builtin" | "archived";
 
 const FILTERS: FilterKey[] = ["active", "custom", "builtin", "archived"];
 
-const FILTER_LABEL: Record<FilterKey, string> = {
-  active: "可用",
-  custom: "自定义",
-  builtin: "内置",
-  archived: "已归档",
+const FILTER_META: Record<
+  FilterKey,
+  { label: string; icon: LucideIcon; accent: string; hint: string }
+> = {
+  active: { label: "可用", icon: Code2, accent: "text-info", hint: "全部可用公式（自定义与内置模板）" },
+  custom: { label: "自定义", icon: Sparkles, accent: "text-ok-fg", hint: "可编辑文本、参数与预设" },
+  builtin: { label: "内置", icon: BookOpen, accent: "text-muted-foreground", hint: "只读模板 · 可复制后改写" },
+  archived: { label: "已归档", icon: Archive, accent: "text-faint", hint: "新修订不可再引用" },
 };
 
 const PERIOD: Record<InputSpec["period"], string> = {
@@ -305,15 +309,7 @@ export function FormulasPage() {
   const initialLoading = formulas.loading && !formulas.data;
 
   return (
-    <div className="flex h-full min-h-[600px] flex-col gap-4 overflow-hidden px-6 py-5">
-      {/* 顶部公式分类概览条：与左栏切页联动，快速分辨自定义、内置模板与已归档 */}
-      <FormulaStrip
-        filter={filter}
-        counts={counts}
-        loading={initialLoading}
-        onSelectFilter={selectFilter}
-      />
-
+    <div className="flex h-full min-h-[600px] flex-col gap-3 overflow-hidden px-6 py-5">
       {formulas.error && (
         <Banner
           tone="warn"
@@ -330,7 +326,7 @@ export function FormulasPage() {
         </Banner>
       )}
 
-      {/* 视口锁定双栏：左栏独立滚动公式列表，右栏独立滚动详情 + 吸底保存坞 */}
+      {/* 视口锁定双栏：左栏独立滚动公式列表（顶部带图标分类导航），右栏独立滚动详情 + 吸底保存坞 */}
       <div className="grid min-h-0 flex-1 grid-cols-[336px_minmax(0,1fr)] gap-4 overflow-hidden">
         <Card className="flex h-full min-h-0 flex-col overflow-hidden">
           <CardHeader
@@ -367,29 +363,45 @@ export function FormulasPage() {
           />
 
           <div className="flex-none border-b border-border-soft p-2">
-            <div className="grid grid-cols-4 gap-1" role="tablist" aria-label="公式分类筛选">
+            <div className="grid grid-cols-4 gap-1.5" role="tablist" aria-label="公式分类筛选">
               {FILTERS.map((key) => {
                 const active = filter === key;
                 const count = counts[key];
+                const meta = FILTER_META[key];
+                const Icon = meta.icon;
+                const tipText =
+                  key === "active"
+                    ? `自定义 ${counts.custom} · 内置 ${counts.builtin}`
+                    : meta.hint;
                 return (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => selectFilter(key)}
-                    className={cn(
-                      "flex h-7 items-center justify-center gap-1 rounded-[5px] px-1 text-2xs text-muted-foreground transition-colors hover:text-foreground",
-                      active && "bg-secondary font-medium text-foreground shadow-[inset_0_0_0_1px_var(--input)]",
-                    )}
-                  >
-                    <span>{FILTER_LABEL[key]}</span>
-                    {count > 0 && (
-                      <span className={cn("font-mono text-[10px]", active ? "text-muted-foreground" : "text-faint")}>
-                        {count}
+                  <Tip key={key} content={tipText}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => selectFilter(key)}
+                      className={cn(
+                        "flex flex-col items-center justify-center gap-0.5 rounded-md border px-1 py-1.5 transition-colors",
+                        active
+                          ? "border-primary/45 bg-primary/[.07] text-foreground ring-1 ring-primary/20 ring-inset"
+                          : "border-border-soft bg-inset/45 text-muted-foreground hover:border-border hover:bg-overlay/[.03] hover:text-foreground",
+                      )}
+                    >
+                      <span className="flex items-center gap-1">
+                        <Icon aria-hidden className={cn("size-3.5", active ? "text-primary" : meta.accent)} />
+                        {initialLoading ? (
+                          <Skeleton className="h-3.5 w-4" />
+                        ) : (
+                          <span className="font-mono text-xs leading-none font-semibold tabular-nums">
+                            {count}
+                          </span>
+                        )}
                       </span>
-                    )}
-                  </button>
+                      <span className={cn("text-[11px] leading-none", active ? "font-medium text-foreground" : "text-muted-foreground")}>
+                        {meta.label}
+                      </span>
+                    </button>
+                  </Tip>
                 );
               })}
             </div>
@@ -630,95 +642,6 @@ export function FormulasPage() {
   );
 }
 
-/** 顶部 4 格公式分类概览条：一键切换过滤视角。 */
-function FormulaStrip({
-  filter,
-  counts,
-  loading,
-  onSelectFilter,
-}: {
-  filter: FilterKey;
-  counts: Record<FilterKey, number>;
-  loading: boolean;
-  onSelectFilter: (key: FilterKey) => void;
-}) {
-  const tiles: {
-    key: FilterKey;
-    label: string;
-    value: number;
-    caption: string;
-    icon: LucideIcon;
-    accent: string;
-  }[] = [
-    {
-      key: "active",
-      label: "可用公式",
-      value: counts.active,
-      caption: `自定义 ${counts.custom} · 内置 ${counts.builtin}`,
-      icon: Code2,
-      accent: "text-info",
-    },
-    {
-      key: "custom",
-      label: "自定义公式",
-      value: counts.custom,
-      caption: "可编辑文本、参数与预设",
-      icon: Sparkles,
-      accent: "text-ok-fg",
-    },
-    {
-      key: "builtin",
-      label: "内置模板",
-      value: counts.builtin,
-      caption: "只读模板 · 可复制后改写",
-      icon: BookOpen,
-      accent: "text-muted-foreground",
-    },
-    {
-      key: "archived",
-      label: "已归档",
-      value: counts.archived,
-      caption: "新修订不可再引用",
-      icon: Archive,
-      accent: "text-faint",
-    },
-  ];
-
-  return (
-    <div className="grid flex-none grid-cols-4 gap-3">
-      {tiles.map((t) => {
-        const Icon = t.icon;
-        const active = filter === t.key;
-        return (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => onSelectFilter(t.key)}
-            aria-pressed={active}
-            className={cn(
-              "group flex flex-col gap-1 rounded-lg border bg-card px-4 py-3 text-left transition-colors hover:bg-overlay/[.02]",
-              active && "border-primary/45 bg-primary/[.06] ring-1 ring-primary/20 ring-inset",
-            )}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-2xs font-medium text-muted-foreground">{t.label}</span>
-              <Icon aria-hidden className={cn("size-3.5", active ? "text-primary" : t.accent)} />
-            </div>
-            {loading ? (
-              <Skeleton className="mt-0.5 h-6 w-12" />
-            ) : (
-              <span className="font-mono text-xl leading-tight font-semibold text-foreground tabular-nums">
-                {t.value}
-              </span>
-            )}
-            <span className="truncate text-2xs text-faint">{t.caption}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 function FormulaDetail({
   def,
   isNew,
@@ -828,8 +751,22 @@ function FormulaDetail({
                       onChange={(e) => set({ name: e.target.value })}
                     />
                   )}
-                  {builtin && !isNew && <Badge>内置 · 只读</Badge>}
-                  {def.archived && <Badge>已归档</Badge>}
+                  {builtin && !isNew && (
+                    <Tip content="内置公式为只读模板，不可直接修改或归档；可点击右上角「复制为新公式」后自由调整。">
+                      <Badge tabIndex={0} className="cursor-help">
+                        内置 · 只读
+                        <Info aria-hidden className="size-3 opacity-70" />
+                      </Badge>
+                    </Tip>
+                  )}
+                  {def.archived && (
+                    <Tip content="该公式已归档，仅支持查阅与试算；新工作流修订不能再引用，已有修订不受影响。">
+                      <Badge tabIndex={0} className="cursor-help">
+                        已归档
+                        <Info aria-hidden className="size-3 opacity-70" />
+                      </Badge>
+                    </Tip>
+                  )}
                   {isNew && (
                     <Badge tone="warn" dot>
                       未保存
@@ -908,24 +845,6 @@ function FormulaDetail({
                 )}
               </div>
             </div>
-
-            {readOnly && (
-              <Banner
-                tone={def.archived ? "mute" : "info"}
-                variant="strip"
-                className="border-t border-b-0"
-                action={
-                  <Button size="sm" variant="secondary" onClick={onCopy}>
-                    <Copy />
-                    复制为新公式
-                  </Button>
-                }
-              >
-                {def.archived
-                  ? "该公式已归档，仅支持查阅与试算；新工作流修订不能再引用，已有修订不受影响。"
-                  : "内置公式为只读模板，不可直接修改或归档；可复制为新公式后自由调整。"}
-              </Banner>
-            )}
 
             {archive.error && <ErrorBanner error={archive.error} className="mx-5 mb-3" />}
 

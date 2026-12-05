@@ -87,7 +87,7 @@ it("阻挡链接能打开已核对且已离开队列的原单", async () => {
   expect(screen.getByText(/撤单不可用：当前终态为「全部成交」/)).toBeInTheDocument();
 });
 
-it("支持顶部 KPI 与搜索筛选、展示执行进度与成交汇总及证据时间线", async () => {
+it("支持左栏状态导航与搜索筛选、展示执行进度与成交汇总及证据时间线", async () => {
   const needsOrder: Order = {
     order_id: "ord-needs-01",
     plan_id: "plan-alpha-01",
@@ -179,10 +179,10 @@ it("支持顶部 KPI 与搜索筛选、展示执行进度与成交汇总及证�
 
   // 默认选中「需补证据」，展示结果未知横幅与单元名
   expect(await screen.findByText(/原单可能已发送、结果未知：系统绝不会重发/)).toBeInTheDocument();
-  expect(screen.getByText("动量主仓")).toBeInTheDocument();
+  expect(await screen.findByText("动量主仓")).toBeInTheDocument();
   expect(screen.getByText("SH600519")).toBeInTheDocument();
 
-  // 点击顶部「已核对」KPI 切到已核对列表
+  // 点击左栏「已核对」状态标签切到已核对列表
   fireEvent.click(screen.getByRole("tab", { name: /已核对/ }));
 
   // 展示 100% 进度、成交均价 100.05 元、入账成交 2 笔合计与证据来源
@@ -308,8 +308,9 @@ it("在右侧 Sheet 抽屉中补录券商证据，并在 commit_unknown 后沿�
 
   expect(await screen.findByText(/原单可能已发送、结果未知/)).toBeInTheDocument();
 
-  // 打开右侧补录证据抽屉
-  fireEvent.click(screen.getAllByRole("button", { name: "补录证据" })[0]);
+  // 打开右侧补录证据抽屉（操作按钮统一位于详情卡右上角，不在下方横幅重复）
+  expect(screen.getAllByRole("button", { name: "补录证据" })).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "补录证据" }));
   const sheet = await screen.findByRole("dialog");
   expect(within(sheet).getByText("补录券商证据")).toBeInTheDocument();
 

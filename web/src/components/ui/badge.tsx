@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from "class-variance-authority";
-import type { ReactNode } from "react";
+import type { ComponentProps } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -24,9 +24,10 @@ export function Badge({
   dot,
   className,
   children,
-}: VariantProps<typeof badge> & { dot?: boolean; className?: string; children: ReactNode }) {
+  ...props
+}: ComponentProps<"span"> & VariantProps<typeof badge> & { dot?: boolean }) {
   return (
-    <span className={cn(badge({ tone }), className)}>
+    <span {...props} className={cn(badge({ tone }), className)}>
       {dot && <i aria-hidden className="size-[5px] rounded-full bg-current" />}
       {children}
     </span>

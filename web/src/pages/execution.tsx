@@ -1,6 +1,6 @@
 /**
- * 执行与核对：顶部核对状态概览条 + 视口锁定双栏工作区；
- * 左栏独立滚动原单列表（状态切页、关键字检索、手动刷新），
+ * 执行与核对：视口锁定双栏工作区；
+ * 左栏独立滚动原单列表（顶部带图标的状态切页导航、关键字检索、手动刷新），
  * 右栏独立滚动原单详情（四阶段执行状态管线、成交进度与费用对照、已入账成交粘性表头与券商证据时间线）；
  * 撤单使用非阻塞 ConfirmDialog 二次确认，补录券商证据使用右侧宽屏 Sheet 抽屉并保持单次意图幂等身份。
  */
@@ -93,6 +93,16 @@ const FACT_ORDER: EvidenceInput["fact"][] = [
 const SOURCE_PRESETS = ["交割单", "券商成交回报", "终端委托截图"] as const;
 
 const FILTERS: FilterKey[] = ["needs_evidence", "tracking", "reconciled", "all"];
+
+const FILTER_META: Record<
+  FilterKey,
+  { label: string; icon: LucideIcon; hint: string }
+> = {
+  needs_evidence: { label: "需补证据", icon: FileSearch, hint: "待录入券商回报或交割凭证" },
+  tracking: { label: "跟踪中", icon: Send, hint: "等待终端回报或终态确认" },
+  reconciled: { label: "已核对", icon: CheckCircle2, hint: "已确认终态并完成持仓资金入账" },
+  all: { label: "全部", icon: Layers, hint: "含跟踪中、需补证据与已核对的全部原单" },
+};
 
 const TONE_DOT: Record<Tone, string> = {
   live: "bg-info",
@@ -306,18 +316,7 @@ export function ExecutionPage() {
   const initialLoading = orders.loading && !orders.data;
 
   return (
-    <div className="flex h-full min-h-[600px] flex-col gap-4 overflow-hidden px-6 py-5">
-      {/* 顶部核对概览条：一键切换状态视角，直视需补证据与结果未知数量 */}
-      <ExecutionStrip
-        filter={filter}
-        counts={counts}
-        possiblySentCount={possiblySentCount}
-        loading={needsSummary.loading && !needsSummary.data && orders.loading && !orders.data}
-        refreshedAt={orders.data?.refreshed_at}
-        onSelectFilter={selectFilter}
-        onRefresh={refreshAll}
-      />
-
+    <div className="flex h-full min-h-[600px] flex-col gap-3 overflow-hidden px-6 py-5">
       {orders.error && (
         <Banner
           tone="warn"
@@ -334,7 +333,7 @@ export function ExecutionPage() {
         </Banner>
       )}
 
-      {/* 视口锁定双栏：左栏独立滚动原单列表，右栏独立滚动详情与核对明细 */}
+      {/* 视口锁定双栏：左栏独立滚动原单列表（顶部带图标状态导航），右栏独立滚动详情与核对明细 */}
       <div className="grid min-h-0 flex-1 grid-cols-[340px_minmax(0,1fr)] gap-4 overflow-hidden">
         <Card className="flex h-full min-h-0 flex-col overflow-hidden">
           <CardHeader
@@ -363,39 +362,66 @@ export function ExecutionPage() {
           />
 
           <div className="flex-none border-b border-border-soft p-2">
-            <div className="grid grid-cols-4 gap-1" role="tablist" aria-label="原单核对状态筛选">
+            <div className="grid grid-cols-4 gap-1.5" role="tablist" aria-label="原单核对状态筛选">
               {FILTERS.map((f) => {
                 const active = filter === f;
                 const c = counts[f];
+                const meta = FILTER_META[f];
+                const Icon = meta.icon;
+                const hasWarn = (f === "needs_evidence" && (c ?? 0) > 0) || (f === "tracking" && possiblySentCount > 0);
+                const iconAccent = active
+                  ? "text-primary"
+                  : hasWarn
+                    ? "text-warn-fg"
+                    : f === "tracking" && (c ?? 0) > 0
+                      ? "text-info"
+                      : f === "reconciled"
+                        ? "text-ok-fg"
+                        : "text-faint";
+                const tipText =
+                  f === "tracking" && possiblySentCount > 0
+                    ? `${meta.hint} · 其中 ${possiblySentCount} 笔发送结果未知`
+                    : meta.hint;
+                const countLoading =
+                  needsSummary.loading && !needsSummary.data && orders.loading && !orders.data && c === undefined;
+
                 return (
-                  <button
-                    key={f}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    aria-pressed={active}
-                    onClick={() => selectFilter(f)}
-                    className={cn(
-                      "flex h-7 items-center justify-center gap-1 rounded-[5px] px-1 text-2xs text-muted-foreground transition-colors hover:text-foreground",
-                      active && "bg-secondary font-medium text-foreground shadow-[inset_0_0_0_1px_var(--input)]",
-                    )}
-                  >
-                    <span>{f === "all" ? "全部" : RECON[f][0]}</span>
-                    {c !== undefined && c > 0 && (
-                      <span
-                        className={cn(
-                          "font-mono text-[10px]",
-                          f === "needs_evidence" && !active
-                            ? "font-semibold text-warn-fg"
-                            : active
-                              ? "text-muted-foreground"
-                              : "text-faint",
+                  <Tip key={f} content={tipText}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => selectFilter(f)}
+                      className={cn(
+                        "relative flex flex-col items-center justify-center gap-0.5 rounded-md border px-1 py-1.5 transition-colors",
+                        active
+                          ? "border-primary/45 bg-primary/[.07] text-foreground ring-1 ring-primary/20 ring-inset"
+                          : "border-border-soft bg-inset/45 text-muted-foreground hover:border-border hover:bg-overlay/[.03] hover:text-foreground",
+                      )}
+                    >
+                      {f === "tracking" && possiblySentCount > 0 && (
+                        <i aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-warn" />
+                      )}
+                      <span className="flex items-center gap-1">
+                        <Icon aria-hidden className={cn("size-3.5", iconAccent)} />
+                        {countLoading ? (
+                          <Skeleton className="h-3.5 w-4" />
+                        ) : (
+                          <span
+                            className={cn(
+                              "font-mono text-xs leading-none font-semibold tabular-nums",
+                              hasWarn && !active ? "text-warn-fg" : "text-foreground",
+                            )}
+                          >
+                            {c ?? "—"}
+                          </span>
                         )}
-                      >
-                        {c}
                       </span>
-                    )}
-                  </button>
+                      <span className={cn("text-[11px] leading-none", active ? "font-medium text-foreground" : "text-muted-foreground")}>
+                        {meta.label}
+                      </span>
+                    </button>
+                  </Tip>
                 );
               })}
             </div>
@@ -599,141 +625,6 @@ export function ExecutionPage() {
   );
 }
 
-function ExecutionStrip({
-  filter,
-  counts,
-  possiblySentCount,
-  loading,
-  refreshedAt,
-  onSelectFilter,
-  onRefresh,
-}: {
-  filter: FilterKey;
-  counts: Record<FilterKey, number | undefined>;
-  possiblySentCount: number;
-  loading: boolean;
-  refreshedAt?: string;
-  onSelectFilter: (next: FilterKey) => void;
-  onRefresh: () => void;
-}) {
-  const tiles: {
-    key: FilterKey;
-    label: string;
-    hint: string;
-    tone: Tone;
-    icon: LucideIcon;
-    badge?: string;
-  }[] = [
-    {
-      key: "needs_evidence",
-      label: "需补证据",
-      hint: "待录入券商回报或交割凭证",
-      tone: (counts.needs_evidence ?? 0) > 0 ? "warn" : "mute",
-      icon: FileSearch,
-    },
-    {
-      key: "tracking",
-      label: "跟踪中",
-      hint: possiblySentCount > 0 ? `其中 ${possiblySentCount} 笔发送结果未知` : "等待终端回报或终态确认",
-      tone: possiblySentCount > 0 ? "warn" : (counts.tracking ?? 0) > 0 ? "live" : "mute",
-      icon: Send,
-      badge: possiblySentCount > 0 ? `${possiblySentCount} 结果未知` : undefined,
-    },
-    {
-      key: "reconciled",
-      label: "已核对",
-      hint: "已确认终态并完成持仓资金入账",
-      tone: "ok",
-      icon: CheckCircle2,
-    },
-    {
-      key: "all",
-      label: "全部原单",
-      hint: refreshedAt ? `读取于 ${beijingTime(refreshedAt)}` : "含跟踪中、需补证据与已核对",
-      tone: "mute",
-      icon: Layers,
-    },
-  ];
-
-  return (
-    <div className="grid flex-none grid-cols-4 gap-3">
-      {tiles.map((t) => {
-        const active = filter === t.key;
-        const Icon = t.icon;
-        const value = counts[t.key];
-        return (
-          <div
-            key={t.key}
-            className={cn(
-              "group relative flex items-start justify-between rounded-[9px] border bg-card px-4 py-3 transition-colors",
-              active
-                ? "border-primary/45 bg-primary/[.04] ring-1 ring-primary/20 ring-inset"
-                : "border-border hover:border-input hover:bg-overlay/[.015]",
-            )}
-          >
-            <button
-              type="button"
-              onClick={() => onSelectFilter(t.key)}
-              aria-pressed={active}
-              className="flex min-w-0 flex-1 flex-col text-left focus-visible:outline-none"
-            >
-              <div className="flex items-center gap-1.5">
-                <Icon
-                  aria-hidden
-                  className={cn(
-                    "size-3.5",
-                    t.tone === "warn" && "text-warn-fg",
-                    t.tone === "live" && "text-info",
-                    t.tone === "ok" && "text-ok-fg",
-                    t.tone === "mute" && "text-faint",
-                  )}
-                />
-                <span className="text-2xs font-medium text-muted-foreground">{t.label}</span>
-                {t.badge && (
-                  <Badge tone="warn" className="ml-1 h-4 px-1 text-[10px]">
-                    {t.badge}
-                  </Badge>
-                )}
-              </div>
-              <div className="mt-1.5 flex items-baseline gap-2">
-                {loading && value === undefined ? (
-                  <Skeleton className="h-6 w-10" />
-                ) : (
-                  <b
-                    className={cn(
-                      "font-mono text-xl leading-none font-semibold tabular-nums",
-                      t.tone === "warn" && (value ?? 0) > 0 && "text-warn-fg",
-                      t.tone === "live" && (value ?? 0) > 0 && "text-info",
-                      t.tone === "ok" && "text-foreground",
-                      t.tone === "mute" && "text-foreground",
-                    )}
-                  >
-                    {value ?? "—"}
-                  </b>
-                )}
-                <span className="truncate text-2xs text-faint">{t.hint}</span>
-              </div>
-            </button>
-
-            {t.key === "all" && (
-              <Tip content="刷新全部核对状态">
-                <button
-                  type="button"
-                  aria-label="刷新全部核对状态"
-                  onClick={onRefresh}
-                  className="grid size-6 flex-none place-items-center rounded-md text-faint transition-colors hover:bg-overlay/5 hover:text-foreground"
-                >
-                  <RefreshCw className="size-3.5" />
-                </button>
-              </Tip>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 function OrderDetail({
   order,
   unitMap,
@@ -926,37 +817,14 @@ function OrderDetail({
           </div>
         </div>
 
-        {/* 强语义风险/待办横幅 */}
+        {/* 强语义风险/待办提示（操作按钮统一保留在卡片右上角，不重复堆叠） */}
         {order.send_state === "possibly_sent" && (
-          <Banner
-            tone="warn"
-            variant="strip"
-            className="border-t border-b-0"
-            action={
-              <div className="flex items-center gap-1.5">
-                <Button size="sm" variant="secondary" disabled={query.pending} onClick={() => void handleQuery()}>
-                  按原身份查询
-                </Button>
-                <Button size="sm" variant="primary" onClick={openEvidence}>
-                  补录证据
-                </Button>
-              </div>
-            }
-          >
+          <Banner tone="warn" variant="strip" className="border-t border-b-0">
             原单可能已发送、结果未知：系统绝不会重发。请按原身份查询终端，或依据券商凭证补录证据。
           </Banner>
         )}
         {order.send_state !== "possibly_sent" && order.reconciliation === "needs_evidence" && (
-          <Banner
-            tone="warn"
-            variant="strip"
-            className="border-t border-b-0"
-            action={
-              <Button size="sm" variant="primary" onClick={openEvidence}>
-                立即补录证据
-              </Button>
-            }
-          >
+          <Banner tone="warn" variant="strip" className="border-t border-b-0">
             当前缺少终态或成交凭证，需补录券商证据后方可完成核对并入账至单元持仓与资金。
           </Banner>
         )}
@@ -1054,7 +922,6 @@ function OrderDetail({
         <EvidenceCard
           evidence={evidence}
           items={evidenceItems}
-          needsEvidence={order.reconciliation === "needs_evidence"}
           onAdd={openEvidence}
         />
       </div>
@@ -1253,12 +1120,10 @@ function BookedFillsCard({
 function EvidenceCard({
   evidence,
   items,
-  needsEvidence,
   onAdd,
 }: {
   evidence: Poll<{ items: Evidence[]; total: number; refreshed_at: string }>;
   items: Evidence[];
-  needsEvidence: boolean;
   onAdd: () => void;
 }) {
   return (
@@ -1272,10 +1137,12 @@ function EvidenceCard({
         }
         hint="券商回报、交割单与终端截图等观察记录"
         aside={
-          <Button size="sm" variant={needsEvidence ? "primary" : "secondary"} onClick={onAdd}>
-            <Plus />
-            补录证据
-          </Button>
+          items.length > 0 ? (
+            <Button size="sm" variant="ghost" onClick={onAdd}>
+              <Plus />
+              补充记录
+            </Button>
+          ) : undefined
         }
       />
 
@@ -1312,9 +1179,9 @@ function EvidenceCard({
           description="点击「补录证据」记录券商成交回报、交割单或终端委托截图"
           className="min-h-0 flex-1"
           action={
-            <Button size="sm" variant={needsEvidence ? "primary" : "secondary"} onClick={onAdd}>
+            <Button size="sm" variant="secondary" onClick={onAdd}>
               <Plus />
-              补录证据
+              立即补录证据
             </Button>
           }
         />

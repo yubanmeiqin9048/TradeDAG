@@ -82,3 +82,66 @@ it("编辑画布允许将节点拖入居中偏移后的上半区，且仅在松�
   expect(movedId).toBe("a");
   expect(movedY).toBeLessThan(0);
 });
+
+it("运行与编辑画布点选节点仅在松手后触发选中，按下或拖动节点时不会提前弹开抽屉或检查器", () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => (cb(0), 0));
+  HTMLElement.prototype.scrollTo = vi.fn();
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  const single = {
+    nodes: [{ node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", strategy_id: "s" } }],
+    edges: [],
+  } as unknown as Graph;
+
+  // 只读运行画布：pointerDown 不选中，pointerUp 才触发 onSelect
+  const onSelectReadOnly = vi.fn();
+  const runView = render(
+    <Canvas
+      graph={single}
+      kindName={(k) => k}
+      summary={() => "只读节点"}
+      selection={undefined}
+      onSelect={onSelectReadOnly}
+    />,
+  );
+  const readNode = screen.getByText("只读节点");
+  fireEvent.pointerDown(readNode, { button: 0, clientX: 100, clientY: 100 });
+  expect(onSelectReadOnly).not.toHaveBeenCalled();
+  fireEvent.pointerUp(readNode, { button: 0, clientX: 100, clientY: 100 });
+  expect(onSelectReadOnly).toHaveBeenCalledWith({ node: "a" });
+  runView.unmount();
+
+  // 编辑画布：拖动节点只提交 onMove，不触发 onSelect；原地点击则在 pointerUp 才触发 onSelect
+  const onSelectEdit = vi.fn();
+  const onMove = vi.fn();
+  const { container } = render(
+    <Canvas
+      graph={single}
+      kindName={(k) => k}
+      summary={() => "可拖节点"}
+      selection={undefined}
+      onSelect={onSelectEdit}
+      onMove={onMove}
+    />,
+  );
+  const scroller = container.querySelector(".overflow-auto") as HTMLElement;
+  vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({
+    left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0, toJSON: () => {},
+  });
+  const editNode = screen.getByText("可拖节点");
+
+  // 拖动超过阈值 -> 只触发 onMove，不弹检查器
+  fireEvent.pointerDown(editNode, { button: 0, clientX: 350, clientY: 280 });
+  expect(onSelectEdit).not.toHaveBeenCalled();
+  fireEvent.pointerMove(scroller, { clientX: 350, clientY: 220 });
+  fireEvent.pointerUp(scroller, { clientX: 350, clientY: 220 });
+  expect(onMove).toHaveBeenCalledTimes(1);
+  expect(onSelectEdit).not.toHaveBeenCalled();
+
+  // 原地点击 -> pointerDown 不触发，pointerUp 才触发 onSelect
+  fireEvent.pointerDown(editNode, { button: 0, clientX: 350, clientY: 220 });
+  expect(onSelectEdit).not.toHaveBeenCalled();
+  fireEvent.pointerUp(editNode, { button: 0, clientX: 350, clientY: 220 });
+  expect(onSelectEdit).toHaveBeenCalledWith({ node: "a" });
+});

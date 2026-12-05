@@ -9,12 +9,14 @@
  */
 import {
   Activity,
+  AlertTriangle,
   Archive,
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Clock,
   Copy,
@@ -22,6 +24,7 @@ import {
   GitBranch,
   History,
   Layers,
+  LayoutGrid,
   Maximize2,
   Minimize2,
   PanelRightClose,
@@ -911,53 +914,18 @@ function WorkflowStudio({
       <Studio>
         {topBar}
         {banners}
-        {/* 顶部紧凑「触发入口条」：单行横向卡片，高度约 64px，不挤压下方画布视野，可一键收起。 */}
+        {/* 顶部紧凑「触发入口控制坞」：1–2 个入口单行等分；>2 个入口默认单行横向滚动不挤压画布，支持一键展开网格。 */}
         {entriesOpen && (
-          <section
-            aria-label="触发入口控制坞"
-            className="flex-none border-b bg-card/80 px-4 py-2 backdrop-blur-xs"
-          >
-            {entries.loading && !entries.data ? (
-              <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
-                <Skeleton className="h-[52px] w-full rounded-lg" />
-                <Skeleton className="hidden h-[52px] w-full rounded-lg xl:block" />
-              </div>
-            ) : entryList.length > 0 ? (
-              <div
-                className={cn(
-                  "grid max-h-[140px] gap-2 overflow-y-auto",
-                  entryList.length === 1
-                    ? "grid-cols-1"
-                    : "grid-cols-1 xl:grid-cols-2",
-                )}
-              >
-                {entryList.map((entry) => (
-                  <EntryCard
-                    key={entry.entry_id}
-                    wf={wf}
-                    entry={entry}
-                    refresh={entries.refresh}
-                    onRun={(run) => {
-                      runs.refresh();
-                      go(id, run.run_id);
-                    }}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="flex items-center justify-between rounded-lg border border-dashed bg-inset/60 px-3.5 py-2">
-                <span className="text-xs text-muted-foreground">
-                  {entries.error ? entries.error.problem.message : "尚无触发入口 · 切到「编辑图」添加触发入口并连线"}
-                </span>
-                {!wf.archived && !entries.error && (
-                  <Button size="sm" onClick={() => go(id, undefined, true)}>
-                    <Pencil />
-                    去编辑图添加
-                  </Button>
-                )}
-              </div>
-            )}
-          </section>
+          <EntryDock
+            wf={wf}
+            entries={entries}
+            entryList={entryList}
+            onOpenEdit={() => go(id, undefined, true)}
+            onRun={(run) => {
+              runs.refresh();
+              go(id, run.run_id);
+            }}
+          />
         )}
 
         <div className={cn("grid min-h-0 flex-1", runsOpen ? "grid-cols-[minmax(0,1fr)_276px]" : "grid-cols-1")}>
@@ -1141,11 +1109,160 @@ function SkipHistory({
  * 触发入口紧凑卡片：左侧信息两行、右侧操作同行排布，视觉克制不抢画布重心；
  * 跳过历史支持卡内展开与侧滑抽屉浏览。
  */
-function EntryCard({ wf, entry, refresh, onRun }: {
+/**
+ * 顶部触发入口控制坞：
+ * - 1 个入口：整行铺满；
+ * - 2 个入口：单行两列并排；
+ * - >2 个入口：默认单行横向滚动（带左右滚动按钮与滚轮横滚，不挤压画布高度），并支持一键展开 2 列网格总览。
+ */
+function EntryDock({
+  wf,
+  entries,
+  entryList,
+  onOpenEdit,
+  onRun,
+}: {
+  wf: Workflow;
+  entries: ReturnType<typeof usePoll<Page<EntryOverview>>>;
+  entryList: EntryOverview[];
+  onOpenEdit: () => void;
+  onRun: (run: Run) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const multi = entryList.length > 2;
+  const gridExpanded = multi && expanded;
+
+  const scrollStrip = (delta: number) => {
+    stripRef.current?.scrollBy?.({ left: delta, behavior: "smooth" });
+  };
+
+  return (
+    <section
+      aria-label="触发入口控制坞"
+      className="flex-none border-b bg-card/80 px-4 py-2 backdrop-blur-xs"
+    >
+      {entries.loading && !entries.data ? (
+        <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+          <Skeleton className="h-[52px] w-full rounded-lg" />
+          <Skeleton className="hidden h-[52px] w-full rounded-lg lg:block" />
+        </div>
+      ) : entryList.length > 0 ? (
+        multi && !gridExpanded ? (
+          <div className="flex items-stretch gap-2">
+            <div
+              ref={stripRef}
+              onWheel={(e) => {
+                if (e.deltaY !== 0 && !e.ctrlKey && !e.metaKey) {
+                  e.currentTarget.scrollLeft += e.deltaY;
+                }
+              }}
+              className="flex min-w-0 flex-1 gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {entryList.map((entry) => (
+                <EntryCard
+                  key={entry.entry_id}
+                  wf={wf}
+                  entry={entry}
+                  refresh={entries.refresh}
+                  onRun={onRun}
+                  className="w-[min(460px,46vw)] min-w-[390px] flex-none"
+                />
+              ))}
+            </div>
+            <div className="flex flex-none flex-col items-center justify-center gap-1 border-l border-border-soft pl-2">
+              <div className="flex items-center gap-0.5">
+                <Tip content="向左滚动入口">
+                  <button
+                    type="button"
+                    aria-label="向左滚动入口"
+                    onClick={() => scrollStrip(-420)}
+                    className="grid size-6 place-items-center rounded border border-border-soft bg-card text-muted-foreground transition-colors hover:border-input hover:bg-overlay/[.04] hover:text-foreground"
+                  >
+                    <ChevronLeft className="size-3.5" />
+                  </button>
+                </Tip>
+                <Tip content="向右滚动入口">
+                  <button
+                    type="button"
+                    aria-label="向右滚动入口"
+                    onClick={() => scrollStrip(420)}
+                    className="grid size-6 place-items-center rounded border border-border-soft bg-card text-muted-foreground transition-colors hover:border-input hover:bg-overlay/[.04] hover:text-foreground"
+                  >
+                    <ChevronRight className="size-3.5" />
+                  </button>
+                </Tip>
+              </div>
+              <Tip content={`展开网格查看全部 ${entryList.length} 个入口`}>
+                <button
+                  type="button"
+                  aria-label="展开全部入口"
+                  onClick={() => setExpanded(true)}
+                  className="inline-flex h-6 items-center gap-1 rounded border border-border-soft bg-card px-1.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:border-input hover:bg-overlay/[.04] hover:text-foreground"
+                >
+                  <LayoutGrid className="size-3" />
+                  <span className="font-mono tabular-nums">{entryList.length}</span>
+                </button>
+              </Tip>
+            </div>
+          </div>
+        ) : (
+          <div>
+            {gridExpanded && (
+              <div className="mb-2 flex items-center justify-between text-2xs text-muted-foreground">
+                <span>全部 {entryList.length} 个触发入口</span>
+                <button
+                  type="button"
+                  onClick={() => setExpanded(false)}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-overlay/[.05] hover:text-foreground"
+                >
+                  <Minimize2 className="size-3" />
+                  收起为单行
+                </button>
+              </div>
+            )}
+            <div
+              className={cn(
+                "grid gap-2",
+                entryList.length === 1 ? "grid-cols-1" : "grid-cols-1 lg:grid-cols-2",
+                gridExpanded && "max-h-[240px] overflow-y-auto pr-0.5",
+              )}
+            >
+              {entryList.map((entry) => (
+                <EntryCard
+                  key={entry.entry_id}
+                  wf={wf}
+                  entry={entry}
+                  refresh={entries.refresh}
+                  onRun={onRun}
+                />
+              ))}
+            </div>
+          </div>
+        )
+      ) : (
+        <div className="flex items-center justify-between rounded-lg border border-dashed bg-inset/60 px-3.5 py-2">
+          <span className="text-xs text-muted-foreground">
+            {entries.error ? entries.error.problem.message : "尚无触发入口 · 切到「编辑图」添加触发入口并连线"}
+          </span>
+          {!wf.archived && !entries.error && (
+            <Button size="sm" onClick={onOpenEdit}>
+              <Pencil />
+              去编辑图添加
+            </Button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function EntryCard({ wf, entry, refresh, onRun, className }: {
   wf: Workflow;
   entry: EntryOverview;
   refresh: () => void;
   onRun: (run: Run) => void;
+  className?: string;
 }) {
   const id = wf.workflow_id;
   const action = useCommand(api.entryAction);
@@ -1190,7 +1307,10 @@ function EntryCard({ wf, entry, refresh, onRun }: {
   return (
     <section
       aria-label={entry.name}
-      className="rounded-lg border bg-card px-3 py-2 shadow-[0_1px_2px_rgb(15_23_42/.04)] transition-colors hover:border-input"
+      className={cn(
+        "rounded-lg border bg-card px-3 py-2 shadow-[0_1px_2px_rgb(15_23_42/.04)] transition-colors hover:border-input",
+        className,
+      )}
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1">
@@ -1979,40 +2099,45 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
           consoleMode === "expanded" && "max-h-[65%]",
         )}
       >
-        {/* 常驻底栏管线漏斗横条：点步骤胶囊直接滑出右侧结果抽屉；汇总表按需展开。 */}
-        <div className="flex h-11 flex-none items-center gap-2.5 bg-inset/40 px-4">
+        {/* 常驻底栏管线漏斗横条：点步骤胶囊直接滑出右侧结果抽屉；异常定位与汇总表以紧凑图标呈现，避免挤压管线胶囊。 */}
+        <div className="flex h-11 flex-none items-center gap-2 bg-inset/40 px-3.5">
           <button
             type="button"
             aria-expanded={resultsOpen}
             onClick={() => setConsoleMode(resultsOpen ? "collapsed" : "compact")}
-            className="-ml-1 flex flex-none items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-semibold transition-colors hover:bg-overlay/[.05]"
+            className="-ml-1 flex flex-none items-center gap-1 rounded-md px-1.5 py-1 text-xs font-semibold transition-colors hover:bg-overlay/[.05]"
           >
             <ChevronRight aria-hidden className={cn("size-3.5 text-faint transition-transform", resultsOpen && "rotate-90")} />
             节点结果
           </button>
           {list.length > 0 && (
-            <div className="flex flex-none items-center gap-2">
-              <span className="h-1.5 w-14 overflow-hidden rounded-full bg-slot">
+            <div className="flex flex-none items-center gap-1.5">
+              <span className="h-1.5 w-11 overflow-hidden rounded-full bg-slot">
                 <i
                   className={cn("block h-full rounded-full transition-all", ok === list.length ? "bg-ok" : "bg-primary")}
                   style={{ width: `${pct}%` }}
                 />
               </span>
-              <span className="font-mono text-2xs text-muted-foreground tabular-nums">{ok}/{list.length} 完成</span>
+              <span className="font-mono text-2xs text-muted-foreground tabular-nums">{ok}/{list.length}</span>
             </div>
           )}
           {list.length > 0 && (
             <nav
               aria-label="管线节点结果"
-              className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pl-1"
+              onWheel={(e) => {
+                if (e.deltaY !== 0 && !e.ctrlKey && !e.metaKey) {
+                  e.currentTarget.scrollLeft += e.deltaY;
+                }
+              }}
+              className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto pl-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               {list.map((r, idx) => {
                 const meta = describeResult(r);
                 const active = r.result_id === drawerResultId || r.result_id === selected;
                 const dotTone: Tone = meta.outcomeTone === "fail" ? "fail" : meta.attention ? "warn" : meta.statusTone;
                 return (
-                  <div key={r.result_id} className="flex flex-none items-center gap-1">
-                    {idx > 0 && <ChevronRight aria-hidden className="size-3 text-faint/60" />}
+                  <div key={r.result_id} className="flex flex-none items-center gap-0.5">
+                    {idx > 0 && <ChevronRight aria-hidden className="size-2.5 text-faint/55" />}
                     <Tip
                       content={
                         <div className="space-y-0.5">
@@ -2034,7 +2159,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                         type="button"
                         onClick={() => openDrawerFor(r.result_id)}
                         className={cn(
-                          "inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-2xs transition-all",
+                          "inline-flex h-6.5 items-center gap-1 rounded-md border px-2 text-2xs whitespace-nowrap transition-all",
                           active
                             ? "border-primary/45 bg-primary/10 font-medium text-info shadow-xs"
                             : meta.attention
@@ -2054,27 +2179,34 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
               })}
             </nav>
           )}
-          <div className="ml-auto flex flex-none items-center gap-1.5">
+          <div className="ml-auto flex flex-none items-center gap-1">
             {firstAttention && !resultsOpen && (
-              <button
-                type="button"
-                onClick={() => openDrawerFor(firstAttention.result_id)}
-                className="hidden h-6.5 items-center gap-1 rounded-md border border-warn/30 bg-warn/10 px-2 text-2xs font-medium text-warn-fg transition-colors hover:bg-warn/15 xl:inline-flex"
-              >
-                查看异常 / 未提交
-              </button>
+              <Tip content="查看异常或未提交节点">
+                <button
+                  type="button"
+                  aria-label="查看异常 / 未提交"
+                  onClick={() => openDrawerFor(firstAttention.result_id)}
+                  className="grid size-7 place-items-center rounded-md border border-warn/35 bg-warn/10 text-warn-fg transition-colors hover:bg-warn/15"
+                >
+                  <AlertTriangle className="size-3.5" />
+                </button>
+              </Tip>
             )}
             <Tip content={resultsOpen ? "收起汇总表" : "展开全部节点汇总表"}>
-              <Button
-                size="sm"
-                variant="ghost"
+              <button
+                type="button"
+                aria-label="汇总表"
                 aria-pressed={resultsOpen}
                 onClick={() => setConsoleMode(resultsOpen ? "collapsed" : "compact")}
-                className={cn("h-7 px-2", resultsOpen && "bg-overlay/[.05] text-foreground")}
+                className={cn(
+                  "grid size-7 place-items-center rounded-md border transition-colors",
+                  resultsOpen
+                    ? "border-primary/40 bg-primary/10 text-info"
+                    : "border-border bg-transparent text-muted-foreground hover:border-input hover:bg-overlay/[.04] hover:text-foreground",
+                )}
               >
-                <Table2 />
-                汇总表
-              </Button>
+                <Table2 className="size-3.5" />
+              </button>
             </Tip>
             {resultsOpen && (
               <Tip content={consoleMode === "expanded" ? "恢复紧凑高度" : "展开汇总表高度"}>
@@ -2082,7 +2214,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                   type="button"
                   aria-label={consoleMode === "expanded" ? "恢复结果面板高度" : "展开结果面板"}
                   onClick={() => setConsoleMode(consoleMode === "expanded" ? "compact" : "expanded")}
-                  className="grid size-7 place-items-center rounded-md text-faint hover:bg-overlay/[.05] hover:text-foreground"
+                  className="grid size-7 place-items-center rounded-md border border-border-soft text-faint transition-colors hover:border-input hover:bg-overlay/[.05] hover:text-foreground"
                 >
                   {consoleMode === "expanded" ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
                 </button>

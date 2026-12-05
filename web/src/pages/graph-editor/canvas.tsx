@@ -113,6 +113,14 @@ export function Canvas({
     dy: number;
     x: number;
     y: number;
+    cx: number;
+    cy: number;
+    moved: boolean;
+  }>();
+  const [press, setPress] = useState<{
+    target: Exclude<Selection, undefined>;
+    cx: number;
+    cy: number;
     moved: boolean;
   }>();
   const [link, setLink] = useState<{ from: string; x: number; y: number }>();
@@ -246,10 +254,23 @@ export function Canvas({
     return () => el.removeEventListener("wheel", onWheel);
   }, [zoom]);
 
-  const end = () => {
+  const finishPointer = () => {
     if (pan && !pan.moved) onSelect?.(undefined);
+    if (drag) {
+      if (drag.moved) onMove?.(drag.id, drag.x, drag.y);
+      else onSelect?.({ node: drag.id });
+    }
+    if (press && !press.moved) onSelect?.(press.target);
+    setDrag(undefined);
+    setPress(undefined);
+    setLink(undefined);
+    setPan(undefined);
+  };
+
+  const cancelPointer = () => {
     if (drag && drag.moved) onMove?.(drag.id, drag.x, drag.y);
     setDrag(undefined);
+    setPress(undefined);
     setLink(undefined);
     setPan(undefined);
   };
@@ -272,19 +293,27 @@ export function Canvas({
             return;
           }
           if (drag) {
+            if (!drag.moved && Math.abs(e.clientX - drag.cx) + Math.abs(e.clientY - drag.cy) <= 3) {
+              return;
+            }
             const p = at(e);
             // 允许自由拖到可视画布的上半与左半区域，仅确保渲染坐标保留顶部/左侧边距不跑出画布外。
             const minGraphX = Math.ceil((MARGIN - origin.x) / GRID) * GRID;
             const minGraphY = Math.ceil((MARGIN - origin.y) / GRID) * GRID;
             const x = Math.max(snap(p.x - drag.dx), minGraphX);
             const y = Math.max(snap(p.y - drag.dy), minGraphY);
-            if (x !== drag.x || y !== drag.y) {
+            if (!drag.moved || x !== drag.x || y !== drag.y) {
               setDrag({ ...drag, x, y, moved: true });
+            }
+          } else if (press) {
+            if (!press.moved && Math.abs(e.clientX - press.cx) + Math.abs(e.clientY - press.cy) > 4) {
+              setPress({ ...press, moved: true });
             }
           } else if (link) setLink({ ...link, ...atView(e) });
         }}
-        onPointerUp={end}
-        onPointerLeave={end}
+        onPointerUp={finishPointer}
+        onPointerLeave={cancelPointer}
+        onPointerCancel={cancelPointer}
         // 节点、端口与连线都会阻止冒泡，能到这里的只有空白处：拖动平移，单击取消选中。
         onPointerDown={(e) =>
           e.button === 0 &&
@@ -351,7 +380,9 @@ export function Canvas({
                     className={onConnect ? "pointer-events-auto cursor-pointer" : undefined}
                     onPointerDown={(ev) => {
                       ev.stopPropagation();
-                      onSelect?.({ edge: e.edge_id });
+                      if ((!ev.button || ev.button === 0) && onSelect) {
+                        setPress({ target: { edge: e.edge_id }, cx: ev.clientX ?? 0, cy: ev.clientY ?? 0, moved: false });
+                      }
                     }}
                   >
                     <path d={d} stroke="transparent" strokeWidth={14} fill="none" />
@@ -417,17 +448,36 @@ export function Canvas({
                   )}
                   onPointerDown={(e) => {
                     e.stopPropagation();
+                    if (e.button && e.button !== 0) return;
                     if (onMove) {
                       const p = at(e);
                       const gx = n.x - origin.x;
                       const gy = n.y - origin.y;
-                      setDrag({ id: n.node_id, dx: p.x - gx, dy: p.y - gy, x: gx, y: gy, moved: false });
+                      setDrag({
+                        id: n.node_id,
+                        dx: p.x - gx,
+                        dy: p.y - gy,
+                        x: gx,
+                        y: gy,
+                        cx: e.clientX ?? 0,
+                        cy: e.clientY ?? 0,
+                        moved: false,
+                      });
+                    } else if (onSelect) {
+                      setPress({
+                        target: { node: n.node_id },
+                        cx: e.clientX ?? 0,
+                        cy: e.clientY ?? 0,
+                        moved: false,
+                      });
                     }
-                    onSelect?.({ node: n.node_id });
                   }}
-                  onPointerUp={() =>
-                    link && link.from !== n.node_id && onConnect?.(link.from, n.node_id)
-                  }
+                  onPointerUp={() => {
+                    if (link && link.from !== n.node_id) {
+                      onConnect?.(link.from, n.node_id);
+                      setLink(undefined);
+                    }
+                  }}
                 >
                   {/* 左侧语义色条，一眼区分入口、起点、处理与买卖节点。 */}
                   <span
