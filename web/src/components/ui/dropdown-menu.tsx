@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 
 export const DropdownMenu = DropdownMenuPrimitive.Root;
 export const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
+export const DropdownMenuGroup = DropdownMenuPrimitive.Group;
 
 export function DropdownMenuContent({
   className,
@@ -42,6 +43,18 @@ export function DropdownMenuItem({
         danger && "text-fail-fg focus:bg-destructive/10 focus:text-fail-fg",
         className,
       )}
+      {...props}
+    />
+  );
+}
+
+export function DropdownMenuLabel({
+  className,
+  ...props
+}: ComponentProps<typeof DropdownMenuPrimitive.Label>) {
+  return (
+    <DropdownMenuPrimitive.Label
+      className={cn("px-2.5 py-1 text-2xs font-semibold text-faint", className)}
       {...props}
     />
   );

@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/client";
 import { api, type Definition, type EntryImpact, type Preset, type TrialValue } from "@/api/workbench";
 import { toast } from "@/components/ui/toast";
+import { activateRadixTab } from "@/test/radix";
 
 import { FormulasPage } from "./formulas";
 
@@ -111,11 +112,11 @@ it("支持分类筛选、按输出/参数搜索，以及内置公式只读查阅
   fireEvent.click(screen.getByRole("button", { name: "清空搜索" }));
 
   // 切换到已归档标签页查看归档公式
-  fireEvent.click(screen.getByRole("tab", { name: /已归档/ }));
+  activateRadixTab(screen.getByRole("tab", { name: /已归档/ }));
   expect(screen.getByRole("button", { name: /旧版回撤/ })).toBeInTheDocument();
 
   // 切到内置标签页并复制为新公式（只读说明收进「内置 · 只读」徽标提示，不重复出现第二个复制按钮）
-  fireEvent.click(screen.getByRole("tab", { name: /内置/ }));
+  activateRadixTab(screen.getByRole("tab", { name: /内置/ }));
   fireEvent.click(screen.getByRole("button", { name: /双均线金叉/ }));
   expect(await screen.findByText("内置 · 只读")).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: "复制为新公式" })).toHaveLength(1);
@@ -184,7 +185,7 @@ it("未保存切换时通过 ConfirmDialog 拦截，归档通过更多菜单与 
   await waitFor(() => expect(archiveSpy).toHaveBeenCalledWith(expect.any(String), "f-alpha"));
   // 归档后当前视图自动切换到下一条可用公式，且已归档标签页中可查阅该公式的只读状态
   expect(await screen.findByDisplayValue("成交额排名")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("tab", { name: /已归档/ }));
+  activateRadixTab(screen.getByRole("tab", { name: /已归档/ }));
   fireEvent.click(await screen.findByRole("button", { name: /动量主信号/ }));
   expect(await screen.findByRole("heading", { name: "动量主信号" })).toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "公式名称" })).not.toBeInTheDocument();
@@ -336,7 +337,7 @@ it("展示语法速查浮层、带行列定位的校验错误，并在保存遇�
   expect(await screen.findByText("通达信公式子集速查")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("搜索语法速查"), { target: { value: "CROSS" } });
   expect(screen.getByText("A 在末根上穿 B")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("tab", { name: /字段/ }));
+  activateRadixTab(screen.getByRole("tab", { name: /字段/ }));
   fireEvent.change(screen.getByLabelText("搜索语法速查"), { target: { value: "持仓" } });
   expect(screen.getByText("持仓收益率")).toBeInTheDocument();
 

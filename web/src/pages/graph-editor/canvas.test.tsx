@@ -39,13 +39,13 @@ it("只读画布按外层容器尺寸适应，滚动区因滚动条变化不会�
   });
 
   render(<Canvas graph={GRAPH} kindName={(k) => k} summary={() => ""} selection={undefined} />);
-  const zoom = screen.getByTitle("恢复 100%").textContent;
+  const zoom = screen.getByRole("button", { name: "恢复 100%" }).textContent;
   expect(zoom).not.toBe("100%");
 
   for (let i = 0; i < 6; i++) {
     scrollbar = !scrollbar;
     act(() => callbacks.forEach((cb) => cb([], {} as ResizeObserver)));
-    expect(screen.getByTitle("恢复 100%").textContent).toBe(zoom);
+    expect(screen.getByRole("button", { name: "恢复 100%" }).textContent).toBe(zoom);
   }
 });
 

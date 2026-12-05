@@ -301,7 +301,7 @@ it("服务状态卡支持按需关注筛选并与立即检查联动恢复正常�
   render(<SystemPage />);
   expect(await screen.findByText("2 项需关注")).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "需关注 2" }));
+  fireEvent.click(screen.getByRole("radio", { name: "需关注 2" }));
   expect(screen.getByText("终端未登录")).toBeInTheDocument();
   expect(screen.queryByText("交易日历")).not.toBeInTheDocument();
 

@@ -1,4 +1,8 @@
+/**
+ * 按钮原语：支持 primary / secondary / ghost / danger 变体与 Radix Slot（asChild）多态组合。
+ */
 import { cva, type VariantProps } from "class-variance-authority";
+import { Slot } from "radix-ui";
 import type { ButtonHTMLAttributes } from "react";
 
 import { cn } from "@/lib/utils";
@@ -26,9 +30,13 @@ const button = cva(
 export function Button({
   variant,
   size,
+  asChild = false,
   className,
   type = "button",
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & VariantProps<typeof button>) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & VariantProps<typeof button> & { asChild?: boolean }) {
+  if (asChild) {
+    return <Slot.Root className={cn(button({ variant, size }), className)} {...props} />;
+  }
   return <button type={type} className={cn(button({ variant, size }), className)} {...props} />;
 }

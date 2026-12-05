@@ -16,6 +16,7 @@ import {
 import { LiveProvider } from "@/hooks/use-live";
 import { toast } from "@/components/ui/toast";
 import { fakeEventSource, FakeEventSource } from "@/test/event-source";
+import { activateRadixTab, selectRadixOption } from "@/test/radix";
 import { ApiError } from "@/api/client";
 import { GraphEditor } from "./graph-editor";
 import { RunDetail, WorkflowsPage, type NodeCatalog } from "./workflows";
@@ -232,7 +233,7 @@ it("从历史轮次切换入口时画布、未参与节点和共享结果均取�
   expect(screen.queryByText("候选 3")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /alpha/ }));
   await screen.findByText("原始入口");
-  fireEvent.click(screen.getByRole("button", { name: "编辑图" }));
+  fireEvent.click(screen.getByRole("radio", { name: "编辑图" }));
   await screen.findByText("新版入口");
   fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
   fireEvent.change(screen.getByRole("textbox", { name: "入口名称" }), { target: { value: "正在编辑" } });
@@ -385,9 +386,9 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
   expect(drawer.getByText("（SH600000）")).toBeInTheDocument();
   expect(drawer.getByText("筛选条件（全部满足）")).toBeInTheDocument();
   expect(drawer.getByText("1. 涨幅(5) > 3")).toBeInTheDocument();
-  expect(drawer.getByRole("button", { name: "通过 1" })).toBeInTheDocument();
-  expect(drawer.getByRole("button", { name: "未通过 1" })).toBeInTheDocument();
-  expect(drawer.getByRole("button", { name: "不可计算 0" })).toBeInTheDocument();
+  expect(drawer.getByRole("tab", { name: "通过 1" })).toBeInTheDocument();
+  expect(drawer.getByRole("tab", { name: "未通过 1" })).toBeInTheDocument();
+  expect(drawer.getByRole("tab", { name: "不可计算 0" })).toBeInTheDocument();
   expect(drawer.getByText("条件（全部）")).toBeInTheDocument();
 
   // 在抽屉内切换到下一节点（排序）：展示排序规则（加权）、名次与综合分列、方向与权重提示，不出现“未通过”切页
@@ -397,7 +398,7 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
   expect(drawer.getByText("名次")).toBeInTheDocument();
   expect(drawer.getByText("综合分")).toBeInTheDocument();
   expect(drawer.getByText("↓ 权2")).toBeInTheDocument();
-  expect(drawer.queryByRole("button", { name: /未通过/ })).not.toBeInTheDocument();
+  expect(drawer.queryByRole("tab", { name: /未通过/ })).not.toBeInTheDocument();
 });
 
 it("历史公式快照读取失败时保留原始原因及成员数值", async () => {
@@ -443,7 +444,7 @@ it("翻页读取所选节点的成员，切换结果类别从第一页开始", a
   fireEvent.click(screen.getByRole("button", { name: "下一页" }));
   expect(await screen.findByText("成员101")).toBeInTheDocument();
   expect(screen.queryByText("成员1")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "未通过 1" }));
+  activateRadixTab(screen.getByRole("tab", { name: "未通过 1" }));
   expect(await screen.findByText("成员202")).toBeInTheDocument();
   expect(screen.queryByText("成员101")).not.toBeInTheDocument();
 });
@@ -657,13 +658,13 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
     expect(screen.getByText(`${label.replace("（秒）", "")}须为正整数秒`)).toBeInTheDocument();
     fireEvent.change(input, {target: {value: String(value)}});
   }
-  fireEvent.change(screen.getByLabelText("调度模式"), {target:{value:"daily"}});
+  selectRadixOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日指定时刻");
   fireEvent.change(screen.getByLabelText("每日指定时刻"), {target:{value:"09:35:07"}});
-  fireEvent.change(screen.getByLabelText("调度模式"), {target:{value:"interval"}});
+  selectRadixOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日窗口内固定间隔");
   fireEvent.change(screen.getByLabelText("间隔秒数"), {target:{value:"45"}});
   fireEvent.change(screen.getByLabelText("窗口 2 开始"), {target:{value:"13:01:05"}});
   expect(screen.getByRole("button",{name:"保存为新修订"})).toBeDisabled();
-  const port=screen.getByTitle("拖到来源或持仓建立启动连线");
+  const port=screen.getByLabelText("拖到来源或持仓建立启动连线");
   fireEvent.pointerDown(port);
   fireEvent.pointerUp(screen.getByText("竞价长龙",{exact:true}));
   const confirm = vi.spyOn(window, "confirm");

@@ -25,6 +25,7 @@
   --popover: #ffffff;
   --popover-foreground: #111827;
   --popover-shadow: 0 8px 24px rgb(15 23 42 / 0.14);
+  --scrim: rgb(15 23 42 / 0.42);
   --inset: #f6f8fa;
 
   --primary: #2563eb;
@@ -87,6 +88,7 @@
   --popover: #262d3b;
   --popover-foreground: #eef1f5;
   --popover-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+  --scrim: rgb(0 0 0 / 0.58);
   --inset: #191e28;
 
   --primary: #3b82f6;
@@ -146,6 +148,7 @@
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
+  --color-scrim: var(--scrim);
   --color-inset: var(--inset);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);

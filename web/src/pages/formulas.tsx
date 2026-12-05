@@ -47,6 +47,7 @@ import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -64,10 +65,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { Label as FormLabel } from "@/components/ui/label";
 import { NumberInput } from "@/components/ui/number-input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useCommand } from "@/hooks/use-command";
 import { usePoll, type Poll } from "@/hooks/use-poll";
@@ -363,48 +368,42 @@ export function FormulasPage() {
           />
 
           <div className="flex-none border-b border-border-soft p-2">
-            <div className="grid grid-cols-4 gap-1.5" role="tablist" aria-label="公式分类筛选">
-              {FILTERS.map((key) => {
-                const active = filter === key;
-                const count = counts[key];
-                const meta = FILTER_META[key];
-                const Icon = meta.icon;
-                const tipText =
-                  key === "active"
-                    ? `自定义 ${counts.custom} · 内置 ${counts.builtin}`
-                    : meta.hint;
-                return (
-                  <Tip key={key} content={tipText}>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => selectFilter(key)}
-                      className={cn(
-                        "flex flex-col items-center justify-center gap-0.5 rounded-md border px-1 py-1.5 transition-colors",
-                        active
-                          ? "border-primary/45 bg-primary/[.07] text-foreground ring-1 ring-primary/20 ring-inset"
-                          : "border-border-soft bg-inset/45 text-muted-foreground hover:border-border hover:bg-overlay/[.03] hover:text-foreground",
-                      )}
-                    >
-                      <span className="flex items-center gap-1">
-                        <Icon aria-hidden className={cn("size-3.5", active ? "text-primary" : meta.accent)} />
-                        {initialLoading ? (
-                          <Skeleton className="h-3.5 w-4" />
-                        ) : (
-                          <span className="font-mono text-xs leading-none font-semibold tabular-nums">
-                            {count}
-                          </span>
-                        )}
-                      </span>
-                      <span className={cn("text-[11px] leading-none", active ? "font-medium text-foreground" : "text-muted-foreground")}>
-                        {meta.label}
-                      </span>
-                    </button>
-                  </Tip>
-                );
-              })}
-            </div>
+            <Tabs value={filter} onValueChange={(next) => selectFilter(next as FilterKey)}>
+              <TabsList aria-label="公式分类筛选" className="grid w-full grid-cols-4 gap-1.5 rounded-none bg-transparent p-0">
+                {FILTERS.map((key) => {
+                  const active = filter === key;
+                  const count = counts[key];
+                  const meta = FILTER_META[key];
+                  const Icon = meta.icon;
+                  const tipText =
+                    key === "active"
+                      ? `自定义 ${counts.custom} · 内置 ${counts.builtin}`
+                      : meta.hint;
+                  return (
+                    <Tip key={key} content={tipText}>
+                      <TabsTrigger
+                        value={key}
+                        className="flex flex-col items-center justify-center gap-0.5 rounded-md border border-border-soft bg-inset/45 px-1 py-1.5 text-muted-foreground hover:border-border hover:bg-overlay/[.03] hover:text-foreground data-[state=active]:border-primary/45 data-[state=active]:bg-primary/[.07] data-[state=active]:text-foreground data-[state=active]:ring-1 data-[state=active]:ring-primary/20 data-[state=active]:ring-inset"
+                      >
+                        <span className="flex items-center gap-1">
+                          <Icon aria-hidden className={cn("size-3.5", active ? "text-primary" : meta.accent)} />
+                          {initialLoading ? (
+                            <Skeleton className="h-3.5 w-4" />
+                          ) : (
+                            <span className="font-mono text-xs leading-none font-semibold tabular-nums">
+                              {count}
+                            </span>
+                          )}
+                        </span>
+                        <span className={cn("text-[11px] leading-none", active ? "font-medium text-foreground" : "text-muted-foreground")}>
+                          {meta.label}
+                        </span>
+                      </TabsTrigger>
+                    </Tip>
+                  );
+                })}
+              </TabsList>
+            </Tabs>
 
             {(all.length > 0 || query !== "") && (
               <div className="relative mt-2">
@@ -1137,31 +1136,25 @@ function SyntaxReferencePopover() {
       <PopoverContent align="end" className="flex max-h-[420px] w-[420px] flex-col">
         <div className="flex items-center justify-between gap-2 border-b border-border-soft px-3.5 py-2.5">
           <span className="text-xs font-semibold text-foreground">通达信公式子集速查</span>
-          <div className="flex items-center gap-1" role="tablist" aria-label="语法速查分类">
-            {(
-              [
-                ["functions", `函数 ${FUNCTIONS.length}`],
-                ["fields", `字段 ${FIELDS.length}`],
-                ["syntax", "语法"],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                role="tab"
-                aria-selected={tab === k}
-                onClick={() => setTab(k)}
-                className={cn(
-                  "rounded px-2 py-0.5 text-2xs transition-colors",
-                  tab === k
-                    ? "bg-secondary font-medium text-foreground shadow-[inset_0_0_0_1px_var(--input)]"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <Tabs value={tab} onValueChange={(next) => setTab(next as typeof tab)}>
+            <TabsList aria-label="语法速查分类" className="gap-1 bg-transparent p-0">
+              {(
+                [
+                  ["functions", `函数 ${FUNCTIONS.length}`],
+                  ["fields", `字段 ${FIELDS.length}`],
+                  ["syntax", "语法"],
+                ] as const
+              ).map(([k, label]) => (
+                <TabsTrigger
+                  key={k}
+                  value={k}
+                  className="rounded px-2 py-0.5 text-2xs data-[state=active]:bg-secondary data-[state=active]:ring-input"
+                >
+                  {label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
         </div>
 
         {tab !== "syntax" && (
@@ -1296,15 +1289,17 @@ function ParamRow({
           {p.name}
         </span>
       </Tip>
-      <select
-        aria-label="参数类型"
-        className="h-7 rounded-md border border-input bg-card px-1.5 text-xs"
-        value={p.kind}
-        onChange={(e) => onChange({ kind: e.target.value as Param["kind"] })}
-      >
-        <option value="integer">整数</option>
-        <option value="number">小数</option>
-      </select>
+      <Select value={p.kind} onValueChange={(next) => onChange({ kind: next as Param["kind"] })}>
+        <SelectTrigger size="sm" aria-label="参数类型" className="bg-card">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            <SelectItem value="integer">整数</SelectItem>
+            <SelectItem value="number">小数</SelectItem>
+          </SelectGroup>
+        </SelectContent>
+      </Select>
       {num("default")}
       {num("minimum")}
       {num("maximum")}
@@ -1345,17 +1340,19 @@ function OutRow({
           {o.name}
         </span>
       </Tip>
-      <Tip content={KIND_HINT[o.kind]}>
-        <select
-          aria-label="输出类型"
-          className="h-7 rounded-md border border-input bg-card px-1.5 text-xs"
-          value={o.kind}
-          onChange={(e) => onChange({ kind: e.target.value as Out["kind"] })}
-        >
-          <option value="number">数值</option>
-          <option value="signal">信号</option>
-        </select>
-      </Tip>
+      <Select value={o.kind} onValueChange={(next) => onChange({ kind: next as Out["kind"] })}>
+        <Tip content={KIND_HINT[o.kind]}>
+          <SelectTrigger size="sm" aria-label="输出类型" className="bg-card">
+            <SelectValue />
+          </SelectTrigger>
+        </Tip>
+        <SelectContent>
+          <SelectGroup>
+            <SelectItem value="number">数值</SelectItem>
+            <SelectItem value="signal">信号</SelectItem>
+          </SelectGroup>
+        </SelectContent>
+      </Select>
       <span className="flex h-8 items-center justify-end text-2xs text-faint">{KIND_USAGE[o.kind]}</span>
     </>
   );
@@ -1401,17 +1398,6 @@ function TrialCard({
     return kept.length > 0 ? kept : allOutputNames;
   }, [allOutputNames, selectedOutputs]);
 
-  const toggleOutput = (name: string) => {
-    setSelectedOutputs((prev) => {
-      const current = prev.filter((n) => allOutputNames.includes(n));
-      const base = current.length ? current : allOutputNames;
-      if (base.includes(name)) {
-        return base.length > 1 ? base.filter((n) => n !== name) : base;
-      }
-      return allOutputNames.filter((n) => n === name || base.includes(n));
-    });
-  };
-
   const hasCustomParams = Object.keys(params).length > 0;
   const trialDisabledReason = !/^\d{6}$/.test(code)
     ? "填写 6 位证券代码后试算"
@@ -1421,8 +1407,6 @@ function TrialCard({
         ? "窗口根数需不少于 1"
         : null;
   const valid = trialDisabledReason === null;
-
-  const sel = "h-8 rounded-md border border-input bg-inset px-2 text-xs";
 
   return (
     <Card className="overflow-hidden">
@@ -1460,15 +1444,17 @@ function TrialCard({
           <div className="flex flex-wrap items-end gap-x-3 gap-y-2.5">
             <Field label="证券">
               <span className="flex w-44">
-                <select
-                  aria-label="交易所"
-                  className={cn(sel, "w-[58px] flex-none rounded-r-none border-r-0")}
-                  value={market}
-                  onChange={(e) => setMarket(e.target.value as "SH" | "SZ")}
-                >
-                  <option value="SH">SH</option>
-                  <option value="SZ">SZ</option>
-                </select>
+                <Select value={market} onValueChange={(next) => setMarket(next as "SH" | "SZ")}>
+                  <SelectTrigger aria-label="交易所" className="w-[62px] flex-none rounded-r-none border-r-0 px-2">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="SH">SH</SelectItem>
+                      <SelectItem value="SZ">SZ</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
                 <Input
                   aria-label="试算证券代码"
                   className="min-w-0 flex-1 rounded-l-none font-mono"
@@ -1479,32 +1465,42 @@ function TrialCard({
               </span>
             </Field>
             <Field label="周期">
-              <select
-                aria-label="试算周期"
-                className={cn(sel, "w-24")}
+              <Select
                 value={inputs.period}
-                onChange={(e) => setInputs({ ...inputs, period: e.target.value as InputSpec["period"] })}
+                onValueChange={(next) => setInputs({ ...inputs, period: next as InputSpec["period"] })}
               >
-                {(Object.keys(PERIOD) as InputSpec["period"][]).map((k) => (
-                  <option key={k} value={k}>
-                    {PERIOD[k]}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger aria-label="试算周期" className="w-24">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {(Object.keys(PERIOD) as InputSpec["period"][]).map((k) => (
+                      <SelectItem key={k} value={k}>
+                        {PERIOD[k]}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </Field>
             <Field label="复权">
-              <select
-                aria-label="试算复权"
-                className={cn(sel, "w-24")}
+              <Select
                 value={inputs.adjustment}
-                onChange={(e) => setInputs({ ...inputs, adjustment: e.target.value as InputSpec["adjustment"] })}
+                onValueChange={(next) => setInputs({ ...inputs, adjustment: next as InputSpec["adjustment"] })}
               >
-                {(Object.keys(ADJUST) as InputSpec["adjustment"][]).map((k) => (
-                  <option key={k} value={k}>
-                    {ADJUST[k]}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger aria-label="试算复权" className="w-24">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {(Object.keys(ADJUST) as InputSpec["adjustment"][]).map((k) => (
+                      <SelectItem key={k} value={k}>
+                        {ADJUST[k]}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </Field>
             <Field label="窗口（根）">
               <span className="w-20">
@@ -1516,43 +1512,47 @@ function TrialCard({
                 />
               </span>
             </Field>
-            <label className="flex h-8 cursor-pointer items-center gap-2 text-2xs text-muted-foreground">
-              <input
-                type="checkbox"
+            <FormLabel className="flex h-8 cursor-pointer items-center gap-2 text-2xs font-normal text-muted-foreground">
+              <Checkbox
+                className="size-3.5"
                 checked={inputs.include_in_progress}
-                onChange={(e) => setInputs({ ...inputs, include_in_progress: e.target.checked })}
+                onCheckedChange={(v) => setInputs({ ...inputs, include_in_progress: v === true })}
               />
               含未完成的当前 K 线
-            </label>
+            </FormLabel>
           </div>
 
           {/* 输出勾选芯片 */}
           {allOutputNames.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 border-t border-border-soft pt-3">
               <span className="mr-1 text-2xs text-faint">试算输出</span>
-              {def.outputs.map((o) => {
-                if (!o.name.trim()) return null;
-                const checked = activeOutputs.includes(o.name);
-                return (
-                  <button
-                    key={o.name}
-                    type="button"
-                    aria-pressed={checked}
-                    onClick={() => toggleOutput(o.name)}
-                    className={cn(
-                      "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-2xs transition-colors",
-                      checked
-                        ? "border-primary/45 bg-primary/10 font-medium text-foreground"
-                        : "border-border-soft bg-inset/50 text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <span className="font-mono">{o.name}</span>
-                    <span className={cn("text-[10px]", o.kind === "signal" ? "text-info" : "text-faint")}>
-                      {o.kind === "signal" ? "信号" : "数值"}
-                    </span>
-                  </button>
-                );
-              })}
+              <ToggleGroup
+                type="multiple"
+                aria-label="试算输出选择"
+                value={activeOutputs}
+                onValueChange={(next) => {
+                  if (next.length > 0) {
+                    setSelectedOutputs(allOutputNames.filter((n) => next.includes(n)));
+                  }
+                }}
+                className="flex flex-wrap items-center gap-1.5 rounded-none bg-transparent p-0"
+              >
+                {def.outputs.map((o) => {
+                  if (!o.name.trim()) return null;
+                  return (
+                    <ToggleGroupItem
+                      key={o.name}
+                      value={o.name}
+                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-soft bg-inset/50 px-2.5 text-2xs data-[state=on]:border-primary/45 data-[state=on]:bg-primary/10 data-[state=on]:font-medium data-[state=on]:text-foreground data-[state=on]:ring-0"
+                    >
+                      <span className="font-mono">{o.name}</span>
+                      <span className={cn("text-[10px]", o.kind === "signal" ? "text-info" : "text-faint")}>
+                        {o.kind === "signal" ? "信号" : "数值"}
+                      </span>
+                    </ToggleGroupItem>
+                  );
+                })}
+              </ToggleGroup>
               {allOutputNames.length > 1 && activeOutputs.length < allOutputNames.length && (
                 <button
                   type="button"
@@ -2129,9 +2129,9 @@ function Label({ children }: { children: ReactNode }) {
 
 function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
-    <label className="flex min-w-0 flex-col gap-1">
+    <FormLabel className="flex min-w-0 flex-col gap-1 font-normal">
       <span className="text-2xs text-faint">{label}</span>
       {children}
-    </label>
+    </FormLabel>
   );
 }

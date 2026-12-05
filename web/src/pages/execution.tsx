@@ -35,8 +35,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useCommand } from "@/hooks/use-command";
@@ -362,69 +366,63 @@ export function ExecutionPage() {
           />
 
           <div className="flex-none border-b border-border-soft p-2">
-            <div className="grid grid-cols-4 gap-1.5" role="tablist" aria-label="原单核对状态筛选">
-              {FILTERS.map((f) => {
-                const active = filter === f;
-                const c = counts[f];
-                const meta = FILTER_META[f];
-                const Icon = meta.icon;
-                const hasWarn = (f === "needs_evidence" && (c ?? 0) > 0) || (f === "tracking" && possiblySentCount > 0);
-                const iconAccent = active
-                  ? "text-primary"
-                  : hasWarn
-                    ? "text-warn-fg"
-                    : f === "tracking" && (c ?? 0) > 0
-                      ? "text-info"
-                      : f === "reconciled"
-                        ? "text-ok-fg"
-                        : "text-faint";
-                const tipText =
-                  f === "tracking" && possiblySentCount > 0
-                    ? `${meta.hint} · 其中 ${possiblySentCount} 笔发送结果未知`
-                    : meta.hint;
-                const countLoading =
-                  needsSummary.loading && !needsSummary.data && orders.loading && !orders.data && c === undefined;
+            <Tabs value={filter} onValueChange={(next) => selectFilter(next as FilterKey)}>
+              <TabsList aria-label="原单核对状态筛选" className="grid w-full grid-cols-4 gap-1.5 rounded-none bg-transparent p-0">
+                {FILTERS.map((f) => {
+                  const active = filter === f;
+                  const c = counts[f];
+                  const meta = FILTER_META[f];
+                  const Icon = meta.icon;
+                  const hasWarn = (f === "needs_evidence" && (c ?? 0) > 0) || (f === "tracking" && possiblySentCount > 0);
+                  const iconAccent = active
+                    ? "text-primary"
+                    : hasWarn
+                      ? "text-warn-fg"
+                      : f === "tracking" && (c ?? 0) > 0
+                        ? "text-info"
+                        : f === "reconciled"
+                          ? "text-ok-fg"
+                          : "text-faint";
+                  const tipText =
+                    f === "tracking" && possiblySentCount > 0
+                      ? `${meta.hint} · 其中 ${possiblySentCount} 笔发送结果未知`
+                      : meta.hint;
+                  const countLoading =
+                    needsSummary.loading && !needsSummary.data && orders.loading && !orders.data && c === undefined;
 
-                return (
-                  <Tip key={f} content={tipText}>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => selectFilter(f)}
-                      className={cn(
-                        "relative flex flex-col items-center justify-center gap-0.5 rounded-md border px-1 py-1.5 transition-colors",
-                        active
-                          ? "border-primary/45 bg-primary/[.07] text-foreground ring-1 ring-primary/20 ring-inset"
-                          : "border-border-soft bg-inset/45 text-muted-foreground hover:border-border hover:bg-overlay/[.03] hover:text-foreground",
-                      )}
-                    >
-                      {f === "tracking" && possiblySentCount > 0 && (
-                        <i aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-warn" />
-                      )}
-                      <span className="flex items-center gap-1">
-                        <Icon aria-hidden className={cn("size-3.5", iconAccent)} />
-                        {countLoading ? (
-                          <Skeleton className="h-3.5 w-4" />
-                        ) : (
-                          <span
-                            className={cn(
-                              "font-mono text-xs leading-none font-semibold tabular-nums",
-                              hasWarn && !active ? "text-warn-fg" : "text-foreground",
-                            )}
-                          >
-                            {c ?? "—"}
-                          </span>
+                  return (
+                    <Tip key={f} content={tipText}>
+                      <TabsTrigger
+                        value={f}
+                        className="relative flex flex-col items-center justify-center gap-0.5 rounded-md border border-border-soft bg-inset/45 px-1 py-1.5 text-muted-foreground hover:border-border hover:bg-overlay/[.03] hover:text-foreground data-[state=active]:border-primary/45 data-[state=active]:bg-primary/[.07] data-[state=active]:text-foreground data-[state=active]:ring-1 data-[state=active]:ring-primary/20 data-[state=active]:ring-inset"
+                      >
+                        {f === "tracking" && possiblySentCount > 0 && (
+                          <i aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-warn" />
                         )}
-                      </span>
-                      <span className={cn("text-[11px] leading-none", active ? "font-medium text-foreground" : "text-muted-foreground")}>
-                        {meta.label}
-                      </span>
-                    </button>
-                  </Tip>
-                );
-              })}
-            </div>
+                        <span className="flex items-center gap-1">
+                          <Icon aria-hidden className={cn("size-3.5", iconAccent)} />
+                          {countLoading ? (
+                            <Skeleton className="h-3.5 w-4" />
+                          ) : (
+                            <span
+                              className={cn(
+                                "font-mono text-xs leading-none font-semibold tabular-nums",
+                                hasWarn && !active ? "text-warn-fg" : "text-foreground",
+                              )}
+                            >
+                              {c ?? "—"}
+                            </span>
+                          )}
+                        </span>
+                        <span className={cn("text-[11px] leading-none", active ? "font-medium text-foreground" : "text-muted-foreground")}>
+                          {meta.label}
+                        </span>
+                      </TabsTrigger>
+                    </Tip>
+                  );
+                })}
+              </TabsList>
+            </Tabs>
 
             {(list.length > 0 || search !== "") && (
               <div className="relative mt-2">
@@ -857,19 +855,17 @@ function OrderDetail({
             </b>
             {p && (
               <div className="mt-2">
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-overlay/[.07]">
-                  <div
-                    className={cn(
-                      "h-full rounded-full transition-all",
-                      order.filled_shares >= p.shares
-                        ? "bg-ok"
-                        : p.side === "buy"
-                          ? "bg-buy"
-                          : "bg-sell",
-                    )}
-                    style={{ width: `${fillRatio ?? 0}%` }}
-                  />
-                </div>
+                <Progress
+                  value={fillRatio ?? 0}
+                  aria-label="成交进度"
+                  indicatorClassName={
+                    order.filled_shares >= p.shares
+                      ? "bg-ok"
+                      : p.side === "buy"
+                        ? "bg-buy"
+                        : "bg-sell"
+                  }
+                />
                 <p className="mt-1 font-mono text-[11px] text-faint">
                   计划 {shares(p.shares)} 股
                   {remainingShares !== null && remainingShares > 0 && ` · 未成 ${shares(remainingShares)} 股`}
@@ -1401,24 +1397,22 @@ function EvidenceSheet({
                 <h3 className="text-xs font-semibold text-foreground">1. 凭证事实</h3>
                 <p className="text-2xs text-faint">选择本次券商回报、交割单或终端截图所证明的委托状态</p>
               </div>
-              <div className="grid grid-cols-3 gap-2" role="group" aria-label="凭证事实">
+              <RadioGroup
+                aria-label="凭证事实"
+                value={fact}
+                onValueChange={(next) => setFact(next as EvidenceInput["fact"])}
+                className="grid grid-cols-3 gap-2"
+              >
                 {FACT_ORDER.map((k) => {
                   const meta = FACT_META[k];
                   const active = fact === k;
                   return (
-                    <button
+                    <RadioGroupItem
                       key={k}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setFact(k)}
-                      className={cn(
-                        "flex flex-col rounded-md border px-3 py-2 text-left transition-colors",
-                        active
-                          ? "border-primary bg-primary/8 ring-1 ring-primary/20 ring-inset"
-                          : "border-border-soft bg-inset/40 hover:border-input hover:bg-overlay/[.02]",
-                      )}
+                      value={k}
+                      className="flex flex-col rounded-md border border-border-soft bg-inset/40 px-3 py-2 text-left transition-colors hover:border-input hover:bg-overlay/[.02] data-[state=checked]:border-primary data-[state=checked]:bg-primary/8 data-[state=checked]:ring-1 data-[state=checked]:ring-primary/20 data-[state=checked]:ring-inset"
                     >
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex w-full items-center gap-1.5">
                         <i aria-hidden className={cn("size-1.5 rounded-full", TONE_DOT[meta.tone])} />
                         <span className={cn("text-xs font-medium", active ? "text-foreground" : "text-body")}>
                           {meta.label}
@@ -1426,10 +1420,10 @@ function EvidenceSheet({
                         {active && <Check aria-hidden className="ml-auto size-3.5 text-info" />}
                       </div>
                       <span className="mt-0.5 text-[11px] leading-snug text-faint">{meta.desc}</span>
-                    </button>
+                    </RadioGroupItem>
                   );
                 })}
-              </div>
+              </RadioGroup>
             </div>
 
             {/* 区块 2：凭证基础信息 */}
@@ -1650,10 +1644,10 @@ function EvidenceSheet({
 
 function Field({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
   return (
-    <label className={cn("flex min-w-0 flex-col gap-1", className)}>
+    <Label className={cn("flex min-w-0 flex-col gap-1 font-normal", className)}>
       <span className="text-2xs text-faint">{label}</span>
       {children}
-    </label>
+    </Label>
   );
 }
 

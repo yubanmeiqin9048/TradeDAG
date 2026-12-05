@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-React + TypeScript + Tailwind CSS + Radix UI / shadcn 风格原语组件（`Dialog`、`AlertDialog`、`Sheet`、`Popover`、`DropdownMenu`、`Tooltip`、`Toast`、`Banner`、`Skeleton`、`EmptyState` 等）。Vite 构建到 `web/static`，由 FastAPI 同源托管于 `http://127.0.0.1:8765`；只允许本机回环同源访问。
+React + TypeScript + Tailwind CSS + 全面接入的 Radix UI / shadcn 风格原语组件（`Dialog`、`AlertDialog`、`Sheet`、`Popover`、`DropdownMenu`、`Select`、`Checkbox`、`Switch`、`RadioGroup`、`Tabs`、`ToggleGroup`、`Collapsible`、`Progress`、`Separator`、`Label`、`Slot`、`Tooltip`、`Toast`，搭配 `Banner`、`Skeleton`、`EmptyState` 等；全站统一语义令牌，不直接使用原生 `<select>`、`<input type="checkbox">`、`<details>`、`title` 与 `window.confirm`）。Vite 构建到 `web/static`，由 FastAPI 同源托管于 `http://127.0.0.1:8765`；只允许本机回环同源访问。
 
 ## Users
 

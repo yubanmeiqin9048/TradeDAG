@@ -11,7 +11,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useCommand } from "@/hooks/use-command";
@@ -20,8 +23,8 @@ import { beijingDateTime, beijingTime } from "@/lib/format";
 import { SERVICE_STATE } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
-const SELECT_CLASS =
-  "h-8 w-full min-w-0 rounded-md border border-input bg-inset px-2.5 text-xs text-foreground transition-colors focus-visible:border-primary focus-visible:outline-none disabled:opacity-45";
+/** Radix Select 不接受空字符串选项值，用哨兵值表示清空可选下拉项。 */
+const EMPTY_CHOICE = "__empty__";
 
 export function TerminalSettings({ onStateChange }: { onStateChange?: () => void } = {}) {
   const poll = usePoll((signal) => api.terminal(signal), []);
@@ -206,29 +209,32 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
           {/* 插件选择与兼容信息 */}
           <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/50 p-3">
             <div className="grid grid-cols-[76px_1fr] items-center gap-2.5">
-              <label className="text-2xs font-medium text-muted-foreground" htmlFor="terminal-plugin">
-                终端插件
-              </label>
-              <select
-                id="terminal-plugin"
-                className={SELECT_CLASS}
-                value={draft.plugin_id}
+              <Label htmlFor="terminal-plugin">终端插件</Label>
+              <Select
+                value={draft.plugin_id || undefined}
                 disabled={locked}
-                onChange={(event) => {
+                onValueChange={(next) => {
                   save.reset();
-                  setDraft(initialize(event.target.value));
+                  setDraft(initialize(next));
                 }}
               >
-                {!view.plugins.some((p) => p.plugin_id === draft.plugin_id) && (
-                  <option value={draft.plugin_id}>{draft.plugin_id}（未找到）</option>
-                )}
-                {view.plugins.map((p) => (
-                  <option key={p.plugin_id} value={p.plugin_id} disabled={!p.available}>
-                    {p.name} · {p.version ?? "版本未知"}
-                    {p.available ? "" : "（不可用）"}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id="terminal-plugin" aria-label="终端插件">
+                  <SelectValue placeholder="请选择终端插件" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {draft.plugin_id && !view.plugins.some((p) => p.plugin_id === draft.plugin_id) && (
+                      <SelectItem value={draft.plugin_id}>{draft.plugin_id}（未找到）</SelectItem>
+                    )}
+                    {view.plugins.map((p) => (
+                      <SelectItem key={p.plugin_id} value={p.plugin_id} disabled={!p.available}>
+                        {p.name} · {p.version ?? "版本未知"}
+                        {p.available ? "" : "（不可用）"}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </div>
 
             {plugin?.available && (
@@ -272,9 +278,9 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
                     <div key={field.key} className="flex flex-col gap-1">
                       <div className="grid grid-cols-[88px_1fr] items-center gap-2.5">
                         <div className="flex min-w-0 items-center gap-1">
-                          <label htmlFor={id} className="truncate text-2xs font-medium text-body">
+                          <Label htmlFor={id} className="truncate text-body">
                             {field.label}
-                          </label>
+                          </Label>
                           {field.required && (
                             <span className="flex-none text-2xs text-fail-fg" aria-hidden>
                               *
@@ -283,34 +289,39 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
                         </div>
                         {field.kind === "boolean" ? (
                           <div className="flex h-8 items-center gap-2 rounded-md border border-border-soft bg-inset/60 px-2.5">
-                            <input
+                            <Switch
                               id={id}
-                              type="checkbox"
-                              className="size-4 accent-primary"
+                              size="sm"
+                              aria-label={field.label}
                               checked={value === true}
                               disabled={locked}
-                              onChange={(e) => update(field.key, e.target.checked)}
+                              onCheckedChange={(checked) => update(field.key, checked)}
                             />
                             <span className="text-2xs text-muted-foreground">
                               {value === true ? "已开启" : "未开启"}
                             </span>
                           </div>
                         ) : field.kind === "choice" ? (
-                          <select
-                            id={id}
-                            className={SELECT_CLASS}
+                          <Select
                             required={field.required}
                             disabled={locked}
-                            value={String(value ?? "")}
-                            onChange={(e) => update(field.key, e.target.value || undefined)}
+                            value={value ? String(value) : field.required ? undefined : EMPTY_CHOICE}
+                            onValueChange={(next) => update(field.key, next === EMPTY_CHOICE ? undefined : next)}
                           >
-                            <option value="">请选择</option>
-                            {field.choices.map((choice) => (
-                              <option key={choice} value={choice}>
-                                {choice}
-                              </option>
-                            ))}
-                          </select>
+                            <SelectTrigger id={id} aria-label={field.label}>
+                              <SelectValue placeholder="请选择" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectGroup>
+                                {!field.required && <SelectItem value={EMPTY_CHOICE}>请选择</SelectItem>}
+                                {field.choices.map((choice) => (
+                                  <SelectItem key={choice} value={choice}>
+                                    {choice}
+                                  </SelectItem>
+                                ))}
+                              </SelectGroup>
+                            </SelectContent>
+                          </Select>
                         ) : (
                           <Input
                             id={id}

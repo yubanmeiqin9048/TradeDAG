@@ -67,6 +67,8 @@ import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -84,10 +86,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Progress } from "@/components/ui/progress";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
@@ -452,15 +458,14 @@ function WorkflowSwitcher({
           count={filtered.length}
         />
         {archivedCount > 0 && (
-          <label className="flex cursor-pointer items-center gap-2 border-t px-3 py-2 text-2xs text-faint hover:text-muted-foreground">
-            <input
-              type="checkbox"
-              className="accent-[var(--primary)]"
+          <Label className="flex cursor-pointer items-center gap-2 border-t px-3 py-2 text-2xs font-normal text-faint hover:text-muted-foreground">
+            <Checkbox
+              className="size-3.5"
               checked={showArchived}
-              onChange={(e) => onShowArchived(e.target.checked)}
+              onCheckedChange={(v) => onShowArchived(v === true)}
             />
             显示已归档（{archivedCount}）
-          </label>
+          </Label>
         )}
       </PopoverContent>
     </Popover>
@@ -516,7 +521,7 @@ function WorkflowFormDialog({
             }
           }}
         >
-          <label className="flex flex-col gap-1.5">
+          <Label className="flex flex-col gap-1.5 font-normal">
             <span className="text-2xs font-medium text-muted-foreground">工作流名称</span>
             <Input
               autoFocus
@@ -524,7 +529,7 @@ function WorkflowFormDialog({
               onChange={(e) => setName(e.target.value)}
               placeholder="如 竞价龙头"
             />
-          </label>
+          </Label>
           <ErrorBanner error={save.error} />
           <DialogFooter>
             <Button variant="ghost" disabled={save.pending} onClick={() => onOpenChange(false)}>
@@ -580,24 +585,31 @@ function MoreMenu({
   );
 }
 
-/** 顶栏中部的模式切换：运行（画布 + 结果 + 入口与轮次）与编辑图。 */
+/** 顶栏中部的模式切换（基于 Radix ToggleGroup）：运行（画布 + 结果 + 入口与轮次）与编辑图。 */
 function ModeSwitch({ editing, disabled, onRun, onEdit }: {
   editing: boolean;
   disabled: boolean;
   onRun: () => void;
   onEdit: () => void;
 }) {
-  const item = "flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-3.5";
-  const on = "bg-card text-foreground shadow-[0_1px_2px_rgb(15_23_42/.08)] ring-1 ring-border";
+  const item = "flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-medium [&_svg]:size-3.5 data-[state=on]:shadow-xs data-[state=on]:ring-border";
   return (
-    <div role="group" aria-label="工作室模式" className="flex items-center gap-0.5 rounded-lg bg-overlay/[.05] p-0.5">
-      <button type="button" aria-pressed={!editing} className={cn(item, !editing && on)} onClick={onRun}>
+    <ToggleGroup
+      type="single"
+      aria-label="工作室模式"
+      value={editing ? "edit" : "run"}
+      onValueChange={(next) => {
+        if (next === "run" && editing) onRun();
+        if (next === "edit" && !editing) onEdit();
+      }}
+    >
+      <ToggleGroupItem value="run" className={item}>
         <Activity />运行
-      </button>
-      <button type="button" aria-pressed={editing} disabled={disabled && !editing} className={cn(item, editing && on)} onClick={onEdit}>
+      </ToggleGroupItem>
+      <ToggleGroupItem value="edit" disabled={disabled && !editing} className={item}>
         <Pencil />编辑图
-      </button>
-    </div>
+      </ToggleGroupItem>
+    </ToggleGroup>
   );
 }
 
@@ -967,22 +979,25 @@ function WorkflowStudio({
                 aside={runs.data && `读取于 ${beijingTime(runs.data.refreshed_at)}`}
               />
               {(entries.data?.total ?? 0) > 1 && (
-                <div role="group" aria-label="按入口筛选轮次" className="flex flex-none flex-wrap gap-1 border-b border-border-soft px-3 pb-2.5">
+                <ToggleGroup
+                  type="single"
+                  aria-label="按入口筛选轮次"
+                  value={entryFilter ?? "__all__"}
+                  onValueChange={(next) => {
+                    if (next) setEntryFilter(next === "__all__" ? undefined : next);
+                  }}
+                  className="flex flex-none flex-wrap gap-1 rounded-none border-b border-border-soft bg-transparent px-3 pt-0 pb-2.5"
+                >
                   {[{ entry_id: undefined, name: "全部" }, ...entryList].map((e) => (
-                    <button
+                    <ToggleGroupItem
                       key={e.entry_id ?? "all"}
-                      type="button"
-                      aria-pressed={entryFilter === e.entry_id}
-                      onClick={() => setEntryFilter(e.entry_id)}
-                      className={cn(
-                        "h-6 rounded-full border px-2.5 text-2xs text-muted-foreground transition-colors hover:text-foreground",
-                        entryFilter === e.entry_id && "border-primary/40 bg-primary/10 font-medium text-info",
-                      )}
+                      value={e.entry_id ?? "__all__"}
+                      className="h-6 rounded-full border border-border px-2.5 text-2xs data-[state=on]:border-primary/40 data-[state=on]:bg-primary/10 data-[state=on]:text-info data-[state=on]:ring-0"
                     >
                       {e.name}
-                    </button>
+                    </ToggleGroupItem>
                   ))}
-                </div>
+                </ToggleGroup>
               )}
               {runs.loading && !runs.data ? (
                 <div className="space-y-2 px-3.5 py-3">
@@ -1308,11 +1323,12 @@ function EntryCard({ wf, entry, refresh, onRun, className }: {
     <section
       aria-label={entry.name}
       className={cn(
-        "rounded-lg border bg-card px-3 py-2 shadow-[0_1px_2px_rgb(15_23_42/.04)] transition-colors hover:border-input",
+        "rounded-lg border bg-card px-3 py-2 shadow-xs transition-colors hover:border-input",
         className,
       )}
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <Collapsible open={expanded} onOpenChange={setExpanded}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <KindIcon kind="trigger" className="size-5 rounded" />
@@ -1342,16 +1358,16 @@ function EntryCard({ wf, entry, refresh, onRun, className }: {
               </button>
             )}
             {entry.latest_skip && (
-              <button
-                type="button"
-                aria-expanded={expanded}
-                onClick={() => setExpanded(!expanded)}
-                className="inline-flex items-center gap-0.5 text-warn-fg hover:underline"
-              >
-                跳过 {entry.skip_count} 次 · 最近 {beijingTime(entry.latest_skip.scheduled_at)}
-                {" "}{skipReason(entry.latest_skip)}
-                <ChevronRight aria-hidden className={cn("size-3 transition-transform", expanded && "rotate-90")} />
-              </button>
+              <CollapsibleTrigger asChild>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-0.5 text-warn-fg hover:underline"
+                >
+                  跳过 {entry.skip_count} 次 · 最近 {beijingTime(entry.latest_skip.scheduled_at)}
+                  {" "}{skipReason(entry.latest_skip)}
+                  <ChevronRight aria-hidden className={cn("size-3 transition-transform", expanded && "rotate-90")} />
+                </button>
+              </CollapsibleTrigger>
             )}
           </div>
         </div>
@@ -1404,11 +1420,10 @@ function EntryCard({ wf, entry, refresh, onRun, className }: {
         </div>
       </div>
 
-      {expanded && (
-        <div className="mt-2">
+        <CollapsibleContent className="mt-2">
           <SkipHistory id={id} entry={entry} onOpenDrawer={() => setSkipDrawerOpen(true)} />
-        </div>
-      )}
+        </CollapsibleContent>
+      </Collapsible>
       {original && !trigger.pending && <p className="mt-1.5 text-2xs text-faint">原修订 {original.revision}</p>}
       {busyRunId && <Button size="sm" className="mt-1.5" onClick={() => go(id, busyRunId)}>查看活动轮次</Button>}
       <ErrorBanner error={action.error ?? authorization.error ?? trigger.error} className="mt-2" />
@@ -2112,12 +2127,12 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
           </button>
           {list.length > 0 && (
             <div className="flex flex-none items-center gap-1.5">
-              <span className="h-1.5 w-11 overflow-hidden rounded-full bg-slot">
-                <i
-                  className={cn("block h-full rounded-full transition-all", ok === list.length ? "bg-ok" : "bg-primary")}
-                  style={{ width: `${pct}%` }}
-                />
-              </span>
+              <Progress
+                value={pct}
+                aria-label="管线节点完成进度"
+                className="w-11 bg-slot"
+                indicatorClassName={ok === list.length ? "bg-ok" : "bg-primary"}
+              />
               <span className="font-mono text-2xs text-muted-foreground tabular-nums">{ok}/{list.length}</span>
             </div>
           )}
@@ -2782,25 +2797,23 @@ function Members({
         )}
       >
         {!inDrawer && <span className="text-xs font-semibold text-foreground">{title} · 成员</span>}
-        <div role="group" className={cn("flex items-center gap-0.5 rounded-lg bg-overlay/[.055] p-0.5", !inDrawer && "ml-1")}>
-          {tabs.map((r) => (
-            <button
-              key={String(r)}
-              aria-pressed={kind === r}
-              onClick={() => {
-                setKind(r);
-                setOffset(0);
-                setSearch("");
-              }}
-              className={cn(
-                "h-6 rounded-md px-2.5 text-2xs text-muted-foreground transition-all hover:text-foreground",
-                kind === r && "bg-card font-medium text-foreground shadow-xs ring-1 ring-border",
-              )}
-            >
-              {memberTabLabel(nodeKind, r, result)}
-            </button>
-          ))}
-        </div>
+        <Tabs
+          value={kind}
+          onValueChange={(next) => {
+            setKind(next as "members" | "rejected-members" | "skipped-members");
+            setOffset(0);
+            setSearch("");
+          }}
+          className={cn(!inDrawer && "ml-1")}
+        >
+          <TabsList aria-label="成员分类">
+            {tabs.map((r) => (
+              <TabsTrigger key={r} value={r} className="h-6 py-0">
+                {memberTabLabel(nodeKind, r, result)}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
         <div className="ml-auto flex items-center gap-2">
           {rawList.length > 5 && (
             <div className="relative w-44">

@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { useState } from "react";
 
 import { emptyUse, type NodeConfig } from "@/lib/graph";
+import { selectRadixOption } from "@/test/radix";
 import { NodeForm, type Catalog } from "./node-form";
 
 const catalog: Catalog = {
@@ -28,7 +29,7 @@ it("一个条件内各输出分别设置阈值和范围，保留参数及组合�
   fireEvent.click(screen.getByLabelText("DEA"));
   fireEvent.click(screen.getByLabelText("柱值"));
   fireEvent.click(within(screen.getByRole("radiogroup", { name: "输出组合" })).getByRole("radio", { name: "任一满足" }));
-  fireEvent.change(screen.getByLabelText("DEA 比较符"), { target: { value: "le" } });
+  selectRadixOption(screen.getByRole("combobox", { name: "DEA 比较符" }), /小于等于/);
   fireEvent.change(screen.getByLabelText("DEA 阈值"), { target: { value: "5" } });
   expect(saved!).toMatchObject({
     kind: "filter", combine: "any", conditions: [{
@@ -90,7 +91,7 @@ it("保存后重开保留各输出规则，切换公式时清除旧规则", () =
   render(<Editor config={JSON.parse(persisted)} />);
   expect(screen.getByLabelText("DIF 下限")).toHaveValue("-2");
   expect(screen.getByLabelText("DEA 阈值")).toHaveValue("5");
-  fireEvent.change(screen.getByLabelText("公式"), { target: { value: "other" } });
+  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), "另一公式");
   expect(saved).toMatchObject({ conditions: [{
     use: { formula_id: "other", outputs: ["DIF"], parameters: { N: 12 } },
     comparisons: { DIF: { operator: "gt", threshold: 0, upper: null } },

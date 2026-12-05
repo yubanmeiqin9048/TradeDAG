@@ -33,6 +33,7 @@ import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useCommand } from "@/hooks/use-command";
@@ -482,17 +483,14 @@ export function GraphEditor({
                   </div>
                   {node.config.kind !== "trigger" && (
                     <Tip content="停用的节点在轮次中记为已停用">
-                      <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-2xs text-muted-foreground">
-                        <input
-                          type="checkbox"
-                          className="peer sr-only"
+                      <span className="inline-flex shrink-0 items-center">
+                        <Switch
+                          size="sm"
+                          aria-label="启用节点"
                           checked={node.enabled}
-                          onChange={(e) =>
-                            putNode(node.node_id, { enabled: e.target.checked })
-                          }
+                          onCheckedChange={(checked) => putNode(node.node_id, { enabled: checked })}
                         />
-                        <span className="relative h-4 w-7 rounded-full bg-input transition-colors after:absolute after:top-0.5 after:left-0.5 after:size-3 after:rounded-full after:bg-card after:shadow-sm after:transition-transform after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-3 peer-focus-visible:ring-1 peer-focus-visible:ring-ring" />
-                      </label>
+                      </span>
                     </Tip>
                   )}
                   <Tip content="删除节点（Delete）">

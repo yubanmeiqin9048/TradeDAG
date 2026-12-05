@@ -33,6 +33,7 @@ import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -563,67 +564,70 @@ export function PendingPage({ planId }: { planId?: string }) {
           )}
         </Card>
 
-        <Card aria-label="最近失效计划" className="flex flex-none flex-col overflow-hidden">
-          <CardHeader
-            className={cn(!expiredOpen && "border-b-0")}
-            title={
-              <>
-                最近失效计划
-                <Count value={closed.length} />
-              </>
-            }
-            hint="已过期、已取消或因故失效，无需处理，仅供查阅"
-            aside={
-              <div className="flex items-center gap-2">
-                <span>读取于 {beijingTime(d.expired.data?.refreshed_at)}</span>
-                <Tip content={expiredOpen ? "收起失效计划列表" : "展开查看最近失效计划"}>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={expiredOpen ? "收起失效计划" : "展开失效计划"}
-                    aria-expanded={expiredOpen}
-                    onClick={() => setExpiredOpen((open) => !open)}
-                    className="h-6 gap-1 px-2"
-                  >
-                    <span>{expiredOpen ? "收起" : "展开"}</span>
-                    {expiredOpen ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-                  </Button>
-                </Tip>
-              </div>
-            }
-          />
-          {expiredOpen &&
-            (d.expired.loading && !d.expired.data ? (
-              <div className="flex flex-col gap-2 px-4 py-3">
-                <Skeleton className="h-7 w-full" />
-                <Skeleton className="h-7 w-full" />
-              </div>
-            ) : closed.length ? (
-              <table className="w-full table-fixed border-collapse text-xs">
-                <colgroup>
-                  <col className="w-[82px]" />
-                  <col className="w-[148px]" />
-                  <col className="w-[34%]" />
-                  <col />
-                  <col className="w-[152px]" />
-                </colgroup>
-                <tbody>
-                  {closed.map((item) => (
-                    <ClosedRow
-                      key={item.id}
-                      plan={item.plan}
-                      now={now}
-                      selected={current?.id === item.id}
-                      onSelect={() => setSelection({ id: item.id, plan: item.plan })}
-                      unitName={unitName}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <EmptyState compact title="近期没有失效计划" description="已过期或手动取消的固定计划会留档于此" className="py-5" />
-            ))}
-        </Card>
+        <Collapsible open={expiredOpen} onOpenChange={setExpiredOpen} asChild>
+          <Card aria-label="最近失效计划" className="flex flex-none flex-col overflow-hidden">
+            <CardHeader
+              className={cn(!expiredOpen && "border-b-0")}
+              title={
+                <>
+                  最近失效计划
+                  <Count value={closed.length} />
+                </>
+              }
+              hint="已过期、已取消或因故失效，无需处理，仅供查阅"
+              aside={
+                <div className="flex items-center gap-2">
+                  <span>读取于 {beijingTime(d.expired.data?.refreshed_at)}</span>
+                  <Tip content={expiredOpen ? "收起失效计划列表" : "展开查看最近失效计划"}>
+                    <CollapsibleTrigger asChild>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={expiredOpen ? "收起失效计划" : "展开失效计划"}
+                        className="h-6 gap-1 px-2"
+                      >
+                        <span>{expiredOpen ? "收起" : "展开"}</span>
+                        {expiredOpen ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                      </Button>
+                    </CollapsibleTrigger>
+                  </Tip>
+                </div>
+              }
+            />
+            <CollapsibleContent>
+              {d.expired.loading && !d.expired.data ? (
+                <div className="flex flex-col gap-2 px-4 py-3">
+                  <Skeleton className="h-7 w-full" />
+                  <Skeleton className="h-7 w-full" />
+                </div>
+              ) : closed.length ? (
+                <table className="w-full table-fixed border-collapse text-xs">
+                  <colgroup>
+                    <col className="w-[82px]" />
+                    <col className="w-[148px]" />
+                    <col className="w-[34%]" />
+                    <col />
+                    <col className="w-[152px]" />
+                  </colgroup>
+                  <tbody>
+                    {closed.map((item) => (
+                      <ClosedRow
+                        key={item.id}
+                        plan={item.plan}
+                        now={now}
+                        selected={current?.id === item.id}
+                        onSelect={() => setSelection({ id: item.id, plan: item.plan })}
+                        unitName={unitName}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <EmptyState compact title="近期没有失效计划" description="已过期或手动取消的固定计划会留档于此" className="py-5" />
+              )}
+            </CollapsibleContent>
+          </Card>
+        </Collapsible>
 
         <div className="grid flex-none grid-cols-[1.55fr_1fr] gap-4">
           <Card className="flex flex-col overflow-hidden">

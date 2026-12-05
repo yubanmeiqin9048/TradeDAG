@@ -22,6 +22,8 @@ import {
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { Separator } from "@/components/ui/separator";
+import { Tip } from "@/components/ui/tooltip";
 import { connectionKind, isTerminal, type Graph } from "@/lib/graph";
 import type { Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -500,37 +502,43 @@ export function Canvas({
                     </span>
                   </span>
                   {res && (
-                    <span
-                      className="pointer-events-none absolute -top-2.5 right-2 flex items-center gap-1"
-                      title={res.title}
-                    >
-                      {res.count && (
-                        <span className="rounded-[5px] border bg-card px-1.5 font-mono text-2xs leading-[18px] text-body shadow-xs tabular-nums">
-                          {res.count}
+                    <Tip content={res.title}>
+                      <span
+                        className={cn(
+                          "absolute -top-2.5 right-2 flex items-center gap-1",
+                          !res.title && "pointer-events-none",
+                        )}
+                      >
+                        {res.count && (
+                          <span className="rounded-[5px] border bg-card px-1.5 font-mono text-2xs leading-[18px] text-body shadow-xs tabular-nums">
+                            {res.count}
+                          </span>
+                        )}
+                        {/* 徽标底色半透明，垫一层卡片底色，避免连线和点阵透出来。 */}
+                        <span className="rounded-[5px] bg-card shadow-xs">
+                          <Badge tone={res.tone} dot={res.tone === "live"}>
+                            {res.label}
+                          </Badge>
                         </span>
-                      )}
-                      {/* 徽标底色半透明，垫一层卡片底色，避免连线和点阵透出来。 */}
-                      <span className="rounded-[5px] bg-card shadow-xs">
-                        <Badge tone={res.tone} dot={res.tone === "live"}>
-                          {res.label}
-                        </Badge>
                       </span>
-                    </span>
+                    </Tip>
                   )}
                   {!onConnect && !isTerminal(kind) && (
                     <span className="absolute top-1/2 -right-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 border-input bg-card" />
                   )}
                   {onConnect && !isTerminal(kind) && (
-                    <span
-                      title={kind === "trigger" ? "拖到来源或持仓建立启动连线" : "拖到下游节点建立数据连线"}
-                      // 与查看模式的端口同一外观，悬停时放大并变为主色；伪元素扩大可点区域。
-                      className="absolute top-1/2 -right-[5px] size-2.5 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-input bg-card transition-transform before:absolute before:-inset-2 before:content-[''] hover:scale-150 hover:border-primary hover:bg-primary"
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        const p = atView(e);
-                        setLink({ from: n.node_id, x: p.x, y: p.y });
-                      }}
-                    />
+                    <Tip content={kind === "trigger" ? "拖到来源或持仓建立启动连线" : "拖到下游节点建立数据连线"}>
+                      <span
+                        aria-label={kind === "trigger" ? "拖到来源或持仓建立启动连线" : "拖到下游节点建立数据连线"}
+                        // 与查看模式的端口同一外观，悬停时放大并变为主色；伪元素扩大可点区域。
+                        className="absolute top-1/2 -right-[5px] size-2.5 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-input bg-card transition-transform before:absolute before:-inset-2 before:content-[''] hover:scale-150 hover:border-primary hover:bg-primary"
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          const p = atView(e);
+                          setLink({ from: n.node_id, x: p.x, y: p.y });
+                        }}
+                      />
+                    </Tip>
                   )}
                 </div>
               );
@@ -547,45 +555,50 @@ export function Canvas({
         )}
       </div>
       <div className="absolute right-4 bottom-4 flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-popover backdrop-blur-md">
-        <button
-          type="button"
-          aria-label="缩小"
-          title="缩小（Ctrl+滚轮）"
-          className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-overlay/5 hover:text-foreground disabled:opacity-40"
-          disabled={zoom <= MIN_ZOOM}
-          onClick={() => zoomAt(zoom / 1.2)}
-        >
-          <Minus className="size-3.5" />
-        </button>
-        <button
-          type="button"
-          title="恢复 100%"
-          className="h-7 w-12 rounded-md font-mono text-2xs text-body tabular-nums hover:bg-overlay/5"
-          onClick={() => zoomAt(1)}
-        >
-          {Math.round(zoom * 100)}%
-        </button>
-        <button
-          type="button"
-          aria-label="放大"
-          title="放大（Ctrl+滚轮）"
-          className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-overlay/5 hover:text-foreground disabled:opacity-40"
-          disabled={zoom >= MAX_ZOOM}
-          onClick={() => zoomAt(zoom * 1.2)}
-        >
-          <Plus className="size-3.5" />
-        </button>
-        <span className="mx-0.5 h-4 w-px bg-border" aria-hidden />
-        <button
-          type="button"
-          title="适应窗口：把整张图收进视口"
-          className="flex h-7 items-center gap-1 rounded-md px-2 text-2xs text-muted-foreground hover:bg-overlay/5 hover:text-foreground disabled:opacity-40"
-          disabled={!graph.nodes.length}
-          onClick={() => ((manualZoom.current = false), fit())}
-        >
-          <Maximize className="size-3" />
-          适应
-        </button>
+        <Tip content="缩小（Ctrl+滚轮）">
+          <button
+            type="button"
+            aria-label="缩小"
+            className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-overlay/5 hover:text-foreground disabled:opacity-40"
+            disabled={zoom <= MIN_ZOOM}
+            onClick={() => zoomAt(zoom / 1.2)}
+          >
+            <Minus className="size-3.5" />
+          </button>
+        </Tip>
+        <Tip content="恢复 100%">
+          <button
+            type="button"
+            aria-label="恢复 100%"
+            className="h-7 w-12 rounded-md font-mono text-2xs text-body tabular-nums hover:bg-overlay/5"
+            onClick={() => zoomAt(1)}
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+        </Tip>
+        <Tip content="放大（Ctrl+滚轮）">
+          <button
+            type="button"
+            aria-label="放大"
+            className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-overlay/5 hover:text-foreground disabled:opacity-40"
+            disabled={zoom >= MAX_ZOOM}
+            onClick={() => zoomAt(zoom * 1.2)}
+          >
+            <Plus className="size-3.5" />
+          </button>
+        </Tip>
+        <Separator orientation="vertical" className="mx-0.5" />
+        <Tip content="适应窗口：把整张图收进视口">
+          <button
+            type="button"
+            className="flex h-7 items-center gap-1 rounded-md px-2 text-2xs text-muted-foreground hover:bg-overlay/5 hover:text-foreground disabled:opacity-40"
+            disabled={!graph.nodes.length}
+            onClick={() => ((manualZoom.current = false), fit())}
+          >
+            <Maximize className="size-3" />
+            适应
+          </button>
+        </Tip>
       </div>
     </div>
   );

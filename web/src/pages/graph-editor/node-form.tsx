@@ -8,7 +8,6 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
-  ChevronDown,
   ChevronRight,
   Clock,
   Layers,
@@ -21,8 +20,20 @@ import { useState, type ReactNode } from "react";
 import type { Definition, Strategy, Unit } from "@/api/workbench";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { NumberInput } from "@/components/ui/number-input";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import {
+  Select as SelectPrimitive,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Tip } from "@/components/ui/tooltip";
 import { yuan } from "@/lib/format";
 import {
@@ -49,9 +60,6 @@ type Of<K extends NodeConfig["kind"]> = Extract<NodeConfig, { kind: K }>;
 type Cond = Of<"filter">["conditions"][number];
 type Pricing = TradeRule["pricing"];
 type Mode = Pricing["mode"];
-
-const SELECT =
-  "h-8 w-full min-w-0 appearance-none rounded-md border border-input bg-card pr-7 pl-2.5 text-xs text-foreground transition-colors hover:border-muted-foreground/45 focus-visible:border-primary focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-45";
 
 const OPS: [Comparison["operator"], string][] = [
   ["gt", "大于 (>)"],
@@ -177,37 +185,31 @@ export function Select<T extends string>({
   disabled?: boolean;
 }) {
   return (
-    <div className="relative min-w-0">
-      <select
-        className={SELECT}
-        aria-label={ariaLabel}
-        value={value}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value as T)}
-      >
-        {placeholder && (
-          <option value="" disabled>
-            {placeholder}
-          </option>
-        )}
-        {value && !options.some(([v]) => v === value) && (
-          <option value={value}>{value}（不可用）</option>
-        )}
-        {options.map(([v, label]) => (
-          <option key={v} value={v}>
-            {label}
-          </option>
-        ))}
-      </select>
-      <ChevronDown
-        aria-hidden
-        className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-faint"
-      />
-    </div>
+    <SelectPrimitive
+      value={value || undefined}
+      disabled={disabled}
+      onValueChange={(next) => onChange(next as T)}
+    >
+      <SelectTrigger aria-label={ariaLabel} className="bg-card">
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          {value && !options.some(([v]) => v === value) && (
+            <SelectItem value={value}>{value}（不可用）</SelectItem>
+          )}
+          {options.map(([v, label]) => (
+            <SelectItem key={v} value={v}>
+              {label}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </SelectPrimitive>
   );
 }
 
-/** 互斥小选项：圆角滑槽 + 卡片高光态，一眼看全、一次点击。 */
+/** 互斥小选项（基于 Radix RadioGroup）：圆角滑槽 + 卡片高光态，支持方向键漫游。 */
 export function Segmented<T extends string>({
   value,
   options,
@@ -222,33 +224,23 @@ export function Segmented<T extends string>({
   label?: string;
 }) {
   return (
-    <div
-      role="radiogroup"
+    <RadioGroup
       aria-label={label}
+      value={value}
+      disabled={disabled}
+      onValueChange={(next) => onChange(next as T)}
       className="grid h-8 min-w-0 auto-cols-fr grid-flow-col gap-0.5 rounded-lg bg-overlay/[.06] p-0.5"
     >
-      {options.map(([v, text]) => {
-        const on = v === value;
-        return (
-          <button
-            key={v}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            disabled={disabled}
-            className={cn(
-              "min-w-0 truncate rounded-md px-2 text-2xs transition-all focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-45",
-              on
-                ? "bg-card font-medium text-foreground shadow-xs ring-1 ring-border"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-            onClick={() => onChange(v)}
-          >
-            {text}
-          </button>
-        );
-      })}
-    </div>
+      {options.map(([v, text]) => (
+        <RadioGroupItem
+          key={v}
+          value={v}
+          className="min-w-0 truncate rounded-md px-2 text-2xs text-muted-foreground transition-all hover:text-foreground data-[state=checked]:bg-card data-[state=checked]:font-medium data-[state=checked]:text-foreground data-[state=checked]:shadow-xs data-[state=checked]:ring-1 data-[state=checked]:ring-border"
+        >
+          {text}
+        </RadioGroupItem>
+      ))}
+    </RadioGroup>
   );
 }
 
@@ -268,36 +260,34 @@ function Check({
 }) {
   if (chip) {
     return (
-      <label
+      <Label
         className={cn(
-          "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors select-none has-disabled:opacity-45",
+          "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-normal transition-colors has-disabled:opacity-45",
           checked
             ? "border-primary/40 bg-primary/10 font-medium text-info"
             : "border-border-soft bg-card text-body hover:border-input",
         )}
       >
-        <input
-          type="checkbox"
-          className="size-3.5 accent-[var(--primary)]"
+        <Checkbox
+          className="size-3.5"
           checked={checked}
           disabled={disabled}
-          onChange={(e) => onChange(e.target.checked)}
+          onCheckedChange={(v) => onChange(v === true)}
         />
         {label}
-      </label>
+      </Label>
     );
   }
   return (
-    <label className="flex cursor-pointer items-center gap-2 text-xs text-body select-none has-disabled:opacity-45">
-      <input
-        type="checkbox"
-        className="size-3.5 accent-[var(--primary)]"
+    <Label className="flex cursor-pointer items-center gap-2 text-xs font-normal text-body has-disabled:opacity-45">
+      <Checkbox
+        className="size-3.5"
         checked={checked}
         disabled={disabled}
-        onChange={(e) => onChange(e.target.checked)}
+        onCheckedChange={(v) => onChange(v === true)}
       />
       {label}
-    </label>
+    </Label>
   );
 }
 
@@ -351,7 +341,9 @@ function Item({
   children: ReactNode;
 }) {
   return (
-    <div
+    <Collapsible
+      open={open}
+      onOpenChange={onToggle}
       className={cn(
         "overflow-hidden rounded-xl border transition-all",
         open
@@ -360,35 +352,35 @@ function Item({
       )}
     >
       <div className={cn("flex min-h-9 items-center gap-1 pr-1.5", open && "bg-inset/40")}>
-        <button
-          type="button"
-          aria-expanded={open}
-          className="flex min-h-9 min-w-0 flex-1 items-center gap-2 pl-2.5 text-left focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-          onClick={onToggle}
-        >
-          <ChevronRight
-            className={cn(
-              "size-3.5 shrink-0 text-faint transition-transform",
-              open && "rotate-90 text-foreground",
-            )}
-          />
-          <span
-            className={cn(
-              "grid size-5 shrink-0 place-items-center rounded-md font-mono text-[10px] font-semibold",
-              open ? "bg-primary/14 text-info" : "bg-overlay/[.06] text-muted-foreground",
-            )}
+        <CollapsibleTrigger asChild>
+          <button
+            type="button"
+            className="flex min-h-9 min-w-0 flex-1 items-center gap-2 pl-2.5 text-left focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
           >
-            {index + 1}
-          </span>
-          <span className="shrink-0 text-xs font-medium text-foreground">{title}</span>
-          {!open && (
-            <Tip content={summary}>
-              <span className="min-w-0 truncate rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-                {summary}
-              </span>
-            </Tip>
-          )}
-        </button>
+            <ChevronRight
+              className={cn(
+                "size-3.5 shrink-0 text-faint transition-transform",
+                open && "rotate-90 text-foreground",
+              )}
+            />
+            <span
+              className={cn(
+                "grid size-5 shrink-0 place-items-center rounded-md font-mono text-[10px] font-semibold",
+                open ? "bg-primary/14 text-info" : "bg-overlay/[.06] text-muted-foreground",
+              )}
+            >
+              {index + 1}
+            </span>
+            <span className="shrink-0 text-xs font-medium text-foreground">{title}</span>
+            {!open && (
+              <Tip content={summary}>
+                <span className="min-w-0 truncate rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
+                  {summary}
+                </span>
+              </Tip>
+            )}
+          </button>
+        </CollapsibleTrigger>
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {onMoveUp && (
             <Tip content="上移优先级">
@@ -428,12 +420,10 @@ function Item({
           )}
         </div>
       </div>
-      {open && (
-        <div className="flex flex-col gap-3 border-t border-border-soft p-3">
-          {children}
-        </div>
-      )}
-    </div>
+      <CollapsibleContent className="flex flex-col gap-3 border-t border-border-soft p-3">
+        {children}
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -507,41 +497,35 @@ function ScheduleForm({
   return (
     <Section title="触发调度" aside={scheduleSummary(schedule)}>
       <Field label="调度模式" hint="自动触发使用北京时间和沪深交易日历">
-        <div className="relative">
-          <select
-            className={SELECT}
-            aria-label="调度模式"
-            value={schedule.mode}
-            onChange={(e) => {
-              switch (e.target.value) {
-                case "manual":
-                  change({ mode: "manual" });
-                  break;
-                case "daily":
-                  change({ mode: "daily", at: "09:30:00" });
-                  break;
-                case "interval":
-                  change({
-                    mode: "interval",
-                    seconds: 30,
-                    windows: [
-                      { start: "09:30:00", end: "11:30:00" },
-                      { start: "13:00:00", end: "15:00:00" },
-                    ],
-                  });
-                  break;
-              }
-            }}
-          >
-            <option value="manual">仅手动</option>
-            <option value="daily">交易日指定时刻</option>
-            <option value="interval">交易日窗口内固定间隔</option>
-          </select>
-          <ChevronDown
-            aria-hidden
-            className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-faint"
-          />
-        </div>
+        <Select
+          ariaLabel="调度模式"
+          value={schedule.mode}
+          options={[
+            ["manual", "仅手动"],
+            ["daily", "交易日指定时刻"],
+            ["interval", "交易日窗口内固定间隔"],
+          ]}
+          onChange={(mode) => {
+            switch (mode) {
+              case "manual":
+                change({ mode: "manual" });
+                break;
+              case "daily":
+                change({ mode: "daily", at: "09:30:00" });
+                break;
+              case "interval":
+                change({
+                  mode: "interval",
+                  seconds: 30,
+                  windows: [
+                    { start: "09:30:00", end: "11:30:00" },
+                    { start: "13:00:00", end: "15:00:00" },
+                  ],
+                });
+                break;
+            }
+          }}
+        />
       </Field>
 
       {schedule.mode === "daily" && (
@@ -746,25 +730,25 @@ export function NodeForm({
               {units.map((u) => {
                 const checked = c.unit_ids.includes(u.unit_id);
                 return (
-                  <label
+                  <Label
                     key={u.unit_id}
                     className={cn(
-                      "flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-xs transition-colors",
+                      "flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-xs font-normal transition-colors",
                       checked
                         ? "border-primary/35 bg-primary/[.07]"
                         : "border-border-soft bg-card hover:border-input",
                     )}
                   >
-                    <input
-                      type="checkbox"
-                      className="size-3.5 accent-[var(--primary)]"
+                    <Checkbox
+                      className="size-3.5"
                       checked={checked}
-                      onChange={(e) =>
+                      onCheckedChange={(v) =>
                         onChange({
                           ...c,
-                          unit_ids: e.target.checked
-                            ? [...c.unit_ids, u.unit_id]
-                            : c.unit_ids.filter((x) => x !== u.unit_id),
+                          unit_ids:
+                            v === true
+                              ? [...c.unit_ids, u.unit_id]
+                              : c.unit_ids.filter((x) => x !== u.unit_id),
                         })
                       }
                     />
@@ -777,7 +761,7 @@ export function NodeForm({
                       </span>
                     </span>
                     {u.archived && <Badge>已归档</Badge>}
-                  </label>
+                  </Label>
                 );
               })}
             </div>
@@ -1445,20 +1429,25 @@ function FormulaPicker({
         </div>
       )}
 
-      <details className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35">
-        <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2.5 py-2 text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground [&::-webkit-details-marker]:hidden">
-          <ChevronRight className="size-3 shrink-0 transition-transform group-open:rotate-90" />
-          <SlidersHorizontal aria-hidden className="size-3 shrink-0 text-faint" />
-          <span className="font-medium">K 线输入</span>
-          <span className="ml-auto flex min-w-0 items-center gap-1 truncate font-mono text-[10.5px] text-faint">
-            <span className="rounded bg-card px-1 py-0.5">{nameOf(PERIODS, inputs.period)}</span>
-            <span className="rounded bg-card px-1 py-0.5">{nameOf(ADJUST, inputs.adjustment)}</span>
-            <span className="rounded bg-card px-1 py-0.5">
-              {inputs.window} 根{inputs.include_in_progress ? " · 含当前" : ""}
+      <Collapsible className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35">
+        <CollapsibleTrigger asChild>
+          <button
+            type="button"
+            className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-2 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground"
+          >
+            <ChevronRight className="size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90" />
+            <SlidersHorizontal aria-hidden className="size-3 shrink-0 text-faint" />
+            <span className="font-medium">K 线输入</span>
+            <span className="ml-auto flex min-w-0 items-center gap-1 truncate font-mono text-[10.5px] text-faint">
+              <span className="rounded bg-card px-1 py-0.5">{nameOf(PERIODS, inputs.period)}</span>
+              <span className="rounded bg-card px-1 py-0.5">{nameOf(ADJUST, inputs.adjustment)}</span>
+              <span className="rounded bg-card px-1 py-0.5">
+                {inputs.window} 根{inputs.include_in_progress ? " · 含当前" : ""}
+              </span>
             </span>
-          </span>
-        </summary>
-        <div className="flex flex-col gap-2.5 border-t border-border-soft bg-card p-2.5">
+          </button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="flex flex-col gap-2.5 border-t border-border-soft bg-card p-2.5">
           <div className="grid grid-cols-2 gap-2">
             <Field label="周期">
               <Select
@@ -1490,8 +1479,8 @@ function FormulaPicker({
             checked={inputs.include_in_progress}
             onChange={(include_in_progress) => setInputs({ include_in_progress })}
           />
-        </div>
-      </details>
+        </CollapsibleContent>
+      </Collapsible>
     </div>
   );
 }
@@ -1544,25 +1533,24 @@ function RuleForm({
             const checked = item.id === "continuous" || !!rule[item.id];
             const disabled = item.id === "continuous" || book;
             return (
-              <label
+              <Label
                 key={item.id}
                 className={cn(
-                  "flex cursor-pointer items-start gap-2.5 rounded-lg border px-2.5 py-2 text-xs transition-colors",
+                  "flex cursor-pointer items-start gap-2.5 rounded-lg border px-2.5 py-2 text-xs font-normal transition-colors",
                   checked
                     ? "border-primary/30 bg-primary/[.05]"
                     : "border-border-soft bg-card hover:border-input",
                   disabled && "cursor-default opacity-75",
                 )}
               >
-                <input
-                  type="checkbox"
+                <Checkbox
                   aria-label={item.label}
-                  className="mt-0.5 size-3.5 accent-[var(--primary)]"
+                  className="mt-0.5 size-3.5"
                   checked={checked}
                   disabled={disabled}
-                  onChange={(e) => {
+                  onCheckedChange={(v) => {
                     if (item.id !== "continuous") {
-                      onChange({ ...rule, [item.id]: e.target.checked });
+                      onChange({ ...rule, [item.id]: v === true });
                     }
                   }}
                 />
@@ -1573,7 +1561,7 @@ function RuleForm({
                   </span>
                   <span className="mt-0.5 block text-2xs text-faint">{item.note}</span>
                 </span>
-              </label>
+              </Label>
             );
           })}
         </div>

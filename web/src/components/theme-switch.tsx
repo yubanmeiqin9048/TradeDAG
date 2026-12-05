@@ -1,8 +1,9 @@
 /**
- * 主题切换：浅色 / 深色 / 跟随系统三段按钮，当前项以 aria-pressed 标明。
+ * 主题切换（基于 Radix ToggleGroup）：浅色 / 深色 / 跟随系统三段单选，支持方向键漫游焦点。
  */
 import { Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
 
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import type { ThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -23,27 +24,27 @@ export function ThemeSwitch({
   className?: string;
 }) {
   return (
-    <div role="group" aria-label="界面主题" className={cn("grid grid-cols-3 gap-0.5 rounded-md border bg-inset p-0.5", className)}>
-      {OPTIONS.map(({ value: option, label, title, icon: Icon }) => {
-        const on = option === value;
-        return (
-          <Tip key={option} content={title}>
-            <button
-              type="button"
-              aria-label={title}
-              aria-pressed={on}
-              onClick={() => onChange(option)}
-              className={cn(
-                "flex h-6 items-center justify-center gap-1 rounded text-2xs text-muted-foreground transition-colors hover:text-foreground",
-                on && "bg-card font-medium text-foreground ring-1 ring-border-soft",
-              )}
-            >
-              <Icon className="size-3" strokeWidth={1.8} />
-              {label}
-            </button>
-          </Tip>
-        );
-      })}
-    </div>
+    <ToggleGroup
+      type="single"
+      aria-label="界面主题"
+      value={value}
+      onValueChange={(next) => {
+        if (next) onChange(next as ThemePreference);
+      }}
+      className={cn("grid grid-cols-3 gap-0.5 rounded-md border bg-inset p-0.5", className)}
+    >
+      {OPTIONS.map(({ value: option, label, title, icon: Icon }) => (
+        <Tip key={option} content={title}>
+          <ToggleGroupItem
+            value={option}
+            aria-label={title}
+            className="flex h-6 items-center justify-center gap-1 rounded px-0 py-0 text-2xs"
+          >
+            <Icon className="size-3" strokeWidth={1.8} />
+            {label}
+          </ToggleGroupItem>
+        </Tip>
+      ))}
+    </ToggleGroup>
   );
 }

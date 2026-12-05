@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useCommand, type Command } from "@/hooks/use-command";
@@ -151,7 +152,8 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
             <Badge tone={sessionTone} dot>
               {sessionLabel}
             </Badge>
-            <span className="border-l pl-2.5 text-2xs text-muted-foreground">{DATE.format(now)}</span>
+            <Separator orientation="vertical" className="h-3.5" />
+            <span className="text-2xs text-muted-foreground">{DATE.format(now)}</span>
           </div>
           <div className="ml-auto flex items-center whitespace-nowrap">
             <ServiceStatusStrip
@@ -160,7 +162,8 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
               onRefreshStatus={handleRefreshStatus}
               route={route}
             />
-            <span className="ml-3 flex items-baseline gap-1.5 border-l pl-3.5">
+            <Separator orientation="vertical" className="mx-3 h-4" />
+            <span className="flex items-baseline gap-1.5">
               <span className="text-2xs text-faint">北京时间</span>
               <b className="font-mono text-[13.5px] font-semibold tracking-wide">
                 {beijingTime(new Date(now).toISOString())}
@@ -235,7 +238,8 @@ function ServiceStatusStrip({
   return (
     <>
       {status.data?.map((service, i) => (
-        <span key={service.service} className={cn("flex items-center", i > 0 && "border-l pl-1.5", i > 0 && "ml-1.5")}>
+        <span key={service.service} className="flex items-center">
+          {i > 0 && <Separator orientation="vertical" className="mx-1.5 h-3.5" />}
           <ServiceStatusPopoverItem
             service={service}
             pollError={status.error?.problem.message}

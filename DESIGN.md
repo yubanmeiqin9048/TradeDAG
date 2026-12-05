@@ -4,7 +4,7 @@
 
 ## 主题
 
-- 侧栏底部「外观」三段按钮：浅色 / 深色 / 系统（使用 `Tip` 替代原生 `title`）。默认跟随系统（`prefers-color-scheme`），系统变化时实时切换；无法探测时回退深色。
+- 侧栏底部「外观」三段按钮：浅色 / 深色 / 系统（基于 Radix `ToggleGroup` 单选，并使用 `Tip` 替代原生 `title`）。默认跟随系统（`prefers-color-scheme`），系统变化时实时切换；无法探测时回退深色。
 - 偏好存于 `localStorage` 的 `workbench.theme`（`light` / `dark`，跟随系统时不存），多个标签页同步。
 - 深色由 `<html class="dark">` 启用，同时设置 `color-scheme`。`web/public/theme-init.js` 在首屏前同步应用，避免闪烁；后端 CSP 禁止内联脚本，所以不能内联。规则与 `web/src/lib/theme.ts` 保持一致。
 - 组件只用语义令牌，不写死十六进制颜色、`white/` `black/` 叠加或 Tailwind 调色板色号。悬停与表头的淡叠加用 `bg-overlay/[.02]`～`/5`（浅色为深色叠加，深色为白色叠加）。
@@ -28,13 +28,16 @@
 
 ## 交互原语与信息载体（web/src/components/ui/）
 
-基于既有 `radix-ui` 统一封装高频交互载体，保持深浅主题一致与键盘可访问性：
+基于既有 `radix-ui` 统一封装前端全部交互原语与表单控件，保持深浅主题一致（含语义遮罩令牌 `--scrim`）与完整键盘可访问性：
 
-- **模态弹窗（`Dialog`）**：承载新建、重命名、复制等轻量表单，避免内联表单顶跳主视图布局。
-- **确认弹窗（`AlertDialog` / `ConfirmDialog`）**：替代浏览器原生 `window.confirm`，用于归档、授权提交、放弃未保存修改等高风险或不可逆操作，不阻塞倒计时与 SSE 事件流，并按 `default | warn | danger` 区分风险语义（`Button` 配套 `danger` 变体）。
-- **右侧抽屉（`Sheet`）**：承载宽表与二级明细（如工作流节点结果与成员明细、触发入口完整跳过历史），在不丢失画布或主队列上下文的前提下提供宽屏阅读空间。
-- **浮层与菜单（`Popover` / `DropdownMenu`）**：用于带搜索的工作流切换器、编排指南及「更多」操作菜单（危险项与普通项用分隔线区分），替代手写绝对定位浮层。
-- **气泡提示（`Tooltip` / `Tip`）**：替代原生 HTML `title`，用于完整编号、节点摘要、公式原始值与筛选条件明细；在未包裹全局 `TooltipProvider` 的独立单测中自动补齐 Provider。
+- **模态弹窗（`Dialog`）**：承载新建、重命名、复制、隔离恢复等轻量表单，避免内联表单顶跳主视图布局。
+- **确认弹窗（`AlertDialog` / `ConfirmDialog`）**：替代浏览器原生 `window.confirm`，用于归档、授权提交、放弃未保存修改等高风险或不可逆操作，不阻塞倒计时与 SSE 事件流，并按 `default | warn | danger` 区分风险语义（`Button` 配套 `danger` 变体，并基于 Radix `Slot` 支持 `asChild` 多态组合）。
+- **右侧抽屉（`Sheet`）**：承载宽表与二级明细（如工作流节点结果与成员明细、触发入口完整跳过历史、资产归属、补录证据），在不丢失画布或主队列上下文的前提下提供宽屏阅读空间。
+- **浮层与菜单（`Popover` / `DropdownMenu`）**：用于工作流切换器、公式编辑器补全浮层（`PopoverAnchor` 锚定光标）、编排指南、保存影响胶囊、顶栏服务状态详情及「更多」操作菜单（危险项与普通项用分隔线区分），替代手写绝对定位浮层。
+- **下拉选择与表单原语（`Select` / `Checkbox` / `Switch` / `RadioGroup` / `Label`）**：全面替代原生 `<select>`、`<input type="checkbox">`、手写切换开关与手写单选组，用于节点配置表单、公式试算与类型选择、终端插件与参数、资产归属、资金分配方式与凭证事实卡片。
+- **标签页与切换组（`Tabs` / `ToggleGroup`）**：替代手写 `role="tablist"` 与 `aria-pressed` 按钮组，用于原单与公式分类筛选、语法速查分类、节点成员分类、外观三段切换、工作流运行/编辑模式切换、轮次入口筛选、试算多输出芯片及服务状态过滤。
+- **折叠与状态展示（`Collapsible` / `Progress` / `Separator`）**：替代原生 `<details>`、手写 `aria-expanded` 折叠块、手写进度条与手写垂直分隔线，用于失效计划、K 线输入、筛选/排序规则卡片、跳过历史、成交进度、管线完成进度及顶栏/画布工具条分隔。
+- **气泡提示（`Tooltip` / `Tip`）**：全面替代原生 HTML `title`（含画布端口与缩放工具条），用于完整编号、节点摘要、公式原始值与筛选条件明细；在未包裹全局 `TooltipProvider` 的独立单测中自动补齐 Provider。
 - **提示条与横幅（`Toast` / `Banner` / `ErrorBanner`）**：右下角 `Toast` 仅用于保存、授权、触发、复制等轻量瞬时回执；交易失败、表单错误与 `commit_unknown` 必须留在页面内联 `Banner` / `ErrorBanner` 中，不得依赖自动消失的提示条。
 - **加载与空态（`Skeleton` / `EmptyState`）**：加载期使用结构化骨架屏减少高度跳动；无数据与读取失败视觉分离，空态给出温和图标与下一步操作入口。
 

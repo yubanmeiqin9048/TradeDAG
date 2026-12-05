@@ -48,8 +48,10 @@ import {
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useCommand } from "@/hooks/use-command";
 import { usePoll, type Poll } from "@/hooks/use-poll";
@@ -326,9 +328,9 @@ function ConnectionRow({
           }
         }}
       >
-        <label htmlFor={`ep-${view.connection_id}`} className="text-2xs font-medium text-muted-foreground">
+        <Label htmlFor={`ep-${view.connection_id}`}>
           {field}
-        </label>
+        </Label>
         <Input
           id={`ep-${view.connection_id}`}
           className="font-mono"
@@ -401,9 +403,9 @@ function ConnectionRow({
               }
             }}
           >
-            <label htmlFor="cr-gushi" className="text-2xs font-medium text-muted-foreground">
+            <Label htmlFor="cr-gushi">
               凭据
-            </label>
+            </Label>
             <div className="relative flex items-center">
               <Input
                 id="cr-gushi"
@@ -530,32 +532,25 @@ function ServiceHealthCard({
         aside={
           <div className="flex items-center gap-1.5">
             {attentionCount > 0 && (
-              <div className="flex items-center rounded-md border border-border-soft bg-inset p-0.5">
-                <button
-                  type="button"
-                  aria-pressed={filter === "all"}
-                  onClick={() => onFilterChange("all")}
-                  className={cn(
-                    "rounded px-1.5 py-0.5 text-2xs transition-colors",
-                    filter === "all" ? "bg-card font-medium text-foreground" : "text-faint hover:text-foreground",
-                  )}
-                >
+              <ToggleGroup
+                type="single"
+                aria-label="服务状态筛选"
+                value={filter}
+                onValueChange={(next) => {
+                  if (next) onFilterChange(next as "all" | "attention");
+                }}
+                className="rounded-md border border-border-soft bg-inset p-0.5"
+              >
+                <ToggleGroupItem value="all" className="rounded px-1.5 py-0.5 text-2xs data-[state=on]:ring-0">
                   全部
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={filter === "attention"}
-                  onClick={() => onFilterChange("attention")}
-                  className={cn(
-                    "rounded px-1.5 py-0.5 text-2xs transition-colors",
-                    filter === "attention"
-                      ? "bg-warn/15 font-medium text-warn-fg"
-                      : "text-faint hover:text-foreground",
-                  )}
+                </ToggleGroupItem>
+                <ToggleGroupItem
+                  value="attention"
+                  className="rounded px-1.5 py-0.5 text-2xs data-[state=on]:bg-warn/15 data-[state=on]:text-warn-fg data-[state=on]:ring-0"
                 >
                   需关注 {attentionCount}
-                </button>
-              </div>
+                </ToggleGroupItem>
+              </ToggleGroup>
             )}
             <Button
               size="sm"
@@ -987,9 +982,9 @@ function RestoreBackupDialog({
             if (result) onRestored(result);
           }}
         >
-          <label htmlFor="restore-target-dir" className="text-2xs font-medium text-body">
+          <Label htmlFor="restore-target-dir" className="text-body">
             目标空目录
-          </label>
+          </Label>
           <Input
             id="restore-target-dir"
             autoFocus

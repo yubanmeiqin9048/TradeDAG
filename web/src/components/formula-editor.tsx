@@ -15,6 +15,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import {
   analyzeFormula,
   completionContext,
@@ -398,10 +399,26 @@ export function FormulaEditor({
             setPopup(null);
           }}
         />
-        {showing && popupPos && (
-          <div
-            className="absolute z-20 w-72 overflow-hidden rounded-md border border-input bg-popover text-xs shadow-popover"
-            style={{ top: popupPos.top, left: popupPos.left }}
+        <Popover open={showing && !!popupPos} modal={false}>
+          {popupPos && (
+            <PopoverAnchor asChild>
+              <span
+                aria-hidden
+                className="pointer-events-none absolute size-0"
+                style={{ top: popupPos.top, left: popupPos.left }}
+              />
+            </PopoverAnchor>
+          )}
+          <PopoverContent
+            side="bottom"
+            align="start"
+            sideOffset={0}
+            onOpenAutoFocus={(event) => event.preventDefault()}
+            onCloseAutoFocus={(event) => event.preventDefault()}
+            onInteractOutside={(event) => {
+              if (event.target === areaRef.current) event.preventDefault();
+            }}
+            className="w-72 border-input text-xs"
           >
             <ul id={listId} role="listbox" aria-label="补全候选" className="m-0 max-h-56 list-none overflow-y-auto p-1">
               {items.map((item, index) => (
@@ -429,8 +446,8 @@ export function FormulaEditor({
               ))}
             </ul>
             {activeItem && <div className="border-t border-border-soft px-2.5 py-1.5 text-2xs text-faint">{activeItem.detail}</div>}
-          </div>
-        )}
+          </PopoverContent>
+        </Popover>
       </div>
       <div
         id={statusId}

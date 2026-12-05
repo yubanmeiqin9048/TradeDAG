@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { toast } from "@/components/ui/toast";
 
 import { TerminalSettings } from "./terminal-settings";
+import { selectRadixOption } from "@/test/radix";
 
 afterEach(() => {
   cleanup();
@@ -83,12 +84,12 @@ it("按插件字段保存类型与默认值，保存后提示重启并禁止重�
     }),
   );
   render(<TerminalSettings />);
-  fireEvent.change(await screen.findByLabelText("终端插件"), { target: { value: "demo" } });
+  selectRadixOption(await screen.findByRole("combobox", { name: "终端插件" }), /示例终端/);
   expect(screen.getByText("版本 3.4.5 · 接口 2 兼容")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("账号"), { target: { value: "0007" } });
   fireEvent.change(screen.getByLabelText("次数"), { target: { value: "3" } });
-  fireEvent.click(screen.getByLabelText("启用"));
-  fireEvent.change(screen.getByLabelText("模式"), { target: { value: "B" } });
+  fireEvent.click(screen.getByRole("switch", { name: "启用" }));
+  selectRadixOption(screen.getByRole("combobox", { name: "模式" }), "B");
   fireEvent.click(screen.getByRole("button", { name: "保存终端配置" }));
   await waitFor(() =>
     expect(sent).toEqual([{ plugin_id: "demo", values: { account: "0007", count: 3, enabled: true, mode: "B" } }]),

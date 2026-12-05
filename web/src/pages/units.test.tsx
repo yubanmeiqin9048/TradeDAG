@@ -86,7 +86,7 @@ it("A 股交易费用说明四项口径、展示精确试算并按新字段保�
   expect(screen.getByText("13.00 元")).toBeInTheDocument();
   expect(screen.getByText("38.00 元")).toBeInTheDocument();
   // 切换至 1 万元触发最低佣金 5 元：买入 5.10，卖出 10.10
-  fireEvent.click(screen.getByRole("button", { name: "1 万元" }));
+  fireEvent.click(screen.getByRole("radio", { name: "1 万元" }));
   expect(screen.getByText("5.10 元")).toBeInTheDocument();
   expect(screen.getByText("10.10 元")).toBeInTheDocument();
 
@@ -179,7 +179,7 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
   const createDialog = within(await screen.findByRole("dialog"));
   fireEvent.change(createDialog.getByLabelText("单元名称"), { target: { value: "趋势轮动" } });
   fireEvent.change(createDialog.getByLabelText("持股名额上限"), { target: { value: "8" } });
-  fireEvent.click(createDialog.getByRole("button", { name: /按剩余名额/ }));
+  fireEvent.click(createDialog.getByRole("radio", { name: /按剩余名额/ }));
   fireEvent.click(createDialog.getByRole("button", { name: "创建单元" }));
 
   await waitFor(() =>

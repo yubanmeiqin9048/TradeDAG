@@ -41,6 +41,7 @@ import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -58,10 +59,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
@@ -452,15 +457,14 @@ export function UnitsPage() {
                 </div>
               )}
               {archivedCount > 0 && (
-                <label className="flex cursor-pointer items-center gap-1.5 text-2xs text-muted-foreground select-none">
-                  <input
-                    type="checkbox"
+                <Label className="flex cursor-pointer items-center gap-1.5 text-2xs font-normal text-muted-foreground">
+                  <Checkbox
+                    className="size-3.5"
                     checked={showArchived}
-                    onChange={(e) => setShowArchived(e.target.checked)}
-                    className="accent-primary"
+                    onCheckedChange={(v) => setShowArchived(v === true)}
                   />
                   <span>显示已归档单元（{archivedCount}）</span>
-                </label>
+                </Label>
               )}
             </div>
           )}
@@ -954,22 +958,20 @@ function ConfigForm({
 
       <div className="flex flex-col gap-1.5">
         <span className="text-2xs font-medium text-muted-foreground">资金分配方式</span>
-        <div className="grid grid-cols-2 gap-2.5">
+        <RadioGroup
+          aria-label="资金分配方式"
+          value={allocation}
+          onValueChange={(next) => setAllocation(next as UnitConfig["allocation"])}
+          className="grid grid-cols-2 gap-2.5"
+        >
           {(Object.keys(ALLOCATION_META) as UnitConfig["allocation"][]).map((k) => {
             const active = allocation === k;
             const meta = ALLOCATION_META[k];
             return (
-              <button
+              <RadioGroupItem
                 key={k}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setAllocation(k)}
-                className={cn(
-                  "flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors",
-                  active
-                    ? "border-primary/50 bg-primary/8 shadow-[inset_0_0_0_1px_var(--primary)]"
-                    : "border-border bg-inset/50 hover:border-input hover:bg-overlay/[.03]",
-                )}
+                value={k}
+                className="flex flex-col items-start gap-1 rounded-lg border border-border bg-inset/50 p-3 text-left transition-colors hover:border-input hover:bg-overlay/[.03] data-[state=checked]:border-primary/50 data-[state=checked]:bg-primary/8 data-[state=checked]:shadow-[inset_0_0_0_1px_var(--primary)]"
               >
                 <div className="flex w-full items-center justify-between gap-2">
                   <span className={cn("text-xs font-semibold", active ? "text-info" : "text-foreground")}>
@@ -978,10 +980,10 @@ function ConfigForm({
                   {active && <Check aria-hidden className="size-3.5 text-info" />}
                 </div>
                 <span className="text-2xs leading-relaxed text-faint">{meta.desc}</span>
-              </button>
+              </RadioGroupItem>
             );
           })}
-        </div>
+        </RadioGroup>
       </div>
 
       {!valid && (name !== "" || max !== "") && (
@@ -1660,18 +1662,20 @@ function AllocationWorkflow({
               )}
             </div>
           ) : (
-            <select
-              aria-label="目标交易单元"
-              value={resolvedUnitId}
-              onChange={(e) => setTargetUnitId(e.target.value)}
-              className="h-8 rounded-md border border-input bg-card px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              {activeUnits.map((u) => (
-                <option key={u.unit_id} value={u.unit_id}>
-                  {u.config.name}（现金 {yuan(u.cash)} 元 · 名额 {u.occupied_slots}/{u.config.max_holdings}）
-                </option>
-              ))}
-            </select>
+            <Select value={resolvedUnitId || undefined} onValueChange={setTargetUnitId}>
+              <SelectTrigger aria-label="目标交易单元" className="bg-card">
+                <SelectValue placeholder="选择目标单元" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {activeUnits.map((u) => (
+                    <SelectItem key={u.unit_id} value={u.unit_id}>
+                      {u.config.name}（现金 {yuan(u.cash)} 元 · 名额 {u.occupied_slots}/{u.config.max_holdings}）
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           )}
         </Field>
         <div className="flex items-center justify-between gap-2 border-l border-border-soft pl-3">
@@ -1934,15 +1938,20 @@ function AllocationWorkflow({
                     </div>
                     <div className="grid grid-cols-3 gap-2">
                       <Field label="市场">
-                        <select
-                          aria-label="市场"
-                          className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground"
+                        <Select
                           value={l.market}
-                          onChange={(e) => setLot(i, { market: e.target.value as LotDraft["market"] })}
+                          onValueChange={(next) => setLot(i, { market: next as LotDraft["market"] })}
                         >
-                          <option value="SH">SH（沪市）</option>
-                          <option value="SZ">SZ（深市）</option>
-                        </select>
+                          <SelectTrigger aria-label="市场" className="bg-card">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectGroup>
+                              <SelectItem value="SH">SH（沪市）</SelectItem>
+                              <SelectItem value="SZ">SZ（深市）</SelectItem>
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
                       </Field>
                       <Field label="6 位代码">
                         <Input
@@ -2394,10 +2403,10 @@ function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved: () => 
               const fieldValid = val.trim() === "" || DEC.test(val.trim());
               const readable = isRate ? formatRateHint(val) : null;
               return (
-                <label
+                <Label
                   key={k}
                   className={cn(
-                    "flex flex-col gap-1.5 rounded-lg border bg-inset/45 p-3.5 transition-colors focus-within:border-primary/50 focus-within:bg-card",
+                    "flex flex-col gap-1.5 rounded-lg border bg-inset/45 p-3.5 font-normal transition-colors focus-within:border-primary/50 focus-within:bg-card",
                     !fieldValid && "border-destructive/50",
                   )}
                 >
@@ -2429,7 +2438,7 @@ function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved: () => 
                       "单笔委托佣金低于此值时按此值计收"
                     )}
                   </span>
-                </label>
+                </Label>
               );
             })}
           </div>
@@ -2459,24 +2468,25 @@ function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved: () => 
           }
           hint="按上方当前草稿费率实时试算单笔委托费用，便于核对小数位数"
           aside={
-            <div className="flex items-center gap-1 rounded-md border bg-inset p-0.5">
+            <ToggleGroup
+              type="single"
+              aria-label="试算委托金额"
+              value={String(sampleYuan)}
+              onValueChange={(next) => {
+                if (next) setSampleYuan(Number(next));
+              }}
+              className="gap-1 rounded-md border bg-inset p-0.5"
+            >
               {SAMPLE_AMOUNTS.map((amt) => (
-                <button
+                <ToggleGroupItem
                   key={amt}
-                  type="button"
-                  aria-pressed={sampleYuan === amt}
-                  onClick={() => setSampleYuan(amt)}
-                  className={cn(
-                    "h-6 rounded px-2 font-mono text-2xs transition-colors",
-                    sampleYuan === amt
-                      ? "bg-card font-semibold text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
+                  value={String(amt)}
+                  className="h-6 rounded px-2 font-mono text-2xs data-[state=on]:font-semibold data-[state=on]:shadow-xs data-[state=on]:ring-0"
                 >
                   {amt / 10000} 万元
-                </button>
+                </ToggleGroupItem>
               ))}
-            </div>
+            </ToggleGroup>
           }
         />
         {estimate ? (
@@ -2607,10 +2617,10 @@ function Count({ value, tone }: { value: number; tone?: "live" | "warn" }) {
 
 function Field({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
   return (
-    <label className={cn("flex flex-col gap-1", className)}>
+    <Label className={cn("flex flex-col gap-1 font-normal", className)}>
       <span className="text-2xs text-faint">{label}</span>
       {children}
-    </label>
+    </Label>
   );
 }
 
