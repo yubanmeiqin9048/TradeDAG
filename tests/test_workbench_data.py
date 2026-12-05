@@ -182,7 +182,7 @@ def test_strategy_route_lists_catalog_without_sending_requests(source_factory):
     clock = Clock()
     sources = source_factory(clock, token="", transport=httpx2.MockTransport(lambda _: pytest.fail("目录不联网")))
     app = FastAPI()
-    app.include_router(router(sources, clock))
+    app.include_router(router(sources))
     with TestClient(app) as client:
         catalog = client.get("/api/workbench/strategies").json()
         assert len(catalog) == 5 and catalog[1] == {"strategy_id": "morning_star", "name": "早盘之星"}

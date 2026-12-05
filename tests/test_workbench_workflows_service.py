@@ -145,7 +145,6 @@ def test_management_routes_use_contract(workflow_setup):
 
 @pytest.mark.parametrize("command", ["validate", "save"])
 def test_source_requires_known_catalog_entry_without_writer_lock(workflow_setup, command):
-    from contracts.common import Problem
 
     service, db, sources, *_ = workflow_setup
     workflow = service.create("目录")
@@ -157,7 +156,7 @@ def test_source_requires_known_catalog_entry_without_writer_lock(workflow_setup,
         else:
             service.save(workflow.workflow_id, workflow.revision_id, graph)
 
-    def empty(deadline):
+    def empty():
         with db.write():
             return ()
 
@@ -169,8 +168,4 @@ def test_source_requires_known_catalog_entry_without_writer_lock(workflow_setup,
         "n",
         "strategy_id",
     )
-    sources.strategies.side_effect = Rejected(Problem("read_failed", "目录不可用"))
-    with pytest.raises(Rejected) as err:
-        run()
-    assert err.value.problem.code == "read_failed"
     assert service.get_workflow(workflow.workflow_id).revision_id == workflow.revision_id

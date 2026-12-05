@@ -3,7 +3,6 @@
 """
 
 from dataclasses import replace
-from datetime import timedelta
 from sqlite3 import Connection
 from typing import Literal
 
@@ -83,7 +82,7 @@ class WorkflowCommands:
     def _validate_sources(self, wid: str, graph: Graph) -> None:
         nodes = [(n.node_id, n.config.strategy_id) for n in graph.nodes if isinstance(n.config, SourceNode)]
         if nodes:
-            catalog = {s.strategy_id for s in self.sources.strategies(self.clock.now() + timedelta(seconds=5))}
+            catalog = {s.strategy_id for s in self.sources.strategies()}
             for nid, strategy in nodes:
                 if strategy not in catalog:
                     raise Rejected(Problem("invalid", "来源策略不在目录中", wid, node_id=nid, field="strategy_id"))

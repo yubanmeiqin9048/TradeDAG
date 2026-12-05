@@ -97,9 +97,9 @@ class GushiSources:
             ).encode()
         ).hexdigest()
 
-    def strategies(self, deadline: datetime) -> tuple[Strategy, ...]:
+    def strategies(self) -> tuple[Strategy, ...]:
         """
-        返回支持的策略目录，不把证券清单暴露成来源；目录是常量，不受截止时间影响。
+        返回支持的策略目录，不把证券清单暴露成来源；目录是常量。
         """
         return STRATEGIES
 
