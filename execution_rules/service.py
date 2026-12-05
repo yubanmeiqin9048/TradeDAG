@@ -22,7 +22,7 @@ from storage.account_state import resource_revision
 
 from .evidence import apply_evidence
 from .planning import EXPIRED_REASON, Planner
-from .rules import BEIJING, cancellable, phase_end, price_at, quantity_rule, sell_quantity
+from .rules import BEIJING, cancellable, phase_end, price_at, quantity_rule, sell_quantity, tracks_stable_orders
 from .store import BATCHES, EVIDENCE, ORDERS, PLANS
 
 CANCELLED_REASON = "用户已取消计划"
@@ -67,6 +67,9 @@ class WorkbenchExecution(Planner):
         self._retry_lock = Lock()
         self._retry_resources_at: dict[str, datetime] = {}
         self._confirmations: dict[str, Future[Order]] = {}
+        self._action_lock = Lock()
+        self._order_actions: dict[str, datetime | None] = {}
+        self._action_revision = 0
 
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]:
         """
@@ -102,6 +105,60 @@ class WorkbenchExecution(Planner):
         """
         with self._retry_lock:
             return any(at <= now for at in self._retry_resources_at.values())
+
+    def tracking_due(self, now: datetime, interval: timedelta) -> bool:
+        """
+        账户内至少一笔未决原单已到查询时间。动作在途时等待其回报落盘。
+        """
+        with self.uow.read() as tx:
+            pending = (
+                *ORDERS.select(tx, reconciliation="tracking"),
+                *ORDERS.select(tx, reconciliation="needs_evidence"),
+            )
+        with self._action_lock:
+            pending_ids = {order.order_id for order in pending}
+            self._order_actions = {
+                oid: at for oid, at in self._order_actions.items() if oid in pending_ids or at is None or at >= now
+            }
+            due = [
+                order
+                for order in pending
+                if order.order_id not in self._order_actions
+                or ((at := self._order_actions[order.order_id]) is not None and at + interval <= now)
+            ]
+        if not due:
+            return False
+        return any(
+            order.acceptance == "unknown"
+            or order.reconciliation == "needs_evidence"
+            or order.cancel_state in ("requested", "unknown")
+            for order in due
+        ) or (tracks_stable_orders(now) and self.market.trading_day(now.astimezone(BEIJING).date()) == "open")
+
+    def _start_order_action(self, order_id: str) -> None:
+        with self._action_lock:
+            self._order_actions[order_id] = None
+            self._action_revision += 1
+
+    def _finish_order_action(self, order_id: str) -> None:
+        with self._action_lock:
+            self._order_actions[order_id] = self.clock.now()
+            self._action_revision += 1
+
+    def action_revision(self) -> int:
+        """
+        返回发撤动作版本，供需要跨两次原生读取的核对检测证据之间的动作。
+        """
+        with self._action_lock:
+            return self._action_revision
+
+    def activity_covers(self, order_id: str, started: datetime) -> bool:
+        """
+        上一动作若发生在本轮活动读取开始后，本轮证据不能确认该动作。
+        """
+        with self._action_lock:
+            at = self._order_actions.get(order_id, started)
+            return at is not None and at <= started
 
     def get_plan(self, plan_id: str) -> Plan:
         """
@@ -304,12 +361,14 @@ class WorkbenchExecution(Planner):
         with self._retry_lock:
             self._retry_resources_at.pop(plan_id, None)
         try:
-            evidence = self.terminal.send(order.order_id, p, p.deadline)
-        # 第三方发送可能抛任意异常，原单已持久化，只查不重发。
-        except Exception:  # noqa: BLE001
-            return self.query_order(order.order_id)
-        result = self.reconcile_order(order.order_id, evidence)
-        return self.query_order(order.order_id) if result.reconciliation == "needs_evidence" else result
+            try:
+                evidence = self.terminal.send(order.order_id, p, p.deadline)
+            # 第三方发送可能抛任意异常，原单已持久化，只查不重发。
+            except Exception:  # noqa: BLE001
+                return self.get_order(order.order_id)
+            return self.reconcile_order(order.order_id, evidence)
+        finally:
+            self._finish_order_action(order.order_id)
 
     def _stage(
         self, plan_id: str, data: tuple[Quote, SecurityFacts], measured: AccountSnapshot | None
@@ -347,9 +406,12 @@ class WorkbenchExecution(Planner):
                     (order.order_id, now.astimezone(BEIJING).date().isoformat()),
                 )
                 PLANS.put(tx, p.plan_id, replace(p, status="submitted", reason=None))
+                self._start_order_action(order.order_id)
                 staged = True
             return order, p, True
         except Exception as exc:
+            if staged:
+                self._finish_order_action(order.order_id)
             if not staged and not isinstance(exc, DatabaseError):
                 raise
             with self.uow.read() as tx:
@@ -391,7 +453,12 @@ class WorkbenchExecution(Planner):
         return order, conflict
 
     def observe_collection(
-        self, order_id: str, evidence: OrderEvidence, expected_revision: int | None
+        self,
+        order_id: str,
+        evidence: OrderEvidence,
+        expected_revision: int | None,
+        *,
+        activity_started: datetime | None = None,
     ) -> tuple[Order, bool, int]:
         """
         保存采集结果并返回本次本地变动后的资源版本；联合核对可用预期版本排除并发变动。
@@ -400,6 +467,8 @@ class WorkbenchExecution(Planner):
             if expected_revision is not None and resource_revision(tx) != expected_revision:
                 raise Rejected(Problem("busy", "采集期间本地原单或资源变化，等待重新核对"))
             order = ORDERS.get(tx, order_id)
+            if activity_started is not None and not self.activity_covers(order_id, activity_started):
+                return order, False, resource_revision(tx)
             tx.execute("SAVEPOINT terminal_observation")
             try:
                 observed = apply_evidence(
@@ -522,18 +591,22 @@ class WorkbenchExecution(Planner):
             tx.execute("INSERT INTO ex_command VALUES ('cancel',?,?, '')", (order_id, key))
             order = replace(order, cancel_state="requested")
             ORDERS.put(tx, order_id, order)
+            self._start_order_action(order_id)
         try:
-            evidence = self.terminal.cancel(order, now + timedelta(seconds=5))
-        # 明确拒绝的是本次撤单，不是原单。其他驱动错误不能证明撤单结果。
-        except Exception as exc:  # noqa: BLE001
-            denied = isinstance(exc, Rejected) and exc.problem.code in ("unsupported", "blocked")
-            with self.uow.write() as tx:
-                order = ORDERS.get(tx, order_id)
-                if order.cancel_state == "requested":
-                    order = replace(order, cancel_state="rejected" if denied else "unknown")
-                    ORDERS.put(tx, order_id, order)
-                return order
-        return self.reconcile_order(order_id, evidence)
+            try:
+                evidence = self.terminal.cancel(order, now + timedelta(seconds=5))
+            # 明确拒绝的是本次撤单，不是原单。其他驱动错误不能证明撤单结果。
+            except Exception as exc:  # noqa: BLE001
+                denied = isinstance(exc, Rejected) and exc.problem.code in ("unsupported", "blocked")
+                with self.uow.write() as tx:
+                    order = ORDERS.get(tx, order_id)
+                    if order.cancel_state == "requested":
+                        order = replace(order, cancel_state="rejected" if denied else "unknown")
+                        ORDERS.put(tx, order_id, order)
+                    return order
+            return self.reconcile_order(order_id, evidence)
+        finally:
+            self._finish_order_action(order_id)
 
     def track_open(self, *, collect: bool = True) -> tuple[Order, ...]:
         """

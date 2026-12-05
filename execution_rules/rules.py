@@ -40,6 +40,14 @@ def cancellable(now: datetime) -> bool:
     return time(9, 15) <= t < time(9, 20) or time(9, 30) <= t < time(11, 30) or time(13) <= t < time(14, 57)
 
 
+def tracks_stable_orders(now: datetime) -> bool:
+    """
+    返回市场是否处于可报单阶段，包含竞价及预提交，不含午休与收盘边界。
+    """
+    t = now.astimezone(BEIJING).time()
+    return time(9, 15) <= t < time(11, 30) or time(13) <= t < time(15)
+
+
 def quantity_rule(security: Security) -> tuple[int, int, int]:
     """
     返回普通股限价单的最低股数、增量及含端点单笔上限。

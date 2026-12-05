@@ -145,6 +145,8 @@ class ActivityEvidence:
     fills: tuple[FillEvidence, ...]
     complete: bool
     reason: str | None = None
+    # 原活动读取可同时保留当日逐单冻结；空元组表示已核实无冻结，空值表示不可核验。
+    freezes: tuple[OrderFreeze, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -186,6 +188,12 @@ class TerminalSession(Protocol):
     def reconciliation(self, start_date: date, end_date: date, call: TerminalCall) -> ReconciliationEvidence:
         """
         在同一终端串行槽内取得完整核对所需证据。
+        """
+        ...
+
+    def reconciliation_from_activity(self, activity: ActivityEvidence, call: TerminalCall) -> ReconciliationEvidence:
+        """
+        使用本轮已有的活动证据，只补读资产及可核实的资金流水。
         """
         ...
 
@@ -270,6 +278,14 @@ class TerminalPlugin(ABC):
         在同一账户和期限内采集活动与资产，复用当日委托表。部分失败保留已核验的独立证据。
         """
         ...
+
+    def reconciliation_from_activity(
+        self, activity: ActivityEvidence, context: CommandContext
+    ) -> ReconciliationEvidence:
+        """
+        只补读资产及可核实的资金流水。若账户查询依赖委托表，应覆盖此方法并复用本轮冻结证据。
+        """
+        return ReconciliationEvidence(activity, self.account(context))
 
     @abstractmethod
     def resources(

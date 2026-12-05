@@ -49,7 +49,10 @@ class AccountDifference(Rejected):
 _VERIFIED = ReconciliationCheck("verified", None)
 _UNVERIFIED = ReconciliationCheck("unverified", "本轮未能核验")
 _RETRY_DELAY = timedelta(seconds=5)
+_TRACKING_INTERVAL = timedelta(seconds=2)
+_MAX_TRACKING_BACKOFF = timedelta(seconds=16)
 _SCOPED_READ_FAILURE = "按需读取失败："
+_TRACKING_READ_FAILURE = "原单跟踪读取失败："
 _ESCALATING = "发现账户变化，等待完整核对"
 
 
@@ -117,6 +120,7 @@ class AccountCollection:
         self._retry_at: datetime | None = None
         self._needs_review: tuple[date, int] | None = None
         self._finished: datetime | None = None
+        self._tracking_delay = _TRACKING_INTERVAL
         self._manual: tuple[FillEvidence, ...] = ()
         self._observed: datetime | None = None
         with self.uow.write() as tx:
@@ -278,6 +282,9 @@ class AccountCollection:
                     pending.result.set_exception(exc)
                 raise
             assert result is not None
+            if self._observed is not None:
+                self._finished = self.clock.now()
+                self._tracking_delay = _TRACKING_INTERVAL
             with self._full_lock:
                 self._full.remove(pending)
                 if generation == self._generation:
@@ -328,6 +335,10 @@ class AccountCollection:
                     self._block(("all", "", ""), exc.problem.message)
                     raise Rejected(Problem("read_failed", exc.problem.message)) from exc
                 raise
+            finally:
+                if self._observed is not None:
+                    self._finished = self.clock.now()
+                    self._tracking_delay = _TRACKING_INTERVAL
         finally:
             self._lock.release()
         if run_full:
@@ -353,21 +364,37 @@ class AccountCollection:
         """
         self._block(("all", "", ""), "终端原账户或日期核验失败，等待完整账户核对")
 
+    def tracking_due(self, now: datetime) -> bool:
+        """
+        判断账户是否有到期的原单跟踪需求；在途核对结束后再安排下一轮。
+        """
+        if self._lock.locked():
+            return False
+        return self._tracking_due(now)
+
+    def _tracking_due(self, now: datetime) -> bool:
+        return (self._finished is None or now >= self._finished + self._tracking_delay) and self.execution.tracking_due(
+            now, _TRACKING_INTERVAL
+        )
+
     def collect(self) -> tuple[Order, ...]:
         """
-        完成后五秒才开启下一轮，重叠补采实际遗漏日期，原子固定新分摊和成功覆盖。
+        合并到期原单的账户活动需求，重叠补采实际遗漏日期。
         """
         if not self._lock.acquire(blocking=False):
             return ()
         try:
-            now = self.clock.now()
-            if self._finished is not None and now - self._finished < _RETRY_DELAY:
+            if not self._tracking_due(self.clock.now()):
                 return ()
-            with self._full_lock:
-                identity = (now.astimezone(BEIJING).date(), self._generation)
-                if identity == self._needs_review:
-                    return ()
-            return self._run()[0]
+            try:
+                return self._run()[0]
+            finally:
+                self._finished = self.clock.now()
+                self._tracking_delay = (
+                    min(self._tracking_delay * 2, _MAX_TRACKING_BACKOFF)
+                    if self._observed is None
+                    else _TRACKING_INTERVAL
+                )
         finally:
             self._lock.release()
 
@@ -382,6 +409,11 @@ class AccountCollection:
             return self._collect(full=full, deadline=deadline)
         except Exception as exc:  # noqa: BLE001 — 采集失败留水位，公开脱敏原因并等待下一轮。
             reason = exc.problem.message if isinstance(exc, Rejected) else "账户活动采集失败或历史能力不可用，等待核对"
+            tracking_read_failed = (
+                full is None
+                and self._observed is None
+                and (not isinstance(exc, Rejected) or exc.problem.code != "blocked")
+            )
             with self.uow.write() as tx:
                 if (
                     full is not None
@@ -405,7 +437,12 @@ class AccountCollection:
                 if isinstance(exc, AccountDifference):
                     scopes = exc.scopes | (scopes if self._manual else set())
                 # 并发事务导致本轮无法建立新基准，旧基准仍可叠加已确认的变化。
-                if not isinstance(exc, Rejected) or exc.problem.code != "busy":
+                if tracking_read_failed:
+                    tx.execute(
+                        "INSERT OR IGNORE INTO wb_collection_blocker VALUES('all','','',?)",
+                        (f"{_TRACKING_READ_FAILURE}{reason}",),
+                    )
+                elif not isinstance(exc, Rejected) or exc.problem.code != "busy":
                     tx.execute("DELETE FROM wb_collection_blocker WHERE scope='all' AND reason=?", (_ESCALATING,))
                     # 持仓差异回滚账本事务；已经对齐的独立现金证据仍可解除之前的现金阻断。
                     if (
@@ -434,8 +471,6 @@ class AccountCollection:
                 if self._observed is not None:
                     tx.execute("UPDATE wb_collection SET checked=? WHERE id=1", (self._observed.isoformat(),))
             return (), None
-        finally:
-            self._finished = self.clock.now()
 
     def _reset_round(self) -> None:
         self._manual = ()
@@ -450,9 +485,12 @@ class AccountCollection:
         security: Security | None = None,
         generation: int | None = None,
     ) -> tuple[tuple[Order, ...], AccountReconciliation | None]:
-        today = self.clock.now().astimezone(BEIJING).date()
+        started = self.clock.now()
+        action_revision = self.execution.action_revision()
+        today = started.astimezone(BEIJING).date()
+        generation = self._generation if generation is None else generation
         with self.uow.read() as tx:
-            row = tx.execute("SELECT baseline,covered,checked,reason FROM wb_collection WHERE id=1").fetchone()
+            row = tx.execute("SELECT baseline,covered FROM wb_collection WHERE id=1").fetchone()
             local = ORDERS.select(tx)
             origins = {oid: date.fromisoformat(day) for oid, day in tx.execute("SELECT id,day FROM ex_origin")}
         baseline = datetime.fromisoformat(row[0]) if row and row[0] else None
@@ -462,9 +500,10 @@ class AccountCollection:
             start = min(start, *(origins[o.order_id] for o in unresolved))
         # 缺合同号只读原请求的迟到发送回报；不触发逐单整表采集。
         for order in unresolved:
-            if order.external_order_id is None:
+            if order.external_order_id is None and self.execution.activity_covers(order.order_id, started):
                 self.execution.query_order(order.order_id, deadline=deadline)
-        deadline = deadline or self.clock.now() + timedelta(seconds=5)
+        deadline = deadline or started + timedelta(seconds=5)
+        tracked = {o.order_id for o in local if self.execution.activity_covers(o.order_id, started)}
         account = None
         revision_before_capture = None
         if full is not None or scope is not None:
@@ -482,12 +521,17 @@ class AccountCollection:
         results = []
         contradicted = False
         for reference, order in known.items():
+            if order.order_id not in tracked or not self.execution.activity_covers(order.order_id, started):
+                continue
             if order.reconciliation != "reconciled" or reference in external_orders:
                 evidence = QueryEvidence(
                     external_orders.get(reference), tuple(f for f in activity.fills if f.reference == reference)
                 )
                 observed, conflict, revision_before_capture = self.execution.observe_collection(
-                    order.order_id, self.terminal.order_evidence(order, evidence), revision_before_capture
+                    order.order_id,
+                    self.terminal.order_evidence(order, evidence),
+                    revision_before_capture,
+                    activity_started=started,
                 )
                 results.append(observed)
                 contradicted = contradicted or conflict
@@ -504,21 +548,13 @@ class AccountCollection:
             revision = resource_revision(tx)
             if revision_before_capture is not None and revision_before_capture != revision:
                 raise Rejected(Problem("busy", "采集期间本地原单或资源变化，等待重新核对"))
-            cash_blocked = (
-                tx.execute(
-                    "SELECT 1 FROM wb_collection_blocker WHERE scope='cash' AND reason NOT LIKE ?",
-                    (f"{_SCOPED_READ_FAILURE}%",),
-                ).fetchone()
-                is not None
-            )
         # 结果未知的原单可随现有基准继续预占。已获受理但累计明细未齐时不能把差额纳入新基准。
         if (
             remaining
             and scope is None
             and (
                 baseline is None
-                or (full is None and start != today)
-                or (full is not None and any(o.acceptance == "accepted" for o in remaining))
+                or ((full is not None or unseen or contradicted) and any(o.acceptance == "accepted" for o in remaining))
             )
         ):
             raise Rejected(Problem("read_failed", "原单累计与逐笔尚未核清，等待有效证据"))
@@ -534,19 +570,15 @@ class AccountCollection:
                 ):
                     raise Rejected(Problem("read_failed", "原单累计与逐笔尚未核清，等待有效证据"))
         # 已核清原单出现矛盾成交时不入账，须读取账户由资产核对按证券和现金阻断真实偏差。
-        needs_account = (
-            baseline is None
-            or bool(unseen)
-            or contradicted
-            or not row
-            or not row[2]
-            or bool(row[3])
-            or start != today
-            or cash_blocked
-        )
-        if needs_account and full is None and scope is None:
-            self.terminal.invalidate_account()
-            account = self.terminal.account(self.clock.now() + timedelta(seconds=5))
+        needs_account = baseline is None or bool(unseen) or contradicted
+        supplemented = needs_account and full is None and scope is None
+        if supplemented:
+            if unseen and any(o.external_order_id is None for o in remaining):
+                raise Rejected(Problem("blocked", "仍有未知本地原单，不能自动归属外部成交"))
+            if action_revision != self.execution.action_revision():
+                raise Rejected(Problem("busy", "采集期间有发撤动作，等待重新核对"))
+            full = _FullRound()
+            _, account = self._measure(full, start, today, deadline, revision, activity=activity)
         if full is not None and account is None:
             raise Rejected(Problem("read_failed", "未取得资产核对证据"))
         if full is not None:
@@ -560,10 +592,12 @@ class AccountCollection:
                 raise AccountDifference(scopes, reason, retryable=True)
         adapter = TypeAdapter(FillEvidence)
         with self.uow.write() as tx:
-            if generation is not None and generation != self._generation:
+            if generation != self._generation:
                 raise Rejected(Problem("busy", "补查期间已重连，等待当前账户核对"))
             if resource_revision(tx) != revision:
                 raise Rejected(Problem("busy", "采集期间本地原单或资源变化，等待重新核对"))
+            if supplemented and action_revision != self.execution.action_revision():
+                raise Rejected(Problem("busy", "采集期间有发撤动作，等待重新核对"))
             current = ORDERS.select(tx)
             if (full is not None or scope is not None) and {o.order_id for o in current} != {o.order_id for o in local}:
                 raise Rejected(Problem("busy", "采集期间新增本地原单，等待重新核对"))
@@ -637,11 +671,10 @@ class AccountCollection:
                             full.holdings = _failed(exc.problem.message)
                         raise
                     cash_problem = tx.execute("SELECT reason FROM wb_collection_blocker WHERE scope='cash'").fetchone()
-                    if full is not None and cash_problem is not None:
+                    if cash_problem is not None:
+                        assert full is not None
                         full.cash = _failed(cash_problem[0])
                         raise AccountDifference({("cash", "", "")}, cash_problem[0])
-                    if full is None:
-                        self.ledger.reconcile_differences(tx, account)
             if full is not None and contradicted:
                 raise Rejected(Problem("insufficient_evidence", "账户活动与已核清原单矛盾"))
             if full is not None and account is not None:
@@ -656,8 +689,13 @@ class AccountCollection:
                 "INSERT INTO wb_collection VALUES(1,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET baseline=excluded.baseline,covered=excluded.covered,checked=excluded.checked,reason=NULL",
                 (baseline.isoformat(), today.isoformat(), self.clock.now().isoformat()),
             )
-            if full is not None or account is not None and scope is None:
+            if full is not None:
                 tx.execute("DELETE FROM wb_collection_blocker WHERE scope != 'cash'")
+            elif scope is None:
+                tx.execute(
+                    "DELETE FROM wb_collection_blocker WHERE scope='all' AND reason LIKE ?",
+                    (f"{_TRACKING_READ_FAILURE}%",),
+                )
             result = full.save(tx, self.clock.now()) if full is not None else None
             if result and result.complete and result.snapshot:
                 self.ledger.save_account_baseline(
@@ -685,9 +723,10 @@ class AccountCollection:
         revision: int,
         *,
         scope: ResourceScope | None = None,
+        activity: ActivityEvidence | None = None,
     ) -> tuple[ActivityEvidence, AccountSnapshot | None]:
         try:
-            evidence = self.terminal.reconciliation(start, end, deadline, scope=scope)
+            evidence = self.terminal.reconciliation(start, end, deadline, scope=scope, activity=activity)
         except Rejected as exc:
             if exc.problem.code == "blocked":
                 full.identity = _failed(exc.problem.message)
@@ -698,6 +737,8 @@ class AccountCollection:
         try:
             if evidence.activity is None:
                 raise Rejected(Problem("read_failed", "未取得完整委托和成交证据"))
+            if activity is not None and evidence.activity != activity:
+                raise Rejected(Problem("insufficient_evidence", "补读资产时活动证据发生变化"))
             self.terminal.activity_evidence(evidence.activity, start, end)
             full.identity = full.activity = _VERIFIED
         except Rejected as exc:

@@ -94,6 +94,12 @@ class ManagedSession:
         """
         return self._call(call, lambda ctx: self.adapter.reconciliation(start_date, end_date, ctx))
 
+    def reconciliation_from_activity(self, activity: ActivityEvidence, call: TerminalCall) -> ReconciliationEvidence:
+        """
+        补读资产仍须取得同一终端串行槽并遵守期限和身份约束。
+        """
+        return self._call(call, lambda ctx: self.adapter.reconciliation_from_activity(activity, ctx))
+
     def resources(
         self, start_date: date, end_date: date, scope: ResourceScope, call: TerminalCall
     ) -> ReconciliationEvidence:
