@@ -10,6 +10,7 @@ from factors import FormulaService, initialize_tables
 from factors.samples import SAMPLES
 from storage.workbench import WorkbenchDatabase
 from tests.market_fake import configure_batches
+from tests.memory_uow import MemoryUnitOfWork
 
 BREAKOUT = next(d for d in SAMPLES if d.formula_id == "builtin-volume-breakout")
 
@@ -23,14 +24,22 @@ class ReferencesView:
 
 
 @pytest.fixture
-def library(tmp_path):
-    uow = WorkbenchDatabase.initialize(tmp_path / "workbench")
-    with uow.write() as tx:
-        initialize_tables(tx)
+def library():
+    uow = MemoryUnitOfWork(initialize_tables, include_account_state=False)
+    try:
+        yield FormulaService(uow, ReferencesView())
+    finally:
+        uow.close()
+
+
+@pytest.fixture
+def disk_library(tmp_path):
+    uow = replace(WorkbenchDatabase.initialize(tmp_path / "workbench", initialize_tables), synchronous="OFF")
     return FormulaService(uow, ReferencesView())
 
 
-def test_current_definition_cannot_break_saved_graph_or_change_old_run(library):
+def test_current_definition_cannot_break_saved_graph_or_change_old_run(disk_library):
+    library = disk_library
     current = BREAKOUT
     use = FormulaUse(current.formula_id, ("放量突破",), {"N": 20, "MULT": 2}, InputSpec("day", "none", False, 21))
     library.references_view.saved = (Reference("graph", "revision", "node", "candidate", use),)
@@ -195,7 +204,8 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(library, age, 
         assert (value.outputs[output], value.inputs, value.use) == (expected, (stamp,), use)
 
 
-def test_multiple_output_references_protect_all_names_and_restore_snapshot(library):
+def test_multiple_output_references_protect_all_names_and_restore_snapshot(disk_library):
+    library = disk_library
     from contracts.formulas import Definition, FormulaUse, Output
 
     definition = Definition(

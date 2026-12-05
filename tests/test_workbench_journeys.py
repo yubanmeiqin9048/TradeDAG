@@ -5,6 +5,7 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -40,6 +41,7 @@ class Window(Control):
 class Scene:
     def __init__(self, path):
         self.path = path
+        self.scheduler_wake = Event()
         self.clock = Clock()
         self.window = Window(self.clock)
         window = self.window
@@ -70,7 +72,7 @@ class Scene:
         self.sdk.limits.special.return_value = Row(
             start_index=0, count=2, records=[record(c, limit_up_price=11, limit_down_price=9) for c in codes]
         )
-        settings = Settings(WorkbenchDatabase.initialize(path, _schema))
+        settings = Settings(replace(WorkbenchDatabase.initialize(path, _schema), synchronous="OFF"))
         settings.update("gushi", "secret", "offline")
         settings.configure_terminal(
             TerminalConfiguration(
@@ -89,6 +91,7 @@ class Scene:
 
     @contextmanager
     def open(self, path=None, *, change_feed: ChangeFeed | None = None, plugin_available: bool = True):
+        self.scheduler_wake.clear()
         with (
             open_workbench(
                 path or self.path,
@@ -98,6 +101,8 @@ class Scene:
                 client=self.sdk,
                 terminal_plugins=(self.plugin,) if plugin_available else (),
                 change_feed=change_feed,
+                scheduler_wake=self.scheduler_wake,
+                synchronous="OFF",
             ) as app,
             TestClient(
                 app, base_url=BASE + "/api/workbench/", client=("127.0.0.1", 1122), headers={"Origin": BASE}
@@ -105,6 +110,12 @@ class Scene:
         ):
             self.http = http
             yield self
+
+    def wake_scheduler(self) -> None:
+        """
+        推进模拟时钟后主动唤醒宿主调度线程，减少测试等待 0.25s 周期。
+        """
+        self.scheduler_wake.set()
 
     def call(self, method, path, body=None):
         response = self.http.request(
@@ -172,7 +183,7 @@ class Scene:
         previous = monotonic()
         end = previous + 15
         while (r := self.call("GET", f"runs/{rid}"))["status"] == "running" and monotonic() < end:
-            sleep(0.015)
+            sleep(0.005)
             current = monotonic()
             if advance_clock:
                 self.clock.at += timedelta(seconds=current - previous)
@@ -302,6 +313,7 @@ def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) 
             try:
                 assert await anext(stream) == ": connected\n\n"
                 s.clock.at = max(plan.deadline for plan in plans)
+                s.wake_scheduler()
                 change = await asyncio.wait_for(anext(stream), timeout=3)
                 assert change == 'event: change\ndata: ["plans"]\n\n'
                 with db.read() as tx:

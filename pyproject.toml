@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.3", "ruff>=0.11", "ty>=0.0.1"]
+dev = ["pytest>=8.3", "pytest-xdist", "ruff>=0.11", "ty>=0.0.1"]
 
 [tool.setuptools]
 py-modules = []
@@ -42,6 +42,7 @@ web = ["static/*", "static/assets/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = ["-n", "auto", "--maxprocesses=6", "--dist", "worksteal"]
 
 [tool.ruff]
 target-version = "py312"

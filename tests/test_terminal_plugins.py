@@ -16,6 +16,7 @@ from execution_rules import WorkbenchExecution
 from execution_rules.collection import AccountCollection
 from management.workbench_forms import TerminalConfiguration
 from portfolio import WorkbenchLedger
+from storage.workbench import WorkbenchDatabase
 from storage.workbench_settings import Settings
 from tests.terminal_fake import Control, OfflinePlugin
 from tests.test_workbench_execution import Scene
@@ -30,6 +31,7 @@ def _services(
         def __init__(self, config, clock):
             super().__init__(config, clock, control=control)
 
+    assert isinstance(scene.db, WorkbenchDatabase)
     plugins = TerminalPlugins(Settings(scene.db), scene.db, scene.clock, plugins=(Plugin,) if available else ())
     try:
         ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
@@ -57,7 +59,8 @@ def terminal_setup(tmp_path: Path) -> tuple[Scene, Control]:
     """
     仅创建插件、执行和账本所需数据，不加载 Web、工作流或行情 SDK。
     """
-    scene = Scene(tmp_path / "db")
+    scene = Scene(tmp_path / "db", persistent=True)
+    assert isinstance(scene.db, WorkbenchDatabase)
     settings = Settings(scene.db)
     settings.configure_terminal(
         TerminalConfiguration(plugin_id="xiadan", values={"path": str(tmp_path / "xiadan.exe"), "account_id": "test"})
@@ -76,6 +79,7 @@ def test_configuration_reconnects_and_preserves_unit_after_restart(terminal_setu
         with scene.db.read() as tx:
             before = ledger.get_unit(tx, unit.unit_id)
     with _services(scene, control) as (plugins, ledger, _, collection):
+        assert isinstance(scene.db, WorkbenchDatabase)
         assert plugins.view().configuration.model_dump() == {
             "plugin_id": "xiadan",
             "values": {"path": str(scene.db.directory.parent / "xiadan.exe"), "account_id": "test"},

@@ -49,7 +49,7 @@ class WorkflowService(WorkflowCommands):
     ) -> None:
         super().__init__(uow, sources, market, formulas, ledger, execution, clock)
         self._lock = RLock()
-        self._workers: dict[str, tuple[Thread, Event]] = {}
+        self._workers: dict[str, tuple[Thread, Round]] = {}
         self._closed = False
         self._last_tick: datetime | None = None
 
@@ -93,7 +93,7 @@ class WorkflowService(WorkflowCommands):
     def _start(self, runner: Round) -> None:
         rid = runner.run.run_id
         worker = Thread(target=self._drive, args=(runner,), name=f"workbench-{rid[:8]}", daemon=True)
-        self._workers[rid] = (worker, runner.stop)
+        self._workers[rid] = (worker, runner)
         worker.start()
 
     def _new_round(
@@ -178,9 +178,9 @@ class WorkflowService(WorkflowCommands):
 
     def _wake_interrupted(self) -> None:
         with self._lock, self.uow.read() as tx:
-            for rid, (_, stop) in self._workers.items():
+            for rid, (_, runner) in self._workers.items():
                 if run_by_id(tx, rid).status == "interrupted":
-                    stop.set()
+                    runner.request_stop()
 
     def control_entry(self, wid: str, entry_id: str, action: Literal["pause", "resume"]) -> Entry:
         """
@@ -205,7 +205,11 @@ class WorkflowService(WorkflowCommands):
         """
         at = now.astimezone(BEIJING).replace(microsecond=0)
         with self._lock:
-            if self._closed or self._last_tick is not None and at <= self._last_tick:
+            if self._closed:
+                return
+            for _, runner in self._workers.values():
+                runner.wake.set()
+            if self._last_tick is not None and at <= self._last_tick:
                 return
             pending: list[Round] = []
             with self.uow.write() as tx:
@@ -214,7 +218,7 @@ class WorkflowService(WorkflowCommands):
                     if now >= r.deadline:
                         self._end(tx, r, "timed_out")
                         if r.run_id in self._workers:
-                            self._workers[r.run_id][1].set()
+                            self._workers[r.run_id][1].request_stop()
 
                 rows = tx.execute(
                     "SELECT e.workflow,e.entry,e.config,e.authorized,w.data FROM wf_entries e "
@@ -291,7 +295,7 @@ class WorkflowService(WorkflowCommands):
         with self._lock:
             self._closed = True
             workers = list(self._workers.values())
-            for _, stop in workers:
-                stop.set()
+            for _, runner in workers:
+                runner.request_stop()
         for thread, _ in workers:
             thread.join()

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { analyzeFormula, completionContext, completionsFor, lineColumnAt, offsetAt, signatureAt } from "./formula-language";
 import { syncOutputs, syncParameters } from "../pages/formulas";
 

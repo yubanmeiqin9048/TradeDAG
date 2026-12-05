@@ -1,6 +1,6 @@
 ## 编码约定
 
-- Python 版本以 `pyproject.toml` 的 `requires-python` 为准，新增语法和依赖须兼容声明的版本。
+- Python 版本以 `pyproject.toml` 的 `requires-python` 为准，新增语法和依赖须兼容声明的版本；非特殊情况只声明依赖包名，不锁定版本范围。
 - 使用四空格缩进。局部修改沿用文件已有的引号、换行和排版风格。
 - 文件、函数、变量使用 `snake_case`，类使用 `PascalCase`，常量使用 `UPPER_SNAKE_CASE`；名称体现业务含义。
 - 新增或修改的公共函数、跨模块接口补充参数和返回值类型；容器使用 `list[T]`、`dict[K, V]` 等内置泛型。
@@ -16,6 +16,14 @@
 - 优先解释业务原因、百分比口径、金额与数量单位、日期范围、阈值是否包含等号、空值和失败语义。
 - 数据结构的非显然字段说明含义和单位，已有类型注解不再机械复述。对外 Pydantic 字段使用 `Field(description="中文说明")`，让说明进入 JSON Schema / OpenAPI。
 - 普通注释放在相关代码上方。实现变化时同步修改失效注释；延期事项说明原因与后续处理条件，不保留无上下文的 TODO 或注释掉的旧代码。
+
+## 测试编写规范
+
+- 单元测试直接验证纯逻辑方法；需要插件或运行态实例时，仅设置被测方法所需最小状态，并在存储、网络、终端、时钟等 I/O 边界注入内存替身（如 `tests/memory_uow.py` 的 `MemoryUnitOfWork`、`httpx2.MockTransport`）。
+- 仅初始化、重开持久化、备份恢复、生命周期装配与宿主集成契约测试按需调用真实 `WorkbenchDatabase`、`open_workbench()` 或启动独立进程；非插件发现用例传入 `terminal_plugins=()`，临时测试库传入 `synchronous="OFF"`。
+- 宿主集成测试推进模拟时钟后，通过 `scheduler_wake` 主动唤醒后台调度；断言精确时刻时固定轮次等待时钟（`advance_clock=False`），避免墙钟盲等与竞态。
+- 同一入口的隔离探针与启动脚本检查共用一次进程启动及虚拟环境准备，各子进程和探针使用独立临时配置目录与数据目录（隔离 `USERPROFILE`/`LOCALAPPDATA` 与 `--data-dir`）。
+- 新增测试须兼容 `pytest-xdist` 并行执行（使用独立临时目录和动态端口，不共享可变全局状态）；前端不依赖 DOM 的纯逻辑测试在首行标注 `// @vitest-environment node`。
 
 ## 验证
 

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { CHANGE_TOPICS, EVENTS_PATH, parseChangeTopics } from "./events";
 
 describe("变更事件合同", () => {

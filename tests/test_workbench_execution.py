@@ -25,11 +25,13 @@ from contracts.ledger import (
     Unit,
     UnitConfig,
 )
+from contracts.runtime import UnitOfWork
 from contracts.workflows import Pricing, TradeRule
 from execution_rules import WorkbenchExecution, initialize_schema
 from portfolio import initialize_schema as ledger_schema
 from storage.account_state import resource_revision
 from storage.workbench import WorkbenchDatabase
+from tests.memory_uow import MemoryUnitOfWork
 
 
 class Clock:
@@ -163,7 +165,7 @@ class Gate:
 
 
 class Terminal:
-    def __init__(self, clock: Clock, db: WorkbenchDatabase) -> None:
+    def __init__(self, clock: Clock, db: UnitOfWork) -> None:
         self.clock = clock
         self.db = db
         self.sent: list[str] = []
@@ -190,13 +192,19 @@ class Terminal:
         raise TimeoutError
 
 
+def _execution_schema(tx: Connection) -> None:
+    ledger_schema(tx)
+    initialize_schema(tx)
+    tx.execute("CREATE TABLE ledger_events(id TEXT, kind TEXT, PRIMARY KEY(id,kind))")
+
+
 class Scene:
-    def __init__(self, directory: Path):
-        self.db = WorkbenchDatabase.initialize(directory)
-        with self.db.write() as tx:
-            ledger_schema(tx)
-            initialize_schema(tx)
-            tx.execute("CREATE TABLE ledger_events(id TEXT, kind TEXT, PRIMARY KEY(id,kind))")
+    def __init__(self, directory: Path | None = None, *, persistent: bool = False):
+        if persistent:
+            assert directory is not None
+            self.db: UnitOfWork = replace(WorkbenchDatabase.initialize(directory, _execution_schema), synchronous="OFF")
+        else:
+            self.db = MemoryUnitOfWork(_execution_schema)
         self.clock, self.books, self.gate = Clock(), Books(), Gate()
         self.terminal, self.market = Terminal(self.clock, self.db), Market(self.clock)
         # 此场景专注执行规则，账户已完成统一核对；完整采集行为由统一采集和宿主旅程覆盖。
@@ -234,8 +242,8 @@ class Scene:
 
 
 @pytest.fixture
-def scene(tmp_path: Path) -> Scene:
-    return Scene(tmp_path / "db")
+def scene() -> Scene:
+    return Scene()
 
 
 @pytest.mark.parametrize(("allocation", "shares"), [("equal_batch", 2900), ("remaining_holding_quota", 1900)])
@@ -256,12 +264,14 @@ def test_batch_selects_main_manual_and_allocates_including_fees(scene, allocatio
     assert scene.terminal.sent == []
 
 
-def test_confirm_persists_possible_send_and_never_replays_after_restart(scene):
+def test_confirm_persists_possible_send_and_never_replays_after_restart(tmp_path: Path):
+    scene = Scene(tmp_path / "db", persistent=True)
+    assert isinstance(scene.db, WorkbenchDatabase)
     (p,) = scene.execution.plan_batch(Batch("batch", "graph", "run", (scene.intent("600001", "main", 1),)))
     order = scene.execution.confirm_plan(p.plan_id)
     assert (order.send_state, order.reconciliation) == ("possibly_sent", "needs_evidence")
     reopened = WorkbenchExecution(
-        WorkbenchDatabase.open(scene.db.directory),
+        replace(WorkbenchDatabase.open(scene.db.directory), synchronous="OFF"),
         scene.gate,
         scene.books,
         scene.market,

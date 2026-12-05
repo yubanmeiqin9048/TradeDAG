@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { ApiError, command, get, write } from "./client";
 
 function respond(status: number, body: unknown) {

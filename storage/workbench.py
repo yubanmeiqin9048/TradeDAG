@@ -10,6 +10,7 @@ from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 from uuid import UUID, uuid4
 
 from .account_state import initialize_account_state
@@ -47,6 +48,11 @@ class WorkbenchDatabase:
     directory: Path
     store_id: UUID
     on_change: Callable[[tuple[ChangeTopic, ...]], None] | None = field(default=None, compare=False, repr=False)
+    synchronous: Literal["FULL", "NORMAL", "OFF"] = field(default="FULL", compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.synchronous not in ("FULL", "NORMAL", "OFF"):
+            raise ValueError(f"不支持的 SQLite 同步级别：{self.synchronous}")
 
     @classmethod
     def initialize(
@@ -108,7 +114,7 @@ class WorkbenchDatabase:
         change = self.on_change
         with closing(sqlite3.connect(f"{uri}?mode=rw", uri=True)) as tx, tx:
             tx.execute("PRAGMA foreign_keys=ON")
-            tx.execute("PRAGMA synchronous=FULL")
+            tx.execute(f"PRAGMA synchronous={self.synchronous}")
             tx.execute("BEGIN IMMEDIATE")
             before = change_revisions(tx) if change is not None else {}
             yield tx

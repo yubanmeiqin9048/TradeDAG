@@ -17,7 +17,9 @@ from tests.test_workbench_execution import Clock
 
 def test_empty_plugin_directory_keeps_workbench_available(tmp_path):
     with (
-        open_workbench(tmp_path / "data", port=9001, terminal_directory=tmp_path / "terminals") as app,
+        open_workbench(
+            tmp_path / "data", port=9001, terminal_directory=tmp_path / "terminals", synchronous="OFF"
+        ) as app,
         TestClient(app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 3214)) as http,
     ):
         terminal = http.get("/api/workbench/terminal").json()
@@ -55,7 +57,7 @@ def test_source_plugin_defaults_configuration_and_restart(tmp_path):
     expected = {"plugin_id": "demo", "values": {"account_id": "test", "count": 2, "enabled": False, "mode": "A"}}
     for restarted in (False, True):
         with (
-            open_workbench(tmp_path / "data", port=9001, terminal_directory=directory) as app,
+            open_workbench(tmp_path / "data", port=9001, terminal_directory=directory, synchronous="OFF") as app,
             TestClient(
                 app, base_url=base + "/api/workbench/", client=("127.0.0.1", 3214), headers={"Origin": base}
             ) as http,

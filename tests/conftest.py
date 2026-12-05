@@ -3,6 +3,7 @@
 """
 
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, create_autospec
@@ -14,24 +15,23 @@ from contracts.data import MarketData, SourceResult, Sources, Strategy
 from contracts.execution import Execution
 from contracts.formulas import Formulas
 from contracts.ledger import Ledger
+from contracts.runtime import UnitOfWork
 from market import source_store
 from scheduler.service import WorkflowService
 from scheduler.store import create_tables
 from storage.workbench import WorkbenchDatabase
 from tests.market_fake import configure_batches
+from tests.memory_uow import MemoryUnitOfWork
 
 
-@pytest.fixture
-def workflow_setup(
-    tmp_path: Path,
-) -> Iterator[tuple[WorkflowService, WorkbenchDatabase, Mock, Mock, Mock, Mock, Mock, Mock]]:
-    """
-    提供独立数据库和依赖替身，测试结束后关闭工作流服务。
-    """
-    db = WorkbenchDatabase.initialize(tmp_path / "db")
-    with db.write() as tx:
-        create_tables(tx)
-        source_store.create_tables(tx)
+def _workflow_schema(tx) -> None:
+    create_tables(tx)
+    source_store.create_tables(tx)
+
+
+def _build_workflow_setup(
+    db: UnitOfWork,
+) -> tuple[WorkflowService, UnitOfWork, Mock, Mock, Mock, Mock, Mock, Mock]:
     sources, market, formulas, ledger, execution, clock = (
         create_autospec(t, instance=True) for t in (Sources, MarketData, Formulas, Ledger, Execution, Clock)
     )
@@ -46,5 +46,33 @@ def workflow_setup(
     market.cached_name.return_value = None
     configure_batches(market)
     service = WorkflowService(db, sources, market, formulas, ledger, execution, clock)
-    yield service, db, sources, market, formulas, ledger, execution, clock
-    service.close()
+    return service, db, sources, market, formulas, ledger, execution, clock
+
+
+@pytest.fixture
+def workflow_setup() -> Iterator[tuple[WorkflowService, UnitOfWork, Mock, Mock, Mock, Mock, Mock, Mock]]:
+    """
+    提供纯内存 SQLite 工作单元和依赖替身，避免单元测试落盘；测试结束后关闭服务与连接。
+    """
+    db = MemoryUnitOfWork(_workflow_schema, include_account_state=False)
+    bundle = _build_workflow_setup(db)
+    try:
+        yield bundle
+    finally:
+        bundle[0].close()
+        db.close()
+
+
+@pytest.fixture
+def disk_workflow_setup(
+    tmp_path: Path,
+) -> Iterator[tuple[WorkflowService, WorkbenchDatabase, Mock, Mock, Mock, Mock, Mock, Mock]]:
+    """
+    仅用于验证重开持久化与恢复的独立磁盘数据库夹具。
+    """
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "db", _workflow_schema), synchronous="OFF")
+    service, _, sources, market, formulas, ledger, execution, clock = _build_workflow_setup(db)
+    try:
+        yield service, db, sources, market, formulas, ledger, execution, clock
+    finally:
+        service.close()

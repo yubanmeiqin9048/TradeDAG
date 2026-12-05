@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { UNKNOWN, beijingTime, decimal, secondsLeft, yuan } from "./format";
 
 describe("展示格式", () => {

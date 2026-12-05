@@ -130,8 +130,8 @@ def test_archiving_interrupts_active_run(workflow_setup):
     release.set()
 
 
-def test_restart_keeps_entry_controls_and_interrupts_active_run(workflow_setup):
-    svc, db, sources, market, formulas, ledger, execution, clock = workflow_setup
+def test_restart_keeps_entry_controls_and_interrupts_active_run(disk_workflow_setup):
+    svc, db, sources, market, formulas, ledger, execution, clock = disk_workflow_setup
     now = clock.now()
     entered = Event()
     release = Event()

@@ -13,7 +13,7 @@ import pytest
 from contracts.common import Rejected, Security
 from market import source_store
 from market.sources import GushiSources
-from storage.workbench import WorkbenchDatabase
+from tests.memory_uow import MemoryUnitOfWork
 
 BJ = timezone(timedelta(hours=8))
 START = datetime(2026, 11, 20, 9, 27, tzinfo=BJ)
@@ -46,8 +46,8 @@ def payload(codes=()):
 
 
 @pytest.fixture
-def source_factory(tmp_path):
-    db = WorkbenchDatabase.initialize(tmp_path / "db", source_store.create_tables)
+def source_factory():
+    db = MemoryUnitOfWork(source_store.create_tables, include_account_state=False)
     sources = []
 
     def create(clock, **kwargs):
@@ -58,6 +58,7 @@ def source_factory(tmp_path):
     yield create
     for value in sources:
         value.close()
+    db.close()
 
 
 def test_gushi_decodes_gzip_validates_and_orders_distinct_candidates(source_factory):

@@ -73,15 +73,22 @@ sys.exit(main())
             assert (directory / CONFIG_NAME).is_file() and (directory / DATABASE_NAME).is_file()
             for asset in (ROOT / "web/static/assets").iterdir():
                 assert http.get("/assets/" + asset.name).content == asset.read_bytes()
-                assert http.get("/api/workbench/formulas").json()["total"] == 23
+            assert http.get("/api/workbench/formulas").json()["total"] == 23
             assert http.get("/", headers={"Host": "elsewhere.invalid"}).status_code == 403
             assert (
                 http.post("/api/workbench/backups", headers={"Origin": "http://elsewhere.invalid"}).status_code == 403
             )
+            other_home = tmp_path / "other profile"
+            other_env = {
+                **os.environ,
+                "PYTHONUTF8": "1",
+                "USERPROFILE": str(other_home),
+                "LOCALAPPDATA": str(other_home / "AppData/Local"),
+            }
             other = subprocess.run(
                 [sys.executable, str(ROOT / "main.py"), *args, "--data-dir", str(directory)],
                 cwd=ROOT,
-                env=env,
+                env=other_env,
                 capture_output=True,
                 check=False,
                 timeout=15,

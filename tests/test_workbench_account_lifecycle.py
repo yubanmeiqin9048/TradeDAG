@@ -63,12 +63,14 @@ def test_each_reconnect_reconciles_and_daily_uses_beijing_calendar(tmp_path: Pat
 
     def advance(s: Scene, at: str) -> None:
         scene.clock.at = datetime.fromisoformat(at)
+        s.wake_scheduler()
         end = monotonic() + 2
         while monotonic() < end:
             row = next(r for r in s.call("GET", "status") if r["service"] == "scheduler")
             if row["checked_at"] and datetime.fromisoformat(row["checked_at"]) == scene.clock.at:
                 return
-            sleep(0.01)
+            s.wake_scheduler()
+            sleep(0.005)
         raise AssertionError("后台调度未观察到新的时钟")
 
     scene.plugin = RecordingPlugin
@@ -116,7 +118,8 @@ def test_cross_day_failed_full_round_keeps_fixed_plan_until_recovery(tmp_path: P
         graph = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
         available = False
         scene.clock.at += timedelta(days=3)
-        run = s.run(*graph)
+        run = s.run(*graph, wait=False)
+        s.wait_run(run, advance_clock=False)
         (pending,) = s.call("GET", f"plans?run_id={run}")["items"]
         path = f"plans/{pending['plan_id']}"
         before = s.call("GET", path + "/resources")
@@ -128,6 +131,7 @@ def test_cross_day_failed_full_round_keeps_fixed_plan_until_recovery(tmp_path: P
         assert s.call("GET", f"units/{unit}")["cash"] == "6000"
         assert s.call("GET", "orders")["total"] == 0 and scene.window.commands == []
 
+        s.wake_scheduler()
         end = monotonic() + 2
         while monotonic() < end:
             failed = s.call("GET", "account/reconciliation")
@@ -140,13 +144,15 @@ def test_cross_day_failed_full_round_keeps_fixed_plan_until_recovery(tmp_path: P
                 and status["checked_at"] == failed["checked_at"]
             ):
                 break
-            sleep(0.01)
+            s.wake_scheduler()
+            sleep(0.005)
         else:
             raise AssertionError("跨日核对失败未落盘")
         # 后台状态在本轮完成后更新，此时下次核对时间已经登记。
         failed_at = datetime.fromisoformat(failed["checked_at"])
         available = True
         scene.clock.at = failed_at + timedelta(seconds=6)
+        s.wake_scheduler()
         _reconciliation(s, "2026-11-23")
         end = monotonic() + 2
         while monotonic() < end:
@@ -154,7 +160,7 @@ def test_cross_day_failed_full_round_keeps_fixed_plan_until_recovery(tmp_path: P
             if orders and orders[0]["external_order_id"]:
                 (order,) = orders
                 break
-            sleep(0.01)
+            sleep(0.005)
         else:
             raise AssertionError("经核对恢复的固定计划未由后台提交")
         assert order["plan_id"] == pending["plan_id"] and len(scene.window.commands) == 1
@@ -256,12 +262,14 @@ def test_incomplete_history_waits_for_evidence_and_keeps_successful_coverage(tmp
         assert failure["checks"]["activity"]["reason"] == "历史委托缺页，须补充证据"
 
         scene.clock.at += timedelta(minutes=1)
+        s.wake_scheduler()
         end = monotonic() + 2
         while monotonic() < end:
             status = next(r for r in s.call("GET", "status") if r["service"] == "scheduler")
             if status["checked_at"] and datetime.fromisoformat(status["checked_at"]) == scene.clock.at:
                 break
-            sleep(0.01)
+            s.wake_scheduler()
+            sleep(0.005)
         assert ranges == [("2026-11-20", "2026-11-20"), ("2026-11-20", "2026-11-23")]
         missing = False
         assert s.call("POST", "account/refresh")["complete"]

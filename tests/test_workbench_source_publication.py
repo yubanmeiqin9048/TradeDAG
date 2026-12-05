@@ -3,6 +3,7 @@
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import timedelta
 from threading import Event
 from typing import Any
@@ -14,19 +15,43 @@ from contracts.common import Rejected, Security
 from market import source_store
 from market.sources import GushiSources
 from storage.workbench import WorkbenchDatabase
+from tests.memory_uow import MemoryUnitOfWork
 from tests.test_workbench_data import END, START, Clock, payload
 
 
 @pytest.fixture
-def setup(tmp_path):
+def setup():
     clock = Clock()
-    db = WorkbenchDatabase.initialize(tmp_path / "db", source_store.create_tables)
+    db = MemoryUnitOfWork(source_store.create_tables, include_account_state=False)
+    clients = []
+
+    def create(send, *, token="private", endpoint="https://example.invalid/"):
+        source = GushiSources(
+            clock,
+            db,
+            token=token,
+            endpoint=endpoint,
+            transport=httpx2.MockTransport(send),
+        )
+        clients.append(source)
+        return source
+
+    yield clock, create
+    for source in clients:
+        source.close()
+    db.close()
+
+
+@pytest.fixture
+def disk_setup(tmp_path):
+    clock = Clock()
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "db", source_store.create_tables), synchronous="OFF")
     clients = []
 
     def create(send, *, token="private", endpoint="https://example.invalid/", reopen=False):
         source = GushiSources(
             clock,
-            WorkbenchDatabase.open(db.directory) if reopen else db,
+            replace(WorkbenchDatabase.open(db.directory), synchronous="OFF") if reopen else db,
             token=token,
             endpoint=endpoint,
             transport=httpx2.MockTransport(send),
@@ -81,8 +106,8 @@ def test_publication_waits_merges_new_members_and_retries_without_exposing_parti
     assert cached.members == complete.members and len(calls) == 6
 
 
-def test_partial_progress_and_completed_snapshot_survive_reopen_for_late_consumers(setup):
-    clock, create = setup
+def test_partial_progress_and_completed_snapshot_survive_reopen_for_late_consumers(disk_setup):
+    clock, create = disk_setup
     first = create(lambda _: httpx2.Response(200, json=payload(["000001"])))
     assert first.candidates("auction_long", START.date(), END).status == "pending"
     first.close()
@@ -118,8 +143,8 @@ def test_late_cold_consumer_cannot_invent_batches_and_new_after_window_read_repl
     assert complete.status == "ready" and complete.members == () and len(calls) == 2
 
 
-def test_late_response_is_not_added_to_shared_progress(setup):
-    clock, create = setup
+def test_late_response_is_not_added_to_shared_progress(disk_setup):
+    clock, create = disk_setup
     calls = []
 
     def send(_):

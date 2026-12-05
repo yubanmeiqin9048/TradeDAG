@@ -57,9 +57,13 @@ def open_workbench(
     terminal_plugins: tuple[type[TerminalPlugin], ...] | None = None,
     terminal_directory: Path | None = None,
     change_feed: ChangeFeed | None = None,
+    scheduler_interval: float = 0.25,
+    reconciliation_interval: float = 5.0,
+    scheduler_wake: Event | None = None,
+    synchronous: Literal["FULL", "NORMAL", "OFF"] = "FULL",
 ) -> Generator[FastAPI]:
     """
-    仅空目录初始化；在目录独占期间装配真实服务，测试可传入原生传输与时钟。
+    仅空目录初始化；在目录独占期间装配真实服务，测试可传入原生传输、时钟、唤醒信号与同步级别。
     """
     clock = clock or SystemClock()
     feed = change_feed if change_feed is not None else ChangeFeed()
@@ -72,7 +76,7 @@ def open_workbench(
             db = WorkbenchDatabase.open(directory)
         else:
             db = WorkbenchDatabase.initialize(directory, _schema)
-        db = replace(db, on_change=feed.publish)
+        db = replace(db, on_change=feed.publish, synchronous=synchronous)
         settings = Settings(db)
         endpoint, token = settings.parameters("gushi")
         server, _ = settings.parameters("eltdx")
@@ -182,10 +186,13 @@ def open_workbench(
                 collection.collect()
             return lifecycle.checked_at if lifecycle is not None else None
 
-        for name, action, seconds in (("scheduler", tick, 0.25), ("reconciliation", reconcile, 5.0)):
+        for name, action, seconds in (
+            ("scheduler", tick, scheduler_interval),
+            ("reconciliation", reconcile, reconciliation_interval),
+        ):
             with lock:
                 workers[name] = ServiceStatus(service=name, state="unknown", reason="尚未执行周期任务", checked_at=None)
-            wake = reconciliation_wake if name == "reconciliation" else Event()
+            wake = reconciliation_wake if name == "reconciliation" else (scheduler_wake or Event())
             if name == "reconciliation":
                 execution.notify_authorized_plans = wake.set
                 wake.set()

@@ -6,8 +6,11 @@ import { defineConfig } from "vitest/config";
 
 const backend = process.env.WORKBENCH_API ?? "http://127.0.0.1:8765";
 
+const isVitest = Boolean(process.env.VITEST);
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  // Vitest 已关闭 css 解析，测试期间跳过 tailwindcss 插件以降低收集与转换开销。
+  plugins: isVitest ? [react()] : [react(), tailwindcss()],
   base: "/",
   resolve: {
     alias: { "@": path.resolve(__dirname, "src") },

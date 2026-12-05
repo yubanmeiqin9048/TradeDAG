@@ -14,7 +14,7 @@ def test_eltdx_uses_default_address_without_credentials(tmp_path: Path) -> None:
     base = "http://127.0.0.1:9001"
     path = "connections/eltdx"
     with (
-        open_workbench(tmp_path, port=9001) as app,
+        open_workbench(tmp_path, port=9001, terminal_plugins=(), synchronous="OFF") as app,
         TestClient(
             app,
             base_url=base + "/api/workbench/",
@@ -38,7 +38,7 @@ def test_eltdx_uses_default_address_without_credentials(tmp_path: Path) -> None:
         assert http.put("connections/gushi", json={"endpoint": ""}).status_code == 422
 
     with (
-        open_workbench(tmp_path, port=9001) as app,
+        open_workbench(tmp_path, port=9001, terminal_plugins=(), synchronous="OFF") as app,
         TestClient(app, base_url=base + "/api/workbench/", client=("127.0.0.1", 3214)) as http,
     ):
         assert initial in http.get("connections").json()
@@ -48,7 +48,7 @@ def test_rejects_extra_command_fields_redacts_credentials_and_preserves_bad_back
     base = "http://127.0.0.1:9001"
     live = tmp_path / "live"
     with (
-        open_workbench(live, port=9001) as app,
+        open_workbench(live, port=9001, terminal_plugins=(), synchronous="OFF") as app,
         TestClient(
             app, base_url=base + "/api/workbench/", client=("127.0.0.1", 3214), headers={"Origin": base}
         ) as http,

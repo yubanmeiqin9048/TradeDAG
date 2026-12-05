@@ -349,13 +349,15 @@ def test_authorized_workflow_only_calculates_unpermitted_entry_trades(tmp_path: 
 
 def _wait_for_tick(s: Scene, at: datetime) -> None:
     s.clock.at = at
+    s.wake_scheduler()
     until = monotonic() + 8
     while monotonic() < until:
         status = next(v for v in s.call("GET", "status") if v["service"] == "scheduler")
         if status["checked_at"] and datetime.fromisoformat(status["checked_at"]) == at:
             assert status["state"] == "available", status
             return
-        sleep(0.025)
+        s.wake_scheduler()
+        sleep(0.005)
     raise AssertionError(f"宿主未检查 {at}")
 
 

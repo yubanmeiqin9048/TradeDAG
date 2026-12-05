@@ -19,36 +19,36 @@ from contracts.errors import StorageUnavailable
 # 交易命令的请求身份；只有走 ex_command 的交易路由使用。
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1, pattern=r"\S")]
 
+ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
+    code: {"model": Problem, "description": label}
+    for code, label in (
+        (400, "正文无法解析"),
+        (403, "仅允许本机同源请求"),
+        (404, "身份不存在"),
+        (405, "请求方法不支持"),
+        (409, "状态或修订冲突"),
+        (422, "输入或证据不合法"),
+        (503, "读取失败或提交结果未知"),
+    )
+}
+
 
 def _problem(problem: Problem, status: int) -> JSONResponse:
     return JSONResponse(jsonable_encoder(problem, custom_encoder={Decimal: str}), status_code=status)
 
 
-def create_http_app(routers: Sequence[APIRouter], port: int) -> FastAPI:
+def create_http_shell(port: int, *, include_error_responses: bool = False) -> FastAPI:
     """
-    安装真实路由、统一响应和同源限制；构造过程不连接外部资源。
+    构造带同源限制与统一异常映射的空白应用壳；业务路由由调用方或共享模板挂载。
     """
     app = FastAPI(
         title="本地交易工作台",
         version="1",
         docs_url=None,
         redoc_url=None,
-        responses={
-            code: {"model": Problem, "description": label}
-            for code, label in (
-                (400, "正文无法解析"),
-                (403, "仅允许本机同源请求"),
-                (404, "身份不存在"),
-                (405, "请求方法不支持"),
-                (409, "状态或修订冲突"),
-                (422, "输入或证据不合法"),
-                (503, "读取失败或提交结果未知"),
-            )
-        },
+        responses=ERROR_RESPONSES if include_error_responses else None,
     )
     app.middleware("http")(local_only(port))
-    for router in routers:
-        app.include_router(router)
 
     @app.exception_handler(Rejected)
     async def rejected(request: Request, exc: Rejected) -> JSONResponse:
@@ -110,6 +110,16 @@ def create_http_app(routers: Sequence[APIRouter], port: int) -> FastAPI:
         response.headers.update(exc.headers or {})
         return response
 
+    return app
+
+
+def create_http_app(routers: Sequence[APIRouter], port: int) -> FastAPI:
+    """
+    安装真实路由、统一响应和同源限制；构造过程不连接外部资源。
+    """
+    app = create_http_shell(port, include_error_responses=True)
+    for router in routers:
+        app.include_router(router)
     return app
 
 

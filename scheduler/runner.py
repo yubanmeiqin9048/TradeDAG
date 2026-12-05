@@ -47,7 +47,15 @@ class Round:
     snapshots: dict[str, FormulaSnapshot]
     states: dict[str, NodeResult]
     stop: Event
+    wake: Event = field(default_factory=Event)
     source_deadlines: dict[str, datetime] = field(default_factory=dict)
+
+    def request_stop(self) -> None:
+        """
+        标记中断并立即唤醒处于重试等待中的轮次线程。
+        """
+        self.stop.set()
+        self.wake.set()
 
     def drive(self) -> None:
         """
@@ -167,7 +175,10 @@ class Round:
                     progress = True
                 if remaining and not progress:
                     soon = min([r.deadline] + [t for k, t in next_read.items() if self.states[k].status == "waiting"])
-                    self.stop.wait(max(0.001, min(0.1, (soon - svc.clock.now()).total_seconds())))
+                    wait_seconds = max(0.001, min(0.1, (soon - svc.clock.now()).total_seconds()))
+                    if not self.stop.is_set():
+                        self.wake.wait(wait_seconds)
+                        self.wake.clear()
             if svc.clock.now() >= r.deadline:
                 self._finish("timed_out")
                 return

@@ -81,12 +81,14 @@ class TrackingScene(Scene):
 
     def advance(self, at: datetime) -> None:
         self.clock.at = at
+        self.wake_scheduler()
         end = monotonic() + 1.5
         while monotonic() < end:
             row = next(r for r in self.call("GET", "status") if r["service"] == "scheduler")
             if row["checked_at"] and datetime.fromisoformat(row["checked_at"]) == at:
                 return
-            sleep(0.01)
+            self.wake_scheduler()
+            sleep(0.005)
         raise AssertionError("后台调度未观察到新的时钟")
 
     def wait_for(self, condition: Callable[[], bool], *, timeout: float = 1.5) -> None:
@@ -94,7 +96,7 @@ class TrackingScene(Scene):
         while monotonic() < end:
             if condition():
                 return
-            sleep(0.01)
+            sleep(0.005)
         raise AssertionError("后台未在当前模拟时刻应用终端证据")
 
     def collection_checked_at(self) -> datetime | None:

@@ -23,11 +23,13 @@ from contracts.ledger import (
     ReconciliationChecks,
     UnitConfig,
 )
+from contracts.runtime import UnitOfWork
 from contracts.workflows import Pricing, TradeRule
 from management.workbench_forms import AllocateLot, Allocation
 from portfolio import WorkbenchLedger, initialize_schema
 from storage.account_state import resource_revision
 from storage.workbench import WorkbenchDatabase
+from tests.memory_uow import MemoryUnitOfWork
 
 NOW = datetime(2026, 11, 23, 10, tzinfo=timezone(timedelta(hours=8)))
 STOCK = Security("SH", "600000")
@@ -35,7 +37,7 @@ CONFIG = UnitConfig("长线", 2, "equal_batch")
 
 
 class Evidence:
-    def __init__(self, db: WorkbenchDatabase) -> None:
+    def __init__(self, db: UnitOfWork) -> None:
         self.db = db
         self.snapshot = AccountSnapshot("s1", NOW, D(10000), (AccountHolding(STOCK, 300, 300),), D(0), 0)
 
@@ -79,10 +81,20 @@ class Evidence:
 
 
 @pytest.fixture
-def desk(tmp_path: Path):
-    db = WorkbenchDatabase.initialize(tmp_path / "ledger")
-    with db.write() as tx:
-        initialize_schema(tx)
+def desk():
+    db = MemoryUnitOfWork(initialize_schema)
+    facts = Evidence(db)
+    ledger = WorkbenchLedger(db, cast(MarketData, facts), facts)
+    wire_fixture_reconciliation(ledger, lambda deadline: facts.account(deadline))
+    try:
+        yield ledger, db, facts
+    finally:
+        db.close()
+
+
+@pytest.fixture
+def disk_desk(tmp_path: Path):
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "ledger", initialize_schema), synchronous="OFF")
     facts = Evidence(db)
     ledger = WorkbenchLedger(db, cast(MarketData, facts), facts)
     wire_fixture_reconciliation(ledger, lambda deadline: facts.account(deadline))
@@ -139,11 +151,11 @@ def reconcile_fixture(ledger: WorkbenchLedger) -> AccountSnapshot:
     return result.snapshot
 
 
-def test_unit_commands_persist_across_reopen(desk):
-    ledger, db, facts = desk
+def test_unit_commands_persist_across_reopen(disk_desk):
+    ledger, db, facts = disk_desk
     first = ledger.create_unit(CONFIG)
     changed = ledger.edit_unit(first.unit_id, replace(CONFIG, max_holdings=3))
-    reopened = WorkbenchLedger(WorkbenchDatabase.open(db.directory), facts, facts)
+    reopened = WorkbenchLedger(replace(WorkbenchDatabase.open(db.directory), synchronous="OFF"), facts, facts)
     with db.read() as tx:
         assert reopened.units(tx, ()) == (changed,)
     assert reopened.archive_unit(first.unit_id).archived
@@ -322,8 +334,8 @@ def test_fifo_after_partial_sale_uses_only_mature_lots_of_original_unit(desk):
         assert ledger.positions(tx, (b,))[0].cost_price == D("11.05")
 
 
-def test_observed_difference_blocks_affected_unit_across_reopen_without_rewriting_assets(desk):
-    ledger, db, facts = desk
+def test_observed_difference_blocks_affected_unit_across_reopen_without_rewriting_assets(disk_desk):
+    ledger, db, facts = disk_desk
     a = ledger.create_unit(CONFIG).unit_id
     b = ledger.create_unit(CONFIG).unit_id
     allocate(ledger, a, lots=(lot(300, date(2026, 11, 20), 3000, 5),))
@@ -331,7 +343,7 @@ def test_observed_difference_blocks_affected_unit_across_reopen_without_rewritin
     facts.snapshot = replace(facts.snapshot, account_snapshot_id="lost", holdings=(AccountHolding(STOCK, 250, 250),))
     reconcile_fixture(ledger)
     assert ledger.latest_unassigned().differences
-    reopened = WorkbenchLedger(WorkbenchDatabase.open(db.directory), facts, facts)
+    reopened = WorkbenchLedger(replace(WorkbenchDatabase.open(db.directory), synchronous="OFF"), facts, facts)
     wire_fixture_reconciliation(reopened, lambda deadline: facts.account(deadline))
     with db.write() as tx:
         assert reopened.get_unit(tx, a).blockers
