@@ -325,13 +325,13 @@ def test_plans_show_amount_and_spendable_resources_then_recheck_at_send(tmp_path
             assert Decimal(view["plan_amount"]) == 60000
             assert Decimal(view["account_available_cash"]) == 100000
             assert Decimal(view["unit_available_cash"]) == 60060
-            assert view["available_slots"] == 2
+            assert view["remaining_holding_quota"] == 2
         assert s.call("GET", "reservations")["total"] == 0
         s.call("POST", f"plans/{first['plan_id']}/confirm")
         path = f"plans/{second['plan_id']}"
         view = s.call("GET", path + "/resources")
         assert Decimal(view["account_available_cash"]) == 39940
-        assert Decimal(view["unit_available_cash"]) == 0 and view["available_slots"] == 1
+        assert Decimal(view["unit_available_cash"]) == 0 and view["remaining_holding_quota"] == 1
         rejected = s.http.post(path + "/confirm", headers={"Idempotency-Key": "second"})
         assert rejected.status_code == 409 and rejected.json()["code"] == "insufficient_assets"
         assert s.call("GET", path) == {**second, "status": "invalid", "reason": rejected.json()["message"]}

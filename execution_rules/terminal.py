@@ -2,12 +2,15 @@
 工作台与终端插件之间的业务适配：保留账户绑定、原单关联及证据校验，不操作窗口。
 """
 
+import re
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import Future
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from threading import Lock, Thread
 from typing import Literal
-from uuid import NAMESPACE_URL, uuid4, uuid5
+from uuid import uuid4
 
 from pydantic import TypeAdapter
 
@@ -37,6 +40,8 @@ from storage.account_state import resource_revision
 from .evidence import validate_amounts
 from .rules import BEIJING, cancellable, phase_end
 from .store import ORDERS, PLANS
+
+CENT = Decimal("0.01")
 
 type Fact = Literal["not_sent", "terminal_received", "accepted", "rejected", "filled", "remainder_cancelled", "unknown"]
 
@@ -68,6 +73,8 @@ class WorkbenchTerminal:
         self._account_future: Future[AccountSnapshot] | None = None
         self._latest: AccountSnapshot | None = None
         self._generation = 0
+        # 会话随启动固定、不热替换，账户绑定核验通过一次后在进程内有效。
+        self._bound = False
 
     def _session(self) -> TerminalSession:
         if self.session is None:
@@ -85,13 +92,18 @@ class WorkbenchTerminal:
         )
 
     def _binding(self, *, establish: bool = False) -> None:
-        # 保留旧指纹算法，已有账户绑定不因接入包拆分而失效。
-        fingerprint = uuid5(NAMESPACE_URL, "xiadan-account/" + self._session().account_id).hex
+        """
+        核验会话账户与本库绑定的账户一致；只有账户和活动读取可以在新库上建立绑定。
+        """
+        if self._bound:
+            return
+        account_id = self._session().account_id
         with self.uow.write() if establish else self.uow.read() as tx:
             if establish:
-                tx.execute("INSERT OR IGNORE INTO ex_account VALUES (1,?)", (fingerprint,))
-            if tx.execute("SELECT fingerprint FROM ex_account WHERE id=1").fetchone() != (fingerprint,):
+                tx.execute("INSERT OR IGNORE INTO ex_account VALUES (1,?)", (account_id,))
+            if tx.execute("SELECT account_id FROM ex_account WHERE id=1").fetchone() != (account_id,):
                 raise Rejected(Problem("blocked", "终端会话不属于本库已核验的账户"))
+        self._bound = True
 
     def _origins(self) -> dict[tuple[date, str], tuple[str, Plan]]:
         with self.uow.read() as tx:
@@ -111,9 +123,6 @@ class WorkbenchTerminal:
             raise Rejected(Problem("timeout", "账户读取期限已届满"))
         with self.uow.read() as tx:
             revision = resource_revision(tx)
-        budget = min(budget, (deadline - self.clock.now()).total_seconds())
-        if budget <= 0:
-            raise Rejected(Problem("timeout", "账户读取期限已届满"))
         with self._account_lock:
             latest = self._latest
             now = self.clock.now()
@@ -130,16 +139,13 @@ class WorkbenchTerminal:
                         with self.uow.write() as tx, self._account_lock:
                             if resource_revision(tx) != revision or generation != self._generation:
                                 raise Rejected(Problem("busy", "账户采集期间资源变化，请重新读取"))
-                            if tx.execute(
-                                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='wb_account'"
-                            ).fetchone():
-                                tx.execute(
-                                    "INSERT INTO wb_account VALUES(?,?)",
-                                    (
-                                        snapshot.account_snapshot_id,
-                                        TypeAdapter(AccountSnapshot).dump_json(snapshot).decode(),
-                                    ),
-                                )
+                            tx.execute(
+                                "INSERT INTO wb_account VALUES(?,?)",
+                                (
+                                    snapshot.account_snapshot_id,
+                                    TypeAdapter(AccountSnapshot).dump_json(snapshot).decode(),
+                                ),
+                            )
                             self._latest = snapshot
                         future.set_result(snapshot)
                     except Exception as exc:  # noqa: BLE001 — 线程边界将原异常交回所有等待者。
@@ -151,10 +157,7 @@ class WorkbenchTerminal:
                 Thread(target=collect, name="account-collection", daemon=True).start()
             future = self._account_future
         try:
-            snapshot = future.result(timeout=budget)
-            if self.clock.now() >= deadline:
-                raise Rejected(Problem("timeout", "账户读取期限已届满"))
-            return snapshot
+            return future.result(timeout=budget)
         except TimeoutError as exc:
             raise Rejected(Problem("timeout", "等待账户证据超时，原采集继续占用终端槽")) from exc
 
@@ -169,7 +172,9 @@ class WorkbenchTerminal:
     def _read_account(self, deadline: datetime, revision: int) -> AccountSnapshot:
         """
         读取外部账户事实并关联已知原单冻结，保留本地资产归属。
+        插件回报在此一次性校验，账本使用快照时只做计算。
         """
+        invalid = Rejected(Problem("insufficient_evidence", "账户证据时间、现金、持仓或冻结不一致"))
         try:
             session = self._session()
             evidence = session.account(self._call(deadline))
@@ -180,47 +185,73 @@ class WorkbenchTerminal:
                 or not 0 <= (self.clock.now() - evidence.observed_at).total_seconds() <= 5
                 or evidence.observed_at.astimezone(BEIJING).date() != self.clock.now().astimezone(BEIJING).date()
                 or (evidence.available_cash is None) != (evidence.frozen_cash is None)
+                or any(
+                    n is not None and (not n.is_finite() or n < 0)
+                    for n in (evidence.available_cash, evidence.frozen_cash)
+                )
                 or any(f.order.reference.account_id != session.account_id for f in evidence.freezes)
             ):
-                raise Rejected(Problem("insufficient_evidence", "账户证据时间、现金或冻结身份不一致"))
-            holdings = []
+                raise invalid
+            holdings: dict[Security, AccountHolding] = {}
             for position in evidence.positions:
                 market = position.security.exchange.value
                 if market not in ("SH", "SZ"):
                     raise ValueError("当前账户含不支持的市场")
-                holdings.append(
-                    AccountHolding(
-                        Security(market, position.security.code),
-                        position.quantity,
-                        position.sellable_quantity,
-                        sum(
-                            f.quantity
-                            for f in evidence.freezes
-                            if f.order.security == position.security and f.order.side == Side.SELL
-                        ),
-                    )
+                security = Security(market, position.security.code)
+                if (
+                    security in holdings
+                    or re.fullmatch(r"[0-9]{6}", security.code) is None
+                    or not 0 <= position.sellable_quantity <= position.quantity
+                ):
+                    raise invalid
+                holdings[security] = AccountHolding(
+                    security,
+                    position.quantity,
+                    position.sellable_quantity,
+                    sum(
+                        f.quantity
+                        for f in evidence.freezes
+                        if f.order.security == position.security and f.order.side == Side.SELL
+                    ),
                 )
             origins = self._origins()
-            freezes = []
+            freezes: dict[str, AccountFreeze] = {}
+            frozen_shares: Counter[Security] = Counter()
             for frozen in evidence.freezes:
                 ref = frozen.order.reference
                 binding = origins.get((ref.order_date, ref.contract_number))
+                if binding is None or not self._matches(frozen.order, binding[1]):
+                    continue
+                order_id, plan = binding
+                # 买单只冻结现金、卖单只冻结份额；同一原单只能有一条冻结。
                 if (
-                    ref.account_id == session.account_id
-                    and binding is not None
-                    and self._matches(frozen.order, binding[1])
+                    order_id in freezes
+                    or not frozen.cash.is_finite()
+                    or frozen.cash < 0
+                    or frozen.quantity < 0
+                    or (frozen.quantity if plan.side == "buy" else frozen.cash)
                 ):
-                    freezes.append(AccountFreeze(binding[0], frozen.cash, frozen.quantity))
+                    raise invalid
+                freezes[order_id] = AccountFreeze(order_id, frozen.cash, frozen.quantity)
+                frozen_shares[plan.position.security] += frozen.quantity
+            if (
+                evidence.frozen_cash is not None
+                and sum((f.cash for f in freezes.values()), Decimal(0)) > evidence.frozen_cash
+            ) or any(
+                q > (holdings[s].shares - holdings[s].sellable_shares if s in holdings else 0)
+                for s, q in frozen_shares.items()
+            ):
+                raise invalid
             self._binding(establish=True)
             self.observation = (self.clock.now(), True)
             snapshot = AccountSnapshot(
                 uuid4().hex,
                 evidence.observed_at,
                 evidence.available_cash,
-                tuple(holdings),
+                tuple(holdings.values()),
                 evidence.frozen_cash,
                 revision,
-                tuple(freezes),
+                tuple(freezes.values()),
             )
             return snapshot
         except AccountIdentityError as exc:
@@ -309,7 +340,8 @@ class WorkbenchTerminal:
 
     def activity(self, start: date, end: date, deadline: datetime) -> ActivityEvidence:
         """
-        获取完整覆盖范围并核验账户、日期和逐笔身份。
+        获取完整覆盖范围并核验账户、日期和逐笔身份、方向、数量、金额（到分）与市场。
+        这是人工成交归属唯一的证据校验边界，下游账本只做分摊计算。
         """
         session = self._session()
         result = session.activity(start, end, self._call(deadline))
@@ -334,6 +366,12 @@ class WorkbenchTerminal:
                 or f.occurred_at.utcoffset() is None
                 or f.occurred_at.astimezone(BEIJING).date() != f.fill_date
                 or f.occurred_at > result.observed_at
+                or f.side is None
+                or f.quantity <= 0
+                or not f.amount.is_finite()
+                or f.amount <= 0
+                or f.amount % CENT
+                or f.security.exchange == Exchange.BJ
                 for f in result.fills
             )
             or len({o.reference for o in result.orders}) != len(result.orders)

@@ -14,22 +14,22 @@ def initialize_schema(tx: Connection) -> None:
     for ddl in (
         """CREATE TABLE wb_unit (
             id TEXT PRIMARY KEY, config TEXT NOT NULL, archived INTEGER NOT NULL, cash TEXT NOT NULL)""",
-        """CREATE TABLE wb_ledger_command (
-            op TEXT, target TEXT, key TEXT, body TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(op,target,key))""",
         """CREATE TABLE wb_lot (
             id TEXT PRIMARY KEY, unit_id TEXT NOT NULL REFERENCES wb_unit(id), market TEXT, code TEXT,
             bought TEXT, shares INTEGER, amount TEXT, fee TEXT, fill_id TEXT UNIQUE)""",
         """CREATE TABLE wb_reservation (
             id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE, plan_id TEXT NOT NULL UNIQUE, plan TEXT NOT NULL,
             unit_id TEXT NOT NULL REFERENCES wb_unit(id), market TEXT, code TEXT, cash TEXT, shares INTEGER,
-            status TEXT NOT NULL, filled_shares INTEGER NOT NULL, filled_amount TEXT NOT NULL)""",
+            status TEXT NOT NULL)""",
         """CREATE TABLE wb_posting (
             fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES wb_reservation(order_id),
             evidence TEXT NOT NULL, fee TEXT NOT NULL, cost_removed TEXT NOT NULL)""",
         "CREATE TABLE wb_fee_rule (id INTEGER PRIMARY KEY CHECK(id=1), rule TEXT NOT NULL)",
         "CREATE TABLE wb_account (id TEXT PRIMARY KEY, snapshot TEXT NOT NULL)",
+        # 现金差异的 market/security_code 为空串，便于与持仓差异共用主键。
         """CREATE TABLE wb_difference (
-            unit_id TEXT NOT NULL REFERENCES wb_unit(id), reason TEXT NOT NULL, PRIMARY KEY(unit_id,reason))""",
+            unit_id TEXT NOT NULL REFERENCES wb_unit(id), reason_code TEXT NOT NULL, market TEXT NOT NULL,
+            security_code TEXT NOT NULL, PRIMARY KEY(unit_id,reason_code,market,security_code))""",
         """CREATE TABLE wb_allocation (
             id TEXT PRIMARY KEY, body TEXT NOT NULL, status TEXT NOT NULL, confirmed_snapshot TEXT REFERENCES wb_account(id))""",
     ):

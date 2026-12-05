@@ -68,10 +68,8 @@ def initialize_schema(tx: Connection) -> None:
     """
     for table in (BATCHES, PLANS, ORDERS, FILLS, EVIDENCE):
         tx.execute(f"CREATE TABLE IF NOT EXISTS {table.table}(id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL)")
-    tx.execute(
-        "CREATE TABLE IF NOT EXISTS ex_dispute(order_id TEXT REFERENCES ex_order(id),unit_id TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(order_id,body))"
-    )
-    tx.execute("CREATE TABLE IF NOT EXISTS ex_account(id INTEGER PRIMARY KEY CHECK(id=1),fingerprint TEXT NOT NULL)")
+    # 本库首次核验的终端账户身份；之后不同账户的会话不能读写本库原单。
+    tx.execute("CREATE TABLE IF NOT EXISTS ex_account(id INTEGER PRIMARY KEY CHECK(id=1),account_id TEXT NOT NULL)")
     tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS ex_one_batch ON ex_batch(json_extract(body,'$.run_id'))")
     tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS ex_one_order ON ex_order(json_extract(body,'$.plan_id'))")
     tx.execute(

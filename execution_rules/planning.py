@@ -4,15 +4,12 @@
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable
-from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
 from json import dumps
 from sqlite3 import Connection
-from threading import Condition
+from threading import Lock
 from uuid import uuid4
-
-from pydantic import TypeAdapter
 
 from contracts.common import Clock, PositionKey, Problem, Rejected, Security, Side, deadline_after
 from contracts.data import MarketData, Quote, SecurityFacts
@@ -51,47 +48,15 @@ class Planner:
             terminal,
             clock,
         )
-        self._queue = Condition()
-        self._waiting: list[tuple[float, str, int]] = []
-        self._active = False
-        self._arrival = 0
-
-    @contextmanager
-    def _turn(self, batch: Batch):
-        with self._queue:
-            self._arrival += 1
-            token = (self.clock.monotonic(), batch.batch_id, self._arrival)
-            self._waiting.append(token)
-            self._queue.wait_for(lambda: not self._active and min(self._waiting) == token)
-            self._waiting.remove(token)
-            self._active = True
-        try:
-            yield
-        finally:
-            with self._queue:
-                self._active = False
-                self._queue.notify_all()
-
-    def _existing(self, tx: Connection, batch: Batch) -> tuple[Plan, ...] | None:
-        old = BATCHES.select(tx, run_id=batch.run_id)
-        if old:
-            if old[0] != batch:
-                raise Rejected(Problem("blocked", "本轮已固定了另一批意图"))
-            return PLANS.select(tx, batch_id=batch.batch_id)
-        if BATCHES.find(tx, batch.batch_id):
-            raise Rejected(Problem("blocked", "批次身份已用于其他轮次"))
-        return None
+        # 同一账户的批次逐个规划；并发到达的先后没有业务含义，冲突裁决由写事务保证原子。
+        self._planning = Lock()
 
     def _market_inputs(self, security: Security, deadline: datetime) -> tuple[Quote, SecurityFacts]:
         if self.market.trading_day(self.clock.now().astimezone(BEIJING).date()) != "open":
             raise Rejected(Problem("blocked", "未确认当前为交易日"))
         return self.market.quote(security, deadline), self.market.facts(security, deadline)
 
-    def _plan(self, batch: Batch) -> tuple[tuple[Plan, ...], bool]:
-        with self.uow.read() as tx:
-            existing = self._existing(tx, batch)
-            if existing is not None:
-                return existing, False
+    def _plan(self, batch: Batch) -> tuple[Plan, ...]:
         now = self.clock.now()
         deadlines: dict[Security, datetime] = {}
         for intent in batch.intents:
@@ -104,8 +69,6 @@ class Planner:
                 account = self.terminal.account(max(deadlines.values()))
             except Rejected as exc:
                 account = exc.problem
-            except OSError:
-                account = Problem("read_failed", "规划时账户读取失败")
         inputs: dict[Security, tuple[Quote, SecurityFacts] | Problem] = {}
         for sec, end in deadlines.items():
             if isinstance(account, Problem):
@@ -115,15 +78,12 @@ class Planner:
             except Rejected as exc:
                 inputs[sec] = exc.problem
         with self.uow.write() as tx:
-            existing = self._existing(tx, batch)
-            if existing is not None:
-                return existing, False
             self.gate.require_submission(tx, batch.workflow_id, batch.run_id, self.clock.now())
             BATCHES.put(tx, batch.batch_id, batch)
             if account is None:
                 self._record_decision(tx, batch, batch.intents, "交易意图已到期")
-                return (), True
-            return self._allocate(tx, batch, account, inputs), True
+                return ()
+            return self._allocate(tx, batch, account, inputs)
 
     def _allocate(
         self,
@@ -156,7 +116,6 @@ class Planner:
         sells = {p.security for p, side in groups if side == "sell"}
         selected: Counter[str] = Counter()
         chosen: list[list[Intent]] = []
-        disputed = {row[0] for row in tx.execute("SELECT DISTINCT unit_id FROM ex_dispute")}
         for (pos, side), sources in groups.items():
             u = units.get(pos.unit_id)
             if side == "buy" and pos.security in sells:
@@ -175,14 +134,14 @@ class Planner:
                 self._record_decision(tx, batch, sources, "交易单元不存在或已归档")
                 continue
             blockers = submission_blockers(u.blockers, side)
-            if blockers or pos.unit_id in disputed:
-                self._record_decision(tx, batch, sources, "；".join(blockers) or "单元存在待核对的原单证据")
+            if blockers:
+                self._record_decision(tx, batch, sources, "；".join(b.message for b in blockers))
                 continue
             if side == "buy":
                 if pos in positions and positions[pos].shares > 0:
                     self._record_decision(tx, batch, sources, "交易单元已持有该证券")
                     continue
-                if selected[u.unit_id] >= u.config.max_holdings - u.occupied_slots:
+                if selected[u.unit_id] >= u.config.max_holdings - u.occupied_holding_quota:
                     self._record_decision(tx, batch, sources, "交易单元剩余持股名额不足")
                     continue
                 selected[u.unit_id] += 1
@@ -200,7 +159,6 @@ class Planner:
             pos, side = main.position, main.side
             u = units[pos.unit_id]
             sec = pos.security
-            basis = TypeAdapter(type(u)).dump_json(u).decode()
             reason = PLANNED_REASON
             try:
                 if not account.is_fresh(now):
@@ -218,7 +176,7 @@ class Planner:
                     divisor = (
                         selected[u.unit_id]
                         if u.config.allocation == "equal_batch"
-                        else u.config.max_holdings - u.occupied_slots
+                        else u.config.max_holdings - u.occupied_holding_quota
                     )
                     budget = (u.cash - u.reserved_cash) / divisor
                     shares = buy_quantity(budget, price, sec, lambda amt: self.ledger.cumulative_fee(fee, "buy", amt))
@@ -262,7 +220,7 @@ class Planner:
                 plans.append(plan)
             except Rejected as exc:
                 reason = exc.problem.message
-            self._record_decision(tx, batch, sources, reason, basis)
+            self._record_decision(tx, batch, sources, reason)
         return tuple(plans)
 
     def _record_decision(

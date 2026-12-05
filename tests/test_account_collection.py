@@ -37,7 +37,7 @@ desk = ledger_desk
 
 def test_sell_uses_holdings_when_cash_unavailable(desk) -> None:
     ledger, db, facts = desk
-    uid = ledger.create_unit(CONFIG, "unit").unit_id
+    uid = ledger.create_unit(CONFIG).unit_id
     allocate(ledger, uid, lots=(lot(100, date(2026, 11, 20), 1000, 5),))
     evidence = replace(facts.snapshot, account_snapshot_id="partial", available_cash=None, frozen_cash=None)
     with db.write() as tx:
@@ -89,7 +89,7 @@ def test_concurrent_readers_share_acquisition(tmp_path: Path) -> None:
 
 def test_consumed_reservation_cannot_reuse_pre_fill_snapshot(desk) -> None:
     ledger, db, facts = desk
-    uid = ledger.create_unit(CONFIG, "unit").unit_id
+    uid = ledger.create_unit(CONFIG).unit_id
     allocate(ledger, uid, cash=5000)
     from storage.account_state import resource_revision
 
@@ -97,7 +97,7 @@ def test_consumed_reservation_cannot_reuse_pre_fill_snapshot(desk) -> None:
         old = replace(facts.snapshot, account_snapshot_id="versioned", resource_revision=resource_revision(tx))
         p = plan(uid)
         ledger.reserve(tx, "buy", p, old)
-        ledger.apply_fill(tx, p, Fill("f", "buy", "007", facts.now().date(), 300, D(3000)), D(0))
+        ledger.apply_fill(tx, p, Fill("f", "buy", "007", facts.now().date(), 300, D(3000)), 0, D(0))
     with pytest.raises(Rejected, match="资源变化"), db.write() as tx:
         ledger.reserve(tx, "next", replace(p, plan_id="next"), old)
 
@@ -112,10 +112,6 @@ def test_page_reads_saved_account_without_collecting(desk) -> None:
 
 def test_invalidated_inflight_account_is_not_published(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "db")
-    from portfolio.storage import initialize_schema
-
-    with scene.db.write() as tx:
-        initialize_schema(tx)
     entered, release = Event(), Event()
 
     class BlockingPlugin(CountingPlugin):
@@ -163,7 +159,7 @@ def test_fill_revision_invalidates_terminal_evidence_without_explicit_invalidati
     with db.write() as tx:
         execution_schema(tx)
     facts.snapshot = replace(facts.snapshot, holdings=())
-    uid = ledger.create_unit(CONFIG, "unit").unit_id
+    uid = ledger.create_unit(CONFIG).unit_id
     allocate(ledger, uid, cash=5000)
     pending = plan(uid)
     with db.write() as tx:
@@ -195,7 +191,7 @@ def test_fill_revision_invalidates_terminal_evidence_without_explicit_invalidati
                 if inflight:
                     assert entered.wait(2)
                 with db.write() as tx:
-                    ledger.apply_fill(tx, pending, Fill("f", "buy", "007", facts.now().date(), 300, D(3000)), D(0))
+                    ledger.apply_fill(tx, pending, Fill("f", "buy", "007", facts.now().date(), 300, D(3000)), 0, D(0))
                     after = resource_revision(tx)
                 assert after > before
                 plugin.control.available_cash = D(6994)

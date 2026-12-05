@@ -4,19 +4,31 @@
 
 import json
 from collections import Counter
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from sqlite3 import Connection
+from typing import Literal, cast
 from uuid import uuid4
 
 from pydantic import TypeAdapter
 
 from app.terminal_api.models import FillEvidence
-from contracts.common import PositionKey, Problem, Rejected, Security
+from app.terminal_api.models import Side as TerminalSide
+from contracts.common import PositionKey, Problem, Rejected, Security, Side
 from contracts.ledger import AccountSnapshot, ExternalAllocation, ExternalTrade, FeeRule
 
 from .book import BEIJING, ZERO
 from .settlement import CENT, Settlement
+
+
+def _side(fill: FillEvidence) -> Side:
+    # 方向缺失的成交已在终端活动边界拒绝。
+    return cast(TerminalSide, fill.side).value
+
+
+def _security(fill: FillEvidence) -> Security:
+    # 北交所等不支持市场已在终端活动边界拒绝。
+    return Security(cast(Literal["SH", "SZ"], fill.security.exchange.value), fill.security.code)
 
 
 def external_identity(fill: FillEvidence) -> str:
@@ -57,8 +69,6 @@ class ExternalSettlement(Settlement):
             "SELECT id,evidence,allocation FROM wb_external_fill ORDER BY rowid DESC"
         ):
             fill = TypeAdapter(FillEvidence).validate_json(evidence)
-            if fill.side is None or fill.occurred_at is None or fill.security.exchange.value not in ("SH", "SZ"):
-                raise Rejected(Problem("format_mismatch", "已入账人工成交缺少必要身份"))
             result.append(
                 ExternalTrade(
                     identity,
@@ -66,9 +76,9 @@ class ExternalSettlement(Settlement):
                     fill.reference.contract_number,
                     fill.fill_date,
                     fill.fill_id,
-                    Security(fill.security.exchange.value, fill.security.code),
-                    fill.side.value,
-                    fill.occurred_at,
+                    _security(fill),
+                    _side(fill),
+                    cast(datetime, fill.occurred_at),
                     TypeAdapter(tuple[ExternalAllocation, ...]).validate_json(allocation),
                 )
             )
@@ -85,8 +95,6 @@ class ExternalSettlement(Settlement):
             raise Rejected(Problem("missing_input", "基准成交需要账户费用规则"))
         amounts: dict[str, Decimal] = {}
         for fill in fills:
-            if not fill.amount.is_finite() or fill.amount <= 0 or fill.side is None:
-                raise Rejected(Problem("insufficient_evidence", "基准成交金额或方向无效"))
             key = TypeAdapter(type(fill.reference)).dump_json(fill.reference).decode()
             amounts[key] = amounts.get(key, ZERO) + fill.amount
         tx.executemany(
@@ -130,31 +138,10 @@ class ExternalSettlement(Settlement):
 
     def apply_external_fill(self, tx: Connection, fill: FillEvidence) -> tuple[ExternalAllocation, ...]:
         """
-        成交去重后按未预占资源分摊；缺资源或日期证据抛错，由调用方回滚并阻断新委托。
+        按未预占资源分摊一笔新人工成交；缺资源或日期证据抛错，由调用方回滚并阻断新委托。
+        调用方须已在同一写事务内去重，成交已由终端适配层校验身份、方向、数量、金额和市场。
         """
         identity = external_identity(fill)
-        adapter = TypeAdapter(FillEvidence)
-        allocation_adapter = TypeAdapter(tuple[ExternalAllocation, ...])
-        prior = tx.execute("SELECT evidence,allocation FROM wb_external_fill WHERE id=?", (identity,)).fetchone()
-        if prior:
-            if adapter.validate_json(prior[0]) != fill:
-                raise Rejected(Problem("insufficient_evidence", "同一人工成交出现矛盾事实"))
-            return allocation_adapter.validate_json(prior[1])
-        if (
-            fill.side is None
-            or fill.quantity <= 0
-            or not fill.amount.is_finite()
-            or fill.amount <= 0
-            or fill.amount % CENT
-            or not fill.fill_id
-            or not fill.reference.contract_number
-            or fill.occurred_at is None
-            or fill.occurred_at.utcoffset() is None
-            or fill.occurred_at.astimezone(BEIJING).date() != fill.fill_date
-            or fill.reference.order_date > fill.fill_date
-            or fill.occurred_at > self.clock.now()
-        ):
-            raise Rejected(Problem("insufficient_evidence", "人工成交缺少可靠的原始身份、日期、金额或时间"))
         row = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
         if row is None:
             raise Rejected(Problem("blocked", "尚未建立账户成交基准"))
@@ -168,12 +155,9 @@ class ExternalSettlement(Settlement):
             if stored is None:
                 raise Rejected(Problem("missing_input", "人工成交归属需要账户费用规则"))
             amount, rule = ZERO, TypeAdapter(FeeRule).validate_json(stored[0])
-        side = fill.side.value
+        side = _side(fill)
         fee = self.cumulative_fee(rule, side, amount + fill.amount) - self.cumulative_fee(rule, side, amount)
-        market = fill.security.exchange.value
-        if market not in ("SH", "SZ"):
-            raise Rejected(Problem("unsupported", "人工成交市场不受支持"))
-        security = Security(market, fill.security.code)
+        security = _security(fill)
         units = {uid: Decimal(cash) for uid, cash in tx.execute("SELECT id,cash FROM wb_unit ORDER BY rowid")}
         reservations = [r for r in self.reservations(tx, ()) if r.status == "active"]
         if side == "buy":
@@ -241,7 +225,11 @@ class ExternalSettlement(Settlement):
         )
         tx.execute(
             "INSERT INTO wb_external_fill VALUES(?,?,?)",
-            (identity, adapter.dump_json(fill).decode(), allocation_adapter.dump_json(allocations).decode()),
+            (
+                identity,
+                TypeAdapter(FillEvidence).dump_json(fill).decode(),
+                TypeAdapter(tuple[ExternalAllocation, ...]).dump_json(allocations).decode(),
+            ),
         )
         tx.execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
         return allocations

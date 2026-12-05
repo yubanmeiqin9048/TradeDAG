@@ -148,11 +148,7 @@ def router(execution: WorkbenchExecution) -> APIRouter:
     def order_evidence(order_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[OrderEvidence]:
         with execution.uow.read() as tx:
             ORDERS.get(tx, order_id)
-            parked = tuple(
-                EVIDENCE.adapter.validate_json(row[0])
-                for row in tx.execute("SELECT body FROM ex_dispute WHERE order_id=? ORDER BY rowid", (order_id,))
-            )
-            return page(EVIDENCE.select(tx, order_id=order_id) + parked, offset, limit)
+            return page(EVIDENCE.select(tx, order_id=order_id), offset, limit)
 
     @api.post("/orders/{order_id}/evidence", operation_id="reconcile_order")
     def reconcile_order(order_id: str, key: Key, evidence: OrderEvidence) -> Order:

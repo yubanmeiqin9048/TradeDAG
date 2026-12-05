@@ -7,7 +7,8 @@ from sqlite3 import Connection
 # 各业务表上使资源版本递增的触发条件；新增预占继续由最新账本扣减，无需使快照失效。
 _RESOURCE_TRIGGERS = {
     "wb_posting": ("INSERT", "1"),
-    "wb_reservation": ("UPDATE", "NEW.status != OLD.status OR NEW.filled_shares != OLD.filled_shares"),
+    # 部分成交由 wb_posting 插入推进版本，预占只在状态变化（消耗或释放）时推进。
+    "wb_reservation": ("UPDATE", "NEW.status != OLD.status"),
     "ex_order": (
         "UPDATE",
         "json_extract(NEW.body,'$.termination') IN ('rejected','not_sent','filled','remainder_cancelled') AND NEW.body != OLD.body",
