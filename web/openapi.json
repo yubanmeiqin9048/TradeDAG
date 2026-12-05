@@ -6988,6 +6988,105 @@
         }
       }
     },
+    "/api/workbench/account/reconciliation": {
+      "get": {
+        "tags": [
+          "P05"
+        ],
+        "summary": "Account Reconciliation",
+        "operationId": "account_reconciliation",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AccountReconciliation"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Account Reconciliation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/account/refresh": {
       "post": {
         "tags": [
@@ -7001,7 +7100,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AccountSnapshot"
+                  "$ref": "#/components/schemas/AccountReconciliation"
                 }
               }
             }
@@ -9645,6 +9744,58 @@
         ],
         "title": "AccountHolding",
         "description": "外部账户持有及当前可卖量；冻结卖出份额来自逐单证据，用于区分成熟与当日批次。"
+      },
+      "AccountReconciliation": {
+        "properties": {
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "description": "身份、活动、资金、持仓和冻结均已核验"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Checked At",
+            "description": "本轮核对结束时间"
+          },
+          "covered_through": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Covered Through",
+            "description": "最近成功覆盖的北京时间日期，含当天"
+          },
+          "checks": {
+            "$ref": "#/components/schemas/ReconciliationChecks"
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "本轮取得的账户快照，未取得时为空"
+          }
+        },
+        "type": "object",
+        "required": [
+          "complete",
+          "checked_at",
+          "covered_through",
+          "checks",
+          "snapshot"
+        ],
+        "title": "AccountReconciliation",
+        "description": "保存的完整核对结果；有任一未通过项时保留上次连续覆盖，并提供本次可用的实测证据。"
       },
       "AccountSnapshot": {
         "properties": {
@@ -13710,6 +13861,68 @@
         ],
         "title": "Problem",
         "description": "HTTP 错误正文亦是此对象；可定位引用冲突、图校验及单对象计算错误。原因须脱敏。"
+      },
+      "ReconciliationCheck": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "failed",
+              "unverified"
+            ],
+            "title": "State",
+            "description": "已核验、失败或未核验"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "未通过的脱敏原因"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "reason"
+        ],
+        "title": "ReconciliationCheck",
+        "description": "一项核对的实际结果；因其他证据失败而未取得时明确标记为未核验。"
+      },
+      "ReconciliationChecks": {
+        "properties": {
+          "identity": {
+            "$ref": "#/components/schemas/ReconciliationCheck"
+          },
+          "activity": {
+            "$ref": "#/components/schemas/ReconciliationCheck"
+          },
+          "cash": {
+            "$ref": "#/components/schemas/ReconciliationCheck"
+          },
+          "holdings": {
+            "$ref": "#/components/schemas/ReconciliationCheck"
+          },
+          "freezes": {
+            "$ref": "#/components/schemas/ReconciliationCheck"
+          }
+        },
+        "type": "object",
+        "required": [
+          "identity",
+          "activity",
+          "cash",
+          "holdings",
+          "freezes"
+        ],
+        "title": "ReconciliationChecks",
+        "description": "各项证据的独立核对结果。"
       },
       "Reference": {
         "properties": {

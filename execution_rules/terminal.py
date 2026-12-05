@@ -30,7 +30,14 @@ from app.terminal_api.models import (
 from app.terminal_api.models import (
     Security as TerminalSecurity,
 )
-from app.terminal_api.plugin import ActivityEvidence, OrderRequest, QueryEvidence, TerminalSession
+from app.terminal_api.plugin import (
+    AccountEvidence,
+    ActivityEvidence,
+    OrderRequest,
+    QueryEvidence,
+    ReconciliationEvidence,
+    TerminalSession,
+)
 from contracts.common import Clock, Problem, Rejected, Security
 from contracts.execution import Fill, Order, OrderEvidence, Plan
 from contracts.ledger import AccountFreeze, AccountHolding, AccountSnapshot
@@ -169,91 +176,31 @@ class WorkbenchTerminal:
             self._generation += 1
             self._latest = None
 
-    def _read_account(self, deadline: datetime, revision: int) -> AccountSnapshot:
+    def reconciliation(self, start: date, end: date, deadline: datetime) -> ReconciliationEvidence:
         """
-        读取外部账户事实并关联已知原单冻结，保留本地资产归属。
-        插件回报在此一次性校验，账本使用快照时只做计算。
+        以一个终端调用取得核对证据，身份或日期核验失败时拒绝整轮。
         """
-        invalid = Rejected(Problem("insufficient_evidence", "账户证据时间、现金、持仓或冻结不一致"))
         try:
-            session = self._session()
-            evidence = session.account(self._call(deadline))
-            if not evidence.account_id or evidence.account_id != session.account_id:
-                raise Rejected(Problem("blocked", "终端账户身份不一致"))
-            if (
-                evidence.observed_at.utcoffset() is None
-                or not 0 <= (self.clock.now() - evidence.observed_at).total_seconds() <= 5
-                or evidence.observed_at.astimezone(BEIJING).date() != self.clock.now().astimezone(BEIJING).date()
-                or (evidence.available_cash is None) != (evidence.frozen_cash is None)
-                or any(
-                    n is not None and (not n.is_finite() or n < 0)
-                    for n in (evidence.available_cash, evidence.frozen_cash)
-                )
-                or any(f.order.reference.account_id != session.account_id for f in evidence.freezes)
-            ):
-                raise invalid
-            holdings: dict[Security, AccountHolding] = {}
-            for position in evidence.positions:
-                market = position.security.exchange.value
-                if market not in ("SH", "SZ"):
-                    raise ValueError("当前账户含不支持的市场")
-                security = Security(market, position.security.code)
-                if (
-                    security in holdings
-                    or re.fullmatch(r"[0-9]{6}", security.code) is None
-                    or not 0 <= position.sellable_quantity <= position.quantity
-                ):
-                    raise invalid
-                holdings[security] = AccountHolding(
-                    security,
-                    position.quantity,
-                    position.sellable_quantity,
-                    sum(
-                        f.quantity
-                        for f in evidence.freezes
-                        if f.order.security == position.security and f.order.side == Side.SELL
-                    ),
-                )
-            origins = self._origins()
-            freezes: dict[str, AccountFreeze] = {}
-            frozen_shares: Counter[Security] = Counter()
-            for frozen in evidence.freezes:
-                ref = frozen.order.reference
-                binding = origins.get((ref.order_date, ref.contract_number))
-                if binding is None or not self._matches(frozen.order, binding[1]):
-                    continue
-                order_id, plan = binding
-                # 买单只冻结现金、卖单只冻结份额；同一原单只能有一条冻结。
-                if (
-                    order_id in freezes
-                    or not frozen.cash.is_finite()
-                    or frozen.cash < 0
-                    or frozen.quantity < 0
-                    or (frozen.quantity if plan.side == "buy" else frozen.cash)
-                ):
-                    raise invalid
-                freezes[order_id] = AccountFreeze(order_id, frozen.cash, frozen.quantity)
-                frozen_shares[plan.position.security] += frozen.quantity
-            if (
-                evidence.frozen_cash is not None
-                and sum((f.cash for f in freezes.values()), Decimal(0)) > evidence.frozen_cash
-            ) or any(
-                q > (holdings[s].shares - holdings[s].sellable_shares if s in holdings else 0)
-                for s, q in frozen_shares.items()
-            ):
-                raise invalid
-            self._binding(establish=True)
-            self.observation = (self.clock.now(), True)
-            snapshot = AccountSnapshot(
-                uuid4().hex,
-                evidence.observed_at,
-                evidence.available_cash,
-                tuple(holdings.values()),
-                evidence.frozen_cash,
-                revision,
-                tuple(freezes.values()),
-            )
-            return snapshot
+            return self._session().reconciliation(start, end, self._call(deadline))
+        except AccountIdentityError as exc:
+            self.observation = (self.clock.now(), False)
+            raise Rejected(Problem("blocked", "终端原账户或日期核验失败")) from exc
+        except Rejected:
+            raise
+        except Exception as exc:
+            self.observation = (self.clock.now(), False)
+            raise Rejected(Problem("read_failed", "终端账户核对未取得证据，请检查登录和配置")) from exc
+
+    def account_evidence(self, evidence: AccountEvidence, revision: int) -> AccountSnapshot:
+        """
+        核验本轮账户并转换实测资产；资产字段读取状态由核对者独立记录。
+        """
+        return self._account_evidence(evidence, revision, partial=True)
+
+    def _read_account(self, deadline: datetime, revision: int) -> AccountSnapshot:
+        try:
+            evidence = self._session().account(self._call(deadline))
+            return self._account_evidence(evidence, revision)
         except AccountIdentityError as exc:
             self.observation = (self.clock.now(), False)
             raise Rejected(Problem("blocked", "终端原账户或日期核验失败")) from exc
@@ -263,6 +210,91 @@ class WorkbenchTerminal:
         except Exception as exc:
             self.observation = (self.clock.now(), False)
             raise Rejected(Problem("read_failed", "终端资金、持仓、冻结或原账户核验失败，请检查登录和配置")) from exc
+
+    def _account_evidence(self, evidence: AccountEvidence, revision: int, *, partial: bool = False) -> AccountSnapshot:
+        invalid = Rejected(Problem("insufficient_evidence", "账户证据时间、现金、持仓或冻结不一致"))
+        session = self._session()
+        if not evidence.account_id or evidence.account_id != session.account_id:
+            raise Rejected(Problem("blocked", "终端账户身份不一致"))
+        if not partial and (evidence.positions is None or evidence.freezes is None):
+            raise Rejected(Problem("read_failed", "未取得持仓或冻结证据"))
+        evidence_freezes = evidence.freezes or ()
+        if (
+            evidence.observed_at.utcoffset() is None
+            or not 0 <= (self.clock.now() - evidence.observed_at).total_seconds() <= 5
+            or evidence.observed_at.astimezone(BEIJING).date() != self.clock.now().astimezone(BEIJING).date()
+            or (evidence.available_cash is None) != (evidence.frozen_cash is None)
+            or any(
+                n is not None and (not n.is_finite() or n < 0) for n in (evidence.available_cash, evidence.frozen_cash)
+            )
+            or any(f.order.reference.account_id != session.account_id for f in evidence_freezes)
+        ):
+            raise invalid
+        holdings: dict[Security, AccountHolding] = {}
+        for position in evidence.positions or ():
+            market = position.security.exchange.value
+            if market not in ("SH", "SZ"):
+                raise invalid
+            security = Security(market, position.security.code)
+            if (
+                security in holdings
+                or re.fullmatch(r"[0-9]{6}", security.code) is None
+                or not 0 <= position.sellable_quantity <= position.quantity
+            ):
+                raise invalid
+            holdings[security] = AccountHolding(
+                security,
+                position.quantity,
+                position.sellable_quantity,
+                sum(
+                    f.quantity
+                    for f in evidence_freezes
+                    if f.order.security == position.security and f.order.side == Side.SELL
+                ),
+            )
+        origins = self._origins()
+        freezes: dict[str, AccountFreeze] = {}
+        frozen_shares: Counter[Security] = Counter()
+        for frozen in evidence_freezes:
+            ref = frozen.order.reference
+            binding = origins.get((ref.order_date, ref.contract_number))
+            if binding is None or not self._matches(frozen.order, binding[1]):
+                continue
+            order_id, plan = binding
+            # 买单只冻结现金、卖单只冻结份额；同一原单只能有一条冻结。
+            if (
+                order_id in freezes
+                or not frozen.cash.is_finite()
+                or frozen.cash < 0
+                or frozen.quantity < 0
+                or (frozen.quantity if plan.side == "buy" else frozen.cash)
+            ):
+                raise invalid
+            freezes[order_id] = AccountFreeze(order_id, frozen.cash, frozen.quantity)
+            frozen_shares[plan.position.security] += frozen.quantity
+        if (
+            evidence.frozen_cash is not None
+            and sum((f.cash for f in freezes.values()), Decimal(0)) > evidence.frozen_cash
+        ) or (
+            evidence.positions is not None
+            and any(
+                q > (holdings[s].shares - holdings[s].sellable_shares if s in holdings else 0)
+                for s, q in frozen_shares.items()
+            )
+        ):
+            raise invalid
+        self._binding(establish=True)
+        self.observation = (self.clock.now(), True)
+        snapshot = AccountSnapshot(
+            uuid4().hex,
+            evidence.observed_at,
+            evidence.available_cash,
+            tuple(holdings.values()),
+            evidence.frozen_cash,
+            revision,
+            tuple(freezes.values()),
+        )
+        return snapshot
 
     @staticmethod
     def _matches(order: TerminalOrderEvidence, plan: Plan) -> bool:
@@ -344,21 +376,30 @@ class WorkbenchTerminal:
         这是人工成交归属唯一的证据校验边界，下游账本只做分摊计算。
         """
         session = self._session()
-        result = session.activity(start, end, self._call(deadline))
+        try:
+            result = session.activity(start, end, self._call(deadline))
+        except AccountIdentityError as exc:
+            raise Rejected(Problem("blocked", "终端原账户或日期核验失败")) from exc
+        return self.activity_evidence(result, start, end)
+
+    def activity_evidence(self, result: ActivityEvidence, start: date, end: date) -> ActivityEvidence:
+        """
+        核验联合或独立采集的同账户活动证据，完整覆盖才允许推进水位。
+        """
+        session = self._session()
+        if result.account_id != session.account_id or any(
+            evidence.reference.account_id != session.account_id for evidence in (*result.orders, *result.fills)
+        ):
+            raise Rejected(Problem("blocked", "终端活动账户身份不一致"))
         if (
-            result.account_id != session.account_id
-            or result.start_date != start
+            result.start_date != start
             or result.end_date != end
             or not result.complete
             or result.observed_at.utcoffset() is None
             or not 0 <= (self.clock.now() - result.observed_at).total_seconds() <= 5
+            or any(not start <= o.reference.order_date <= end for o in result.orders)
             or any(
-                o.reference.account_id != session.account_id or not start <= o.reference.order_date <= end
-                for o in result.orders
-            )
-            or any(
-                f.reference.account_id != session.account_id
-                or not start <= f.fill_date <= end
+                not start <= f.fill_date <= end
                 or f.reference.order_date > f.fill_date
                 or not f.fill_id
                 or not f.reference.contract_number

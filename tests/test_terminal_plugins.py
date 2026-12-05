@@ -90,7 +90,7 @@ def test_configuration_reconnects_and_preserves_unit_after_restart(terminal_setu
         control.identity = lambda ctx: "other"
         with pytest.raises(Rejected) as rejected:
             plugins.connect()
-        assert rejected.value.problem.code == "read_failed"
+        assert rejected.value.problem.code == "blocked"
         assert control.commands == []
 
 

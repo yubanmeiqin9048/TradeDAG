@@ -307,7 +307,7 @@ it("顶部账户概览展示待核对差异、快照详情浮层并支持刷新�
       }
       if (path.endsWith("/account/refresh") && method === "POST") {
         refreshedCount += 1;
-        return new Response(JSON.stringify(SNAPSHOT), { status: 200 });
+        return Response.json({ complete: true, snapshot: SNAPSHOT });
       }
       if (path.endsWith("/account/unassigned")) {
         return new Response(
@@ -348,4 +348,41 @@ it("顶部账户概览展示待核对差异、快照详情浮层并支持刷新�
   // 通过差异条快捷按钮跳转到未分配资产视图
   fireEvent.click(screen.getByRole("button", { name: "查看未分配资产" }));
   expect(await screen.findByRole("heading", { name: /人工成交归属/ })).toBeInTheDocument();
+});
+
+it("部分账户核对显示失败范围和实测时间，不提示完整成功", async () => {
+  const verified = { state: "verified", reason: null };
+  const partial = {
+    complete: false,
+    checked_at: NOW,
+    covered_through: "2026-12-03",
+    snapshot: { ...SNAPSHOT, available_cash: null, frozen_cash: null },
+    checks: {
+      identity: verified,
+      activity: verified,
+      cash: { state: "failed", reason: "现金证据不可用" },
+      holdings: verified,
+      freezes: verified,
+    },
+  };
+  let result: typeof partial | null = null;
+  const success = vi.spyOn(toast, "success");
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const path = new URL(input, "http://localhost").pathname;
+    if (path.endsWith("/account/refresh")) {
+      result = partial;
+      return Response.json(result);
+    }
+    if (path.endsWith("/account/reconciliation")) return Response.json(result);
+    if (path.endsWith("/account")) return Response.json(SNAPSHOT);
+    if (path.endsWith("/account/unassigned")) return Response.json(UNASSIGNED_DATA);
+    if (path.endsWith("/account/fee-rule")) return Response.json(FEE);
+    return Response.json({ items: [], total: 0, refreshed_at: NOW });
+  }));
+
+  render(<UnitsPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "刷新账户" }));
+  expect(await screen.findByText(/现金.*现金证据不可用/)).toBeInTheDocument();
+  expect(screen.getByText(/本轮实测于/)).toBeInTheDocument();
+  expect(success).not.toHaveBeenCalled();
 });

@@ -1,5 +1,5 @@
 """
-插件 API 主版本为 3；每次调用使用一个单调时钟截止时间，禁止内部重试发送。
+插件 API 主版本为 4；每次调用使用一个单调时钟截止时间，禁止内部重试发送。
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from .models import (
 if TYPE_CHECKING:
     from .context import CommandContext
 
-API_VERSION = 3
+API_VERSION = 4
 type ConfigValue = str | int | bool
 
 
@@ -108,15 +108,15 @@ class OrderFreeze:
 @dataclass(frozen=True)
 class AccountEvidence:
     """
-    同一已核验账户快照；现金读取失败时两个金额同时为空，身份或持仓失败仍抛异常。
+    同一已核验账户快照；现金读取失败时两个金额同时为空，持仓或冻结未知时对应字段为空。
     """
 
     account_id: str
     observed_at: datetime
     available_cash: Decimal | None
     frozen_cash: Decimal | None
-    positions: tuple[AccountPosition, ...]
-    freezes: tuple[OrderFreeze, ...]
+    positions: tuple[AccountPosition, ...] | None
+    freezes: tuple[OrderFreeze, ...] | None
 
 
 @dataclass(frozen=True)
@@ -146,6 +146,29 @@ class ActivityEvidence:
     reason: str | None = None
 
 
+@dataclass(frozen=True)
+class CashTransferEvidence:
+    """
+    银证记录确认的转入资金，金额单位为元；转账身份在同一资金账户内稳定。
+    """
+
+    account_id: str
+    transfer_id: str
+    occurred_at: datetime
+    amount: Decimal
+
+
+@dataclass(frozen=True)
+class ReconciliationEvidence:
+    """
+    同一串行调用中的独立活动和资产证据；任一读取失败时保留另一项，身份失配须抛错。
+    """
+
+    activity: ActivityEvidence | None
+    account: AccountEvidence | None
+    cash_transfers: tuple[CashTransferEvidence, ...] = ()
+
+
 class TerminalSession(Protocol):
     """
     单调用程序使用的会话；构造不得启动终端、登录或发送。close 不退出终端。
@@ -156,6 +179,12 @@ class TerminalSession(Protocol):
     def activity(self, start_date: date, end_date: date, call: TerminalCall) -> ActivityEvidence:
         """
         读取完整账户活动；超出历史能力时明确拒绝，不返回伪完整空集。
+        """
+        ...
+
+    def reconciliation(self, start_date: date, end_date: date, call: TerminalCall) -> ReconciliationEvidence:
+        """
+        在同一终端串行槽内取得完整核对所需证据。
         """
         ...
 
@@ -223,6 +252,13 @@ class TerminalPlugin(ABC):
     def account_id(self) -> str:
         """
         返回用于绑定与核验的完整账户身份。
+        """
+        ...
+
+    @abstractmethod
+    def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        """
+        在同一账户和期限内采集活动与资产，复用当日委托表。部分失败保留已核验的独立证据。
         """
         ...
 

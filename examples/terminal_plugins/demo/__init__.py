@@ -12,6 +12,7 @@ from app.terminal_api.plugin import (
     ConfigField,
     OrderRequest,
     QueryEvidence,
+    ReconciliationEvidence,
     TerminalPlugin,
 )
 
@@ -21,7 +22,7 @@ class Plugin(TerminalPlugin):
     只演示开发契约；账户读取明确失败，避免把未实现的读取当成空账户。
     """
 
-    api_version = 3
+    api_version = 4
     plugin_id = "demo"
     name = "开发示例（不可交易）"
     version = "1.0.0"
@@ -45,6 +46,12 @@ class Plugin(TerminalPlugin):
         真实实现应在这里连接已登录终端，读取完整账户证据。
         """
         raise RuntimeError("示例尚未实现终端账户读取")
+
+    def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        """
+        开发示例没有完整核对能力，新实现须共享委托表并分别表达资产证据的缺失。
+        """
+        raise NotImplementedError("示例尚未实现完整账户核对")
 
     def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
         """
