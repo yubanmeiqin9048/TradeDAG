@@ -1,40 +1,140 @@
-/** 终端配置由插件声明，保存与连接分开；配置变化重启后生效。 */
+/**
+ * 终端配置由插件声明，保存与连接分开；配置变化重启后生效。
+ */
+import { CheckCircle2, Plug, RefreshCw, RotateCcw, Save, Terminal } from "lucide-react";
 import { useState } from "react";
 
 import { api, type TerminalConfiguration, type TerminalView } from "@/api/workbench";
 import { Badge } from "@/components/ui/badge";
+import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
+import { Tip } from "@/components/ui/tooltip";
 import { useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
+import { beijingDateTime, beijingTime } from "@/lib/format";
 import { SERVICE_STATE } from "@/lib/labels";
+import { cn } from "@/lib/utils";
 
 const SELECT_CLASS =
   "h-8 w-full min-w-0 rounded-md border border-input bg-inset px-2.5 text-xs text-foreground transition-colors focus-visible:border-primary focus-visible:outline-none disabled:opacity-45";
 
-export function TerminalSettings() {
+export function TerminalSettings({ onStateChange }: { onStateChange?: () => void } = {}) {
   const poll = usePoll((signal) => api.terminal(signal), []);
-  const state = poll.data ? SERVICE_STATE[poll.data.state] : undefined;
+  const view = poll.data;
+  const state = view ? SERVICE_STATE[view.state] : undefined;
+  const initialLoading = poll.loading && !view;
+
+  const accentClass = !view
+    ? "bg-border"
+    : view.state === "failed"
+      ? "bg-destructive"
+      : view.restart_required || view.state === "limited"
+        ? "bg-warn"
+        : view.state === "available"
+          ? "bg-ok"
+          : "bg-border";
 
   return (
-    <Card className="flex min-w-0 flex-col">
+    <Card className="flex min-w-0 flex-none flex-col overflow-hidden">
+      <div aria-hidden className={cn("h-[3px] flex-none transition-colors", accentClass)} />
       <CardHeader
-        title="交易终端"
+        title={
+          <>
+            <Terminal aria-hidden className="size-3.5 text-muted-foreground" />
+            <span>交易终端</span>
+            {view?.restart_required && <Badge tone="warn">待重启</Badge>}
+          </>
+        }
         hint="人工启动并登录终端后连接；配置和插件更新需重启"
-        aside={state && <Badge tone={state[1]}>{state[0]}</Badge>}
+        aside={
+          <div className="flex items-center gap-2">
+            {view?.checked_at && (
+              <Tip content={`最近核验时间：${beijingDateTime(view.checked_at)}`}>
+                <span className="font-mono text-2xs text-faint">核验于 {beijingTime(view.checked_at)}</span>
+              </Tip>
+            )}
+            {state && (
+              <Badge tone={state[1]} dot>
+                {state[0]}
+              </Badge>
+            )}
+          </div>
+        }
       />
-      {poll.error && (
-        <p role="alert" className="mx-4 mt-3 rounded-md border border-destructive/35 bg-destructive/12 px-3 py-2 text-2xs text-fail-fg">
+
+      {poll.error && view && (
+        <Banner
+          tone="warn"
+          variant="inline"
+          role="alert"
+          className="mx-4 mt-3"
+          action={
+            <Button size="sm" variant="secondary" onClick={poll.refresh}>
+              <RefreshCw />
+              重试读取
+            </Button>
+          }
+        >
           {poll.error.problem.message}
-        </p>
+        </Banner>
       )}
-      {poll.data ? (
-        <TerminalForm key={JSON.stringify(poll.data.configuration)} view={poll.data} onSaved={poll.refresh} />
+
+      {initialLoading ? (
+        <TerminalSkeleton />
+      ) : view ? (
+        <TerminalForm
+          key={JSON.stringify(view.configuration)}
+          view={view}
+          onSaved={() => {
+            poll.refresh();
+            onStateChange?.();
+          }}
+        />
       ) : (
-        <p className="px-4 py-6 text-center text-2xs text-faint">读取终端设置中…</p>
+        <EmptyState
+          compact
+          tone="warn"
+          title="读取交易终端设置失败"
+          description={poll.error?.problem.message ?? "未能获取终端配置与插件列表，请重试"}
+          action={
+            <Button size="sm" variant="secondary" onClick={poll.refresh}>
+              <RefreshCw />
+              重试读取
+            </Button>
+          }
+        />
       )}
     </Card>
+  );
+}
+
+function TerminalSkeleton() {
+  return (
+    <div className="flex flex-col gap-3 p-4">
+      <div className="rounded-lg border border-border-soft bg-inset/50 p-3">
+        <div className="flex items-center gap-3">
+          <Skeleton className="h-4 w-16" />
+          <Skeleton className="h-8 flex-1" />
+        </div>
+        <Skeleton className="mt-2 ml-[76px] h-3 w-44" />
+      </div>
+      <div className="flex flex-col gap-2.5 rounded-lg border border-border-soft p-3">
+        <Skeleton className="h-3.5 w-20" />
+        <div className="grid grid-cols-[88px_1fr] items-center gap-2">
+          <Skeleton className="h-4 w-14" />
+          <Skeleton className="h-8 w-full" />
+        </div>
+        <div className="grid grid-cols-[88px_1fr] items-center gap-2">
+          <Skeleton className="h-4 w-16" />
+          <Skeleton className="h-8 w-full" />
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -49,13 +149,26 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
     }
     return { plugin_id: pluginId, values };
   };
+
   const [draft, setDraft] = useState<TerminalConfiguration>(() => initialize(view.configuration.plugin_id));
   const save = useCommand(api.saveTerminal);
   const connect = useCommand(api.connectTerminal);
+
   const plugin = view.plugins.find((p) => p.plugin_id === draft.plugin_id);
   const active = view.plugins.find((p) => p.plugin_id === view.configuration.plugin_id);
+  const unavailablePlugins = view.plugins.filter((p) => !p.available);
   const dirty = JSON.stringify(draft) !== JSON.stringify(initialize(view.configuration.plugin_id, false));
   const locked = save.pending || save.uncertain;
+
+  const canSave = !!plugin?.available && dirty && !save.pending;
+  const canConnect =
+    !view.restart_required &&
+    !!active?.available &&
+    !dirty &&
+    !connect.pending &&
+    !save.pending &&
+    !save.uncertain;
+
   const update = (key: string, value: string | number | boolean | undefined) => {
     const values = { ...draft.values };
     if (value === undefined) delete values[key];
@@ -63,151 +176,251 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
     setDraft({ ...draft, values });
   };
 
+  const actionNote = save.uncertain
+    ? "上次保存结果未知，请重新点击「保存终端配置」按原身份重试"
+    : view.restart_required
+      ? "配置变更需重启工作台后才可重新连接"
+      : !plugin?.available
+        ? "当前所选终端插件不可用，无法保存配置"
+        : dirty
+          ? "有未保存修改，请先保存或还原后再连接终端"
+          : !active?.available
+            ? "当前生效插件不可用，请先切换并保存可用插件"
+            : null;
+
   return (
-    <div className="flex flex-1 flex-col gap-3 px-4 py-3">
-      <form
-        id="terminal-settings-form"
-        className="space-y-3"
-        onSubmit={async (event) => {
-          event.preventDefault();
-          if (await save.run(draft)) onSaved();
-        }}
-      >
-        <div className="space-y-1">
-          <div className="grid grid-cols-[80px_1fr] items-center gap-2">
-            <label className="text-2xs text-faint" htmlFor="terminal-plugin">
-              终端插件
-            </label>
-            <select
-              id="terminal-plugin"
-              className={SELECT_CLASS}
-              value={draft.plugin_id}
-              disabled={locked}
-              onChange={(event) => {
-                setDraft(initialize(event.target.value));
-              }}
-            >
-              {!view.plugins.some((p) => p.plugin_id === draft.plugin_id) && (
-                <option value={draft.plugin_id}>{draft.plugin_id}（未找到）</option>
-              )}
-              {view.plugins.map((p) => (
-                <option key={p.plugin_id} value={p.plugin_id} disabled={!p.available}>
-                  {p.name} · {p.version ?? "版本未知"}
-                  {p.available ? "" : "（不可用）"}
-                </option>
-              ))}
-            </select>
-          </div>
-          {plugin?.available && (
-            <p className="pl-[88px] text-2xs text-faint">
-              版本 {plugin.version} · 接口 {plugin.api_version} 兼容
-            </p>
-          )}
-          {view.plugins
-            .filter((p) => !p.available)
-            .map((p) => (
-              <p key={p.plugin_id} className="pl-[88px] text-2xs text-warn-fg">
-                {p.name}：{p.reason}
-              </p>
-            ))}
-          {!view.plugins.length && <p className="pl-[88px] text-2xs text-faint">未发现可用终端插件。</p>}
-        </div>
-
-        {plugin?.fields.map((field) => {
-          const value = draft.values[field.key];
-          const id = `terminal-${field.key}`;
-          return (
-            <div key={field.key} className="space-y-1">
-              <div className="grid grid-cols-[80px_1fr] items-center gap-2">
-                <label htmlFor={id} className="text-2xs text-faint">
-                  {field.label}
-                </label>
-                {field.kind === "boolean" ? (
-                  <div className="flex h-8 items-center">
-                    <input
-                      id={id}
-                      type="checkbox"
-                      className="size-4 accent-primary"
-                      checked={value === true}
-                      disabled={locked}
-                      onChange={(e) => update(field.key, e.target.checked)}
-                    />
-                  </div>
-                ) : field.kind === "choice" ? (
-                  <select
-                    id={id}
-                    className={SELECT_CLASS}
-                    required={field.required}
-                    disabled={locked}
-                    value={String(value ?? "")}
-                    onChange={(e) => update(field.key, e.target.value || undefined)}
-                  >
-                    <option value="">请选择</option>
-                    {field.choices.map((choice) => (
-                      <option key={choice} value={choice}>
-                        {choice}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <Input
-                    id={id}
-                    type={field.kind === "integer" ? "number" : "text"}
-                    step={field.kind === "integer" ? 1 : undefined}
-                    required={field.required}
-                    disabled={locked}
-                    value={String(value ?? "")}
-                    onChange={(e) =>
-                      update(
-                        field.key,
-                        field.kind === "integer"
-                          ? e.target.value === ""
-                            ? undefined
-                            : Number(e.target.value)
-                          : e.target.value,
-                      )
-                    }
-                  />
-                )}
-              </div>
-              {field.description && <p className="pl-[88px] text-2xs text-faint">{field.description}</p>}
-            </div>
-          );
-        })}
-      </form>
-
-      {save.error && (
-        <p role="alert" className="rounded-md border border-destructive/35 bg-destructive/12 px-3 py-2 text-2xs text-fail-fg">
-          {save.uncertain ? "保存结果未知，请重试同一配置。" : save.error.problem.message}
-        </p>
-      )}
-      {connect.error && (
-        <p role="alert" className="rounded-md border border-destructive/35 bg-destructive/12 px-3 py-2 text-2xs text-fail-fg">
-          {connect.error.problem.message}
-        </p>
-      )}
-      {view.restart_required && (
-        <p className="rounded-md border border-warn/25 bg-warn/10 px-3 py-2 text-2xs text-warn-fg">
-          配置已保存，请重启工作台后连接。
-        </p>
-      )}
-
-      <div className="mt-auto flex items-center gap-2 border-t border-border-soft pt-3">
-        <p className="min-w-0 flex-1 truncate text-2xs text-faint" title={view.reason ?? undefined}>
-          {SERVICE_STATE[view.state][0]}
-          {view.reason ? `：${view.reason}` : ""}
-        </p>
-        <Button type="submit" form="terminal-settings-form" disabled={!plugin?.available || !dirty || save.pending}>
-          {save.pending ? "保存中…" : "保存终端配置"}
-        </Button>
-        <Button
-          disabled={view.restart_required || !active?.available || dirty || connect.pending || save.pending || save.uncertain}
-          onClick={async () => {
-            if (await connect.run()) onSaved();
+    <div className="flex flex-col">
+      <div className="flex flex-col gap-2.5 p-3">
+        <form
+          id="terminal-settings-form"
+          className="flex flex-col gap-2.5"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const result = await save.run(draft);
+            if (result) {
+              toast.success("终端配置已保存", result.restart_required ? "请重启工作台后重新连接" : undefined);
+              onSaved();
+            }
           }}
         >
-          {connect.pending ? "连接中…" : "连接／重新连接"}
-        </Button>
+          {/* 插件选择与兼容信息 */}
+          <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/50 p-3">
+            <div className="grid grid-cols-[76px_1fr] items-center gap-2.5">
+              <label className="text-2xs font-medium text-muted-foreground" htmlFor="terminal-plugin">
+                终端插件
+              </label>
+              <select
+                id="terminal-plugin"
+                className={SELECT_CLASS}
+                value={draft.plugin_id}
+                disabled={locked}
+                onChange={(event) => {
+                  save.reset();
+                  setDraft(initialize(event.target.value));
+                }}
+              >
+                {!view.plugins.some((p) => p.plugin_id === draft.plugin_id) && (
+                  <option value={draft.plugin_id}>{draft.plugin_id}（未找到）</option>
+                )}
+                {view.plugins.map((p) => (
+                  <option key={p.plugin_id} value={p.plugin_id} disabled={!p.available}>
+                    {p.name} · {p.version ?? "版本未知"}
+                    {p.available ? "" : "（不可用）"}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {plugin?.available && (
+              <div className="flex items-center gap-1.5 pl-[86px] text-2xs text-faint">
+                <CheckCircle2 aria-hidden className="size-3 flex-none text-ok-fg" />
+                <span>
+                  版本 {plugin.version} · 接口 {plugin.api_version} 兼容
+                </span>
+              </div>
+            )}
+
+            {unavailablePlugins.length > 0 && (
+              <Banner tone="warn" variant="inline" className="mt-0.5">
+                <div className="flex flex-col gap-0.5">
+                  {unavailablePlugins.map((p) => (
+                    <span key={p.plugin_id}>
+                      {p.name}：{p.reason}
+                    </span>
+                  ))}
+                </div>
+              </Banner>
+            )}
+
+            {!view.plugins.length && (
+              <p className="pl-[86px] text-2xs text-faint">未发现可用终端插件。</p>
+            )}
+          </div>
+
+          {/* 插件声明的动态配置字段 */}
+          {plugin && plugin.fields.length > 0 && (
+            <div className="flex flex-col gap-2.5 rounded-lg border border-border-soft p-3">
+              <div className="flex items-center justify-between border-b border-border-soft pb-2">
+                <span className="text-2xs font-semibold text-muted-foreground">插件参数</span>
+                <span className="font-mono text-2xs text-faint">{plugin.fields.length} 项</span>
+              </div>
+              <div className="flex flex-col gap-2.5">
+                {plugin.fields.map((field) => {
+                  const value = draft.values[field.key];
+                  const id = `terminal-${field.key}`;
+                  return (
+                    <div key={field.key} className="flex flex-col gap-1">
+                      <div className="grid grid-cols-[88px_1fr] items-center gap-2.5">
+                        <div className="flex min-w-0 items-center gap-1">
+                          <label htmlFor={id} className="truncate text-2xs font-medium text-body">
+                            {field.label}
+                          </label>
+                          {field.required && (
+                            <span className="flex-none text-2xs text-fail-fg" aria-hidden>
+                              *
+                            </span>
+                          )}
+                        </div>
+                        {field.kind === "boolean" ? (
+                          <div className="flex h-8 items-center gap-2 rounded-md border border-border-soft bg-inset/60 px-2.5">
+                            <input
+                              id={id}
+                              type="checkbox"
+                              className="size-4 accent-primary"
+                              checked={value === true}
+                              disabled={locked}
+                              onChange={(e) => update(field.key, e.target.checked)}
+                            />
+                            <span className="text-2xs text-muted-foreground">
+                              {value === true ? "已开启" : "未开启"}
+                            </span>
+                          </div>
+                        ) : field.kind === "choice" ? (
+                          <select
+                            id={id}
+                            className={SELECT_CLASS}
+                            required={field.required}
+                            disabled={locked}
+                            value={String(value ?? "")}
+                            onChange={(e) => update(field.key, e.target.value || undefined)}
+                          >
+                            <option value="">请选择</option>
+                            {field.choices.map((choice) => (
+                              <option key={choice} value={choice}>
+                                {choice}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <Input
+                            id={id}
+                            type={field.kind === "integer" ? "number" : "text"}
+                            step={field.kind === "integer" ? 1 : undefined}
+                            required={field.required}
+                            disabled={locked}
+                            className={cn(
+                              field.kind === "path" && "font-mono",
+                              field.kind === "integer" && "font-mono tabular-nums",
+                            )}
+                            value={String(value ?? "")}
+                            onChange={(e) =>
+                              update(
+                                field.key,
+                                field.kind === "integer"
+                                  ? e.target.value === ""
+                                    ? undefined
+                                    : Number(e.target.value)
+                                  : e.target.value,
+                              )
+                            }
+                          />
+                        )}
+                      </div>
+                      {field.description && (
+                        <p className="pl-[98px] text-2xs leading-relaxed text-faint">{field.description}</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </form>
+
+        {save.error &&
+          (save.uncertain ? (
+            <Banner tone="warn" variant="inline" role="alert">
+              保存结果未知，请重试同一配置。
+            </Banner>
+          ) : (
+            <ErrorBanner error={save.error} />
+          ))}
+        <ErrorBanner error={connect.error} />
+        {view.restart_required && (
+          <Banner tone="warn" variant="inline">
+            配置已保存，请重启工作台后连接。
+          </Banner>
+        )}
+      </div>
+
+      {/* 吸底状态与操作栏：直接展示原因，不把不可点原因藏在悬停提示里 */}
+      <div className="flex flex-col gap-1.5 border-t border-border-soft bg-inset/40 px-4 py-2.5">
+        <div className="flex items-center justify-between gap-3">
+          <Tip content={view.reason ? `${SERVICE_STATE[view.state][0]}：${view.reason}` : undefined}>
+            <p className="min-w-0 flex-1 truncate text-2xs text-muted-foreground">
+              <span className="font-medium text-body">{SERVICE_STATE[view.state][0]}</span>
+              {view.reason ? `：${view.reason}` : ""}
+            </p>
+          </Tip>
+          <div className="flex flex-none items-center gap-2">
+            {dirty && !locked && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  save.reset();
+                  setDraft(initialize(view.configuration.plugin_id));
+                }}
+              >
+                <RotateCcw />
+                还原
+              </Button>
+            )}
+            <Button
+              type="submit"
+              form="terminal-settings-form"
+              variant={canSave ? "primary" : "secondary"}
+              disabled={!canSave}
+            >
+              <Save />
+              {save.pending ? "保存中…" : "保存终端配置"}
+            </Button>
+            <Button
+              variant={canConnect ? "primary" : "secondary"}
+              disabled={!canConnect}
+              onClick={async () => {
+                const result = await connect.run();
+                if (result) {
+                  const [label] = SERVICE_STATE[result.state];
+                  if (result.state === "available") {
+                    toast.success("交易终端已连接", result.reason ?? "连接核验通过");
+                  } else {
+                    toast.warn(`终端状态：${label}`, result.reason ?? undefined);
+                  }
+                  onSaved();
+                }
+              }}
+            >
+              <Plug />
+              {connect.pending ? "连接中…" : "连接／重新连接"}
+            </Button>
+          </div>
+        </div>
+        {actionNote && (
+          <p className={cn("text-2xs", view.restart_required || save.uncertain ? "text-warn-fg" : "text-faint")}>
+            {actionNote}
+          </p>
+        )}
       </div>
     </div>
   );
