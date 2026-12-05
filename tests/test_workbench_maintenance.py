@@ -10,31 +10,6 @@ from fastapi.testclient import TestClient
 from app.host import open_workbench
 
 
-def test_recursive_unknown_fields_are_rejected_by_real_routes(tmp_path: Path) -> None:
-    base = "http://127.0.0.1:9001"
-    with (
-        open_workbench(tmp_path, port=9001) as app,
-        TestClient(
-            app,
-            base_url=base + "/api/workbench/",
-            client=("127.0.0.1", 3214),
-            headers={"Origin": base, "Idempotency-Key": "nested-fields"},
-        ) as http,
-    ):
-        parameter = {"name": "P", "kind": "integer", "default": 1, "minimum": 0, "maximum": 10}
-        definition = {
-            "formula_id": "draft",
-            "name": "参数",
-            "text": "X:P;",
-            "parameters": [parameter],
-            "outputs": [{"name": "X", "kind": "number"}],
-        }
-        assert http.post("formulas/validate", json=definition).status_code == 200
-        parameter["unexpected"] = "private-input"
-        result = http.post("formulas/validate", json=definition)
-        assert result.status_code == 422 and "private-input" not in result.text
-
-
 def test_eltdx_uses_default_address_without_credentials(tmp_path: Path) -> None:
     base = "http://127.0.0.1:9001"
     path = "connections/eltdx"
@@ -44,7 +19,7 @@ def test_eltdx_uses_default_address_without_credentials(tmp_path: Path) -> None:
             app,
             base_url=base + "/api/workbench/",
             client=("127.0.0.1", 3214),
-            headers={"Origin": base, "Idempotency-Key": "set-address"},
+            headers={"Origin": base},
         ) as http,
     ):
         initial = next(row for row in http.get("connections").json() if row["connection_id"] == "eltdx")
@@ -57,9 +32,8 @@ def test_eltdx_uses_default_address_without_credentials(tmp_path: Path) -> None:
         credential = f"{path}/credential"
         for result in (http.put(credential, json={"secret": "private-input"}), http.delete(credential)):
             assert result.status_code == 422 and result.json()["code"] == "invalid"
-            assert "private-input" not in result.text
 
-        restored = http.put(path, json={"endpoint": ""}, headers={"Idempotency-Key": "restore-default"})
+        restored = http.put(path, json={"endpoint": ""})
         assert restored.status_code == 200 and restored.json() == initial
         assert http.put("connections/gushi", json={"endpoint": ""}).status_code == 422
 

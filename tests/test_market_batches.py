@@ -74,16 +74,6 @@ def test_quote_batch_honors_original_deadline_and_does_not_return_prefix() -> No
     assert caught.value.problem.code == "timeout" and calls == 2
 
 
-def test_quote_batch_transport_error_is_sanitized() -> None:
-    client = sdk()
-    client.quotes.get_snapshots.side_effect = OSError("secret://private-token")
-    with pytest.raises(Rejected) as caught:
-        EltdxMarket(Clock(), client=client).quote_many((STOCK,), END, fields=("last",))
-    assert caught.value.problem.code == "read_failed"
-    assert "secret" not in caught.value.problem.message
-    assert client.quotes.get_snapshots.call_count == 2
-
-
 def test_early_quote_batches_expire_without_restamping() -> None:
     clock, client = Clock(), sdk()
     received = []

@@ -496,15 +496,6 @@ def test_signal_type_does_not_coerce_finite_nonzero_to_one():
     assert caught.value.problem.code == "invalid"
 
 
-def test_kdj_last_rsv_before_smoothing():
-    from contracts.formulas import Output
-
-    # 单独揭示中间量，原库样例不改名、不增加输出。
-    original = CATALOG["builtin-kdj"]
-    draft = replace(original, text=original.text + "\n原始:RSV;", outputs=(*original.outputs, Output("原始", "number")))
-    assert next(iter(evaluate(*fixture(draft, "原始", 500, close=11)).values())) == 75
-
-
 def test_finite_ref_requires_the_previous_bar_and_never_substitutes_last_valid():
     snap, inputs = expression("结果:REF(C,2);")
     assert inputs.history

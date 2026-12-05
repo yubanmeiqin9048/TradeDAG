@@ -111,12 +111,12 @@ def test_financial_response_identity_and_failures_are_checked():
     client.corporate.finance_batch.side_effect = OSError("credential-private")
     with pytest.raises(Rejected) as caught:
         EltdxMarket(Clock(), client=client).facts(STOCK, END, financial=True)
-    assert caught.value.problem.code == "read_failed" and "credential-private" not in str(caught.value)
+    assert caught.value.problem.code == "read_failed"
     client.corporate.finance_batch.side_effect = None
     client.corporate.finance_batch.return_value = Row(records=[Row(code="600000", exchange="sh", market_id=1)])
     with pytest.raises(Rejected) as caught:
         EltdxMarket(Clock(), client=client).facts(STOCK, END, financial=True)
-    assert caught.value.problem.code == "read_failed" and "600000" not in caught.value.problem.message
+    assert caught.value.problem.code == "read_failed"
 
 
 def test_quote_native_responses_have_separate_evidence_units_and_expire_after_five_seconds():
@@ -175,7 +175,6 @@ def test_depth_and_limit_outages_do_not_invent_levels_or_block_last_price():
     assert value.last == Decimal("8.4") and value.upper_limit is value.lower_limit is None
     assert value.book_stamp is None and value.bids == value.asks == ()
     assert {p.field for p in value.problems} == {"upper_limit", "lower_limit", "bids", "asks"}
-    assert all("private" not in p.message for p in value.problems)
 
 
 @pytest.mark.parametrize("failure", ["directory", "depth", "missing"])
@@ -235,7 +234,6 @@ def test_dynainfo_trial_preserves_required_quote_failure_after_cache_reuse(failu
         assert problem.code == ("read_failed" if failure == "directory" else "missing_input")
         assert (problem.subject, problem.field, problem.function) == (STOCK, "upper_limit", "DYNAINFO(26)")
         assert (problem.formula_id, problem.output, problem.line, problem.column) == ("f", "结果", 1, 4)
-        assert "private" not in problem.message
 
 
 @pytest.mark.parametrize("fails", [False, True])

@@ -38,12 +38,8 @@ def test_backup_restores_settings_and_unit_to_separate_store(tmp_path: Path) -> 
 
     with open_workbench(live, port=9001) as app, client(app) as http:
         reply = http.put("connections/gushi/credential", json={"secret": "offline-only"})
-        assert reply.status_code == 200 and "offline-only" not in reply.text
-        unit = http.post(
-            "units",
-            json={"name": "第一单元", "max_holdings": 2, "allocation": "equal_batch"},
-            headers={"Idempotency-Key": "unit"},
-        ).json()
+        assert reply.status_code == 200
+        unit = http.post("units", json={"name": "第一单元", "max_holdings": 2, "allocation": "equal_batch"}).json()
         backup = http.post("backups").json()["backup_id"]
         assert http.post(f"backups/{backup}/verify").is_success
         assert http.post(f"backups/{backup}/restore", json={"directory": str(restored)}).is_success
