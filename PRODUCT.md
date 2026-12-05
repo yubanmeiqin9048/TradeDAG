@@ -43,7 +43,7 @@ React + TypeScript + Tailwind CSS + 全面接入的 Radix UI / shadcn 风格原�
 ## Capabilities and Constraints
 
 - 后端 API 前缀 `/api/workbench`；操作清单以 [HTTP 合同](docs/workbench-contract.md#取得-http-合同)为准。
-- 写操作须带非空 `Idempotency-Key` 与同源 `Origin`；错误正文是 `Problem`（含 code、message 及可选定位字段）。
+- 写操作须带同源 `Origin`，交易命令与手动触发另须带非空 `Idempotency-Key`；错误正文是 `Problem`（含 code、message 及可选定位字段）。
 - 金额元、价格元/股、数量整股；`Decimal` 以十进制字符串传输，前端不得用浮点做金额运算。
 - 列表分页 `Page(items,total,refreshed_at)`，状态与空集不由页长推断。
 - 连接秘密只写不读。

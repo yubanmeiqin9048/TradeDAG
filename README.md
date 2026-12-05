@@ -37,7 +37,7 @@ py -3 -m venv .venv
 
 ## API 与开发
 
-正式路径前缀 `/api/workbench`。接入步骤和决策索引见[接口使用说明](docs/workbench-contract.md)；`python -m management.workbench_api` 输出当前 OpenAPI 合同。终端配置和重连接口为 `GET/PUT /terminal`、`POST /terminal/connect`。写操作需同源 `Origin` 和非空 `Idempotency-Key`，失败直接返回 `Problem`。
+正式路径前缀 `/api/workbench`。接入步骤和决策索引见[接口使用说明](docs/workbench-contract.md)；`python -m management.workbench_api` 输出当前 OpenAPI 合同。终端配置和重连接口为 `GET/PUT /terminal`、`POST /terminal/connect`。写操作需同源 `Origin`；交易命令（确认/取消计划、查询/撤销原单、补录证据）和手动触发另需非空 `Idempotency-Key`，失败直接返回 `Problem`。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e '.[dev]'
