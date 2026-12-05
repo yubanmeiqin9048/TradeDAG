@@ -7087,6 +7087,97 @@
         }
       }
     },
+    "/api/workbench/account/resources": {
+      "get": {
+        "tags": [
+          "P05"
+        ],
+        "summary": "Account Resources",
+        "operationId": "account_resources",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountResources"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/account/refresh": {
       "post": {
         "tags": [
@@ -9693,6 +9784,62 @@
   },
   "components": {
     "schemas": {
+      "AccountBaseline": {
+        "properties": {
+          "account_snapshot_id": {
+            "type": "string",
+            "title": "Account Snapshot Id",
+            "description": "作为核对依据的终端实测快照身份"
+          },
+          "snapshot_received_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Snapshot Received At",
+            "description": "基准快照的原始采集时间"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Checked At",
+            "description": "建立本基准的核对结束时间"
+          },
+          "activity_observed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Activity Observed At",
+            "description": "建立本基准的账户活动观测时间"
+          },
+          "covered_from": {
+            "type": "string",
+            "format": "date",
+            "title": "Covered From",
+            "description": "建立本基准的重叠补采起始日"
+          },
+          "covered_through": {
+            "type": "string",
+            "format": "date",
+            "title": "Covered Through",
+            "description": "建立本基准时连续活动覆盖的结束日"
+          },
+          "resource_revision": {
+            "type": "integer",
+            "title": "Resource Revision",
+            "description": "基准已纳入的本地资源版本"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_snapshot_id",
+          "snapshot_received_at",
+          "checked_at",
+          "activity_observed_at",
+          "covered_from",
+          "covered_through",
+          "resource_revision"
+        ],
+        "title": "AccountBaseline",
+        "description": "成功核对后确定的账户推算起点；活动范围为北京时间日期，含起止两端。"
+      },
       "AccountFreeze": {
         "properties": {
           "order_id": {
@@ -9796,6 +9943,97 @@
         ],
         "title": "AccountReconciliation",
         "description": "保存的完整核对结果；有任一未通过项时保留上次连续覆盖，并提供本次可用的实测证据。"
+      },
+      "AccountResourceIssue": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "cash",
+              "holdings",
+              "security"
+            ],
+            "title": "Scope",
+            "description": "失效范围"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Security-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅局部证券异常时提供证券身份"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "证据缺失或差异原因"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope",
+          "security",
+          "reason"
+        ],
+        "title": "AccountResourceIssue",
+        "description": "账户推算受影响的范围及待核对原因。"
+      },
+      "AccountResources": {
+        "properties": {
+          "baseline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountBaseline"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "推算依据，尚未成功核对时为空"
+          },
+          "available_cash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Cash",
+            "description": "扣除冻结及预占的推算可用现金，单位元，未知时为空"
+          },
+          "holdings": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectedAccountHolding"
+            },
+            "type": "array",
+            "title": "Holdings",
+            "description": "推算持仓及按证券区分的可卖股数"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/AccountResourceIssue"
+            },
+            "type": "array",
+            "title": "Issues",
+            "description": "阻断推算的证据影响范围及原因"
+          }
+        },
+        "type": "object",
+        "required": [
+          "baseline",
+          "available_cash",
+          "holdings",
+          "issues"
+        ],
+        "title": "AccountResources",
+        "description": "以账户核对基准和当前本地账本推算的账户层资源，费用按本地规则计算。"
       },
       "AccountSnapshot": {
         "properties": {
@@ -13295,23 +13533,24 @@
             "title": "Remaining Holding Quota",
             "description": "本单元剩余可用持股名额"
           },
-          "account_evidence_expired": {
-            "type": "boolean",
-            "title": "Account Evidence Expired",
-            "description": "已有快照超出同日五秒有效期或资源版本已失效"
-          },
-          "account_observed_at": {
+          "account_baseline": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "date-time"
+                "$ref": "#/components/schemas/AccountBaseline"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Account Observed At",
-            "description": "账户快照采集时间，无快照时为空"
+            "description": "本地推算使用的账户核对基准"
+          },
+          "account_resource_issues": {
+            "items": {
+              "$ref": "#/components/schemas/AccountResourceIssue"
+            },
+            "type": "array",
+            "title": "Account Resource Issues",
+            "description": "与本计划有关的推算证据异常"
           },
           "account_available_cash": {
             "anyOf": [
@@ -13344,8 +13583,8 @@
           "unit_available_cash",
           "unit_sellable_shares",
           "remaining_holding_quota",
-          "account_evidence_expired",
-          "account_observed_at",
+          "account_baseline",
+          "account_resource_issues",
           "account_available_cash",
           "account_sellable_shares"
         ],
@@ -13861,6 +14100,45 @@
         ],
         "title": "Problem",
         "description": "HTTP 错误正文亦是此对象；可定位引用冲突、图校验及单对象计算错误。原因须脱敏。"
+      },
+      "ProjectedAccountHolding": {
+        "properties": {
+          "security": {
+            "$ref": "#/components/schemas/Security-Output"
+          },
+          "shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shares",
+            "description": "推算持有股数，证据不可用时为空"
+          },
+          "sellable_shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sellable Shares",
+            "description": "扣除冻结及预占的推算可卖股数，证据不可用时为空"
+          }
+        },
+        "type": "object",
+        "required": [
+          "security",
+          "shares",
+          "sellable_shares"
+        ],
+        "title": "ProjectedAccountHolding",
+        "description": "账户层推算份额，受证据异常影响的数量为空。"
       },
       "ReconciliationCheck": {
         "properties": {

@@ -242,6 +242,55 @@ class AccountReconciliation:
 
 
 @dataclass(frozen=True)
+class AccountBaseline:
+    """
+    成功核对后确定的账户推算起点；活动范围为北京时间日期，含起止两端。
+    """
+
+    account_snapshot_id: Annotated[str, Field(description="作为核对依据的终端实测快照身份")]
+    snapshot_received_at: Annotated[datetime, Field(description="基准快照的原始采集时间")]
+    checked_at: Annotated[datetime, Field(description="建立本基准的核对结束时间")]
+    activity_observed_at: Annotated[datetime, Field(description="建立本基准的账户活动观测时间")]
+    covered_from: Annotated[date, Field(description="建立本基准的重叠补采起始日")]
+    covered_through: Annotated[date, Field(description="建立本基准时连续活动覆盖的结束日")]
+    resource_revision: Annotated[int, Field(description="基准已纳入的本地资源版本")]
+
+
+@dataclass(frozen=True)
+class AccountResourceIssue:
+    """
+    账户推算受影响的范围及待核对原因。
+    """
+
+    scope: Annotated[Literal["all", "cash", "holdings", "security"], Field(description="失效范围")]
+    security: Annotated[Security | None, Field(description="仅局部证券异常时提供证券身份")]
+    reason: Annotated[str, Field(description="证据缺失或差异原因")]
+
+
+@dataclass(frozen=True)
+class ProjectedAccountHolding:
+    """
+    账户层推算份额，受证据异常影响的数量为空。
+    """
+
+    security: Security
+    shares: Annotated[int | None, Field(description="推算持有股数，证据不可用时为空")]
+    sellable_shares: Annotated[int | None, Field(description="扣除冻结及预占的推算可卖股数，证据不可用时为空")]
+
+
+@dataclass(frozen=True)
+class AccountResources:
+    """
+    以账户核对基准和当前本地账本推算的账户层资源，费用按本地规则计算。
+    """
+
+    baseline: Annotated[AccountBaseline | None, Field(description="推算依据，尚未成功核对时为空")]
+    available_cash: Annotated[Decimal | None, Field(description="扣除冻结及预占的推算可用现金，单位元，未知时为空")]
+    holdings: Annotated[tuple[ProjectedAccountHolding, ...], Field(description="推算持仓及按证券区分的可卖股数")]
+    issues: Annotated[tuple[AccountResourceIssue, ...], Field(description="阻断推算的证据影响范围及原因")]
+
+
+@dataclass(frozen=True)
 class Reservation:
     """
     原单剩余占用，买入以元、卖出以股表示；申请撤单不释放。
@@ -265,7 +314,7 @@ class Ledger(Protocol):
     def positions(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Position, ...]: ...
     def plan_resources(self, tx: Connection, plan: Plan) -> PlanResources:
         """
-        在同一只读事务内按已采集的账户快照与当前账本展示计划资源。
+        在同一只读事务内按账户推算资源及当前单元账本展示计划资源。
         """
         ...
 

@@ -42,6 +42,37 @@ const UNIT_A: Unit = {
   blockers: [],
 };
 
+it("分开展示账户实测与本地推算，普通读取只发出 GET", async () => {
+  const fetch = vi.fn(async (input: string, options?: RequestInit) => {
+    const path = new URL(input, "http://localhost").pathname;
+    expect(options?.method ?? "GET").toBe("GET");
+    if (path.endsWith("/account")) return Response.json(SNAPSHOT);
+    if (path.endsWith("/account/unassigned")) return Response.json(UNASSIGNED_DATA);
+    if (path.endsWith("/account/fee-rule")) return Response.json(FEE);
+    if (path.endsWith("/account/reconciliation")) return Response.json(null);
+    if (path.endsWith("/account/resources")) return Response.json({
+      baseline: {
+        account_snapshot_id: SNAPSHOT.account_snapshot_id, snapshot_received_at: NOW,
+        checked_at: "2026-12-04T02:30:02+00:00", activity_observed_at: NOW,
+        covered_from: "2026-12-03", covered_through: "2026-12-04", resource_revision: 12,
+      },
+      available_cash: null,
+      holdings: [{ security: { market: "SH", code: "600519" }, shares: 200, sellable_shares: 100 }],
+      issues: [{ scope: "cash", security: null, reason: "现金证据不可用" }],
+    });
+    return Response.json({ items: [], total: 0, refreshed_at: NOW });
+  });
+  vi.stubGlobal("fetch", fetch);
+
+  render(<UnitsPage />);
+  expect(await screen.findByText("实测可用现金")).toBeInTheDocument();
+  expect((await screen.findByText("推算可用现金")).parentElement).toHaveTextContent("—");
+  expect(await screen.findByText(/活动覆盖.*2026-12-03.*2026-12-04/)).toBeInTheDocument();
+  expect(screen.getByText(/现金证据不可用/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "查看账户推算持仓" }));
+  expect(await screen.findByText("600519")).toBeInTheDocument();
+});
+
 afterEach(() => {
   cleanup();
   toast.clear();
@@ -374,6 +405,7 @@ it("部分账户核对显示失败范围和实测时间，不提示完整成功"
       return Response.json(result);
     }
     if (path.endsWith("/account/reconciliation")) return Response.json(result);
+    if (path.endsWith("/account/resources")) return Response.json({ baseline: null, available_cash: null, holdings: [], issues: [] });
     if (path.endsWith("/account")) return Response.json(SNAPSHOT);
     if (path.endsWith("/account/unassigned")) return Response.json(UNASSIGNED_DATA);
     if (path.endsWith("/account/fee-rule")) return Response.json(FEE);
