@@ -12,6 +12,7 @@ from app.host import open_workbench
 from app.terminal_plugins import TerminalPlugins
 from execution_rules.store import initialize_schema
 from management.workbench_forms import TerminalConfiguration
+from portfolio import initialize_schema as ledger_schema
 from storage.workbench import WorkbenchDatabase
 from storage.workbench_settings import Settings
 from tests.test_workbench_execution import Clock
@@ -119,7 +120,7 @@ def test_new_declared_defaults_do_not_require_another_restart(tmp_path: Path) ->
     旧配置未显式保存的新默认值不会被误判为运行配置变更。
     """
     directory = source_plugin(tmp_path)
-    db = WorkbenchDatabase.initialize(tmp_path / "data", initialize_schema)
+    db = WorkbenchDatabase.initialize(tmp_path / "data", lambda tx: (ledger_schema(tx), initialize_schema(tx)))
     settings = Settings(db)
     config = TerminalConfiguration(plugin_id="demo", values={"account_id": "test"})
     settings.configure_terminal(config, "old")
