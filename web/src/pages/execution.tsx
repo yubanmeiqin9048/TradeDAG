@@ -96,7 +96,7 @@ const FACT_ORDER: EvidenceInput["fact"][] = [
 
 const SOURCE_PRESETS = ["交割单", "券商成交回报", "终端委托截图"] as const;
 
-const FILTERS: FilterKey[] = ["needs_evidence", "tracking", "reconciled", "all"];
+const FILTERS: FilterKey[] = ["all", "needs_evidence", "tracking", "reconciled"];
 
 const FILTER_META: Record<
   FilterKey,
@@ -229,7 +229,7 @@ export function ExecutionPage() {
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
 
-  const [filter, setFilter] = useState<FilterKey>(selected ? "all" : "needs_evidence");
+  const [filter, setFilter] = useState<FilterKey>("all");
   const [search, setSearch] = useState("");
 
   const orders = usePoll(

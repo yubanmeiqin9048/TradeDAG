@@ -180,7 +180,10 @@ it("支持左栏状态导航与搜索筛选、展示执行进度与成交汇总�
 
   render(<ExecutionPage />);
 
-  // 默认选中「需补证据」，展示结果未知横幅与单元名
+  // 默认选中「全部」，左栏同时展示需补证据与已核对原单，右栏默认选中首条并展示单元名
+  expect(screen.getByRole("tab", { name: /全部/ })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByText("#00991")).toBeInTheDocument();
+  expect(screen.getByText("#00882")).toBeInTheDocument();
   expect(await screen.findByText(/原单可能已发送、结果未知：系统绝不会重发/)).toBeInTheDocument();
   expect(await screen.findByText("动量主仓")).toBeInTheDocument();
   expect(screen.getByText("SH600519")).toBeInTheDocument();

@@ -991,3 +991,39 @@ it("超过 2 个触发入口时顶部控制坞默认单行横向滚动，并支�
   fireEvent.click(dock.getByRole("button", { name: "收起为单行" }));
   expect(dock.getByRole("button", { name: "展开全部入口" })).toBeInTheDocument();
 });
+
+it("旧修订轮次上下文条采用可换行自适应布局，避免期限说明遮挡修订标签与返回按钮", async () => {
+  const triggerNode: GraphNode = {
+    node_id: "e1",
+    x: 0,
+    y: 0,
+    enabled: true,
+    config: { kind: "trigger", name: "卖出入口", schedule: { mode: "manual" }, run_seconds: 300, result_seconds: 60, plan_seconds: 60 },
+  };
+  const runResultsSpy = vi.spyOn(api, "runResults").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+
+  render(
+    <RunDetail
+      run={{ ...RUN, entry_id: "e1", revision_id: "a40a1234", node_ids: ["e1"] }}
+      graph={{ nodes: [triggerNode], edges: [] }}
+      kindName={(k) => k}
+      catalog={CATALOG}
+      currentRevisionId="rev-curr"
+    />,
+  );
+  await waitFor(() => expect(runResultsSpy).toHaveBeenCalled());
+
+  const heading = screen.getByRole("heading", { name: /入口 卖出入口 · 轮次/ });
+  const strip = heading.parentElement;
+  expect(strip).not.toBeNull();
+  expect(strip).toHaveClass("flex-wrap", "min-h-9");
+  expect(strip).not.toHaveClass("h-9");
+
+  const meta = screen.getByText(/最长轮次 300 秒 · 实时结果 60 秒 · 计划 60 秒/).closest("p");
+  expect(meta).not.toBeNull();
+  expect(meta).toHaveClass("flex-wrap", "basis-full");
+  expect(meta).not.toHaveClass("min-w-0");
+
+  expect(screen.getByText(/旧修订 r-A40A/i)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "回到当前修订" })).toBeInTheDocument();
+});

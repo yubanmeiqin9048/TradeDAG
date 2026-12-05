@@ -1454,10 +1454,10 @@ function EntryCard({ wf, entry, refresh, onRun, className }: {
   );
 }
 
-/** 画布上方的单行上下文条：贴合画布顶边，不压挡任何节点。 */
+/** 画布上方的上下文条：贴合画布顶边，不压挡任何节点；空间不足时自动换行而非重叠或截断。 */
 function ContextStrip({ children }: { children: ReactNode }) {
   return (
-    <div className="flex h-9 flex-none items-center gap-x-3 overflow-x-auto border-b bg-card/90 px-4 whitespace-nowrap">
+    <div className="@container flex min-h-9 flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b bg-card/90 px-4 py-1.5">
       {children}
     </div>
   );
@@ -2055,20 +2055,16 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ContextStrip>
-        <h2 className="flex flex-none items-center gap-2 text-xs font-semibold">
-          入口 {entry?.kind === "trigger" ? entry.name : run.entry_id} · 轮次 <span className="font-mono">{shortId(run.run_id, "#")}</span>
-          <Badge tone={tone} dot={tone === "live"}>
+        <h2 className="flex min-w-0 items-center gap-2 text-xs font-semibold whitespace-nowrap">
+          <span className="truncate">
+            入口 {entry?.kind === "trigger" ? entry.name : run.entry_id} · 轮次 <span className="font-mono">{shortId(run.run_id, "#")}</span>
+          </span>
+          <Badge tone={tone} dot={tone === "live"} className="flex-none">
             {hasTrades && (run.status === "succeeded" || run.status === "partial") ? `计算${label}` : label}
           </Badge>
         </h2>
-        <p className="flex min-w-0 items-center gap-x-2.5 text-2xs text-muted-foreground [&>span]:flex-none [&>span+span]:border-l [&>span+span]:border-border [&>span+span]:pl-2.5">
-          <span className="font-mono tabular-nums">{beijingTime(run.started_at)} 开始</span>
-          {run.ended_at && <span className="font-mono tabular-nums">{beijingTime(run.ended_at)} 结束 · 用时 {duration(run)}</span>}
-          <span className="font-mono tabular-nums">截止 {beijingTime(run.deadline)}</span>
-          <span>最长轮次 {run.run_seconds} 秒 · 实时结果 {run.result_seconds} 秒 · 计划 {run.plan_seconds} 秒</span>
-        </p>
         {stale ? (
-          <span className="ml-auto flex flex-none items-center gap-2 pl-2 text-2xs">
+          <span className="ml-auto flex flex-none items-center gap-2 text-2xs whitespace-nowrap @6xl:order-3 @6xl:pl-2">
             <Tip content={`本轮执行时的修订 ${run.revision_id}；编辑图使用当前修订 ${currentRevisionId}`}>
               <span className="cursor-help rounded-[5px] border border-warn/25 bg-warn/10 px-1.5 py-0.5 font-mono text-warn-fg">
                 旧修订 {shortId(run.revision_id, "r-")}
@@ -2083,12 +2079,18 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
             <button
               type="button"
               onClick={() => copyText("原修订编号", run.revision_id)}
-              className="ml-auto flex-none rounded px-1.5 py-0.5 font-mono text-2xs text-faint transition-colors hover:bg-overlay/[.05] hover:text-body"
+              className="ml-auto flex-none rounded px-1.5 py-0.5 font-mono text-2xs text-faint whitespace-nowrap transition-colors hover:bg-overlay/[.05] hover:text-body @6xl:order-3"
             >
               原修订 {shortId(run.revision_id, "r-")}
             </button>
           </Tip>
         )}
+        <p className="flex basis-full flex-wrap items-center gap-x-2.5 gap-y-0.5 text-2xs text-muted-foreground @6xl:order-2 @6xl:basis-auto [&>span]:whitespace-nowrap [&>span+span]:border-l [&>span+span]:border-border [&>span+span]:pl-2.5">
+          <span className="font-mono tabular-nums">{beijingTime(run.started_at)} 开始</span>
+          {run.ended_at && <span className="font-mono tabular-nums">{beijingTime(run.ended_at)} 结束 · 用时 {duration(run)}</span>}
+          <span className="font-mono tabular-nums">截止 {beijingTime(run.deadline)}</span>
+          <span>最长轮次 {run.run_seconds} 秒 · 实时结果 {run.result_seconds} 秒 · 计划 {run.plan_seconds} 秒</span>
+        </p>
       </ContextStrip>
       <section aria-label="轮次原修订画布" className="relative min-h-[240px] flex-1">
         <Canvas graph={graph} kindName={kindName} selection={current && { node: current.node_id }}
