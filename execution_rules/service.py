@@ -15,6 +15,7 @@ from contracts.execution import Batch, Order, OrderEvidence, Plan, PlanCancellat
 from contracts.ledger import AccountSnapshot, Ledger
 from contracts.runtime import UnitOfWork
 from contracts.workflows import WorkflowGate
+from storage.account_state import resource_revision
 
 from .evidence import apply_evidence
 from .planning import EXPIRED_REASON, Planner
@@ -246,18 +247,30 @@ class WorkbenchExecution(Planner):
 
         :return: 当前原单，以及本次观察是否与已核清事实矛盾。
         """
+        order, conflict, _ = self.observe_collection(order_id, evidence, None)
+        return order, conflict
+
+    def observe_collection(
+        self, order_id: str, evidence: OrderEvidence, expected_revision: int | None
+    ) -> tuple[Order, bool, int]:
+        """
+        保存采集结果并返回本次本地变动后的资源版本；联合核对可用预期版本排除并发变动。
+        """
         with self.uow.write() as tx:
+            if expected_revision is not None and resource_revision(tx) != expected_revision:
+                raise Rejected(Problem("busy", "采集期间本地原单或资源变化，等待重新核对"))
             order = ORDERS.get(tx, order_id)
             tx.execute("SAVEPOINT terminal_observation")
             try:
-                return apply_evidence(
+                observed = apply_evidence(
                     tx, self.ledger, order_id, evidence, self.clock.now(), None, refresh_observation=True
-                ), False
+                )
+                return observed, False, resource_revision(tx)
             except Rejected as exc:
                 if exc.problem.code != "invalid" or order.reconciliation != "reconciled":
                     raise
                 tx.execute("ROLLBACK TO terminal_observation")
-                return order, True
+                return order, True, resource_revision(tx)
             finally:
                 tx.execute("RELEASE terminal_observation")
 

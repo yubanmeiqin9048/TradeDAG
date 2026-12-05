@@ -67,6 +67,6 @@ def assemble(
         account_submission_check=require_submission,
     )
     collection = AccountCollection(execution, ledger, terminal)
-    ledger.invalidate_account = terminal.invalidate_account
+    ledger.reconcile_account = collection.reconcile
     workflows = WorkflowService(uow, sources, market, formulas, ledger, execution, clock)
     return Workbench(workflows, formulas, ledger, execution, collection, sources, market)

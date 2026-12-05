@@ -206,6 +206,42 @@ class AccountSnapshot:
 
 
 @dataclass(frozen=True)
+class ReconciliationCheck:
+    """
+    一项核对的实际结果；因其他证据失败而未取得时明确标记为未核验。
+    """
+
+    state: Annotated[Literal["verified", "failed", "unverified"], Field(description="已核验、失败或未核验")]
+    reason: Annotated[str | None, Field(description="未通过的脱敏原因")]
+
+
+@dataclass(frozen=True)
+class ReconciliationChecks:
+    """
+    各项证据的独立核对结果。
+    """
+
+    identity: ReconciliationCheck
+    activity: ReconciliationCheck
+    cash: ReconciliationCheck
+    holdings: ReconciliationCheck
+    freezes: ReconciliationCheck
+
+
+@dataclass(frozen=True)
+class AccountReconciliation:
+    """
+    保存的完整核对结果；有任一未通过项时保留上次连续覆盖，并提供本次可用的实测证据。
+    """
+
+    complete: Annotated[bool, Field(description="身份、活动、资金、持仓和冻结均已核验")]
+    checked_at: Annotated[datetime, Field(description="本轮核对结束时间")]
+    covered_through: Annotated[date | None, Field(description="最近成功覆盖的北京时间日期，含当天")]
+    checks: ReconciliationChecks
+    snapshot: Annotated[AccountSnapshot | None, Field(description="本轮取得的账户快照，未取得时为空")]
+
+
+@dataclass(frozen=True)
 class Reservation:
     """
     原单剩余占用，买入以元、卖出以股表示；申请撤单不释放。

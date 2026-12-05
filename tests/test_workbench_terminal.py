@@ -319,7 +319,7 @@ def test_account_boundary_rejects_inconsistent_plugin_facts(original, monkeypatc
             lambda self, context: replace(account(self, context), freezes=(OrderFreeze(frozen, D(0), 100),)),
         )
     with pytest.raises(Rejected) as rejected:
-        ledger.refresh_account()
+        ledger.account_snapshot()
     assert rejected.value.problem.code == "insufficient_evidence"
 
 

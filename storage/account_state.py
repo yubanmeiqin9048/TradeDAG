@@ -9,6 +9,7 @@ _RESOURCE_TRIGGERS = {
     "wb_posting": ("INSERT", "1"),
     # 部分成交由 wb_posting 插入推进版本，预占只在状态变化（消耗或释放）时推进。
     "wb_reservation": ("UPDATE", "NEW.status != OLD.status"),
+    "wb_allocation": ("UPDATE", "NEW.status != OLD.status"),
     "ex_order": (
         "UPDATE",
         "json_extract(NEW.body,'$.termination') IN ('rejected','not_sent','filled','remainder_cancelled') AND NEW.body != OLD.body",
@@ -28,6 +29,8 @@ def initialize_account_state(tx: Connection) -> None:
         "CREATE TABLE wb_external_fill(id TEXT PRIMARY KEY, evidence TEXT NOT NULL, allocation TEXT NOT NULL)",
         "CREATE TABLE wb_external_order(id TEXT PRIMARY KEY, amount TEXT NOT NULL, rule TEXT NOT NULL)",
         "CREATE TABLE wb_collection(id INTEGER PRIMARY KEY CHECK(id=1), baseline TEXT, covered TEXT, checked TEXT, reason TEXT)",
+        "CREATE TABLE wb_reconciliation(id INTEGER PRIMARY KEY CHECK(id=1), result TEXT NOT NULL)",
+        "CREATE TABLE wb_cash_transfer(id TEXT PRIMARY KEY, evidence TEXT NOT NULL)",
         "CREATE TABLE wb_activity_seen(id TEXT PRIMARY KEY, evidence TEXT NOT NULL)",
         "CREATE TABLE wb_collection_blocker(scope TEXT, market TEXT, code TEXT, reason TEXT, PRIMARY KEY(scope,market,code))",
     ):
@@ -44,7 +47,7 @@ def resource_revision(tx: Connection) -> int:
 def install_resource_triggers(tx: Connection, *tables: str) -> None:
     """
     由表的所属模块在建表后为本模块的表安装资源版本触发器。
-    :param tables: 本次刚创建的业务表，须为 wb_posting、wb_reservation 或 ex_order。
+    :param tables: 本次刚创建的业务表，须为 wb_posting、wb_reservation、wb_allocation 或 ex_order。
     """
     for table in tables:
         event, condition = _RESOURCE_TRIGGERS[table]

@@ -9,7 +9,15 @@ from threading import Lock, Thread
 
 from .context import BeforeSendError, CommandContext
 from .models import ExternalOrderReference, SendEvidence, SendStatus, TerminalCall
-from .plugin import AccountEvidence, ActivityEvidence, Clock, OrderRequest, QueryEvidence, TerminalPlugin
+from .plugin import (
+    AccountEvidence,
+    ActivityEvidence,
+    Clock,
+    OrderRequest,
+    QueryEvidence,
+    ReconciliationEvidence,
+    TerminalPlugin,
+)
 
 
 class ManagedSession:
@@ -72,6 +80,12 @@ class ManagedSession:
         在同一串行槽内采集账户活动，历史失败不降级为当日数据。
         """
         return self._call(call, lambda ctx: self.adapter.activity(start_date, end_date, ctx))
+
+    def reconciliation(self, start_date: date, end_date: date, call: TerminalCall) -> ReconciliationEvidence:
+        """
+        活动与资产共同持有一个串行槽及总期限，插件可在这一轮内复用原始表格。
+        """
+        return self._call(call, lambda ctx: self.adapter.reconciliation(start_date, end_date, ctx))
 
     def _action(
         self,

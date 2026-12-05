@@ -931,6 +931,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/account/reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Account Reconciliation */
+        get: operations["account_reconciliation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/account/refresh": {
         parameters: {
             query?: never;
@@ -1327,6 +1344,31 @@ export interface components {
              * @default 0
              */
             frozen_sell_shares: number;
+        };
+        /**
+         * AccountReconciliation
+         * @description 保存的完整核对结果；有任一未通过项时保留上次连续覆盖，并提供本次可用的实测证据。
+         */
+        AccountReconciliation: {
+            /**
+             * Complete
+             * @description 身份、活动、资金、持仓和冻结均已核验
+             */
+            complete: boolean;
+            /**
+             * Checked At
+             * Format: date-time
+             * @description 本轮核对结束时间
+             */
+            checked_at: string;
+            /**
+             * Covered Through
+             * @description 最近成功覆盖的北京时间日期，含当天
+             */
+            covered_through: string | null;
+            checks: components["schemas"]["ReconciliationChecks"];
+            /** @description 本轮取得的账户快照，未取得时为空 */
+            snapshot: components["schemas"]["AccountSnapshot"] | null;
         };
         /**
          * AccountSnapshot
@@ -3234,6 +3276,34 @@ export interface components {
              * @description 读取失败或不存在的工作流修订身份
              */
             revision_id?: string | null;
+        };
+        /**
+         * ReconciliationCheck
+         * @description 一项核对的实际结果；因其他证据失败而未取得时明确标记为未核验。
+         */
+        ReconciliationCheck: {
+            /**
+             * State
+             * @description 已核验、失败或未核验
+             * @enum {string}
+             */
+            state: "verified" | "failed" | "unverified";
+            /**
+             * Reason
+             * @description 未通过的脱敏原因
+             */
+            reason: string | null;
+        };
+        /**
+         * ReconciliationChecks
+         * @description 各项证据的独立核对结果。
+         */
+        ReconciliationChecks: {
+            identity: components["schemas"]["ReconciliationCheck"];
+            activity: components["schemas"]["ReconciliationCheck"];
+            cash: components["schemas"]["ReconciliationCheck"];
+            holdings: components["schemas"]["ReconciliationCheck"];
+            freezes: components["schemas"]["ReconciliationCheck"];
         };
         /**
          * Reference
@@ -9559,6 +9629,89 @@ export interface operations {
             };
         };
     };
+    account_reconciliation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountReconciliation"] | null;
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     refresh_account: {
         parameters: {
             query?: never;
@@ -9574,7 +9727,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AccountSnapshot"];
+                    "application/json": components["schemas"]["AccountReconciliation"];
                 };
             };
             /** @description 正文无法解析 */

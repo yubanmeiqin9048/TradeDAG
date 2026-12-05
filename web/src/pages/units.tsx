@@ -73,6 +73,30 @@ import { usePoll } from "@/hooks/use-poll";
 import { UNKNOWN, beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
+type Reconciliation = Awaited<ReturnType<typeof api.refreshAccount>>;
+const RECONCILIATION_LABELS = {
+  identity: "账户身份",
+  activity: "委托与成交",
+  cash: "现金",
+  holdings: "持仓",
+  freezes: "冻结",
+} as const satisfies Record<keyof Reconciliation["checks"], string>;
+
+function reconciliationIssues(result: Reconciliation): string[] {
+  return (Object.keys(RECONCILIATION_LABELS) as (keyof Reconciliation["checks"])[]).flatMap((key) => {
+    const check = result.checks[key];
+    return check.state === "verified" ? [] : [`${RECONCILIATION_LABELS[key]} · ${check.reason ?? "未核验"}`];
+  });
+}
+
+function reportReconciliation(result: Reconciliation) {
+  if (result.complete) {
+    toast.success("账户核对完成", result.snapshot ? `采集于 ${beijingTime(result.snapshot.received_at)}` : undefined);
+  } else {
+    toast.warn("账户核对未完成", reconciliationIssues(result).join("；"));
+  }
+}
+
 type Account = Awaited<ReturnType<typeof api.account>>;
 type Unassigned = Awaited<ReturnType<typeof api.unassigned>>;
 type Poll<T> = { data: T | undefined; error: ApiError | undefined; loading: boolean; refresh: () => void };
@@ -667,6 +691,8 @@ function AccountStrip({
   onRefreshed: () => void;
 }) {
   const refresh = useAction(api.refreshAccount);
+  const reconciliation = usePoll((signal) => api.accountReconciliation(signal), [], { polling: false });
+  const latestCheck = reconciliation.data;
   const a = account.data;
   const u = unassigned.data;
   const expired = a ? Date.now() - new Date(a.received_at).getTime() > 5000 : false;
@@ -758,7 +784,7 @@ function AccountStrip({
               )}
             </span>
           </div>
-          <Tip content="从下单终端重新采集账户资金与持仓快照">
+          <Tip content="补采委托和成交，核对交易归属、现金、持仓与冻结">
             <Button
               size="sm"
               variant="secondary"
@@ -768,8 +794,9 @@ function AccountStrip({
                 if (snap) {
                   account.refresh();
                   unassigned.refresh();
+                  reconciliation.refresh();
                   onRefreshed();
-                  toast.success("账户快照已刷新", `采集于 ${beijingTime(snap.received_at)}`);
+                  reportReconciliation(snap);
                 }
               }}
             >
@@ -781,6 +808,18 @@ function AccountStrip({
       </div>
 
       {refresh.error && <ErrorBanner error={refresh.error} className="mx-[18px] mb-3" />}
+
+      {latestCheck && !latestCheck.complete && (
+        <Banner tone="warn" variant="strip" className="border-t border-b-0 border-warn/25 px-[18px] py-2">
+          <span className="font-semibold">账户核对未完成</span>
+          <span className="text-body">{reconciliationIssues(latestCheck).join("；")}</span>
+          <span className="text-muted-foreground">
+            {latestCheck.snapshot
+              ? `本轮实测于 ${beijingDateTime(latestCheck.snapshot.received_at)}`
+              : `本轮核对于 ${beijingDateTime(latestCheck.checked_at)}`}
+          </span>
+        </Banner>
+      )}
 
       {!!u?.differences.length && (
         <Banner
@@ -1691,10 +1730,11 @@ function AllocationWorkflow({
               variant="ghost"
               disabled={refreshAccount.pending}
               onClick={async () => {
-                if (await refreshAccount.run()) {
+                const result = await refreshAccount.run();
+                if (result) {
                   account.refresh();
                   unassigned.refresh();
-                  toast.success("账户快照已刷新");
+                  reportReconciliation(result);
                 }
               }}
             >
@@ -1721,9 +1761,11 @@ function AllocationWorkflow({
               variant="secondary"
               disabled={refreshAccount.pending}
               onClick={async () => {
-                if (await refreshAccount.run()) {
+                const result = await refreshAccount.run();
+                if (result) {
                   account.refresh();
                   unassigned.refresh();
+                  reportReconciliation(result);
                 }
               }}
             >

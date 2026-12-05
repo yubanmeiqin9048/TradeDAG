@@ -48,7 +48,7 @@ class Scene:
             def __init__(self, config, clock):
                 super().__init__(config, clock, control=window)
 
-        self.plugin = ScenePlugin
+        self.plugin: type[OfflinePlugin] = ScenePlugin
         self.auction_codes = ["000001", "000002", "000001"]
         self.pending = set()
         self.requests = []
@@ -123,7 +123,7 @@ class Scene:
         assert self.call("PUT", "account/fee-rule", fee_rule) == fee_rule
         assert self.call("GET", "account/fee-rule") == fee_rule
         unit = self.call("POST", "units", {"name": name, "max_holdings": 2, "allocation": "equal_batch"})["unit_id"]
-        account = self.call("POST", "account/refresh")
+        account = self.call("POST", "account/refresh")["snapshot"]
         aid = self.call(
             "POST",
             "allocations",
@@ -330,7 +330,7 @@ def test_plans_show_amount_and_spendable_resources_then_recheck_at_send(tmp_path
             assert Decimal(view["unit_available_cash"]) == 60060
             assert view["remaining_holding_quota"] == 2
         assert s.call("GET", "reservations")["total"] == 0
-        s.call("POST", f"plans/{first['plan_id']}/confirm")
+        submitted = s.call("POST", f"plans/{first['plan_id']}/confirm")
         path = f"plans/{second['plan_id']}"
         view = s.call("GET", path + "/resources")
         assert Decimal(view["account_available_cash"]) == 39940
@@ -339,7 +339,24 @@ def test_plans_show_amount_and_spendable_resources_then_recheck_at_send(tmp_path
         assert rejected.status_code == 409 and rejected.json()["code"] == "insufficient_assets"
         assert s.call("GET", path) == {**second, "status": "invalid", "reason": rejected.json()["message"]}
         assert s.call("GET", "orders")["total"] == 1 and len(s.window.commands) == 1
-        observed = s.call("POST", "account/refresh")["received_at"]
+        s.window.orders = (
+            order_fact(
+                first["position"]["security"]["code"],
+                "SZ",
+                "买入",
+                submitted["external_order_id"],
+                s.clock.now().strftime("%Y%m%d"),
+                quantity=first["shares"],
+                filled=0,
+                price=first["limit_price"],
+                status="已报",
+                cancelled=0,
+                amount=0,
+            ),
+        )
+        reconciliation = s.call("POST", "account/refresh")
+        assert reconciliation["complete"], reconciliation
+        observed = reconciliation["snapshot"]["received_at"]
         s.clock.at = datetime.fromisoformat(observed) + timedelta(seconds=5)
         fresh = s.call("GET", path + "/resources")
         assert fresh["account_available_cash"] is not None

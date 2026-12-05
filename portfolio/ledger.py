@@ -17,6 +17,7 @@ from contracts.data import MarketData
 from contracts.execution import Plan, PlanResources, TradingTerminal
 from contracts.ledger import (
     AccountHolding,
+    AccountReconciliation,
     AccountSnapshot,
     DifferenceCode,
     FeeRule,
@@ -65,7 +66,7 @@ class WorkbenchLedger(ExternalSettlement):
         self.terminal = terminal
         self.clock = clock
         self.unit_references = unit_references
-        self.invalidate_account: Callable[[], None] | None = None
+        self.reconcile_account: Callable[[], AccountReconciliation] | None = None
 
     def units(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
         """
@@ -264,13 +265,19 @@ class WorkbenchLedger(ExternalSettlement):
             sellable,
         )
 
-    def refresh_account(self) -> AccountSnapshot:
+    def latest_reconciliation(self) -> AccountReconciliation | None:
         """
-        主动刷新使旧缓存失效，然后采集并保存新事实。
+        仅返回已保存的最近一次完整核对结果（含失败项）。
         """
-        if self.invalidate_account is not None:
-            self.invalidate_account()
-        return self.account_snapshot()
+        with self.uow.read() as tx:
+            row = tx.execute("SELECT result FROM wb_reconciliation WHERE id=1").fetchone()
+        return TypeAdapter(AccountReconciliation).validate_json(row[0]) if row else None
+
+    def save_reconciled_account(self, tx: Connection, snapshot: AccountSnapshot) -> None:
+        """
+        在核对事务内保存实测快照和最新账本差异。
+        """
+        self._observe(tx, snapshot)
 
     def latest_unassigned(self) -> Unassigned:
         """
