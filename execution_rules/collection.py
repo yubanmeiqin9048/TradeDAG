@@ -407,6 +407,14 @@ class AccountCollection:
                 # 并发事务导致本轮无法建立新基准，旧基准仍可叠加已确认的变化。
                 if not isinstance(exc, Rejected) or exc.problem.code != "busy":
                     tx.execute("DELETE FROM wb_collection_blocker WHERE scope='all' AND reason=?", (_ESCALATING,))
+                    # 持仓差异回滚账本事务；已经对齐的独立现金证据仍可解除之前的现金阻断。
+                    if (
+                        isinstance(exc, AccountDifference)
+                        and full is not None
+                        and full.cash.state == "verified"
+                        and ("cash", "", "") not in scopes
+                    ):
+                        tx.execute("DELETE FROM wb_collection_blocker WHERE scope='cash'")
                     tx.executemany(
                         "INSERT OR REPLACE INTO wb_collection_blocker VALUES(?,?,?,?)",
                         ((*scope, reason) for scope in scopes),
