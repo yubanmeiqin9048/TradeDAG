@@ -3,17 +3,20 @@
 """
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
-from typing import Any
+from typing import Any, cast
+
+import httpx2
 
 from app.terminal_api.context import CommandContext
-from app.terminal_api.models import FillEvidence
-from app.terminal_api.plugin import AccountEvidence, ActivityEvidence, Clock, ConfigValue, OrderFreeze
+from app.terminal_api.models import ExternalOrderReference, FillEvidence, SendEvidence
+from app.terminal_api.plugin import AccountEvidence, ActivityEvidence, Clock, ConfigValue, OrderFreeze, OrderRequest
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_workbench_journeys import Scene, source, trade
 
@@ -27,6 +30,7 @@ class TrackingScene(Scene):
         self.activity_fails = False
         self.activity_pause: Event | None = None
         self.history_missing = False
+        self.independent_current = False
         self.assets_missing = False
         self.freezes: tuple[OrderFreeze, ...] = ()
 
@@ -44,7 +48,15 @@ class TrackingScene(Scene):
                     assert pause.wait(3)
                 evidence = super().activity(start_date, end_date, context)
                 if self.history_missing:
-                    return replace(evidence, complete=False, reason="历史委托缺页")
+                    current = None
+                    if self.independent_current and start_date < end_date:
+                        current = replace(
+                            evidence,
+                            start_date=end_date,
+                            orders=tuple(o for o in evidence.orders if o.reference.order_date == end_date),
+                            fills=tuple(f for f in evidence.fills if f.fill_date == end_date),
+                        )
+                    return replace(evidence, complete=False, reason="历史委托缺页", current=current)
                 return evidence
 
             def account(plugin, context: CommandContext) -> AccountEvidence:
@@ -268,6 +280,87 @@ def test_slow_activity_schedules_from_completion_without_queuing(tmp_path: Path)
         s.advance(finished + timedelta(seconds=2))
         s.wait_for(lambda: s.activity_reads == [due, s.clock.now()])
         assert s.asset_reads == []
+
+
+def test_first_tracking_interval_uses_native_dispatch_when_echo_is_slow(tmp_path: Path) -> None:
+    scene = TrackingScene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    waiting, release = Event(), Event()
+
+    class SlowEchoPlugin(cast(Any, scene.plugin)):
+        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
+            result = super().send(request, context)
+            waiting.set()
+            assert release.wait(3)
+            return result
+
+    scene.plugin = SlowEchoPlugin
+    with scene.open() as s, ThreadPoolExecutor(1) as pool:
+        unit = s.setup_unit("慢回显", 3000)
+        run = s.run(*s.graph({"s": source("auction_long"), "b": trade(unit)}, [("s", "b")]))
+        (plan,) = s.plans_for(run)
+        s.activity_reads.clear()
+        sending = pool.submit(s.call, "POST", f"plans/{plan['plan_id']}/confirm")
+        try:
+            assert waiting.wait(2)
+            due = s.clock.now() + timedelta(seconds=2)
+            s.advance(due)
+            assert s.activity_reads == []
+        finally:
+            release.set()
+        sending.result(timeout=2)
+        s.wait_for(lambda: s.activity_reads == [due])
+
+
+def test_history_gap_still_reconciles_precisely_matched_current_order(tmp_path: Path) -> None:
+    scene = TrackingScene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+
+    def source_today(request: httpx2.Request) -> httpx2.Response:
+        data = Scene.source(scene, request).json()
+        data["data"]["trading_date"] = request.url.params["date"]
+        return httpx2.Response(200, json=data)
+
+    scene.source = source_today
+
+    class DailyContractPlugin(cast(Any, scene.plugin)):
+        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
+            proof = super().send(request, context)
+            return replace(proof, reference=ExternalOrderReference(self.account_id, request.order_date, "0001"))
+
+    scene.plugin = DailyContractPlugin
+    with scene.open() as s:
+        [(_, older)] = s.submit_orders()
+        scene.clock.at += timedelta(days=3)
+        assert s.call("POST", "account/refresh")["complete"]
+        unit = s.setup_unit("同合同号当日原单", 3000)
+        scene.auction_codes = ["000002"]
+        run = s.run(*s.graph({"s": source("auction_long"), "b": trade(unit)}, [("s", "b")]))
+        (plan,) = s.plans_for(run)
+        original = s.call("POST", f"plans/{plan['plan_id']}/confirm")
+        assert original["external_order_id"] == older["external_order_id"]
+        scene.history_missing = scene.independent_current = True
+        scene.window.orders = (
+            order_fact(
+                "000002",
+                "SZ",
+                "买入",
+                original["external_order_id"],
+                "20261123",
+                quantity=plan["shares"],
+                filled=0,
+                price=plan["limit_price"],
+                status="已撤",
+                cancelled=plan["shares"],
+                amount=0,
+            ),
+        )
+        result = s.call("POST", "account/refresh")
+        assert not result["complete"]
+        assert result["covered_through"] == "2026-11-23" and result["checks"]["activity"]["state"] == "failed"
+        assert s.call("GET", f"orders/{original['order_id']}")["termination"] == "remainder_cancelled"
+        assert s.call("GET", f"orders/{older['order_id']}")["reconciliation"] != "reconciled"
+        assert s.call("GET", "account/external-trades")["total"] == 0
 
 
 def test_enabled_workflow_and_pending_plans_leave_account_idle(tmp_path: Path) -> None:

@@ -32,17 +32,18 @@ class BlockingAdapter(OfflinePlugin):
 
     def send(self, request, context):
         if self.after_send:
-            context.before_send()
-            self.sent += 1
+            context.before_send(self.dispatch)
         self.entered.set()
         try:
             assert self.release.wait(3)
             if not self.after_send:
-                context.before_send()
-                self.sent += 1
+                context.before_send(self.dispatch)
             return SendEvidence(SendStatus.ECHO, ExternalOrderReference("test", request.order_date, "0008"), "终端回显")
         finally:
             self.finished.set()
+
+    def dispatch(self) -> None:
+        self.sent += 1
 
     def close(self):
         self.closed += 1
@@ -86,10 +87,8 @@ def test_timeout_before_send_revokes_permission_for_native_call():
 def test_repeated_send_permission_cannot_dispatch_twice():
     class RepeatedAdapter(BlockingAdapter):
         def send(self, request, context):
-            context.before_send()
-            self.sent += 1
-            context.before_send()
-            self.sent += 1
+            context.before_send(self.dispatch)
+            context.before_send(self.dispatch)
             raise RuntimeError("发送异常")
 
     clock, adapter = SystemClock(), RepeatedAdapter(False)

@@ -23,7 +23,7 @@ class AccountIdentityError(BeforeSendError):
 
 class CommandContext:
     """
-    底层在 Enter 前调用 before_send；同一截止时间贯穿所有窗口操作。
+    底层通过 before_send 提交原生命令；同一截止时间贯穿所有窗口操作。
     """
 
     def __init__(self, call: TerminalCall, clock: Clock, guard: Callable[[], bool]) -> None:
@@ -53,25 +53,34 @@ class CommandContext:
         if self.remaining() <= 0 or (self.call.stop is not None and self.call.stop.is_set()) or not self.guard():
             raise BeforeSendError("截止时间已到或已停止，尚未发送。")
 
-    def before_send(self, verify_identity: Callable[[], None] | None = None) -> None:
+    def before_send(self, dispatch: Callable[[], None], *, verify_identity: Callable[[], None] | None = None) -> None:
         """
-        底层即将发 Enter 时调用；可先核验已打开窗口的账户身份，此后异常不能宣称未发。
-        """
-        if verify_identity is not None:
-            verify_identity()
-        if self.call.permit_send is None:
-            self._dispatch()
-        else:
-            self.call.permit_send(self._dispatch)
+        获得许可后同步调用原生发送；回显等待应在本方法返回后进行。
 
-    def _dispatch(self) -> None:
-        with self._lock:
+        :param dispatch: 只执行实际发送的同步操作，不等待命令回显或券商处理。
+        :param verify_identity: 可选的实际发送窗口核验，在标记可能发送之前调用。
+        :raises BeforeSendError: 超时、停止或许可撤销；跨过发送点后仍须独立核对结果。
+        """
+
+        def send() -> None:
             self.check()
-            if self._expired:
-                raise BeforeSendError("等待期限已到，尚未发送。")
-            if self._dispatched:
-                raise RuntimeError("同一次调用不能再次申请发送许可。")
-            self._dispatched = True
+            if verify_identity is not None:
+                verify_identity()
+            with self._lock:
+                self.check()
+                if self._expired:
+                    raise BeforeSendError("等待期限已到，尚未发送。")
+                if self._dispatched:
+                    raise RuntimeError("同一次调用不能再次申请发送许可。")
+                self._dispatched = True
+            if self.call.on_dispatch is not None:
+                self.call.on_dispatch()
+            dispatch()
+
+        if self.call.permit_send is None:
+            send()
+        else:
+            self.call.permit_send(send)
 
     def expire(self) -> bool:
         """

@@ -69,9 +69,11 @@ def assemble(
         check_resources=check_resources,
     )
     collection = AccountCollection(execution, ledger, terminal)
+    execution.block_rejected_resource = collection.block_rejected_resource
     ledger.reconcile_account = collection.reconcile
     ledger.require_account_allocation = collection.require_allocation
     terminal.submission_permit = execution.permit_send
+    terminal.on_dispatch = execution.mark_dispatched
     terminal.account_identity_failed = collection.identity_failed
     workflows = WorkflowService(uow, sources, market, formulas, ledger, execution, clock)
     return Workbench(workflows, formulas, ledger, execution, collection, sources, market)

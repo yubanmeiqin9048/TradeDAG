@@ -192,7 +192,7 @@ class Execution(Protocol):
 
 class TradingTerminal(Protocol):
     """
-    注入的终端边界；不能假设终端幂等。所有调用均在数据库事务外，有限期限。
+    注入的终端边界；调用有期限，结果未知时仅核对。下单内部只在发送许可事务中同步提交原生命令。
     """
 
     def send(self, order_id: str, plan: Plan, deadline: datetime) -> OrderEvidence: ...

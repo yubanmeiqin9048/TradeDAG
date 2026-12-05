@@ -84,7 +84,7 @@ class ManagedSession:
 
     def activity(self, start_date: date, end_date: date, call: TerminalCall) -> ActivityEvidence:
         """
-        在同一串行槽内采集账户活动，历史失败不降级为当日数据。
+        在同一串行槽内采集活动；历史不可证实时可返回独立当日证据和历史缺口原因。
         """
         return self._call(call, lambda ctx: self.adapter.activity(start_date, end_date, ctx))
 

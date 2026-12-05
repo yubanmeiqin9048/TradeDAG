@@ -2,7 +2,8 @@
 统一全账户采集、原单核对、人工成交归属与连续历史覆盖。
 """
 
-from collections import Counter
+from __future__ import annotations
+
 from concurrent.futures import Future
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
@@ -76,6 +77,9 @@ class _FullRound:
     snapshot: AccountSnapshot | None = None
     transfers: tuple[CashTransferEvidence, ...] = ()
     needs_review: bool = False
+    resource_basis_saved: bool = False
+    activity_error: Rejected | None = None
+    outside_scope: bool = False
 
     def save(self, tx: Connection, checked_at: datetime) -> AccountReconciliation:
         checks = ReconciliationChecks(self.identity, self.activity, self.cash, self.holdings, self.freezes)
@@ -98,10 +102,21 @@ class _FullRound:
 class _FullRequest:
     result: Future[AccountReconciliation]
     coverage: tuple[date, int] | None = None
+    reuse: _ReusableActivity | None = None
+
+
+@dataclass(frozen=True)
+class _ReusableActivity:
+    activity: ActivityEvidence
+    started: datetime
+    generation: int
+    action_revision: int
+    resource_revision: int
 
 
 class _FullReadNeeded(Exception):
-    pass
+    def __init__(self, activity: _ReusableActivity | None = None) -> None:
+        self.activity = activity
 
 
 class AccountCollection:
@@ -115,8 +130,10 @@ class AccountCollection:
         self._lock = Lock()
         self._full_lock = Lock()
         self._full: list[_FullRequest] = []
+        self._scoped: dict[tuple[date, int, ResourceScope], Future[None]] = {}
         self._generation = 0
         self._completed: tuple[date, int] | None = None
+        self._resource_basis: tuple[date, int] | None = None
         self._retry_at: datetime | None = None
         self._needs_review: tuple[date, int] | None = None
         self._finished: datetime | None = None
@@ -130,7 +147,7 @@ class AccountCollection:
         """
         使用当前连接的同日核对基准与计划相关的阻断证据决定准入。
         """
-        self._require_basis(tx)
+        self._require_basis(tx, partial=True)
         blockers = tx.execute("SELECT scope,market,code,reason FROM wb_collection_blocker").fetchall()
         relevant = [
             reason
@@ -160,17 +177,18 @@ class AccountCollection:
             reason = "；".join(reasons) or "等待当日完整账户核对"
             raise Rejected(Problem("read_failed", f"归属未确认：{reason}"))
         self._require_basis(tx)
-        if tx.execute("SELECT snapshot_id FROM wb_account_baseline").fetchone() != (
-            result.snapshot.account_snapshot_id,
-        ):
+        if not self.ledger.basis_matches(tx, result.snapshot.account_snapshot_id):
             raise Rejected(Problem("read_failed", "账户核对基准已更新，请重新核对后确认归属"))
         reasons = [row[0] for row in tx.execute("SELECT DISTINCT reason FROM wb_collection_blocker ORDER BY reason")]
         if reasons:
             raise Rejected(Problem("read_failed", f"归属未确认：{'；'.join(reasons)}"))
 
-    def _require_basis(self, tx: Connection) -> None:
+    def _require_basis(self, tx: Connection, *, partial: bool = False) -> None:
         with self._full_lock:
-            reason = self._basis_wait_reason(self.clock.now())
+            now = self.clock.now()
+            if partial and self._resource_basis == (now.astimezone(BEIJING).date(), self._generation):
+                return
+            reason = self._basis_wait_reason(now)
         if reason:
             row = tx.execute("SELECT reason FROM wb_collection WHERE id=1").fetchone()
             raise Rejected(Problem("read_failed", row[0] if row and row[0] else reason))
@@ -238,6 +256,7 @@ class AccountCollection:
         reconnect: bool = False,
         automatic_at: datetime | None = None,
         deadline: datetime | None = None,
+        reuse: _ReusableActivity | None = None,
     ) -> AccountReconciliation | None:
         if reconnect:
             # 与提交及归属写事务串行，重连请求登记后旧基准立即失去准入资格。
@@ -251,7 +270,7 @@ class AccountCollection:
             pending = next((r for r in self._full if r.coverage in (None, coverage)), None)
             leader = pending is None
             if pending is None:
-                pending = _FullRequest(Future())
+                pending = _FullRequest(Future(), reuse=reuse)
                 self._full.append(pending)
         if not leader:
             timeout = None if deadline is None else max(0, (deadline - self.clock.now()).total_seconds())
@@ -272,9 +291,10 @@ class AccountCollection:
                 day = self.clock.now().astimezone(BEIJING).date()
                 generation = self._generation
                 pending.coverage = day, generation
+                reuse = pending.reuse
             full = _FullRound()
             try:
-                _, result = self._run(full=full, deadline=deadline)
+                _, result = self._run(full=full, deadline=deadline, reuse=reuse)
             except Exception as exc:
                 with self._full_lock:
                     self._full.remove(pending)
@@ -288,12 +308,15 @@ class AccountCollection:
                 self._full.remove(pending)
                 if generation == self._generation:
                     completed_day = result.checked_at.astimezone(BEIJING).date()
+                    if full.resource_basis_saved and completed_day == day:
+                        self._resource_basis = day, generation
                     if result.complete and result.covered_through == completed_day:
                         self._completed = completed_day, generation
                         self._retry_at = self._needs_review = None
                     elif full.needs_review:
                         self._needs_review = day, generation
                     else:
+                        self._needs_review = None
                         self._retry_at = self.clock.now() + _RETRY_DELAY
                 pending.result.set_result(result)
             return result
@@ -308,22 +331,62 @@ class AccountCollection:
         scope: ResourceScope = (
             "cash" if security is None else TerminalSecurity(Exchange(security.market), security.code)
         )
+        with self._full_lock:
+            day, generation = self.clock.now().astimezone(BEIJING).date(), self._generation
+            coverage = day, generation
+            full = next((request for request in self._full if request.coverage in (None, coverage)), None)
+            request_key = day, generation, scope
+            request = self._scoped.get(request_key)
+            leader = request is None and full is None
+            if leader:
+                request = self._scoped[request_key] = Future()
+        if not leader:
+            try:
+                budget = max(0, (deadline - self.clock.now()).total_seconds())
+                if full is not None:
+                    full.result.result(timeout=budget)
+                else:
+                    assert request is not None
+                    request.result(timeout=budget)
+            except TimeoutError as exc:
+                raise Rejected(Problem("timeout", "固定计划期限内未等到所需账户证据")) from exc
+            if full is not None:
+                with self.uow.read() as tx:
+                    self.require_submission(tx, plan)
+            return
+        assert request is not None
+        try:
+            self._check_resources(plan, deadline, scope, security, generation)
+        except Exception as exc:
+            request.set_exception(exc)
+            raise
+        else:
+            request.set_result(None)
+        finally:
+            with self._full_lock:
+                del self._scoped[request_key]
+
+    def _check_resources(
+        self, plan: Plan, deadline: datetime, scope: ResourceScope, security: Security | None, generation: int
+    ) -> None:
         budget = max(0, (deadline - self.clock.now()).total_seconds())
         if not self._lock.acquire(timeout=budget):
             raise Rejected(Problem("timeout", "固定计划期限内未取得账户核对槽"))
         key = ("cash", "", "") if security is None else ("security", security.market, security.code)
-        generation = self._generation
         run_full = False
+        reuse = None
         try:
             if self.clock.now() >= deadline:
                 raise Rejected(Problem("timeout", "固定计划的账户补查期限已到"))
             self._reset_round()
             try:
                 self._collect(full=None, deadline=deadline, scope=scope, security=security, generation=generation)
-            except _FullReadNeeded:
+            except _FullReadNeeded as exc:
                 # 测到的差异须完整核对；等待期间先限制新单，避免其他计划使用已知存疑的证据。
                 self._block(("all", "", ""), _ESCALATING)
                 run_full = True
+                reuse = exc.activity
+                self._offer_activity(reuse)
             except Rejected as exc:
                 if exc.problem.code in ("read_failed", "timeout"):
                     self._block(
@@ -341,7 +404,7 @@ class AccountCollection:
         finally:
             self._lock.release()
         if run_full:
-            result = self._reconcile(deadline=deadline)
+            result = self._reconcile(deadline=deadline, reuse=reuse)
             assert result is not None
             if self._generation != generation:
                 raise Rejected(Problem("busy", "补查期间已重连，等待当前账户核对"))
@@ -357,11 +420,39 @@ class AccountCollection:
         with self.uow.write() as tx:
             tx.execute("INSERT OR REPLACE INTO wb_collection_blocker VALUES(?,?,?,?)", (*scope, reason))
 
+    def _offer_activity(self, reuse: _ReusableActivity | None) -> None:
+        if reuse is not None:
+            with self._full_lock:
+                for request in self._full:
+                    if request.coverage is None:
+                        request.reuse = reuse
+
     def identity_failed(self) -> None:
         """
         原生操作点核验到错误的账户身份时，阻止新委托直到重新核对。
         """
         self._block(("all", "", ""), "终端原账户或日期核验失败，等待完整账户核对")
+
+    def block_rejected_resource(self, tx: Connection, plan: Plan) -> None:
+        """
+        在拒单落盘事务内限制相应资源，保留同范围原有的核对阻断。
+        """
+        security = plan.position.security
+        scope = ("cash", "", "") if plan.side == "buy" else ("security", security.market, security.code)
+        tx.execute(
+            "INSERT OR IGNORE INTO wb_collection_blocker VALUES(?,?,?,?)",
+            (*scope, "终端资源不足拒单，等待相关资源核对"),
+        )
+
+    def status_evidence(self) -> tuple[datetime | None, str | None]:
+        """
+        返回保存的活动核对时间和当前限制原因，供宿主展示。
+        """
+        with self.uow.read() as tx:
+            row = tx.execute("SELECT checked,reason FROM wb_collection WHERE id=1").fetchone()
+            blockers = [r[0] for r in tx.execute("SELECT DISTINCT reason FROM wb_collection_blocker ORDER BY reason")]
+        checked_at = datetime.fromisoformat(row[0]) if row and row[0] else None
+        return checked_at, (row[1] if row else None) or "；".join(blockers) or self.basis_wait_reason(self.clock.now())
 
     def tracking_due(self, now: datetime) -> bool:
         """
@@ -402,10 +493,11 @@ class AccountCollection:
         *,
         full: _FullRound | None = None,
         deadline: datetime | None = None,
+        reuse: _ReusableActivity | None = None,
     ) -> tuple[tuple[Order, ...], AccountReconciliation | None]:
         self._reset_round()
         try:
-            return self._collect(full=full, deadline=deadline)
+            return self._collect(full=full, deadline=deadline, reuse=reuse)
         except Exception as exc:  # noqa: BLE001 — 采集失败留水位，公开脱敏原因并等待下一轮。
             reason = exc.problem.message if isinstance(exc, Rejected) else "账户活动采集失败或历史能力不可用，等待核对"
             tracking_read_failed = (
@@ -483,6 +575,7 @@ class AccountCollection:
         scope: ResourceScope | None = None,
         security: Security | None = None,
         generation: int | None = None,
+        reuse: _ReusableActivity | None = None,
     ) -> tuple[tuple[Order, ...], AccountReconciliation | None]:
         started = self.clock.now()
         action_revision = self.execution.action_revision()
@@ -505,14 +598,37 @@ class AccountCollection:
         tracked = {o.order_id for o in local if self.execution.activity_covers(o.order_id, started)}
         account = None
         revision_before_capture = None
+        evidence = full or _FullRound()
         if full is not None or scope is not None:
             with self.uow.read() as tx:
                 revision_before_capture = resource_revision(tx)
+            if reuse is not None and (
+                reuse.generation != generation
+                or reuse.action_revision != action_revision
+                or reuse.resource_revision != revision_before_capture
+                or (reuse.activity.start_date, reuse.activity.end_date) != (start, today)
+                or started - reuse.activity.observed_at > _RETRY_DELAY
+            ):
+                reuse = None
+            if reuse is not None:
+                started = reuse.started
             activity, account = self._measure(
-                full or _FullRound(), start, today, deadline, revision_before_capture, scope=scope
+                evidence,
+                start,
+                today,
+                deadline,
+                revision_before_capture,
+                scope=scope,
+                activity=reuse.activity if reuse is not None else None,
             )
         else:
             activity = self.terminal.activity(start, today, deadline)
+            self._validate_activity(evidence, activity, start, today)
+        activity_error = evidence.activity_error
+        if activity_error is not None:
+            if activity.current is None or start == today:
+                raise activity_error
+            activity = self.terminal.activity_evidence(activity.current, today, today)
         self._observed = activity.observed_at
         external_orders = {o.reference: o for o in activity.orders}
         with self.uow.read() as tx:
@@ -520,20 +636,24 @@ class AccountCollection:
         results = []
         contradicted = False
         for reference, order in known.items():
+            if activity_error is not None and reference.order_date != today:
+                continue
             if order.order_id not in tracked or not self.execution.activity_covers(order.order_id, started):
                 continue
             if order.reconciliation != "reconciled" or reference in external_orders:
-                evidence = QueryEvidence(
+                order_evidence = QueryEvidence(
                     external_orders.get(reference), tuple(f for f in activity.fills if f.reference == reference)
                 )
                 observed, conflict, revision_before_capture = self.execution.observe_collection(
                     order.order_id,
-                    self.terminal.order_evidence(order, evidence),
+                    self.terminal.order_evidence(order, order_evidence),
                     revision_before_capture,
                     activity_started=started,
                 )
                 results.append(observed)
                 contradicted = contradicted or conflict
+        if activity_error is not None:
+            raise activity_error
         # 本地原单先记账；人工归属在独立的同一事务中失败可回滚整个批次。
         with self.uow.read() as tx:
             remaining = tuple(o for o in ORDERS.select(tx) if o.reconciliation == "needs_evidence")
@@ -558,8 +678,9 @@ class AccountCollection:
         ):
             raise Rejected(Problem("read_failed", "原单累计与逐笔尚未核清，等待有效证据"))
         self._manual = unseen
-        if scope is not None and (unseen or contradicted):
-            raise _FullReadNeeded
+        reusable = _ReusableActivity(activity, started, generation, action_revision, revision)
+        if scope is not None and (unseen or contradicted or evidence.outside_scope or evidence.transfers):
+            raise _FullReadNeeded(reusable)
         if scope is not None and remaining:
             with self.uow.read() as tx:
                 if any(
@@ -580,22 +701,13 @@ class AccountCollection:
             _, account = self._measure(full, start, today, deadline, revision, activity=activity)
         if full is not None and account is None:
             raise Rejected(Problem("read_failed", "未取得资产核对证据"))
-        if full is not None:
-            scopes = {
-                (scope, "", "")
-                for scope, check in (("cash", full.cash), ("holdings", full.holdings), ("all", full.freezes))
-                if check.state != "verified"
-            }
-            if scopes:
-                reason = "；".join(check.reason for check in (full.cash, full.holdings, full.freezes) if check.reason)
-                raise AccountDifference(scopes, reason, retryable=True)
         adapter = TypeAdapter(FillEvidence)
         with self.uow.write() as tx:
             if generation != self._generation:
                 raise Rejected(Problem("busy", "补查期间已重连，等待当前账户核对"))
             if resource_revision(tx) != revision:
                 raise Rejected(Problem("busy", "采集期间本地原单或资源变化，等待重新核对"))
-            if supplemented and action_revision != self.execution.action_revision():
+            if (supplemented or reuse is not None) and action_revision != self.execution.action_revision():
                 raise Rejected(Problem("busy", "采集期间有发撤动作，等待重新核对"))
             current = ORDERS.select(tx)
             if (full is not None or scope is not None) and {o.order_id for o in current} != {o.order_id for o in local}:
@@ -611,15 +723,15 @@ class AccountCollection:
                     fresh.append(fill)
                 elif adapter.validate_json(seen[0]) != fill:
                     if scope is not None:
-                        raise _FullReadNeeded
+                        raise _FullReadNeeded(reusable)
                     raise Rejected(Problem("insufficient_evidence", "历史成交身份出现矛盾事实"))
             if scope is not None:
                 if fresh:
-                    raise _FullReadNeeded
+                    raise _FullReadNeeded(reusable)
                 if account is None or (scope == "cash" and account.available_cash is None):
                     raise Rejected(Problem("read_failed", "计划所需的资产或冻结证据读取失败"))
                 if not self.ledger.save_resource_basis(tx, account, security):
-                    raise _FullReadNeeded
+                    raise _FullReadNeeded(reusable)
                 key = ("cash", "", "") if security is None else ("security", security.market, security.code)
                 tx.execute("DELETE FROM wb_collection_blocker WHERE scope=? AND market=? AND code=?", key)
                 tx.execute(
@@ -634,10 +746,16 @@ class AccountCollection:
             transfers = ()
             if full is not None:
                 try:
-                    transfers = self._new_transfers(tx, full.transfers)
-                except AccountDifference as exc:
+                    transfers = self.ledger.unseen_transfers(tx, full.transfers)
+                except Rejected as exc:
                     full.cash = _failed(exc.problem.message)
-                    raise
+                    raise AccountDifference({("cash", "", "")}, exc.problem.message) from exc
+                if account is None or full.freezes != _VERIFIED:
+                    raise AccountDifference({("all", "", "")}, full.freezes.reason or "冻结证据不可用", retryable=True)
+                if baseline is None:
+                    self._require_asset_reads(full)
+                elif fresh or transfers:
+                    self._require_asset_reads(full, tx=tx, account=account)
             if baseline is None:
                 if any(o.reconciliation != "reconciled" for o in current):
                     raise Rejected(Problem("blocked", "首次基准须先核清所有未决原单"))
@@ -654,7 +772,7 @@ class AccountCollection:
                     occurred_at, _ = _activity_sort_key(item)
                     if isinstance(item, CashTransferEvidence):
                         if occurred_at > baseline:
-                            self._credit_transfer(tx, item.amount)
+                            self.ledger.credit_transfer(tx, item.amount)
                     elif occurred_at <= baseline:
                         raise AccountDifference(
                             {("cash", "", ""), ("security", item.security.exchange.value, item.security.code)},
@@ -662,58 +780,70 @@ class AccountCollection:
                         )
                     else:
                         self.ledger.apply_external_fill(tx, item)
-                if account is not None and scope is None:
-                    try:
-                        self._reconcile_assets(tx, account, disputed_cash=contradicted)
-                    except AccountDifference as exc:
-                        if full is not None:
-                            full.holdings = _failed(exc.problem.message)
-                        raise
-                    cash_problem = tx.execute("SELECT reason FROM wb_collection_blocker WHERE scope='cash'").fetchone()
-                    if cash_problem is not None:
-                        assert full is not None
-                        full.cash = _failed(cash_problem[0])
-                        raise AccountDifference({("cash", "", "")}, cash_problem[0])
+            blockers = {}
+            if full is not None and account is not None and baseline is not None:
+                blockers = self._asset_blockers(tx, full, account)
+                if blockers and (fresh or transfers or contradicted):
+                    if contradicted:
+                        blockers.setdefault(("cash", "", ""), "账户活动与已核清原单矛盾")
+                    raise AccountDifference(set(blockers), "；".join(dict.fromkeys(blockers.values())))
             if full is not None and contradicted:
                 raise Rejected(Problem("insufficient_evidence", "账户活动与已核清原单矛盾"))
+            checked_at = self.clock.now()
             if full is not None and account is not None:
                 full.snapshot = replace(account, resource_revision=resource_revision(tx))
-                self.ledger.save_reconciled_account(tx, full.snapshot)
+                holdings_observed = ("holdings", "", "") not in blockers
+                if blockers:
+                    self.ledger.save_partial_resource_basis(
+                        tx, full.snapshot, cash_verified=full.cash == _VERIFIED, holdings_observed=holdings_observed
+                    )
+                    full.resource_basis_saved = holdings_observed or full.cash == _VERIFIED
+                else:
+                    self.ledger.save_reconciled_account(tx, full.snapshot)
+                    self.ledger.save_account_baseline(
+                        tx,
+                        AccountBaseline(
+                            full.snapshot.account_snapshot_id,
+                            full.snapshot.received_at,
+                            checked_at,
+                            activity.observed_at,
+                            start,
+                            today,
+                            full.snapshot.resource_revision,
+                        ),
+                    )
+                    full.resource_basis_saved = True
             for fill in activity.fills:
                 tx.execute(
                     "INSERT OR IGNORE INTO wb_activity_seen VALUES(?,?)",
                     (external_identity(fill), adapter.dump_json(fill).decode()),
                 )
-            checked_at = self.clock.now().isoformat()
-            if full is not None or self._completed == (today, generation):
+            if (full is not None and not blockers) or (full is None and self._completed == (today, generation)):
                 tx.execute(
                     "INSERT INTO wb_collection VALUES(1,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET baseline=excluded.baseline,covered=excluded.covered,checked=excluded.checked,reason=NULL",
-                    (baseline.isoformat(), today.isoformat(), checked_at),
+                    (baseline.isoformat(), today.isoformat(), checked_at.isoformat()),
                 )
             else:
                 # 启动、重连或日切未完成时仍可核对原单；下一次完整核对须保留原覆盖区间。
-                tx.execute("UPDATE wb_collection SET checked=? WHERE id=1", (checked_at,))
+                tx.execute("UPDATE wb_collection SET checked=? WHERE id=1", (checked_at.isoformat(),))
             if full is not None:
-                tx.execute("DELETE FROM wb_collection_blocker WHERE scope != 'cash'")
+                tx.execute("DELETE FROM wb_collection_blocker")
+                tx.executemany(
+                    "INSERT INTO wb_collection_blocker VALUES(?,?,?,?)",
+                    ((*key, reason) for key, reason in blockers.items()),
+                )
+                if blockers:
+                    tx.execute(
+                        "UPDATE wb_collection SET reason=? WHERE id=1", ("；".join(dict.fromkeys(blockers.values())),)
+                    )
             elif scope is None:
                 tx.execute(
                     "DELETE FROM wb_collection_blocker WHERE scope='all' AND reason LIKE ?",
                     (f"{_TRACKING_READ_FAILURE}%",),
                 )
-            result = full.save(tx, self.clock.now()) if full is not None else None
-            if result and result.complete and result.snapshot:
-                self.ledger.save_account_baseline(
-                    tx,
-                    AccountBaseline(
-                        result.snapshot.account_snapshot_id,
-                        result.snapshot.received_at,
-                        result.checked_at,
-                        activity.observed_at,
-                        start,
-                        today,
-                        resource_revision(tx),
-                    ),
-                )
+            result = full.save(tx, checked_at) if full is not None else None
+        if scope is not None:
+            self._offer_activity(reusable)
         return tuple(results), result
 
     def _measure(
@@ -735,20 +865,10 @@ class AccountCollection:
             else:
                 full.activity = _failed(exc.problem.message)
             raise
-        activity_error = None
-        try:
-            if evidence.activity is None:
-                raise Rejected(Problem("read_failed", "未取得完整委托和成交证据"))
-            if activity is not None and evidence.activity != activity:
-                raise Rejected(Problem("insufficient_evidence", "补读资产时活动证据发生变化"))
-            self.terminal.activity_evidence(evidence.activity, start, end)
-            full.identity = full.activity = _VERIFIED
-        except Rejected as exc:
-            full.activity = _failed(exc.problem.message)
-            if exc.problem.code == "blocked":
-                full.identity = _failed(exc.problem.message)
-                raise
-            activity_error = exc
+        if activity is not None and evidence.activity != activity:
+            raise Rejected(Problem("insufficient_evidence", "补读资产时活动证据发生变化"))
+        self._validate_activity(full, evidence.activity, start, end)
+        activity_error = full.activity_error
         if evidence.account is None:
             full.cash = full.holdings = full.freezes = _failed("未取得资产核对证据")
         else:
@@ -758,42 +878,38 @@ class AccountCollection:
                 if exc.problem.code == "blocked":
                     full.identity = _failed(exc.problem.message)
                     raise
-                if scope is not None and activity_error is None:
-                    raise _FullReadNeeded from exc
+                full.outside_scope = scope is not None
                 full.cash = full.holdings = full.freezes = _failed(exc.problem.message)
             else:
                 full.identity = _VERIFIED
                 full.cash = _VERIFIED if evidence.account.available_cash is not None else _failed("现金证据不可用")
                 full.holdings = _VERIFIED if evidence.account.positions is not None else _failed("持仓证据不可用")
                 full.freezes = _VERIFIED if evidence.account.freezes is not None else _failed("冻结证据不可用")
-                if (
-                    scope is not None
-                    and activity_error is None
-                    and (
-                        (
-                            scope == "cash"
-                            and (
-                                evidence.account.positions is not None
-                                or any(f.order.side.value != "buy" for f in evidence.account.freezes or ())
-                            )
+                full.outside_scope = scope is not None and (
+                    (
+                        scope == "cash"
+                        and (
+                            evidence.account.positions is not None
+                            or any(f.order.side.value != "buy" for f in evidence.account.freezes or ())
                         )
-                        or (
-                            isinstance(scope, TerminalSecurity)
-                            and (
-                                evidence.account.available_cash is not None
-                                or any(h.security != scope for h in evidence.account.positions or ())
-                                or any(
-                                    f.order.security != scope or f.order.side.value != "sell"
-                                    for f in evidence.account.freezes or ()
-                                )
+                    )
+                    or (
+                        isinstance(scope, TerminalSecurity)
+                        and (
+                            evidence.account.available_cash is not None
+                            or any(h.security != scope for h in evidence.account.positions or ())
+                            or any(
+                                f.order.security != scope or f.order.side.value != "sell"
+                                for f in evidence.account.freezes or ()
                             )
                         )
                     )
-                ):
-                    raise _FullReadNeeded
-        if activity_error is not None:
+                )
+        if evidence.activity is None and activity_error is not None:
             raise activity_error
         assert evidence.activity is not None
+        if activity_error is not None:
+            return evidence.activity, full.snapshot
         for transfer in evidence.cash_transfers:
             if (
                 transfer.account_id != evidence.activity.account_id
@@ -814,27 +930,30 @@ class AccountCollection:
             return evidence.activity, None
         return evidence.activity, full.snapshot
 
-    @staticmethod
-    def _new_transfers(tx: Connection, transfers: tuple[CashTransferEvidence, ...]) -> tuple[CashTransferEvidence, ...]:
-        adapter = TypeAdapter(CashTransferEvidence)
-        fresh = []
-        for transfer in transfers:
-            row = tx.execute("SELECT evidence FROM wb_cash_transfer WHERE id=?", (transfer.transfer_id,)).fetchone()
-            if row is None:
-                tx.execute(
-                    "INSERT INTO wb_cash_transfer VALUES(?,?)",
-                    (transfer.transfer_id, adapter.dump_json(transfer).decode()),
-                )
-                fresh.append(transfer)
-            elif adapter.validate_json(row[0]) != transfer:
-                raise AccountDifference({("cash", "", "")}, "同一现金转入编号对应的证据不一致")
-        return tuple(fresh)
+    def _validate_activity(self, full: _FullRound, activity: ActivityEvidence | None, start: date, end: date) -> None:
+        try:
+            if activity is None:
+                raise Rejected(Problem("read_failed", "未取得完整委托和成交证据"))
+            self.terminal.activity_evidence(activity, start, end)
+            full.identity = full.activity = _VERIFIED
+        except Rejected as exc:
+            full.activity = _failed(exc.problem.message)
+            if exc.problem.code == "blocked":
+                full.identity = _failed(exc.problem.message)
+                raise
+            full.activity_error = exc
 
-    @staticmethod
-    def _credit_transfer(tx: Connection, amount: Decimal) -> None:
-        (cash,) = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
-        tx.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(Decimal(cash) + amount),))
-        tx.execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
+    def _require_asset_reads(
+        self, full: _FullRound, *, tx: Connection | None = None, account: AccountSnapshot | None = None
+    ) -> None:
+        checks = {("cash", "", ""): full.cash, ("holdings", "", ""): full.holdings}
+        missing = {scope for scope, check in checks.items() if check.state != "verified"}
+        if missing:
+            if tx is not None and account is not None and full.holdings == _VERIFIED:
+                # 人工成交尚未归属时也要约束本轮持仓明显变坏的证券，避免旧基准继续准入。
+                missing.update(("security", s.market, s.code) for s in self.ledger.unconfirmed_holdings(tx, account))
+            reason = "；".join(check.reason for check in checks.values() if check.reason)
+            raise AccountDifference(missing, reason, retryable=True)
 
     @staticmethod
     def _known(tx: Connection, account_id: str) -> dict[ExternalOrderReference, Order]:
@@ -845,26 +964,23 @@ class AccountCollection:
             if o.external_order_id
         }
 
-    def _reconcile_assets(self, tx: Connection, account: AccountSnapshot, *, disputed_cash: bool) -> None:
-        external_cash = Decimal(tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0])
-        owned = sum((u.cash for u in self.ledger.units(tx, ())), Decimal(0))
-        tx.execute("DELETE FROM wb_collection_blocker WHERE scope='cash'")
-        if account.available_cash is None or account.frozen_cash is None:
-            tx.execute("INSERT INTO wb_collection_blocker VALUES('cash','','','现金证据不可用，买入等待核对')")
-        elif external_cash + owned != account.available_cash + account.frozen_cash:
-            tx.execute("INSERT INTO wb_collection_blocker VALUES('cash','','','账户现金与规则费用账本有未解释差额')")
-        expected = Counter()
-        for lot in self.ledger.lots(tx, ()):
-            expected[(lot.position.security.market, lot.position.security.code)] += lot.remaining_shares
-        for market, code, shares in tx.execute("SELECT market,code,shares FROM wb_external_lot WHERE shares>0"):
-            expected[(market, code)] += shares
-        actual = Counter({(h.security.market, h.security.code): h.shares for h in account.holdings})
-        if expected != actual:
-            scopes = {
-                ("security", market, code)
-                for market, code in expected.keys() | actual.keys()
-                if expected[(market, code)] != actual[(market, code)]
-            }
-            if disputed_cash or tx.execute("SELECT 1 FROM wb_collection_blocker WHERE scope='cash'").fetchone():
-                scopes.add(("cash", "", ""))
-            raise AccountDifference(scopes, "账户持仓与成交账本有未解释差额")
+    def _asset_blockers(
+        self, tx: Connection, full: _FullRound, account: AccountSnapshot
+    ) -> dict[tuple[str, str, str], str]:
+        cash_matches, mismatched_securities = self.ledger.account_totals_match(tx, account)
+        blockers = {}
+        if full.cash.reason:
+            blockers[("cash", "", "")] = full.cash.reason
+        elif not cash_matches:
+            reason = "账户现金与规则费用账本有未解释差额"
+            full.cash = _failed(reason)
+            full.needs_review = True
+            blockers[("cash", "", "")] = reason
+        if full.holdings.reason:
+            blockers[("holdings", "", "")] = full.holdings.reason
+        elif mismatched_securities:
+            reason = "账户持仓与成交账本有未解释差额"
+            full.holdings = _failed(reason)
+            full.needs_review = True
+            blockers.update({("security", s.market, s.code): reason for s in mismatched_securities})
+        return blockers

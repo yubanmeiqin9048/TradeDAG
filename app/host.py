@@ -109,20 +109,17 @@ def open_workbench(
             status = result["reconciliation"]
             if status.state == "failed":
                 return tuple(result.values())
-            with db.read() as tx:
-                row = tx.execute("SELECT checked,reason FROM wb_collection WHERE id=1").fetchone()
-                blockers = [r[0] for r in tx.execute("SELECT DISTINCT reason FROM wb_collection_blocker")]
-            wait_reason = collection.basis_wait_reason(clock.now())
-            if blockers or wait_reason or (row and row[1]):
+            checked_at, reason = collection.status_evidence()
+            if reason:
                 result["reconciliation"] = ServiceStatus(
                     service="reconciliation",
                     state="limited",
-                    reason=(row[1] if row else None) or "；".join(blockers) or wait_reason,
+                    reason=reason,
                     checked_at=status.checked_at,
                 )
-            elif row and row[0]:
+            elif checked_at is not None:
                 result["reconciliation"] = status.model_copy(
-                    update={"state": "available", "reason": None, "checked_at": datetime.fromisoformat(row[0])}
+                    update={"state": "available", "reason": None, "checked_at": checked_at}
                 )
             elif status.state == "available":
                 result["reconciliation"] = status.model_copy(
@@ -175,14 +172,7 @@ def open_workbench(
         def reconcile() -> datetime | Literal["idle"] | None:
             lifecycle = collection.run_lifecycle(clock.now())
             tracking = collection.tracking_due(clock.now())
-            with db.read() as tx:
-                waiting = tx.execute(
-                    "SELECT 1 FROM ex_plan WHERE json_extract(body,'$.status')='authorized' LIMIT 1"
-                ).fetchone()
-                resource_rejection = tx.execute(
-                    "SELECT 1 FROM ex_resource_rejection WHERE state='pending' LIMIT 1"
-                ).fetchone()
-            if not (tracking or waiting or resource_rejection):
+            if not (tracking or execution.has_pending_work()):
                 return "idle" if lifecycle is None else lifecycle.checked_at
             retry_first = tracking and execution.resource_retry_due(clock.now())
             if tracking and not retry_first:
