@@ -46,6 +46,7 @@ def _services(
         )
         collection = AccountCollection(execution, ledger, plugins.terminal)
         ledger.reconcile_account = collection.reconcile
+        ledger.require_account_allocation = collection.require_allocation
         execution.recover()
         yield plugins, ledger, execution, collection
     finally:

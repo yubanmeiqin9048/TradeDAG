@@ -160,8 +160,15 @@ def test_reconnect_after_capture_started_requires_new_round_and_blocks_admission
         run = s.run(*s.graph({"s": source("auction_long"), "b": trade(unit)}, [("s", "b")]))
         (plan,) = s.call("GET", f"plans?run_id={run}")["items"]
         path = f"plans/{plan['plan_id']}/confirm"
+        assets = s.call("GET", "account/unassigned")
+        preview = s.call(
+            "POST",
+            "allocations",
+            {"unit_id": unit, "cash": "100", "account_snapshot_id": assets["account_snapshot_id"], "lots": []},
+        )
+        allocation_path = f"allocations/{preview['allocation_id']}/confirm"
         block_refresh.set()
-        refresh = pool.submit(s.call, "POST", "account/refresh")
+        allocation = pool.submit(s.http.post, allocation_path)
         try:
             assert found_old.wait(2)
             reconnect = pool.submit(s.call, "POST", "terminal/connect")
@@ -175,15 +182,18 @@ def test_reconnect_after_capture_started_requires_new_round_and_blocks_admission
                 raise AssertionError("工作台未登记新的连接核对需求")
             release_old.set()
             assert found_new.wait(2)
+            delayed = allocation.result(timeout=2)
+            assert delayed.status_code == 503 and "重连" in delayed.json()["message"]
+            assert s.call("GET", f"units/{unit}")["cash"] == "6000"
             refused = s.http.post(path, headers={"Idempotency-Key": "reconnect-blocked"})
             assert refused.status_code == 503 and "重连" in refused.json()["message"]
             assert scene.window.commands == []
         finally:
             release_old.set()
             release_new.set()
-        assert refresh.result()["complete"]
         assert reconnect.result()["state"] == "available"
         assert _reconciliation(s, "2026-11-20")["snapshot"] != initial["snapshot"]
+        assert s.call("POST", allocation_path)["status"] == "confirmed"
         assert s.call("POST", path)["plan_id"] == plan["plan_id"]
         assert len(scene.window.commands) == 1
 

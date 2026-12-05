@@ -137,21 +137,29 @@ class AccountCollection:
         在归属写事务中检查该次完整核对仍是当前连接、当日保存的基准。
         """
         if not result.complete or result.snapshot is None:
-            raise Rejected(Problem("read_failed", "正式分配前须完成账户核对"))
-        self._require_basis(tx, snapshot_id=result.snapshot.account_snapshot_id)
-        if tx.execute("SELECT 1 FROM wb_collection_blocker LIMIT 1").fetchone():
-            raise Rejected(Problem("read_failed", "正式分配前须处理账户核对差异"))
+            checks = result.checks
+            reasons = dict.fromkeys(
+                check.reason
+                for check in (checks.identity, checks.activity, checks.cash, checks.holdings, checks.freezes)
+                if check.state == "failed" and check.reason
+            )
+            reason = "；".join(reasons) or "等待当日完整账户核对"
+            raise Rejected(Problem("read_failed", f"归属未确认：{reason}"))
+        self._require_basis(tx)
+        if tx.execute("SELECT snapshot_id FROM wb_account_baseline").fetchone() != (
+            result.snapshot.account_snapshot_id,
+        ):
+            raise Rejected(Problem("read_failed", "账户核对基准已更新，请重新核对后确认归属"))
+        reasons = [row[0] for row in tx.execute("SELECT DISTINCT reason FROM wb_collection_blocker ORDER BY reason")]
+        if reasons:
+            raise Rejected(Problem("read_failed", f"归属未确认：{'；'.join(reasons)}"))
 
-    def _require_basis(self, tx: Connection, *, snapshot_id: str | None = None) -> None:
+    def _require_basis(self, tx: Connection) -> None:
         with self._full_lock:
             reason = self._basis_wait_reason(self.clock.now())
         if reason:
             row = tx.execute("SELECT reason FROM wb_collection WHERE id=1").fetchone()
             raise Rejected(Problem("read_failed", row[0] if row and row[0] else reason))
-        if snapshot_id is not None and tx.execute("SELECT snapshot_id FROM wb_account_baseline").fetchone() != (
-            snapshot_id,
-        ):
-            raise Rejected(Problem("read_failed", "账户核对基准已更新，请重新核对后确认归属"))
 
     def basis_wait_reason(self, now: datetime) -> str | None:
         """

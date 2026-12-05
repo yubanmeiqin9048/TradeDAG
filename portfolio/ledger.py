@@ -538,24 +538,6 @@ class WorkbenchLedger(ExternalSettlement):
             status=row[1],
         )
 
-    def _require_attribution_reconciliation(self, result: AccountReconciliation | None, today: date) -> AccountSnapshot:
-        if result is not None and result.complete and result.covered_through == today and result.snapshot is not None:
-            return result.snapshot
-        checks = result.checks if result is not None else None
-        reasons = (
-            tuple(
-                dict.fromkeys(
-                    check.reason
-                    for check in (checks.identity, checks.activity, checks.cash, checks.holdings, checks.freezes)
-                    if check.state == "failed" and check.reason
-                )
-            )
-            if checks is not None
-            else ()
-        )
-        reason = "；".join(reasons) or "等待当日完整账户核对"
-        raise Rejected(Problem("read_failed", f"归属未确认：{reason}"))
-
     def confirm_allocation(self, allocation_id: str) -> AllocationView:
         """
         完整核对后在写锁内重验最新的归属和占用；同一预览重复确认只分配一次。
@@ -564,20 +546,17 @@ class WorkbenchLedger(ExternalSettlement):
             view = self._allocation(tx, allocation_id)
         if view.status == "confirmed":
             return view
-        if self.reconcile_account is None:
+        if self.reconcile_account is None or self.require_account_allocation is None:
             raise Rejected(Problem("unsupported", "工作台未装配完整账户核对"))
         result = self.reconcile_account()
         with self.uow.write() as tx:
             view = self._allocation(tx, allocation_id)
             if view.status == "confirmed":
                 return view
+            self.require_account_allocation(tx, result)
+            fresh = result.snapshot
+            assert fresh is not None
             today = self.clock.now().astimezone(BEIJING).date()
-            self._require_attribution_reconciliation(result, today)
-            fresh = self._require_attribution_reconciliation(self._latest_reconciliation(tx), today)
-            collector_issues = self.account_resources(tx).issues
-            if collector_issues:
-                reason = "；".join(dict.fromkeys(issue.reason for issue in collector_issues))
-                raise Rejected(Problem("read_failed", f"归属未确认：{reason}"))
             request = view.allocation
             self._check_allocation(tx, self._saved_unassigned(tx), request, day=today)
             unit = self.get_unit(tx, request.unit_id)

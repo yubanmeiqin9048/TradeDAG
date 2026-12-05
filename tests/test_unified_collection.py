@@ -73,6 +73,7 @@ def setup_collection(tmp_path: Path):
     )
     collection = AccountCollection(execution, ledger, terminal)
     ledger.reconcile_account = collection.reconcile
+    ledger.require_account_allocation = collection.require_allocation
     allocate(ledger, unit.unit_id, 50000)
     return scene, plugin, ledger, execution, collection, unit
 
