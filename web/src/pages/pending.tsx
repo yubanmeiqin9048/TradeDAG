@@ -1391,6 +1391,7 @@ function PlanDetail({
           {batch.data ? wfName(batch.data.workflow_id) : "读取批次…"} · {unit?.config.name ?? UNKNOWN} · 截止{" "}
           <span className="font-mono">{deadlineText(plan.deadline, now)}</span>
         </p>
+        <p className="mt-1 text-2xs text-faint">本地账本与行情依据于 {beijingDateTime(plan.generated_at)} 固定</p>
         <div className="mt-3 grid grid-cols-3 rounded-lg border bg-inset/70 px-3 py-2.5 [&>div+div]:border-l [&>div+div]:border-border-soft [&>div+div]:pl-3">
           <Stat label="限价" value={decimal(plan.limit_price)} unit="元/股" />
           <Stat label="数量" value={shares(plan.shares)} unit="股" />

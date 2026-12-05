@@ -53,11 +53,14 @@ class Book:
             if not unit_ids or uid in unit_ids
         )
 
-    def positions(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Position, ...]:
+    def positions(
+        self, tx: Connection, unit_ids: tuple[str, ...], *, as_of: date | None = None
+    ) -> tuple[Position, ...]:
         """
         同单元同股才合并；可卖量为昨日及以前的余量扣除活动卖单预占。
+        :param as_of: 可卖量的北京时间日期，默认当天；预览可沿用保存依据的日期。
         """
-        today = self.clock.now().astimezone(BEIJING).date()
+        today = as_of or self.clock.now().astimezone(BEIJING).date()
         groups: dict[PositionKey, list[Lot]] = defaultdict(list)
         for lot in self.lots(tx, unit_ids):
             groups[lot.position].append(lot)

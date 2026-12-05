@@ -28,6 +28,7 @@ const WAITING: Plan = {
     pre_submit: false,
   },
   input_ids: [],
+  generated_at: "2026-11-20T02:00:00Z",
   deadline: "2099-11-30T02:00:00+00:00",
   status: "authorized",
   reason: "等待有效账户证据",

@@ -54,7 +54,6 @@ class WorkbenchExecution(Planner):
         每轮由调度生成新批次身份且只规划一次，不支持同一批次重放。
         """
         with self._planning:
-            self.collect_account()
             plans = self._plan(batch)
         if self.notify_authorized_plans is not None and any(p.status == "authorized" for p in plans):
             self.notify_authorized_plans()

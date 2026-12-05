@@ -51,7 +51,7 @@ def difference_blocker(code: DifferenceCode, security: Security | None = None) -
 
 def submission_blockers(blockers: tuple[UnitBlocker, ...], side: Side) -> tuple[UnitBlocker, ...]:
     """
-    返回会阻止该方向新委托的差异；现金差异仅限制买入，规划与预占两处准入共享同一口径。
+    返回会阻止该方向新委托的差异；现金差异仅限制买入。
     """
     return tuple(b for b in blockers if side == "buy" or b.code not in CASH_DIFFERENCES)
 
