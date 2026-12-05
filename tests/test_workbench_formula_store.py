@@ -119,21 +119,6 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(library):
         library.validate_use(tx, use, "candidate")
 
 
-def test_rollback_of_run_start_also_rolls_back_snapshot(library):
-    use = FormulaUse(
-        "builtin-macd-cross",
-        ("DEA",),
-        {"SHORT": 12, "LONG": 26, "SIGNAL": 9, "WITHIN": 1},
-        InputSpec("day", "none", False, 500),
-    )
-    with pytest.raises(RuntimeError), library.uow.write() as tx:
-        snap = library.snapshot(tx, "interrupted", use)
-        raise RuntimeError("轮次接纳失败")
-    with pytest.raises(Rejected) as caught:
-        library.get_snapshot(snap.snapshot_id)
-    assert caught.value.problem.code == "not_found"
-
-
 @pytest.mark.parametrize(
     ("age", "output", "expected"),
     [

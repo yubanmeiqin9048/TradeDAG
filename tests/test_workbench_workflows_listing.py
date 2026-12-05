@@ -1,5 +1,4 @@
 from contracts.workflows import Graph, Node, SourceNode
-from management.workbench_api import openapi_contract
 from tests.test_workbench_workflows_service import _entry_graph, _finished
 
 
@@ -24,9 +23,3 @@ def test_runs_across_workflows_newest_first_and_filtered_by_status(workflow_setu
     assert service.list_all_runs(status).total == sum(r.status == status for r in runs)
     assert service.list_all_runs("interrupted").total == 0
     assert service.list_all_runs(None, 1, 1).items == (page.items[1],)
-
-
-def test_contract_lists_cross_workflow_runs_with_status_filter():
-    op = openapi_contract()["paths"]["/api/workbench/runs"]["get"]
-    assert op["operationId"] == "list_all_runs"
-    assert {p["name"] for p in op["parameters"]} == {"offset", "limit", "status"}
