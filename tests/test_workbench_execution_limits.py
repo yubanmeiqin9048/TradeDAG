@@ -66,7 +66,9 @@ def test_odd_lot_sell_priority_across_units_and_batches(tmp_path: Path, monkeypa
     s.clock.at += timedelta(days=1)
     buy = replace(buy, deadline=s.clock.at + timedelta(seconds=60))
     assert not s.execution.plan_batch(Batch("second", "w", "new", (buy,)))
-    assert s.execution.query_order(o.order_id, "cross-day-check").order_id == o.order_id
+    with pytest.raises(Rejected, match="本次未更新原单"):
+        s.execution.query_order(o.order_id, "cross-day-check")
+    assert s.execution.get_order(o.order_id) == o
     assert s.terminal.sent == [o.order_id]
 
 

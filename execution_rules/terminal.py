@@ -315,16 +315,16 @@ class WorkbenchTerminal:
 
     def query(self, order: Order, deadline: datetime) -> OrderEvidence:
         """
-        本地原单关联只由工作台管理；成交去重与金额核对保持原语义。
+        按本地绑定的原单身份查询；仅返回可关联的终端证据，未能核实则报告原因。
         """
         _plan, day = self._origin(order)
         ext = order.external_order_id
         ref = ExternalOrderReference(self._session().account_id, day, ext) if ext else None
         try:
             result = self._session().query(ref, self._call(deadline, order.order_id))
-            return self.order_evidence(order, result)
-        except Exception:  # noqa: BLE001 — 查询失败不足以证明原单终结。
-            return self._e(order.order_id, day, ext, "unknown", "原单或成交未取得一致证据")
+        except Exception as exc:
+            raise Rejected(Problem("read_failed", "本次未能核实原单委托与成交")) from exc
+        return self.order_evidence(order, result, require_match=True)
 
     def activity(self, start: date, end: date, deadline: datetime) -> ActivityEvidence:
         """
@@ -378,18 +378,31 @@ class WorkbenchTerminal:
         self._binding(establish=True)
         return result
 
-    def order_evidence(self, order: Order, result: QueryEvidence) -> OrderEvidence:
+    def order_evidence(self, order: Order, result: QueryEvidence, *, require_match: bool = False) -> OrderEvidence:
         """
-        将共享整表中精确匹配的事实转换为原单证据，不再次读取终端。
+        将精确匹配的事实转换为原单证据，不再次读取终端；直接查询时报告未匹配或无法核实的原因。
         """
         plan, day = self._origin(order)
         ext = order.external_order_id
         ref = ExternalOrderReference(self._session().account_id, day, ext) if ext else None
         try:
             if result.late_send is not None:
-                return self._send_evidence(order.order_id, day, result.late_send)
+                evidence = self._send_evidence(order.order_id, day, result.late_send)
+                if require_match and evidence.fact == "unknown" and evidence.external_order_id is None:
+                    raise Rejected(Problem("insufficient_evidence", "迟到的发送回报仍不足以核实原单"))
+                return evidence
             original = result.order
             if original is None or original.reference != ref or not self._matches(original, plan):
+                if require_match:
+                    if ref is None:
+                        message = "原单缺少券商编号，且未取得可核实的迟到发送回报"
+                    elif original is None and result.not_found and not result.fills:
+                        message = "原委托日的历史表未找到匹配委托"
+                    elif original is not None:
+                        message = "终端返回的委托与原单身份或原计划不一致"
+                    else:
+                        message = "本次未能核实原单委托与成交"
+                    raise Rejected(Problem("insufficient_evidence", message))
                 return self._e(order.order_id, day, ext, "unknown", "未取得与原单完全一致的终端证据")
             details = []
             for fill in result.fills:
@@ -429,8 +442,13 @@ class WorkbenchTerminal:
             )
             validate_amounts(plan, proof)
             return proof
-        except Exception:  # noqa: BLE001 — 查询失败不足以证明原单终结。
-            return self._e(order.order_id, day, ext, "unknown", "原单或成交未取得一致证据")
+        except Rejected:
+            if require_match:
+                raise
+        except Exception as exc:
+            if require_match:
+                raise Rejected(Problem("insufficient_evidence", "原单或成交证据不一致")) from exc
+        return self._e(order.order_id, day, ext, "unknown", "原单或成交未取得一致证据")
 
     def cancel(self, order: Order, deadline: datetime) -> OrderEvidence:
         """

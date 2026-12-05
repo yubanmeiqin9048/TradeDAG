@@ -15,8 +15,16 @@ from typing import Any, cast
 import httpx2
 
 from app.terminal_api.context import CommandContext
-from app.terminal_api.models import ExternalOrderReference, FillEvidence, SendEvidence
-from app.terminal_api.plugin import AccountEvidence, ActivityEvidence, Clock, ConfigValue, OrderFreeze, OrderRequest
+from app.terminal_api.models import ExternalOrderReference, FillEvidence, OrderStatus, SendEvidence
+from app.terminal_api.plugin import (
+    AccountEvidence,
+    ActivityEvidence,
+    Clock,
+    ConfigValue,
+    OrderFreeze,
+    OrderRequest,
+    QueryEvidence,
+)
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_workbench_journeys import Scene, source, trade
 
@@ -122,6 +130,68 @@ class TrackingScene(Scene):
             )
             for p, o in submitted
         )
+
+
+def test_manual_history_query_does_not_refresh_account_or_save_failed_observations(tmp_path: Path, monkeypatch) -> None:
+    scene = TrackingScene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    references: list[ExternalOrderReference] = []
+    outcome = "match"
+    original_query = scene.plugin.query
+
+    def query(plugin: OfflinePlugin, reference: ExternalOrderReference, context: CommandContext) -> QueryEvidence:
+        references.append(reference)
+        if outcome == "missing":
+            return QueryEvidence(not_found=True)
+        if outcome == "timeout":
+            raise TimeoutError("不应回显的原生错误")
+        result = original_query(plugin, reference, context)
+        if outcome == "wrong_price" and result.order is not None:
+            return replace(result, order=replace(result.order, limit_price=Decimal(9)))
+        return result
+
+    monkeypatch.setattr(scene.plugin, "query", query)
+    with scene.open() as s:
+        submitted = s.submit_orders()
+        ((plan, order),) = submitted
+        s.show_orders(submitted, "已撤")
+        path = f"orders/{order['order_id']}"
+        assert s.call("POST", path + "/query")["reconciliation"] == "reconciled"
+        s.advance(s.clock.now() + timedelta(days=1))
+        saved = s.call("GET", path + "/evidence")["items"]
+        reconciled = s.call("GET", path)
+        assert saved[-1]["fact"] == "remainder_cancelled"
+        headers = {"Idempotency-Key": "manual-history"}
+        for outcome, status, message in (
+            ("timeout", 503, "本次未能核实"),
+            ("missing", 422, "历史表未找到匹配委托"),
+            ("wrong_price", 422, "与原单身份或原计划不一致"),
+            ("conflict", 422, "与已核对结果冲突"),
+        ):
+            if outcome == "conflict":
+                original = s.window.orders[0]
+                assert original.cancelled_quantity == plan["shares"]
+                s.window.orders = (
+                    replace(
+                        original,
+                        filled_quantity=plan["shares"],
+                        filled_amount=None,
+                        cancelled_quantity=0,
+                        status=OrderStatus.FILLED,
+                    ),
+                )
+            response = s.http.post(path + "/query", headers=headers)
+            assert response.status_code == status
+            assert message in response.json()["message"] and "本次未更新原单" in response.json()["message"]
+            assert s.call("GET", path) == reconciled
+            assert s.call("GET", path + "/evidence")["items"] == saved
+        outcome = "match"
+        s.show_orders(submitted, "已撤")
+        assert s.http.post(path + "/query", headers=headers).json() == reconciled
+        assert s.http.post(path + "/query", headers=headers).json() == reconciled
+        assert references == [ExternalOrderReference("test", date(2026, 11, 20), order["external_order_id"])] * 6
+        assert s.activity_reads == s.asset_reads == []
+        assert len(s.window.commands) == 1
 
 
 def test_two_orders_share_activity_every_two_seconds_until_reconciled(tmp_path: Path) -> None:

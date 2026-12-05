@@ -542,17 +542,36 @@ class WorkbenchExecution(Planner):
 
     def query_order(self, order_id: str, key: str | None = None, *, deadline: datetime | None = None) -> Order:
         """
-        按原单身份查询，期限独立于已失效的计划。查询失败不解除占用。
+        按原单身份查询，期限独立于已失效的计划。手动查询失败仅提示，不新增券商证据；后台补查保留原语义。
         """
         order = self.get_order(order_id)
+        end = deadline or self.clock.now() + timedelta(seconds=5)
         if key is not None:
             with self.uow.write() as tx:
                 if not tx.execute(
                     "INSERT OR IGNORE INTO ex_command VALUES ('query',?,?, '')", (order_id, key)
                 ).rowcount:
                     return ORDERS.get(tx, order_id)
+            try:
+                try:
+                    evidence = self.terminal.query(order, end)
+                except Rejected:
+                    raise
+                except Exception as exc:
+                    raise Rejected(Problem("read_failed", "本次未能核实原单委托与成交")) from exc
+                result, conflict = self.observe_terminal(order_id, evidence)
+                if conflict:
+                    raise Rejected(Problem("insufficient_evidence", "新证据与已核对结果冲突，请人工核对"))
+                return result
+            except Rejected as exc:
+                if exc.problem.code == "commit_unknown":
+                    raise
+                # 已知未保存新证据，允许网络重试沿用同一查询键再次读取。
+                with self.uow.write() as tx:
+                    tx.execute("DELETE FROM ex_command WHERE action='query' AND target=? AND key=?", (order_id, key))
+                raise Rejected(replace(exc.problem, message=f"{exc.problem.message}；本次未更新原单")) from exc
         try:
-            evidence = self.terminal.query(order, deadline or self.clock.now() + timedelta(seconds=5))
+            evidence = self.terminal.query(order, end)
         # 查询驱动异常不能作为拒单或撤余证据，保留有来源和日期的未知观察。
         except Exception:  # noqa: BLE001
             _, day = self.origin(order_id)

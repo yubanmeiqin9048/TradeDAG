@@ -268,7 +268,9 @@ def test_pending_buy_blocks_other_workflow_and_unit_until_expiry(tmp_path: Path,
         order = s.call("POST", f"plans/{new['plan_id']}/confirm")
         oid = order["order_id"]
         s.clock.at = datetime.fromisoformat(new["deadline"]) + timedelta(seconds=1)
-        assert s.call("POST", f"orders/{oid}/query")["termination"] == "unknown"
+        missing = s.http.post(f"orders/{oid}/query", headers={"Idempotency-Key": "missing-original"})
+        assert missing.status_code == 422 and missing.json()["code"] == "insufficient_evidence"
+        assert s.call("GET", f"orders/{oid}")["termination"] == "unknown"
 
         def account_timeout(plugin, context):
             raise TimeoutError

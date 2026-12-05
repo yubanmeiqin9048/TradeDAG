@@ -124,11 +124,14 @@ class AccountEvidence:
 class QueryEvidence:
     """
     精确外部身份的查询；late_send 是同一不透明请求标识的迟到发送回报。
+
+    :param not_found: 已完整核验原委托日的查询范围且无匹配委托；未查、读取失败或覆盖不明不能置真。
     """
 
     order: OrderEvidence | None = None
     fills: tuple[FillEvidence, ...] = ()
     late_send: SendEvidence | None = None
+    not_found: bool = False
 
 
 @dataclass(frozen=True)
