@@ -1,108 +1,312 @@
-# 本机交易工作台 · 界面设计约定
+---
+name: 本机交易工作台
+description: 面向个人 A 股单账户操作者的精密可追溯执行台（Linear + Vercel/shadcn 标杆）
+colors:
+  primary: "#2563eb"
+  primary-hover: "#1d4ed8"
+  primary-edge: "#1d4ed8"
+  primary-foreground: "#ffffff"
+  buy: "#dc2626"
+  sell: "#16a34a"
+  ok: "#16a34a"
+  ok-fg: "#15803d"
+  warn: "#d97706"
+  warn-fg: "#b45309"
+  destructive: "#dc2626"
+  fail-fg: "#b91c1c"
+  info: "#2563eb"
+  background: "#f3f5f8"
+  sidebar: "#e9edf2"
+  sidebar-inset: "#e0e5ec"
+  sidebar-foreground: "#2b3340"
+  card: "#ffffff"
+  popover: "#ffffff"
+  inset: "#f6f8fa"
+  secondary: "#eef1f5"
+  accent: "#e2e7ee"
+  foreground: "#111827"
+  body: "#374151"
+  muted-foreground: "#556070"
+  faint: "#6b7485"
+  hint: "#3f5a82"
+  border: "#d6dce5"
+  border-soft: "#e5e9ef"
+  input: "#c3cbd7"
+  overlay: "#0f172a"
+  dark-background: "#161b24"
+  dark-sidebar: "#11151c"
+  dark-card: "#1e2430"
+  dark-popover: "#262d3b"
+  dark-inset: "#191e28"
+  dark-primary: "#3b82f6"
+  dark-foreground: "#eef1f5"
+  dark-border: "#323b4c"
+typography:
+  headline:
+    fontFamily: "Inter, Microsoft YaHei UI, PingFang SC, Noto Sans SC, system-ui, sans-serif"
+    fontSize: "17px"
+    fontWeight: 600
+    lineHeight: 1.3
+  title:
+    fontFamily: "Inter, Microsoft YaHei UI, PingFang SC, Noto Sans SC, system-ui, sans-serif"
+    fontSize: "15px"
+    fontWeight: 600
+    lineHeight: 1.375
+  body:
+    fontFamily: "Inter, Microsoft YaHei UI, PingFang SC, Noto Sans SC, system-ui, sans-serif"
+    fontSize: "13px"
+    fontWeight: 400
+    lineHeight: 1.5
+    fontFeature: "tnum"
+  label:
+    fontFamily: "Inter, Microsoft YaHei UI, PingFang SC, Noto Sans SC, system-ui, sans-serif"
+    fontSize: "11px"
+    fontWeight: 500
+    lineHeight: 1.45
+    letterSpacing: "0.02em"
+  mono:
+    fontFamily: "JetBrains Mono, Cascadia Mono, Consolas, ui-monospace, monospace"
+    fontSize: "12px"
+    fontWeight: 500
+    lineHeight: 1.4
+    fontFeature: "tnum"
+rounded:
+  sm: "5px"
+  md: "7px"
+  lg: "9px"
+  xl: "13px"
+spacing:
+  xs: "4px"
+  sm: "8px"
+  md: "12px"
+  lg: "16px"
+  xl: "24px"
+components:
+  button-primary:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.primary-foreground}"
+    rounded: "{rounded.md}"
+    padding: "0 12px"
+    height: "32px"
+  button-primary-hover:
+    backgroundColor: "{colors.primary-hover}"
+    textColor: "{colors.primary-foreground}"
+  button-secondary:
+    backgroundColor: "{colors.secondary}"
+    textColor: "{colors.body}"
+    rounded: "{rounded.md}"
+    padding: "0 12px"
+    height: "32px"
+  button-secondary-hover:
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.foreground}"
+  button-ghost:
+    backgroundColor: "transparent"
+    textColor: "{colors.muted-foreground}"
+    rounded: "{rounded.md}"
+    padding: "0 12px"
+    height: "32px"
+  button-danger:
+    backgroundColor: "{colors.destructive}"
+    textColor: "{colors.primary-foreground}"
+    rounded: "{rounded.md}"
+    padding: "0 12px"
+    height: "32px"
+  input-field:
+    backgroundColor: "{colors.inset}"
+    textColor: "{colors.foreground}"
+    rounded: "{rounded.md}"
+    padding: "0 10px"
+    height: "32px"
+  card-surface:
+    backgroundColor: "{colors.card}"
+    textColor: "{colors.foreground}"
+    rounded: "{rounded.lg}"
+    padding: "16px"
+  badge-mute:
+    backgroundColor: "{colors.secondary}"
+    textColor: "{colors.muted-foreground}"
+    rounded: "{rounded.sm}"
+    padding: "0 6px"
+    height: "20px"
+  nav-item-active:
+    backgroundColor: "{colors.card}"
+    textColor: "{colors.foreground}"
+    rounded: "{rounded.md}"
+    padding: "0 10px"
+    height: "34px"
+---
 
-风格为「行业标准面板」（canon-r2），提供浅色与深色两套主题。按 PRODUCT.md，不参考任何既有界面；演示数据须标明为合成，不得虚构券商受理、连通或授权状态。
+# Design System: 本机交易工作台
 
-## 主题
+## Overview
 
-- 侧栏底部「外观」三段按钮：浅色 / 深色 / 系统（基于 Radix `ToggleGroup` 单选，并使用 `Tip` 替代原生 `title`）。默认跟随系统（`prefers-color-scheme`），系统变化时实时切换；无法探测时回退深色。
-- 偏好存于 `localStorage` 的 `workbench.theme`（`light` / `dark`，跟随系统时不存），多个标签页同步。
-- 深色由 `<html class="dark">` 启用，同时设置 `color-scheme`。`web/public/theme-init.js` 在首屏前同步应用，避免闪烁；后端 CSP 禁止内联脚本，所以不能内联。规则与 `web/src/lib/theme.ts` 保持一致。
-- 组件只用语义令牌，不写死十六进制颜色、`white/` `black/` 叠加或 Tailwind 调色板色号。悬停与表头的淡叠加用 `bg-overlay/[.02]`～`/5`（浅色为深色叠加，深色为白色叠加）。
+**Creative North Star: "The Precision Execution Desk"**
 
-## 令牌（web/src/index.css）
+本机交易工作台位于外部策略选股与券商交易终端之间，是一套以「透明、可追溯、秒级确定性」为核心的桌面操作界面（Operate 模式）。在视觉与交互品质上，本系统以 **Linear**（高密度信息架构、极致响应、克制的冷灰/深石板色阶与全键盘友好交互）和 **Vercel Dashboard / shadcn**（清晰的 1px 结构边界、优雅无闪烁的浅/深双主题、基于 Radix UI 的一致交互原语）为标杆。
 
-值按「浅色 / 深色」列出。
+工作台服务于 Windows 宽屏（1920px 及以上）上的竞价盯盘、盘中巡检与盘后核对：打开即回答「现在要我做什么」，每一笔动钱动作都绑定清晰的身份链、绝对截止时间与凭证状态。视觉上坚持冷静、严谨、高密度、一眼明确；明确拒绝消费级营销渐变、大留白装饰卡片、拟物炫光，以及任何将「未知（`commit_unknown` / 缺值 / 未读）」伪装成 0 或成功的误导性表达。
 
-| 用途 | 令牌 | 值 |
-| --- | --- | --- |
-| 页面 / 侧栏 / 卡片 / 内嵌区 | `--background` `--sidebar` `--card` `--inset` | #f3f5f8 / #e9edf2 / #ffffff / #f6f8fa；#161b24 / #11151c / #1e2430 / #191e28 |
-| 正文 / 次要 / 弱化 | `--foreground` `--body` `--muted-foreground` `--faint` | #111827 / #374151 / #556070 / #6b7485；#eef1f5 / #d6dbe3 / #a7b0bf / #8a94a6 |
-| 边框 / 弱边框 / 输入框 | `--border` `--border-soft` `--input` | #d6dce5 / #e5e9ef / #c3cbd7；#323b4c / #2a3241 / #414c61 |
-| 主操作与选中 | `--primary` `--ring` | #2563eb；#3b82f6 |
-| 买入 / 卖出 | `--buy` `--sell` | #dc2626 / #16a34a；#ef4444 / #22c55e（A 股红涨绿跌） |
-| 状态底色 | `--ok` `--warn` `--destructive` `--info` | #16a34a / #d97706 / #dc2626 / #2563eb；#22c55e / #f59e0b / #dc2626 / #60a5fa |
-| 状态文字 | `--ok-fg` `--warn-fg` `--fail-fg` | #15803d / #b45309 / #b91c1c；#4ade80 / #fbbf24 / #fca5a5 |
-| 公式高亮 | `--syntax-function` `--syntax-field` `--syntax-parameter` | 浅色取深色调，深色取亮色调 |
+**Key Characteristics:**
+- **Linear 级紧凑密度与视口锁定**：主壳固定 `216px` 侧栏与 `60px` 顶栏，核心业务页采用视口锁定双栏（`h-full overflow-hidden`）与局部分栏滚动，避免上下文在高频切换中丢失。
+- **Vercel / shadcn 风格语义原语**：全部交互控件统一基于 Radix UI 封装（`Dialog`、`AlertDialog`、`Sheet`、`Popover`、`DropdownMenu`、`Select`、`Tabs`、`ToggleGroup`、`Tooltip`、`Toast`），零原生粗糙控件（`<select>`、`<details>`、`title`、`window.confirm`）。
+- **浅 / 深双主题同等一等公民**：遵循「行业标准面板（canon-r2）」全语义令牌架构，由 `web/public/theme-init.js` 在首屏前同步应用 `<html class="dark">` 与 `color-scheme`，零闪烁、跨标签页同步。
+- **如实表达风险与未知**：交易失败、表单校验与 `commit_unknown` 持久停留在页面内联 `Banner` / `ErrorBanner`；瞬时 `Toast` 仅承载轻量成功回执；高风险与不可逆操作强制经过非阻塞 `ConfirmDialog`。
 
-字体：正文 Inter + 微软雅黑；标识、代码、金额、时刻用等宽字体（JetBrains Mono / Cascadia Mono）。圆角 9px。
+## Colors
 
-## 交互原语与信息载体（web/src/components/ui/）
+调色板采用功能直觉语义命名，全部色彩均通过 `web/src/index.css` 中的 CSS 自定义属性定义，并成对维护浅色（冷灰账纸体系）与深色（深夜石板体系）两套对比度经校验的色阶。
 
-基于既有 `radix-ui` 统一封装前端全部交互原语与表单控件，保持深浅主题一致（含语义遮罩令牌 `--scrim`）与完整键盘可访问性：
+### Primary
+- **指令钴蓝** (`--primary`: `#2563eb` 浅 / `#3b82f6` 深；悬停 `--primary-hover`: `#1d4ed8` 浅 / `#4f8ff7` 深；描边 `--primary-edge`: `#1d4ed8` 浅 / `#2563eb` 深): 用于主确认按钮、焦点环（`--ring`）、当前选中导航项/列表项左边框强调、活动开关与选中连线。
+- **信息蓝** (`--info`: `#2563eb` 浅 / `#60a5fa` 深): 用于运行中（`live`）状态圆点/徽标、数据起点节点图标与跳转链接。
 
-- **模态弹窗（`Dialog`）**：承载新建、重命名、复制、隔离恢复等轻量表单，避免内联表单顶跳主视图布局。
-- **确认弹窗（`AlertDialog` / `ConfirmDialog`）**：替代浏览器原生 `window.confirm`，用于归档、授权提交、放弃未保存修改等高风险或不可逆操作，不阻塞倒计时与 SSE 事件流，并按 `default | warn | danger` 区分风险语义（`Button` 配套 `danger` 变体，并基于 Radix `Slot` 支持 `asChild` 多态组合）。
-- **右侧抽屉（`Sheet`）**：承载宽表与二级明细（如工作流节点结果与成员明细、触发入口完整跳过历史、资产归属、补录证据），在不丢失画布或主队列上下文的前提下提供宽屏阅读空间。
-- **浮层与菜单（`Popover` / `DropdownMenu`）**：用于工作流切换器、公式编辑器补全浮层（`PopoverAnchor` 锚定光标）、编排指南、保存影响胶囊、顶栏服务状态详情及「更多」操作菜单（危险项与普通项用分隔线区分），替代手写绝对定位浮层。
-- **下拉选择与表单原语（`Select` / `Checkbox` / `Switch` / `RadioGroup` / `Label`）**：全面替代原生 `<select>`、`<input type="checkbox">`、手写切换开关与手写单选组，用于节点配置表单、公式试算与类型选择、终端插件与参数、资产归属、资金分配方式与凭证事实卡片。
-- **标签页与切换组（`Tabs` / `ToggleGroup`）**：替代手写 `role="tablist"` 与 `aria-pressed` 按钮组，用于原单与公式分类筛选、语法速查分类、节点成员分类、外观三段切换、工作流运行/编辑模式切换、轮次入口筛选、试算多输出芯片及服务状态过滤。
-- **折叠与状态展示（`Collapsible` / `Progress` / `Separator`）**：替代原生 `<details>`、手写 `aria-expanded` 折叠块、手写进度条与手写垂直分隔线，用于失效计划、K 线输入、筛选/排序规则卡片、跳过历史、成交进度、管线完成进度及顶栏/画布工具条分隔。
-- **气泡提示（`Tooltip` / `Tip`）**：全面替代原生 HTML `title`（含画布端口与缩放工具条），用于完整编号、节点摘要、公式原始值与筛选条件明细；在未包裹全局 `TooltipProvider` 的独立单测中自动补齐 Provider。
-- **提示条与横幅（`Toast` / `Banner` / `ErrorBanner`）**：右下角 `Toast` 仅用于保存、授权、触发、复制等轻量瞬时回执；交易失败、表单错误与 `commit_unknown` 必须留在页面内联 `Banner` / `ErrorBanner` 中，不得依赖自动消失的提示条。
-- **加载与空态（`Skeleton` / `EmptyState`）**：加载期使用结构化骨架屏减少高度跳动；无数据与读取失败视觉分离，空态给出温和图标与下一步操作入口。
+### Secondary
+- **A 股买红** (`--buy`: `#dc2626` 浅 / `#ef4444` 深): 专用于买入方向标识、买入计划详情卡顶色条与工作流买入节点左侧色条/图标。
+- **A 股卖绿** (`--sell`: `#16a34a` 浅 / `#22c55e` 深): 专用于卖出方向标识、卖出计划详情卡顶色条与工作流卖出节点左侧色条/图标。
 
-## 布局
+### Tertiary
+- **正常绿** (`--ok`: `#16a34a` / `#22c55e`；状态字 `--ok-fg`: `#15803d` / `#4ade80`): 用于服务可用、已核对、校验通过与成功提示。
+- **警示琥珀** (`--warn`: `#d97706` / `#f59e0b`；状态字 `--warn-fg`: `#b45309` / `#fbbf24`): 用于服务受限、待补证据、`commit_unknown` 未知状态、触发入口节点与临近截止倒计时。
+- **故障/危险红** (`--destructive`: `#dc2626`；状态字 `--fail-fg`: `#b91c1c` / `#fca5a5`): 用于撤单/归档等危险按钮、失败轮次、图校验错误描边与错误横幅。
+- **公式语法高亮色** (`--syntax-function`、`--syntax-field`、`--syntax-parameter`、`--syntax-keyword`、`--syntax-output`、`--syntax-variable`、`--syntax-string`、`--syntax-number`): 浅色主题取深饱和色（如 `#0369a1`、`#047857`、`#b45309`），深色主题取高明度柔和色（如 `#38bdf8`、`#34d399`、`#fcd34d`），仅用于公式编辑器与语法速查。
 
-- 外壳（`web/src/components/shell.tsx`）：左侧导航（待处理、工作流、公式库、交易单元、执行与核对、系统），顶栏显示交易时段、交互式服务状态 `Popover`（替代原生 `title`，展示状态徽标、完整脱敏原因、北京检查时刻、就地 `立即检查` 与 `commit_unknown` 后重试及 `#/system` 快捷跳转；初次读取失败亦经浮层展示错误与重试入口）和北京时间；应用根挂载全局 `TooltipProvider` 与 `Toaster`。
-- 列表加详情（待处理、公式库、交易单元、执行与核对）：左栏列表（选中项用左侧主色内阴影），右栏详情卡片。
-- **待处理首屏（`web/src/pages/pending.tsx`）**：
-  - 采用视口锁定双栏布局（`h-full overflow-hidden`，左栏独立滚动、右栏全高固定）：顶部按需展示读取失败重试横幅与运行条件受限横幅（内嵌 `Popover` 快速检视服务原因）；四格 KPI 卡片直接驱动队列筛选（队列内不再重复堆叠分类标签行，筛选激活时在卡片头给出「显示全部」快捷重置），加载期用结构化 `Skeleton` 占位，临近到期（≤ 20 秒）切换高对比紧急态。
-  - 待处理队列支持超 4 项时关键字即时筛选与手动刷新；空态与读取失败通过 `EmptyState` 明确分离；最近失效计划默认折叠、支持按需展开查阅，所有截断文案与完整编号使用 `Tip` 展示并支持一键复制。
-  - 右栏详情卡（`400px` 全高固定）顶部按操作语义展示色条；取消计划使用非阻塞 `ConfirmDialog` 展示完整标的与编号明细，错误与 `commit_unknown` 留在内联 `ErrorBanner`，提交/取消/核对查询成功辅以 `Toast` 回执；空队列时右栏「运行条件」支持就地重新检测服务状态。
-- **交易单元页（`web/src/pages/units.tsx`）**：
-  - 采用顶部账户概览条 + 下方视口锁定双栏（左栏 `336px` 独立滚动单元列表 + 吸底「账户级」导航，右栏独立滚动详情）：账户概览条集中呈现可用/冻结现金、账户与未分配持仓，未分配指标可一键直达未分配资产视图，快照区内置 `Popover` 查看快照编号与资源版本，待核对差异以通栏 `Banner` 警示。
-  - 新建与修改交易单元使用聚焦模态 `Dialog`（卡片式资金分配方式选择），归档单元通过右栏头部的「更多」`DropdownMenu` 触发非阻塞 `ConfirmDialog`（展示完整编号、现金、预占与名额明细），所有编号支持 `Tip` 悬浮查阅与点击复制 + `Toast` 回执。
-  - 归属未分配资产移入右侧宽屏 `Sheet` 抽屉，内置三步进度指引，支持切换目标单元、一键填入全部未分配现金、从未分配持仓一键带入批次芯片，并保留固定预览后确认的严谨流程；未分配资产页支持按行快捷发起归属。
-  - 「A 股交易费用」页为四项费率提供口语化实时换算（精确十进制移位）与单笔买卖费用试算参考卡（精确分位四舍五入，区分最低佣金保底）。
-- **执行与核对页（`web/src/pages/execution.tsx`）**：
-  - 采用视口锁定双栏（左栏 `340px` 独立滚动原单列表，顶部四格带语义图标与计数的状态切页导航：需补证据 / 跟踪中含结果未知角标 / 已核对 / 全部，支持 `Tip` 说明、关键字检索、手动刷新与 `Skeleton` / `EmptyState`；右栏独立滚动详情与明细），不额外在页面顶部堆叠重复 KPI 条。
-  - 原单详情卡顶部按语义呈现色条，保留完整编号 `Tip` 悬浮查阅与一键复制、来源计划直达链接、右上角统一操作组（按原身份查询 / 补录证据 / 撤单）、四阶段执行状态管线（发送 / 受理 / 终态 / 撤单）、成交进度条与 BigInt 精确成交均价/费用对照；「可能已发送」与「需补证据」以简洁通栏风险提示 `Banner` 警示（不再重复堆叠操作按钮），不可撤单原因直接写在卡片内。
-  - 撤单采用非阻塞 `ConfirmDialog` 二次确认（展示原单号、委托标的、券商编号与成交进度），查询与撤单结果用 `Toast` 提示回执，错误与 `commit_unknown` 保留在内联 `ErrorBanner`。
-  - 下半部并排展示「已入账成交」（粘性表头 + 多笔精确合计底栏）与「券商证据」时间线（完整来源文本与逐笔明细子块）；补录券商证据移入右侧宽屏 `Sheet` 抽屉，单次意图生成固定 `evidence_id` 并在 `commit_unknown` 重试时沿用，提供事实卡片选择、来源快捷前缀、计划股数/逐笔汇总一键填入与吸底校验提示栏。
-- **公式库页（`web/src/pages/formulas.tsx`）**：
-  - 采用视口锁定双栏（左栏 `336px` 独立滚动公式列表，顶部四格带语义图标与计数的分类切页导航：可用 / 自定义 / 内置 / 已归档，配 `Tip` 说明、按名称/输出/参数/编号检索、手动刷新、`Skeleton` / `EmptyState` 以及未保存切换 `ConfirmDialog` 保护；右栏独立滚动详情 + 吸底保存操作坞），不额外在页面顶部堆叠重复 KPI 条。
-  - 主定义卡顶部按编辑/只读语义呈现色条，保留完整编号 `Tip` 悬浮查阅与一键复制、头部「语法速查」可搜索 `Popover`（覆盖全部内置函数、行情/持仓字段与语法说明）、右上角唯一「复制为新公式」按钮与「更多」`DropdownMenu` + 非阻塞 `ConfirmDialog` 归档流程；内置模板与已归档的只读说明直接收进「内置 · 只读 / 已归档」徽标的 `Tip` 中。
-  - 参数与输出区采用结构化内嵌表（参数越界直接在行内标示，输出类型配 `Tip` 说明与用途标签）；交互式试算工坊支持多输出芯片同次试算、快捷套用已存参数预设与分输出卡片结果；下方宽屏并排展示「参数预设」（`Dialog` 新增与单次 `preset_id` 幂等重试、`ConfirmDialog` 删除、一键填入试算）与「工作流引用」。
-  - 底部吸底保存坞始终停留在视口底部，集中承接跨工作流入口影响预览与保存回执、带行列定位的校验/保存 `ErrorBanner`（`commit_unknown` 时提示核对后重试）、精确缺失原因直出提示以及「放弃 / 还原 / 校验 / 保存公式」操作按钮；保存、校验、归档与预设操作辅以 `Toast` 回执。
-- **系统页（`web/src/pages/system.tsx`、`web/src/pages/terminal-settings.tsx`）**：
-  - 顶栏已常驻展示全局服务状态，因此系统页不重复堆叠摘要 KPI 条，直接采用视口锁定非对称双栏（左栏 7 列独立滚动「连接与凭据 + 交易终端」配置区；右栏 5 列上侧固定「服务状态」体检卡、下侧独立滚动「备份与隔离恢复」列表），将有限首屏高度全部留给配置与运维面板。
-  - 「连接与凭据」在每个连接卡内同步交叉展示最近服务检查状态（`Tip` 查看原因与检查时刻）；`eltdx` 区分「自定义主机 / SDK 默认主机」并支持清空恢复默认主机；`gushi` 凭据只写不读、支持临时显隐切换，清除凭据采用非阻塞 `ConfirmDialog` 二次确认（零 `window.confirm`）。
-  - 「交易终端」按终端状态呈现顶部语义色条，保存或重连后同步刷新服务状态；插件参数区分文本/路径/整数/开关/下拉控件，配置改动、待重启生效或 `commit_unknown` 锁定状态下的不可操作原因直接写在底栏内，并支持一键「还原」与 `Toast` 核验回执。
-  - 「服务状态」存在受限或异常项时支持「全部 / 需关注」过滤及「立即检查」；「备份」按需刷新（不自动轮询），完整备份/库编号以 `Tip` 悬浮查阅并支持点击复制，隔离恢复移入聚焦 `Dialog`（展示源备份元信息与本会话校验状态，遇到 `commit_unknown` 锁定目标目录，重试仍恢复到同一目录）。
-- 卡片头 `CardHeader`：标题、单行说明、右侧附注。说明会截断，所以要短；完整解释放在卡片正文里。
-- **工作流工作室（全出血画布优先）**：去除外层卡片套卡片，铺满主工作区，给节点图最大视野：
-  - **顶栏**：工作流切换器（`Popover` + 名称搜索 + 新建弹窗入口 + 归档开关）、层级上下文（编辑图 / 轮次 / 当前修订）、调度与整图授权徽标、可点击复制的修订编号、模式切换（运行 / 编辑图）、整图操作、运行态面板开关（`入口`、`轮次栏`）及「更多」下拉菜单（改名 / 复制弹窗、归档确认弹窗）。
-  - **运行模式**：
-    - 顶部为可一键折叠的紧凑横向「触发入口控制坞」：1–2 个入口单行等分；超过 2 个入口时默认保持单行横向滚动（隐藏原生滚动条，支持滚轮横滚与左右滚动按钮，不挤压下方画布视野），并提供一键「展开全部」切为 2 列网格总览与「收起为单行」。单行卡片展示调度规则、下次预定与跳过历史（支持卡内展开与侧滑抽屉浏览），操作按钮与弱饱和主色「立即运行」同行排布。
-    - 中央主区为单行贴顶的轮次上下文条（`ContextStrip`）→ 全高只读画布 → 底栏常驻 `44px`「管线漏斗横条」（紧凑进度条 + 隐藏原生滚动条并支持滚轮横滚的各步骤胶囊 + 紧凑图标版「查看异常 / 未提交」与「汇总表」开关，配 `Tip` 说明）。
-    - **底部汇总表默认折叠**，点击画布上任意节点（在鼠标松手 `pointerUp` 且未拖动时触发，避免按下瞬间抢弹）或底栏任意步骤胶囊直接滑出**右侧宽屏「节点结果抽屉」**；抽屉顶部内置管线步骤切换条与上一步 / 下一步按钮，下方完整呈现 3 格统计卡、执行进度/阻挡链接横幅及成员明细表（分段切页、超过 5 只时提供证券名/代码实时搜索、规则摘要条、前 3 名次徽标、条件微标与信号胶囊）。
-    - 右侧为可收起的独立「轮次时间轴」（`276px`）：竖向时间轴导轨 + 状态圆点、吸顶北京日期分组与入口筛选胶囊。
-    - 未指定轮次时，只有最近一轮使用当前修订才默认展示它；图已改过则展示当前修订画布，与编辑模式是同一份图。明确选中旧修订的轮次时标出「旧修订」并提供回到当前修订的入口。
-  - **编辑模式**：固定单行高度（`44px`）顶部草稿工具条（内嵌零位移「保存影响 / 已保存影响」`Popover` 胶囊，连续编辑保留上一次预览且不挤压画布，点击浮层查看各入口明细）→ 全出血点阵画布，左侧覆盖可折叠的毛玻璃「节点面板」悬浮岛，右侧按需浮现「属性检查器」悬浮卡片（`400px`，未选中节点或连线时收起，仅保留右上角「编排指南」浮标），底部按需呈现校验问题条；离开编辑模式或切换工作流前通过 `ConfirmDialog` 确认未保存修改。
-- 节点类别用统一图标块（`KindIcon`）和左侧语义色条区分：入口琥珀、起点蓝、处理中性、买入红、卖出绿；画布、节点面板、检查器和结果区共用。
+### Neutral
+- **冷灰账纸 / 深夜石板背景** (`--background`: `#f3f5f8` 浅 / `#161b24` 深): 页面主画布底色。
+- **侧栏底色** (`--sidebar`: `#e9edf2` 浅 / `#11151c` 深；内嵌块 `--sidebar-inset`: `#e0e5ec` / `#0d1119`): 略深于主背景，稳住左侧导航视觉锚点。
+- **纯白卡片 / 深蓝灰面板** (`--card`: `#ffffff` 浅 / `#1e2430` 深；浮层 `--popover`: `#ffffff` / `#262d3b`): 数据卡片、右侧详情与悬浮面板底色；深色模式下相邻层级明度逐级抬升（侧栏 < 背景 < 内嵌 < 卡片 < 浮层）。
+- **内嵌槽位底色** (`--inset`: `#f6f8fa` 浅 / `#191e28` 深): 输入框、代码/公式区、确认弹窗明细块与粘性表尾底色。
+- **次级与悬停底** (`--secondary`: `#eef1f5` / `#283041`；`--accent`: `#e2e7ee` / `#2a3346`；极淡叠加 `--overlay`: `#0f172a` / `#ffffff`): 悬停、表头与分段轨道统一用 `bg-overlay/[.02]`～`[.07]`，禁止硬编码 `white/` 或 `black/`。
+- **文字四阶梯** (`--foreground`: `#111827` / `#eef1f5`；`--body`: `#374151` / `#d6dbe3`；`--muted-foreground`: `#556070` / `#a7b0bf`；`--faint`: `#6b7485` / `#8a94a6`): 形成清晰的主标题、正文、次要说明与辅助时间戳层级。
+- **结构边框三阶梯** (`--border`: `#d6dce5` / `#323b4c`；`--border-soft`: `#e5e9ef` / `#2a3241`；`--input`: `#c3cbd7` / `#414c61`): 卡片与分栏用 `--border`，表行/内部区块用 `--border-soft`，可编辑表单控件边框用更高对比的 `--input`。
 
-## 状态与文案
+### Named Rules
+**The Semantic Token Only Rule.** 组件层只引用语义令牌（`bg-card`、`text-warn-fg`、`bg-overlay/[.04]`），严禁硬编码十六进制色值、Tailwind 默认色板色号或 `white/`、`black/` 透明叠加，确保浅/深两套主题始终同等可读。
 
-- 徽标有五种色调：`live` 进行中、`ok` 成功或可用、`warn` 受限或需注意、`fail` 失败、`mute` 中性或未知。
-- 按钮不能点时，原因直接写在卡片里，不只放在悬停提示中。
-- 只读内容显示成纯文本，不用禁用状态的输入框（透明度 45% 时看不清）。
-- 空状态要说明下一步做什么，比如「尚无交易单元 · 创建单元」。
-- 时间一律按北京时间显示；列表注明「读取于 HH:MM:SS」。
+**The A-Share Direction Rule.** 买入一律用 `--buy`（红）、卖出一律用 `--sell`（绿），与国内 A 股交易终端保持直觉一致；高危操作（归档、删除、撤单）使用 `--destructive` 并搭配图标与文字，不单靠红色区分。
 
-## 命令与错误
+**The Honest Unknown Rule.** 「未知」永不借用成功绿或中性零值伪装：无状态、未读取或 `commit_unknown` 必须分别使用 `mute` / `warn` 语义配明确中文说明。
 
-- 只有交易命令（确认/取消计划、查询/撤销原单、补录证据）和手动触发带 `Idempotency-Key`（`useCommand`）：后端明确拒绝（4xx）后换新键；结果未知（`commit_unknown`、网络中断、5xx）时沿用原键，并提示「按原身份重试」。其余写请求用 `useAction`，不带键，结果未知时提示先核对再「重试」。
-- 错误统一按后端 `Problem` 显示（`code` + `message`，可能带 `node_id`、`edge_id`、`field` 定位）。框架层的 400/404/405 也返回 Problem。
-- 不可逆或对外的操作（归档、授权提交、取消计划、撤单等）先弹 `AlertDialog` 确认，不再使用原生 `window.confirm`。
+## Typography
 
-## 图编辑器与节点配置
+**Display / Headline Font:** Inter, `"Microsoft YaHei UI"`, `"PingFang SC"`, `"Noto Sans SC"` (with `system-ui, sans-serif`)
+**Body Font:** Inter, `"Microsoft YaHei UI"`, `"PingFang SC"`, `"Noto Sans SC"` (with `system-ui, sans-serif`)
+**Label / Mono Font:** `"JetBrains Mono"`, `"Cascadia Mono"`, Consolas (with `ui-monospace, monospace`)
 
-- 深链 `#/workflows/{id}/edit`，以当前修订为底稿；保存时带 `expected_revision_id`，遇到 `revision_conflict` 不覆盖，提示重新载入。
-- 坐标按 8px 对齐，只用于展示，不决定执行次序；编辑画布允许将节点自由拖入居中偏移后的上半与左半区域（保留可视边缘留白，允许负图坐标）。
-- 拖动节点期间在画布内本地更新坐标，松手时一次性提交；图结构指纹（`structureOf`）与节点坐标解耦，仅拖动调整布局不触发重复校验、不闪烁也不重查入口影响预览。
-- 从节点右侧端口拖线连接；起点节点没有入口，交易节点没有出口。点选节点或连线，按 Delete 删除。
-- 本地校验（`web/src/lib/graph.ts`）和 `scheduler/graph.py` 的规则一致，但一次列出全部问题；有问题的节点和连线描红，问题清单点一下就能定位并打开检查器。
-- 连线带方向箭头：数据连线默认用 `--muted-foreground`，启动虚线用琥珀色，选中用主色，有问题用 `--destructive`。
-- 只读画布（轮次与当前修订）按图的包围盒收紧并居中，容器尺寸变化时自动适应，手动缩放后不再自动适应。
-- 运行与编辑共用同一画布视图规则（视图偏移居中、适应不超过 100%、相同端口外观）和同一节点摘要（`web/src/lib/node-summary.ts`），切换模式时同一节点的位置关系与文字一致；视图偏移只影响显示，不改保存的坐标。
-- 节点配置表单（`web/src/pages/graph-editor/node-form.tsx`）采用分组卡片 + 实时规则摘要胶囊：触发入口时间窗口为单行起止栏、3 项期限紧凑对照；筛选与排序项为带编号与摘要的可折叠卡片，多项排序支持上移/下移调整优先级，公式多输出采用可勾选胶囊芯片，自动确认模式给出风险提示。
+**Character:** 纯本机字体栈（不从外网加载字体），兼顾西文数字锐利度与中文高密度小字号清晰度；全局开启 `font-variant-numeric: tabular-nums`，保证价格、金额、股数、倒计时与北京时刻纵向严格对齐、秒级刷新时不抖动。全站最小字号为 `11px`（`--text-2xs`）。
+
+### Hierarchy
+- **Headline** (`600`, `17px`, line-height `1.3`): 顶栏当前模块主标题（如「待处理」「工作流」），全页仅一处，不与内容区争夺高度。
+- **Title** (`600`, `15px` 弹窗/抽屉标题 / `12.5px` 卡片标题, line-height `1.375`): `DialogTitle`、`SheetTitle` 与 `CardHeader` 标题；卡片头单行副说明使用 `11px` `--faint` 并单行截断。
+- **Body** (`400`, `13px`, line-height `1.5`, `tabular-nums`): 全局默认阅读正文与说明文案。
+- **UI Control** (`500`–`600`, `12px`, line-height `1.4`): 按钮、输入框、下拉项、菜单项、导航链接与表格单元格。
+- **Label** (`500`–`600`, `11px` / `0.6875rem`, line-height `16px`): 徽标、侧栏分组标题（字距 `0.12em`）、时间戳、表单辅助提示与气泡文案。
+- **Mono** (`500`–`600`, `12px`–`13.5px`, `tabular-nums`): 北京时钟（`13.5px`、`tracking-wide`）、证券代码、计划/原单/修订编号、精确十进制金额与公式表达式。
+
+### Named Rules
+**The Tabular Lock Rule.** 所有时间、倒计时、价格、金额、百分比与编号列均使用等宽数字（全局 `tabular-nums`，代码与标识配 `font-mono`），确保每秒刷新或队列重排时视觉零横向抖动。
+
+**The Readable Read-Only Rule.** 只读字段展示为纯文本或等宽键值行，绝不用 `disabled` 输入框（45% 透明度导致盘中辨认困难）。
+
+## Layout
+
+系统面向 Windows 宽屏桌面（最小安全视口宽度 `1180px`，主工作宽度 `1920px+`），采用 **Linear 风格视口锁定应用壳**（`html, body, #root` 全高 `100%`）：
+
+- **全局应用壳（`Shell`）**：左侧固定 `216px` 导航侧栏（品牌头 + 6 大核心模块 + 底部外观切换与本机安全提示）；右侧上方固定 `60px` 顶栏（页名、交易时段徽标、北京日期、交互式服务状态条与北京时钟）；下方 `<main>` 占满剩余全部视口高度。
+- **标准列表 + 详情双栏**：待处理（右栏固定 `400px`）、交易单元（左栏 `336px` + 顶部账户概览条）、执行与核对（左栏 `340px`）、公式库（左栏 `336px` + 右栏吸底保存坞）均采用 `h-full overflow-hidden` 视口锁定布局，左右两栏各自独立滚动，确保主队列与详情永不同步滚丢。
+- **非对称运维双栏（系统页）**：左侧 7 列独立滚动承载连接凭据与交易终端设置，右侧 5 列上侧固定服务体检卡、下侧独立滚动备份列表；不再重复堆叠顶栏已有的服务状态 KPI。
+- **全出血工作流画布**：去除外层卡片嵌套，画布铺满主工作区；运行态配可折叠顶部的触发入口控制坞、底部 `44px` 管线漏斗横条、右侧可收起 `276px` 轮次时间轴及宽屏滑出抽屉（`min(780px, 88vw)`）；编辑态固定 `44px` 草稿工具条、左侧悬浮节点面板岛与右侧按需浮现的 `400px` 属性检查器。
+- **间距节律**：严格遵守 `4px` 基数网格——紧凑控件间距 `4px`–`8px`（`gap-1` / `gap-2`），卡片与面板内边距 `12px`–`16px`（`px-3`～`px-4`），顶栏与抽屉头部横向留白 `20px`–`24px`（`px-5`～`px-6`），画布节点坐标按 `8px` 网格吸附。
+
+## Elevation & Depth
+
+采用 **「扁平色阶分层 + 浮层克制阴影」** 策略（对齐 Linear 与 Vercel Dashboard）：
+
+- **静态层级靠色阶与 1px 边框建立**：页面内卡片、侧栏、列表与内嵌槽位在静息状态下**完全扁平（无投影）**，依靠 `1px solid var(--border)` 与相邻面的清晰明度差（浅色：`#e9edf2` 侧栏 / `#f3f5f8` 页面 / `#f6f8fa` 内嵌 / `#ffffff` 卡片；深色：`#11151c` 侧栏 / `#161b24` 页面 / `#191e28` 内嵌 / `#1e2430` 卡片）拉开结构层次。
+- **阴影仅属于瞬态浮层**：只有脱离文档流的浮层（`Popover`、`DropdownMenu`、`SelectContent`、`Tooltip`、`Dialog`、`AlertDialog`、`Sheet`、`Toast`）使用 `--popover-shadow` 与 `--popover` 表面；模态弹窗与抽屉叠加 `--scrim` 遮罩及 `backdrop-blur-[2px]`。
+
+### Shadow Vocabulary
+- **Popover / Modal Shadow** (`--popover-shadow`: 浅色 `0 8px 24px rgb(15 23 42 / 0.14)`，深色 `0 8px 24px rgb(0 0 0 / 0.45)`): 用于所有弹出菜单、气泡提示、模态框、右侧抽屉与轻提示条。
+- **Modal Scrim** (`--scrim`: 浅色 `rgb(15 23 42 / 0.42)`，深色 `rgb(0 0 0 / 0.58)`): 搭配 `2px` 背景微模糊，压暗底层而不彻底遮断盘面余光。
+- **Selected List Accent** (左侧 `2px`–`3px` 主色内阴影或 `ring-1 ring-primary/20 ring-inset`): 用于侧栏当前路由与左栏选中记录，不引入外扩光晕。
+
+### Named Rules
+**The Flat-at-Rest Rule.** 静态页面卡片、列表项、KPI 块与按钮严禁添加常驻外投影；层次感由 1px 细腻边框与背景/卡片色差承担，阴影只留给浮层。
+
+## Shapes
+
+圆角由根令牌 `--radius: 0.5625rem` (`9px`) 派生出严谨的四级嵌套梯队，使容器与内部子控件保持同心视觉收口：
+
+- **微圆角 (`--radius-sm` = `5px`)**：状态徽标 `Badge`、计数角标、复选框（`4px`）与密集代码芯片。
+- **控件圆角 (`--radius-md` = `7px`)**：按钮 `Button`、输入框 `Input`、下拉触发器 `SelectTrigger`、导航项、`TabsTrigger` 与内联 `Banner`。
+- **容器圆角 (`--radius-lg` = `9px`)**：卡片 `Card`、浮层 `Popover`、`DropdownMenu`、`TabsList`、`Toast` 与确认弹窗明细块。
+- **模态圆角 (`--radius-xl` = `13px`)**：`DialogContent`、`AlertDialogContent` 与空态图标容器。
+- **全圆角 (`9999px`)**：仅用于状态圆点、`Switch` 开关轨道/滑块与 `Progress` 进度条，不把常规按钮做成胶囊形。
+- **语义顶/侧色条**：详情卡片顶部与工作流节点左侧使用 `2px`–`3px` 语义色条标识操作或节点类别（入口琥珀、起点蓝、处理中性、买入红、卖出绿），一眼扫清属性而不污染卡片正文底色。
+
+## Components
+
+所有组件贯彻 **「精密克制 · 紧凑高密度（Linear + shadcn 风格）」**：控件高度紧凑（`28px` / `32px` / `36px`），悬停反馈克制（仅做色彩或 `overlay` 3%–6% 微叠加与边框提亮，过渡 `150ms` 内完成），不做弹性位移；全面尊重 `prefers-reduced-motion: reduce`。
+
+### Buttons
+克制锐利、无投影、紧凑三档高度，基于 Radix `Slot` 支持 `asChild` 多态组合。
+- **Shape:** 控件圆角 (`7px` / `rounded-md`)，`1px` 实线边框，内含 `14px` 图标与 `6px` 间距。
+- **Sizes:** `sm` (`28px` 高，`px-2.5`，`11px`)、`md` 默认（`32px` 高，`px-3`，`12px`）、`lg` (`36px` 高，`px-4`，`12.5px`)。
+- **Primary:** `--primary` 背景 + `--primary-edge` 边框 + `--primary-foreground` 半粗体字；悬停切换 `--primary-hover`。
+- **Secondary:** `--secondary` 背景 + `--border` 边框 + `--body` 文字；悬停切换 `--accent`。
+- **Ghost:** 透明底 + `--border` 边框 + `--muted-foreground` 文字；悬停边框提亮至 `--input`、文字切至 `--foreground`。
+- **Danger:** `--destructive` 背景 + `--destructive/80` 边框 + 白色半粗体字；仅用于撤单、归档、清除凭据等二次确认动作。
+- **Focus / Disabled:** 键盘聚焦显示 `2px` `--ring` 外轮廓（偏移 `2px`）；禁用降透明度至 `45%` 且关闭指针事件，**但不可用原因必须同步写在卡片正文内，不能只藏在 `Tip` 中**。
+
+### Chips & Badges
+紧凑信息标签，用低饱和度语义底色 + 细腻同色边框 + 高对比状态字保证浅深主题清晰可读。
+- **Style:** `20px` 高，`5px` 圆角（`rounded-[5px]`），`1px` 边框，`6px` 水平内边距，`11px` 中等字重，可选 `5px` 同色实心圆点（`dot`）。
+- **Tones (5 种语义):** `live`（`primary/10` 底 + `info` 字）、`ok`（`ok/10` 底 + `ok-fg` 字）、`warn`（`warn/10` 底 + `warn-fg` 字）、`fail`（`destructive/15` 底 + `fail-fg` 字）、`mute`（`overlay/3%` 底 + `muted-foreground` 字）。
+
+### Cards / Containers
+扁平清晰的业务容器，拒绝多层卡片套卡片。
+- **Corner Style:** 容器圆角 (`9px` / `rounded-lg`)。
+- **Background:** `--card`（浅 `#ffffff` / 深 `#1e2430`），内部子表或明细区用 `--inset`。
+- **Shadow Strategy:** 静息无阴影，靠 `1px solid var(--border)` 界定边界。
+- **Header (`CardHeader`):** 固定 `48px` 高，`16px` 左右内边距，底部 `1px` 分隔线；左侧为 `12.5px` 半粗标题 + 单行截断的 `11px` `--faint` 副说明，右侧为附注或操作组。
+
+### Inputs / Fields & Selects
+高密度表单原语，统一使用内嵌槽位底色以区别于外层卡片。
+- **Style:** `32px` 高（紧凑型 `Select` 为 `28px`），`7px` 圆角，`1px solid var(--input)` 边框，`--inset` 背景，`10px` 水平内边距，`12px` `--foreground` 正文与 `--faint` 占位符。
+- **Focus:** 边框切换 `--primary`（`Select` 辅以 `1px` `--ring` 内环），平滑过渡 `150ms`。
+- **Controls:** 复选框 `Checkbox`（`16px`、`4px` 圆角）、开关 `Switch`（`36×20px` / `28×16px` 胶囊）、分段控件 `Tabs` / `ToggleGroup`（`overlay/5%` 轨道 + 选中项 `--card` 底与 `1px` 边框）均基于 Radix 封装，支持方向键漫游焦点。
+
+### Navigation
+稳定低干扰的左侧主导航与常驻信息顶栏。
+- **Sidebar (`216px`):** `--sidebar` 底色 + 右侧 `1px` 边框；导航项 `34px` 高、`7px` 圆角、`10px` 横向内边距、`15px` 线性图标（`strokeWidth={1.7}`）。悬停使用 `bg-overlay/[.03]`；当前路由项采用 `bg-primary/12` + `ring-1 ring-primary/20 ring-inset` + `--info` 图标高亮；待处理数量使用 `warn` 语义角标。
+- **Top Bar (`60px`):** 左侧展示模块标题、实时交易时段 `Badge` 与北京日期；右侧为交互式服务状态条（点击任一项弹出 `Popover` 查看完整脱敏原因、最近检查时间与就地「立即检查」）及等宽北京时钟。
+
+### Banners, Dialogs, Sheets & Toasts
+按信息持久度与风险级别严格分层的信息载体。
+- **Inline Banner / ErrorBanner:** `strip` 通栏顶条（`py-1.5 px-4`）或 `inline` 圆角警示条（`7px` 圆角、`px-3 py-2`）；所有接口失败、表单报错与 `commit_unknown` 必须持久化显示于此，绝不自动消失。
+- **ConfirmDialog (`AlertDialog`) & Dialog:** `13px` 圆角，`--card` 底色，`--popover-shadow` 阴影，`20px` 内边距，`--scrim` 背景遮罩；非阻塞设计，不冻结盘中倒计时与 SSE 事件流。
+- **Sheet (宽屏右侧抽屉):** 宽度 `min(780px, 88vw)`，从右侧 `200ms` 滑出，承载节点成员明细、资产归属、券商补录证据等宽表与多步操作；打开时默认聚焦抽屉容器避免误触发首个 `Tip`。
+- **Toast (`Toaster`):** 右下角（`right-5 bottom-5`），`320px` 宽，最多叠放 4 条，默认 `3.5s` 自动消失，仅用于保存、复制、授权、触发与查询完成等瞬时回执。
+
+### Signature Component: Workflow Node & Pipeline
+工作流全出血画布与节点卡片是本系统的标志性组件。
+- **Node Card (`172×56px`):** 扁平 `--card` 卡片配左侧语义色条与 `28×28px` 类别图标块（`KindIcon`：入口琥珀、起点蓝、处理中性、买入红、卖出绿），画布、节点面板、检查器与节点结果抽屉共享同一套视觉编码与摘要文案。
+- **Edges & Validation:** 贝塞尔方向连线（数据线 `--muted-foreground`，启动虚线 `--warn`，选中 `--primary`，校验错误 `--destructive`）；节点坐标按 `8px` 吸附且与图结构指纹解耦，拖动布局不触发闪烁或重复请求。
+
+## Do's and Don'ts
+
+### Do:
+- **Do** 始终使用语义令牌（如 `--primary`、`--card`、`--warn-fg`、`bg-overlay/[.04]`），保证浅色「冷灰账纸」与深色「深夜石板」两套主题同等清晰。
+- **Do** 保持静态界面扁平，通过 `1px` 边框与相邻面明度差建立层级，仅在 `Popover`、`Dialog`、`Sheet`、`Toast` 等浮层使用 `--popover-shadow`。
+- **Do** 对所有数值、金额、代码、编号与北京时刻应用等宽数字对齐（`tabular-nums` / `font-mono`），避免秒级刷新时产生横向跳动。
+- **Do** 对撤单、取消计划、归档、授权提交、清除凭据等高风险或不可逆操作使用非阻塞 `ConfirmDialog`，并附带完整标的与编号明细。
+- **Do** 将按钮不可用的原因直接写在卡片或底栏正文内，并将所有接口错误与 `commit_unknown` 持久展示在 `Banner` / `ErrorBanner` 中。
+- **Do** 使用统一封装的 Radix UI 原语（`Select`、`Checkbox`、`Switch`、`Tabs`、`ToggleGroup`、`Collapsible`、`Tip`、`ConfirmDialog`）以保证键盘导航与无障碍体验。
+
+### Don't:
+- **Don't** 使用消费级营销渐变、大留白装饰卡片、拟物炫光或弹性位移特效。
+- **Don't** 将「结果未知（`commit_unknown`）」、缺值或未读状态伪装成 `0`、空态或成功；必须如实保留并高亮警示。
+- **Don't** 在组件代码中硬编码十六进制颜色、Tailwind 默认色板色号或 `white/`、`black/` 透明叠加。
+- **Don't** 使用浏览器原生 `<select>`、`<input type="checkbox">`、`<details>`、`title` 属性或阻塞事件流的 `window.confirm`。
+- **Don't** 将只读数据放进 `disabled` 输入框中展示，或用自动消失的 `Toast` 作为错误/未知结果的唯一反馈手段。
+- **Don't** 在已有顶栏服务状态条或卡片内嵌套多余外层卡片与重复 KPI 条，浪费盘中关键视口高度。
