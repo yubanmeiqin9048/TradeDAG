@@ -17,7 +17,7 @@ from execution_rules.store import EVIDENCE, FILLS
 from management.workbench_forms import AllocateLot, Allocation
 from portfolio import WorkbenchLedger
 from tests.test_workbench_execution import Scene
-from tests.test_workbench_ledger import allocate
+from tests.test_workbench_ledger import allocate, wire_fixture_reconciliation
 
 
 @pytest.mark.parametrize("final_first", [True, False])
@@ -30,6 +30,7 @@ def test_final_amount_constrains_partial_details_across_reports(
     """
     scene = Scene(tmp_path / "db")
     ledger = WorkbenchLedger(scene.db, scene.market, scene.terminal, scene.clock)
+    wire_fixture_reconciliation(ledger)
     execution = WorkbenchExecution(
         scene.db,
         scene.gate,
@@ -102,6 +103,7 @@ def test_final_amount_constrains_partial_details_across_reports(
 def test_isolated_ledger_execution_commit_and_late_remainder(tmp_path: Path, monkeypatch):
     s = Scene(tmp_path / "db")
     ledger = WorkbenchLedger(s.db, s.market, s.terminal, s.clock)
+    wire_fixture_reconciliation(ledger)
     ex = WorkbenchExecution(
         s.db,
         s.gate,

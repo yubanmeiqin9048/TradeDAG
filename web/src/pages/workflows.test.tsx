@@ -543,6 +543,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
       fee_rule: { commission_rate: "0", minimum_commission: "5", transfer_fee_rate: "0", stamp_tax_rate: "0" },
       rule: RULE,
       input_ids: [],
+      generated_at: "2026-11-20T02:00:00Z",
       deadline: RUN.deadline,
       status: "pending",
       reason: null,

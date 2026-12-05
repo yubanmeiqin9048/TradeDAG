@@ -1686,8 +1686,8 @@ function AllocationWorkflow({
 
   const targetUnit = activeUnits.find((u) => u.unit_id === targetUnitId) ?? activeUnits[0];
   const resolvedUnitId = targetUnit?.unit_id ?? "";
-  const snapshot = account.data?.account_snapshot_id;
   const ua = unassigned.data;
+  const snapshot = ua?.account_snapshot_id;
   const uaCashPositive = isPositiveDecimal(ua?.cash);
 
   const cashValid = DEC.test(cash.trim() || "0");
@@ -1756,7 +1756,7 @@ function AllocationWorkflow({
               {ua ? `${yuan(ua.cash)} 元` : "—"}
             </b>
           </div>
-          <Tip content="刷新账户快照与未分配余额">
+          <Tip content="补采委托与成交并核对账户资产">
             <Button
               size="sm"
               variant="ghost"
@@ -1771,49 +1771,29 @@ function AllocationWorkflow({
               }}
             >
               <RefreshCw className={refreshAccount.pending ? "animate-spin" : undefined} />
-              刷新快照
+              刷新账户
             </Button>
           </Tip>
         </div>
       </div>
 
       {refreshAccount.error && <ErrorBanner error={refreshAccount.error} />}
+      {ua && !view && (
+        <Banner tone="info" variant="inline">
+          表单使用已保存的账户依据（{beijingDateTime(ua.snapshot_received_at)}）。确认归属时将完整核对账户。
+        </Banner>
+      )}
 
       {!activeUnits.length ? (
         <Banner tone="warn" variant="inline">
           尚无活跃的交易单元，请先新建交易单元后再归属未分配资产。
-        </Banner>
-      ) : !snapshot ? (
-        <Banner
-          tone="warn"
-          variant="inline"
-          action={
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={refreshAccount.pending}
-              onClick={async () => {
-                const result = await refreshAccount.run();
-                if (result) {
-                  account.refresh();
-                  unassigned.refresh();
-                  reportReconciliation(result);
-                }
-              }}
-            >
-              <RefreshCw className={refreshAccount.pending ? "animate-spin" : undefined} />
-              立即采集快照
-            </Button>
-          }
-        >
-          需要账户快照才能生成归属预览：{account.error?.problem.message ?? "尚无账户快照"}
         </Banner>
       ) : view ? (
         <div className="flex flex-col gap-4">
           <Banner tone={view.status === "confirmed" ? "ok" : "warn"} variant="inline">
             {view.status === "confirmed"
               ? "归属已确认并入账，现金与持仓批次已计入目标交易单元。"
-              : "预览内容已锁定，请核对金额与持仓批次无误后点击「确认归属」。"}
+              : `预览依据为 ${beijingDateTime(view.snapshot_received_at)} 的已保存记录。确认归属时将核对账户并重新检查可分配资产。`}
           </Banner>
 
           <div className="rounded-lg border bg-card">
@@ -1883,7 +1863,7 @@ function AllocationWorkflow({
                     }
                   }}
                 >
-                  {confirm.pending ? "确认中…" : "确认归属"}
+                  {confirm.pending ? "核对账户中…" : "确认归属"}
                 </Button>
               </>
             ) : (
@@ -1912,6 +1892,7 @@ function AllocationWorkflow({
           className="flex flex-col gap-4"
           onSubmit={async (e) => {
             e.preventDefault();
+            if (!snapshot) return;
             const result = await preview.run({
               unit_id: resolvedUnitId,
               account_snapshot_id: snapshot,
@@ -1927,6 +1908,11 @@ function AllocationWorkflow({
             if (result) setView(result);
           }}
         >
+          {!snapshot && (
+            <Banner tone="warn" variant="inline">
+              {unassigned.loading ? "正在读取已保存的归属依据…" : "尚无可用于归属预览的保存记录。"}
+            </Banner>
+          )}
           <div className="rounded-lg border bg-card p-4">
             <div className="flex items-end gap-3">
               <Field label="归属现金（元）" className="w-56">

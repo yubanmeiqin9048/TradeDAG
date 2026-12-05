@@ -27,6 +27,7 @@ const SNAPSHOT: AccountSnapshot = {
 
 const UNASSIGNED_DATA: Unassigned = {
   account_snapshot_id: "snap-889900",
+  snapshot_received_at: NOW,
   cash: "30000.00",
   holdings: [{ security: { market: "SH", code: "600519" }, shares: 100, sellable_shares: 100, frozen_sell_shares: 0 }],
   differences: [],
@@ -281,6 +282,7 @@ it("在右侧归属抽屉中一键带入未分配现金与持仓，完成预览�
         const view: AllocationView = {
           allocation_id: "alloc-preview-01",
           allocation: body,
+          snapshot_received_at: NOW,
           status: "preview",
         };
         return new Response(JSON.stringify(view), { status: 200 });
@@ -291,6 +293,7 @@ it("在右侧归属抽屉中一键带入未分配现金与持仓，完成预览�
         const view: AllocationView = {
           allocation_id: "alloc-preview-01",
           allocation: last,
+          snapshot_received_at: NOW,
           status: "confirmed",
         };
         return new Response(JSON.stringify(view), { status: 200 });
@@ -315,6 +318,7 @@ it("在右侧归属抽屉中一键带入未分配现金与持仓，完成预览�
 
   await waitFor(() => expect(previewCalls).toHaveLength(1));
   expect(await sheet.findByText("预览 · 待确认")).toBeInTheDocument();
+  expect(sheet.getByText(/预览依据为.+已保存记录/)).toBeInTheDocument();
   expect(sheet.getByText("AL-ALLO")).toBeInTheDocument();
 
   fireEvent.click(sheet.getByRole("button", { name: "确认归属" }));

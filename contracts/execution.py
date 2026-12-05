@@ -97,6 +97,7 @@ class Plan:
     fee_rule: FeeRule
     rule: TradeRule
     input_ids: tuple[str, ...]
+    generated_at: Annotated[datetime, Field(description="固定计划采用本地交易单元账本与行情事实生成的时间")]
     deadline: datetime
     status: Literal["pending", "authorized", "invalid", "submitted"]
     reason: str | None

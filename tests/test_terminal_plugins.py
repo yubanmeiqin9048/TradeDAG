@@ -45,6 +45,7 @@ def _services(
             account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
         )
         collection = AccountCollection(execution, ledger, plugins.terminal)
+        ledger.reconcile_account = collection.reconcile
         execution.recover()
         yield plugins, ledger, execution
     finally:
