@@ -3,7 +3,7 @@
  */
 import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import type { ComponentProps } from "react";
+import { useRef, type ComponentProps } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -14,12 +14,29 @@ export const SheetClose = DialogPrimitive.Close;
 export function SheetContent({
   className,
   children,
+  onOpenAutoFocus,
+  ref,
   ...props
 }: ComponentProps<typeof DialogPrimitive.Content>) {
+  const contentRef = useRef<HTMLDivElement | null>(null);
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0 dark:bg-black/55" />
       <DialogPrimitive.Content
+        ref={(node) => {
+          contentRef.current = node;
+          if (typeof ref === "function") ref(node);
+          else if (ref) ref.current = node;
+        }}
+        tabIndex={-1}
+        onOpenAutoFocus={(event) => {
+          onOpenAutoFocus?.(event);
+          // 抽屉打开时默认聚焦容器本身，避免自动聚焦头部首个带 Tip 的按钮导致气泡提示直接弹出。
+          if (!event.defaultPrevented) {
+            event.preventDefault();
+            contentRef.current?.focus({ preventScroll: true });
+          }
+        }}
         className={cn(
           "fixed inset-y-0 right-0 z-50 flex h-full w-[min(780px,88vw)] flex-col border-l bg-card text-card-foreground shadow-popover duration-200 focus:outline-none data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=open]:animate-in data-[state=open]:slide-in-from-right",
           className,

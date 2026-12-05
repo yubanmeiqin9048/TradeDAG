@@ -361,14 +361,14 @@ export function PendingPage({ planId }: { planId?: string }) {
           </Kpi>
         </div>
 
-        <Card className={cn("flex flex-col overflow-hidden", items.length || isFiltered ? "min-h-[280px] flex-1" : "flex-none")}>
+        <Card aria-label="待处理队列" className="flex min-h-[280px] flex-1 flex-col overflow-hidden">
           <CardHeader
             title={
               <>
                 待处理队列
                 <Count value={items.length} tone={counts.pending > 0 ? "warn" : undefined} />
                 {isFiltered && (
-                  <span className="inline-flex items-center gap-1.5 text-2xs font-normal text-info">
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-2xs font-normal text-info">
                     <span>已筛选 {filteredItems.length} 项</span>
                     <button
                       type="button"
@@ -483,6 +483,7 @@ export function PendingPage({ planId }: { planId?: string }) {
                 icon={Filter}
                 title="当前筛选条件下没有待处理事项"
                 description="切换分类标签或清空搜索关键字，即可查看全部待跟进事项"
+                className="min-h-full"
                 action={
                   <Button
                     size="sm"
@@ -503,6 +504,7 @@ export function PendingPage({ planId }: { planId?: string }) {
                 icon={AlertTriangle}
                 title="读取失败，暂时无法确认是否有待处理事项"
                 description="请确认本机服务运行正常后重新读取队列数据"
+                className="min-h-full"
                 action={
                   <Button size="sm" variant="secondary" onClick={refreshAll}>
                     <RefreshCw />
@@ -517,6 +519,7 @@ export function PendingPage({ planId }: { planId?: string }) {
                 icon={Check}
                 title="现在没有需要处理的事项"
                 description="新的待确认计划、结果未知原单或失败轮次会出现在这里"
+                className="min-h-full"
                 action={
                   <div className="flex items-center gap-2">
                     <a

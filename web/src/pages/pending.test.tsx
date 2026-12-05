@@ -250,3 +250,20 @@ it("空队列右栏支持就地重新检测运行条件", async () => {
   fireEvent.click(await detail.findByRole("button", { name: "重新检测" }));
   await waitFor(() => expect(refresh).toHaveBeenCalledWith(expect.any(String)));
 });
+
+it("空队列点击 KPI 筛选前后待处理队列卡片布局类保持不变", async () => {
+  mockQueue([]);
+  render(<PendingPage />);
+
+  const queue = await screen.findByRole("region", { name: "待处理队列" });
+  const beforeClass = queue.className;
+  expect(beforeClass).toContain("flex-1");
+  expect(beforeClass).toContain("min-h-[280px]");
+
+  fireEvent.click(screen.getByRole("button", { name: /待确认/ }));
+  expect(screen.getByRole("button", { name: "显示全部" })).toBeInTheDocument();
+  expect(queue.className).toBe(beforeClass);
+
+  fireEvent.click(screen.getByRole("button", { name: "显示全部" }));
+  expect(queue.className).toBe(beforeClass);
+});

@@ -27,7 +27,7 @@ import {
   type Workflow,
 } from "@/api/workbench";
 import { newCommandKey } from "@/api/client";
-import { EntryImpactPreview, EntryImpactSummary } from "@/components/entry-impact";
+import { EntryImpactPopover, summarizeEntryImpact } from "@/components/entry-impact";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
@@ -282,7 +282,7 @@ export function GraphEditor({
     setBaseStructure(structure);
     setChecked(structure);
     onSaved();
-    toast.success("已保存为新修订", shortId(saved.revision_id, "r-"));
+    toast.success("已保存为新修订", `${shortId(saved.revision_id, "r-")} · ${summarizeEntryImpact(saved.affected_entries)}`);
   };
   const requestLeave: LeaveGuard = (proceed) => {
     if (!dirty) {
@@ -327,18 +327,18 @@ export function GraphEditor({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-11 flex-none flex-wrap items-center gap-x-3 gap-y-1.5 border-b bg-card/90 px-5 py-1.5 backdrop-blur-xs">
-        <span className="flex items-center gap-1.5 text-xs font-semibold">
+      <div className="flex h-11 flex-none items-center gap-x-3 overflow-x-auto border-b bg-card/90 px-5 whitespace-nowrap backdrop-blur-xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <span className="flex flex-none items-center gap-1.5 text-xs font-semibold">
           <PencilRuler aria-hidden className="size-3.5 text-info" />
           编辑草稿
         </span>
         <Tip content={`当前底稿修订：${revId}`}>
-          <span className="font-mono text-2xs text-faint">
+          <span className="min-w-0 truncate font-mono text-2xs text-faint">
             底稿 {shortId(revId, "r-")} · {graph.nodes.length} 个节点 · {graph.edges.length} 条连线
           </span>
         </Tip>
-        <span className="hidden text-2xs text-faint 2xl:inline">坐标只用于展示，不决定执行次序</span>
-        <div className="ml-auto flex items-center gap-1.5">
+        <span className="hidden flex-none text-2xs text-faint 2xl:inline">坐标只用于展示，不决定执行次序</span>
+        <div className="ml-auto flex flex-none items-center gap-1.5">
           {dirty && <Badge tone="warn" dot>未保存</Badge>}
           {issues.length ? (
             <Badge tone="fail">{issues.length} 个问题</Badge>
@@ -349,6 +349,10 @@ export function GraphEditor({
           ) : (
             <Badge>本地校验通过</Badge>
           )}
+          <EntryImpactPopover
+            load={structuralDirty && issues.length === 0 ? preview : undefined}
+            savedEntries={!dirty ? savedImpact : undefined}
+          />
           <span className="mx-1 h-4 w-px bg-border" aria-hidden />
           <Button size="sm" variant="ghost" onClick={close}>
             关闭
@@ -377,8 +381,6 @@ export function GraphEditor({
           保存结果未知：再次点击「保存为新修订」会沿用原身份，不会重复写入。
         </Banner>
       )}
-      {structuralDirty && issues.length === 0 && <EntryImpactPreview load={preview} />}
-      {!dirty && savedImpact && <EntryImpactSummary entries={savedImpact} saved />}
 
       {/* 全出血无限画布舞台：节点面板与属性检查器作为毛玻璃悬浮岛覆盖在画布之上，未选中节点时画布完整铺满视野。 */}
       <div className="relative min-h-[440px] flex-1 overflow-hidden">

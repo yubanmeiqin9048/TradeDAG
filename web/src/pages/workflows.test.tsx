@@ -376,7 +376,11 @@ it("轮次结果面板按节点条件差异化展示，并以股票名称（代�
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
   fireEvent.click(pipeline.getByRole("button", { name: /筛选通过 1/ }));
 
-  const drawer = within(await screen.findByRole("dialog"));
+  const drawerEl = await screen.findByRole("dialog");
+  // 抽屉打开时聚焦容器本身，不应自动聚焦左上角带 Tip 的步骤按钮而弹出气泡提示。
+  await waitFor(() => expect(document.activeElement).toBe(drawerEl));
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  const drawer = within(drawerEl);
   expect(await drawer.findByText("浦发银行")).toBeInTheDocument();
   expect(drawer.getByText("（SH600000）")).toBeInTheDocument();
   expect(drawer.getByText("筛选条件（全部满足）")).toBeInTheDocument();
@@ -667,6 +671,8 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   expect(await screen.findByText(/后端：来源策略不在目录中/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "保存为新修订" }));
   await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  const savedImpactBtn = await screen.findByRole("button", { name: /已保存 · 新增 1 入口/ });
+  fireEvent.click(savedImpactBtn);
   const impact = within(await screen.findByRole("region", {name: "已保存的入口影响"}));
   expect(impact.getByText(/开盘检查/)).toBeInTheDocument();
   expect(impact.getByText(/暂停且未授权/)).toBeInTheDocument();
@@ -730,10 +736,17 @@ it("复制入口并删除原入口时，在同一次保存前说明两者的运�
   fireEvent.pointerDown(originNode);
   fireEvent.pointerUp(originNode);
   fireEvent.click(screen.getByRole("button", { name: "删除节点" }));
+  // 编辑改动只更新顶部工具条胶囊，不自动弹出占高横条导致页面偏移；点击胶囊后在浮层查看完整明细。
+  const previewBtn = await screen.findByRole("button", { name: /保存影响 · 删 1 \/ 增 1/ });
+  expect(screen.queryByRole("region", { name: "保存影响预览" })).not.toBeInTheDocument();
+  fireEvent.click(previewBtn);
   const preview = within(await screen.findByRole("region", { name: "保存影响预览" }));
   expect(preview.getByText(/中断活动轮次并使未发送计划失效/)).toBeInTheDocument();
   expect(preview.getByText(/暂停且未授权/)).toBeInTheDocument();
+  fireEvent.click(previewBtn);
   fireEvent.click(screen.getByRole("button", { name: "保存为新修订" }));
+  const savedBtn = await screen.findByRole("button", { name: /已保存 · 删 1 \/ 增 1/ });
+  fireEvent.click(savedBtn);
   expect(await screen.findByRole("region", { name: "已保存的入口影响" })).toBeInTheDocument();
   expect(save).toHaveBeenCalledTimes(1);
   const { graph, expected_revision_id } = save.mock.calls[0][2];
