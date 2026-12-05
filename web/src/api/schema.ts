@@ -1628,6 +1628,12 @@ export interface components {
             /** @description 固定预览内容 */
             allocation: components["schemas"]["Allocation-Output"];
             /**
+             * Snapshot Received At
+             * Format: date-time
+             * @description 预览使用的已保存账户快照时间
+             */
+            snapshot_received_at: string;
+            /**
              * Status
              * @description 预览或已确认
              * @enum {string}
@@ -3074,6 +3080,12 @@ export interface components {
             /** Input Ids */
             input_ids: string[];
             /**
+             * Generated At
+             * Format: date-time
+             * @description 固定计划采用本地交易单元账本与行情事实生成的时间
+             */
+            generated_at: string;
+            /**
              * Deadline
              * Format: date-time
              */
@@ -4183,6 +4195,12 @@ export interface components {
              * @description 账户证据身份
              */
             account_snapshot_id: string;
+            /**
+             * Snapshot Received At
+             * Format: date-time
+             * @description 所用已保存账户快照的采集时间
+             */
+            snapshot_received_at: string;
             /**
              * Cash
              * @description 未分配现金，元；现金证据不可用时为空

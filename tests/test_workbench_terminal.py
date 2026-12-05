@@ -12,6 +12,7 @@ from app.terminal_api.session import ManagedSession
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import FeeRule, UnitConfig
 from execution_rules import WorkbenchExecution
+from execution_rules.collection import AccountCollection
 from execution_rules.store import FILLS
 from execution_rules.terminal import WorkbenchTerminal
 from management.workbench_forms import Allocation
@@ -153,6 +154,7 @@ def original(tmp_path):
         collect_account=lambda: (),
         account_submission_check=lambda tx, plan: None,
     )
+    ledger.reconcile_account = AccountCollection(ex, ledger, terminal).reconcile
     unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"))
     ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(0)))
     alloc = Allocation(

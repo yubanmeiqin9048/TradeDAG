@@ -10290,6 +10290,12 @@
             "$ref": "#/components/schemas/Allocation-Output",
             "description": "固定预览内容"
           },
+          "snapshot_received_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Snapshot Received At",
+            "description": "预览使用的已保存账户快照时间"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -10305,6 +10311,7 @@
         "required": [
           "allocation_id",
           "allocation",
+          "snapshot_received_at",
           "status"
         ],
         "title": "AllocationView",
@@ -13232,6 +13239,12 @@
             "type": "array",
             "title": "Input Ids"
           },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At",
+            "description": "固定计划采用本地交易单元账本与行情事实生成的时间"
+          },
           "deadline": {
             "type": "string",
             "format": "date-time",
@@ -13273,6 +13286,7 @@
           "fee_rule",
           "rule",
           "input_ids",
+          "generated_at",
           "deadline",
           "status",
           "reason"
@@ -15568,6 +15582,12 @@
             "title": "Account Snapshot Id",
             "description": "账户证据身份"
           },
+          "snapshot_received_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Snapshot Received At",
+            "description": "所用已保存账户快照的采集时间"
+          },
           "cash": {
             "anyOf": [
               {
@@ -15601,6 +15621,7 @@
         "type": "object",
         "required": [
           "account_snapshot_id",
+          "snapshot_received_at",
           "cash",
           "holdings",
           "differences"

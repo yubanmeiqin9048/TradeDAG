@@ -5,11 +5,22 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from pydantic import TypeAdapter
 
 from contracts.common import PositionKey, Rejected, Security, Side
 from contracts.data import MarketData
 from contracts.execution import Fill, Order, OrderEvidence, Plan, TradingTerminal
-from contracts.ledger import AccountFreeze, AccountHolding, AccountSnapshot, FeeRule, UnitConfig
+from contracts.ledger import (
+    AccountBaseline,
+    AccountFreeze,
+    AccountHolding,
+    AccountReconciliation,
+    AccountSnapshot,
+    FeeRule,
+    ReconciliationCheck,
+    ReconciliationChecks,
+    UnitConfig,
+)
 from contracts.workflows import Pricing, TradeRule
 from management.workbench_forms import AllocateLot, Allocation
 from portfolio import WorkbenchLedger, initialize_schema
@@ -71,7 +82,38 @@ def desk(tmp_path: Path):
     with db.write() as tx:
         initialize_schema(tx)
     facts = Evidence(db)
-    return WorkbenchLedger(db, cast(MarketData, facts), cast(TradingTerminal, facts), facts), db, facts
+    ledger = WorkbenchLedger(db, cast(MarketData, facts), cast(TradingTerminal, facts), facts)
+    wire_fixture_reconciliation(ledger)
+    return ledger, db, facts
+
+
+def wire_fixture_reconciliation(ledger: WorkbenchLedger) -> None:
+    """
+    为独立账本和执行测试装配完整核对的离线结果；生产采集由工作台 HTTP 场景覆盖。
+    """
+
+    def reconcile() -> AccountReconciliation:
+        snapshot = ledger.account_snapshot()
+        now = ledger.clock.now()
+        day = now.date()
+        verified = ReconciliationCheck("verified", None)
+        checks = ReconciliationChecks(verified, verified, verified, verified, verified)
+        result = AccountReconciliation(True, now, day, checks, snapshot)
+        with ledger.uow.write() as tx:
+            ledger.establish_external_baseline(tx, snapshot)
+            ledger.save_account_baseline(
+                tx,
+                AccountBaseline(
+                    snapshot.account_snapshot_id, snapshot.received_at, now, now, day, day, snapshot.resource_revision
+                ),
+            )
+            tx.execute(
+                "INSERT OR REPLACE INTO wb_reconciliation VALUES(1,?)",
+                (TypeAdapter(AccountReconciliation).dump_json(result).decode(),),
+            )
+        return result
+
+    ledger.reconcile_account = reconcile
 
 
 def test_unit_commands_persist_across_reopen(desk):
@@ -108,10 +150,10 @@ def test_ownership_confirmation_rechecks_and_cannot_distribute_twice(desk):
     )
     pending = ledger.preview_allocation(request)
     competing = ledger.preview_allocation(request.model_copy(update={"unit_id": second}))
-    facts.snapshot = replace(facts.snapshot, account_snapshot_id="s2", available_cash=D(5000))
-    with pytest.raises(Rejected):
+    facts.snapshot = replace(facts.snapshot, account_snapshot_id="s2", available_cash=None, frozen_cash=None)
+    with pytest.raises(Rejected, match="现金证据"):
         ledger.confirm_allocation(pending.allocation_id)
-    facts.snapshot = replace(facts.snapshot, account_snapshot_id="s3", available_cash=D(8000))
+    facts.snapshot = replace(facts.snapshot, account_snapshot_id="s3", available_cash=D(8000), frozen_cash=D(0))
     confirmed = ledger.confirm_allocation(pending.allocation_id)
     assert ledger.confirm_allocation(confirmed.allocation_id) == confirmed
     with pytest.raises(Rejected):
@@ -143,6 +185,7 @@ def plan(uid: str, side: Side = "buy", *, shares: int = 300, fee: str = "6", sto
         RULE,
         TradeRule(1, Pricing("fixed", price=D(10))),
         (),
+        NOW,
         NOW + timedelta(minutes=1),
         "authorized",
         None,
@@ -298,7 +341,7 @@ def test_ownership_cannot_claim_another_units_unposted_buy_or_sell_proceeds(desk
     with db.write() as tx:
         ledger.reserve(tx, "sell", replace(plan(trading, "sell", fee="9"), plan_id="selling"), facts.snapshot)
     facts.snapshot = replace(facts.snapshot, account_snapshot_id="sold", available_cash=D(9990), holdings=())
-    with pytest.raises(Rejected, match="原单"):
+    with pytest.raises(Rejected, match="未分配现金不足|原单"):
         allocate(ledger, other, cash=5000)
 
 

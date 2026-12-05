@@ -37,6 +37,7 @@ const SAMPLE_PLAN: Plan = {
     pre_submit: false,
   },
   input_ids: [],
+  generated_at: NOW,
   deadline: "2026-11-20T02:10:00Z",
   status: "submitted",
   reason: null,

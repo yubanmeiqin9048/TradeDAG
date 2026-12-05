@@ -171,7 +171,7 @@ class WorkbenchLedger(ExternalSettlement):
         cash = max(ZERO, cash - sum((u.cash - u.reserved_cash for u in units), ZERO))
         owned = Counter()
         owned_sellable = Counter()
-        positions = self.positions(tx, ())
+        positions = self.positions(tx, (), as_of=account.received_at.astimezone(BEIJING).date())
         for p in positions:
             owned[p.position.security] += p.shares
             owned_sellable[p.position.security] += p.sellable_shares
@@ -187,6 +187,7 @@ class WorkbenchLedger(ExternalSettlement):
         )
         return Unassigned(
             account_snapshot_id=account.account_snapshot_id,
+            snapshot_received_at=account.received_at,
             cash=cash if account.available_cash is not None else None,
             holdings=holdings,
             differences=tuple(sorted({b.message for blockers in differences.values() for b in blockers})),
@@ -278,13 +279,19 @@ class WorkbenchLedger(ExternalSettlement):
         仅返回已保存的最近一次完整核对结果（含失败项）。
         """
         with self.uow.read() as tx:
-            row = tx.execute("SELECT result FROM wb_reconciliation WHERE id=1").fetchone()
+            return self._latest_reconciliation(tx)
+
+    def _latest_reconciliation(self, tx: Connection) -> AccountReconciliation | None:
+        row = tx.execute("SELECT result FROM wb_reconciliation WHERE id=1").fetchone()
         return TypeAdapter(AccountReconciliation).validate_json(row[0]) if row else None
 
     def account_resources(self, tx: Connection) -> AccountResources:
         """
         在同一只读事务内从最近核对基准和本地预占推算账户资源。
         """
+        return self._project_resources(tx, saved_basis=False)
+
+    def _project_resources(self, tx: Connection, *, saved_basis: bool) -> AccountResources:
         row = tx.execute(
             """SELECT body,snapshot,cash,holdings,reservations
                FROM wb_account_baseline JOIN wb_account ON wb_account.id=snapshot_id"""
@@ -301,8 +308,9 @@ class WorkbenchLedger(ExternalSettlement):
         snapshot = TypeAdapter(AccountSnapshot).validate_json(row[1])
         if baseline.covered_through != self.clock.now().astimezone(BEIJING).date():
             issues += (AccountResourceIssue("all", None, "等待当日账户核对"),)
-        scopes = {issue.scope for issue in issues}
-        blocked_securities = {issue.security for issue in issues if issue.security is not None}
+        # 表单在证据待核实时继续显示保存的依据和差异；发送仍使用按故障范围遮蔽的值。
+        scopes = set() if saved_basis else {issue.scope for issue in issues}
+        blocked_securities = {issue.security for issue in issues if issue.security is not None and not saved_basis}
         covered_holdings = {h.security: h for h in TypeAdapter(tuple[AccountHolding, ...]).validate_json(row[3])}
         covered_reservations = {r.order_id: r for r in TypeAdapter(tuple[Reservation, ...]).validate_json(row[4])}
         cash, holdings = self._account_book(tx, baseline.covered_through)
@@ -394,42 +402,44 @@ class WorkbenchLedger(ExternalSettlement):
         在同一事务内读取未分配归属和已核对的账户资源，保留差异提示。
         """
         with self.uow.read() as tx:
+            return self._saved_unassigned(tx)
+
+    def _saved_unassigned(self, tx: Connection) -> Unassigned:
+        account = self._project_resources(tx, saved_basis=True)
+        if account.baseline is None:
             snapshot = self._latest_account(tx)
             if snapshot is None:
                 raise Rejected(Problem("read_failed", "尚无账户快照，请主动刷新"))
-            account = self.account_resources(tx)
-            if account.baseline is None:
-                return self._assets(tx, snapshot)[0]
-            units = self.units(tx, ())
-            unit_cash = sum((unit.cash - unit.reserved_cash for unit in units), ZERO)
-            if account.available_cash is None:
-                # 无法配平时保留上次记录的未分配归属，推算账户金额单独标记不可用。
-                unassigned = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
-                cash = Decimal(unassigned[0]) if unassigned else None
-            else:
-                cash = max(ZERO, account.available_cash - unit_cash)
-            owned: Counter[Security] = Counter()
-            sellable: Counter[Security] = Counter()
-            for position in self.positions(tx, ()):
-                owned[position.position.security] += position.shares
-                sellable[position.position.security] += position.sellable_shares
-            holdings = []
-            for holding in account.holdings:
-                security = holding.security
-                if holding.shares is None or holding.sellable_shares is None or holding.shares <= owned[security]:
-                    continue
+            return self._assets(tx, snapshot)[0]
+        units = self.units(tx, ())
+        unit_cash = sum((unit.cash - unit.reserved_cash for unit in units), ZERO)
+        assert account.available_cash is not None
+        cash = max(ZERO, account.available_cash - unit_cash)
+        owned: Counter[Security] = Counter()
+        sellable: Counter[Security] = Counter()
+        for position in self.positions(tx, (), as_of=account.baseline.covered_through):
+            owned[position.position.security] += position.shares
+            sellable[position.position.security] += position.sellable_shares
+        holdings = []
+        for holding in account.holdings:
+            security = holding.security
+            assert holding.shares is not None and holding.sellable_shares is not None
+            if holding.shares > owned[security]:
                 remaining = holding.shares - owned[security]
                 holdings.append(
                     AccountHolding(
                         security, remaining, min(remaining, max(0, holding.sellable_shares - sellable[security]))
                     )
                 )
-            return Unassigned(
-                account_snapshot_id=account.baseline.account_snapshot_id,
-                cash=cash,
-                holdings=tuple(holdings),
-                differences=tuple(sorted({blocker.message for unit in units for blocker in unit.blockers})),
-            )
+        differences = {blocker.message for unit in units for blocker in unit.blockers}
+        differences.update(issue.reason for issue in account.issues)
+        return Unassigned(
+            account_snapshot_id=account.baseline.account_snapshot_id,
+            snapshot_received_at=account.baseline.snapshot_received_at,
+            cash=cash,
+            holdings=tuple(holdings),
+            differences=tuple(sorted(differences)),
+        )
 
     def reconcile_differences(self, tx: Connection, account: AccountSnapshot) -> None:
         """
@@ -446,17 +456,17 @@ class WorkbenchLedger(ExternalSettlement):
         with self.uow.write() as tx:
             return self._observe(tx, snapshot)
 
-    def _check_allocation(self, tx: Connection, account: AccountSnapshot, request: Allocation) -> None:
+    def _check_allocation(self, tx: Connection, assets: Unassigned, request: Allocation, *, day: date) -> None:
         unit = self.get_unit(tx, request.unit_id)
-        assets, differences = self._assets(tx, account)
-        if unit.archived or differences.get(unit.unit_id):
-            raise Rejected(Problem("blocked", "单元已归档或有待核对资产差异"))
+        if unit.archived:
+            raise Rejected(Problem("blocked", "单元已归档"))
         if not request.cash and not request.lots:
             raise Rejected(Problem("invalid", "归属必须指定现金或批次"))
-        if assets.cash is None:
-            raise Rejected(Problem("read_failed", "归属等待有效现金证据"))
-        if request.cash > assets.cash:
-            raise Rejected(Problem("insufficient_assets", "未分配现金不足"))
+        if request.cash:
+            if assets.cash is None:
+                raise Rejected(Problem("read_failed", "归属等待有效现金证据"))
+            if request.cash > assets.cash:
+                raise Rejected(Problem("insufficient_assets", "未分配现金不足"))
         holdings = {h.security: h for h in assets.holdings}
         occupied = {lot.position.security for lot in self.lots(tx, (unit.unit_id,))}
         active = [r for r in self.reservations(tx, ()) if r.status == "active"]
@@ -467,18 +477,18 @@ class WorkbenchLedger(ExternalSettlement):
             raise Rejected(Problem("blocked", "该资产可能含未入账成交，请先核对在途原单"))
         shares = Counter()
         mature = Counter()
-        today = self.clock.now().astimezone(BEIJING).date()
+        basis_day = assets.snapshot_received_at.astimezone(BEIJING).date()
         for lot in request.lots:
             if (
                 market_for(lot.security.code) != lot.security.market
                 or lot.amount <= 0
                 or lot.fee < 0
-                or lot.bought > today
+                or lot.bought > day
                 or self.market.trading_day(lot.bought) != "open"
             ):
                 raise Rejected(Problem("invalid", "批次证券、金额、费用或买入日无效"))
             shares[lot.security] += lot.shares
-            if lot.bought < today:
+            if lot.bought < basis_day:
                 mature[lot.security] += lot.shares
         if inflight.intersection(shares) or len(occupied | inflight | shares.keys()) > unit.config.max_holdings:
             raise Rejected(Problem("blocked", "归属与原单占用或持股名额冲突"))
@@ -494,42 +504,81 @@ class WorkbenchLedger(ExternalSettlement):
 
     def preview_allocation(self, request: Allocation) -> AllocationView:
         """
-        固定表单与预览身份，不预占或改变余额；按新采集的账户事实核对。
-        request.account_snapshot_id 只记录用户填表时看到的快照，供展示追查。
+        按本地保存的归属和占用固定预览内容与依据，不采集或预占资产。
         """
-        fresh = self._capture()
         with self.uow.write() as tx:
-            self._observe(tx, fresh)
-            self._check_allocation(tx, fresh, request)
-            result = AllocationView(allocation_id=uuid4().hex, allocation=request, status="preview")
+            assets = self._saved_unassigned(tx)
+            self._check_allocation(tx, assets, request, day=self.clock.now().astimezone(BEIJING).date())
+            allocation = request.model_copy(update={"account_snapshot_id": assets.account_snapshot_id})
+            result = AllocationView(
+                allocation_id=uuid4().hex,
+                allocation=allocation,
+                snapshot_received_at=assets.snapshot_received_at,
+                status="preview",
+            )
             tx.execute(
                 "INSERT INTO wb_allocation VALUES(?,?,?,NULL)",
-                (result.allocation_id, request.model_dump_json(), result.status),
+                (result.allocation_id, allocation.model_dump_json(), result.status),
             )
             return result
 
     def _allocation(self, tx: Connection, aid: str) -> AllocationView:
-        row = tx.execute("SELECT body,status FROM wb_allocation WHERE id=?", (aid,)).fetchone()
+        row = tx.execute(
+            "SELECT body,status,snapshot FROM wb_allocation JOIN wb_account "
+            "ON wb_account.id=json_extract(wb_allocation.body,'$.account_snapshot_id') WHERE wb_allocation.id=?",
+            (aid,),
+        ).fetchone()
         if not row:
             raise Rejected(Problem("not_found", "找不到归属预览"))
-        return AllocationView(allocation_id=aid, allocation=Allocation.model_validate_json(row[0]), status=row[1])
+        return AllocationView(
+            allocation_id=aid,
+            allocation=Allocation.model_validate_json(row[0]),
+            snapshot_received_at=TypeAdapter(AccountSnapshot).validate_json(row[2]).received_at,
+            status=row[1],
+        )
+
+    def _require_attribution_reconciliation(self, result: AccountReconciliation | None, today: date) -> AccountSnapshot:
+        if result is not None and result.complete and result.covered_through == today and result.snapshot is not None:
+            return result.snapshot
+        checks = result.checks if result is not None else None
+        reasons = (
+            tuple(
+                dict.fromkeys(
+                    check.reason
+                    for check in (checks.identity, checks.activity, checks.cash, checks.holdings, checks.freezes)
+                    if check.state == "failed" and check.reason
+                )
+            )
+            if checks is not None
+            else ()
+        )
+        reason = "；".join(reasons) or "等待当日完整账户核对"
+        raise Rejected(Problem("read_failed", f"归属未确认：{reason}"))
 
     def confirm_allocation(self, allocation_id: str) -> AllocationView:
         """
-        确认前重新取得账户事实，写锁内重验所有归属与占用；同一预览重复确认只分配一次。
+        完整核对后在写锁内重验最新的归属和占用；同一预览重复确认只分配一次。
         """
         with self.uow.read() as tx:
             view = self._allocation(tx, allocation_id)
         if view.status == "confirmed":
             return view
-        fresh = self._capture()
+        if self.reconcile_account is None:
+            raise Rejected(Problem("unsupported", "工作台未装配完整账户核对"))
+        result = self.reconcile_account()
         with self.uow.write() as tx:
             view = self._allocation(tx, allocation_id)
             if view.status == "confirmed":
                 return view
-            self._observe(tx, fresh)
+            today = self.clock.now().astimezone(BEIJING).date()
+            self._require_attribution_reconciliation(result, today)
+            fresh = self._require_attribution_reconciliation(self._latest_reconciliation(tx), today)
+            collector_issues = self.account_resources(tx).issues
+            if collector_issues:
+                reason = "；".join(dict.fromkeys(issue.reason for issue in collector_issues))
+                raise Rejected(Problem("read_failed", f"归属未确认：{reason}"))
             request = view.allocation
-            self._check_allocation(tx, fresh, request)
+            self._check_allocation(tx, self._saved_unassigned(tx), request, day=today)
             unit = self.get_unit(tx, request.unit_id)
             tx.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(unit.cash + request.cash), unit.unit_id))
             for lot in request.lots:
@@ -546,34 +595,36 @@ class WorkbenchLedger(ExternalSettlement):
                         str(lot.fee),
                     ),
                 )
-            baseline = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
-            if baseline:
-                remaining_cash = Decimal(baseline[0]) - request.cash
-                if remaining_cash < 0:
-                    raise Rejected(Problem("blocked", "归属超出已核对未分配现金，请重新同步账户"))
-                tx.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(remaining_cash),))
-                for lot in request.lots:
-                    remaining = lot.shares
-                    rows = tx.execute(
-                        "SELECT id,shares FROM wb_external_lot WHERE market=? AND code=? AND (bought<?)=? AND shares>0 ORDER BY bought,rowid",
-                        (
-                            lot.security.market,
-                            lot.security.code,
-                            self.clock.now().astimezone(BEIJING).date().isoformat(),
-                            int(lot.bought < self.clock.now().astimezone(BEIJING).date()),
-                        ),
-                    ).fetchall()
-                    for lid, quantity in rows:
-                        take = min(remaining, quantity)
-                        tx.execute("UPDATE wb_external_lot SET shares=shares-? WHERE id=?", (take, lid))
-                        remaining -= take
-                    if remaining:
-                        raise Rejected(Problem("blocked", "归属超出已核对未分配批次"))
+            self._consume_unassigned(tx, request, today)
             tx.execute(
                 "UPDATE wb_allocation SET status='confirmed',confirmed_snapshot=? WHERE id=?",
                 (fresh.account_snapshot_id, allocation_id),
             )
             return self._allocation(tx, allocation_id)
+
+    def _consume_unassigned(self, tx: Connection, request: Allocation, day: date) -> None:
+        row = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
+        if row is None:
+            raise Rejected(Problem("read_failed", "归属未确认：缺少已核对的未分配资产账本"))
+        remaining_cash = Decimal(row[0]) - request.cash
+        if remaining_cash < 0:
+            raise Rejected(Problem("insufficient_assets", "未分配现金不足"))
+        tx.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(remaining_cash),))
+        for lot in request.lots:
+            remaining = lot.shares
+            rows = tx.execute(
+                "SELECT id,shares FROM wb_external_lot WHERE market=? AND code=? AND (bought<?)=? "
+                "AND shares>0 ORDER BY bought,rowid",
+                (lot.security.market, lot.security.code, day.isoformat(), int(lot.bought < day)),
+            ).fetchall()
+            for lid, quantity in rows:
+                take = min(remaining, quantity)
+                tx.execute("UPDATE wb_external_lot SET shares=shares-? WHERE id=?", (take, lid))
+                remaining -= take
+                if remaining == 0:
+                    break
+            if remaining:
+                raise Rejected(Problem("insufficient_assets", "未分配持仓或可卖量已变化"))
 
     def fee_rule(self, tx: Connection) -> FeeRule:
         """

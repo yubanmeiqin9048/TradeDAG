@@ -61,7 +61,6 @@ def setup_collection(tmp_path: Path):
     ledger = WorkbenchLedger(scene.db, scene.market, terminal, scene.clock)
     ledger.set_fee_rule(RULE)
     unit = ledger.create_unit(UnitConfig("甲", 2, "equal_batch"))
-    allocate(ledger, unit.unit_id, 50000)
     execution = WorkbenchExecution(
         scene.db,
         scene.gate,
@@ -73,6 +72,8 @@ def setup_collection(tmp_path: Path):
         account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
     )
     collection = AccountCollection(execution, ledger, terminal)
+    ledger.reconcile_account = collection.reconcile
+    allocate(ledger, unit.unit_id, 50000)
     return scene, plugin, ledger, execution, collection, unit
 
 
