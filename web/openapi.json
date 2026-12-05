@@ -196,28 +196,15 @@
         ],
         "summary": "Configure Terminal",
         "operationId": "configure_terminal",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/TerminalConfiguration"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -310,19 +297,6 @@
         ],
         "summary": "Connect Terminal",
         "operationId": "connect_terminal",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -426,17 +400,6 @@
               ],
               "type": "string",
               "title": "Connection Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
             }
           }
         ],
@@ -551,17 +514,6 @@
               "type": "string",
               "title": "Connection Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
           }
         ],
         "requestBody": {
@@ -672,17 +624,6 @@
               "const": "gushi",
               "type": "string",
               "title": "Connection Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
             }
           }
         ],
@@ -872,29 +813,16 @@
         ],
         "summary": "Refresh Status",
         "operationId": "refresh_status",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/ServiceStatus"
                   },
+                  "type": "array",
                   "title": "Response Refresh Status"
                 }
               }
@@ -1093,19 +1021,6 @@
         ],
         "summary": "Create",
         "operationId": "create_backup",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1205,17 +1120,6 @@
             "schema": {
               "type": "string",
               "title": "Backup Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
             }
           }
         ],
@@ -1318,17 +1222,6 @@
             "schema": {
               "type": "string",
               "title": "Backup Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
             }
           }
         ],
@@ -1433,37 +1326,17 @@
         ],
         "summary": "List Strategies",
         "operationId": "list_strategies",
-        "parameters": [
-          {
-            "name": "offset",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
-              "title": "Offset"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "default": 50,
-              "title": "Limit"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_Strategy_"
+                  "items": {
+                    "$ref": "#/components/schemas/Strategy"
+                  },
+                  "type": "array",
+                  "title": "Response List Strategies"
                 }
               }
             }
@@ -1765,28 +1638,15 @@
         ],
         "summary": "Validate",
         "operationId": "validate_formula",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Definition"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -1879,28 +1739,15 @@
         ],
         "summary": "Trial",
         "operationId": "trial_formula",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Trial"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -2102,17 +1949,6 @@
               "type": "string",
               "title": "Formula Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
           }
         ],
         "requestBody": {
@@ -2224,17 +2060,6 @@
             "schema": {
               "type": "string",
               "title": "Formula Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
             }
           }
         ],
@@ -2701,17 +2526,6 @@
               "type": "string",
               "title": "Preset Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
           }
         ],
         "requestBody": {
@@ -2830,17 +2644,6 @@
             "schema": {
               "type": "string",
               "title": "Preset Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
             }
           }
         ],
@@ -3143,19 +2946,6 @@
         ],
         "summary": "Create Workflow",
         "operationId": "create_workflow",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3366,17 +3156,6 @@
               "type": "string",
               "title": "Workflow Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
           }
         ],
         "requestBody": {
@@ -3488,17 +3267,6 @@
             "schema": {
               "type": "string",
               "title": "Workflow Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
             }
           }
         ],
@@ -3612,17 +3380,6 @@
               "type": "string",
               "title": "Workflow Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
           }
         ],
         "responses": {
@@ -3724,17 +3481,6 @@
             "schema": {
               "type": "string",
               "title": "Workflow Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
             }
           }
         ],
@@ -3838,17 +3584,6 @@
               "type": "string",
               "title": "Workflow Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
           }
         ],
         "responses": {
@@ -3951,17 +3686,6 @@
               "type": "string",
               "title": "Workflow Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
           }
         ],
         "responses": {
@@ -4063,17 +3787,6 @@
             "schema": {
               "type": "string",
               "title": "Workflow Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
             }
           }
         ],
@@ -4187,17 +3900,6 @@
               "type": "string",
               "title": "Workflow Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
           }
         ],
         "requestBody": {
@@ -4310,17 +4012,6 @@
               "type": "string",
               "title": "Workflow Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
           }
         ],
         "requestBody": {
@@ -4432,17 +4123,6 @@
             "schema": {
               "type": "string",
               "title": "Workflow Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
             }
           }
         ],
@@ -4937,17 +4617,6 @@
               "type": "string",
               "title": "Entry Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
           }
         ],
         "responses": {
@@ -5059,17 +4728,6 @@
               "type": "string",
               "title": "Entry Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
           }
         ],
         "responses": {
@@ -5180,17 +4838,6 @@
             "schema": {
               "type": "string",
               "title": "Entry Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
             }
           }
         ],
@@ -6401,19 +6048,6 @@
         ],
         "summary": "Create Unit",
         "operationId": "create_unit",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6624,17 +6258,6 @@
               "type": "string",
               "title": "Unit Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
           }
         ],
         "requestBody": {
@@ -6746,17 +6369,6 @@
             "schema": {
               "type": "string",
               "title": "Unit Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
             }
           }
         ],
@@ -7383,19 +6995,6 @@
         ],
         "summary": "Refresh Account",
         "operationId": "refresh_account",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -7782,28 +7381,15 @@
         ],
         "summary": "Set Fee Rule",
         "operationId": "set_fee_rule",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/FeeRule-Input"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -7896,28 +7482,15 @@
         ],
         "summary": "Preview Allocation",
         "operationId": "preview_allocation",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Allocation-Input"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -8018,17 +7591,6 @@
             "schema": {
               "type": "string",
               "title": "Allocation Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
             }
           }
         ],
@@ -10792,6 +10354,14 @@
         "title": "Definition",
         "description": "当前且唯一可编辑的定义；无版本发布或升级标识。"
       },
+      "DifferenceCode": {
+        "type": "string",
+        "enum": [
+          "cash_unavailable",
+          "cash_deficit",
+          "holding_shortfall"
+        ]
+      },
       "Edge": {
         "properties": {
           "edge_id": {
@@ -10978,17 +10548,6 @@
             ],
             "description": "最近一次实际检查到的跳过证据"
           },
-          "last_unchecked": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/UncheckedRange"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "宿主最近未检查的时间范围，与具体轮次无关"
-          },
           "skip_count": {
             "type": "integer",
             "title": "Skip Count",
@@ -11006,7 +10565,6 @@
           "schedule_problem",
           "current_run_id",
           "latest_skip",
-          "last_unchecked",
           "skip_count"
         ],
         "title": "EntryOverview",
@@ -11130,50 +10688,54 @@
           "commission_rate": {
             "anyOf": [
               {
-                "type": "number"
+                "type": "number",
+                "minimum": 0.0
               },
               {
                 "type": "string"
               }
             ],
             "title": "Commission Rate",
-            "description": "买卖双向的佣金费率，按成交金额的比例填写"
+            "description": "买卖双向的佣金费率，按成交金额的比例填写，非负"
           },
           "minimum_commission": {
             "anyOf": [
               {
-                "type": "number"
+                "type": "number",
+                "minimum": 0.0
               },
               {
                 "type": "string"
               }
             ],
             "title": "Minimum Commission",
-            "description": "每笔委托的最低佣金，单位元"
+            "description": "每笔委托的最低佣金，单位元，非负"
           },
           "transfer_fee_rate": {
             "anyOf": [
               {
-                "type": "number"
+                "type": "number",
+                "minimum": 0.0
               },
               {
                 "type": "string"
               }
             ],
             "title": "Transfer Fee Rate",
-            "description": "买卖双向的过户费率，按成交金额的比例填写"
+            "description": "买卖双向的过户费率，按成交金额的比例填写，非负"
           },
           "stamp_tax_rate": {
             "anyOf": [
               {
-                "type": "number"
+                "type": "number",
+                "minimum": 0.0
               },
               {
                 "type": "string"
               }
             ],
             "title": "Stamp Tax Rate",
-            "description": "仅卖出收取的证券交易印花税率，按成交金额的比例填写"
+            "description": "仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负"
           }
         },
         "additionalProperties": false,
@@ -11185,29 +10747,29 @@
           "stamp_tax_rate"
         ],
         "title": "FeeRule",
-        "description": "A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。"
+        "description": "A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。\n写入时由字段约束拒绝负数和非有限值，计算时不再重验。"
       },
       "FeeRule-Output": {
         "properties": {
           "commission_rate": {
             "type": "string",
             "title": "Commission Rate",
-            "description": "买卖双向的佣金费率，按成交金额的比例填写"
+            "description": "买卖双向的佣金费率，按成交金额的比例填写，非负"
           },
           "minimum_commission": {
             "type": "string",
             "title": "Minimum Commission",
-            "description": "每笔委托的最低佣金，单位元"
+            "description": "每笔委托的最低佣金，单位元，非负"
           },
           "transfer_fee_rate": {
             "type": "string",
             "title": "Transfer Fee Rate",
-            "description": "买卖双向的过户费率，按成交金额的比例填写"
+            "description": "买卖双向的过户费率，按成交金额的比例填写，非负"
           },
           "stamp_tax_rate": {
             "type": "string",
             "title": "Stamp Tax Rate",
-            "description": "仅卖出收取的证券交易印花税率，按成交金额的比例填写"
+            "description": "仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负"
           }
         },
         "additionalProperties": false,
@@ -11219,7 +10781,7 @@
           "stamp_tax_rate"
         ],
         "title": "FeeRule",
-        "description": "A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。"
+        "description": "A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。\n写入时由字段约束拒绝负数和非有限值，计算时不再重验。"
       },
       "Fill-Input": {
         "properties": {
@@ -13118,34 +12680,6 @@
         "title": "Page",
         "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。"
       },
-      "Page_Strategy_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/Strategy"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "total": {
-            "type": "integer",
-            "title": "Total"
-          },
-          "refreshed_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Refreshed At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "items",
-          "total",
-          "refreshed_at"
-        ],
-        "title": "Page",
-        "description": "对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。"
-      },
       "Page_Unit_": {
         "properties": {
           "items": {
@@ -13605,9 +13139,9 @@
             "title": "Unit Sellable Shares",
             "description": "本单元该证券当前可卖股数"
           },
-          "available_slots": {
+          "remaining_holding_quota": {
             "type": "integer",
-            "title": "Available Slots",
+            "title": "Remaining Holding Quota",
             "description": "本单元剩余可用持股名额"
           },
           "account_evidence_expired": {
@@ -13658,7 +13192,7 @@
           "plan_amount",
           "unit_available_cash",
           "unit_sellable_shares",
-          "available_slots",
+          "remaining_holding_quota",
           "account_evidence_expired",
           "account_observed_at",
           "account_available_cash",
@@ -14289,11 +13823,6 @@
             "title": "Directory",
             "description": "隔离恢复的目标空目录"
           },
-          "restore_id": {
-            "type": "string",
-            "title": "Restore Id",
-            "description": "本次隔离恢复的稳定身份"
-          },
           "backup_id": {
             "type": "string",
             "title": "Backup Id",
@@ -14309,7 +13838,6 @@
         "type": "object",
         "required": [
           "directory",
-          "restore_id",
           "backup_id",
           "store_id"
         ],
@@ -14450,7 +13978,7 @@
           "status"
         ],
         "title": "Run",
-        "description": "同触发重复请求返回原 run_id。"
+        "description": "同一手动触发身份重复请求返回原 run_id。"
       },
       "SaveGraph": {
         "properties": {
@@ -14583,11 +14111,10 @@
             "enum": [
               "busy",
               "calendar_unknown",
-              "check_elapsed",
-              "rejected"
+              "check_elapsed"
             ],
             "title": "Reason",
-            "description": "入口忙、交易日未知、检查跨秒或接纳依据被拒绝"
+            "description": "入口忙、交易日未知或检查时已跨过预定整秒"
           },
           "current_run_id": {
             "anyOf": [
@@ -14600,18 +14127,6 @@
             ],
             "title": "Current Run Id",
             "description": "当时占用入口的轮次"
-          },
-          "detail": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Detail",
-            "description": "固定接纳依据失败的具体原因"
           }
         },
         "type": "object",
@@ -15602,29 +15117,6 @@
         "title": "Unassigned",
         "description": "尚未归属的资产及外部账户差异。"
       },
-      "UncheckedRange": {
-        "properties": {
-          "start": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Start",
-            "description": "第一个未经检查的整秒（含）"
-          },
-          "end": {
-            "type": "string",
-            "format": "date-time",
-            "title": "End",
-            "description": "检查恢复的边界（不含）"
-          }
-        },
-        "type": "object",
-        "required": [
-          "start",
-          "end"
-        ],
-        "title": "UncheckedRange",
-        "description": "宿主两次检查之间实际未经调度的整秒区间，不推断逐次跳过。"
-      },
       "Unit": {
         "properties": {
           "unit_id": {
@@ -15646,16 +15138,18 @@
             "type": "string",
             "title": "Reserved Cash"
           },
-          "occupied_slots": {
+          "occupied_holding_quota": {
             "type": "integer",
-            "title": "Occupied Slots"
+            "title": "Occupied Holding Quota",
+            "description": "已占用的持股名额数：持仓证券与在途买单证券去重计数"
           },
           "blockers": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/UnitBlocker"
             },
             "type": "array",
-            "title": "Blockers"
+            "title": "Blockers",
+            "description": "待核对的账户差异；存在时受影响方向不得新委托"
           }
         },
         "type": "object",
@@ -15665,11 +15159,43 @@
           "archived",
           "cash",
           "reserved_cash",
-          "occupied_slots",
+          "occupied_holding_quota",
           "blockers"
         ],
         "title": "Unit",
         "description": "交易单元配置及当前可核对的资源，现金和预占分别表达（元）。"
+      },
+      "UnitBlocker": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/DifferenceCode",
+            "description": "差异类型码：现金不可用、现金不足或持仓少于已归属份额"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Security-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "持仓差异涉及的证券；现金差异为空"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "面向用户的中文差异说明"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "security",
+          "message"
+        ],
+        "title": "UnitBlocker",
+        "description": "账户核对得到的单元差异；准入按 code 判断，message 只供展示。"
       },
       "UnitConfig": {
         "properties": {
@@ -15685,7 +15211,7 @@
             "type": "string",
             "enum": [
               "equal_batch",
-              "remaining_slots"
+              "remaining_holding_quota"
             ],
             "title": "Allocation"
           }
@@ -15698,7 +15224,7 @@
           "allocation"
         ],
         "title": "UnitConfig",
-        "description": "名额按不同证券计，分配仅针对本批新目标。"
+        "description": "持股名额按不同证券计，分配仅针对本批新目标。"
       },
       "Validation": {
         "properties": {

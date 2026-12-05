@@ -1713,6 +1713,8 @@ export interface components {
              */
             archived: boolean;
         };
+        /** @enum {string} */
+        DifferenceCode: "cash_unavailable" | "cash_deficit" | "holding_shortfall";
         /**
          * Edge
          * @description 有向依赖边，两端均为本图节点标识。
@@ -1833,8 +1835,6 @@ export interface components {
             current_run_id: string | null;
             /** @description 最近一次实际检查到的跳过证据 */
             latest_skip: components["schemas"]["ScheduleSkip"] | null;
-            /** @description 宿主最近未检查的时间范围，与具体轮次无关 */
-            last_unchecked: components["schemas"]["UncheckedRange"] | null;
             /**
              * Skip Count
              * @description 实际记录的跳过总数
@@ -1892,52 +1892,54 @@ export interface components {
         /**
          * FeeRule
          * @description A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。
+         *     写入时由字段约束拒绝负数和非有限值，计算时不再重验。
          */
         "FeeRule-Input": {
             /**
              * Commission Rate
-             * @description 买卖双向的佣金费率，按成交金额的比例填写
+             * @description 买卖双向的佣金费率，按成交金额的比例填写，非负
              */
             commission_rate: number | string;
             /**
              * Minimum Commission
-             * @description 每笔委托的最低佣金，单位元
+             * @description 每笔委托的最低佣金，单位元，非负
              */
             minimum_commission: number | string;
             /**
              * Transfer Fee Rate
-             * @description 买卖双向的过户费率，按成交金额的比例填写
+             * @description 买卖双向的过户费率，按成交金额的比例填写，非负
              */
             transfer_fee_rate: number | string;
             /**
              * Stamp Tax Rate
-             * @description 仅卖出收取的证券交易印花税率，按成交金额的比例填写
+             * @description 仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负
              */
             stamp_tax_rate: number | string;
         };
         /**
          * FeeRule
          * @description A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。
+         *     写入时由字段约束拒绝负数和非有限值，计算时不再重验。
          */
         "FeeRule-Output": {
             /**
              * Commission Rate
-             * @description 买卖双向的佣金费率，按成交金额的比例填写
+             * @description 买卖双向的佣金费率，按成交金额的比例填写，非负
              */
             commission_rate: string;
             /**
              * Minimum Commission
-             * @description 每笔委托的最低佣金，单位元
+             * @description 每笔委托的最低佣金，单位元，非负
              */
             minimum_commission: string;
             /**
              * Transfer Fee Rate
-             * @description 买卖双向的过户费率，按成交金额的比例填写
+             * @description 买卖双向的过户费率，按成交金额的比例填写，非负
              */
             transfer_fee_rate: string;
             /**
              * Stamp Tax Rate
-             * @description 仅卖出收取的证券交易印花税率，按成交金额的比例填写
+             * @description 仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负
              */
             stamp_tax_rate: string;
         };
@@ -2843,21 +2845,6 @@ export interface components {
          * Page
          * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
          */
-        Page_Strategy_: {
-            /** Items */
-            items: components["schemas"]["Strategy"][];
-            /** Total */
-            total: number;
-            /**
-             * Refreshed At
-             * Format: date-time
-             */
-            refreshed_at: string;
-        };
-        /**
-         * Page
-         * @description 对完整结果的展示页。total 为过滤后分页前总数；refreshed_at 是读取时点。
-         */
         Page_Unit_: {
             /** Items */
             items: components["schemas"]["Unit"][];
@@ -3028,10 +3015,10 @@ export interface components {
              */
             unit_sellable_shares: number;
             /**
-             * Available Slots
+             * Remaining Holding Quota
              * @description 本单元剩余可用持股名额
              */
-            available_slots: number;
+            remaining_holding_quota: number;
             /**
              * Account Evidence Expired
              * @description 已有快照超出同日五秒有效期或资源版本已失效
@@ -3314,11 +3301,6 @@ export interface components {
              */
             directory: string;
             /**
-             * Restore Id
-             * @description 本次隔离恢复的稳定身份
-             */
-            restore_id: string;
-            /**
              * Backup Id
              * @description 源备份身份
              */
@@ -3342,7 +3324,7 @@ export interface components {
         };
         /**
          * Run
-         * @description 同触发重复请求返回原 run_id。
+         * @description 同一手动触发身份重复请求返回原 run_id。
          */
         Run: {
             /** Run Id */
@@ -3486,20 +3468,15 @@ export interface components {
             checked_at: string;
             /**
              * Reason
-             * @description 入口忙、交易日未知、检查跨秒或接纳依据被拒绝
+             * @description 入口忙、交易日未知或检查时已跨过预定整秒
              * @enum {string}
              */
-            reason: "busy" | "calendar_unknown" | "check_elapsed" | "rejected";
+            reason: "busy" | "calendar_unknown" | "check_elapsed";
             /**
              * Current Run Id
              * @description 当时占用入口的轮次
              */
             current_run_id: string | null;
-            /**
-             * Detail
-             * @description 固定接纳依据失败的具体原因
-             */
-            detail?: string | null;
         };
         /**
          * ScheduleWindow
@@ -4034,24 +4011,6 @@ export interface components {
             differences: string[];
         };
         /**
-         * UncheckedRange
-         * @description 宿主两次检查之间实际未经调度的整秒区间，不推断逐次跳过。
-         */
-        UncheckedRange: {
-            /**
-             * Start
-             * Format: date-time
-             * @description 第一个未经检查的整秒（含）
-             */
-            start: string;
-            /**
-             * End
-             * Format: date-time
-             * @description 检查恢复的边界（不含）
-             */
-            end: string;
-        };
-        /**
          * Unit
          * @description 交易单元配置及当前可核对的资源，现金和预占分别表达（元）。
          */
@@ -4065,14 +4024,35 @@ export interface components {
             cash: string;
             /** Reserved Cash */
             reserved_cash: string;
-            /** Occupied Slots */
-            occupied_slots: number;
-            /** Blockers */
-            blockers: string[];
+            /**
+             * Occupied Holding Quota
+             * @description 已占用的持股名额数：持仓证券与在途买单证券去重计数
+             */
+            occupied_holding_quota: number;
+            /**
+             * Blockers
+             * @description 待核对的账户差异；存在时受影响方向不得新委托
+             */
+            blockers: components["schemas"]["UnitBlocker"][];
+        };
+        /**
+         * UnitBlocker
+         * @description 账户核对得到的单元差异；准入按 code 判断，message 只供展示。
+         */
+        UnitBlocker: {
+            /** @description 差异类型码：现金不可用、现金不足或持仓少于已归属份额 */
+            code: components["schemas"]["DifferenceCode"];
+            /** @description 持仓差异涉及的证券；现金差异为空 */
+            security: components["schemas"]["Security-Output"] | null;
+            /**
+             * Message
+             * @description 面向用户的中文差异说明
+             */
+            message: string;
         };
         /**
          * UnitConfig
-         * @description 名额按不同证券计，分配仅针对本批新目标。
+         * @description 持股名额按不同证券计，分配仅针对本批新目标。
          */
         UnitConfig: {
             /** Name */
@@ -4083,7 +4063,7 @@ export interface components {
              * Allocation
              * @enum {string}
              */
-            allocation: "equal_batch" | "remaining_slots";
+            allocation: "equal_batch" | "remaining_holding_quota";
         };
         /**
          * Validation
@@ -4293,9 +4273,7 @@ export interface operations {
     configure_terminal: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -4382,9 +4360,7 @@ export interface operations {
     connect_terminal: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -4467,9 +4443,7 @@ export interface operations {
     configure_connection: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 connection_id: "gushi" | "eltdx";
             };
@@ -4558,9 +4532,7 @@ export interface operations {
     set_credential: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 connection_id: "gushi";
             };
@@ -4649,9 +4621,7 @@ export interface operations {
     clear_credential: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 connection_id: "gushi";
             };
@@ -4819,9 +4789,7 @@ export interface operations {
     refresh_status: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -4990,9 +4958,7 @@ export interface operations {
     create_backup: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -5075,9 +5041,7 @@ export interface operations {
     verify_backup: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 backup_id: string;
             };
@@ -5162,9 +5126,7 @@ export interface operations {
     restore_backup: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 backup_id: string;
             };
@@ -5252,10 +5214,7 @@ export interface operations {
     };
     list_strategies: {
         parameters: {
-            query?: {
-                offset?: number;
-                limit?: number;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -5268,7 +5227,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Page_Strategy_"];
+                    "application/json": components["schemas"]["Strategy"][];
                 };
             };
             /** @description 正文无法解析 */
@@ -5510,9 +5469,7 @@ export interface operations {
     validate_formula: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -5599,9 +5556,7 @@ export interface operations {
     trial_formula: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -5773,9 +5728,7 @@ export interface operations {
     save_formula: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 formula_id: string;
             };
@@ -5864,9 +5817,7 @@ export interface operations {
     archive_formula: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 formula_id: string;
             };
@@ -6212,9 +6163,7 @@ export interface operations {
     save_preset: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 formula_id: string;
                 preset_id: string;
@@ -6304,9 +6253,7 @@ export interface operations {
     delete_preset: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 formula_id: string;
                 preset_id: string;
@@ -6561,9 +6508,7 @@ export interface operations {
     create_workflow: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -6735,9 +6680,7 @@ export interface operations {
     rename_workflow: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 workflow_id: string;
             };
@@ -6826,9 +6769,7 @@ export interface operations {
     copy_workflow: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 workflow_id: string;
             };
@@ -6917,9 +6858,7 @@ export interface operations {
     archive_workflow: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 workflow_id: string;
             };
@@ -7004,9 +6943,7 @@ export interface operations {
     restore_workflow: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 workflow_id: string;
             };
@@ -7091,9 +7028,7 @@ export interface operations {
     pause_workflow: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 workflow_id: string;
             };
@@ -7178,9 +7113,7 @@ export interface operations {
     resume_workflow: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 workflow_id: string;
             };
@@ -7265,9 +7198,7 @@ export interface operations {
     set_authorization: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 workflow_id: string;
             };
@@ -7356,9 +7287,7 @@ export interface operations {
     validate_graph: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 workflow_id: string;
             };
@@ -7447,9 +7376,7 @@ export interface operations {
     save_revision: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 workflow_id: string;
             };
@@ -7538,9 +7465,7 @@ export interface operations {
     preview_revision_impact: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 workflow_id: string;
             };
@@ -7892,9 +7817,7 @@ export interface operations {
     pause_entry: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 workflow_id: string;
                 entry_id: string;
@@ -7980,9 +7903,7 @@ export interface operations {
     resume_entry: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 workflow_id: string;
                 entry_id: string;
@@ -8068,9 +7989,7 @@ export interface operations {
     set_entry_authorization: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 workflow_id: string;
                 entry_id: string;
@@ -8950,9 +8869,7 @@ export interface operations {
     create_unit: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -9124,9 +9041,7 @@ export interface operations {
     edit_unit: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 unit_id: string;
             };
@@ -9215,9 +9130,7 @@ export interface operations {
     archive_unit: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 unit_id: string;
             };
@@ -9649,9 +9562,7 @@ export interface operations {
     refresh_account: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -9986,9 +9897,7 @@ export interface operations {
     set_fee_rule: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -10075,9 +9984,7 @@ export interface operations {
     preview_allocation: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -10164,9 +10071,7 @@ export interface operations {
     confirm_allocation: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 allocation_id: string;
             };
