@@ -3,7 +3,6 @@
 """
 
 from dataclasses import asdict
-from datetime import timedelta
 from pathlib import Path
 
 from app.terminal_api.loading import load_plugin, normalize_config
@@ -110,15 +109,6 @@ class TerminalPlugins:
         except Exception as exc:
             raise Rejected(Problem("invalid", "终端配置无效，请按插件字段说明填写")) from exc
         self.settings.configure_terminal(configuration)
-        return self.view()
-
-    def connect(self) -> TerminalView:
-        """
-        连接已人工登录的终端并核验原账户，不发送委托。
-        """
-        self.require_active_configuration()
-        self.terminal.invalidate_account()
-        self.terminal.account(self.clock.now() + timedelta(seconds=5))
         return self.view()
 
     def require_active_configuration(self) -> None:

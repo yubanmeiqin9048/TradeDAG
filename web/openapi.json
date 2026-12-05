@@ -10078,7 +10078,7 @@
           "resource_revision": {
             "type": "integer",
             "title": "Resource Revision",
-            "description": "采集前的本地资源版本；成交入账或预占释放后旧版本证据失效"
+            "description": "与本轮实测证据核对时纳入的本地资源版本"
           },
           "order_freezes": {
             "items": {
@@ -10099,7 +10099,7 @@
           "resource_revision"
         ],
         "title": "AccountSnapshot",
-        "description": "已采集的账户可用资金和持仓；现金未知时两个金额均为空，卖出可独立使用持仓。\nresource_revision 是采集前的本地资源版本；预占事务拒绝跨成交或释放的旧证据。"
+        "description": "已采集的账户可用资金和持仓；现金未知时两个金额均为空，卖出可独立使用持仓。\nresource_revision 是与本轮实测证据核对时纳入的本地资源版本。"
       },
       "AllocateLot-Input": {
         "properties": {

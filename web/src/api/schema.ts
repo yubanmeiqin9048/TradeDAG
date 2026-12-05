@@ -1478,7 +1478,7 @@ export interface components {
         /**
          * AccountSnapshot
          * @description 已采集的账户可用资金和持仓；现金未知时两个金额均为空，卖出可独立使用持仓。
-         *     resource_revision 是采集前的本地资源版本；预占事务拒绝跨成交或释放的旧证据。
+         *     resource_revision 是与本轮实测证据核对时纳入的本地资源版本。
          */
         AccountSnapshot: {
             /** Account Snapshot Id */
@@ -1496,7 +1496,7 @@ export interface components {
             frozen_cash: string | null;
             /**
              * Resource Revision
-             * @description 采集前的本地资源版本；成交入账或预占释放后旧版本证据失效
+             * @description 与本轮实测证据核对时纳入的本地资源版本
              */
             resource_revision: number;
             /**

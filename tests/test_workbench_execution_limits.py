@@ -79,7 +79,8 @@ def test_current_gate_and_input_deadline_with_no_authorization_backlog(tmp_path:
         s.execution.plan_batch(Batch("b", "w", "r", (i,), 45))
     assert refused.value.problem.code == "unauthorized"
     s.gate.authorized = True
-    assert s.execution.track_open() == () and not s.terminal.sent
+    s.execution.retry_authorized_plans()
+    assert not s.terminal.sent
     (p,) = s.execution.plan_batch(Batch("new", "w", "next", (i,), 45))
     assert p.deadline == i.deadline
 

@@ -58,7 +58,7 @@ def setup_collection(tmp_path: Path):
     scene = Scene(tmp_path / "db")
     plugin = ActivityPlugin({"account_id": "test"}, scene.clock)
     terminal = WorkbenchTerminal(scene.db, scene.clock, ManagedSession(plugin, scene.clock))
-    ledger = WorkbenchLedger(scene.db, scene.market, terminal, scene.clock)
+    ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
     ledger.set_fee_rule(RULE)
     unit = ledger.create_unit(UnitConfig("甲", 2, "equal_batch"))
     execution = WorkbenchExecution(
@@ -68,7 +68,7 @@ def setup_collection(tmp_path: Path):
         scene.market,
         terminal,
         scene.clock,
-        collect_account=lambda: collection.collect(),
+        submission_resources=ledger.account_resources,
         account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
     )
     collection = AccountCollection(execution, ledger, terminal)

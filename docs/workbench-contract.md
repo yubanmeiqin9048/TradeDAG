@@ -50,9 +50,9 @@
 - [原单、账本与工作流的事务边界](adr/0004-atomic-workbench-state.md)
 - [不可计算成员与公式输入](adr/0005-incomplete-formula-inputs.md)
 - [共享来源发布与独立轮次消费](adr/0006-shared-source-publications.md)
-- [共享账户证据与固定计划等待](adr/0007-shared-account-evidence.md)
 - [触发入口、轮次和交易批次](adr/0008-trigger-scoped-workflow-runs.md)
 - [已有计划和未决原单的冲突裁决](adr/0009-preserve-existing-trade-plans.md)
+- [按交易需求采集账户事实](adr/0010-demand-driven-account-collection.md)
 - [只有交易命令保留请求身份](adr/0011-idempotency-only-for-trading-commands.md)
 
 安装、更新或开发终端插件时，参见[终端插件安装与开发指南](terminal-plugin-development.md)。

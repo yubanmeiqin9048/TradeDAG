@@ -11,7 +11,7 @@ from typing import Annotated, Literal, Protocol
 from pydantic import ConfigDict, Field, with_config
 
 from .common import PositionKey, Problem, Side
-from .ledger import AccountBaseline, AccountResourceIssue, AccountSnapshot, FeeRule
+from .ledger import AccountBaseline, AccountResourceIssue, FeeRule
 from .workflows import TradeRule
 
 
@@ -195,7 +195,6 @@ class TradingTerminal(Protocol):
     注入的终端边界；不能假设终端幂等。所有调用均在数据库事务外，有限期限。
     """
 
-    def account(self, deadline: datetime) -> AccountSnapshot: ...
     def send(self, order_id: str, plan: Plan, deadline: datetime) -> OrderEvidence: ...
     def query(self, order: Order, deadline: datetime) -> OrderEvidence: ...
     def cancel(self, order: Order, deadline: datetime) -> OrderEvidence: ...

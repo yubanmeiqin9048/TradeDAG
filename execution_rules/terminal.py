@@ -5,15 +5,11 @@
 import re
 from collections import Counter
 from collections.abc import Callable
-from concurrent.futures import Future
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal
-from threading import Lock, Thread
 from typing import Literal
 from uuid import uuid4
-
-from pydantic import TypeAdapter
 
 from app.terminal_api.context import AccountIdentityError, BeforeSendError
 from app.terminal_api.models import (
@@ -44,7 +40,6 @@ from contracts.common import Clock, Problem, Rejected, Security
 from contracts.execution import Fill, Order, OrderEvidence, Plan
 from contracts.ledger import AccountFreeze, AccountHolding, AccountSnapshot
 from contracts.runtime import UnitOfWork
-from storage.account_state import resource_revision
 
 from .evidence import validate_amounts
 from .rules import BEIJING, cancellable, phase_end
@@ -80,10 +75,6 @@ class WorkbenchTerminal:
         self.observation: tuple[datetime, bool] | None = None
         self.submission_permit: Callable[[str, Plan, Callable[[], None]], None] | None = None
         self.account_identity_failed: Callable[[], None] | None = None
-        self._account_lock = Lock()
-        self._account_future: Future[AccountSnapshot] | None = None
-        self._latest: AccountSnapshot | None = None
-        self._generation = 0
         # 会话随启动固定、不热替换，账户绑定核验通过一次后在进程内有效。
         self._bound = False
 
@@ -131,61 +122,6 @@ class WorkbenchTerminal:
                 )
             }
 
-    def account(self, deadline: datetime) -> AccountSnapshot:
-        """
-        合并在途采集并最多复用五秒；各读取者保留自己的截止期限。
-        """
-        budget = min(5.0, (deadline - self.clock.now()).total_seconds())
-        if budget <= 0:
-            raise Rejected(Problem("timeout", "账户读取期限已届满"))
-        with self.uow.read() as tx:
-            revision = resource_revision(tx)
-        with self._account_lock:
-            latest = self._latest
-            now = self.clock.now()
-            if latest is not None and latest.resource_revision == revision and latest.is_fresh(now):
-                return latest
-            if self._account_future is None:
-                future: Future[AccountSnapshot] = Future()
-                self._account_future = future
-                generation = self._generation
-
-                def collect() -> None:
-                    try:
-                        snapshot = self._read_account(now + timedelta(seconds=5), revision)
-                        with self.uow.write() as tx, self._account_lock:
-                            if resource_revision(tx) != revision or generation != self._generation:
-                                raise Rejected(Problem("busy", "账户采集期间资源变化，请重新读取"))
-                            tx.execute(
-                                "INSERT INTO wb_account VALUES(?,?)",
-                                (
-                                    snapshot.account_snapshot_id,
-                                    TypeAdapter(AccountSnapshot).dump_json(snapshot).decode(),
-                                ),
-                            )
-                            self._latest = snapshot
-                        future.set_result(snapshot)
-                    except Exception as exc:  # noqa: BLE001 — 线程边界将原异常交回所有等待者。
-                        future.set_exception(exc)
-                    finally:
-                        with self._account_lock:
-                            self._account_future = None
-
-                Thread(target=collect, name="account-collection", daemon=True).start()
-            future = self._account_future
-        try:
-            return future.result(timeout=budget)
-        except TimeoutError as exc:
-            raise Rejected(Problem("timeout", "等待账户证据超时，原采集继续占用终端槽")) from exc
-
-    def invalidate_account(self) -> None:
-        """
-        重连或明确资源变化后使当前及在途旧证据失效。
-        """
-        with self._account_lock:
-            self._generation += 1
-            self._latest = None
-
     def reconciliation(
         self,
         start: date,
@@ -220,29 +156,10 @@ class WorkbenchTerminal:
         """
         核验本轮账户并转换实测资产；资产字段读取状态由核对者独立记录。
         """
-        return self._account_evidence(evidence, revision, partial=True)
-
-    def _read_account(self, deadline: datetime, revision: int) -> AccountSnapshot:
-        try:
-            evidence = self._session().account(self._call(deadline))
-            return self._account_evidence(evidence, revision)
-        except AccountIdentityError as exc:
-            self.observation = (self.clock.now(), False)
-            raise Rejected(Problem("blocked", "终端原账户或日期核验失败")) from exc
-        except Rejected:
-            self.observation = (self.clock.now(), False)
-            raise
-        except Exception as exc:
-            self.observation = (self.clock.now(), False)
-            raise Rejected(Problem("read_failed", "终端资金、持仓、冻结或原账户核验失败，请检查登录和配置")) from exc
-
-    def _account_evidence(self, evidence: AccountEvidence, revision: int, *, partial: bool = False) -> AccountSnapshot:
         invalid = Rejected(Problem("insufficient_evidence", "账户证据时间、现金、持仓或冻结不一致"))
         session = self._session()
         if not evidence.account_id or evidence.account_id != session.account_id:
             raise Rejected(Problem("blocked", "终端账户身份不一致"))
-        if not partial and (evidence.positions is None or evidence.freezes is None):
-            raise Rejected(Problem("read_failed", "未取得持仓或冻结证据"))
         evidence_freezes = evidence.freezes or ()
         if (
             evidence.observed_at.utcoffset() is None
@@ -386,8 +303,6 @@ class WorkbenchTerminal:
                     dispatch()
 
             proof = self._session().send(self._request(plan, day), self._call(end, order_id, permit_send=permit))
-            if proof.status == SendStatus.REJECTED:
-                self.invalidate_account()
             return self._send_evidence(order_id, day, proof)
         except Exception:  # noqa: BLE001 — 插件异常不能证明未发送。
             return self._e(order_id, day, None, "unknown", "未确认终端发送结果")
@@ -523,7 +438,6 @@ class WorkbenchTerminal:
         proof = self._session().cancel(
             self._request(plan, day), ref, self._call(deadline, allowed=lambda: cancellable(self.clock.now()))
         )
-        self.invalidate_account()
         if proof.status == SendStatus.NOT_SENT:
             raise Rejected(Problem("unsupported", "撤单在发送点之前停止"))
         if proof.status == SendStatus.REJECTED:

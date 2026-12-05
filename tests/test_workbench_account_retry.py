@@ -2,51 +2,46 @@
 通过执行服务验证固定计划等待账户证据；替身仅位于外部终端边界。
 """
 
-from datetime import datetime
 from pathlib import Path
+from sqlite3 import Connection
 
 import pytest
 
 from contracts.common import Problem, Rejected
 from contracts.execution import Batch
-from contracts.ledger import AccountSnapshot
+from contracts.ledger import AccountResources
 from execution_rules.planning import EXPIRED_REASON
-from tests.test_workbench_execution import Books, Scene, Terminal
+from tests.test_workbench_execution import Books, Scene
 
 
-class IntermittentTerminal(Terminal):
+class IntermittentResources:
     unavailable = False
 
-    def account(self, deadline: datetime) -> AccountSnapshot:
+    def __init__(self, scene: Scene) -> None:
+        self.scene = scene
+        scene.execution.submission_resources = self.read
+
+    def read(self, tx: Connection) -> AccountResources:
         if self.unavailable:
-            raise TimeoutError
-        return super().account(deadline)
-
-
-class DeadlineFailureTerminal(Terminal):
-    """账户读取推进到计划截止时间后失败，用于验证失败原因不覆盖过期语义。"""
-
-    def account(self, deadline: datetime) -> AccountSnapshot:
-        self.clock.at = deadline
-        raise TimeoutError
+            raise Rejected(Problem("read_failed", "账户证据暂不可用"))
+        return self.scene.submission_resources(tx)
 
 
 def test_confirmed_plan_waits_for_account_and_submits_once(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "db")
-    terminal = IntermittentTerminal(scene.clock, scene.db)
-    scene.execution.terminal = terminal
+    resources = IntermittentResources(scene)
     (plan,) = scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
-    terminal.unavailable = True
+    resources.unavailable = True
     with pytest.raises(Rejected) as error:
         scene.execution.confirm_plan(plan.plan_id)
     assert error.value.problem.code == "read_failed"
     waiting = scene.execution.get_plan(plan.plan_id)
     assert (waiting.status, waiting.reason) == ("authorized", "等待有效账户证据")
     assert (waiting.shares, waiting.limit_price, waiting.deadline) == (plan.shares, plan.limit_price, plan.deadline)
-    terminal.unavailable = False
-    scene.execution.track_open()
-    scene.execution.track_open()
-    assert len(terminal.sent) == 1
+    resources.unavailable = False
+    scene.execution.retry_authorized_plans()
+    scene.execution.retry_authorized_plans()
+    assert len(scene.terminal.sent) == 1
     submitted = scene.execution.get_plan(plan.plan_id)
     assert (submitted.status, submitted.reason) == ("submitted", None)
 
@@ -54,10 +49,9 @@ def test_confirmed_plan_waits_for_account_and_submits_once(tmp_path: Path) -> No
 @pytest.mark.parametrize("stop", ["authorization", "pause"])
 def test_waiting_plan_rechecks_permission(tmp_path: Path, stop: str) -> None:
     scene = Scene(tmp_path / "db")
-    terminal = IntermittentTerminal(scene.clock, scene.db)
-    scene.execution.terminal = terminal
+    resources = IntermittentResources(scene)
     (plan,) = scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
-    terminal.unavailable = True
+    resources.unavailable = True
     with pytest.raises(Rejected):
         scene.execution.confirm_plan(plan.plan_id)
     if stop == "authorization":
@@ -65,8 +59,8 @@ def test_waiting_plan_rechecks_permission(tmp_path: Path, stop: str) -> None:
     else:
         with scene.db.write() as tx:
             scene.execution.invalidate_unsent(tx, "w", "工作流已暂停")
-    terminal.unavailable = False
-    scene.execution.track_open()
+    resources.unavailable = False
+    scene.execution.retry_authorized_plans()
     expired = scene.execution.get_plan(plan.plan_id)
     assert expired.status == "invalid"
     assert (
@@ -76,29 +70,24 @@ def test_waiting_plan_rechecks_permission(tmp_path: Path, stop: str) -> None:
             "pause": "工作流已暂停",
         }[stop]
     )
-    assert terminal.sent == []
+    assert scene.terminal.sent == []
 
 
-@pytest.mark.parametrize("during_read", [False, True])
-def test_confirming_waiting_plan_at_deadline_keeps_expiry_reason(tmp_path: Path, during_read: bool) -> None:
+def test_confirming_waiting_plan_at_deadline_keeps_expiry_reason(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "db")
-    terminal = IntermittentTerminal(scene.clock, scene.db)
-    scene.execution.terminal = terminal
+    resources = IntermittentResources(scene)
     (plan,) = scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
-    terminal.unavailable = True
+    resources.unavailable = True
     with pytest.raises(Rejected):
         scene.execution.confirm_plan(plan.plan_id)
-    if during_read:
-        scene.execution.terminal = DeadlineFailureTerminal(scene.clock, scene.db)
-    else:
-        scene.clock.at = plan.deadline
+    scene.clock.at = plan.deadline
 
     with pytest.raises(Rejected) as error:
         scene.execution.confirm_plan(plan.plan_id)
     assert error.value.problem.code == "expired"
     expired = scene.execution.get_plan(plan.plan_id)
     assert (expired.status, expired.reason) == ("invalid", EXPIRED_REASON)
-    assert not terminal.sent
+    assert not scene.terminal.sent
 
 
 def test_resource_revision_race_keeps_fixed_plan_retryable(tmp_path: Path) -> None:
@@ -118,5 +107,5 @@ def test_resource_revision_race_keeps_fixed_plan_retryable(tmp_path: Path) -> No
         scene.execution.confirm_plan(plan.plan_id)
     assert scene.execution.get_plan(plan.plan_id).status == "authorized"
     books.busy = False
-    scene.execution.track_open()
+    scene.execution.retry_authorized_plans()
     assert len(scene.terminal.sent) == 1

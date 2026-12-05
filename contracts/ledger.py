@@ -5,7 +5,7 @@ P05 资产归属与账本合同。账户快照是外部证据而非单元余额�
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 from decimal import Decimal
 from sqlite3 import Connection
 from typing import TYPE_CHECKING, Annotated, Literal, Protocol
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 type DifferenceCode = Literal["cash_unavailable", "cash_deficit", "holding_shortfall"]
 
-# 现金类差异只限制买入；卖出按 ADR-0007 不因现金读取失败或现金差异阻断。
+# 现金类差异只限制买入；卖出的证据依赖见 ADR-0010。
 CASH_DIFFERENCES: frozenset[DifferenceCode] = frozenset(("cash_unavailable", "cash_deficit"))
 
 
@@ -184,7 +184,7 @@ class AccountFreeze:
 class AccountSnapshot:
     """
     已采集的账户可用资金和持仓；现金未知时两个金额均为空，卖出可独立使用持仓。
-    resource_revision 是采集前的本地资源版本；预占事务拒绝跨成交或释放的旧证据。
+    resource_revision 是与本轮实测证据核对时纳入的本地资源版本。
     """
 
     account_snapshot_id: str
@@ -192,17 +192,8 @@ class AccountSnapshot:
     available_cash: Decimal | None
     holdings: tuple[AccountHolding, ...]
     frozen_cash: Decimal | None
-    resource_revision: Annotated[int, Field(description="采集前的本地资源版本；成交入账或预占释放后旧版本证据失效")]
+    resource_revision: Annotated[int, Field(description="与本轮实测证据核对时纳入的本地资源版本")]
     order_freezes: tuple[AccountFreeze, ...] = ()
-
-    def is_fresh(self, now: datetime) -> bool:
-        """
-        按北京时间同日、采集至今零到五秒（含端点）判断能否复用。
-        """
-        beijing = timezone(timedelta(hours=8))
-        return self.received_at.astimezone(beijing).date() == now.astimezone(beijing).date() and (
-            0 <= (now - self.received_at).total_seconds() <= 5
-        )
 
 
 @dataclass(frozen=True)
@@ -319,16 +310,12 @@ class Ledger(Protocol):
         ...
 
     def reservations(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Reservation, ...]: ...
-    def available_cash(self, tx: Connection, account: AccountSnapshot) -> Decimal: ...
-    def available_shares(self, tx: Connection, account: AccountSnapshot, security: Security) -> int: ...
     def context(
         self, tx: Connection, position: PositionKey, as_of: date, last: Decimal | None, *, need_held_days: bool = True
     ) -> PositionContext: ...
     def fee_rule(self, tx: Connection) -> FeeRule: ...
     def cumulative_fee(self, rule: FeeRule, side: Literal["buy", "sell"], amount: Decimal) -> Decimal: ...
-    def reserve(
-        self, tx: Connection, order_id: str, plan: Plan, account: AccountSnapshot | AccountResources
-    ) -> Reservation: ...
+    def reserve(self, tx: Connection, order_id: str, plan: Plan, account: AccountResources) -> Reservation: ...
     def check_reserved_submission(self, tx: Connection, order_id: str, plan: Plan) -> AccountResources: ...
     def apply_fill(
         self, tx: Connection, plan: Plan, fill: Fill, previous_shares: int, previous_amount: Decimal

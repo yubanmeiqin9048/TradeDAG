@@ -70,7 +70,7 @@ def test_manual_buy_spends_unassigned_then_unreserved_cash(desk) -> None:
     )
     with db.write() as tx:
         ledger.establish_external_baseline(tx, facts.snapshot)
-        ledger.reserve(tx, "pending", plan(a), facts.snapshot)
+        ledger.reserve(tx, "pending", plan(a), ledger.account_resources(tx))
         result = ledger.apply_external_fill(tx, fill)
         assert sum(x.amount for x in result) == 3000
         assert sum(x.calculated_fee for x in result) == 6

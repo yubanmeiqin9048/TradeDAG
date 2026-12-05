@@ -5,7 +5,7 @@
 import json
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 from sqlite3 import Connection
 from uuid import uuid4
@@ -14,7 +14,7 @@ from pydantic import TypeAdapter
 
 from contracts.common import Clock, Problem, Rejected, Security, market_for
 from contracts.data import MarketData
-from contracts.execution import Plan, PlanResources, TradingTerminal
+from contracts.execution import Plan, PlanResources
 from contracts.ledger import (
     AccountBaseline,
     AccountHolding,
@@ -51,7 +51,7 @@ def _check_config(config: UnitConfig) -> None:
 
 class WorkbenchLedger(ExternalSettlement):
     """
-    账户证据与日历由组装方注入；构造时不访问终端或数据库。
+    日历由组装方注入；构造时不访问数据库。
     管理命令直接写入，不保存请求收据：创建类重试至多多出可见的重复资源，
     归属确认按预览身份天然幂等。
     """
@@ -60,14 +60,12 @@ class WorkbenchLedger(ExternalSettlement):
         self,
         uow: UnitOfWork,
         market: MarketData,
-        terminal: TradingTerminal,
         clock: Clock,
         *,
         unit_references: Callable[[Connection, str], tuple[str, ...]] | None = None,
     ) -> None:
         self.uow = uow
         self.market = market
-        self.terminal = terminal
         self.clock = clock
         self.unit_references = unit_references
         self.reconcile_account: Callable[[], AccountReconciliation] | None = None
@@ -151,10 +149,6 @@ class WorkbenchLedger(ExternalSettlement):
             tx.execute("UPDATE wb_unit SET archived=1 WHERE id=?", (unit_id,))
             return self.get_unit(tx, unit_id)
 
-    def _capture(self) -> AccountSnapshot:
-        # 终端适配层已将插件异常和超时统一转为 Rejected。
-        return self.terminal.account(self.clock.now() + timedelta(seconds=5))
-
     def _assets(self, tx: Connection, account: AccountSnapshot) -> tuple[Unassigned, dict[str, list[UnitBlocker]]]:
         cash, sellable = self._resources(tx, account)
         units = self.units(tx, ())
@@ -206,10 +200,13 @@ class WorkbenchLedger(ExternalSettlement):
             ),
         )
 
-    def _observe(self, tx: Connection, snapshot: AccountSnapshot) -> Unassigned:
+    def save_reconciled_account(self, tx: Connection, snapshot: AccountSnapshot) -> None:
+        """
+        在核对事务内保存实测快照和最新账本差异。
+        """
         if snapshot.resource_revision != resource_revision(tx):
             raise Rejected(Problem("busy", "账户证据之后有资源变化，请重新读取"))
-        assets, differences = self._assets(tx, snapshot)
+        _, differences = self._assets(tx, snapshot)
         latest = tx.execute("SELECT snapshot FROM wb_account ORDER BY rowid DESC LIMIT 1").fetchone()
         if latest and TypeAdapter(AccountSnapshot).validate_json(latest[0]).received_at > snapshot.received_at:
             raise Rejected(Problem("busy", "账户证据早于已核对的快照，请重新读取"))
@@ -219,16 +216,6 @@ class WorkbenchLedger(ExternalSettlement):
         if not row:
             tx.execute("INSERT INTO wb_account VALUES(?,?)", (snapshot.account_snapshot_id, _json(snapshot)))
         self._store_differences(tx, differences)
-        return assets
-
-    def account_snapshot(self) -> AccountSnapshot:
-        """
-        在事务外取得账户证据后保存，以供归属表单按身份追查。
-        """
-        snapshot = self._capture()
-        with self.uow.write() as tx:
-            self._observe(tx, snapshot)
-        return snapshot
 
     def latest_account(self) -> AccountSnapshot:
         """
@@ -415,12 +402,6 @@ class WorkbenchLedger(ExternalSettlement):
                 sellable[security] += quantity
         return cash, {s: AccountHolding(s, total, sellable[s]) for s, total in shares.items()}
 
-    def save_reconciled_account(self, tx: Connection, snapshot: AccountSnapshot) -> None:
-        """
-        在核对事务内保存实测快照和最新账本差异。
-        """
-        self._observe(tx, snapshot)
-
     def save_account_baseline(self, tx: Connection, baseline: AccountBaseline) -> None:
         """
         与本轮已覆盖活动、实测快照及最新账本一并提交推算基准。
@@ -502,21 +483,6 @@ class WorkbenchLedger(ExternalSettlement):
             holdings=tuple(holdings),
             differences=tuple(sorted(differences)),
         )
-
-    def reconcile_differences(self, tx: Connection, account: AccountSnapshot) -> None:
-        """
-        成交归属完成后按同事务最新账本重算差异，解除已经配平的旧单元阻断。
-        """
-        _, differences = self._assets(tx, account)
-        self._store_differences(tx, differences)
-
-    def unassigned_assets(self) -> Unassigned:
-        """
-        对新取得的账户快照与所有单元作差，不按外部余额改写单元现金。
-        """
-        snapshot = self._capture()
-        with self.uow.write() as tx:
-            return self._observe(tx, snapshot)
 
     def _check_allocation(self, tx: Connection, assets: Unassigned, request: Allocation, *, day: date) -> None:
         unit = self.get_unit(tx, request.unit_id)
@@ -686,17 +652,13 @@ class WorkbenchLedger(ExternalSettlement):
             )
         return rule
 
-    def reserve(
-        self, tx: Connection, order_id: str, plan: Plan, account: AccountResources | AccountSnapshot
-    ) -> Reservation:
+    def reserve(self, tx: Connection, order_id: str, plan: Plan, account: AccountResources) -> Reservation:
         """
         在发送方事务中按最新账本重验资产约束，再按本地原单身份预占，不自行提交。
         计划的价格、数量、证券和预估费用已在规划时固定，调用方保证同一计划只预占一次。
         """
         pos = plan.position
         key = pos.unit_id
-        if isinstance(account, AccountSnapshot):
-            self._observe(tx, account)
         cash, shares = self._check_submission(tx, plan, account)
         rid = uuid4().hex
         tx.execute(
@@ -723,7 +685,7 @@ class WorkbenchLedger(ExternalSettlement):
         self,
         tx: Connection,
         plan: Plan,
-        account: AccountResources | AccountSnapshot,
+        account: AccountResources,
         *,
         order_id: str | None = None,
     ) -> tuple[Decimal, int]:
@@ -746,20 +708,14 @@ class WorkbenchLedger(ExternalSettlement):
             if holding or any(r.position == pos for r in rs) or quota >= unit.config.max_holdings:
                 raise Rejected(Problem("blocked", "不得加仓或超过单元持股名额"))
             cash = amount + plan.estimated_fee
-            available_cash = (
-                self.available_cash(tx, account) if isinstance(account, AccountSnapshot) else account.available_cash
-            )
+            available_cash = account.available_cash
             if available_cash is None:
                 raise Rejected(Problem("read_failed", "买入等待有效现金证据"))
             if min(unit.cash - unit.reserved_cash + (own.cash if own else ZERO), available_cash) < cash:
                 raise Rejected(Problem("insufficient_assets", "单元或账户可用现金不足"))
         else:
             shares = plan.shares
-            available_shares = (
-                self.available_shares(tx, account, pos.security)
-                if isinstance(account, AccountSnapshot)
-                else next((h.sellable_shares for h in account.holdings if h.security == pos.security), 0)
-            )
+            available_shares = next((h.sellable_shares for h in account.holdings if h.security == pos.security), 0)
             if available_shares is None:
                 raise Rejected(Problem("read_failed", "卖出等待有效证券证据"))
             if not holding or min(holding.sellable_shares + (own.shares if own else 0), available_shares) < shares:

@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from app.terminal_plugins import TerminalPlugins
-from contracts.common import Rejected
 from contracts.execution import Batch
 from contracts.ledger import UnitConfig
 from execution_rules import WorkbenchExecution
@@ -33,7 +32,7 @@ def _services(
 
     plugins = TerminalPlugins(Settings(scene.db), scene.db, scene.clock, plugins=(Plugin,) if available else ())
     try:
-        ledger = WorkbenchLedger(scene.db, scene.market, plugins.terminal, scene.clock)
+        ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
         execution = WorkbenchExecution(
             scene.db,
             scene.gate,
@@ -41,7 +40,7 @@ def _services(
             scene.market,
             plugins.terminal,
             scene.clock,
-            collect_account=lambda: collection.collect(),
+            submission_resources=ledger.account_resources,
             account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
         )
         collection = AccountCollection(execution, ledger, plugins.terminal)
@@ -76,23 +75,20 @@ def test_configuration_reconnects_and_preserves_unit_after_restart(terminal_setu
         allocate(ledger, unit.unit_id, 2005)
         with scene.db.read() as tx:
             before = ledger.get_unit(tx, unit.unit_id)
-    with _services(scene, control) as (plugins, ledger, _, _):
+    with _services(scene, control) as (plugins, ledger, _, collection):
         assert plugins.view().configuration.model_dump() == {
             "plugin_id": "xiadan",
             "values": {"path": str(scene.db.directory.parent / "xiadan.exe"), "account_id": "test"},
         }
         control.identity = lambda ctx: (_ for _ in ()).throw(RuntimeError("尚未登录"))
-        with pytest.raises(Rejected) as rejected:
-            plugins.connect()
-        assert rejected.value.problem.code == "read_failed"
+        assert collection.reconnect().checks.identity.state == "unverified"
         control.identity = lambda ctx: "test"
-        assert plugins.connect().state == "available"
+        assert collection.reconnect().complete
+        assert plugins.view().state == "available"
         with scene.db.read() as tx:
             assert ledger.get_unit(tx, unit.unit_id) == before
         control.identity = lambda ctx: "other"
-        with pytest.raises(Rejected) as rejected:
-            plugins.connect()
-        assert rejected.value.problem.code == "blocked"
+        assert not collection.reconnect().complete
         assert control.commands == []
 
 
@@ -121,15 +117,15 @@ def test_unknown_send_preserves_reservation_through_reconnect_and_missing_plugin
         with scene.db.read() as tx:
             reserves = ledger.reservations(tx, ())
         assert reserves
-        assert plugins.connect().state == "available"
+        assert collection.reconnect().complete
+        assert plugins.view().state == "available"
         assert execution.confirm_plan(plan.plan_id).order_id == order.order_id
         with scene.db.read() as tx:
             assert ledger.reservations(tx, ()) == reserves
     for available in (False, True):
-        with _services(scene, control, available=available) as (plugins, ledger, execution, _):
-            assert (plugins.connect() if available else plugins.view()).state == (
-                "available" if available else "limited"
-            )
+        with _services(scene, control, available=available) as (plugins, ledger, execution, collection):
+            assert collection.reconnect().complete == available
+            assert plugins.view().state == ("available" if available else "limited")
             with scene.db.read() as tx:
                 assert ledger.reservations(tx, ()) == reserves
             assert execution.get_order(order.order_id).termination == "unknown"

@@ -36,9 +36,10 @@ def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Pa
         scene.market,
         terminal,
         scene.clock,
-        collect_account=lambda: (),
+        submission_resources=scene.submission_resources,
         account_submission_check=lambda tx, plan: None,
     )
+    terminal.activity(scene.clock.at.date(), scene.clock.at.date(), scene.clock.at.replace(minute=1))
     (p,) = ex.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
     o = ex.confirm_plan(p.plan_id)
     assert control.commands == ["buy 600001 10.00 5900 -notip"]
@@ -94,9 +95,10 @@ def test_matching_contract_from_different_account_is_not_evidence(tmp_path: Path
         scene.market,
         terminal,
         scene.clock,
-        collect_account=lambda: (),
+        submission_resources=scene.submission_resources,
         account_submission_check=lambda tx, plan: None,
     )
+    terminal.activity(scene.clock.at.date(), scene.clock.at.date(), scene.clock.at.replace(minute=1))
     (p,) = ex.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
     o = ex.confirm_plan(p.plan_id)
     control.orders += (
@@ -127,7 +129,7 @@ def test_matching_contract_from_different_account_is_not_evidence(tmp_path: Path
         scene.market,
         rebound,
         scene.clock,
-        collect_account=lambda: (),
+        submission_resources=scene.submission_resources,
         account_submission_check=lambda tx, plan: None,
     )
     observed = reopened.query_order(o.order_id)
@@ -143,7 +145,7 @@ def original(tmp_path):
         scene.clock,
         ManagedSession(OfflinePlugin({"account_id": "test"}, scene.clock, control=control), scene.clock),
     )
-    ledger = WorkbenchLedger(scene.db, scene.market, terminal, scene.clock)
+    ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
     ex = WorkbenchExecution(
         scene.db,
         scene.gate,
@@ -151,17 +153,17 @@ def original(tmp_path):
         scene.market,
         terminal,
         scene.clock,
-        collect_account=lambda: (),
-        account_submission_check=lambda tx, plan: None,
+        submission_resources=ledger.account_resources,
+        account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
     )
     collection = AccountCollection(ex, ledger, terminal)
     ledger.reconcile_account = collection.reconcile
     ledger.require_account_allocation = collection.require_allocation
     unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"))
     ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(0)))
-    alloc = Allocation(
-        unit_id=unit.unit_id, account_snapshot_id=ledger.account_snapshot().account_snapshot_id, cash=D(2005), lots=()
-    )
+    snapshot = collection.reconcile().snapshot
+    assert snapshot is not None
+    alloc = Allocation(unit_id=unit.unit_id, account_snapshot_id=snapshot.account_snapshot_id, cash=D(2005), lots=())
     ledger.confirm_allocation(ledger.preview_allocation(alloc).allocation_id)
     i = scene.intent("600001", "n", 1)
     (p,) = ex.plan_batch(Batch("b", "w", "r", (replace(i, position=replace(i.position, unit_id=unit.unit_id)),)))
@@ -294,7 +296,6 @@ def test_account_boundary_rejects_inconsistent_plugin_facts(original, monkeypatc
     from datetime import timedelta
 
     from app.terminal_api.plugin import OrderFreeze
-    from contracts.common import Rejected
 
     scene, control, ledger, *_ = original
     scene.clock.at += timedelta(seconds=6)
@@ -322,9 +323,9 @@ def test_account_boundary_rejects_inconsistent_plugin_facts(original, monkeypatc
             "account",
             lambda self, context: replace(account(self, context), freezes=(OrderFreeze(frozen, D(0), 100),)),
         )
-    with pytest.raises(Rejected) as rejected:
-        ledger.account_snapshot()
-    assert rejected.value.problem.code == "insufficient_evidence"
+    assert ledger.reconcile_account is not None
+    result = ledger.reconcile_account()
+    assert result.checks.holdings.reason == "账户证据时间、现金、持仓或冻结不一致"
 
 
 def test_cancelled_remainder_uses_final_quantity_money_and_deduplicated_details(original):
@@ -380,42 +381,3 @@ def test_late_detail_cannot_close_order_against_known_cumulative_money(original)
     with scene.db.read() as tx:
         u = ledger.get_unit(tx, unit.unit_id)
         assert (u.cash, u.reserved_cash, ledger.positions(tx, ())[0].shares) == (1100, 1000, 100)
-
-
-def test_concurrent_account_wait_consumes_its_own_deadline(tmp_path):
-    from concurrent.futures import ThreadPoolExecutor
-    from contextlib import suppress
-    from datetime import timedelta
-    from threading import Event
-    from time import monotonic
-
-    from app.host import SystemClock
-    from contracts.common import Rejected
-
-    scene = Scene(tmp_path / "db")
-    clock = SystemClock()
-    entered, release = Event(), Event()
-
-    class WaitingControl(Control):
-        def identity(self, context):
-            entered.set()
-            assert release.wait(2)
-            return "test"
-
-    control = WaitingControl(scene.clock)
-    terminal = WorkbenchTerminal(
-        scene.db, clock, ManagedSession(OfflinePlugin({"account_id": "test"}, clock, control=control), clock)
-    )
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        first = pool.submit(terminal.account, clock.now() + timedelta(seconds=1))
-        assert entered.wait(1)
-        started = monotonic()
-        try:
-            with pytest.raises(Rejected):
-                terminal.account(clock.now() + timedelta(seconds=0.02))
-            assert monotonic() - started < 0.3
-        finally:
-            release.set()
-            with suppress(Rejected):
-                first.result()
-            terminal.close()
