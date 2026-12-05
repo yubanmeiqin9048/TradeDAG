@@ -26,7 +26,7 @@ from tests.test_workbench_ledger import RULE, allocate
 @contextmanager
 def _services(
     scene: Scene, control: Control, *, available: bool = True
-) -> Generator[tuple[TerminalPlugins, WorkbenchLedger, WorkbenchExecution]]:
+) -> Generator[tuple[TerminalPlugins, WorkbenchLedger, WorkbenchExecution, AccountCollection]]:
     class Plugin(OfflinePlugin):
         def __init__(self, config, clock):
             super().__init__(config, clock, control=control)
@@ -46,7 +46,7 @@ def _services(
         )
         collection = AccountCollection(execution, ledger, plugins.terminal)
         execution.recover()
-        yield plugins, ledger, execution
+        yield plugins, ledger, execution, collection
     finally:
         plugins.terminal.close()
 
@@ -69,12 +69,12 @@ def test_configuration_reconnects_and_preserves_unit_after_restart(terminal_setu
     重启后仍核验账户身份，重连不能改写既有交易单元。
     """
     scene, control = terminal_setup
-    with _services(scene, control) as (_, ledger, _):
+    with _services(scene, control) as (_, ledger, _, _):
         unit = ledger.create_unit(UnitConfig("原单元", 2, "equal_batch"))
         allocate(ledger, unit.unit_id, 2005)
         with scene.db.read() as tx:
             before = ledger.get_unit(tx, unit.unit_id)
-    with _services(scene, control) as (plugins, ledger, _):
+    with _services(scene, control) as (plugins, ledger, _, _):
         assert plugins.view().configuration.model_dump() == {
             "plugin_id": "xiadan",
             "values": {"path": str(scene.db.directory.parent / "xiadan.exe"), "account_id": "test"},
@@ -99,13 +99,14 @@ def test_unknown_send_preserves_reservation_through_reconnect_and_missing_plugin
     已发送但无回报的原单在重连、缺插件和再次打开后仍保留占用，不重发。
     """
     scene, control = terminal_setup
-    with _services(scene, control) as (plugins, ledger, execution):
+    with _services(scene, control) as (plugins, ledger, execution, collection):
         unit = ledger.create_unit(UnitConfig("原单元", 2, "equal_batch"))
         ledger.set_fee_rule(RULE)
         allocate(ledger, unit.unit_id, 6000)
         intent = scene.intent("600001", "buy", 0)
         intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
         (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
+        assert collection.reconcile().complete
         send = control.send
 
         def lost_reply(command, context):
@@ -123,7 +124,7 @@ def test_unknown_send_preserves_reservation_through_reconnect_and_missing_plugin
         with scene.db.read() as tx:
             assert ledger.reservations(tx, ()) == reserves
     for available in (False, True):
-        with _services(scene, control, available=available) as (plugins, ledger, execution):
+        with _services(scene, control, available=available) as (plugins, ledger, execution, _):
             assert (plugins.connect() if available else plugins.view()).state == (
                 "available" if available else "limited"
             )

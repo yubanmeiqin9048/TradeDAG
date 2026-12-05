@@ -76,6 +76,7 @@ class WorkbenchTerminal:
     def __init__(self, uow: UnitOfWork, clock: Clock, session: TerminalSession | None = None) -> None:
         self.uow, self.clock, self.session = uow, clock, session
         self.observation: tuple[datetime, bool] | None = None
+        self.submission_basis_available: Callable[[], bool] | None = None
         self._account_lock = Lock()
         self._account_future: Future[AccountSnapshot] | None = None
         self._latest: AccountSnapshot | None = None
@@ -350,7 +351,9 @@ class WorkbenchTerminal:
         except Rejected:
             return self._e(order_id, day, None, "not_sent", "原账户绑定或发送时段未通过，未发送")
         try:
-            proof = self._session().send(self._request(plan, day), self._call(end, order_id))
+            proof = self._session().send(
+                self._request(plan, day), self._call(end, order_id, self.submission_basis_available)
+            )
             if proof.status == SendStatus.REJECTED:
                 self.invalidate_account()
             return self._send_evidence(order_id, day, proof)

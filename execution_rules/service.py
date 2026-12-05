@@ -126,8 +126,8 @@ class WorkbenchExecution(Planner):
         if now >= p.deadline:
             raise Rejected(Problem("expired", EXPIRED_REASON))
         batch = BATCHES.get(tx, p.batch_id)
-        self.account_submission_check(tx, p)
         self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
+        self.account_submission_check(tx, p)
         if not account.is_fresh(now):
             raise Rejected(Problem("read_failed", "等待同日五秒内的账户证据"))
         phase_end(now, p.rule)
@@ -161,6 +161,10 @@ class WorkbenchExecution(Planner):
                 with self.uow.read() as tx:
                     batch = BATCHES.get(tx, p.batch_id)
                     self.gate.require_submission(tx, batch.workflow_id, batch.run_id, self.clock.now())
+            waiting_for_account = True
+            with self.uow.read() as tx:
+                self.account_submission_check(tx, p)
+            waiting_for_account = False
             data = self._market_inputs(p.position.security, p.deadline)
             waiting_for_account = True
             account = self.terminal.account(p.deadline)
@@ -372,15 +376,11 @@ class WorkbenchExecution(Planner):
                     raise
         return results
 
-    def recover(self) -> tuple[Order, ...]:
+    def recover(self) -> None:
         """
-        重启失效所有未发计划，保留既有原单和占用；只查原单，不补发旧命令。
+        重启失效所有未发计划，保留既有原单和占用，供启动账户核对恢复证据。
         """
         with self.uow.write() as tx:
             for status in ("pending", "authorized"):
                 for p in PLANS.select(tx, status=status):
                     PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason="重启后原计划失效"))
-            pending = any(o.reconciliation != "reconciled" for o in ORDERS.select(tx))
-        if not pending:
-            return ()
-        return self.track_open()

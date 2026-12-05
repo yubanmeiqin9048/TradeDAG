@@ -55,9 +55,13 @@ def test_refresh_persists_resource_basis_and_plain_reads_use_it(tmp_path: Path) 
         assert Decimal(projected["available_cash"]) == 60000
         assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 50000
         assert scene.call("GET", "account") == snapshot
-    with scene.open():
-        assert scene.call("GET", "account/resources") == projected
     assert len(terminal_reads) == reads_after_refresh
+    with scene.open():
+        reopened = scene.call("POST", "terminal/connect")
+        assert reopened["state"] == "available"
+        saved = scene.call("GET", "account/resources")
+        assert saved["baseline"] == projected["baseline"] and saved["available_cash"] is None
+        assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 50000
 
 
 def test_projected_cash_merges_measured_freeze_and_applies_late_fill_and_release_once(tmp_path: Path) -> None:

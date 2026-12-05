@@ -132,7 +132,7 @@ def test_incomplete_history_cannot_advance_coverage_after_restart(tmp_path: Path
 
 def test_unknown_submission_cannot_be_reclassified_as_manual(tmp_path: Path) -> None:
     scene, plugin, ledger, execution, collection, unit = setup_collection(tmp_path)
-    collection.collect()
+    assert collection.reconcile().complete
     intent = scene.intent("600001", "n", 0)
     intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
     (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
@@ -177,7 +177,7 @@ def test_contradiction_after_reconciliation_blocks_only_affected_assets(tmp_path
     已核清原单又报出矛盾成交时不入账、不挂全局阻断；真实持仓偏差由资产核对按证券和现金阻断。
     """
     scene, plugin, ledger, execution, collection, unit = setup_collection(tmp_path)
-    collection.collect()
+    assert collection.reconcile().complete
     intent = scene.intent("600001", "n", 0)
     intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
     (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
@@ -238,12 +238,12 @@ def test_cash_blocker_recovers_without_a_new_fill(tmp_path: Path) -> None:
     (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
     plugin.cash_available = False
     restarted = AccountCollection(execution, ledger, collection.terminal)
-    restarted.collect()
+    assert not restarted.reconcile().complete
     with scene.db.read() as tx, pytest.raises(Rejected):
         restarted.require_submission(tx, plan)
     plugin.cash_available = True
     scene.clock.at += timedelta(seconds=6)
-    restarted.collect()
+    assert restarted.reconcile().complete
     with scene.db.read() as tx:
         restarted.require_submission(tx, plan)
 

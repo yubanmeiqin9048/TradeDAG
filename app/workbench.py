@@ -68,5 +68,7 @@ def assemble(
     )
     collection = AccountCollection(execution, ledger, terminal)
     ledger.reconcile_account = collection.reconcile
+    ledger.require_account_allocation = collection.require_allocation
+    terminal.submission_basis_available = lambda: collection.basis_wait_reason(clock.now()) is None
     workflows = WorkflowService(uow, sources, market, formulas, ledger, execution, clock)
     return Workbench(workflows, formulas, ledger, execution, collection, sources, market)

@@ -71,6 +71,7 @@ class WorkbenchLedger(ExternalSettlement):
         self.clock = clock
         self.unit_references = unit_references
         self.reconcile_account: Callable[[], AccountReconciliation] | None = None
+        self.require_account_allocation: Callable[[Connection, AccountReconciliation], None] | None = None
 
     def units(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
         """

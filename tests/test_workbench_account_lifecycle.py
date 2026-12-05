@@ -1,0 +1,288 @@
+"""
+通过正式工作台 HTTP 装配验证账户核对的生命周期与准入。
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from threading import Event
+from time import monotonic, sleep
+from typing import Any
+
+import httpx2
+
+from app.terminal_api.context import CommandContext
+from app.terminal_api.plugin import ActivityEvidence, Clock, ConfigValue, ReconciliationEvidence
+from tests.terminal_fake import OfflinePlugin, order_fact
+from tests.test_workbench_data import payload
+from tests.test_workbench_journeys import Scene, source, trade
+
+
+def _reconciliation(scene: Scene, day: str) -> dict[str, Any]:
+    end = monotonic() + 2
+    while monotonic() < end:
+        result = scene.call("GET", "account/reconciliation")
+        if result and result["covered_through"] == day and result["complete"]:
+            return result
+        sleep(0.01)
+    raise AssertionError(f"未完成 {day} 的账户核对")
+
+
+def test_idle_startup_completes_account_reconciliation_after_nine(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.clock.at = datetime.fromisoformat("2026-11-20T11:00:00+08:00")
+    started = Event()
+
+    class RecordingPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            started.set()
+            return super().reconciliation(start_date, end_date, context)
+
+    scene.plugin = RecordingPlugin
+    with scene.open() as s:
+        assert started.wait(1), "空闲工作台启动应立即请求完整核对"
+        _reconciliation(s, "2026-11-20")
+
+
+def test_each_reconnect_reconciles_and_daily_uses_beijing_calendar(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.clock.at = datetime.fromisoformat("2026-11-20T00:59:00+00:00")
+    rounds: list[tuple[str, str]] = []
+
+    class RecordingPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            rounds.append((start_date.isoformat(), end_date.isoformat()))
+            return super().reconciliation(start_date, end_date, context)
+
+    def advance(s: Scene, at: str) -> None:
+        scene.clock.at = datetime.fromisoformat(at)
+        end = monotonic() + 2
+        while monotonic() < end:
+            row = next(r for r in s.call("GET", "status") if r["service"] == "scheduler")
+            if row["checked_at"] and datetime.fromisoformat(row["checked_at"]) == scene.clock.at:
+                return
+            sleep(0.01)
+        raise AssertionError("后台调度未观察到新的时钟")
+
+    scene.plugin = RecordingPlugin
+    with scene.open() as s:
+        initial = _reconciliation(s, "2026-11-20")
+        advance(s, "2026-11-20T01:00:00+00:00")
+        assert s.call("GET", "account/reconciliation") == initial
+        for _ in range(2):
+            s.call("POST", "terminal/connect")
+            result = _reconciliation(s, "2026-11-20")
+            assert result["snapshot"]["account_snapshot_id"] != initial["snapshot"]["account_snapshot_id"]
+            initial = result
+        advance(s, "2026-11-21T01:00:00+00:00")
+        assert s.call("GET", "account/reconciliation") == initial
+        advance(s, "2026-11-23T00:59:59+00:00")
+        assert s.call("GET", "account/reconciliation") == initial
+        advance(s, "2026-11-23T01:00:00+00:00")
+        _reconciliation(s, "2026-11-23")
+        assert rounds == [("2026-11-20", "2026-11-20")] * 3 + [("2026-11-20", "2026-11-23")]
+
+
+def test_cross_day_failed_full_round_keeps_fixed_plan_until_recovery(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    available = True
+
+    class IntermittentPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            result = super().reconciliation(start_date, end_date, context)
+            return result if available else replace(result, account=None)
+
+    def source_for_today(request: httpx2.Request) -> httpx2.Response:
+        response = payload(scene.auction_codes)
+        response["data"]["trading_date"] = request.url.params["date"]
+        return httpx2.Response(200, json=response)
+
+    scene.plugin = IntermittentPlugin
+    scene.source = source_for_today
+    with scene.open() as s:
+        _reconciliation(s, "2026-11-20")
+        unit = s.setup_unit("跨日恢复", 6000)
+        graph = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
+        available = False
+        scene.clock.at += timedelta(days=3)
+        run = s.run(*graph)
+        (pending,) = s.call("GET", f"plans?run_id={run}")["items"]
+        path = f"plans/{pending['plan_id']}"
+        before = s.call("GET", path + "/resources")
+        assert before["account_baseline"]["covered_through"] == "2026-11-20"
+        assert before["account_available_cash"] is None
+        assert s.http.post(path + "/confirm", headers={"Idempotency-Key": "await-basis"}).status_code == 503
+        held = s.call("GET", path)
+        assert held["status"] == "authorized" and held["deadline"] == pending["deadline"]
+        assert s.call("GET", f"units/{unit}")["cash"] == "6000"
+        assert s.call("GET", "orders")["total"] == 0 and scene.window.commands == []
+        available = True
+        scene.clock.at += timedelta(seconds=6)
+        _reconciliation(s, "2026-11-23")
+        order = s.call("POST", path + "/confirm")
+        assert order["plan_id"] == pending["plan_id"] and len(scene.window.commands) == 1
+
+
+def test_reconnect_after_capture_started_requires_new_round_and_blocks_admission(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    block_refresh, found_old, release_old, found_new, release_new = (Event() for _ in range(5))
+
+    class PausedPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            if block_refresh.is_set():
+                block_refresh.clear()
+                found_old.set()
+                assert release_old.wait(3)
+            elif found_old.is_set() and not found_new.is_set():
+                found_new.set()
+                assert release_new.wait(3)
+            return super().reconciliation(start_date, end_date, context)
+
+    scene.plugin = PausedPlugin
+    with scene.open() as s, ThreadPoolExecutor(max_workers=2) as pool:
+        initial = _reconciliation(s, "2026-11-20")
+        unit = s.setup_unit("重连准入", 6000)
+        run = s.run(*s.graph({"s": source("auction_long"), "b": trade(unit)}, [("s", "b")]))
+        (plan,) = s.call("GET", f"plans?run_id={run}")["items"]
+        path = f"plans/{plan['plan_id']}/confirm"
+        block_refresh.set()
+        refresh = pool.submit(s.call, "POST", "account/refresh")
+        try:
+            assert found_old.wait(2)
+            reconnect = pool.submit(s.call, "POST", "terminal/connect")
+            deadline = monotonic() + 2
+            while monotonic() < deadline:
+                status = next(r for r in s.call("GET", "status") if r["service"] == "reconciliation")
+                if status["state"] == "limited" and "重连" in (status["reason"] or ""):
+                    break
+                sleep(0.01)
+            else:
+                raise AssertionError("工作台未登记新的连接核对需求")
+            release_old.set()
+            assert found_new.wait(2)
+            refused = s.http.post(path, headers={"Idempotency-Key": "reconnect-blocked"})
+            assert refused.status_code == 503 and "重连" in refused.json()["message"]
+            assert scene.window.commands == []
+        finally:
+            release_old.set()
+            release_new.set()
+        assert refresh.result()["complete"]
+        assert reconnect.result()["state"] == "available"
+        assert _reconciliation(s, "2026-11-20")["snapshot"] != initial["snapshot"]
+        assert s.call("POST", path)["plan_id"] == plan["plan_id"]
+        assert len(scene.window.commands) == 1
+
+
+def test_incomplete_history_waits_for_evidence_and_keeps_successful_coverage(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    ranges: list[tuple[str, str]] = []
+    missing = False
+
+    class HistoryPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
+            ranges.append((start_date.isoformat(), end_date.isoformat()))
+            evidence = super().activity(start_date, end_date, context)
+            return replace(evidence, complete=False, reason="历史委托缺页，须补充证据") if missing else evidence
+
+    scene.plugin = HistoryPlugin
+    with scene.open() as s:
+        _reconciliation(s, "2026-11-20")
+    scene.clock.at += timedelta(days=3)
+    missing = True
+    with scene.open() as s:
+        end = monotonic() + 2
+        while monotonic() < end:
+            failure = s.call("GET", "account/reconciliation")
+            if failure and not failure["complete"]:
+                break
+            sleep(0.01)
+        else:
+            raise AssertionError("历史缺页未进入待处理")
+        assert failure["covered_through"] == "2026-11-20"
+        assert failure["checks"]["activity"]["reason"] == "历史委托缺页，须补充证据"
+
+        scene.clock.at += timedelta(minutes=1)
+        end = monotonic() + 2
+        while monotonic() < end:
+            status = next(r for r in s.call("GET", "status") if r["service"] == "scheduler")
+            if status["checked_at"] and datetime.fromisoformat(status["checked_at"]) == scene.clock.at:
+                break
+            sleep(0.01)
+        assert ranges == [("2026-11-20", "2026-11-20"), ("2026-11-20", "2026-11-23")]
+        missing = False
+        assert s.call("POST", "account/refresh")["complete"]
+        assert ranges[-1] == ("2026-11-20", "2026-11-23")
+
+
+def test_startup_reconciles_existing_order_even_when_assets_fail(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    assets_available = True
+
+    class TrackingPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            result = super().reconciliation(start_date, end_date, context)
+            return result if assets_available else replace(result, account=None)
+
+    scene.plugin = TrackingPlugin
+    with scene.open() as s:
+        _reconciliation(s, "2026-11-20")
+        unit = s.setup_unit("保留原单", 6000)
+        run = s.run(*s.graph({"s": source("auction_long"), "b": trade(unit)}, [("s", "b")]))
+        (plan,) = s.call("GET", f"plans?run_id={run}")["items"]
+        order = s.call("POST", f"plans/{plan['plan_id']}/confirm")
+        assert order["reconciliation"] == "tracking"
+        (reservation,) = s.call("GET", f"reservations?order_id={order['order_id']}")["items"]
+        assert reservation["status"] == "active"
+    scene.clock.at += timedelta(days=3)
+    assets_available = False
+    scene.window.orders = (
+        order_fact(
+            "000001",
+            "SZ",
+            "买入",
+            order["external_order_id"],
+            "20261120",
+            quantity=plan["shares"],
+            filled=0,
+            price=plan["limit_price"],
+            status="已撤",
+            cancelled=plan["shares"],
+            amount=0,
+        ),
+    )
+    with scene.open() as s:
+        end = monotonic() + 2
+        while monotonic() < end:
+            failure = s.call("GET", "account/reconciliation")
+            if failure and not failure["complete"]:
+                break
+            sleep(0.01)
+        else:
+            raise AssertionError("启动核对未保存读取失败")
+        assert failure["covered_through"] == "2026-11-20"
+        assert s.call("GET", f"orders/{order['order_id']}")["reconciliation"] == "reconciled"
+        (released,) = s.call("GET", f"reservations?order_id={order['order_id']}")["items"]
+        assert released["status"] == "released"
+        assert len(scene.window.commands) == 1
