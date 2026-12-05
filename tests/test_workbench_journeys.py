@@ -820,8 +820,8 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
 
 def test_two_units_sell_partial_duplicate_and_late_fill(tmp_path: Path):
     scene = Scene(tmp_path / "live")
+    scene.window.holdings = (position_fact("000001", "SZ", "500", "500"),)
     with scene.open() as s:
-        s.window.holdings = (position_fact("000001", "SZ", "500", "500"),)
 
         def lot(n, amount, day):
             return [

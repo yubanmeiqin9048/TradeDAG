@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from app.terminal_plugins import TerminalPlugins
 from contracts.common import Clock
 from contracts.data import MarketData, Sources
+from contracts.ledger import AccountReconciliation
 from execution_rules.api import router as execution_router
 from execution_rules.service import WorkbenchExecution
 from factors.api import create_router as formula_router
@@ -50,7 +51,7 @@ def create_app(
     active_connections: dict[ConnectionId, tuple[str, str]],
     observation: Callable[[ConnectionId], tuple[datetime, bool] | None],
     worker_status: Callable[[], tuple[ServiceStatus, ...]],
-    reconcile: Callable[[], object],
+    reconcile: Callable[[], AccountReconciliation],
     port: int,
 ) -> FastAPI:
     """
@@ -92,7 +93,7 @@ def openapi_contract() -> dict[str, Any]:
         active_connections={},
         observation=lambda kind: None,
         worker_status=lambda: (),
-        reconcile=lambda: None,
+        reconcile=cast(Callable[[], AccountReconciliation], None),
         port=9001,
     )
     return app.openapi()

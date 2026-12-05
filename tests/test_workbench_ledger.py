@@ -2,6 +2,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 from pathlib import Path
+from sqlite3 import Connection
 from typing import cast
 
 import pytest
@@ -114,6 +115,14 @@ def wire_fixture_reconciliation(ledger: WorkbenchLedger) -> None:
         return result
 
     ledger.reconcile_account = reconcile
+
+    def require_allocation(tx: Connection, result: AccountReconciliation) -> None:
+        assert result.complete and result.snapshot is not None
+        assert tx.execute("SELECT snapshot_id FROM wb_account_baseline").fetchone() == (
+            result.snapshot.account_snapshot_id,
+        )
+
+    ledger.require_account_allocation = require_allocation
 
 
 def test_unit_commands_persist_across_reopen(desk):

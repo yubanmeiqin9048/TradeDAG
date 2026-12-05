@@ -116,11 +116,17 @@ class TerminalPlugins:
         """
         连接已人工登录的终端并核验原账户，不发送委托。
         """
-        if self._restart_required(self.settings.terminal_configuration()):
-            raise Rejected(Problem("blocked", "终端配置已改变，请重启工作台后连接"))
+        self.require_active_configuration()
         self.terminal.invalidate_account()
         self.terminal.account(self.clock.now() + timedelta(seconds=5))
         return self.view()
+
+    def require_active_configuration(self) -> None:
+        """
+        重连只使用当前会话；已保存的配置变化在重启后生效。
+        """
+        if self._restart_required(self.settings.terminal_configuration()):
+            raise Rejected(Problem("blocked", "终端配置已改变，请重启工作台后连接"))
 
     def _restart_required(self, configuration: TerminalConfiguration) -> bool:
         if configuration.plugin_id != self.active.plugin_id:

@@ -154,7 +154,9 @@ def original(tmp_path):
         collect_account=lambda: (),
         account_submission_check=lambda tx, plan: None,
     )
-    ledger.reconcile_account = AccountCollection(ex, ledger, terminal).reconcile
+    collection = AccountCollection(ex, ledger, terminal)
+    ledger.reconcile_account = collection.reconcile
+    ledger.require_account_allocation = collection.require_allocation
     unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"))
     ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(0)))
     alloc = Allocation(

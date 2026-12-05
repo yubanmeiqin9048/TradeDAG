@@ -10,6 +10,7 @@ from fastapi import APIRouter, Query
 
 from app.terminal_plugins import TerminalPlugins
 from contracts.common import Clock, Page, Problem, Rejected
+from contracts.ledger import AccountReconciliation
 from management.workbench_forms import (
     Backup,
     BackupEntry,
@@ -36,7 +37,7 @@ def router(
     observation: Callable[[ConnectionId], tuple[datetime, bool] | None],
     worker_status: Callable[[], tuple[ServiceStatus, ...]],
     terminal: TerminalPlugins,
-    reconcile: Callable[[], object],
+    reconcile: Callable[[], AccountReconciliation],
     active: dict[ConnectionId, tuple[str, str]],
 ) -> APIRouter:
     """
@@ -58,8 +59,12 @@ def router(
 
     @api.post("/terminal/connect", operation_id="connect_terminal")
     def connect_terminal() -> TerminalView:
-        terminal.connect()
-        reconcile()
+        terminal.require_active_configuration()
+        result = reconcile()
+        if result.checks.identity.state != "verified":
+            code = "blocked" if result.checks.identity.state == "failed" else "read_failed"
+            reason = result.checks.identity.reason if code == "blocked" else result.checks.activity.reason
+            raise Rejected(Problem(code, reason or "未能核验终端账户"))
         return terminal.view()
 
     @api.put("/connections/{connection_id}", operation_id="configure_connection")

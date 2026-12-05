@@ -360,8 +360,9 @@ def _wait_for_tick(s: Scene, at: datetime) -> None:
 
 
 def test_shared_positions_use_admitting_entry_deadlines(tmp_path: Path) -> None:
-    with Scene(tmp_path / "live").open() as s:
-        s.window.holdings = (position_fact("000001", "SZ", "300", "300"),)
+    scene = Scene(tmp_path / "live")
+    scene.window.holdings = (position_fact("000001", "SZ", "300", "300"),)
+    with scene.open() as s:
         unit = s.setup_unit(
             "共享持仓",
             0,
@@ -430,8 +431,9 @@ def test_shared_positions_use_admitting_entry_deadlines(tmp_path: Path) -> None:
 
 
 def test_long_entry_durations_still_obey_the_submission_phase(tmp_path: Path) -> None:
-    with Scene(tmp_path / "live").open() as s:
-        s.window.holdings = (position_fact("000001", "SZ", "300", "300"),)
+    scene = Scene(tmp_path / "live")
+    scene.window.holdings = (position_fact("000001", "SZ", "300", "300"),)
+    with scene.open() as s:
         unit = s.setup_unit(
             "按交易阶段截止",
             0,

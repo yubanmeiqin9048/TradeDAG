@@ -55,9 +55,13 @@ def test_refresh_persists_resource_basis_and_plain_reads_use_it(tmp_path: Path) 
         assert Decimal(projected["available_cash"]) == 60000
         assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 50000
         assert scene.call("GET", "account") == snapshot
-    with scene.open():
-        assert scene.call("GET", "account/resources") == projected
     assert len(terminal_reads) == reads_after_refresh
+    with scene.open():
+        reopened = scene.call("POST", "terminal/connect")
+        assert reopened["state"] == "available"
+        saved = scene.call("GET", "account/resources")
+        assert saved["baseline"] == projected["baseline"] and saved["available_cash"] is None
+        assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 50000
 
 
 def test_projected_cash_merges_measured_freeze_and_applies_late_fill_and_release_once(tmp_path: Path) -> None:
@@ -152,8 +156,15 @@ def test_projected_cash_merges_measured_freeze_and_applies_late_fill_and_release
         assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 2105
         assert Decimal(scene.call("GET", "account/unassigned")["cash"]) == 56000
 
+    scene.window.available_cash = Decimal(58105)
+    scene.window.holdings = (position_fact("000001", "SZ", 200, 0),)
+    frozen = ()
     with scene.open():
-        assert scene.call("GET", "account/resources") == released
+        assert scene.call("POST", "account/refresh")["complete"]
+        recovered = scene.call("GET", "account/resources")
+        assert recovered["holdings"] == released["holdings"]
+        assert Decimal(recovered["available_cash"]) == Decimal(released["available_cash"])
+        assert recovered["issues"] == []
 
 
 def test_projection_limits_cash_and_security_failures_to_their_evidence(tmp_path: Path) -> None:
@@ -315,8 +326,17 @@ def test_unknown_sell_keeps_its_reservation_and_identity_in_restored_projection(
 
     for directory in (scene.path, restored):
         with scene.open(directory):
-            assert scene.call("GET", "account/resources") == projected
-            assert scene.call("GET", f"orders/{order['order_id']}") == order
+            assert scene.call("POST", "account/refresh")["complete"]
+            recovered = scene.call("GET", "account/resources")
+            assert recovered["baseline"]["covered_through"] == projected["baseline"]["covered_through"]
+            assert recovered["holdings"] == projected["holdings"]
+            current = scene.call("GET", f"orders/{order['order_id']}")
+            assert (
+                current["order_id"],
+                current["send_state"],
+                current["external_order_id"],
+                current["reconciliation"],
+            ) == (order["order_id"], "possibly_sent", None, order["reconciliation"])
             (reservation,) = scene.call("GET", f"reservations?order_id={order['order_id']}")["items"]
             assert reservation["status"] == "active" and reservation["shares"] == 200
     assert len(scene.window.commands) == 1

@@ -97,6 +97,7 @@ def open_workbench(
         workflows.recover()
         execution.recover()
         stop = Event()
+        reconciliation_wake = Event()
 
         type Worker = Literal["scheduler", "reconciliation"]
         lock = Lock()
@@ -106,16 +107,17 @@ def open_workbench(
             with lock:
                 result = dict(workers)
             status = result["reconciliation"]
-            if status.state not in ("available", "unknown"):
+            if status.state == "failed":
                 return tuple(result.values())
             with db.read() as tx:
                 row = tx.execute("SELECT checked,reason FROM wb_collection WHERE id=1").fetchone()
                 blockers = [r[0] for r in tx.execute("SELECT DISTINCT reason FROM wb_collection_blocker")]
-            if blockers or (row and row[1]):
+            wait_reason = collection.basis_wait_reason(clock.now())
+            if blockers or wait_reason or (row and row[1]):
                 result["reconciliation"] = ServiceStatus(
                     service="reconciliation",
                     state="limited",
-                    reason=(row[1] if row else None) or "；".join(blockers),
+                    reason=(row[1] if row else None) or "；".join(blockers) or wait_reason,
                     checked_at=None,
                 )
             elif row and row[0]:
@@ -164,11 +166,15 @@ def open_workbench(
 
         def tick() -> datetime:
             now = clock.now()
+            if collection.lifecycle_due(now):
+                reconciliation_wake.set()
             workflows.tick(now)
             execution.expire_due_plans(now)
             return now
 
         def reconcile() -> Literal["idle"] | None:
+            if collection.run_lifecycle(clock.now()) is not None:
+                return None
             with db.read() as tx:
                 active = tx.execute(
                     "SELECT 1 FROM wf_workflows WHERE json_extract(data,'$.paused')=0 AND json_extract(data,'$.archived')=0 LIMIT 1"
@@ -187,9 +193,10 @@ def open_workbench(
         for name, action, seconds in (("scheduler", tick, 0.25), ("reconciliation", reconcile, 5.0)):
             with lock:
                 workers[name] = ServiceStatus(service=name, state="unknown", reason="尚未执行周期任务", checked_at=None)
-            wake = Event()
+            wake = reconciliation_wake if name == "reconciliation" else Event()
             if name == "reconciliation":
                 execution.notify_authorized_plans = wake.set
+                wake.set()
             worker = Thread(target=run_periodically, args=(name, action, seconds, wake), name="workbench-" + name)
             worker.start()
             stack.callback(worker.join)
