@@ -48,7 +48,7 @@ class Scene:
             def __init__(self, config, clock):
                 super().__init__(config, clock, control=window)
 
-        self.plugin = ScenePlugin
+        self.plugin: type[OfflinePlugin] = ScenePlugin
         self.auction_codes = ["000001", "000002", "000001"]
         self.pending = set()
         self.requests = []
@@ -88,7 +88,7 @@ class Scene:
         return httpx2.Response(200, json=result)
 
     @contextmanager
-    def open(self, path=None, *, change_feed: ChangeFeed | None = None):
+    def open(self, path=None, *, change_feed: ChangeFeed | None = None, plugin_available: bool = True):
         with (
             open_workbench(
                 path or self.path,
@@ -96,7 +96,7 @@ class Scene:
                 clock=self.clock,
                 transport=httpx2.MockTransport(self.source),
                 client=self.sdk,
-                terminal_plugins=(self.plugin,),
+                terminal_plugins=(self.plugin,) if plugin_available else (),
                 change_feed=change_feed,
             ) as app,
             TestClient(
@@ -123,7 +123,7 @@ class Scene:
         assert self.call("PUT", "account/fee-rule", fee_rule) == fee_rule
         assert self.call("GET", "account/fee-rule") == fee_rule
         unit = self.call("POST", "units", {"name": name, "max_holdings": 2, "allocation": "equal_batch"})["unit_id"]
-        account = self.call("POST", "account/refresh")
+        account = self.call("POST", "account/refresh")["snapshot"]
         aid = self.call(
             "POST",
             "allocations",
@@ -330,7 +330,7 @@ def test_plans_show_amount_and_spendable_resources_then_recheck_at_send(tmp_path
             assert Decimal(view["unit_available_cash"]) == 60060
             assert view["remaining_holding_quota"] == 2
         assert s.call("GET", "reservations")["total"] == 0
-        s.call("POST", f"plans/{first['plan_id']}/confirm")
+        submitted = s.call("POST", f"plans/{first['plan_id']}/confirm")
         path = f"plans/{second['plan_id']}"
         view = s.call("GET", path + "/resources")
         assert Decimal(view["account_available_cash"]) == 39940
@@ -339,16 +339,34 @@ def test_plans_show_amount_and_spendable_resources_then_recheck_at_send(tmp_path
         assert rejected.status_code == 409 and rejected.json()["code"] == "insufficient_assets"
         assert s.call("GET", path) == {**second, "status": "invalid", "reason": rejected.json()["message"]}
         assert s.call("GET", "orders")["total"] == 1 and len(s.window.commands) == 1
-        observed = s.call("POST", "account/refresh")["received_at"]
-        s.clock.at = datetime.fromisoformat(observed) + timedelta(seconds=5)
-        fresh = s.call("GET", path + "/resources")
-        assert fresh["account_available_cash"] is not None
-        for age in (timedelta(seconds=5, microseconds=1), timedelta(days=1)):
-            s.clock.at = datetime.fromisoformat(observed) + age
-            stale = s.call("GET", path + "/resources")
-            assert stale["account_observed_at"] == observed
-            assert stale["account_evidence_expired"] is True
-            assert stale["account_available_cash"] is stale["account_sellable_shares"] is None
+        s.window.orders = (
+            order_fact(
+                first["position"]["security"]["code"],
+                "SZ",
+                "买入",
+                submitted["external_order_id"],
+                s.clock.now().strftime("%Y%m%d"),
+                quantity=first["shares"],
+                filled=0,
+                price=first["limit_price"],
+                status="已报",
+                cancelled=0,
+                amount=0,
+            ),
+        )
+        reconciliation = s.call("POST", "account/refresh")
+        assert reconciliation["complete"], reconciliation
+        observed = reconciliation["snapshot"]["received_at"]
+        s.clock.at = datetime.fromisoformat(observed) + timedelta(seconds=20)
+        saved = s.call("GET", path + "/resources")
+        assert Decimal(saved["account_available_cash"]) == 39940
+        assert saved["account_baseline"]["snapshot_received_at"] == observed
+        assert saved["account_resource_issues"] == []
+        s.clock.at += timedelta(days=1)
+        stale = s.call("GET", path + "/resources")
+        assert stale["account_baseline"] == saved["account_baseline"]
+        assert stale["account_resource_issues"][0]["scope"] == "all"
+        assert stale["account_available_cash"] is stale["account_sellable_shares"] is None
 
 
 def test_unauthorized_trade_round_records_why_no_plan_was_created(tmp_path: Path):
@@ -484,7 +502,7 @@ def test_entry_control_races_fixed_plan_confirmation(tmp_path: Path, monkeypatch
         url = "plans/" + plan["plan_id"]
         s.clock.at += timedelta(seconds=6)
         started, resume = Event(), Event()
-        # 分别停在外部报价和终端发送，强制控制命令先于或晚于原单预占提交。
+        # 报价阶段可阻止预占；终端准备阶段可在原生发送点前撤销许可。
         if send_first:
             boundary, attribute = s.window, "send"
         else:
@@ -522,8 +540,10 @@ def test_entry_control_races_fixed_plan_confirmation(tmp_path: Path, monkeypatch
             assert response.status_code == 200
             oid = response.json()["order_id"]
             assert s.call("POST", url + "/confirm")["order_id"] == oid
-            assert s.call("GET", f"reservations?order_id={oid}")["total"] == 1
-            assert len(s.window.commands) == 1
+            (reservation,) = s.call("GET", f"reservations?order_id={oid}")["items"]
+            assert reservation["status"] == "released"
+            assert response.json()["send_state"] == "not_sent"
+            assert s.window.commands == []
         else:
             assert response.status_code == 409 and s.call("GET", url)["status"] == "invalid"
             assert s.call("GET", "reservations")["total"] == s.call("GET", "orders")["total"] == 0
@@ -802,8 +822,8 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
 
 def test_two_units_sell_partial_duplicate_and_late_fill(tmp_path: Path):
     scene = Scene(tmp_path / "live")
+    scene.window.holdings = (position_fact("000001", "SZ", "500", "500"),)
     with scene.open() as s:
-        s.window.holdings = (position_fact("000001", "SZ", "500", "500"),)
 
         def lot(n, amount, day):
             return [

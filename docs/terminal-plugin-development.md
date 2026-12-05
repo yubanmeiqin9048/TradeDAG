@@ -1,6 +1,6 @@
 # 终端插件安装与开发
 
-工作台通过宿主的 [`app.terminal_api`](../app/terminal_api/) 加载源码插件，当前接口主版本为 **3**。本工作区使用 `terminals/xiadan/` 中的 `xiadan`；该目录本身是独立 Git 仓库，既是插件开发目录，也是工作台加载的目录。主仓库忽略 `terminals/`，因此只检出主仓库不会取得插件。`xiadan` 的依赖、驱动行为、测试和现场验收状态以 `terminals/xiadan/README.md` 为准。
+工作台通过宿主的 [`app.terminal_api`](../app/terminal_api/) 加载源码插件，当前接口主版本为 **7**。本工作区使用 `terminals/xiadan/` 中的 `xiadan`。该目录本身是独立 Git 仓库，既是插件开发目录，也是工作台加载的目录。主仓库忽略 `terminals/`，因此只检出主仓库不会取得插件。`xiadan` 的依赖、驱动行为、测试和现场验收状态以 `terminals/xiadan/README.md` 为准。
 
 ## 安装与更新
 
@@ -8,7 +8,7 @@
 2. 在工作台源码根目录使用宿主虚拟环境安装插件依赖（如有）并检查声明。以 `xiadan` 为例：
 
    ```powershell
-   .\.venv\Scripts\python.exe -m pip install -r terminals\xiadan\requirements.txt
+   .\.venv\Scripts\python.exe -m pip install terminals\xiadan
    .\.venv\Scripts\python.exe -m app.terminal_api terminals\xiadan
    # 可选配置 JSON 只含字段和值，不带 plugin_id 外层。
    .\.venv\Scripts\python.exe -m app.terminal_api terminals\xiadan --config C:\本机配置\xiadan.json
@@ -24,8 +24,13 @@
 
 1. 用稳定的 `plugin_id` 命名目录，由 `__init__.py` 导出 `Plugin` 类。显式声明已验证兼容的接口主版本，不引用宿主常量自动跟随升级。插件版本在插件仓库独立维护。
 2. 声明配置字段与校验规则。构造和配置校验不连接终端；账户读取时才连接已登录终端。配置不保存登录密码，错误和日志不回显配置值。
-3. 在下单或撤单的实际原生发送点前调用 `context.before_send()`，随后立即发送。准备输入时不提前申请许可；发送结果未知时不重试。宿主串行、期限和关闭规则见 [ADR-0002](adr/0002-host-owned-terminal-plugins.md) 和[会话测试](../tests/test_terminal_session.py)。
-4. 在插件仓库使用原生传输替身核对账户、原单身份、事实转换及不完整读取。账户活动测试应覆盖请求区间、跨日同合同号、原委托日与成交日不同、已知截断和合法空表；仅在证据覆盖请求区间时才能声明完整。现金读取失败与身份或持仓读取失败分别验证。交易职责和数据保留见 [ADR-0001](adr/0001-extract-terminal-access.md)。
+3. 用 `context.before_send(dispatch, verify_identity=verify)` 同步提交下单或撤单的原生命令。`verify` 核验实际持有命令控件的交易窗口。下单的宿主写事务覆盖最后的许可复核及 `dispatch`，原单及预占已提前提交。准备输入和等待回显分别在许可之前及返回之后进行。发送结果未知时只核对原单。宿主串行、期限和关闭规则见 [ADR-0002](adr/0002-host-owned-terminal-plugins.md) 和[会话测试](../tests/test_terminal_session.py)。
+4. 在插件仓库使用原生传输替身核对账户、原单身份、事实转换及不完整读取。账户活动测试应覆盖请求区间、跨日同合同号、原委托日与成交日不同、已知截断和合法空表；仅在证据覆盖请求区间时才能声明完整。完整核对通过 `reconciliation` 复用当日委托表，窗口查询与原单冻结使用同一份数据。现金、持仓或冻结读取失败时保留其他已核验事实。账户身份失配时抛出 `AccountIdentityError`。外部转入仅提交可核实的资金流水证据。交易职责和数据保留见 [ADR-0001](adr/0001-extract-terminal-access.md)。
+5. `resources` 在同一串行槽取得活动与固定计划所需的现金或证券证据，并复用当日委托表核验冻结。未请求或读取失败的字段为空，真实零值或合法空表仍表示已核实。即使复制整张持仓表，卖出也只依赖目标证券的数量和冻结。
+
+6. 原单跟踪通过 `activity` 读取委托和成交。连续历史无法证实时，可在 `ActivityEvidence.current` 返回独立核验的当日活动。宿主仅将该字段用于精确匹配的当日原单。依赖委托表核验资产冻结的插件应在 `ActivityEvidence.freezes` 返回已读数据，并实现 `reconciliation_from_activity`。发现异常时，该方法在串行槽内复用活动证据，补读资产及可核实的资金流水。
+
+7. `CashTransferEvidence.occurred_at` 保留流水实际时间精度：有带时区时间时返回 `datetime`，仅有日期时返回 `date`，不得编造午夜时间。转入身份须跨查询范围和重启保持稳定。日精度转入与同日人工买入无法确定顺序时，宿主保留核对限制，避免改变现金归属。
 
 工作台测试使用离线插件或终端事实替身，不要求安装真实插件。`xiadan` 测试随独立仓库维护，使用宿主的虚拟环境；在工作台根目录可单独运行：
 

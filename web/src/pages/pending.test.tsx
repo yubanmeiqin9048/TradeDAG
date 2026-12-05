@@ -28,6 +28,7 @@ const WAITING: Plan = {
     pre_submit: false,
   },
   input_ids: [],
+  generated_at: "2026-11-20T02:00:00Z",
   deadline: "2099-11-30T02:00:00+00:00",
   status: "authorized",
   reason: "等待有效账户证据",
@@ -42,6 +43,11 @@ const EXPIRED: Plan = {
 };
 
 const page = <T,>(items: T[]) => ({ items, total: items.length, refreshed_at: EXPIRED.deadline });
+
+const BASIS = {
+  account_snapshot_id: "snapshot", snapshot_received_at: EXPIRED.deadline, checked_at: "2020-11-30T02:00:02+00:00",
+  activity_observed_at: EXPIRED.deadline, covered_from: "2020-11-29", covered_through: "2020-11-30", resource_revision: 1,
+};
 
 const ORIGINAL: Order = {
   order_id: "original-order", plan_id: WAITING.plan_id, external_order_id: "0082",
@@ -67,24 +73,26 @@ it("从阻挡链接直接查看已离开队列的固定计划与可用资金", a
   vi.mocked(api.plan).mockResolvedValue(EXPIRED);
   vi.spyOn(api, "planResources").mockResolvedValue({
     plan_amount: "1000", account_available_cash: "100000", unit_available_cash: "60060", remaining_holding_quota: 2,
-    unit_sellable_shares: 0, account_sellable_shares: 0, account_observed_at: EXPIRED.deadline, account_evidence_expired: false,
+    unit_sellable_shares: 0, account_sellable_shares: 0, account_baseline: BASIS, account_resource_issues: [],
   });
   render(<App />);
   expect(await screen.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
-  for (const [label, value] of [["计划金额", "1,000.00"], ["账户可用现金", "100,000.00"], ["单元可用现金", "60,060.00"]]) {
+  for (const [label, value] of [["计划金额", "1,000.00"], ["账户推算可用现金", "100,000.00"], ["单元可用现金", "60,060.00"]]) {
     expect((await screen.findByText(label)).parentElement).toHaveTextContent(value);
   }
 });
 
-it("过期账户快照显示采集时间及过期状态", async () => {
+it("计划显示推算基准时间与现金证据的影响范围", async () => {
   mockQueue([WAITING]);
   vi.spyOn(api, "planResources").mockResolvedValue({
     plan_amount: "1000", unit_available_cash: "60060", remaining_holding_quota: 2, unit_sellable_shares: 0,
-    account_available_cash: null, account_sellable_shares: null, account_observed_at: EXPIRED.deadline,
-    account_evidence_expired: true,
+    account_available_cash: null, account_sellable_shares: 0, account_baseline: BASIS,
+    account_resource_issues: [{ scope: "cash", security: null, reason: "现金证据不可用" }],
   });
   render(<PendingPage />);
-  expect(await screen.findByText(/账户证据已过期/)).toBeInTheDocument();
+  expect(await screen.findByText(/现金证据不可用/)).toBeInTheDocument();
+  expect(screen.getByText(/基准实测/)).toBeInTheDocument();
+  expect(screen.getByText(/活动覆盖.*2020-11-29.*2020-11-30/)).toBeInTheDocument();
 });
 
 function mockQueue(

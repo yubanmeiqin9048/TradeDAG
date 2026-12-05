@@ -58,10 +58,9 @@ def setup_collection(tmp_path: Path):
     scene = Scene(tmp_path / "db")
     plugin = ActivityPlugin({"account_id": "test"}, scene.clock)
     terminal = WorkbenchTerminal(scene.db, scene.clock, ManagedSession(plugin, scene.clock))
-    ledger = WorkbenchLedger(scene.db, scene.market, terminal, scene.clock)
+    ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
     ledger.set_fee_rule(RULE)
     unit = ledger.create_unit(UnitConfig("甲", 2, "equal_batch"))
-    allocate(ledger, unit.unit_id, 50000)
     execution = WorkbenchExecution(
         scene.db,
         scene.gate,
@@ -69,16 +68,19 @@ def setup_collection(tmp_path: Path):
         scene.market,
         terminal,
         scene.clock,
-        collect_account=lambda: collection.collect(),
+        submission_resources=ledger.account_resources,
         account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
     )
     collection = AccountCollection(execution, ledger, terminal)
+    ledger.reconcile_account = collection.reconcile
+    ledger.require_account_allocation = collection.require_allocation
+    allocate(ledger, unit.unit_id, 50000)
     return scene, plugin, ledger, execution, collection, unit
 
 
 def test_cross_day_backfill_preserves_identity_and_never_reallocates(tmp_path: Path) -> None:
     scene, plugin, ledger, execution, collection, unit = setup_collection(tmp_path)
-    collection.collect()
+    collection.reconcile()
     baseline_day = scene.clock.now().date()
     scene.clock.at += timedelta(days=3)
     fill = FillEvidence(
@@ -95,13 +97,13 @@ def test_cross_day_backfill_preserves_identity_and_never_reallocates(tmp_path: P
     plugin.control.fills = (fill,)
     plugin.control.holdings = (position_fact("600001", "SH", 200, 200),)
     plugin.cash = D(47976)
-    collection.collect()
+    collection.reconcile()
     assert plugin.ranges[-1] == (baseline_day, scene.clock.now().date())
     with scene.db.read() as tx:
         assert ledger.get_unit(tx, unit.unit_id).cash == D(47976)
         assert ledger.positions(tx, ()) == ()
     scene.clock.at += timedelta(seconds=6)
-    collection.collect()
+    collection.reconcile()
     with scene.db.read() as tx:
         assert ledger.get_unit(tx, unit.unit_id).cash == D(47976)
     intent = replace(
@@ -110,7 +112,7 @@ def test_cross_day_backfill_preserves_identity_and_never_reallocates(tmp_path: P
     (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
     plugin.complete = False
     scene.clock.at += timedelta(seconds=6)
-    collection.collect()
+    collection.reconcile()
     with pytest.raises(Rejected):
         execution.confirm_plan(plan.plan_id)
     assert plugin.control.commands == []
@@ -118,21 +120,21 @@ def test_cross_day_backfill_preserves_identity_and_never_reallocates(tmp_path: P
 
 def test_incomplete_history_cannot_advance_coverage_after_restart(tmp_path: Path) -> None:
     scene, plugin, ledger, execution, collection, _unit = setup_collection(tmp_path)
-    collection.collect()
+    collection.reconcile()
     start = scene.clock.now().date()
     scene.clock.at += timedelta(days=4)
     plugin.complete = False
     restarted = AccountCollection(execution, ledger, collection.terminal)
-    restarted.collect()
+    restarted.reconcile()
     plugin.complete = True
     scene.clock.at += timedelta(seconds=6)
-    restarted.collect()
+    restarted.reconcile()
     assert plugin.ranges[-2:] == [(start, scene.clock.now().date())] * 2
 
 
 def test_unknown_submission_cannot_be_reclassified_as_manual(tmp_path: Path) -> None:
     scene, plugin, ledger, execution, collection, unit = setup_collection(tmp_path)
-    collection.collect()
+    assert collection.reconcile().complete
     intent = scene.intent("600001", "n", 0)
     intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
     (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
@@ -162,22 +164,12 @@ def test_unknown_submission_cannot_be_reclassified_as_manual(tmp_path: Path) -> 
     assert execution.get_order(order.order_id).external_order_id is None
 
 
-def test_repeated_consumers_do_not_postpone_collection_round(tmp_path: Path) -> None:
-    scene, plugin, _, _, collection, _ = setup_collection(tmp_path)
-    collection.collect()
-    initial = len(plugin.ranges)
-    for _ in range(5):
-        scene.clock.at += timedelta(seconds=1)
-        collection.collect()
-    assert len(plugin.ranges) == initial + 1
-
-
 def test_contradiction_after_reconciliation_blocks_only_affected_assets(tmp_path: Path) -> None:
     """
     已核清原单又报出矛盾成交时不入账、不挂全局阻断；真实持仓偏差由资产核对按证券和现金阻断。
     """
     scene, plugin, ledger, execution, collection, unit = setup_collection(tmp_path)
-    collection.collect()
+    assert collection.reconcile().complete
     intent = scene.intent("600001", "n", 0)
     intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
     (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
@@ -221,7 +213,7 @@ def test_contradiction_after_reconciliation_blocks_only_affected_assets(tmp_path
         ),
     )
     plugin.control.holdings = (position_fact("600001", "SH", 100, 0),)
-    collection.collect()
+    collection.reconcile()
     assert execution.get_order(order.order_id).reconciliation == "reconciled"
     with scene.db.read() as tx:
         assert ledger.positions(tx, ()) == ()
@@ -232,25 +224,25 @@ def test_contradiction_after_reconciliation_blocks_only_affected_assets(tmp_path
 
 def test_cash_blocker_recovers_without_a_new_fill(tmp_path: Path) -> None:
     scene, plugin, ledger, execution, collection, unit = setup_collection(tmp_path)
-    collection.collect()
+    collection.reconcile()
     intent = scene.intent("600002", "n", 0)
     intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
     (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
     plugin.cash_available = False
     restarted = AccountCollection(execution, ledger, collection.terminal)
-    restarted.collect()
+    assert not restarted.reconcile().complete
     with scene.db.read() as tx, pytest.raises(Rejected):
         restarted.require_submission(tx, plan)
     plugin.cash_available = True
     scene.clock.at += timedelta(seconds=6)
-    restarted.collect()
+    assert restarted.reconcile().complete
     with scene.db.read() as tx:
         restarted.require_submission(tx, plan)
 
 
 def test_asset_mismatch_keeps_rolled_back_trade_scopes(tmp_path: Path) -> None:
     scene, plugin, ledger, _, collection, _ = setup_collection(tmp_path)
-    collection.collect()
+    collection.reconcile()
     scene.clock.at += timedelta(seconds=6)
     plugin.control.fills = (
         FillEvidence(
@@ -267,7 +259,7 @@ def test_asset_mismatch_keeps_rolled_back_trade_scopes(tmp_path: Path) -> None:
     )
     plugin.cash = D(58995)
     plugin.control.holdings = (position_fact("600001", "SH", 100, 0), position_fact("600002", "SH", 100, 100))
-    collection.collect()
+    collection.reconcile()
     with scene.db.read() as tx:
         assert ledger.external_trades(tx) == ()
         scopes = set(tx.execute("SELECT scope,market,code FROM wb_collection_blocker"))
@@ -276,7 +268,7 @@ def test_asset_mismatch_keeps_rolled_back_trade_scopes(tmp_path: Path) -> None:
 
 def test_reconnect_cannot_reuse_a_recent_collection(tmp_path: Path) -> None:
     _, plugin, _, _, collection, _ = setup_collection(tmp_path)
-    collection.collect()
+    collection.reconcile()
     before = len(plugin.ranges)
     collection.reconnect()
     assert len(plugin.ranges) == before + 1

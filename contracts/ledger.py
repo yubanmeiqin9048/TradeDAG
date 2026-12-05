@@ -5,7 +5,7 @@ P05 资产归属与账本合同。账户快照是外部证据而非单元余额�
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 from decimal import Decimal
 from sqlite3 import Connection
 from typing import TYPE_CHECKING, Annotated, Literal, Protocol
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 type DifferenceCode = Literal["cash_unavailable", "cash_deficit", "holding_shortfall"]
 
-# 现金类差异只限制买入；卖出按 ADR-0007 不因现金读取失败或现金差异阻断。
+# 现金类差异只限制买入；卖出的证据依赖见 ADR-0010。
 CASH_DIFFERENCES: frozenset[DifferenceCode] = frozenset(("cash_unavailable", "cash_deficit"))
 
 
@@ -49,11 +49,11 @@ def difference_blocker(code: DifferenceCode, security: Security | None = None) -
     return UnitBlocker(code, security, message)
 
 
-def submission_blockers(blockers: tuple[UnitBlocker, ...], side: Side) -> tuple[UnitBlocker, ...]:
+def submission_blockers(blockers: tuple[UnitBlocker, ...], side: Side, security: Security) -> tuple[UnitBlocker, ...]:
     """
-    返回会阻止该方向新委托的差异；现金差异仅限制买入，规划与预占两处准入共享同一口径。
+    返回会阻止该方向及证券的新委托差异；现金差异仅限制买入。
     """
-    return tuple(b for b in blockers if side == "buy" or b.code not in CASH_DIFFERENCES)
+    return tuple(b for b in blockers if (side == "buy" and b.code in CASH_DIFFERENCES) or b.security == security)
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -184,7 +184,7 @@ class AccountFreeze:
 class AccountSnapshot:
     """
     已采集的账户可用资金和持仓；现金未知时两个金额均为空，卖出可独立使用持仓。
-    resource_revision 是采集前的本地资源版本；预占事务拒绝跨成交或释放的旧证据。
+    resource_revision 是与本轮实测证据核对时纳入的本地资源版本。
     """
 
     account_snapshot_id: str
@@ -192,17 +192,93 @@ class AccountSnapshot:
     available_cash: Decimal | None
     holdings: tuple[AccountHolding, ...]
     frozen_cash: Decimal | None
-    resource_revision: Annotated[int, Field(description="采集前的本地资源版本；成交入账或预占释放后旧版本证据失效")]
+    resource_revision: Annotated[int, Field(description="与本轮实测证据核对时纳入的本地资源版本")]
     order_freezes: tuple[AccountFreeze, ...] = ()
 
-    def is_fresh(self, now: datetime) -> bool:
-        """
-        按北京时间同日、采集至今零到五秒（含端点）判断能否复用。
-        """
-        beijing = timezone(timedelta(hours=8))
-        return self.received_at.astimezone(beijing).date() == now.astimezone(beijing).date() and (
-            0 <= (now - self.received_at).total_seconds() <= 5
-        )
+
+@dataclass(frozen=True)
+class ReconciliationCheck:
+    """
+    一项核对的实际结果；因其他证据失败而未取得时明确标记为未核验。
+    """
+
+    state: Annotated[Literal["verified", "failed", "unverified"], Field(description="已核验、失败或未核验")]
+    reason: Annotated[str | None, Field(description="未通过的脱敏原因")]
+
+
+@dataclass(frozen=True)
+class ReconciliationChecks:
+    """
+    各项证据的独立核对结果。
+    """
+
+    identity: Annotated[ReconciliationCheck, Field(description="当前终端资金账户与交易日的身份核对")]
+    activity: Annotated[ReconciliationCheck, Field(description="委托、成交的连续区间覆盖及一致性核对")]
+    cash: Annotated[ReconciliationCheck, Field(description="可用现金、冻结现金及现金总额的核对")]
+    holdings: Annotated[ReconciliationCheck, Field(description="总持仓、可卖数量及账本份额的核对")]
+    freezes: Annotated[ReconciliationCheck, Field(description="逐单资金和证券冻结的证据核对")]
+
+
+@dataclass(frozen=True)
+class AccountReconciliation:
+    """
+    保存的完整核对结果；有任一未通过项时保留上次连续覆盖，并提供本次可用的实测证据。
+    """
+
+    complete: Annotated[bool, Field(description="身份、活动、资金、持仓和冻结均已核验")]
+    checked_at: Annotated[datetime, Field(description="本轮核对结束时间")]
+    covered_through: Annotated[date | None, Field(description="最近成功覆盖的北京时间日期，含当天")]
+    checks: ReconciliationChecks
+    snapshot: Annotated[AccountSnapshot | None, Field(description="本轮取得的账户快照，未取得时为空")]
+
+
+@dataclass(frozen=True)
+class AccountBaseline:
+    """
+    成功核对后确定的账户推算起点；活动范围为北京时间日期，含起止两端。
+    """
+
+    account_snapshot_id: Annotated[str, Field(description="作为核对依据的终端实测快照身份")]
+    snapshot_received_at: Annotated[datetime, Field(description="基准快照的原始采集时间")]
+    checked_at: Annotated[datetime, Field(description="建立本基准的核对结束时间")]
+    activity_observed_at: Annotated[datetime, Field(description="建立本基准的账户活动观测时间")]
+    covered_from: Annotated[date, Field(description="建立本基准的重叠补采起始日")]
+    covered_through: Annotated[date, Field(description="建立本基准时连续活动覆盖的结束日")]
+    resource_revision: Annotated[int, Field(description="基准已纳入的本地资源版本")]
+
+
+@dataclass(frozen=True)
+class AccountResourceIssue:
+    """
+    账户推算受影响的范围及待核对原因。
+    """
+
+    scope: Annotated[Literal["all", "cash", "holdings", "security"], Field(description="失效范围")]
+    security: Annotated[Security | None, Field(description="仅局部证券异常时提供证券身份")]
+    reason: Annotated[str, Field(description="证据缺失或差异原因")]
+
+
+@dataclass(frozen=True)
+class ProjectedAccountHolding:
+    """
+    账户层推算份额，受证据异常影响的数量为空。
+    """
+
+    security: Annotated[Security, Field(description="推算份额对应的证券身份")]
+    shares: Annotated[int | None, Field(description="推算持有股数，证据不可用时为空")]
+    sellable_shares: Annotated[int | None, Field(description="扣除冻结及预占的推算可卖股数，证据不可用时为空")]
+
+
+@dataclass(frozen=True)
+class AccountResources:
+    """
+    以账户核对基准和当前本地账本推算的账户层资源，费用按本地规则计算。
+    """
+
+    baseline: Annotated[AccountBaseline | None, Field(description="推算依据，尚未成功核对时为空")]
+    available_cash: Annotated[Decimal | None, Field(description="扣除冻结及预占的推算可用现金，单位元，未知时为空")]
+    holdings: Annotated[tuple[ProjectedAccountHolding, ...], Field(description="推算持仓及按证券区分的可卖股数")]
+    issues: Annotated[tuple[AccountResourceIssue, ...], Field(description="阻断推算的证据影响范围及原因")]
 
 
 @dataclass(frozen=True)
@@ -229,19 +305,23 @@ class Ledger(Protocol):
     def positions(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Position, ...]: ...
     def plan_resources(self, tx: Connection, plan: Plan) -> PlanResources:
         """
-        在同一只读事务内按已采集的账户快照与当前账本展示计划资源。
+        在同一只读事务内按账户推算资源及当前单元账本展示计划资源。
         """
         ...
 
     def reservations(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Reservation, ...]: ...
-    def available_cash(self, tx: Connection, account: AccountSnapshot) -> Decimal: ...
-    def available_shares(self, tx: Connection, account: AccountSnapshot, security: Security) -> int: ...
     def context(
         self, tx: Connection, position: PositionKey, as_of: date, last: Decimal | None, *, need_held_days: bool = True
     ) -> PositionContext: ...
     def fee_rule(self, tx: Connection) -> FeeRule: ...
     def cumulative_fee(self, rule: FeeRule, side: Literal["buy", "sell"], amount: Decimal) -> Decimal: ...
-    def reserve(self, tx: Connection, order_id: str, plan: Plan, account: AccountSnapshot) -> Reservation: ...
+    def reserve(self, tx: Connection, order_id: str, plan: Plan, account: AccountResources) -> Reservation: ...
+    def check_reserved_submission(self, tx: Connection, order_id: str, plan: Plan) -> AccountResources:
+        """
+        在同步原生发送前重验固定计划。返回扣除其他原单占用的资源；当前原单预占不符或资源不足时拒绝许可。
+        """
+        ...
+
     def apply_fill(
         self, tx: Connection, plan: Plan, fill: Fill, previous_shares: int, previous_amount: Decimal
     ) -> None: ...

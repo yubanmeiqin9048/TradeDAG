@@ -5,7 +5,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from app.terminal_api.context import BeforeSendError, CommandContext
+from app.terminal_api.context import AccountIdentityError, BeforeSendError, CommandContext
 from app.terminal_api.models import (
     AccountPosition,
     Exchange,
@@ -26,6 +26,8 @@ from app.terminal_api.plugin import (
     ConfigValue,
     OrderRequest,
     QueryEvidence,
+    ReconciliationEvidence,
+    ResourceScope,
     TerminalPlugin,
 )
 
@@ -55,10 +57,17 @@ class Control:
         """
         申请发送许可后返回替身的回显事实。
         """
-        context.before_send()
-        self.commands.append(
-            f"{request.side.value} {request.security.code} {request.limit_price:.2f} {request.quantity} -notip"
-        )
+
+        def verify_identity() -> None:
+            if self.identity(context) != request.account_id:
+                raise AccountIdentityError("发送点账户不一致")
+
+        def dispatch() -> None:
+            self.commands.append(
+                f"{request.side.value} {request.security.code} {request.limit_price:.2f} {request.quantity} -notip"
+            )
+
+        context.before_send(dispatch, verify_identity=verify_identity)
         return SendEvidence(
             SendStatus.ECHO, ExternalOrderReference(self.account_id, request.order_date, self.contract), "回显"
         )
@@ -69,7 +78,7 @@ class OfflinePlugin(TerminalPlugin):
     仅用于离线测试的宿主适配类，不加载窗口驱动。
     """
 
-    api_version = 3
+    api_version = 7
     plugin_id = "xiadan"
     name = "离线终端替身"
     version = "1.0.0"
@@ -94,7 +103,7 @@ class OfflinePlugin(TerminalPlugin):
         核验替身身份并返回安排的账户事实。
         """
         if self.control.identity(context) != self.account_id:
-            raise BeforeSendError("账户不一致")
+            raise AccountIdentityError("账户不一致")
         return AccountEvidence(
             self.account_id, self.clock.now(), self.control.available_cash, Decimal(0), self.control.holdings, ()
         )
@@ -104,23 +113,59 @@ class OfflinePlugin(TerminalPlugin):
         离线替身显式提供完整区间；真实窗口能力由独立终端协议测试验证。
         """
         if self.control.identity(context) != self.account_id:
-            raise BeforeSendError("账户不一致")
+            raise AccountIdentityError("账户不一致")
         return ActivityEvidence(
             self.account_id, start_date, end_date, self.clock.now(), self.control.orders, self.control.fills, True
         )
+
+    def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        """
+        通过同一离线上下文读取活动与资产事实，保留可独立核验的结果。
+        """
+        try:
+            activity = self.activity(start_date, end_date, context)
+        except BeforeSendError:
+            raise
+        except Exception:  # noqa: BLE001 — 活动失败时仍尽量取得独立资产证据，不记录原生异常中的账户数据。
+            activity = None
+        try:
+            account = self.account(context)
+        except BeforeSendError:
+            raise
+        except Exception:  # noqa: BLE001 — 资产失败时保留有效活动证据，不记录原生异常中的账户数据。
+            account = None
+        return ReconciliationEvidence(activity, account)
 
     def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
         """
         申请发送许可后返回替身的回显事实。
         """
-        self.account(context)
+        if self.control.identity(context) != self.account_id:
+            raise AccountIdentityError("账户不一致")
         return self.control.send(request, context)
+
+    def resources(
+        self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
+    ) -> ReconciliationEvidence:
+        """
+        返回活动和计划所需的资产；身份独立核验。
+        """
+        activity = self.activity(start_date, end_date, context)
+        if self.control.identity(context) != self.account_id:
+            raise AccountIdentityError("账户不一致")
+        cash = self.control.available_cash if scope == "cash" else None
+        positions = None if scope == "cash" else tuple(h for h in self.control.holdings if h.security == scope)
+        account = AccountEvidence(
+            self.account_id, self.clock.now(), cash, None if cash is None else Decimal(0), positions, ()
+        )
+        return ReconciliationEvidence(activity, account)
 
     def query(self, reference: ExternalOrderReference, context: CommandContext) -> QueryEvidence:
         """
         只返回与指定原单身份一致的替身证据。
         """
-        self.account(context)
+        if self.control.identity(context) != self.account_id:
+            raise AccountIdentityError("账户不一致")
         return QueryEvidence(
             next((o for o in self.control.orders if o.reference == reference), None),
             tuple(f for f in self.control.fills if f.reference == reference),
@@ -130,9 +175,9 @@ class OfflinePlugin(TerminalPlugin):
         """
         申请一次撤单许可并返回原单回显。
         """
-        self.account(context)
-        context.before_send()
-        self.control.commands.append(f"cancel -h {reference.contract_number}")
+        if self.control.identity(context) != self.account_id:
+            raise AccountIdentityError("账户不一致")
+        context.before_send(lambda: self.control.commands.append(f"cancel -h {reference.contract_number}"))
         return SendEvidence(SendStatus.ECHO, reference, "撤单回显")
 
     def close(self) -> None:

@@ -50,7 +50,7 @@ def test_unconfirmed_commit_never_calls_terminal(tmp_path: Path, mode):
         s.market,
         s.terminal,
         s.clock,
-        collect_account=lambda: (),
+        submission_resources=s.submission_resources,
         account_submission_check=lambda tx, plan: None,
     )
     if mode == "before":
@@ -78,7 +78,7 @@ def test_unconfirmed_fill_commit_rereads_stable_evidence(tmp_path: Path, mode):
         s.market,
         s.terminal,
         s.clock,
-        collect_account=lambda: (),
+        submission_resources=s.submission_resources,
         account_submission_check=lambda tx, plan: None,
     )
     now = s.clock.at
@@ -144,7 +144,7 @@ def test_auto_plan_applies_price_phase_and_original_lifetime(tmp_path: Path) -> 
     rule = TradeRule(1, Pricing("ask", 2), "auto")
     (plan,) = scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 1, rule),), 17))
     assert plan.limit_price == 11 and plan.status == "authorized" and not scene.terminal.sent
-    scene.execution.track_open()
+    scene.execution.retry_authorized_plans()
     assert scene.execution.get_plan(plan.plan_id).status == "submitted" and len(scene.terminal.sent) == 1
     assert plan.deadline == scene.clock.at + timedelta(seconds=17)
     scene.clock.at = scene.clock.at.replace(hour=15)
@@ -156,13 +156,13 @@ def test_concurrent_confirmation_returns_the_same_precommitted_original(tmp_path
     s = Scene(tmp_path / "db")
     (p,) = s.execution.plan_batch(Batch("b", "w", "r", (s.intent("600001", "n", 1),)))
     rendezvous = Barrier(2, timeout=3)
-    snapshot = s.terminal.account
+    quote = s.market.quote
 
-    def account(deadline):
+    def synchronized_quote(security, deadline):
         rendezvous.wait()
-        return snapshot(deadline)
+        return quote(security, deadline)
 
-    monkeypatch.setattr(s.terminal, "account", account)
+    monkeypatch.setattr(s.market, "quote", synchronized_quote)
     with ThreadPoolExecutor(max_workers=2) as workers:
         results = tuple(workers.map(s.execution.confirm_plan, (p.plan_id, p.plan_id)))
     assert len({o.order_id for o in results}) == 1
@@ -192,17 +192,17 @@ def test_cancel_races_authorized_plan_retry_at_terminal_boundary(tmp_path: Path,
     s.terminal.snapshot = snapshot
 
     entered, resume = Event(), Event()
-    boundary = "send" if send_first else "account"
-    original = getattr(s.terminal, boundary)
+    collaborator, boundary = (s.terminal, "send") if send_first else (s.market, "quote")
+    original = getattr(collaborator, boundary)
 
     def wait_for_cancel(*args):
         entered.set()
         assert resume.wait(timeout=5)
         return original(*args)
 
-    monkeypatch.setattr(s.terminal, boundary, wait_for_cancel)
+    monkeypatch.setattr(collaborator, boundary, wait_for_cancel)
     with ThreadPoolExecutor(max_workers=1) as worker:
-        retry = worker.submit(s.execution.track_open)
+        retry = worker.submit(s.execution.retry_authorized_plans)
         try:
             assert entered.wait(timeout=5)
             if send_first:

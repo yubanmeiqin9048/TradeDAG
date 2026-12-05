@@ -14,7 +14,17 @@ import pytest
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
 from contracts.data import BookLevel, MarketData, Quote, SecurityFacts, Stamp
 from contracts.execution import Batch, Fill, Intent, Order, OrderEvidence, Plan, PlanResources
-from contracts.ledger import AccountSnapshot, FeeRule, Ledger, Position, Reservation, Unit, UnitConfig
+from contracts.ledger import (
+    AccountResources,
+    AccountSnapshot,
+    FeeRule,
+    Ledger,
+    Position,
+    ProjectedAccountHolding,
+    Reservation,
+    Unit,
+    UnitConfig,
+)
 from contracts.workflows import Pricing, TradeRule
 from execution_rules import WorkbenchExecution, initialize_schema
 from portfolio import initialize_schema as ledger_schema
@@ -122,19 +132,11 @@ class Books(Ledger):
     def cumulative_fee(self, rule: FeeRule, side: Side, amount: D) -> D:
         return max(D(5), (amount * D(".001")).quantize(D(".01"))) if amount else D(0)
 
-    def available_cash(self, tx: Connection, account: AccountSnapshot) -> D:
-        if account.available_cash is None:
-            raise Rejected(Problem("read_failed", "现金证据不可用"))
-        return account.available_cash
-
-    def available_shares(self, tx: Connection, account: AccountSnapshot, security: Security) -> int:
-        return next((h.sellable_shares for h in account.holdings if h.security == security), 0)
-
-    def reserve(self, tx: Connection, order_id: str, plan: Plan, account: AccountSnapshot) -> Reservation:
+    def reserve(self, tx: Connection, order_id: str, plan: Plan, account: AccountResources) -> Reservation:
         if plan.side == "buy" and account.available_cash is None:
             raise Rejected(Problem("read_failed", "现金证据不可用"))
         if plan.side == "buy" and plan.limit_price * plan.shares + plan.estimated_fee > min(
-            self.cash, self.available_cash(tx, account)
+            self.cash, account.available_cash or D(0)
         ):
             raise Rejected(Problem("insufficient_assets", "账本替身拒绝资金不足的预占"))
         tx.execute("INSERT INTO ledger_events VALUES (?,?)", (order_id, "预占"))
@@ -144,6 +146,9 @@ class Books(Ledger):
         tx.execute("INSERT INTO ledger_events VALUES (?,?)", (fill.fill_id, "成交"))
         if self.fail_fill:
             raise RuntimeError("模拟记账中断")
+
+    def check_reserved_submission(self, tx: Connection, order_id: str, plan: Plan) -> AccountResources:
+        return AccountResources(None, self.cash, (), ())
 
     def release_remainder(self, tx: Connection, order_id: str) -> None:
         tx.execute("INSERT INTO ledger_events VALUES (?,?)", (order_id, "释放"))
@@ -202,8 +207,17 @@ class Scene:
             self.market,
             self.terminal,
             self.clock,
-            collect_account=lambda: (),
+            submission_resources=self.submission_resources,
             account_submission_check=lambda tx, plan: None,
+        )
+
+    def submission_resources(self, tx: Connection) -> AccountResources:
+        snapshot = self.terminal.snapshot
+        return AccountResources(
+            None,
+            snapshot.available_cash,
+            tuple(ProjectedAccountHolding(h.security, h.shares, h.sellable_shares) for h in snapshot.holdings),
+            (),
         )
 
     def intent(self, code: str, node: str, priority: int, rule: TradeRule | None = None, side: Side = "buy") -> Intent:
@@ -253,7 +267,7 @@ def test_confirm_persists_possible_send_and_never_replays_after_restart(scene):
         scene.market,
         scene.terminal,
         scene.clock,
-        collect_account=lambda: (),
+        submission_resources=scene.submission_resources,
         account_submission_check=lambda tx, plan: None,
     )
     reopened.recover()

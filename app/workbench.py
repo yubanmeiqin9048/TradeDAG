@@ -3,11 +3,12 @@
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from sqlite3 import Connection
 
 from contracts.common import Clock
 from contracts.data import MarketData, Sources
-from contracts.execution import Order, Plan
+from contracts.execution import Plan
 from contracts.runtime import UnitOfWork
 from execution_rules.collection import AccountCollection
 from execution_rules.service import WorkbenchExecution
@@ -49,13 +50,13 @@ def assemble(
     def references(tx: Connection, unit_id: str) -> tuple[str, ...]:
         return refs.unit_references(tx, unit_id) + execution.unit_references(tx, unit_id)
 
-    def collect() -> tuple[Order, ...]:
-        return collection.collect()
-
     def require_submission(tx: Connection, plan: Plan) -> None:
         collection.require_submission(tx, plan)
 
-    ledger = WorkbenchLedger(uow, market, terminal, clock, unit_references=references)
+    def check_resources(plan: Plan, deadline: datetime) -> None:
+        collection.check_resources(plan, deadline)
+
+    ledger = WorkbenchLedger(uow, market, clock, unit_references=references)
     execution = WorkbenchExecution(
         uow,
         SubmissionGate(),
@@ -63,10 +64,16 @@ def assemble(
         market,
         terminal,
         clock,
-        collect_account=collect,
         account_submission_check=require_submission,
+        submission_resources=ledger.account_resources,
+        check_resources=check_resources,
     )
     collection = AccountCollection(execution, ledger, terminal)
-    ledger.invalidate_account = terminal.invalidate_account
+    execution.block_rejected_resource = collection.block_rejected_resource
+    ledger.reconcile_account = collection.reconcile
+    ledger.require_account_allocation = collection.require_allocation
+    terminal.submission_permit = execution.permit_send
+    terminal.on_dispatch = execution.mark_dispatched
+    terminal.account_identity_failed = collection.identity_failed
     workflows = WorkflowService(uow, sources, market, formulas, ledger, execution, clock)
     return Workbench(workflows, formulas, ledger, execution, collection, sources, market)

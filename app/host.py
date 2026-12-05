@@ -97,6 +97,7 @@ def open_workbench(
         workflows.recover()
         execution.recover()
         stop = Event()
+        reconciliation_wake = Event()
 
         type Worker = Literal["scheduler", "reconciliation"]
         lock = Lock()
@@ -106,21 +107,19 @@ def open_workbench(
             with lock:
                 result = dict(workers)
             status = result["reconciliation"]
-            if status.state not in ("available", "unknown"):
+            if status.state == "failed":
                 return tuple(result.values())
-            with db.read() as tx:
-                row = tx.execute("SELECT checked,reason FROM wb_collection WHERE id=1").fetchone()
-                blockers = [r[0] for r in tx.execute("SELECT DISTINCT reason FROM wb_collection_blocker")]
-            if blockers or (row and row[1]):
+            checked_at, reason = collection.status_evidence()
+            if reason:
                 result["reconciliation"] = ServiceStatus(
                     service="reconciliation",
                     state="limited",
-                    reason=(row[1] if row else None) or "；".join(blockers),
-                    checked_at=None,
+                    reason=reason,
+                    checked_at=status.checked_at,
                 )
-            elif row and row[0]:
+            elif checked_at is not None:
                 result["reconciliation"] = status.model_copy(
-                    update={"state": "available", "reason": None, "checked_at": datetime.fromisoformat(row[0])}
+                    update={"state": "available", "reason": None, "checked_at": checked_at}
                 )
             elif status.state == "available":
                 result["reconciliation"] = status.model_copy(
@@ -164,32 +163,32 @@ def open_workbench(
 
         def tick() -> datetime:
             now = clock.now()
+            if collection.lifecycle_due(now) or execution.resource_retry_due(now) or collection.tracking_due(now):
+                reconciliation_wake.set()
             workflows.tick(now)
             execution.expire_due_plans(now)
             return now
 
-        def reconcile() -> Literal["idle"] | None:
-            with db.read() as tx:
-                active = tx.execute(
-                    "SELECT 1 FROM wf_workflows WHERE json_extract(data,'$.paused')=0 AND json_extract(data,'$.archived')=0 LIMIT 1"
-                ).fetchone()
-                pending = tx.execute(
-                    "SELECT 1 FROM ex_order WHERE json_extract(body,'$.reconciliation') != 'reconciled' LIMIT 1"
-                ).fetchone()
-                waiting = tx.execute(
-                    "SELECT 1 FROM ex_plan WHERE json_extract(body,'$.status')='authorized' LIMIT 1"
-                ).fetchone()
-            if not (active or pending or waiting):
-                return "idle"
-            execution.track_open()
-            return None
+        def reconcile() -> datetime | Literal["idle"] | None:
+            lifecycle = collection.run_lifecycle(clock.now())
+            tracking = collection.tracking_due(clock.now())
+            if not (tracking or execution.has_pending_work()):
+                return "idle" if lifecycle is None else lifecycle.checked_at
+            retry_first = tracking and execution.resource_retry_due(clock.now())
+            if tracking and not retry_first:
+                collection.collect()
+            execution.retry_authorized_plans()
+            if retry_first:
+                collection.collect()
+            return lifecycle.checked_at if lifecycle is not None else None
 
         for name, action, seconds in (("scheduler", tick, 0.25), ("reconciliation", reconcile, 5.0)):
             with lock:
                 workers[name] = ServiceStatus(service=name, state="unknown", reason="尚未执行周期任务", checked_at=None)
-            wake = Event()
+            wake = reconciliation_wake if name == "reconciliation" else Event()
             if name == "reconciliation":
                 execution.notify_authorized_plans = wake.set
+                wake.set()
             worker = Thread(target=run_periodically, args=(name, action, seconds, wake), name="workbench-" + name)
             worker.start()
             stack.callback(worker.join)

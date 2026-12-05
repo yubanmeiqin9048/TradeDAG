@@ -3,7 +3,6 @@
 """
 
 from dataclasses import asdict
-from datetime import timedelta
 from pathlib import Path
 
 from app.terminal_api.loading import load_plugin, normalize_config
@@ -112,15 +111,12 @@ class TerminalPlugins:
         self.settings.configure_terminal(configuration)
         return self.view()
 
-    def connect(self) -> TerminalView:
+    def require_active_configuration(self) -> None:
         """
-        连接已人工登录的终端并核验原账户，不发送委托。
+        重连只使用当前会话；已保存的配置变化在重启后生效。
         """
         if self._restart_required(self.settings.terminal_configuration()):
             raise Rejected(Problem("blocked", "终端配置已改变，请重启工作台后连接"))
-        self.terminal.invalidate_account()
-        self.terminal.account(self.clock.now() + timedelta(seconds=5))
-        return self.view()
 
     def _restart_required(self, configuration: TerminalConfiguration) -> bool:
         if configuration.plugin_id != self.active.plugin_id:

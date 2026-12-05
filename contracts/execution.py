@@ -11,7 +11,7 @@ from typing import Annotated, Literal, Protocol
 from pydantic import ConfigDict, Field, with_config
 
 from .common import PositionKey, Problem, Side
-from .ledger import AccountSnapshot, FeeRule
+from .ledger import AccountBaseline, AccountResourceIssue, FeeRule
 from .workflows import TradeRule
 
 
@@ -67,8 +67,10 @@ class PlanResources:
     unit_available_cash: Annotated[Decimal, Field(description="归属现金扣除本单元在途买单预占，单位元")]
     unit_sellable_shares: Annotated[int, Field(description="本单元该证券当前可卖股数")]
     remaining_holding_quota: Annotated[int, Field(description="本单元剩余可用持股名额")]
-    account_evidence_expired: Annotated[bool, Field(description="已有快照超出同日五秒有效期或资源版本已失效")]
-    account_observed_at: Annotated[datetime | None, Field(description="账户快照采集时间，无快照时为空")]
+    account_baseline: Annotated[AccountBaseline | None, Field(description="本地推算使用的账户核对基准")]
+    account_resource_issues: Annotated[
+        tuple[AccountResourceIssue, ...], Field(description="与本计划有关的推算证据异常")
+    ]
     account_available_cash: Annotated[
         Decimal | None, Field(description="账户扣除在途预占后的可用现金，单位元，证据不足时为空")
     ]
@@ -95,6 +97,7 @@ class Plan:
     fee_rule: FeeRule
     rule: TradeRule
     input_ids: tuple[str, ...]
+    generated_at: Annotated[datetime, Field(description="固定计划采用本地交易单元账本与行情事实生成的时间")]
     deadline: datetime
     status: Literal["pending", "authorized", "invalid", "submitted"]
     reason: str | None
@@ -173,6 +176,7 @@ class OrderEvidence:
     cumulative_amount: Annotated[
         Decimal | None, Field(description="与累计股数对应的券商累计成交金额（元）；未知留空")
     ] = None
+    resource_rejected: Annotated[bool, Field(description="终端已证实按资金或数量不足拒单")] = False
 
 
 class Execution(Protocol):
@@ -188,10 +192,9 @@ class Execution(Protocol):
 
 class TradingTerminal(Protocol):
     """
-    注入的终端边界；不能假设终端幂等。所有调用均在数据库事务外，有限期限。
+    注入的终端边界；调用有期限，结果未知时仅核对。下单内部只在发送许可事务中同步提交原生命令。
     """
 
-    def account(self, deadline: datetime) -> AccountSnapshot: ...
     def send(self, order_id: str, plan: Plan, deadline: datetime) -> OrderEvidence: ...
     def query(self, order: Order, deadline: datetime) -> OrderEvidence: ...
     def cancel(self, order: Order, deadline: datetime) -> OrderEvidence: ...
