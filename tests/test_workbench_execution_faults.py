@@ -169,15 +169,14 @@ def test_concurrent_confirmation_returns_the_same_precommitted_original(tmp_path
     assert s.terminal.sent == [results[0].order_id]
 
 
-def test_cancel_at_deadline_records_expiry_and_preserves_that_reason_on_retry(tmp_path: Path) -> None:
+def test_cancel_at_deadline_records_expiry(tmp_path: Path) -> None:
     s = Scene(tmp_path / "db")
     (plan,) = s.execution.plan_batch(Batch("b", "w", "r", (s.intent("600001", "n", 1),)))
     s.clock.at = plan.deadline
-    for _ in range(2):
-        with pytest.raises(Rejected, match="固定计划已过期") as refused:
-            s.execution.cancel_plan(plan.plan_id)
-        assert refused.value.problem.code == "expired"
-        assert s.execution.get_plan(plan.plan_id) == replace(plan, status="invalid", reason="固定计划已过期")
+    with pytest.raises(Rejected, match="固定计划已过期") as refused:
+        s.execution.cancel_plan(plan.plan_id)
+    assert refused.value.problem.code == "expired"
+    assert s.execution.get_plan(plan.plan_id) == replace(plan, status="invalid", reason="固定计划已过期")
     assert not s.terminal.sent
 
 

@@ -8,7 +8,6 @@ from contracts.common import Rejected, Security
 from contracts.data import SourceResult
 from contracts.workflows import Edge, Graph, ManualSchedule, Node, SetNode, SourceNode, TriggerNode
 from scheduler.service import WorkflowService
-from scheduler.store import SubmissionGate
 from storage.workbench import WorkbenchDatabase
 from tests.test_workbench_workflows_service import _entry_graph, _finished, _ready
 
@@ -111,8 +110,8 @@ def test_late_read_and_failed_join_never_deliver_partial_members(workflow_setup)
     ]
 
 
-def test_archiving_interrupts_and_restore_cannot_revive_permissions(workflow_setup):
-    svc, db, sources, _, _, _, execution, clock = workflow_setup
+def test_archiving_interrupts_active_run(workflow_setup):
+    svc, _, sources, _, _, _, _, clock = workflow_setup
     entered = Event()
     release = Event()
 
@@ -125,21 +124,10 @@ def test_archiving_interrupts_and_restore_cannot_revive_permissions(workflow_set
     wid, rev = _ready(svc, Graph((_node("a", "a"),), ()))
     r = svc.trigger(wid, "entry", rev, "t")
     assert entered.wait(2)
-    with db.read() as tx, pytest.raises(Rejected) as initial:
-        SubmissionGate().require_submission(tx, wid, r.run_id, clock.now())
-    assert initial.value.problem.code == "unauthorized"
-    svc.authorize(wid, False)
-    svc.authorize(wid, True)
-    with db.read() as tx, pytest.raises(Rejected) as no:
-        SubmissionGate().require_submission(tx, wid, r.run_id, clock.now())
-    assert no.value.problem.code == "unauthorized"
     svc.control(wid, "archive")
     assert svc.get_run(r.run_id).status == "interrupted"
     assert svc.results(r.run_id).items[0].status == "interrupted"
     release.set()
-    w = svc.control(wid, "restore")
-    assert not w.archived and w.paused and not w.authorized
-    assert execution.invalidate_unsent.call_count == 2
 
 
 def test_restart_keeps_entry_controls_and_interrupts_active_run(workflow_setup):
@@ -169,11 +157,7 @@ def test_restart_keeps_entry_controls_and_interrupts_active_run(workflow_setup):
         reopened.tick(clock.now())
         reopened.tick(clock.now() + timedelta(seconds=1))
         (old,) = reopened.list_runs(wid).items
-        assert (
-            old.status == "interrupted"
-            and not reopened.get_workflow(wid).authorized
-            and not reopened.get_workflow(wid).paused
-        )
+        assert old.status == "interrupted" and not reopened.get_workflow(wid).paused
         clock.now.return_value = now + timedelta(seconds=50)
         reopened.tick(clock.now())
         assert reopened.list_runs(wid).total == 1

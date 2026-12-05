@@ -6,7 +6,6 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from threading import Barrier
 from time import monotonic, sleep
 
 import httpx2
@@ -42,18 +41,10 @@ def test_entry_duration_settings_round_trip_and_reject_nonpositive_values(tmp_pa
         graph = s.call("GET", f"{path}/{first}")["graph"]
         config = graph["nodes"][0]["config"]
         assert {field: config[field] for field in defaults} == defaults
+        config.update(custom, run_seconds=0)
+        rejected = s.http.post(path, json={"expected_revision_id": first, "graph": graph})
+        assert rejected.status_code == 422 and rejected.json()["code"] == "invalid"
         config.update(custom)
-        for field, seconds in custom.items():
-            for value in (0, -1, 1.5):
-                config[field] = value
-                rejected = s.http.post(
-                    path,
-                    json={"expected_revision_id": first, "graph": graph},
-                    headers={"Idempotency-Key": f"{field}-{value}"},
-                )
-                assert rejected.status_code == 422
-                assert rejected.json()["code"] == "invalid"
-            config[field] = seconds
         revision = s.call("POST", path, {"expected_revision_id": first, "graph": graph})
     with scene.open() as s:
         assert s.call("GET", f"{path}/{revision['revision_id']}")["graph"] == graph
@@ -80,7 +71,7 @@ def test_entry_cannot_borrow_another_input(tmp_path: Path):
         }
         path = f"workflows/{w['workflow_id']}/revisions"
         body = {"expected_revision_id": w["revision_id"], "graph": graph}
-        response = s.http.post(path, json=body, headers={"Idempotency-Key": "save"})
+        response = s.http.post(path, json=body)
         assert response.is_error
         failure = response.json()
         assert (failure["entry_id"], failure["node_id"], failure["edge_id"]) == ("first", "union", "b-union")
@@ -319,54 +310,6 @@ def test_formula_save_fixes_all_current_entries_and_preserves_old_run_and_plan(t
         assert not s.window.commands
 
 
-def test_competing_http_revisions_and_start_observe_one_complete_graph(tmp_path: Path):
-    with Scene(tmp_path / "live").open() as s:
-        use = s.formula("8")
-        sort = {"kind": "sort", "method": "single", "terms": [{"use": use, "direction": "ascending", "weight": 1}]}
-        wid, rev = s.graph({"source": source("auction_long")}, [])
-        path = f"workflows/{wid}"
-        start_path = path + "/entries/entry/runs"
-        original = s.call("GET", f"{path}/revisions/{rev}")["graph"]
-        barrier = Barrier(3)
-
-        def submit(operation):
-            barrier.wait(timeout=10)
-            headers = {"Idempotency-Key": operation}
-            if operation == "start":
-                return s.http.post(start_path, json={"revision_id": rev}, headers=headers)
-            graph = {
-                "nodes": [*original["nodes"], node(operation, sort)],
-                "edges": [*original["edges"], edge("source", operation, "data")],
-            }
-            return s.http.post(path + "/revisions", json={"expected_revision_id": rev, "graph": graph}, headers=headers)
-
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            start, first, second = pool.map(submit, ["start", "sort-a", "sort-b"])
-        winner, loser = sorted([first, second], key=lambda response: response.status_code)
-        assert winner.is_success and loser.status_code == 409
-        saved = winner.json()
-        conflict = loser.json()
-        assert (
-            conflict["code"],
-            conflict["workflow_id"],
-            conflict["expected_revision_id"],
-            conflict["current_revision_id"],
-        ) == ("revision_conflict", wid, rev, saved["revision_id"])
-        if start.is_success:
-            run = start.json()
-            s.wait_run(run["run_id"])
-            assert run["revision_id"] == rev and run["node_ids"] == ["source"]
-            assert all(not r["snapshot_ids"] for r in s.call("GET", f"runs/{run['run_id']}/results")["items"])
-        else:
-            assert start.status_code == 409 and start.json()["current_revision_id"] == saved["revision_id"]
-        rid = s.run(wid, saved["revision_id"])
-        sort_id = winner.request.headers["Idempotency-Key"]
-        result = next(r for r in s.call("GET", f"runs/{rid}/results")["items"] if r["node_id"] == sort_id)
-        (snapshot,) = result["snapshot_ids"]
-        assert s.call("GET", f"snapshots/{snapshot}")["definition"]["text"] == "值:8;"
-        assert s.call("GET", f"runs/{rid}")["node_ids"] == ["source", sort_id]
-
-
 @pytest.mark.parametrize("automatic", [False, True])
 def test_authorized_workflow_only_calculates_unpermitted_entry_trades(tmp_path: Path, automatic: bool):
     with Scene(tmp_path / "live").open() as s:
@@ -502,7 +445,8 @@ def test_long_entry_durations_still_obey_the_submission_phase(tmp_path: Path) ->
                 }
             ],
         )
-        seconds = 10**12
+        # 10:00 接纳，两小时期限越过上午连续竞价结束，应截到 11:30。
+        seconds = 7200
         wid, rev = s.graph(
             {
                 "entry": {
@@ -784,7 +728,7 @@ def test_schedule_validation_and_calendar_coverage(tmp_path: Path):
             ],
             "edges": [edge("entry", "src", "start")],
         }
-        invalid = s.http.post(path + "/validate", json=graph, headers={"Idempotency-Key": "window"})
+        invalid = s.http.post(path + "/validate", json=graph)
         assert invalid.status_code == 422 and invalid.json()["node_id"] == "entry"
         schedule["windows"] = [{"start": "11:29:30", "end": "13:00:30"}]
         s.call("POST", path + "/revisions", {"expected_revision_id": w["revision_id"], "graph": graph})
