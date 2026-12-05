@@ -3,6 +3,7 @@
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from sqlite3 import Connection
 
 from contracts.common import Clock
@@ -55,6 +56,9 @@ def assemble(
     def require_submission(tx: Connection, plan: Plan) -> None:
         collection.require_submission(tx, plan)
 
+    def check_resources(plan: Plan, deadline: datetime) -> None:
+        collection.check_resources(plan, deadline)
+
     ledger = WorkbenchLedger(uow, market, terminal, clock, unit_references=references)
     execution = WorkbenchExecution(
         uow,
@@ -65,10 +69,13 @@ def assemble(
         clock,
         collect_account=collect,
         account_submission_check=require_submission,
+        submission_resources=ledger.account_resources,
+        check_resources=check_resources,
     )
     collection = AccountCollection(execution, ledger, terminal)
     ledger.reconcile_account = collection.reconcile
     ledger.require_account_allocation = collection.require_allocation
-    terminal.submission_basis_available = lambda: collection.basis_wait_reason(clock.now()) is None
+    terminal.submission_permit = execution.permit_send
+    terminal.account_identity_failed = collection.identity_failed
     workflows = WorkflowService(uow, sources, market, formulas, ledger, execution, clock)
     return Workbench(workflows, formulas, ledger, execution, collection, sources, market)

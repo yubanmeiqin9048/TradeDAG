@@ -1326,6 +1326,7 @@ function EvidenceSheet({
       cumulative_shares: intOrNull(cumShares),
       cancelled_shares: intOrNull(cancelled),
       cumulative_amount: cumAmount.trim() || null,
+      resource_rejected: false,
       fills: fills.map((f) => ({
         fill_id: f.fill_id.trim(),
         order_id: order.order_id,

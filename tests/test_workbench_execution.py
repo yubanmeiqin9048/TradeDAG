@@ -14,7 +14,7 @@ import pytest
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
 from contracts.data import BookLevel, MarketData, Quote, SecurityFacts, Stamp
 from contracts.execution import Batch, Fill, Intent, Order, OrderEvidence, Plan, PlanResources
-from contracts.ledger import AccountSnapshot, FeeRule, Ledger, Position, Reservation, Unit, UnitConfig
+from contracts.ledger import AccountResources, AccountSnapshot, FeeRule, Ledger, Position, Reservation, Unit, UnitConfig
 from contracts.workflows import Pricing, TradeRule
 from execution_rules import WorkbenchExecution, initialize_schema
 from portfolio import initialize_schema as ledger_schema
@@ -130,7 +130,10 @@ class Books(Ledger):
     def available_shares(self, tx: Connection, account: AccountSnapshot, security: Security) -> int:
         return next((h.sellable_shares for h in account.holdings if h.security == security), 0)
 
-    def reserve(self, tx: Connection, order_id: str, plan: Plan, account: AccountSnapshot) -> Reservation:
+    def reserve(
+        self, tx: Connection, order_id: str, plan: Plan, account: AccountSnapshot | AccountResources
+    ) -> Reservation:
+        assert isinstance(account, AccountSnapshot)
         if plan.side == "buy" and account.available_cash is None:
             raise Rejected(Problem("read_failed", "现金证据不可用"))
         if plan.side == "buy" and plan.limit_price * plan.shares + plan.estimated_fee > min(
@@ -144,6 +147,9 @@ class Books(Ledger):
         tx.execute("INSERT INTO ledger_events VALUES (?,?)", (fill.fill_id, "成交"))
         if self.fail_fill:
             raise RuntimeError("模拟记账中断")
+
+    def check_reserved_submission(self, tx: Connection, order_id: str, plan: Plan) -> AccountResources:
+        raise AssertionError("独立执行夹具使用显式实测证据")
 
     def release_remainder(self, tx: Connection, order_id: str) -> None:
         tx.execute("INSERT INTO ledger_events VALUES (?,?)", (order_id, "释放"))

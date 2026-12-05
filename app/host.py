@@ -166,7 +166,7 @@ def open_workbench(
 
         def tick() -> datetime:
             now = clock.now()
-            if collection.lifecycle_due(now):
+            if collection.lifecycle_due(now) or execution.resource_retry_due(now):
                 reconciliation_wake.set()
             workflows.tick(now)
             execution.expire_due_plans(now)
@@ -185,9 +185,12 @@ def open_workbench(
                 waiting = tx.execute(
                     "SELECT 1 FROM ex_plan WHERE json_extract(body,'$.status')='authorized' LIMIT 1"
                 ).fetchone()
-            if not (active or pending or waiting):
+                resource_rejection = tx.execute(
+                    "SELECT 1 FROM ex_resource_rejection WHERE state='pending' LIMIT 1"
+                ).fetchone()
+            if not (active or pending or waiting or resource_rejection):
                 return "idle"
-            execution.track_open()
+            execution.track_open(collect=bool(active or pending) and not execution.resource_retry_due(clock.now()))
             return None
 
         for name, action, seconds in (("scheduler", tick, 0.25), ("reconciliation", reconcile, 5.0)):

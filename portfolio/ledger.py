@@ -292,7 +292,9 @@ class WorkbenchLedger(ExternalSettlement):
         """
         return self._project_resources(tx, saved_basis=False)
 
-    def _project_resources(self, tx: Connection, *, saved_basis: bool) -> AccountResources:
+    def _project_resources(
+        self, tx: Connection, *, saved_basis: bool, exclude_order_id: str | None = None
+    ) -> AccountResources:
         row = tx.execute(
             """SELECT body,snapshot,cash,holdings,reservations
                FROM wb_account_baseline JOIN wb_account ON wb_account.id=snapshot_id"""
@@ -312,51 +314,86 @@ class WorkbenchLedger(ExternalSettlement):
         # 表单在证据待核实时继续显示保存的依据和差异；发送仍使用按故障范围遮蔽的值。
         scopes = set() if saved_basis else {issue.scope for issue in issues}
         blocked_securities = {issue.security for issue in issues if issue.security is not None and not saved_basis}
-        covered_holdings = {h.security: h for h in TypeAdapter(tuple[AccountHolding, ...]).validate_json(row[3])}
-        covered_reservations = {r.order_id: r for r in TypeAdapter(tuple[Reservation, ...]).validate_json(row[4])}
+        covered_holdings = row[3]
         cash, holdings = self._account_book(tx, baseline.covered_through)
+        active = tuple(r for r in self.reservations(tx, ()) if r.status == "active" and r.order_id != exclude_order_id)
+        available, projected = self._project(
+            snapshot, Decimal(row[2]), covered_holdings, row[4], cash, holdings, active
+        )
+        for market, code, evidence, cash_at_read, holdings_at_read, reservations_at_read in tx.execute(
+            "SELECT market,code,snapshot,cash,holdings,reservations FROM wb_account_resource_basis"
+        ):
+            scoped_cash, scoped_holdings = self._project(
+                TypeAdapter(AccountSnapshot).validate_json(evidence),
+                Decimal(cash_at_read),
+                holdings_at_read,
+                reservations_at_read,
+                cash,
+                holdings,
+                active,
+            )
+            if market:
+                security = Security(market, code)
+                projected.pop(security, None)
+                if security in scoped_holdings:
+                    projected[security] = scoped_holdings[security]
+            else:
+                available = scoped_cash
+        for security in projected.keys() | blocked_securities:
+            if security in blocked_securities or scopes & {"all", "holdings"}:
+                projected[security] = ProjectedAccountHolding(security, None, None)
+        return AccountResources(
+            baseline,
+            None if scopes & {"all", "cash"} else available,
+            tuple(sorted(projected.values(), key=lambda h: (h.security.market, h.security.code))),
+            issues,
+        )
+
+    @staticmethod
+    def _project(
+        snapshot: AccountSnapshot,
+        cash_at_read: Decimal,
+        holdings_at_read: str,
+        reservations_at_read: str,
+        cash: Decimal,
+        holdings: dict[Security, AccountHolding],
+        active: tuple[Reservation, ...],
+    ) -> tuple[Decimal | None, dict[Security, ProjectedAccountHolding]]:
+        covered_holdings = {
+            h.security: h for h in TypeAdapter(tuple[AccountHolding, ...]).validate_json(holdings_at_read)
+        }
+        covered_reservations = {
+            r.order_id: r for r in TypeAdapter(tuple[Reservation, ...]).validate_json(reservations_at_read)
+        }
         # 实测已经扣除了对应的冻结；还原基准已匹配的部分，然后用原单当前余额统一扣减。
         freezes = {f.order_id: f for f in snapshot.order_freezes if f.order_id in covered_reservations}
         frozen_shares: Counter[Security] = Counter()
         for order_id, freeze in freezes.items():
             frozen_shares[covered_reservations[order_id].position.security] += freeze.shares
-        assert snapshot.available_cash is not None
-        available = snapshot.available_cash + sum((f.cash for f in freezes.values()), ZERO) + cash - Decimal(row[2])
+        available = snapshot.available_cash
+        if available is not None:
+            available += sum((f.cash for f in freezes.values()), ZERO) + cash - cash_at_read
         reserved_shares: Counter[Security] = Counter()
-        for reservation in self.reservations(tx, ()):
-            if reservation.status != "active":
-                continue
+        for reservation in active:
             freeze = freezes.get(reservation.order_id)
             covered = covered_reservations.get(reservation.order_id)
-            available -= reservation.cash + (max(ZERO, freeze.cash - covered.cash) if freeze and covered else ZERO)
+            if available is not None:
+                available -= reservation.cash + (max(ZERO, freeze.cash - covered.cash) if freeze and covered else ZERO)
             reserved_shares[reservation.position.security] += reservation.shares + (
                 max(0, freeze.shares - covered.shares) if freeze and covered else 0
             )
         measured = {h.security: h for h in snapshot.holdings}
-        projected = []
-        for security in sorted(
-            measured.keys() | holdings.keys(), key=lambda security: (security.market, security.code)
-        ):
+        projected = {}
+        for security in measured.keys() | holdings.keys():
             actual = measured.get(security, AccountHolding(security, 0, 0))
             covered_holding = covered_holdings.get(security, AccountHolding(security, 0, 0))
             current = holdings.get(security, AccountHolding(security, 0, 0))
             shares = actual.shares + current.shares - covered_holding.shares
             sellable = actual.sellable_shares + frozen_shares[security] + current.sellable_shares
             sellable -= covered_holding.sellable_shares + reserved_shares[security]
-            if security in blocked_securities or scopes & {"all", "holdings"}:
-                projected.append(ProjectedAccountHolding(security, None, None))
-            elif shares:
-                projected.append(ProjectedAccountHolding(security, shares, min(shares, max(0, sellable))))
-        projected.extend(
-            ProjectedAccountHolding(s, None, None) for s in blocked_securities - measured.keys() - holdings.keys()
-        )
-        projected.sort(key=lambda holding: (holding.security.market, holding.security.code))
-        return AccountResources(
-            baseline,
-            None if scopes & {"all", "cash"} else max(ZERO, available),
-            tuple(projected),
-            issues,
-        )
+            if shares > 0:
+                projected[security] = ProjectedAccountHolding(security, shares, min(shares, max(0, sellable)))
+        return (None if available is None else max(ZERO, available)), projected
 
     def _account_book(self, tx: Connection, day: date) -> tuple[Decimal, dict[Security, AccountHolding]]:
         cash = sum(
@@ -397,6 +434,30 @@ class WorkbenchLedger(ExternalSettlement):
                holdings=excluded.holdings,reservations=excluded.reservations""",
             (_json(baseline), baseline.account_snapshot_id, str(cash), _json(tuple(holdings.values())), _json(active)),
         )
+        tx.execute("DELETE FROM wb_account_resource_basis")
+
+    def save_resource_basis(self, tx: Connection, account: AccountSnapshot, security: Security | None) -> bool:
+        """
+        核对所需资产总量并固定其局部推算依据。现金范围的证券为空；账本存在未解释差额时不保存。
+        """
+        cash, holdings = self._account_book(tx, account.received_at.astimezone(BEIJING).date())
+        if security is None:
+            assert account.available_cash is not None and account.frozen_cash is not None
+            if cash != account.available_cash + account.frozen_cash:
+                return False
+        else:
+            expected = holdings.get(security, AccountHolding(security, 0, 0))
+            measured = next((h for h in account.holdings if h.security == security), AccountHolding(security, 0, 0))
+            if measured.shares != expected.shares:
+                return False
+            holdings = {security: expected}
+        market, code = (security.market, security.code) if security else ("", "")
+        active = tuple(r for r in self.reservations(tx, ()) if r.status == "active")
+        tx.execute(
+            """INSERT OR REPLACE INTO wb_account_resource_basis VALUES (?,?,?,?,?,?)""",
+            (market, code, _json(account), str(cash), _json(tuple(holdings.values())), _json(active)),
+        )
+        return True
 
     def latest_unassigned(self) -> Unassigned:
         """
@@ -625,37 +686,82 @@ class WorkbenchLedger(ExternalSettlement):
             )
         return rule
 
-    def reserve(self, tx: Connection, order_id: str, plan: Plan, account: AccountSnapshot) -> Reservation:
+    def reserve(
+        self, tx: Connection, order_id: str, plan: Plan, account: AccountResources | AccountSnapshot
+    ) -> Reservation:
         """
         在发送方事务中按最新账本重验资产约束，再按本地原单身份预占，不自行提交。
         计划的价格、数量、证券和预估费用已在规划时固定，调用方保证同一计划只预占一次。
         """
-        pos, side = plan.position, plan.side
+        pos = plan.position
         key = pos.unit_id
-        amount = plan.limit_price * plan.shares
-        self._observe(tx, account)
-        unit = self.get_unit(tx, key)
-        blockers = submission_blockers(unit.blockers, side)
-        if unit.archived or blockers:
-            raise Rejected(Problem("blocked", "单元已归档或存在待核对差异"))
-        rs = [r for r in self.reservations(tx, ()) if r.status == "active" and r.position.security == pos.security]
-        if any((r.shares > 0) == (side == "buy") for r in rs):
-            raise Rejected(Problem("blocked", "同一账户同股存在反向原单占用"))
-        holding = next((p for p in self.positions(tx, (key,)) if p.position == pos), None)
-        cash, shares = ZERO, 0
-        if side == "buy":
-            if holding or any(r.position == pos for r in rs) or unit.occupied_holding_quota >= unit.config.max_holdings:
-                raise Rejected(Problem("blocked", "不得加仓或超过单元持股名额"))
-            cash = amount + plan.estimated_fee
-            if min(unit.cash - unit.reserved_cash, self.available_cash(tx, account)) < cash:
-                raise Rejected(Problem("insufficient_assets", "单元或账户可用现金不足"))
-        else:
-            shares = plan.shares
-            if not holding or min(holding.sellable_shares, self.available_shares(tx, account, pos.security)) < shares:
-                raise Rejected(Problem("insufficient_assets", "原单元或账户可卖量不足"))
+        if isinstance(account, AccountSnapshot):
+            self._observe(tx, account)
+        cash, shares = self._check_submission(tx, plan, account)
         rid = uuid4().hex
         tx.execute(
             "INSERT INTO wb_reservation VALUES(?,?,?,?,?,?,?,?,?,'active')",
             (rid, order_id, plan.plan_id, _json(plan), key, pos.security.market, pos.security.code, str(cash), shares),
         )
         return Reservation(rid, order_id, pos, cash, shares, "active")
+
+    def check_reserved_submission(self, tx: Connection, order_id: str, plan: Plan) -> AccountResources:
+        """
+        复查已预占的固定计划。其他原单的占用仍须扣除，本原单占用须与原计划相符。
+        """
+        account = self._project_resources(tx, saved_basis=False, exclude_order_id=order_id)
+        cash, shares = self._check_submission(tx, plan, account, order_id=order_id)
+        reserved = tx.execute(
+            "SELECT cash,shares FROM wb_reservation WHERE order_id=? AND plan_id=? AND status='active'",
+            (order_id, plan.plan_id),
+        ).fetchone()
+        if not reserved or (Decimal(reserved[0]), reserved[1]) != (cash, shares):
+            raise Rejected(Problem("blocked", "原单的固定资源预占已变化"))
+        return account
+
+    def _check_submission(
+        self,
+        tx: Connection,
+        plan: Plan,
+        account: AccountResources | AccountSnapshot,
+        *,
+        order_id: str | None = None,
+    ) -> tuple[Decimal, int]:
+        pos, side = plan.position, plan.side
+        key = pos.unit_id
+        amount = plan.limit_price * plan.shares
+        unit = self.get_unit(tx, key)
+        blockers = submission_blockers(unit.blockers, side)
+        if unit.archived or blockers:
+            raise Rejected(Problem("blocked", "单元已归档或存在待核对差异"))
+        rs = [r for r in self.reservations(tx, ()) if r.status == "active" and r.position.security == pos.security]
+        own = next((r for r in rs if r.order_id == order_id), None)
+        rs = [r for r in rs if r.order_id != order_id]
+        if any((r.shares > 0) == (side == "buy") for r in rs):
+            raise Rejected(Problem("blocked", "同一账户同股存在反向原单占用"))
+        holding = next((p for p in self.positions(tx, (key,)) if p.position == pos), None)
+        cash, shares = ZERO, 0
+        if side == "buy":
+            quota = unit.occupied_holding_quota - bool(own and own.cash)
+            if holding or any(r.position == pos for r in rs) or quota >= unit.config.max_holdings:
+                raise Rejected(Problem("blocked", "不得加仓或超过单元持股名额"))
+            cash = amount + plan.estimated_fee
+            available_cash = (
+                self.available_cash(tx, account) if isinstance(account, AccountSnapshot) else account.available_cash
+            )
+            if available_cash is None:
+                raise Rejected(Problem("read_failed", "买入等待有效现金证据"))
+            if min(unit.cash - unit.reserved_cash + (own.cash if own else ZERO), available_cash) < cash:
+                raise Rejected(Problem("insufficient_assets", "单元或账户可用现金不足"))
+        else:
+            shares = plan.shares
+            available_shares = (
+                self.available_shares(tx, account, pos.security)
+                if isinstance(account, AccountSnapshot)
+                else next((h.sellable_shares for h in account.holdings if h.security == pos.security), 0)
+            )
+            if available_shares is None:
+                raise Rejected(Problem("read_failed", "卖出等待有效证券证据"))
+            if not holding or min(holding.sellable_shares + (own.shares if own else 0), available_shares) < shares:
+                raise Rejected(Problem("insufficient_assets", "原单元或账户可卖量不足"))
+        return cash, shares

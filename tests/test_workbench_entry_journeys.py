@@ -581,6 +581,7 @@ def test_waiting_confirmation_expires_on_original_plan_deadline_after_save(tmp_p
             return replace(account(plugin, context), available_cash=None, frozen_cash=None)
 
         monkeypatch.setattr(scene.plugin, "account", unreadable_cash)
+        assert s.call("POST", "account/refresh")["checks"]["cash"]["state"] == "failed"
         confirmed = s.http.post(path + "/confirm", headers={"Idempotency-Key": "confirm"})
         assert confirmed.json()["code"] == "read_failed"
         assert s.call("GET", path) == {**plan, "status": "authorized", "reason": "等待有效账户证据"}
