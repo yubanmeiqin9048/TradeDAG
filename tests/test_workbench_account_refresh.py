@@ -859,7 +859,7 @@ def test_cash_transfer_failure_preserves_reason_and_independent_holdings(tmp_pat
 
 def test_concurrent_refreshes_share_one_round_and_page_reads_do_not_collect(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "live")
-    captured, release, follower_started = Event(), Event(), Event()
+    hold_refresh, captured, release, follower_started = Event(), Event(), Event(), Event()
     requests: list[tuple[date, date]] = []
 
     class CountingPlugin(OfflinePlugin):
@@ -868,8 +868,9 @@ def test_concurrent_refreshes_share_one_round_and_page_reads_do_not_collect(tmp_
 
         def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
             requests.append((start_date, end_date))
-            captured.set()
-            assert release.wait(3)
+            if hold_refresh.is_set():
+                captured.set()
+                assert release.wait(10)
             return super().reconciliation(start_date, end_date, context)
 
     def follower():
@@ -878,6 +879,11 @@ def test_concurrent_refreshes_share_one_round_and_page_reads_do_not_collect(tmp_
 
     scene.plugin = CountingPlugin
     with scene.open(), ThreadPoolExecutor(max_workers=2) as pool:
+        # 等启动核对完成，再单独阻塞要验证的主动刷新。
+        initial = scene.call("POST", "account/refresh")
+        assert initial["complete"]
+        requests.clear()
+        hold_refresh.set()
         first = pool.submit(scene.call, "POST", "account/refresh")
         try:
             assert captured.wait(3)
@@ -885,7 +891,9 @@ def test_concurrent_refreshes_share_one_round_and_page_reads_do_not_collect(tmp_
             assert follower_started.wait(3)
             with pytest.raises(TimeoutError):
                 second.result(timeout=0.1)
-            assert scene.call("GET", "account/reconciliation") is None
+            assert scene.call("GET", "account/reconciliation") == initial
+            assert scene.call("GET", "account") == initial["snapshot"]
+            assert len(requests) == 1
         finally:
             release.set()
         result = first.result(timeout=3)
