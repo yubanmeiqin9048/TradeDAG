@@ -462,6 +462,11 @@ class WorkbenchLedger(ExternalSettlement):
             raise Rejected(Problem("blocked", "单元已归档"))
         if not request.cash and not request.lots:
             raise Rejected(Problem("invalid", "归属必须指定现金或批次"))
+        active = [r for r in self.reservations(tx, ()) if r.status == "active"]
+        # 终端余额和持仓可能先于本地成交回报。未核清卖单收入或同股买入份额，不能作为他人的期初资产。
+        requested = {lot.security for lot in request.lots}
+        if any((request.cash and r.shares) or (r.cash and r.position.security in requested) for r in active):
+            raise Rejected(Problem("blocked", "该资产可能含未入账成交，请先核对在途原单"))
         if request.cash:
             if assets.cash is None:
                 raise Rejected(Problem("read_failed", "归属等待有效现金证据"))
@@ -469,12 +474,7 @@ class WorkbenchLedger(ExternalSettlement):
                 raise Rejected(Problem("insufficient_assets", "未分配现金不足"))
         holdings = {h.security: h for h in assets.holdings}
         occupied = {lot.position.security for lot in self.lots(tx, (unit.unit_id,))}
-        active = [r for r in self.reservations(tx, ()) if r.status == "active"]
         inflight = {r.position.security for r in active if r.position.unit_id == unit.unit_id}
-        # 终端余额和持仓可能先于本地成交回报。未核清卖单收入或同股买入份额，不能作为他人的期初资产。
-        requested = {lot.security for lot in request.lots}
-        if any((request.cash and r.shares) or (r.cash and r.position.security in requested) for r in active):
-            raise Rejected(Problem("blocked", "该资产可能含未入账成交，请先核对在途原单"))
         shares = Counter()
         mature = Counter()
         basis_day = assets.snapshot_received_at.astimezone(BEIJING).date()

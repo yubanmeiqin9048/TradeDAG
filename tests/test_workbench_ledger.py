@@ -341,7 +341,7 @@ def test_ownership_cannot_claim_another_units_unposted_buy_or_sell_proceeds(desk
     with db.write() as tx:
         ledger.reserve(tx, "sell", replace(plan(trading, "sell", fee="9"), plan_id="selling"), facts.snapshot)
     facts.snapshot = replace(facts.snapshot, account_snapshot_id="sold", available_cash=D(9990), holdings=())
-    with pytest.raises(Rejected, match="未分配现金不足|原单"):
+    with pytest.raises(Rejected, match="原单"):
         allocate(ledger, other, cash=5000)
 
 
