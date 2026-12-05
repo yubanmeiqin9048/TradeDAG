@@ -325,7 +325,13 @@ def test_unknown_sell_keeps_its_reservation_and_identity_in_restored_projection(
         scene.call("POST", f"backups/{backup}/restore", {"directory": str(restored)})
 
     for directory in (scene.path, restored):
+        with scene.open(directory, plugin_available=False):
+            assert scene.call("GET", "terminal")["state"] == "limited"
+            assert scene.call("GET", f"orders/{order['order_id']}")["external_order_id"] is None
+            (held,) = scene.call("GET", f"reservations?order_id={order['order_id']}")["items"]
+            assert held["status"] == "active" and held["shares"] == 200
         with scene.open(directory):
+            assert scene.call("POST", "terminal/connect")["state"] == "available"
             assert scene.call("POST", "account/refresh")["complete"]
             recovered = scene.call("GET", "account/resources")
             assert recovered["baseline"]["covered_through"] == projected["baseline"]["covered_through"]

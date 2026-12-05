@@ -88,7 +88,7 @@ class Scene:
         return httpx2.Response(200, json=result)
 
     @contextmanager
-    def open(self, path=None, *, change_feed: ChangeFeed | None = None):
+    def open(self, path=None, *, change_feed: ChangeFeed | None = None, plugin_available: bool = True):
         with (
             open_workbench(
                 path or self.path,
@@ -96,7 +96,7 @@ class Scene:
                 clock=self.clock,
                 transport=httpx2.MockTransport(self.source),
                 client=self.sdk,
-                terminal_plugins=(self.plugin,),
+                terminal_plugins=(self.plugin,) if plugin_available else (),
                 change_feed=change_feed,
             ) as app,
             TestClient(

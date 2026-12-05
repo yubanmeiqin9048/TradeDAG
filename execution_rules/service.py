@@ -15,7 +15,7 @@ from app.terminal_api.context import BeforeSendError
 from contracts.common import Clock, Problem, Rejected
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.execution import Batch, Order, OrderEvidence, Plan, PlanCancellationConflict, TradingTerminal
-from contracts.ledger import AccountResources, AccountSnapshot, Ledger
+from contracts.ledger import AccountResources, Ledger
 from contracts.runtime import UnitOfWork
 from contracts.workflows import WorkflowGate
 from storage.account_state import resource_revision
@@ -54,13 +54,11 @@ class WorkbenchExecution(Planner):
         terminal: TradingTerminal,
         clock: Clock,
         *,
-        collect_account: Callable[[], tuple[Order, ...]],
         account_submission_check: Callable[[Connection, Plan], None],
-        submission_resources: Callable[[Connection], AccountResources] | None = None,
+        submission_resources: Callable[[Connection], AccountResources],
         check_resources: Callable[[Plan, datetime], None] | None = None,
     ) -> None:
         super().__init__(uow, gate, ledger, market, terminal, clock)
-        self.collect_account = collect_account
         self.account_submission_check = account_submission_check
         self.submission_resources = submission_resources
         self.check_resources = check_resources
@@ -210,7 +208,7 @@ class WorkbenchExecution(Planner):
         self,
         tx: Connection,
         p: Plan,
-        account: AccountResources | AccountSnapshot,
+        account: AccountResources,
         data: tuple[Quote, SecurityFacts],
         now: datetime,
     ) -> None:
@@ -231,7 +229,7 @@ class WorkbenchExecution(Planner):
         self._require_quantity(p, account)
 
     @staticmethod
-    def _require_quantity(p: Plan, account: AccountResources | AccountSnapshot) -> None:
+    def _require_quantity(p: Plan, account: AccountResources) -> None:
         sec = p.position.security
         if p.side == "buy":
             minimum, step, maximum = quantity_rule(sec)
@@ -306,9 +304,8 @@ class WorkbenchExecution(Planner):
             waiting_for_account = False
             data = self._market_inputs(p.position.security, p.deadline)
             waiting_for_account = True
-            measured = self.terminal.account(p.deadline) if self.submission_resources is None else None
             try:
-                order, p, staged = self._stage(plan_id, data, measured)
+                order, p, staged = self._stage(plan_id, data)
             except Rejected as exc:
                 if self.check_resources is None or (
                     exc.problem.code != "insufficient_assets" and not isinstance(exc, ScopedReadNeeded)
@@ -326,7 +323,7 @@ class WorkbenchExecution(Planner):
                 waiting_for_account = False
                 data = self._market_inputs(p.position.security, p.deadline)
                 waiting_for_account = True
-                order, p, staged = self._stage(plan_id, data, measured)
+                order, p, staged = self._stage(plan_id, data)
             if not staged:
                 return order
         except (Rejected, TimeoutError, OSError) as exc:
@@ -370,9 +367,7 @@ class WorkbenchExecution(Planner):
         finally:
             self._finish_order_action(order.order_id)
 
-    def _stage(
-        self, plan_id: str, data: tuple[Quote, SecurityFacts], measured: AccountSnapshot | None
-    ) -> tuple[Order, Plan, bool]:
+    def _stage(self, plan_id: str, data: tuple[Quote, SecurityFacts]) -> tuple[Order, Plan, bool]:
         staged = False
         try:
             with self.uow.write() as tx:
@@ -381,8 +376,7 @@ class WorkbenchExecution(Planner):
                 if orders:
                     return orders[0], p, False
                 now = self.clock.now()
-                account = self.submission_resources(tx) if self.submission_resources is not None else measured
-                assert account is not None
+                account = self.submission_resources(tx)
                 self._require(tx, p, account, data, now)
                 if p.side == "buy" and account.available_cash is None:
                     raise Rejected(Problem("read_failed", "买入等待有效现金证据"))
@@ -435,9 +429,8 @@ class WorkbenchExecution(Planner):
                 self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
                 self.account_submission_check(tx, plan)
                 phase_end(now, plan.rule)
-                if self.submission_resources is not None:
-                    account = self.ledger.check_reserved_submission(tx, order_id, plan)
-                    self._require_quantity(plan, account)
+                account = self.ledger.check_reserved_submission(tx, order_id, plan)
+                self._require_quantity(plan, account)
                 dispatch()
         except (Rejected, DatabaseError) as exc:
             raise BeforeSendError("发送许可已失效，未发送") from exc
@@ -608,11 +601,10 @@ class WorkbenchExecution(Planner):
         finally:
             self._finish_order_action(order_id)
 
-    def track_open(self, *, collect: bool = True) -> tuple[Order, ...]:
+    def retry_authorized_plans(self) -> None:
         """
-        核对未决原单，并在原期限内重试已确认且尚未发送的计划。
+        处理终端明确拒单的资源核对，并在原期限内重试尚未发送的已确认计划。
         """
-        results = self.collect_account() if collect else ()
         with self.uow.write() as tx:
             self._expire(tx, self.clock.now())
             waiting = PLANS.select(tx, status="authorized")
@@ -628,7 +620,6 @@ class WorkbenchExecution(Planner):
             except Rejected as exc:
                 if exc.problem.code == "commit_unknown":
                     raise
-        return results
 
     def recover(self) -> None:
         """

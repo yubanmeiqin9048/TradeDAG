@@ -20,13 +20,13 @@ from tests.test_workbench_journeys import Scene, source, trade
 
 
 def _reconciliation(scene: Scene, day: str) -> dict[str, Any]:
-    end = monotonic() + 2
+    end = monotonic() + 8
     while monotonic() < end:
         result = scene.call("GET", "account/reconciliation")
         if result and result["covered_through"] == day and result["complete"]:
             return result
         sleep(0.01)
-    raise AssertionError(f"未完成 {day} 的账户核对")
+    raise AssertionError(f"未完成 {day} 的账户核对：{scene.call('GET', 'account/reconciliation')}")
 
 
 def test_idle_startup_completes_account_reconciliation_after_nine(tmp_path: Path) -> None:

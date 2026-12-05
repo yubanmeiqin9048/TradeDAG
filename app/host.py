@@ -184,11 +184,12 @@ def open_workbench(
                 ).fetchone()
             if not (tracking or waiting or resource_rejection):
                 return "idle" if lifecycle is None else lifecycle.checked_at
-            if tracking and execution.resource_retry_due(clock.now()):
-                execution.track_open(collect=False)
+            retry_first = tracking and execution.resource_retry_due(clock.now())
+            if tracking and not retry_first:
                 collection.collect()
-            else:
-                execution.track_open(collect=tracking)
+            execution.retry_authorized_plans()
+            if retry_first:
+                collection.collect()
             return lifecycle.checked_at if lifecycle is not None else None
 
         for name, action, seconds in (("scheduler", tick, 0.25), ("reconciliation", reconcile, 5.0)):

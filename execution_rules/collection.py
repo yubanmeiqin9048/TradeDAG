@@ -244,7 +244,6 @@ class AccountCollection:
             with self.uow.write(), self._full_lock:
                 self._generation += 1
                 self._retry_at = None
-                self.terminal.invalidate_account()
         with self._full_lock:
             if automatic_at is not None and not self._lifecycle_due(automatic_at):
                 return None
@@ -685,10 +684,15 @@ class AccountCollection:
                     "INSERT OR IGNORE INTO wb_activity_seen VALUES(?,?)",
                     (external_identity(fill), adapter.dump_json(fill).decode()),
                 )
-            tx.execute(
-                "INSERT INTO wb_collection VALUES(1,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET baseline=excluded.baseline,covered=excluded.covered,checked=excluded.checked,reason=NULL",
-                (baseline.isoformat(), today.isoformat(), self.clock.now().isoformat()),
-            )
+            checked_at = self.clock.now().isoformat()
+            if full is not None or self._completed == (today, generation):
+                tx.execute(
+                    "INSERT INTO wb_collection VALUES(1,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET baseline=excluded.baseline,covered=excluded.covered,checked=excluded.checked,reason=NULL",
+                    (baseline.isoformat(), today.isoformat(), checked_at),
+                )
+            else:
+                # 启动、重连或日切未完成时仍可核对原单；下一次完整核对须保留原覆盖区间。
+                tx.execute("UPDATE wb_collection SET checked=? WHERE id=1", (checked_at,))
             if full is not None:
                 tx.execute("DELETE FROM wb_collection_blocker WHERE scope != 'cash'")
             elif scope is None:
@@ -710,8 +714,6 @@ class AccountCollection:
                         resource_revision(tx),
                     ),
                 )
-        if fresh:
-            self.terminal.invalidate_account()
         return tuple(results), result
 
     def _measure(

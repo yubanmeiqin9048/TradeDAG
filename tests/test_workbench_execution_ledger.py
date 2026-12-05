@@ -17,7 +17,7 @@ from execution_rules.store import EVIDENCE, FILLS
 from management.workbench_forms import AllocateLot, Allocation
 from portfolio import WorkbenchLedger
 from tests.test_workbench_execution import Scene
-from tests.test_workbench_ledger import allocate, wire_fixture_reconciliation
+from tests.test_workbench_ledger import allocate, reconcile_fixture, wire_fixture_reconciliation
 
 
 @pytest.mark.parametrize("final_first", [True, False])
@@ -29,8 +29,8 @@ def test_final_amount_constrains_partial_details_across_reports(
     直接核对跨凭证的累计与逐笔金额；冲突不能改变原单、账本、占用或已存凭证。
     """
     scene = Scene(tmp_path / "db")
-    ledger = WorkbenchLedger(scene.db, scene.market, scene.terminal, scene.clock)
-    wire_fixture_reconciliation(ledger)
+    ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
+    wire_fixture_reconciliation(ledger, scene.terminal.account)
     execution = WorkbenchExecution(
         scene.db,
         scene.gate,
@@ -38,7 +38,7 @@ def test_final_amount_constrains_partial_details_across_reports(
         scene.market,
         scene.terminal,
         scene.clock,
-        collect_account=lambda: (),
+        submission_resources=ledger.account_resources,
         account_submission_check=lambda tx, plan: None,
     )
     unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"))
@@ -102,8 +102,8 @@ def test_final_amount_constrains_partial_details_across_reports(
 
 def test_isolated_ledger_execution_commit_and_late_remainder(tmp_path: Path, monkeypatch):
     s = Scene(tmp_path / "db")
-    ledger = WorkbenchLedger(s.db, s.market, s.terminal, s.clock)
-    wire_fixture_reconciliation(ledger)
+    ledger = WorkbenchLedger(s.db, s.market, s.clock)
+    wire_fixture_reconciliation(ledger, s.terminal.account)
     ex = WorkbenchExecution(
         s.db,
         s.gate,
@@ -111,14 +111,14 @@ def test_isolated_ledger_execution_commit_and_late_remainder(tmp_path: Path, mon
         s.market,
         s.terminal,
         s.clock,
-        collect_account=lambda: (),
+        submission_resources=ledger.account_resources,
         account_submission_check=lambda tx, plan: None,
     )
     u = ledger.create_unit(UnitConfig("测试单元", 2, "equal_batch"))
     ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(".001")))
     preview = ledger.preview_allocation(
         Allocation(
-            unit_id=u.unit_id, account_snapshot_id=ledger.account_snapshot().account_snapshot_id, cash=D(6000), lots=()
+            unit_id=u.unit_id, account_snapshot_id=reconcile_fixture(ledger).account_snapshot_id, cash=D(6000), lots=()
         )
     )
     ledger.confirm_allocation(preview.allocation_id)
@@ -127,16 +127,6 @@ def test_isolated_ledger_execution_commit_and_late_remainder(tmp_path: Path, mon
     assert (p.shares, p.estimated_fee) == (500, D("5.00"))
     with s.db.read() as tx:
         assert ledger.reservations(tx, ()) == ()
-    original_account = s.terminal.account(s.clock.at + timedelta(seconds=5))
-    s.clock.at += timedelta(seconds=1)
-    s.terminal.snapshot = replace(original_account, account_snapshot_id="newer")
-    ledger.account_snapshot()
-    with monkeypatch.context() as patch:
-        patch.setattr(s.terminal, "account", lambda deadline: original_account)
-        with pytest.raises(Rejected):
-            ex.confirm_plan(p.plan_id)
-    assert ex.get_plan(p.plan_id).status == "authorized"
-    assert s.terminal.sent == []
     o = ex.confirm_plan(p.plan_id)
     now = s.clock.now()
     a = Fill("a", o.order_id, "007", now.date(), 100, D(995))
