@@ -19,6 +19,8 @@ export type ConnectionView = S["ConnectionView"];
 export type ConnectionId = ConnectionView["connection_id"];
 export type TerminalView = S["TerminalView"];
 export type TerminalConfiguration = S["TerminalConfiguration"];
+export type AccountReconciliation = S["AccountReconciliation"];
+export type AccountResources = S["AccountResources"];
 export type AccountSnapshot = S["AccountSnapshot"];
 export type Unassigned = S["Unassigned"];
 export type FeeRule = S["FeeRule-Output"];
@@ -109,7 +111,10 @@ export const api = {
   refreshStatus: () => write<ServiceStatus[]>("POST", "/status/refresh"),
 
   account: (signal?: AbortSignal) => get<AccountSnapshot>("/account", undefined, signal),
-  refreshAccount: () => write<AccountSnapshot>("POST", "/account/refresh"),
+  accountReconciliation: (signal?: AbortSignal) =>
+    get<AccountReconciliation | null>("/account/reconciliation", undefined, signal),
+  accountResources: (signal?: AbortSignal) => get<AccountResources>("/account/resources", undefined, signal),
+  refreshAccount: () => write<AccountReconciliation>("POST", "/account/refresh"),
   unassigned: (signal?: AbortSignal) => get<Unassigned>("/account/unassigned", undefined, signal),
   externalTrades: (q: Paging, signal?: AbortSignal) => get<Page<S["ExternalTrade"]>>("/account/external-trades", q, signal),
   feeRule: (signal?: AbortSignal) => get<FeeRule>("/account/fee-rule", undefined, signal),

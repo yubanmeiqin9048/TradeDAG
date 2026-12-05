@@ -51,6 +51,8 @@ def test_history_keeps_original_revision_formula_and_members_after_reopen(tmp_pa
         s.wait_run(second_run["run_id"])
 
     with scene.open() as s, patch.object(scene.window, "identity", wraps=scene.window.identity) as terminal_read:
+        assert s.call("POST", "account/refresh")["complete"]
+        terminal_read.reset_mock()
         source_reads = list(scene.requests)
         market_reads = list(scene.sdk.mock_calls)
         assert [e["entry_id"] for e in s.call("GET", workflow_path + "/entries")["items"]] == ["second"]

@@ -2,6 +2,7 @@
 同一绑定账户的发送、查询与标准化外部证据；回显和受理均不是成交。
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -70,6 +71,7 @@ class SendEvidence:
     status: SendStatus
     reference: ExternalOrderReference | None
     reason: str
+    resource_rejected: bool = False
 
 
 class StopSignal(Protocol):
@@ -88,11 +90,21 @@ class StopSignal(Protocol):
 class TerminalCall:
     """
     单调时钟绝对截止秒数，包含串行等待及全部底层工作；不逐段重置。
+
+    :param deadline: 单调时钟截止秒数。
+    :param stop: 外部停止信号，缺省时仍检查期限及会话关闭。
+    :param request_id: 用来关联同一次发送的迟到回报；空值不保存迟到回报。
+    :param permit_send: 宿主事务内复核许可并同步调用传入的原生发送操作；拒绝许可时不得调用。
+    :param identity_failed: 会话发现身份失配后调用，保存阻断原因。
+    :param on_dispatch: 标记可能发送后、调用原生发送前记录时点；只允许本地短操作。
     """
 
     deadline: float
     stop: StopSignal | None = None
     request_id: str = ""
+    permit_send: Callable[[Callable[[], None]], None] | None = None
+    identity_failed: Callable[[], None] | None = None
+    on_dispatch: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -154,3 +166,4 @@ class OrderEvidence:
     full_fill: bool
     status: OrderStatus = OrderStatus.UNKNOWN
     cancelled_quantity: int = 0
+    resource_rejected: bool = False

@@ -135,6 +135,7 @@ class AllocationView(Form):
 
     allocation_id: str = Field(description="归属预览和确认的稳定身份")
     allocation: Allocation = Field(description="固定预览内容")
+    snapshot_received_at: datetime = Field(description="预览使用的已保存账户快照时间")
     status: Literal["preview", "confirmed"] = Field(description="预览或已确认")
 
 
@@ -144,6 +145,7 @@ class Unassigned(Form):
     """
 
     account_snapshot_id: str = Field(description="账户证据身份")
+    snapshot_received_at: datetime = Field(description="所用已保存账户快照的采集时间")
     cash: Decimal | None = Field(description="未分配现金，元；现金证据不可用时为空")
     holdings: tuple[AccountHolding, ...] = Field(description="未分配持仓，股")
     differences: tuple[str, ...] = Field(description="待核对差异，受影响交易不得继续")

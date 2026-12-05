@@ -12,6 +12,8 @@ from app.terminal_api.plugin import (
     ConfigField,
     OrderRequest,
     QueryEvidence,
+    ReconciliationEvidence,
+    ResourceScope,
     TerminalPlugin,
 )
 
@@ -21,7 +23,7 @@ class Plugin(TerminalPlugin):
     只演示开发契约；账户读取明确失败，避免把未实现的读取当成空账户。
     """
 
-    api_version = 3
+    api_version = 7
     plugin_id = "demo"
     name = "开发示例（不可交易）"
     version = "1.0.0"
@@ -46,9 +48,23 @@ class Plugin(TerminalPlugin):
         """
         raise RuntimeError("示例尚未实现终端账户读取")
 
+    def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        """
+        开发示例没有完整核对能力，新实现须共享委托表并分别表达资产证据的缺失。
+        """
+        raise NotImplementedError("示例尚未实现完整账户核对")
+
+    def resources(
+        self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
+    ) -> ReconciliationEvidence:
+        """
+        示例没有按范围核验资产的能力。
+        """
+        raise NotImplementedError("示例尚未实现按需账户核对")
+
     def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
         """
-        示例不发送；真实驱动须在实际发送前调用 context.before_send()。
+        此示例仅用于离线验证。真实驱动通过 context.before_send(dispatch) 同步提交原生命令。
         """
         return SendEvidence(SendStatus.NOT_SENT, None, "开发示例不发送委托")
 

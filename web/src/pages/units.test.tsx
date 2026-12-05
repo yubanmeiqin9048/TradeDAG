@@ -27,6 +27,7 @@ const SNAPSHOT: AccountSnapshot = {
 
 const UNASSIGNED_DATA: Unassigned = {
   account_snapshot_id: "snap-889900",
+  snapshot_received_at: NOW,
   cash: "30000.00",
   holdings: [{ security: { market: "SH", code: "600519" }, shares: 100, sellable_shares: 100, frozen_sell_shares: 0 }],
   differences: [],
@@ -41,6 +42,37 @@ const UNIT_A: Unit = {
   occupied_holding_quota: 2,
   blockers: [],
 };
+
+it("分开展示账户实测与本地推算，普通读取只发出 GET", async () => {
+  const fetch = vi.fn(async (input: string, options?: RequestInit) => {
+    const path = new URL(input, "http://localhost").pathname;
+    expect(options?.method ?? "GET").toBe("GET");
+    if (path.endsWith("/account")) return Response.json(SNAPSHOT);
+    if (path.endsWith("/account/unassigned")) return Response.json(UNASSIGNED_DATA);
+    if (path.endsWith("/account/fee-rule")) return Response.json(FEE);
+    if (path.endsWith("/account/reconciliation")) return Response.json(null);
+    if (path.endsWith("/account/resources")) return Response.json({
+      baseline: {
+        account_snapshot_id: SNAPSHOT.account_snapshot_id, snapshot_received_at: NOW,
+        checked_at: "2026-12-04T02:30:02+00:00", activity_observed_at: NOW,
+        covered_from: "2026-12-03", covered_through: "2026-12-04", resource_revision: 12,
+      },
+      available_cash: null,
+      holdings: [{ security: { market: "SH", code: "600519" }, shares: 200, sellable_shares: 100 }],
+      issues: [{ scope: "cash", security: null, reason: "现金证据不可用" }],
+    });
+    return Response.json({ items: [], total: 0, refreshed_at: NOW });
+  });
+  vi.stubGlobal("fetch", fetch);
+
+  render(<UnitsPage />);
+  expect(await screen.findByText("实测可用现金")).toBeInTheDocument();
+  expect((await screen.findByText("推算可用现金")).parentElement).toHaveTextContent("—");
+  expect(await screen.findByText(/活动覆盖.*2026-12-03.*2026-12-04/)).toBeInTheDocument();
+  expect(screen.getByText(/现金证据不可用/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "查看账户推算持仓" }));
+  expect(await screen.findByText("600519")).toBeInTheDocument();
+});
 
 afterEach(() => {
   cleanup();
@@ -250,6 +282,7 @@ it("在右侧归属抽屉中一键带入未分配现金与持仓，完成预览�
         const view: AllocationView = {
           allocation_id: "alloc-preview-01",
           allocation: body,
+          snapshot_received_at: NOW,
           status: "preview",
         };
         return new Response(JSON.stringify(view), { status: 200 });
@@ -260,6 +293,7 @@ it("在右侧归属抽屉中一键带入未分配现金与持仓，完成预览�
         const view: AllocationView = {
           allocation_id: "alloc-preview-01",
           allocation: last,
+          snapshot_received_at: NOW,
           status: "confirmed",
         };
         return new Response(JSON.stringify(view), { status: 200 });
@@ -284,6 +318,7 @@ it("在右侧归属抽屉中一键带入未分配现金与持仓，完成预览�
 
   await waitFor(() => expect(previewCalls).toHaveLength(1));
   expect(await sheet.findByText("预览 · 待确认")).toBeInTheDocument();
+  expect(sheet.getByText(/预览依据为.+已保存记录/)).toBeInTheDocument();
   expect(sheet.getByText("AL-ALLO")).toBeInTheDocument();
 
   fireEvent.click(sheet.getByRole("button", { name: "确认归属" }));
@@ -307,7 +342,7 @@ it("顶部账户概览展示待核对差异、快照详情浮层并支持刷新�
       }
       if (path.endsWith("/account/refresh") && method === "POST") {
         refreshedCount += 1;
-        return new Response(JSON.stringify(SNAPSHOT), { status: 200 });
+        return Response.json({ complete: true, snapshot: SNAPSHOT });
       }
       if (path.endsWith("/account/unassigned")) {
         return new Response(
@@ -348,4 +383,42 @@ it("顶部账户概览展示待核对差异、快照详情浮层并支持刷新�
   // 通过差异条快捷按钮跳转到未分配资产视图
   fireEvent.click(screen.getByRole("button", { name: "查看未分配资产" }));
   expect(await screen.findByRole("heading", { name: /人工成交归属/ })).toBeInTheDocument();
+});
+
+it("部分账户核对显示失败范围和实测时间，不提示完整成功", async () => {
+  const verified = { state: "verified", reason: null };
+  const partial = {
+    complete: false,
+    checked_at: NOW,
+    covered_through: "2026-12-03",
+    snapshot: { ...SNAPSHOT, available_cash: null, frozen_cash: null },
+    checks: {
+      identity: verified,
+      activity: verified,
+      cash: { state: "failed", reason: "现金证据不可用" },
+      holdings: verified,
+      freezes: verified,
+    },
+  };
+  let result: typeof partial | null = null;
+  const success = vi.spyOn(toast, "success");
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const path = new URL(input, "http://localhost").pathname;
+    if (path.endsWith("/account/refresh")) {
+      result = partial;
+      return Response.json(result);
+    }
+    if (path.endsWith("/account/reconciliation")) return Response.json(result);
+    if (path.endsWith("/account/resources")) return Response.json({ baseline: null, available_cash: null, holdings: [], issues: [] });
+    if (path.endsWith("/account")) return Response.json(SNAPSHOT);
+    if (path.endsWith("/account/unassigned")) return Response.json(UNASSIGNED_DATA);
+    if (path.endsWith("/account/fee-rule")) return Response.json(FEE);
+    return Response.json({ items: [], total: 0, refreshed_at: NOW });
+  }));
+
+  render(<UnitsPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "刷新账户" }));
+  expect(await screen.findByText(/现金.*现金证据不可用/)).toBeInTheDocument();
+  expect(screen.getByText(/本轮实测于/)).toBeInTheDocument();
+  expect(success).not.toHaveBeenCalled();
 });

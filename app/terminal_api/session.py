@@ -7,9 +7,18 @@ from concurrent.futures import Future
 from datetime import date
 from threading import Lock, Thread
 
-from .context import BeforeSendError, CommandContext
+from .context import AccountIdentityError, BeforeSendError, CommandContext
 from .models import ExternalOrderReference, SendEvidence, SendStatus, TerminalCall
-from .plugin import AccountEvidence, ActivityEvidence, Clock, OrderRequest, QueryEvidence, TerminalPlugin
+from .plugin import (
+    AccountEvidence,
+    ActivityEvidence,
+    Clock,
+    OrderRequest,
+    QueryEvidence,
+    ReconciliationEvidence,
+    ResourceScope,
+    TerminalPlugin,
+)
 
 
 class ManagedSession:
@@ -40,7 +49,13 @@ class ManagedSession:
                 ctx.check()
                 result.set_result(work(ctx))
             except BeforeSendError as exc:
-                result.set_exception(TimeoutError("跨过发送点后不能证明未发") if ctx.dispatched else exc)
+                try:
+                    if isinstance(exc, AccountIdentityError) and call.identity_failed is not None:
+                        call.identity_failed()
+                except Exception as failure:  # noqa: BLE001 — 将核验失败的保存错误交回宿主。
+                    result.set_exception(failure)
+                else:
+                    result.set_exception(TimeoutError("跨过发送点后不能证明未发") if ctx.dispatched else exc)
             except Exception as exc:  # noqa: BLE001 — 驱动异常须交回调用者，不能丢失发送点认知。
                 result.set_exception(exc)
             finally:
@@ -69,9 +84,29 @@ class ManagedSession:
 
     def activity(self, start_date: date, end_date: date, call: TerminalCall) -> ActivityEvidence:
         """
-        在同一串行槽内采集账户活动，历史失败不降级为当日数据。
+        在同一串行槽内采集活动；历史不可证实时可返回独立当日证据和历史缺口原因。
         """
         return self._call(call, lambda ctx: self.adapter.activity(start_date, end_date, ctx))
+
+    def reconciliation(self, start_date: date, end_date: date, call: TerminalCall) -> ReconciliationEvidence:
+        """
+        活动与资产共同持有一个串行槽及总期限，插件可在这一轮内复用原始表格。
+        """
+        return self._call(call, lambda ctx: self.adapter.reconciliation(start_date, end_date, ctx))
+
+    def reconciliation_from_activity(self, activity: ActivityEvidence, call: TerminalCall) -> ReconciliationEvidence:
+        """
+        补读资产仍须取得同一终端串行槽并遵守期限和身份约束。
+        """
+        return self._call(call, lambda ctx: self.adapter.reconciliation_from_activity(activity, ctx))
+
+    def resources(
+        self, start_date: date, end_date: date, scope: ResourceScope, call: TerminalCall
+    ) -> ReconciliationEvidence:
+        """
+        按当前计划范围采集资产，与连续活动共用期限及串行槽。
+        """
+        return self._call(call, lambda ctx: self.adapter.resources(start_date, end_date, scope, ctx))
 
     def _action(
         self,
@@ -96,6 +131,8 @@ class ManagedSession:
 
         try:
             return self._call(call, once, late=late if remember else None)
+        except AccountIdentityError:
+            return SendEvidence(SendStatus.NOT_SENT, reference, "终端原账户或日期核验失败，未发送")
         except BeforeSendError:
             return SendEvidence(SendStatus.NOT_SENT, reference, "在发送点之前停止，未发送")
         except Exception:  # noqa: BLE001 — 未知动作只能查询核对，不能回显驱动异常或补发。

@@ -14,7 +14,7 @@ from uuid import uuid4
 from contracts.common import Clock, PositionKey, Problem, Rejected, Security, Side, deadline_after
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.execution import Batch, Intent, Plan, TradingTerminal
-from contracts.ledger import AccountSnapshot, Ledger, submission_blockers
+from contracts.ledger import Ledger
 from contracts.runtime import UnitOfWork
 from contracts.workflows import WorkflowGate
 
@@ -63,16 +63,8 @@ class Planner:
             if intent.deadline > now:
                 sec = intent.position.security
                 deadlines[sec] = max(deadlines.get(sec, intent.deadline), intent.deadline)
-        account: AccountSnapshot | Problem | None = None
-        if deadlines:
-            try:
-                account = self.terminal.account(max(deadlines.values()))
-            except Rejected as exc:
-                account = exc.problem
         inputs: dict[Security, tuple[Quote, SecurityFacts] | Problem] = {}
         for sec, end in deadlines.items():
-            if isinstance(account, Problem):
-                break
             try:
                 inputs[sec] = self._market_inputs(sec, end)
             except Rejected as exc:
@@ -80,16 +72,15 @@ class Planner:
         with self.uow.write() as tx:
             self.gate.require_submission(tx, batch.workflow_id, batch.run_id, self.clock.now())
             BATCHES.put(tx, batch.batch_id, batch)
-            if account is None:
+            if not deadlines:
                 self._record_decision(tx, batch, batch.intents, "交易意图已到期")
                 return ()
-            return self._allocate(tx, batch, account, inputs)
+            return self._allocate(tx, batch, inputs)
 
     def _allocate(
         self,
         tx: Connection,
         batch: Batch,
-        account: AccountSnapshot | Problem,
         inputs: dict[Security, tuple[Quote, SecurityFacts] | Problem],
     ) -> tuple[Plan, ...]:
         now = self.clock.now()
@@ -113,6 +104,9 @@ class Planner:
                 by_security.setdefault((p.position.security, p.side), (None, order.order_id))
         units = {u.unit_id: u for u in self.ledger.units(tx, ())}
         positions = {p.position: p for p in self.ledger.positions(tx, ())}
+        local_holdings: Counter[Security] = Counter()
+        for p in positions.values():
+            local_holdings[p.position.security] += p.shares
         sells = {p.security for p, side in groups if side == "sell"}
         selected: Counter[str] = Counter()
         chosen: list[list[Intent]] = []
@@ -133,10 +127,6 @@ class Planner:
             if not u or u.archived:
                 self._record_decision(tx, batch, sources, "交易单元不存在或已归档")
                 continue
-            blockers = submission_blockers(u.blockers, side)
-            if blockers:
-                self._record_decision(tx, batch, sources, "；".join(b.message for b in blockers))
-                continue
             if side == "buy":
                 if pos in positions and positions[pos].shares > 0:
                     self._record_decision(tx, batch, sources, "交易单元已持有该证券")
@@ -146,13 +136,7 @@ class Planner:
                     continue
                 selected[u.unit_id] += 1
             chosen.append(sources)
-        if isinstance(account, Problem):
-            for sources in chosen:
-                self._record_decision(tx, batch, sources, account.message)
-            return ()
         fee = self.ledger.fee_rule(tx)
-        account_cash = self.ledger.available_cash(tx, account) if account.available_cash is not None else None
-        sold: Counter[Security] = Counter()
         plans = []
         for sources in chosen:
             main = sources[0]
@@ -161,8 +145,6 @@ class Planner:
             sec = pos.security
             reason = PLANNED_REASON
             try:
-                if not account.is_fresh(now):
-                    raise Rejected(Problem("expired", "账户证据已过期"))
                 end = min(
                     phase_end(now, main.rule),
                     min(i.deadline for i in sources),
@@ -182,23 +164,13 @@ class Planner:
                     shares = buy_quantity(budget, price, sec, lambda amt: self.ledger.cumulative_fee(fee, "buy", amt))
                 else:
                     shares = positions[pos].sellable_shares if pos in positions else 0
-                    balance = next((h.shares for h in account.holdings if h.security == sec), 0)
-                    if shares > self.ledger.available_shares(tx, account, sec) - sold[sec] or not sell_quantity(
-                        shares, balance, sec
-                    ):
+                    # 零股例外先按本地归属判断；账户层总量由实际发送时复核。
+                    if not sell_quantity(shares, local_holdings[sec], sec):
                         shares = 0
                 if not shares:
                     raise Rejected(Problem("insufficient_assets", "无合法可申报数量"))
                 amount = price * shares
                 cost = self.ledger.cumulative_fee(fee, side, amount)
-                if side == "buy":
-                    if account_cash is None:
-                        raise Rejected(Problem("read_failed", "买入等待有效现金证据"))
-                    if amount + cost > account_cash:
-                        raise Rejected(Problem("insufficient_assets", "账户可用资金不足"))
-                    account_cash -= amount + cost
-                else:
-                    sold[sec] += shares
                 plan = Plan(
                     uuid4().hex,
                     batch.batch_id,
@@ -211,7 +183,8 @@ class Planner:
                     cost,
                     fee,
                     main.rule,
-                    (*ids, account.account_snapshot_id),
+                    ids,
+                    now,
                     end,
                     "pending" if main.rule.confirmation == "manual" else "authorized",
                     None,

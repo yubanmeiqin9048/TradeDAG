@@ -6,8 +6,19 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 
-from contracts.common import Page
-from contracts.ledger import AccountSnapshot, ExternalTrade, FeeRule, Lot, Position, Reservation, Unit, UnitConfig
+from contracts.common import Page, Problem, Rejected
+from contracts.ledger import (
+    AccountReconciliation,
+    AccountResources,
+    AccountSnapshot,
+    ExternalTrade,
+    FeeRule,
+    Lot,
+    Position,
+    Reservation,
+    Unit,
+    UnitConfig,
+)
 from management.workbench_forms import Allocation, AllocationView, Unassigned
 
 from .ledger import WorkbenchLedger
@@ -85,9 +96,20 @@ def router(ledger: WorkbenchLedger) -> APIRouter:
     def account_snapshot() -> AccountSnapshot:
         return ledger.latest_account()
 
+    @api.get("/account/reconciliation", operation_id="account_reconciliation")
+    def account_reconciliation() -> AccountReconciliation | None:
+        return ledger.latest_reconciliation()
+
+    @api.get("/account/resources", operation_id="account_resources")
+    def account_resources() -> AccountResources:
+        with ledger.uow.read() as tx:
+            return ledger.account_resources(tx)
+
     @api.post("/account/refresh", operation_id="refresh_account")
-    def refresh_account() -> AccountSnapshot:
-        return ledger.refresh_account()
+    def refresh_account() -> AccountReconciliation:
+        if ledger.reconcile_account is None:
+            raise Rejected(Problem("unsupported", "工作台未装配完整账户核对"))
+        return ledger.reconcile_account()
 
     @api.get("/account/unassigned", operation_id="unassigned_assets")
     def unassigned_assets() -> Unassigned:

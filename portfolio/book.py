@@ -7,7 +7,7 @@ from datetime import date, timedelta, timezone
 from decimal import Decimal
 from sqlite3 import Connection
 
-from contracts.common import Clock, PositionKey, Problem, Rejected, Security
+from contracts.common import Clock, PositionKey, Security
 from contracts.ledger import AccountSnapshot, Lot, Position, Reservation
 
 ZERO = Decimal(0)
@@ -53,11 +53,14 @@ class Book:
             if not unit_ids or uid in unit_ids
         )
 
-    def positions(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Position, ...]:
+    def positions(
+        self, tx: Connection, unit_ids: tuple[str, ...], *, as_of: date | None = None
+    ) -> tuple[Position, ...]:
         """
         同单元同股才合并；可卖量为昨日及以前的余量扣除活动卖单预占。
+        :param as_of: 可卖量的北京时间日期，默认当天；预览可沿用保存依据的日期。
         """
-        today = self.clock.now().astimezone(BEIJING).date()
+        today = as_of or self.clock.now().astimezone(BEIJING).date()
         groups: dict[PositionKey, list[Lot]] = defaultdict(list)
         for lot in self.lots(tx, unit_ids):
             groups[lot.position].append(lot)
@@ -86,17 +89,3 @@ class Book:
             security = r.position.security
             shares[security] = shares.get(security, 0) - max(0, r.shares - (freeze.shares if freeze else 0))
         return max(ZERO, cash), {s: max(0, q) for s, q in shares.items()}
-
-    def available_cash(self, tx: Connection, account: AccountSnapshot) -> Decimal:
-        """
-        实际可用资金扣除未被逐原单冻结证据覆盖的本地预占，不含单元内限额。
-        """
-        if account.available_cash is None or account.frozen_cash is None:
-            raise Rejected(Problem("read_failed", "尚未取得有效现金证据"))
-        return self._resources(tx, account)[0]
-
-    def available_shares(self, tx: Connection, account: AccountSnapshot, security: Security) -> int:
-        """
-        账户层还能卖出的股数；不代替原单元的 T+1 和批次校验。
-        """
-        return self._resources(tx, account)[1].get(security, 0)
