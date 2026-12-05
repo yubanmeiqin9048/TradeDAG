@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import Future
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from threading import Lock, Thread
@@ -14,7 +15,7 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter
 
-from app.terminal_api.context import AccountIdentityError
+from app.terminal_api.context import AccountIdentityError, BeforeSendError
 from app.terminal_api.models import (
     Exchange,
     ExternalOrderReference,
@@ -36,6 +37,7 @@ from app.terminal_api.plugin import (
     OrderRequest,
     QueryEvidence,
     ReconciliationEvidence,
+    ResourceScope,
     TerminalSession,
 )
 from contracts.common import Clock, Problem, Rejected, Security
@@ -76,7 +78,8 @@ class WorkbenchTerminal:
     def __init__(self, uow: UnitOfWork, clock: Clock, session: TerminalSession | None = None) -> None:
         self.uow, self.clock, self.session = uow, clock, session
         self.observation: tuple[datetime, bool] | None = None
-        self.submission_basis_available: Callable[[], bool] | None = None
+        self.submission_permit: Callable[[str, Plan, Callable[[], None]], None] | None = None
+        self.account_identity_failed: Callable[[], None] | None = None
         self._account_lock = Lock()
         self._account_future: Future[AccountSnapshot] | None = None
         self._latest: AccountSnapshot | None = None
@@ -90,13 +93,19 @@ class WorkbenchTerminal:
         return self.session
 
     def _call(
-        self, deadline: datetime, request_id: str = "", allowed: Callable[[], bool] | None = None
+        self,
+        deadline: datetime,
+        request_id: str = "",
+        allowed: Callable[[], bool] | None = None,
+        permit_send: Callable[[Callable[[], None]], None] | None = None,
     ) -> TerminalCall:
         budget = min(5.0, (deadline - self.clock.now()).total_seconds())
         return TerminalCall(
             self.clock.monotonic() + budget,
             CallStop(lambda: self.clock.now() < deadline and (allowed is None or allowed())),
             request_id,
+            permit_send,
+            self.account_identity_failed,
         )
 
     def _binding(self, *, establish: bool = False) -> None:
@@ -177,17 +186,24 @@ class WorkbenchTerminal:
             self._generation += 1
             self._latest = None
 
-    def reconciliation(self, start: date, end: date, deadline: datetime) -> ReconciliationEvidence:
+    def reconciliation(
+        self, start: date, end: date, deadline: datetime, *, scope: ResourceScope | None = None
+    ) -> ReconciliationEvidence:
         """
-        以一个终端调用取得核对证据，身份或日期核验失败时拒绝整轮。
+        以一个终端调用取得完整或按需核对证据，身份或日期核验失败时拒绝整轮。
         """
         try:
-            return self._session().reconciliation(start, end, self._call(deadline))
+            session, call = self._session(), self._call(deadline)
+            if scope is not None:
+                return session.resources(start, end, scope, call)
+            return session.reconciliation(start, end, call)
         except AccountIdentityError as exc:
             self.observation = (self.clock.now(), False)
             raise Rejected(Problem("blocked", "终端原账户或日期核验失败")) from exc
         except Rejected:
             raise
+        except (BeforeSendError, TimeoutError) as exc:
+            raise Rejected(Problem("timeout", "账户核对在本次读取期限内未完成")) from exc
         except Exception as exc:
             self.observation = (self.clock.now(), False)
             raise Rejected(Problem("read_failed", "终端账户核对未取得证据，请检查登录和配置")) from exc
@@ -338,7 +354,10 @@ class WorkbenchTerminal:
             SendStatus.ACCEPTED: "accepted",
             SendStatus.REJECTED: "rejected",
         }[proof.status]
-        return self._e(oid, day, ref.contract_number if ref else None, fact, proof.reason)
+        if fact == "rejected" and ref is None:
+            return self._e(oid, day, None, "unknown", "拒单回报缺少可核对的原单身份")
+        evidence = self._e(oid, day, ref.contract_number if ref else None, fact, proof.reason)
+        return replace(evidence, resource_rejected=fact == "rejected" and proof.resource_rejected)
 
     def send(self, order_id: str, plan: Plan, deadline: datetime) -> OrderEvidence:
         """
@@ -351,9 +370,14 @@ class WorkbenchTerminal:
         except Rejected:
             return self._e(order_id, day, None, "not_sent", "原账户绑定或发送时段未通过，未发送")
         try:
-            proof = self._session().send(
-                self._request(plan, day), self._call(end, order_id, self.submission_basis_available)
-            )
+
+            def permit(dispatch: Callable[[], None]) -> None:
+                if self.submission_permit is not None:
+                    self.submission_permit(order_id, plan, dispatch)
+                else:
+                    dispatch()
+
+            proof = self._session().send(self._request(plan, day), self._call(end, order_id, permit_send=permit))
             if proof.status == SendStatus.REJECTED:
                 self.invalidate_account()
             return self._send_evidence(order_id, day, proof)
@@ -472,6 +496,7 @@ class WorkbenchTerminal:
                 original.cancelled_quantity,
                 tuple(details),
                 original.filled_amount,
+                fact == "rejected" and original.resource_rejected,
             )
             validate_amounts(plan, proof)
             return proof

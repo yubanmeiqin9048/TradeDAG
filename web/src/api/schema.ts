@@ -2655,6 +2655,12 @@ export interface components {
              * @description 与累计股数对应的券商累计成交金额（元）；未知留空
              */
             cumulative_amount?: number | string | null;
+            /**
+             * Resource Rejected
+             * @description 终端已证实按资金或数量不足拒单
+             * @default false
+             */
+            resource_rejected: boolean;
         };
         /**
          * OrderEvidence
@@ -2695,6 +2701,12 @@ export interface components {
              * @description 与累计股数对应的券商累计成交金额（元）；未知留空
              */
             cumulative_amount?: string | null;
+            /**
+             * Resource Rejected
+             * @description 终端已证实按资金或数量不足拒单
+             * @default false
+             */
+            resource_rejected: boolean;
         };
         /**
          * Output

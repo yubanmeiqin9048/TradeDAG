@@ -502,7 +502,7 @@ def test_entry_control_races_fixed_plan_confirmation(tmp_path: Path, monkeypatch
         url = "plans/" + plan["plan_id"]
         s.clock.at += timedelta(seconds=6)
         started, resume = Event(), Event()
-        # 分别停在外部报价和终端发送，强制控制命令先于或晚于原单预占提交。
+        # 报价阶段可阻止预占；终端准备阶段可在原生发送点前撤销许可。
         if send_first:
             boundary, attribute = s.window, "send"
         else:
@@ -540,8 +540,10 @@ def test_entry_control_races_fixed_plan_confirmation(tmp_path: Path, monkeypatch
             assert response.status_code == 200
             oid = response.json()["order_id"]
             assert s.call("POST", url + "/confirm")["order_id"] == oid
-            assert s.call("GET", f"reservations?order_id={oid}")["total"] == 1
-            assert len(s.window.commands) == 1
+            (reservation,) = s.call("GET", f"reservations?order_id={oid}")["items"]
+            assert reservation["status"] == "released"
+            assert response.json()["send_state"] == "not_sent"
+            assert s.window.commands == []
         else:
             assert response.status_code == 409 and s.call("GET", url)["status"] == "invalid"
             assert s.call("GET", "reservations")["total"] == s.call("GET", "orders")["total"] == 0

@@ -148,6 +148,7 @@ it("支持左栏状态导航与搜索筛选、展示执行进度与成交汇总�
       cumulative_shares: 300,
       cancelled_shares: 0,
       cumulative_amount: "30015.00",
+      resource_rejected: false,
       fills: [
         {
           fill_id: "000101",

@@ -2,6 +2,7 @@
 同一绑定账户的发送、查询与标准化外部证据；回显和受理均不是成交。
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -70,6 +71,7 @@ class SendEvidence:
     status: SendStatus
     reference: ExternalOrderReference | None
     reason: str
+    resource_rejected: bool = False
 
 
 class StopSignal(Protocol):
@@ -93,6 +95,8 @@ class TerminalCall:
     deadline: float
     stop: StopSignal | None = None
     request_id: str = ""
+    permit_send: Callable[[Callable[[], None]], None] | None = None
+    identity_failed: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -154,3 +158,4 @@ class OrderEvidence:
     full_fill: bool
     status: OrderStatus = OrderStatus.UNKNOWN
     cancelled_quantity: int = 0
+    resource_rejected: bool = False

@@ -53,10 +53,18 @@ class CommandContext:
         if self.remaining() <= 0 or (self.call.stop is not None and self.call.stop.is_set()) or not self.guard():
             raise BeforeSendError("截止时间已到或已停止，尚未发送。")
 
-    def before_send(self) -> None:
+    def before_send(self, verify_identity: Callable[[], None] | None = None) -> None:
         """
-        底层即将发 Enter 时调用；此后异常不能宣称未发。
+        底层即将发 Enter 时调用；可先核验已打开窗口的账户身份，此后异常不能宣称未发。
         """
+        if verify_identity is not None:
+            verify_identity()
+        if self.call.permit_send is None:
+            self._dispatch()
+        else:
+            self.call.permit_send(self._dispatch)
+
+    def _dispatch(self) -> None:
         with self._lock:
             self.check()
             if self._expired:

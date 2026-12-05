@@ -176,6 +176,7 @@ class OrderEvidence:
     cumulative_amount: Annotated[
         Decimal | None, Field(description="与累计股数对应的券商累计成交金额（元）；未知留空")
     ] = None
+    resource_rejected: Annotated[bool, Field(description="终端已证实按资金或数量不足拒单")] = False
 
 
 class Execution(Protocol):

@@ -12394,6 +12394,12 @@
             ],
             "title": "Cumulative Amount",
             "description": "与累计股数对应的券商累计成交金额（元）；未知留空"
+          },
+          "resource_rejected": {
+            "type": "boolean",
+            "title": "Resource Rejected",
+            "description": "终端已证实按资金或数量不足拒单",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -12501,6 +12507,12 @@
             ],
             "title": "Cumulative Amount",
             "description": "与累计股数对应的券商累计成交金额（元）；未知留空"
+          },
+          "resource_rejected": {
+            "type": "boolean",
+            "title": "Resource Rejected",
+            "description": "终端已证实按资金或数量不足拒单",
+            "default": false
           }
         },
         "additionalProperties": false,

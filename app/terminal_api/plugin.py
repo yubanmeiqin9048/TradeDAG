@@ -1,5 +1,5 @@
 """
-插件 API 主版本为 4；每次调用使用一个单调时钟截止时间，禁止内部重试发送。
+插件 API 主版本为 5；每次调用使用一个单调时钟截止时间，禁止内部重试发送。
 """
 
 from __future__ import annotations
@@ -25,8 +25,9 @@ from .models import (
 if TYPE_CHECKING:
     from .context import CommandContext
 
-API_VERSION = 4
+API_VERSION = 5
 type ConfigValue = str | int | bool
+type ResourceScope = Literal["cash"] | Security
 
 
 class Clock(Protocol):
@@ -188,6 +189,14 @@ class TerminalSession(Protocol):
         """
         ...
 
+    def resources(
+        self, start_date: date, end_date: date, scope: ResourceScope, call: TerminalCall
+    ) -> ReconciliationEvidence:
+        """
+        在同一串行槽读取活动和现金或指定证券的证据。
+        """
+        ...
+
     def account(self, call: TerminalCall) -> AccountEvidence:
         """
         连接已登录终端，核验账户并读取完整资金持仓快照。
@@ -259,6 +268,17 @@ class TerminalPlugin(ABC):
     def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
         """
         在同一账户和期限内采集活动与资产，复用当日委托表。部分失败保留已核验的独立证据。
+        """
+        ...
+
+    @abstractmethod
+    def resources(
+        self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
+    ) -> ReconciliationEvidence:
+        """
+        取得连续活动和指定范围资产，复用当日委托表。未请求字段留空；已请求的零值和空表是成功。
+        现金范围包含可用与冻结金额及买单冻结；证券范围只依赖该证券的持仓和卖单冻结。
+        身份失配须抛错。持仓允许复制整表后按相关证券校验。
         """
         ...
 
