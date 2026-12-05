@@ -17,7 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
-import { useCommand } from "@/hooks/use-command";
+import { useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { beijingDateTime, beijingTime } from "@/lib/format";
 import { SERVICE_STATE } from "@/lib/labels";
@@ -154,8 +154,8 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
   };
 
   const [draft, setDraft] = useState<TerminalConfiguration>(() => initialize(view.configuration.plugin_id));
-  const save = useCommand(api.saveTerminal);
-  const connect = useCommand(api.connectTerminal);
+  const save = useAction(api.saveTerminal);
+  const connect = useAction(api.connectTerminal);
 
   const plugin = view.plugins.find((p) => p.plugin_id === draft.plugin_id);
   const active = view.plugins.find((p) => p.plugin_id === view.configuration.plugin_id);
@@ -180,7 +180,7 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
   };
 
   const actionNote = save.uncertain
-    ? "上次保存结果未知，请重新点击「保存终端配置」按原身份重试"
+    ? "上次保存结果未知，请核对当前配置后重新点击「保存终端配置」"
     : view.restart_required
       ? "配置变更需重启工作台后才可重新连接"
       : !plugin?.available

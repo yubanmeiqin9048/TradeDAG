@@ -198,7 +198,7 @@ it("gushi 凭据支持显隐切换与只写清空，清除使用非阻塞 Confir
   expect(confirmSpy).not.toHaveBeenCalled();
 });
 
-it("隔离恢复通过聚焦弹窗执行，遇到 commit_unknown 时锁定目标目录并沿用原幂等键重试", async () => {
+it("隔离恢复通过聚焦弹窗执行，遇到 commit_unknown 时锁定目标目录、重试同一目录且不带幂等键", async () => {
   const backup: BackupEntry = {
     backup_id: "b".repeat(32),
     store_id: "store-99887766",
@@ -233,7 +233,6 @@ it("隔离恢复通过聚焦弹窗执行，遇到 commit_unknown 时锁定目标
         }
         return new Response(
           JSON.stringify({
-            restore_id: "r".repeat(32),
             backup_id: backup.backup_id,
             store_id: "store-99887766",
             directory: body.directory,
@@ -258,15 +257,14 @@ it("隔离恢复通过聚焦弹窗执行，遇到 commit_unknown 时锁定目标
   expect(submitBtn).toBeEnabled();
 
   fireEvent.click(submitBtn);
-  expect(await screen.findByText("未收到回应，结果未知。再次操作会沿用同一身份，不会重复提交。")).toBeInTheDocument();
+  expect(await screen.findByText("未收到回应，结果未知。请先核对结果，再决定是否重试。")).toBeInTheDocument();
   expect(dirInput).toBeDisabled();
 
-  const retryBtn = screen.getByRole("button", { name: "按原身份重试" });
+  const retryBtn = screen.getByRole("button", { name: "重试" });
   fireEvent.click(retryBtn);
 
   await waitFor(() => expect(restoreAttempts).toBe(2));
-  expect(restoreKeys[0]).not.toBe("");
-  expect(restoreKeys[1]).toBe(restoreKeys[0]);
+  expect(restoreKeys).toEqual(["", ""]);
   expect(restoreDirs).toEqual(["D:\\恢复\\2026-12-05", "D:\\恢复\\2026-12-05"]);
   expect(await screen.findByText("D:\\恢复\\2026-12-05")).toBeInTheDocument();
 });

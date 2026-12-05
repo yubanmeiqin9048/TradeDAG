@@ -2,7 +2,7 @@
  * 系统：视口锁定非对称双栏工作区；
  * 左栏独立滚动接入与终端配置（连接与只写凭据、交易终端插件设置），
  * 右栏上侧固定展示服务状态体检、下侧独立滚动备份列表；
- * 清除 gushi 凭据使用非阻塞 ConfirmDialog，隔离恢复使用聚焦 Dialog（支持 commit_unknown 原身份重试）。
+ * 清除 gushi 凭据使用非阻塞 ConfirmDialog，隔离恢复使用聚焦 Dialog（commit_unknown 后锁定目标目录重试）。
  * 账户快照、未分配资产与 A 股交易费用在交易单元页。
  */
 import {
@@ -53,7 +53,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
-import { useCommand } from "@/hooks/use-command";
+import { useAction } from "@/hooks/use-command";
 import { usePoll, type Poll } from "@/hooks/use-poll";
 import { beijingDateTime, beijingTime, shortId } from "@/lib/format";
 import { SERVICE, SERVICE_STATE, type Tone } from "@/lib/labels";
@@ -256,9 +256,9 @@ function ConnectionRow({
   const [confirmClear, setConfirmClear] = useState(false);
   const [lastCmd, setLastCmd] = useState<"save" | "setCred" | "clearCred">("save");
 
-  const save = useCommand(api.saveConnection);
-  const setCred = useCommand(api.setCredential);
-  const clearCred = useCommand(api.clearCredential);
+  const save = useAction(api.saveConnection);
+  const setCred = useAction(api.setCredential);
+  const clearCred = useAction(api.clearCredential);
 
   const [role, field, example] = CONNECTION_HINT[view.connection_id];
   const address = endpoint.trim();
@@ -495,7 +495,7 @@ function ServiceHealthCard({
   filter: "all" | "attention";
   onFilterChange: (next: "all" | "attention") => void;
 }) {
-  const refresh = useCommand(api.refreshStatus);
+  const refresh = useAction(api.refreshStatus);
   const all = poll.data ?? [];
   const attentionCount = all.filter(isAttentionService).length;
   const failedCount = all.filter((s) => s.state === "failed").length;
@@ -661,8 +661,8 @@ function BackupCard({
   verified: VerifiedMap;
   onVerified: (id: string, result: { ok: boolean; at: string }) => void;
 }) {
-  const create = useCommand(api.createBackup);
-  const verify = useCommand(api.verifyBackup);
+  const create = useAction(api.createBackup);
+  const verify = useAction(api.verifyBackup);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const [restoreTarget, setRestoreTarget] = useState<BackupEntry | null>(null);
   const [restored, setRestored] = useState<Restored>();
@@ -905,7 +905,7 @@ function BackupCard({
   );
 }
 
-/** 隔离恢复模态弹窗：展示源备份元信息，支持 commit_unknown 锁定目标目录后按原身份重试。 */
+/** 隔离恢复模态弹窗：展示源备份元信息，commit_unknown 后锁定目标目录，重试仍恢复到同一目录。 */
 function RestoreBackupDialog({
   backup,
   verification,
@@ -918,7 +918,7 @@ function RestoreBackupDialog({
   onRestored: (result: Restored) => void;
 }) {
   const [dir, setDir] = useState("");
-  const restore = useCommand(api.restoreBackup);
+  const restore = useAction(api.restoreBackup);
   const trimmed = dir.trim();
   const locked = restore.pending || restore.uncertain;
 
@@ -999,7 +999,7 @@ function RestoreBackupDialog({
           )}
           {restore.uncertain && (
             <p className="text-2xs text-warn-fg">
-              上次恢复结果未知，已锁定目标目录；点击「按原身份重试」会沿用同一命令键。
+              上次恢复结果未知，已锁定目标目录；若上次已恢复成功，目标目录非空，重试会被拒绝。
             </p>
           )}
         </form>
@@ -1017,7 +1017,7 @@ function RestoreBackupDialog({
             disabled={!trimmed || restore.pending}
           >
             <FolderOutput />
-            {restore.pending ? "恢复中…" : restore.uncertain ? "按原身份重试" : "开始隔离恢复"}
+            {restore.pending ? "恢复中…" : restore.uncertain ? "重试" : "开始隔离恢复"}
           </Button>
         </DialogFooter>
       </DialogContent>

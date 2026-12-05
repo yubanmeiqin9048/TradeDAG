@@ -61,7 +61,7 @@ export function Banner({
   );
 }
 
-/** 统一命令错误条：区分 commit_unknown（结果未知、重试沿用同一身份）与普通错误。 */
+/** 统一写请求错误条：区分 commit_unknown（结果未知，需核对后再决定是否重试）与普通错误。 */
 export function ErrorBanner({
   error,
   className,
@@ -73,7 +73,7 @@ export function ErrorBanner({
   const uncertain = error.problem.code === "commit_unknown";
   return (
     <Banner tone={uncertain ? "warn" : "fail"} variant="inline" role="alert" className={className}>
-      {uncertain ? "未收到回应，结果未知。再次操作会沿用同一身份，不会重复提交。" : error.problem.message}
+      {uncertain ? "未收到回应，结果未知。请先核对结果，再决定是否重试。" : error.problem.message}
     </Banner>
   );
 }

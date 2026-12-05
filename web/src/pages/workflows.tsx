@@ -95,7 +95,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
-import { isUncertain, useCommand } from "@/hooks/use-command";
+import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { beijingDateTime, beijingTime, shares, shortId } from "@/lib/format";
 import { reachableNodes, type Comparison, type FormulaUse } from "@/lib/graph";
@@ -135,7 +135,6 @@ function skipReason(skip: ScheduleSkip) {
     case "busy": return "入口忙";
     case "calendar_unknown": return "无法确认交易日历";
     case "check_elapsed": return "检查已跨过预定整秒";
-    case "rejected": return skip.detail ?? "接纳依据被拒绝";
   }
 }
 
@@ -489,11 +488,11 @@ function WorkflowFormDialog({
   description: string;
   submitLabel: string;
   initial?: string;
-  action: (key: string, name: string) => Promise<Workflow>;
+  action: (name: string) => Promise<Workflow>;
   onDone: (w: Workflow) => void;
 }) {
   const [name, setName] = useState(initial);
-  const save = useCommand(action);
+  const save = useAction(action);
   useEffect(() => {
     if (open) {
       setName(initial);
@@ -633,11 +632,11 @@ function WorkflowStudio({
 }) {
   const id = wf.workflow_id;
   const nodeTypes = usePoll((s) => api.nodeTypes(s), []);
-  const strategies = usePoll((s) => api.strategies({ limit: 100 }, s), []);
+  const strategies = usePoll((s) => api.strategies(s), []);
   const units = usePoll((s) => api.units({ limit: 200 }, s), []);
   const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id], { topics: ["runs"] });
-  const action = useCommand(api.workflowAction);
-  const authorize = useCommand(api.authorizeWorkflow);
+  const action = useAction(api.workflowAction);
+  const authorize = useAction(api.authorizeWorkflow);
   const entries = usePoll((s) => allPages((offset) => api.entries(id, { offset, limit: 100 }, s)), [id, wf.revision_id]);
   const [form, setForm] = useState<"rename" | "copy">();
   const [confirmState, setConfirmState] = useState<"archive" | "authorize">();
@@ -647,7 +646,7 @@ function WorkflowStudio({
   const kindName = (kind: string) =>
     nodeTypes.data?.find((t) => t.kind === kind)?.name ?? kind;
   const catalog: NodeCatalog = {
-    strategies: strategies.data?.items ?? [],
+    strategies: strategies.data ?? [],
     units: units.data?.items ?? [],
   };
   const runList = runs.data?.items ?? [];
@@ -758,13 +757,6 @@ function WorkflowStudio({
         {!editing && (
           <>
             <span className="mx-0.5 h-5 w-px bg-border" aria-hidden />
-            {entries.data?.items[0]?.last_unchecked && (
-              <Tip content={`宿主最近未检查时段（北京，含起不含止）：${beijingDateTime(entries.data.items[0].last_unchecked.start)}–${beijingDateTime(entries.data.items[0].last_unchecked.end)}`}>
-                <span className="hidden cursor-help rounded-md border border-warn/25 bg-warn/8 px-2 py-1 text-2xs text-warn-fg 2xl:inline">
-                  未检查 {beijingTime(entries.data.items[0].last_unchecked.start)}–{beijingTime(entries.data.items[0].last_unchecked.end)}
-                </span>
-              </Tip>
-            )}
             <Tip content={entriesOpen ? "收起顶部触发入口栏，扩大画布视野" : "展开触发入口控制栏"}>
               <Button
                 size="sm"
@@ -856,7 +848,7 @@ function WorkflowStudio({
         description="仅修改显示名称，不会产生新修订，也不影响现有调度或提交授权。"
         submitLabel="保存名称"
         initial={wf.name}
-        action={(key, name) => api.renameWorkflow(key, id, name)}
+        action={(name) => api.renameWorkflow(id, name)}
         onDone={(w) => {
           onChanged();
           toast.success("已更新工作流名称", w.name);
@@ -869,7 +861,7 @@ function WorkflowStudio({
         description="副本会复制当前修订的节点图与触发设置，但默认未授权提交且不继承轮次历史。"
         submitLabel="创建副本"
         initial={`${wf.name} 副本`}
-        action={(key, name) => api.copyWorkflow(key, id, name)}
+        action={(name) => api.copyWorkflow(id, name)}
         onDone={(w) => {
           onChanged();
           toast.success("已创建工作流副本", w.name);
@@ -1280,8 +1272,8 @@ function EntryCard({ wf, entry, refresh, onRun, className }: {
   className?: string;
 }) {
   const id = wf.workflow_id;
-  const action = useCommand(api.entryAction);
-  const authorization = useCommand(api.authorizeEntry);
+  const action = useAction(api.entryAction);
+  const authorization = useAction(api.authorizeEntry);
   const storageKey = `workbench.trigger.${JSON.stringify([id, entry.entry_id])}`;
   const [original, setOriginal] = useState<{ key: string; revision: string } | null>(() => {
     const saved = sessionStorage.getItem(storageKey);

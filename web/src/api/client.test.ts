@@ -1,4 +1,4 @@
-import { ApiError, command, get } from "./client";
+import { ApiError, command, get, write } from "./client";
 
 function respond(status: number, body: unknown) {
   return vi.spyOn(globalThis, "fetch").mockResolvedValue(
@@ -7,13 +7,23 @@ function respond(status: number, body: unknown) {
 }
 
 describe("工作台客户端", () => {
-  it("写命令携带调用方给定的命令身份并发送 JSON", async () => {
+  it("交易命令携带调用方给定的命令身份", async () => {
     const fetch = respond(200, { order_id: "o1" });
     await command("POST", "/plans/p1/confirm", "key-1");
     const [url, init] = fetch.mock.calls[0];
     expect(url).toBe("/api/workbench/plans/p1/confirm");
     expect((init?.headers as Record<string, string>)["Idempotency-Key"]).toBe("key-1");
     expect(init?.body).toBeUndefined();
+  });
+
+  it("非交易写请求不带命令身份并发送 JSON 正文", async () => {
+    const fetch = respond(200, { unit_id: "u1" });
+    await write("POST", "/units", { name: "趋势" });
+    const init = fetch.mock.calls[0][1];
+    const headers = init?.headers as Record<string, string>;
+    expect(headers).not.toHaveProperty("Idempotency-Key");
+    expect(headers["Content-Type"]).toBe("application/json");
+    expect(init?.body).toBe(JSON.stringify({ name: "趋势" }));
   });
 
   it("查询参数省略空值", async () => {

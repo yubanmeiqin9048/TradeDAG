@@ -38,7 +38,7 @@ const UNIT_A: Unit = {
   archived: false,
   cash: "50000.00",
   reserved_cash: "1000.00",
-  occupied_slots: 2,
+  occupied_holding_quota: 2,
   blockers: [],
 };
 
@@ -139,7 +139,7 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
           archived: false,
           cash: "0.00",
           reserved_cash: "0.00",
-          occupied_slots: 0,
+          occupied_holding_quota: 0,
           blockers: [],
         };
         units.push(created);
@@ -183,7 +183,7 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
   fireEvent.click(createDialog.getByRole("button", { name: "创建单元" }));
 
   await waitFor(() =>
-    expect(createdPayloads).toEqual([{ name: "趋势轮动", max_holdings: 8, allocation: "remaining_slots" }]),
+    expect(createdPayloads).toEqual([{ name: "趋势轮动", max_holdings: 8, allocation: "remaining_holding_quota" }]),
   );
   expect(await screen.findByRole("heading", { name: "趋势轮动" })).toBeInTheDocument();
 
@@ -194,7 +194,7 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
   fireEvent.click(editDialog.getByRole("button", { name: "保存配置" }));
 
   await waitFor(() =>
-    expect(updatedPayloads).toEqual([{ name: "趋势轮动二期", max_holdings: 8, allocation: "remaining_slots" }]),
+    expect(updatedPayloads).toEqual([{ name: "趋势轮动二期", max_holdings: 8, allocation: "remaining_holding_quota" }]),
   );
   expect(await screen.findByRole("heading", { name: "趋势轮动二期" })).toBeInTheDocument();
 

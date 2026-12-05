@@ -41,7 +41,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("顶栏服务状态通过交互浮层展示完整原因、检查时刻，并支持就地检查与 commit_unknown 按原身份重试", async () => {
+it("顶栏服务状态通过交互浮层展示完整原因、检查时刻，并支持就地检查与 commit_unknown 后重试", async () => {
   mockShellApis({ status: DEGRADED_STATUS });
   const refresh = vi
     .spyOn(api, "refreshStatus")
@@ -65,16 +65,14 @@ it("顶栏服务状态通过交互浮层展示完整原因、检查时刻，并�
   expect(popover.getByText("12/05 09:30:05")).toBeInTheDocument();
   expect(popover.getByRole("link", { name: /前往系统设置/ })).toHaveAttribute("href", "#/system");
 
-  // 首次检查遇到 commit_unknown：浮层内联保留不确定提示，再次点击沿用同一 Idempotency-Key
+  // 首次检查遇到 commit_unknown：浮层内联保留不确定提示，按钮切换为「重试」
   fireEvent.click(popover.getByRole("button", { name: "立即检查" }));
   expect(await popover.findByText(/未收到回应，结果未知/)).toBeInTheDocument();
-  const retryBtn = popover.getByRole("button", { name: "按原身份重试" });
-  const firstKey = refresh.mock.calls[0][0];
+  const retryBtn = popover.getByRole("button", { name: "重试" });
 
   vi.mocked(api.status).mockResolvedValue(HEALTHY_STATUS);
   fireEvent.click(retryBtn);
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
-  expect(refresh.mock.calls[1][0]).toBe(firstKey);
   await waitFor(() => expect(screen.getByRole("button", { name: "终端：可用" })).toBeInTheDocument());
 });
 

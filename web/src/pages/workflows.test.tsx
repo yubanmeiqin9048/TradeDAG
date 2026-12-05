@@ -45,7 +45,7 @@ const CATALOG: NodeCatalog = {
       archived: false,
       cash: "100000",
       reserved_cash: "0",
-      occupied_slots: 1,
+      occupied_holding_quota: 1,
       blockers: [],
     },
   ],
@@ -152,7 +152,7 @@ function historyPage() {
   vi.spyOn(api, "entries").mockResolvedValue(page([]));
   vi.spyOn(api, "formulas").mockResolvedValue(page([]));
   vi.spyOn(api, "units").mockResolvedValue(page([]));
-  vi.spyOn(api, "strategies").mockResolvedValue(page(CATALOG.strategies));
+  vi.spyOn(api, "strategies").mockResolvedValue(CATALOG.strategies);
   vi.spyOn(api, "nodeTypes").mockResolvedValue([
     {kind: "trigger", name: "触发入口", input_types: []}, {kind: "source", name: "选股来源", input_types: []},
   ]);
@@ -170,7 +170,7 @@ function entryControl(id: string): EntryOverview {
   return {
     entry_id: id, name: id, paused: false, authorized: false, schedule: {mode: "manual"},
     next_scheduled_at: null, schedule_problem: null, current_run_id: null,
-    latest_skip: null, last_unchecked: null, skip_count: 0,
+    latest_skip: null, skip_count: 0,
   };
 }
 
@@ -605,13 +605,13 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   vi.spyOn(api,"entries").mockImplementation(async()=>page(control));
   vi.spyOn(api,"workflowRuns").mockResolvedValue(page([]));
   vi.spyOn(api,"units").mockResolvedValue(page([]));
-  vi.spyOn(api,"strategies").mockResolvedValue(page(CATALOG.strategies));
+  vi.spyOn(api,"strategies").mockResolvedValue(CATALOG.strategies);
   vi.spyOn(api,"formulas").mockResolvedValue(page([]));
   vi.spyOn(api,"runResults").mockResolvedValue(page([]));
   vi.spyOn(api,"nodeTypes").mockResolvedValue([
     {kind:"trigger",name:"触发入口",input_types:[]}, {kind:"source",name:"选股来源",input_types:[]},
   ]);
-  const save = vi.spyOn(api,"saveRevision").mockImplementation(async (_key,_wid,body)=>{
+  const save = vi.spyOn(api,"saveRevision").mockImplementation(async (_wid,body)=>{
     const entry = body.graph.nodes.find(n=>n.config.kind==="trigger")!;
     if (entry.config.kind !== "trigger") throw new Error("缺少入口");
     expect(entry.config).toMatchObject({run_seconds: 90, result_seconds: 25, plan_seconds: 18});
@@ -621,7 +621,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
     });
     control=[{entry_id:entry.node_id,name:"开盘检查",paused:true,authorized:false,
       schedule:entry.config.schedule,next_scheduled_at:null,schedule_problem:null,current_run_id:null,
-      last_unchecked:null,latest_skip:null,skip_count:0}];
+      latest_skip:null,skip_count:0}];
     rev={...rev,revision_id:"r2",graph:{nodes:[source,{...entry,config:entry.config}],edges:body.graph.edges}};
     return {...rev, affected_entries: [{workflow_id:"graph", workflow_name:wf.name,
       entry_id:entry.node_id, entry_name:"开盘检查", change:"created" as const}]};
@@ -629,13 +629,13 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   save.mockRejectedValueOnce(new ApiError(422, {
     code: "invalid", message: "来源策略不在目录中", node_id: "src", field: "strategy_id",
   }));
-  const skip = {reason:"busy" as const,detail:null,scheduled_at:NOW,checked_at:NOW,current_run_id:"older-run",revision_id:"r1"};
+  const skip = {reason:"busy" as const,scheduled_at:NOW,checked_at:NOW,current_run_id:"older-run",revision_id:"r1"};
   vi.spyOn(api,"entrySkips").mockResolvedValue(page([skip]));
   vi.spyOn(api,"entryAction").mockImplementation(async ()=>{
     control=[{...control[0],paused:false,next_scheduled_at:NOW,latest_skip:skip,skip_count:1}];
     return control[0];
   });
-  const authorize = vi.spyOn(api, "authorizeEntry").mockImplementation(async (_key, _wid, _entry, authorized) => {
+  const authorize = vi.spyOn(api, "authorizeEntry").mockImplementation(async (_wid, _entry, authorized) => {
     control = [{ ...control[0], authorized }];
     return control[0];
   });
@@ -693,11 +693,11 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   expect(authorize).not.toHaveBeenCalled();
   fireEvent.click(row.getByRole("button", { name: "授权入口提交" }));
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "确认授权" }));
-  await waitFor(() => expect(authorize).toHaveBeenCalledWith(expect.any(String), "graph", entryId, true));
+  await waitFor(() => expect(authorize).toHaveBeenCalledWith("graph", entryId, true));
   expect(await row.findByRole("button", { name: "撤销入口授权" })).toBeEnabled();
   expect(row.getByRole("button", { name: "立即运行" })).toBeDisabled();
   fireEvent.click(row.getByRole("button", { name: "撤销入口授权" }));
-  await waitFor(() => expect(authorize).toHaveBeenCalledWith(expect.any(String), "graph", entryId, false));
+  await waitFor(() => expect(authorize).toHaveBeenCalledWith("graph", entryId, false));
   fireEvent.click(row.getByRole("button",{name:"恢复入口"}));
   await waitFor(()=>expect(row.getByRole("button",{name:"立即运行"})).toBeEnabled());
   expect(row.getByText(/下次预定.*09:30:00/)).toBeInTheDocument();
@@ -719,7 +719,7 @@ it("复制入口并删除原入口时，在同一次保存前说明两者的运�
   const revision = { workflow_id: "w", revision_id: "r", graph: { nodes: [entry, source], edges: [edge] } };
   const empty = { items: [], total: 0, refreshed_at: NOW };
   vi.spyOn(api, "units").mockResolvedValue(empty);
-  vi.spyOn(api, "strategies").mockResolvedValue(empty);
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
   vi.spyOn(api, "formulas").mockResolvedValue(empty);
   const affected: EntryImpact[] = [
     { workflow_id: "w", workflow_name: "盘中", entry_id: "original", entry_name: "观察", change: "deleted" },
@@ -750,7 +750,7 @@ it("复制入口并删除原入口时，在同一次保存前说明两者的运�
   fireEvent.click(savedBtn);
   expect(await screen.findByRole("region", { name: "已保存的入口影响" })).toBeInTheDocument();
   expect(save).toHaveBeenCalledTimes(1);
-  const { graph, expected_revision_id } = save.mock.calls[0][2];
+  const { graph, expected_revision_id } = save.mock.calls[0][1];
   const copy = graph.nodes.find(n => n.config.kind === "trigger")!;
   expect(copy.node_id).not.toBe("original");
   expect(graph.edges).toMatchObject([{ kind: "start", source_node_id: copy.node_id, target_node_id: "src" }]);
@@ -911,7 +911,7 @@ it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草�
   const revision = { workflow_id: "w", revision_id: "r", graph: { nodes: [], edges: [] } };
   const empty = { items: [], total: 0, refreshed_at: NOW };
   vi.spyOn(api, "units").mockResolvedValue(empty);
-  vi.spyOn(api, "strategies").mockResolvedValue(empty);
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
   vi.spyOn(api, "formulas").mockResolvedValue(empty);
   const onClose = vi.fn();
   const confirm = vi.spyOn(window, "confirm");
@@ -957,7 +957,6 @@ it("超过 2 个触发入口时顶部控制坞默认单行横向滚动，并支�
     next_scheduled_at: null,
     schedule_problem: null,
     current_run_id: null,
-    last_unchecked: null,
     skip_count: 0,
     latest_skip: null,
   });
@@ -965,7 +964,7 @@ it("超过 2 个触发入口时顶部控制坞默认单行横向滚动，并支�
   vi.spyOn(api, "workflows").mockResolvedValue({ items: [wf], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "nodeTypes").mockResolvedValue([]);
   vi.spyOn(api, "units").mockResolvedValue(empty);
-  vi.spyOn(api, "strategies").mockResolvedValue(empty);
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
   vi.spyOn(api, "formulas").mockResolvedValue(empty);
   vi.spyOn(api, "workflowRuns").mockResolvedValue(empty);
   vi.spyOn(api, "entries").mockResolvedValue({

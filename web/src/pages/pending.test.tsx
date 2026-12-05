@@ -66,7 +66,7 @@ it("从阻挡链接直接查看已离开队列的固定计划与可用资金", a
   mockQueue([]);
   vi.mocked(api.plan).mockResolvedValue(EXPIRED);
   vi.spyOn(api, "planResources").mockResolvedValue({
-    plan_amount: "1000", account_available_cash: "100000", unit_available_cash: "60060", available_slots: 2,
+    plan_amount: "1000", account_available_cash: "100000", unit_available_cash: "60060", remaining_holding_quota: 2,
     unit_sellable_shares: 0, account_sellable_shares: 0, account_observed_at: EXPIRED.deadline, account_evidence_expired: false,
   });
   render(<App />);
@@ -79,7 +79,7 @@ it("从阻挡链接直接查看已离开队列的固定计划与可用资金", a
 it("过期账户快照显示采集时间及过期状态", async () => {
   mockQueue([WAITING]);
   vi.spyOn(api, "planResources").mockResolvedValue({
-    plan_amount: "1000", unit_available_cash: "60060", available_slots: 2, unit_sellable_shares: 0,
+    plan_amount: "1000", unit_available_cash: "60060", remaining_holding_quota: 2, unit_sellable_shares: 0,
     account_available_cash: null, account_sellable_shares: null, account_observed_at: EXPIRED.deadline,
     account_evidence_expired: true,
   });
@@ -248,7 +248,7 @@ it("空队列右栏支持就地重新检测运行条件", async () => {
   render(<PendingPage />);
   const detail = within(screen.getByRole("complementary"));
   fireEvent.click(await detail.findByRole("button", { name: "重新检测" }));
-  await waitFor(() => expect(refresh).toHaveBeenCalledWith(expect.any(String)));
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
 });
 
 it("空队列点击 KPI 筛选前后待处理队列卡片布局类保持不变", async () => {

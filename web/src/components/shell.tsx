@@ -26,7 +26,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Separator } from "@/components/ui/separator";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
-import { useCommand, type Command } from "@/hooks/use-command";
+import { useAction, type Command } from "@/hooks/use-command";
 import { useNow } from "@/hooks/use-now";
 import { usePoll, type Poll } from "@/hooks/use-poll";
 import type { Route } from "@/hooks/use-route";
@@ -77,7 +77,7 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
   const pending = usePoll((signal) => api.plans({ status: "pending", limit: 1 }, signal), [], {
     topics: ["plans"],
   });
-  const refreshStatus = useCommand(api.refreshStatus);
+  const refreshStatus = useAction(api.refreshStatus);
 
   const handleRefreshStatus = async () => {
     const next = await refreshStatus.run();
@@ -357,7 +357,7 @@ function ServiceStatusPopoverItem({
           <footer className="flex items-center justify-between gap-2 border-t border-border-soft bg-inset/50 px-3.5 py-2">
             <Button size="sm" variant="secondary" disabled={refreshStatus.pending} onClick={onRefreshStatus}>
               <RefreshCw className={refreshStatus.pending ? "animate-spin" : undefined} />
-              {refreshStatus.pending ? "检查中…" : refreshStatus.uncertain ? "按原身份重试" : "立即检查"}
+              {refreshStatus.pending ? "检查中…" : refreshStatus.uncertain ? "重试" : "立即检查"}
             </Button>
             {route !== "system" ? (
               <a

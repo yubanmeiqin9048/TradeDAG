@@ -225,7 +225,7 @@ it("未保存修改时行内提示不可连接原因，还原后可直接连接�
   expect(screen.getByText("：已连接")).toBeInTheDocument();
 });
 
-it("保存终端配置遇到 commit_unknown 时锁定表单并沿用原 Idempotency-Key 重试", async () => {
+it("保存终端配置遇到 commit_unknown 时锁定表单并以同一配置重试（不带 Idempotency-Key）", async () => {
   const view = {
     configuration: { plugin_id: "demo", values: { account: "1001" } },
     state: "unknown",
@@ -276,7 +276,6 @@ it("保存终端配置遇到 commit_unknown 时锁定表单并沿用原 Idempote
 
   fireEvent.click(screen.getByRole("button", { name: "保存终端配置" }));
   await waitFor(() => expect(attempts).toBe(2));
-  expect(keys[0]).not.toBe("");
-  expect(keys[1]).toBe(keys[0]);
+  expect(keys).toEqual(["", ""]);
   expect(await screen.findByText("配置已保存，请重启工作台后连接。")).toBeInTheDocument();
 });

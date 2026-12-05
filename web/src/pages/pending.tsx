@@ -40,7 +40,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
-import { useCommand } from "@/hooks/use-command";
+import { useAction, useCommand } from "@/hooks/use-command";
 import { useNow } from "@/hooks/use-now";
 import { usePoll } from "@/hooks/use-poll";
 import { UNKNOWN, beijingDateTime, beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
@@ -1220,7 +1220,7 @@ function Id({ children }: { children: ReactNode }) {
 
 function UnitLine({ unit }: { unit: Unit }) {
   const max = unit.config.max_holdings;
-  const blockerText = unit.blockers.join("；");
+  const blockerText = unit.blockers.map((b) => b.message).join("；");
   return (
     <div>
       <div className="flex items-baseline justify-between text-2xs">
@@ -1228,7 +1228,7 @@ function UnitLine({ unit }: { unit: Unit }) {
         <span className="flex-none text-faint">
           名额{" "}
           <b className="font-mono font-semibold text-body">
-            {unit.occupied_slots}/{max}
+            {unit.occupied_holding_quota}/{max}
           </b>
         </span>
       </div>
@@ -1240,10 +1240,10 @@ function UnitLine({ unit }: { unit: Unit }) {
           预占 <b className="font-mono font-semibold text-foreground">{yuan(unit.reserved_cash)}</b> 元
         </span>
       </div>
-      <Tip content={`已占用 ${unit.occupied_slots} / 最多 ${max} 个持股名额`}>
+      <Tip content={`已占用 ${unit.occupied_holding_quota} / 最多 ${max} 个持股名额`}>
         <div className="mt-1.5 grid gap-[3px]" style={{ gridTemplateColumns: `repeat(${Math.max(max, 1)}, 1fr)` }}>
           {Array.from({ length: max }, (_, i) => (
-            <i key={i} className={cn("h-[5px] rounded-sm bg-slot", i < unit.occupied_slots && "bg-primary")} />
+            <i key={i} className={cn("h-[5px] rounded-sm bg-slot", i < unit.occupied_holding_quota && "bg-primary")} />
           ))}
         </div>
       </Tip>
@@ -1425,7 +1425,7 @@ function PlanDetail({
             <Stat label="计划金额" value={yuan(available?.plan_amount)} loading={resourcesLoading} unit="元" small />
             <Stat
               label="剩余名额"
-              value={available ? String(available.available_slots) : UNKNOWN}
+              value={available ? String(available.remaining_holding_quota) : UNKNOWN}
               loading={resourcesLoading}
               small
             />
@@ -1764,7 +1764,7 @@ function DetailLink({ href, children }: { href: string; children: ReactNode }) {
 
 /** 无待办时的右栏：列出影响下单的服务条件，受限项带脱敏原因并支持就地刷新检查。 */
 function Readiness({ status, onRefreshed }: { status: ServiceStatus[] | undefined; onRefreshed: () => void }) {
-  const refresh = useCommand(api.refreshStatus);
+  const refresh = useAction(api.refreshStatus);
   const blocked = (status ?? []).filter(isServiceBlocked);
 
   const runRefresh = async () => {

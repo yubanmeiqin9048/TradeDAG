@@ -68,7 +68,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
-import { useCommand } from "@/hooks/use-command";
+import { useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { UNKNOWN, beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -87,9 +87,9 @@ const ALLOCATION_META: Record<UnitConfig["allocation"], { label: string; desc: s
     label: "同批等额",
     desc: "本批买入标的均分当前可用现金，适合集中建仓",
   },
-  remaining_slots: {
+  remaining_holding_quota: {
     label: "按剩余名额",
-    desc: "按剩余空位均分单只预算，避免单批用尽全部现金",
+    desc: "按剩余持股名额均分单只预算，避免单批用尽全部现金",
   },
 };
 
@@ -265,7 +265,7 @@ export function UnitsPage() {
   const feeMissing = !fee.data && fee.error?.problem.code === "missing_input";
 
   const blockedCount = visible.filter((u) => u.blockers.length > 0).length;
-  const totalOccupied = visible.reduce((n, u) => n + u.occupied_slots, 0);
+  const totalOccupied = visible.reduce((n, u) => n + u.occupied_holding_quota, 0);
   const totalMax = visible.reduce((n, u) => n + u.config.max_holdings, 0);
   const totalUnitCash = sumDecimal(visible.map((u) => u.cash));
 
@@ -357,7 +357,7 @@ export function UnitsPage() {
               <ul>
                 {list.map((u) => {
                   const active = current?.unit_id === u.unit_id;
-                  const ratio = u.config.max_holdings > 0 ? Math.min(1, u.occupied_slots / u.config.max_holdings) : 0;
+                  const ratio = u.config.max_holdings > 0 ? Math.min(1, u.occupied_holding_quota / u.config.max_holdings) : 0;
                   const hasReserved = isPositiveDecimal(u.reserved_cash);
                   return (
                     <li key={u.unit_id}>
@@ -375,14 +375,14 @@ export function UnitsPage() {
                           <span className="truncate text-xs font-semibold text-foreground">{u.config.name}</span>
                           {u.archived && <Badge>已归档</Badge>}
                           {!!u.blockers.length && (
-                            <Tip content={u.blockers.join("；")}>
+                            <Tip content={u.blockers.map((b) => b.message).join("；")}>
                               <span>
                                 <Badge tone="warn">受阻</Badge>
                               </span>
                             </Tip>
                           )}
                           <span className="ml-auto flex-none font-mono text-2xs text-faint">
-                            <b className="font-medium text-body">{u.occupied_slots}</b>/{u.config.max_holdings}
+                            <b className="font-medium text-body">{u.occupied_holding_quota}</b>/{u.config.max_holdings}
                           </span>
                         </div>
                         <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-slot">
@@ -666,7 +666,7 @@ function AccountStrip({
   onViewUnassigned: () => void;
   onRefreshed: () => void;
 }) {
-  const refresh = useCommand(api.refreshAccount);
+  const refresh = useAction(api.refreshAccount);
   const a = account.data;
   const u = unassigned.data;
   const expired = a ? Date.now() - new Date(a.received_at).getTime() > 5000 : false;
@@ -878,7 +878,7 @@ function UnitConfigDialog({
   title: string;
   description: string;
   submitLabel: string;
-  action: (key: string, config: UnitConfig) => Promise<Unit>;
+  action: (config: UnitConfig) => Promise<Unit>;
   onDone: (unit: Unit) => void;
 }) {
   return (
@@ -914,14 +914,14 @@ function ConfigForm({
 }: {
   initial?: UnitConfig;
   submitLabel: string;
-  action: (key: string, config: UnitConfig) => Promise<Unit>;
+  action: (config: UnitConfig) => Promise<Unit>;
   onDone: (unit: Unit) => void;
   onCancel?: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
   const [max, setMax] = useState(String(initial?.max_holdings ?? 5));
   const [allocation, setAllocation] = useState<UnitConfig["allocation"]>(initial?.allocation ?? "equal_batch");
-  const save = useCommand(action);
+  const save = useAction(action);
   const maxN = Number(max);
   const valid = name.trim() !== "" && Number.isInteger(maxN) && maxN >= 1;
   const dirty =
@@ -1022,17 +1022,17 @@ function UnitDetail({
   const positions = usePoll((s) => api.positions({ unit_id: id, limit: 200 }, s), [id]);
   const lots = usePoll((s) => api.lots({ unit_id: id, limit: 200 }, s), [id]);
   const reservations = usePoll((s) => api.reservations({ unit_id: id, limit: 200 }, s), [id]);
-  const archive = useCommand(api.archiveUnit);
+  const archive = useAction(api.archiveUnit);
 
   const [editOpen, setEditOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [posSearch, setPosSearch] = useState("");
   const [onlyActiveRes, setOnlyActiveRes] = useState(false);
 
-  const update = (key: string, config: UnitConfig) => api.updateUnit(key, id, config);
+  const update = (config: UnitConfig) => api.updateUnit(id, config);
   const max = unit.config.max_holdings;
-  const freeSlots = Math.max(0, max - unit.occupied_slots);
-  const slotPct = max > 0 ? Math.min(100, Math.round((unit.occupied_slots / max) * 100)) : 0;
+  const freeSlots = Math.max(0, max - unit.occupied_holding_quota);
+  const slotPct = max > 0 ? Math.min(100, Math.round((unit.occupied_holding_quota / max) * 100)) : 0;
 
   const ua = unassigned.data;
   const hasUnassigned = isPositiveDecimal(ua?.cash) || (ua?.holdings.length ?? 0) > 0;
@@ -1148,7 +1148,7 @@ function UnitDetail({
             unit="元"
             emphasis={hasReservedCash ? "info" : undefined}
           />
-          <Figure label="已用名额" value={`${unit.occupied_slots}/${max}`} unit={`剩余 ${freeSlots}`} />
+          <Figure label="已用名额" value={`${unit.occupied_holding_quota}/${max}`} unit={`剩余 ${freeSlots}`} />
           <div className="min-w-0">
             <div className="flex items-center justify-between text-2xs text-faint">
               <span>名额占用</span>
@@ -1164,7 +1164,7 @@ function UnitDetail({
                     key={i}
                     className={cn(
                       "h-[6px] rounded-[2px] bg-slot transition-colors",
-                      i < unit.occupied_slots && (unit.blockers.length ? "bg-warn" : "bg-primary"),
+                      i < unit.occupied_holding_quota && (unit.blockers.length ? "bg-warn" : "bg-primary"),
                     )}
                   />
                 ))}
@@ -1183,7 +1183,7 @@ function UnitDetail({
         {!!unit.blockers.length && (
           <Banner tone="warn" variant="strip" className="border-t border-b-0 border-warn/25 px-[18px] py-2">
             <span className="font-semibold">单元受阻：</span>
-            <span className="text-body">{unit.blockers.join("；")}</span>
+            <span className="text-body">{unit.blockers.map((b) => b.message).join("；")}</span>
           </Banner>
         )}
 
@@ -1514,7 +1514,7 @@ function UnitDetail({
             <div className="flex justify-between gap-2">
               <dt className="text-faint">已用名额</dt>
               <dd className="font-mono text-body">
-                {unit.occupied_slots}/{max}
+                {unit.occupied_holding_quota}/{max}
               </dd>
             </div>
             <div className="flex justify-between gap-2">
@@ -1604,9 +1604,9 @@ function AllocationWorkflow({
   onConfirmed: () => void;
   onClose: () => void;
 }) {
-  const preview = useCommand(api.previewAllocation);
-  const confirm = useCommand(api.confirmAllocation);
-  const refreshAccount = useCommand(api.refreshAccount);
+  const preview = useAction(api.previewAllocation);
+  const confirm = useAction(api.confirmAllocation);
+  const refreshAccount = useAction(api.refreshAccount);
 
   const [targetUnitId, setTargetUnitId] = useState(preset.unitId ?? activeUnits[0]?.unit_id ?? "");
   const [cash, setCash] = useState("");
@@ -1670,7 +1670,7 @@ function AllocationWorkflow({
                 <SelectGroup>
                   {activeUnits.map((u) => (
                     <SelectItem key={u.unit_id} value={u.unit_id}>
-                      {u.config.name}（现金 {yuan(u.cash)} 元 · 名额 {u.occupied_slots}/{u.config.max_holdings}）
+                      {u.config.name}（现金 {yuan(u.cash)} 元 · 名额 {u.occupied_holding_quota}/{u.config.max_holdings}）
                     </SelectItem>
                   ))}
                 </SelectGroup>
@@ -2367,7 +2367,7 @@ function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved: () => 
   const base = rule ?? EMPTY_FEE;
   const [draft, setDraft] = useState<FeeRule>(base);
   const [sampleYuan, setSampleYuan] = useState<number>(50000);
-  const save = useCommand(api.saveFeeRule);
+  const save = useAction(api.saveFeeRule);
 
   const dirty = FEE_FIELDS.some(([k]) => draft[k].trim() !== base[k]);
   const valid = FEE_FIELDS.every(([k]) => DEC.test(draft[k].trim()));

@@ -1,7 +1,7 @@
 /**
  * 工作台资源的类型化读取与命令。类型全部来自 OpenAPI 合同生成的 schema.ts。
  */
-import { command, get } from "./client";
+import { command, get, write } from "./client";
 import type { components, operations } from "./schema";
 
 type S = components["schemas"];
@@ -66,8 +66,8 @@ const seg = encodeURIComponent;
 
 export const api = {
   terminal: (signal?: AbortSignal) => get<TerminalView>("/terminal", undefined, signal),
-  saveTerminal: (key: string, body: TerminalConfiguration) => command<TerminalView>("PUT", "/terminal", key, body),
-  connectTerminal: (key: string) => command<TerminalView>("POST", "/terminal/connect", key),
+  saveTerminal: (body: TerminalConfiguration) => write<TerminalView>("PUT", "/terminal", body),
+  connectTerminal: () => write<TerminalView>("POST", "/terminal/connect"),
   status: (signal?: AbortSignal) => get<ServiceStatus[]>("/status", undefined, signal),
   plans: (
     q: Paging & { status?: Plan["status"]; batch_id?: string; unit_id?: string; expired?: boolean },
@@ -100,62 +100,62 @@ export const api = {
     command<Order>("POST", `/orders/${seg(id)}/evidence`, key, body),
 
   connections: (signal?: AbortSignal) => get<ConnectionView[]>("/connections", undefined, signal),
-  saveConnection: (key: string, id: ConnectionId, endpoint: string) =>
-    command<ConnectionView>("PUT", `/connections/${seg(id)}`, key, { endpoint }),
-  setCredential: (key: string, id: operations["set_credential"]["parameters"]["path"]["connection_id"], secret: string) =>
-    command<ConnectionView>("PUT", `/connections/${seg(id)}/credential`, key, { secret }),
-  clearCredential: (key: string, id: operations["clear_credential"]["parameters"]["path"]["connection_id"]) =>
-    command<ConnectionView>("DELETE", `/connections/${seg(id)}/credential`, key),
-  refreshStatus: (key: string) => command<ServiceStatus[]>("POST", "/status/refresh", key),
+  saveConnection: (id: ConnectionId, endpoint: string) =>
+    write<ConnectionView>("PUT", `/connections/${seg(id)}`, { endpoint }),
+  setCredential: (id: operations["set_credential"]["parameters"]["path"]["connection_id"], secret: string) =>
+    write<ConnectionView>("PUT", `/connections/${seg(id)}/credential`, { secret }),
+  clearCredential: (id: operations["clear_credential"]["parameters"]["path"]["connection_id"]) =>
+    write<ConnectionView>("DELETE", `/connections/${seg(id)}/credential`),
+  refreshStatus: () => write<ServiceStatus[]>("POST", "/status/refresh"),
 
   account: (signal?: AbortSignal) => get<AccountSnapshot>("/account", undefined, signal),
-  refreshAccount: (key: string) => command<AccountSnapshot>("POST", "/account/refresh", key),
+  refreshAccount: () => write<AccountSnapshot>("POST", "/account/refresh"),
   unassigned: (signal?: AbortSignal) => get<Unassigned>("/account/unassigned", undefined, signal),
   externalTrades: (q: Paging, signal?: AbortSignal) => get<Page<S["ExternalTrade"]>>("/account/external-trades", q, signal),
   feeRule: (signal?: AbortSignal) => get<FeeRule>("/account/fee-rule", undefined, signal),
-  saveFeeRule: (key: string, rule: FeeRule) => command<FeeRule>("PUT", "/account/fee-rule", key, rule),
+  saveFeeRule: (rule: FeeRule) => write<FeeRule>("PUT", "/account/fee-rule", rule),
 
   formulas: (q: Paging, signal?: AbortSignal) => get<Page<Definition>>("/formulas", q, signal),
-  saveFormula: (key: string, def: Definition) => command<S["SavedFormula"]>("PUT", `/formulas/${seg(def.formula_id)}`, key, def),
+  saveFormula: (def: Definition) => write<S["SavedFormula"]>("PUT", `/formulas/${seg(def.formula_id)}`, def),
   formulaImpact: (id: string) => get<EntryImpact[]>(`/formulas/${seg(id)}/impact`),
-  validateFormula: (key: string, def: Definition) => command<{ valid: boolean }>("POST", "/formulas/validate", key, def),
-  trialFormula: (key: string, body: Trial) => command<TrialValue>("POST", "/formulas/trial", key, body),
-  archiveFormula: (key: string, id: string) => command<Definition>("POST", `/formulas/${seg(id)}/archive`, key),
+  validateFormula: (def: Definition) => write<{ valid: boolean }>("POST", "/formulas/validate", def),
+  trialFormula: (body: Trial) => write<TrialValue>("POST", "/formulas/trial", body),
+  archiveFormula: (id: string) => write<Definition>("POST", `/formulas/${seg(id)}/archive`),
   references: (id: string, q: Paging, signal?: AbortSignal) =>
     get<Page<Reference>>(`/formulas/${seg(id)}/references`, q, signal),
   presets: (id: string, q: Paging, signal?: AbortSignal) => get<Page<Preset>>(`/formulas/${seg(id)}/presets`, q, signal),
-  savePreset: (key: string, p: Preset) =>
-    command<Preset>("PUT", `/formulas/${seg(p.formula_id)}/presets/${seg(p.preset_id)}`, key, p),
-  deletePreset: (key: string, formulaId: string, presetId: string) =>
-    command<Preset>("DELETE", `/formulas/${seg(formulaId)}/presets/${seg(presetId)}`, key),
+  savePreset: (p: Preset) =>
+    write<Preset>("PUT", `/formulas/${seg(p.formula_id)}/presets/${seg(p.preset_id)}`, p),
+  deletePreset: (formulaId: string, presetId: string) =>
+    write<Preset>("DELETE", `/formulas/${seg(formulaId)}/presets/${seg(presetId)}`),
 
   nodeTypes: (signal?: AbortSignal) => get<NodeType[]>("/node-types", undefined, signal),
-  strategies: (q: Paging, signal?: AbortSignal) => get<Page<Strategy>>("/strategies", q, signal),
-  createWorkflow: (key: string, name: string) => command<Workflow>("POST", "/workflows", key, { name }),
-  renameWorkflow: (key: string, id: string, name: string) =>
-    command<Workflow>("PATCH", `/workflows/${seg(id)}`, key, { name }),
-  copyWorkflow: (key: string, id: string, name: string) =>
-    command<Workflow>("POST", `/workflows/${seg(id)}/copy`, key, { name }),
-  workflowAction: (key: string, id: string, action: "archive" | "restore" | "pause" | "resume") =>
-    command<Workflow>("POST", `/workflows/${seg(id)}/${action}`, key),
-  authorizeWorkflow: (key: string, id: string, authorized: boolean) =>
-    command<Workflow>("PUT", `/workflows/${seg(id)}/authorization`, key, { authorized }),
+  strategies: (signal?: AbortSignal) => get<Strategy[]>("/strategies", undefined, signal),
+  createWorkflow: (name: string) => write<Workflow>("POST", "/workflows", { name }),
+  renameWorkflow: (id: string, name: string) =>
+    write<Workflow>("PATCH", `/workflows/${seg(id)}`, { name }),
+  copyWorkflow: (id: string, name: string) =>
+    write<Workflow>("POST", `/workflows/${seg(id)}/copy`, { name }),
+  workflowAction: (id: string, action: "archive" | "restore" | "pause" | "resume") =>
+    write<Workflow>("POST", `/workflows/${seg(id)}/${action}`),
+  authorizeWorkflow: (id: string, authorized: boolean) =>
+    write<Workflow>("PUT", `/workflows/${seg(id)}/authorization`, { authorized }),
   revision: (wid: string, rid: string, signal?: AbortSignal) =>
     get<Revision>(`/workflows/${seg(wid)}/revisions/${seg(rid)}`, undefined, signal),
-  validateGraph: (key: string, id: string, graph: GraphInput) =>
-    command<{ valid: boolean }>("POST", `/workflows/${seg(id)}/validate`, key, graph),
-  saveRevision: (key: string, id: string, body: SaveGraph) =>
-    command<S["SavedRevision"]>("POST", `/workflows/${seg(id)}/revisions`, key, body),
-  revisionImpact: (key: string, id: string, body: SaveGraph) =>
-    command<EntryImpact[]>("POST", `/workflows/${seg(id)}/revision-impact`, key, body),
+  validateGraph: (id: string, graph: GraphInput) =>
+    write<{ valid: boolean }>("POST", `/workflows/${seg(id)}/validate`, graph),
+  saveRevision: (id: string, body: SaveGraph) =>
+    write<S["SavedRevision"]>("POST", `/workflows/${seg(id)}/revisions`, body),
+  revisionImpact: (id: string, body: SaveGraph) =>
+    write<EntryImpact[]>("POST", `/workflows/${seg(id)}/revision-impact`, body),
   workflowRuns: (id: string, q: Paging, signal?: AbortSignal) => get<Page<Run>>(`/workflows/${seg(id)}/runs`, q, signal),
   entries: (id: string, q: Paging, signal?: AbortSignal) => get<Page<EntryOverview>>(`/workflows/${seg(id)}/entries`, q, signal),
   entrySkips: (id: string, entry: string, q: Paging, signal?: AbortSignal) =>
     get<Page<ScheduleSkip>>(`/workflows/${seg(id)}/entries/${seg(entry)}/skips`, q, signal),
-  entryAction: (key: string, id: string, entry: string, action: "pause" | "resume") =>
-    command<Entry>("POST", `/workflows/${seg(id)}/entries/${seg(entry)}/${action}`, key),
-  authorizeEntry: (key: string, id: string, entry: string, authorized: boolean) =>
-    command<Entry>("PUT", `/workflows/${seg(id)}/entries/${seg(entry)}/authorization`, key, { authorized }),
+  entryAction: (id: string, entry: string, action: "pause" | "resume") =>
+    write<Entry>("POST", `/workflows/${seg(id)}/entries/${seg(entry)}/${action}`),
+  authorizeEntry: (id: string, entry: string, authorized: boolean) =>
+    write<Entry>("PUT", `/workflows/${seg(id)}/entries/${seg(entry)}/authorization`, { authorized }),
   triggerRun: (key: string, id: string, entry: string, revisionId: string) =>
     command<Run>("POST", `/workflows/${seg(id)}/entries/${seg(entry)}/runs`, key, { revision_id: revisionId }),
   run: (id: string, signal?: AbortSignal) => get<Run>(`/runs/${seg(id)}`, undefined, signal),
@@ -166,20 +166,20 @@ export const api = {
   snapshot: (id: string, signal?: AbortSignal) =>
     get<FormulaSnapshot>(`/snapshots/${seg(id)}`, undefined, signal),
 
-  createUnit: (key: string, config: UnitConfig) => command<Unit>("POST", "/units", key, config),
-  updateUnit: (key: string, id: string, config: UnitConfig) => command<Unit>("PUT", `/units/${seg(id)}`, key, config),
-  archiveUnit: (key: string, id: string) => command<Unit>("POST", `/units/${seg(id)}/archive`, key),
+  createUnit: (config: UnitConfig) => write<Unit>("POST", "/units", config),
+  updateUnit: (id: string, config: UnitConfig) => write<Unit>("PUT", `/units/${seg(id)}`, config),
+  archiveUnit: (id: string) => write<Unit>("POST", `/units/${seg(id)}/archive`),
   positions: (q: Paging & { unit_id?: string }, signal?: AbortSignal) => get<Page<Position>>("/positions", q, signal),
   lots: (q: Paging & { unit_id?: string }, signal?: AbortSignal) => get<Page<Lot>>("/lots", q, signal),
   reservations: (q: Paging & { unit_id?: string }, signal?: AbortSignal) =>
     get<Page<Reservation>>("/reservations", q, signal),
-  previewAllocation: (key: string, body: AllocationInput) => command<AllocationView>("POST", "/allocations", key, body),
-  confirmAllocation: (key: string, id: string) =>
-    command<AllocationView>("POST", `/allocations/${seg(id)}/confirm`, key),
+  previewAllocation: (body: AllocationInput) => write<AllocationView>("POST", "/allocations", body),
+  confirmAllocation: (id: string) =>
+    write<AllocationView>("POST", `/allocations/${seg(id)}/confirm`),
 
   backups: (q: Paging, signal?: AbortSignal) => get<Page<BackupEntry>>("/backups", q, signal),
-  createBackup: (key: string) => command<Backup>("POST", "/backups", key),
-  verifyBackup: (key: string, id: string) => command<Backup>("POST", `/backups/${seg(id)}/verify`, key),
-  restoreBackup: (key: string, id: string, directory: string) =>
-    command<Restored>("POST", `/backups/${seg(id)}/restore`, key, { directory }),
+  createBackup: () => write<Backup>("POST", "/backups"),
+  verifyBackup: (id: string) => write<Backup>("POST", `/backups/${seg(id)}/verify`),
+  restoreBackup: (id: string, directory: string) =>
+    write<Restored>("POST", `/backups/${seg(id)}/restore`, { directory }),
 };

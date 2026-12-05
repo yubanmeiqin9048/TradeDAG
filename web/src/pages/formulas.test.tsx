@@ -35,7 +35,7 @@ it("保存共享公式时展示跨工作流的入口预览和本次保存的实�
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
-  const save = vi.spyOn(api, "saveFormula").mockImplementation(async (_key, draft) => {
+  const save = vi.spyOn(api, "saveFormula").mockImplementation(async (draft) => {
     definition = draft;
     return { definition, affected_entries: [entries[0]] };
   });
@@ -182,7 +182,7 @@ it("未保存切换时通过 ConfirmDialog 拦截，归档通过更多菜单与 
   expect(confirmSpy).not.toHaveBeenCalled();
 
   fireEvent.click(within(archiveDialog).getByRole("button", { name: "确认归档" }));
-  await waitFor(() => expect(archiveSpy).toHaveBeenCalledWith(expect.any(String), "f-alpha"));
+  await waitFor(() => expect(archiveSpy).toHaveBeenCalledWith("f-alpha"));
   // 归档后当前视图自动切换到下一条可用公式，且已归档标签页中可查阅该公式的只读状态
   expect(await screen.findByDisplayValue("成交额排名")).toBeInTheDocument();
   activateRadixTab(screen.getByRole("tab", { name: /已归档/ }));
@@ -208,7 +208,7 @@ it("在弹窗中新增参数预设并处理 commit_unknown 重试、套用到多
     archived: false,
   };
   let presetItems: Preset[] = [];
-  const presetSaves: { key: string; body: Preset }[] = [];
+  const presetSaves: Preset[] = [];
 
   const confirmSpy = vi.spyOn(window, "confirm");
   vi.spyOn(api, "formulas").mockResolvedValue(page([def]));
@@ -216,15 +216,15 @@ it("在弹窗中新增参数预设并处理 commit_unknown 重试、套用到多
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
 
-  vi.spyOn(api, "savePreset").mockImplementation(async (key, body) => {
-    presetSaves.push({ key, body });
+  vi.spyOn(api, "savePreset").mockImplementation(async (body) => {
+    presetSaves.push(body);
     if (presetSaves.length === 1) {
       throw new ApiError(500, { code: "commit_unknown", message: "未收到回应" });
     }
     presetItems = [body];
     return body;
   });
-  const deletePresetSpy = vi.spyOn(api, "deletePreset").mockImplementation(async (_key, _fid, pid) => {
+  const deletePresetSpy = vi.spyOn(api, "deletePreset").mockImplementation(async (_fid, pid) => {
     const removed = presetItems.find((p) => p.preset_id === pid)!;
     presetItems = presetItems.filter((p) => p.preset_id !== pid);
     return removed;
@@ -256,15 +256,14 @@ it("在弹窗中新增参数预设并处理 commit_unknown 重试、套用到多
   fireEvent.change(fastInput, { target: { value: "8" } });
   fireEvent.change(within(dialog).getByLabelText("预设参数 SLOW"), { target: { value: "30" } });
 
-  // 第一次保存遇到 commit_unknown，按原身份重试沿用同一 Idempotency-Key 与同一 preset_id
+  // 第一次保存遇到 commit_unknown，重试沿用同一 preset_id（PUT 按资源 id 天然幂等）
   fireEvent.click(within(dialog).getByRole("button", { name: "保存预设" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(/结果未知/);
-  fireEvent.click(within(dialog).getByRole("button", { name: "按原身份重试" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "重试" }));
 
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(presetSaves).toHaveLength(2);
-  expect(presetSaves[1].key).toBe(presetSaves[0].key);
-  expect(presetSaves[1].body.preset_id).toBe(presetSaves[0].body.preset_id);
+  expect(presetSaves[1].preset_id).toBe(presetSaves[0].preset_id);
 
   // 预设卡片与试算快捷芯片中均展示新建的预设，并可一键填入试算
   expect((await screen.findAllByText("短线灵敏")).length).toBeGreaterThanOrEqual(2);
@@ -279,7 +278,6 @@ it("在弹窗中新增参数预设并处理 commit_unknown 重试、套用到多
   expect(await screen.findByText("1528.45")).toBeInTheDocument();
   expect(screen.getByText("1 · 触发")).toBeInTheDocument();
   expect(trialSpy).toHaveBeenCalledWith(
-    expect.any(String),
     expect.objectContaining({
       use: expect.objectContaining({
         outputs: ["快线", "金叉"],
@@ -300,7 +298,7 @@ it("在弹窗中新增参数预设并处理 commit_unknown 重试、套用到多
   expect(await screen.findByText("尚无参数预设")).toBeInTheDocument();
 });
 
-it("展示语法速查浮层、带行列定位的校验错误，并在保存遇到 commit_unknown 时沿用同一身份重试", async () => {
+it("展示语法速查浮层、带行列定位的校验错误，并在保存遇到 commit_unknown 时按同一公式 id 重试", async () => {
   let def: Definition = {
     formula_id: "f-err",
     name: "因子校验",
@@ -309,7 +307,7 @@ it("展示语法速查浮层、带行列定位的校验错误，并在保存遇�
     outputs: [{ name: "值", kind: "number" }],
     archived: false,
   };
-  const saveKeys: string[] = [];
+  const saveBodies: Definition[] = [];
 
   vi.spyOn(api, "formulas").mockImplementation(async () => page([def]));
   vi.spyOn(api, "formulaImpact").mockResolvedValue([]);
@@ -320,9 +318,9 @@ it("展示语法速查浮层、带行列定位的校验错误，并在保存遇�
   vi.spyOn(api, "validateFormula").mockRejectedValueOnce(
     new ApiError(400, { code: "invalid", message: "不支持该函数", line: 1, column: 3 }),
   );
-  vi.spyOn(api, "saveFormula").mockImplementation(async (key, draft) => {
-    saveKeys.push(key);
-    if (saveKeys.length === 1) {
+  vi.spyOn(api, "saveFormula").mockImplementation(async (draft) => {
+    saveBodies.push(draft);
+    if (saveBodies.length === 1) {
       throw new ApiError(500, { code: "commit_unknown", message: "未收到回应" });
     }
     def = draft;
@@ -345,13 +343,13 @@ it("展示语法速查浮层、带行列定位的校验错误，并在保存遇�
   fireEvent.click(screen.getByRole("button", { name: "校验" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("第 1 行第 3 列：不支持该函数");
 
-  // 修改名称后保存遇到 commit_unknown -> 沿用原身份重试成功
+  // 修改名称后保存遇到 commit_unknown -> 按同一公式 id 重试成功
   fireEvent.change(screen.getByRole("textbox", { name: "公式名称" }), { target: { value: "因子校验-已修" } });
   fireEvent.click(screen.getByRole("button", { name: "保存公式" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(/结果未知/);
 
-  fireEvent.click(screen.getByRole("button", { name: "按原身份重试" }));
-  await waitFor(() => expect(saveKeys).toHaveLength(2));
-  expect(saveKeys[1]).toBe(saveKeys[0]);
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  await waitFor(() => expect(saveBodies).toHaveLength(2));
+  expect(saveBodies[1].formula_id).toBe(saveBodies[0].formula_id);
   expect(await screen.findByRole("region", { name: "已保存的入口影响" })).toBeInTheDocument();
 });

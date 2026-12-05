@@ -1,5 +1,6 @@
 /**
- * 工作台 HTTP 客户端：所有写操作携带稳定的 Idempotency-Key，错误一律抛出 ApiError(Problem)。
+ * 工作台 HTTP 客户端：只有交易命令（确认/撤销计划、查询/撤单、补录证据、手动触发）携带 Idempotency-Key，
+ * 其余写请求直接发送；错误一律抛出 ApiError(Problem)。
  * 金额、价格等 Decimal 字段保持后端返回的十进制字符串，不在此转换为浮点。
  */
 import type { components } from "./schema";
@@ -69,22 +70,32 @@ export async function get<T>(path: string, query?: Query, signal?: AbortSignal):
   return parse<T>(response);
 }
 
-/** 生成一次命令身份；同一次用户意图重试时必须复用同一个键。 */
+/** 生成一次命令身份或客户端资源 id；同一次用户意图重试时必须复用同一个键。 */
 export function newCommandKey(): string {
   return crypto.randomUUID();
 }
 
+type Method = "POST" | "PUT" | "PATCH" | "DELETE";
+
 /**
- * 发送写命令。key 由调用方为“一次用户意图”生成并在重试时复用，避免重复提交。
- * 网络中断时结果未知，抛出 commit_unknown，调用方应按原身份重新读取而非换键重发。
+ * 发送非交易写请求，不带命令身份；后端直接写入，网络重试可能产生重复资源（已接受）。
+ * 网络中断时结果未知，抛出 commit_unknown，调用方应重新读取核对。
  */
-export async function command<T>(
-  method: "POST" | "PUT" | "PATCH" | "DELETE",
-  path: string,
-  key: string,
-  body?: unknown,
-): Promise<T> {
-  const headers: Record<string, string> = { Accept: "application/json", "Idempotency-Key": key };
+export function write<T>(method: Method, path: string, body?: unknown): Promise<T> {
+  return send<T>(method, path, null, body);
+}
+
+/**
+ * 发送交易命令。key 由调用方为“一次用户意图”生成并在重试时复用，后端按命令收据去重。
+ * 网络中断时结果未知，抛出 commit_unknown，调用方应按原身份重试而非换键重发。
+ */
+export function command<T>(method: Method, path: string, key: string, body?: unknown): Promise<T> {
+  return send<T>(method, path, key, body);
+}
+
+async function send<T>(method: Method, path: string, key: string | null, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (key !== null) headers["Idempotency-Key"] = key;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let response: Response;
   try {

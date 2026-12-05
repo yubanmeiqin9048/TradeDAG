@@ -2,7 +2,7 @@
  * 公式库：视口锁定双栏工作区；
  * 左栏独立滚动公式列表（带图标的分类切页导航、关键字检索、手动刷新与未保存切换保护），
  * 右栏独立滚动详情（公式文本编辑器与语法速查、参数与输出结构化配置、多输出试算工坊、参数预设与工作流引用），
- * 底部吸底保存操作坞（实时校验提示、跨工作流入口影响预览/回执与按原身份重试）；
+ * 底部吸底保存操作坞（实时校验提示、跨工作流入口影响预览/回执与结果未知后重试）；
  * 归档、删除预设与放弃未保存修改均采用非阻塞 ConfirmDialog，新增预设使用 Dialog。
  */
 import {
@@ -74,7 +74,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
-import { useCommand } from "@/hooks/use-command";
+import { useAction } from "@/hooks/use-command";
 import { usePoll, type Poll } from "@/hooks/use-poll";
 import { beijingTime, shortId } from "@/lib/format";
 import {
@@ -673,9 +673,9 @@ function FormulaDetail({
     [def.formula_id, isNew],
   );
   const remembered = useRef({ params: new Map<string, Param>(), outs: new Map<string, Out>() });
-  const save = useCommand(api.saveFormula);
-  const validate = useCommand(api.validateFormula);
-  const archive = useCommand(api.archiveFormula);
+  const save = useAction(api.saveFormula);
+  const validate = useAction(api.validateFormula);
+  const archive = useAction(api.archiveFormula);
 
   // 只有指向公式文本的问题才在编辑器中定位；参数或字段问题的行列恒为 1:1，定位会误导。
   const commandError = lastCommand === "validate" ? (validate.error ?? save.error) : (save.error ?? validate.error);
@@ -1062,7 +1062,7 @@ function FormulaDetail({
                     }
                   }}
                 >
-                  {save.pending ? "保存中…" : save.uncertain ? "按原身份重试" : "保存公式"}
+                  {save.pending ? "保存中…" : save.uncertain ? "重试" : "保存公式"}
                 </Button>
               </div>
             </div>
@@ -1385,7 +1385,7 @@ function TrialCard({
     window: number;
     value: TrialValue;
   }>();
-  const trial = useCommand(api.trialFormula);
+  const trial = useAction(api.trialFormula);
 
   useEffect(() => {
     if (presetFill) setParams(presetFill.values);
@@ -1682,7 +1682,7 @@ function TrialCard({
 
           <Button type="submit" variant="primary" className="flex-none" disabled={!valid || trial.pending}>
             <Play />
-            {trial.pending ? "试算中…" : trial.uncertain ? "按原身份重试" : "试算"}
+            {trial.pending ? "试算中…" : trial.uncertain ? "重试" : "试算"}
           </Button>
         </div>
       </form>
@@ -1701,7 +1701,7 @@ function PresetsCard({
   presets: Poll<{ items: Preset[]; total: number; refreshed_at: string } | undefined>;
   onApplyPreset: (preset: Preset) => void;
 }) {
-  const remove = useCommand(api.deletePreset);
+  const remove = useAction(api.deletePreset);
   const [addOpen, setAddOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Preset | null>(null);
   const list = presets.data?.items ?? [];
@@ -1869,7 +1869,7 @@ function AddPresetDialog({
   def: Definition;
   onCreated: () => void;
 }) {
-  const save = useCommand(api.savePreset);
+  const save = useAction(api.savePreset);
   const [presetId, setPresetId] = useState(() => newCommandKey());
   const [name, setName] = useState("");
   const [values, setValues] = useState<Record<string, number>>({});
@@ -1969,7 +1969,7 @@ function AddPresetDialog({
                 取消
               </Button>
               <Button type="submit" variant="primary" disabled={!!disabledReason || save.pending}>
-                {save.pending ? "保存中…" : save.uncertain ? "按原身份重试" : "保存预设"}
+                {save.pending ? "保存中…" : save.uncertain ? "重试" : "保存预设"}
               </Button>
             </div>
           </DialogFooter>

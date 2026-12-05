@@ -757,7 +757,7 @@ export function NodeForm({
                         {u.config.name}
                       </span>
                       <span className="block font-mono text-2xs text-faint">
-                        名额 {u.occupied_slots}/{u.config.max_holdings} · 现金 {yuan(u.cash)}
+                        名额 {u.occupied_holding_quota}/{u.config.max_holdings} · 现金 {yuan(u.cash)}
                       </span>
                     </span>
                     {u.archived && <Badge>已归档</Badge>}
@@ -850,7 +850,7 @@ export function NodeForm({
             title="交易单元"
             aside={
               selectedUnit
-                ? `名额 ${selectedUnit.occupied_slots}/${selectedUnit.config.max_holdings}`
+                ? `名额 ${selectedUnit.occupied_holding_quota}/${selectedUnit.config.max_holdings}`
                 : undefined
             }
           >

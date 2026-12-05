@@ -26,7 +26,6 @@ import {
   type Revision,
   type Workflow,
 } from "@/api/workbench";
-import { newCommandKey } from "@/api/client";
 import { EntryImpactPopover, summarizeEntryImpact } from "@/components/entry-impact";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -36,7 +35,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
-import { useCommand } from "@/hooks/use-command";
+import { useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { shortId } from "@/lib/format";
 
@@ -124,7 +123,7 @@ export function GraphEditor({
   // 入口影响仅取决于图结构与连线，不随节点坐标变化重发请求。
   const preview = useCallback(
     () =>
-      api.revisionImpact(newCommandKey(), wf.workflow_id, {
+      api.revisionImpact(wf.workflow_id, {
         expected_revision_id: revId,
         graph: graphRef.current,
       }),
@@ -135,7 +134,7 @@ export function GraphEditor({
   const [checked, setChecked] = useState<string>();
   const [paletteOpen, setPaletteOpen] = useState(true);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
-  const strategies = usePoll((s) => api.strategies({ limit: 100 }, s), []);
+  const strategies = usePoll((s) => api.strategies(s), []);
   const units = usePoll((s) => api.units({ limit: 100 }, s), []);
   const formulas = usePoll((s) => api.formulas({ limit: 100 }, s), []);
   const overlay = useMemo(() => {
@@ -149,11 +148,11 @@ export function GraphEditor({
     return statuses;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [structure]);
-  const check = useCommand(api.validateGraph);
-  const save = useCommand(api.saveRevision);
+  const check = useAction(api.validateGraph);
+  const save = useAction(api.saveRevision);
 
   const catalog: Catalog = {
-    strategies: strategies.data?.items ?? [],
+    strategies: strategies.data ?? [],
     units: units.data?.items ?? [],
     formulas: formulas.data?.items ?? [],
   };
@@ -379,7 +378,7 @@ export function GraphEditor({
       </div>
       {save.uncertain && (
         <Banner tone="warn">
-          保存结果未知：再次点击「保存为新修订」会沿用原身份，不会重复写入。
+          保存结果未知：请先核对修订是否已保存；若已保存，再次点击「保存为新修订」会因当前修订已变更被拒绝。
         </Banner>
       )}
 
