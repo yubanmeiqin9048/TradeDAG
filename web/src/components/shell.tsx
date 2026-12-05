@@ -1,10 +1,13 @@
 /**
- * 应用外壳：左侧导航、顶栏（页名、交易时段、服务状态、北京时间）。
+ * 应用外壳：左侧导航、顶栏（页名、交易时段、服务状态浮层、北京时间）。
  */
 import {
+  AlertTriangle,
+  ArrowUpRight,
   Inbox,
   Layers,
   ListChecks,
+  RefreshCw,
   ShieldCheck,
   Sigma,
   SlidersHorizontal,
@@ -12,17 +15,23 @@ import {
   Workflow,
   type LucideIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
-import { api } from "@/api/workbench";
+import { api, type ServiceStatus } from "@/api/workbench";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { Badge } from "@/components/ui/badge";
+import { ErrorBanner } from "@/components/ui/banner";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { toast } from "@/components/ui/toast";
+import { Tip } from "@/components/ui/tooltip";
+import { useCommand, type Command } from "@/hooks/use-command";
 import { useNow } from "@/hooks/use-now";
-import { usePoll } from "@/hooks/use-poll";
+import { usePoll, type Poll } from "@/hooks/use-poll";
 import type { Route } from "@/hooks/use-route";
 import { useTheme } from "@/hooks/use-theme";
-import { beijingSeconds, beijingTime } from "@/lib/format";
-import { SERVICE, SERVICE_STATE, session } from "@/lib/labels";
+import { beijingDateTime, beijingSeconds, beijingTime } from "@/lib/format";
+import { SERVICE, SERVICE_STATE, session, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 export const NAV: { id: Route; label: string; icon: LucideIcon }[] = [
@@ -42,6 +51,24 @@ const DATE = new Intl.DateTimeFormat("zh-CN", {
   weekday: "short",
 });
 
+const TONE_DOT: Record<Tone, string> = {
+  live: "bg-info ring-3 ring-info/15",
+  ok: "bg-ok ring-3 ring-ok/15",
+  warn: "bg-warn ring-3 ring-warn/15",
+  fail: "bg-destructive ring-3 ring-destructive/20",
+  mute: "bg-faint",
+};
+
+const isAttentionService = (s: ServiceStatus) => s.state === "limited" || s.state === "failed";
+
+function serviceFallbackReason(service: ServiceStatus): string {
+  if (service.state === "available" || service.state === "open") return "运行正常，无异常说明。";
+  if (service.state === "idle") return "当前处于空闲状态，等待下一次调度或任务。";
+  if (service.state === "closed") return "当前为非交易日，不触发交易时段调度。";
+  if (service.state === "unknown") return "尚未获取到明确状态，可点击下方立即检查。";
+  return "服务状态受限或异常，建议立即检查或前往系统设置排查。";
+}
+
 export function Shell({ route, children }: { route: Route; children: ReactNode }) {
   const now = useNow();
   const theme = useTheme();
@@ -49,6 +76,20 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
   const pending = usePoll((signal) => api.plans({ status: "pending", limit: 1 }, signal), [], {
     topics: ["plans"],
   });
+  const refreshStatus = useCommand(api.refreshStatus);
+
+  const handleRefreshStatus = async () => {
+    const next = await refreshStatus.run();
+    if (!next) return;
+    const issues = next.filter(isAttentionService).length;
+    if (issues > 0) {
+      toast.warn("服务状态已更新", `发现 ${issues} 项服务受限或异常`);
+    } else {
+      toast.success("服务状态检查完成", `已核验 ${next.length} 项服务`);
+    }
+    status.refresh();
+  };
+
   const calendar = status.data?.find((s) => s.service === "calendar");
   const tradeDay = calendar?.state === "open" ? true : calendar?.state === "closed" ? false : undefined;
   const [sessionLabel, sessionTone] = session(beijingSeconds(new Date(now)), tradeDay);
@@ -113,46 +154,222 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
             <span className="border-l pl-2.5 text-2xs text-muted-foreground">{DATE.format(now)}</span>
           </div>
           <div className="ml-auto flex items-center whitespace-nowrap">
-            {status.error && !status.data && <span className="pr-3 text-2xs text-warn-fg">服务状态读取失败</span>}
-            {status.data?.map((s, i) => {
-              const [label, tone] = SERVICE_STATE[s.state];
-              return (
-                <span
-                  key={s.service}
-                  title={s.reason ?? (s.checked_at ? `检查于 ${beijingTime(s.checked_at)}` : "尚未检查")}
-                  className={cn("flex items-center gap-1.5 px-3", i > 0 && "border-l", i === 0 && "pl-0")}
-                >
-                  <i
-                    aria-hidden
-                    className={cn(
-                      "size-1.5 rounded-full",
-                      tone === "ok" && "bg-ok shadow-[0_0_0_3px_rgb(34_197_94/.09)]",
-                      tone === "warn" && "bg-warn shadow-[0_0_0_3px_rgb(245_158_11/.11)]",
-                      tone === "fail" && "bg-destructive shadow-[0_0_0_3px_rgb(220_38_38/.14)]",
-                      tone === "mute" && "bg-faint",
-                    )}
-                  />
-                  <span className="text-2xs text-faint">{SERVICE[s.service]}</span>
-                  <span
-                    className={cn(
-                      "text-2xs font-medium text-body",
-                      tone === "warn" && "text-warn",
-                      tone === "fail" && "text-fail-fg",
-                    )}
-                  >
-                    {label}
-                  </span>
-                </span>
-              );
-            })}
+            <ServiceStatusStrip
+              status={status}
+              refreshStatus={refreshStatus}
+              onRefreshStatus={handleRefreshStatus}
+              route={route}
+            />
             <span className="ml-3 flex items-baseline gap-1.5 border-l pl-3.5">
               <span className="text-2xs text-faint">北京时间</span>
-              <b className="text-[13.5px] font-semibold tracking-wide">{beijingTime(new Date(now).toISOString())}</b>
+              <b className="font-mono text-[13.5px] font-semibold tracking-wide">
+                {beijingTime(new Date(now).toISOString())}
+              </b>
             </span>
           </div>
         </header>
         <main className="min-h-0 flex-1 overflow-auto">{children}</main>
       </div>
     </div>
+  );
+}
+
+/** 顶栏服务状态栏：保持紧凑横向展示，点击任意项打开 Radix Popover 查看原因、检查时刻并支持立即检查。 */
+function ServiceStatusStrip({
+  status,
+  refreshStatus,
+  onRefreshStatus,
+  route,
+}: {
+  status: Poll<ServiceStatus[]>;
+  refreshStatus: Command<[], ServiceStatus[]>;
+  onRefreshStatus: () => Promise<void>;
+  route: Route;
+}) {
+  const [errorOpen, setErrorOpen] = useState(false);
+
+  if (status.error && !status.data) {
+    return (
+      <Popover open={errorOpen} onOpenChange={setErrorOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-2xs font-medium text-warn-fg transition-colors hover:bg-warn/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <AlertTriangle aria-hidden className="size-3.5" />
+            <span>服务状态读取失败</span>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-80 p-0">
+          <section aria-label="服务状态读取失败">
+            <header className="flex items-center justify-between gap-2 border-b border-warn/25 bg-warn/8 px-3.5 py-2.5">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-warn-fg">
+                <AlertTriangle aria-hidden className="size-3.5" />
+                服务状态读取失败
+              </span>
+              <Badge tone="warn">未知</Badge>
+            </header>
+            <div className="px-3.5 py-3 text-2xs leading-relaxed text-body">{status.error.problem.message}</div>
+            <footer className="flex items-center justify-between gap-2 border-t border-border-soft bg-inset/50 px-3.5 py-2">
+              <Button size="sm" variant="secondary" onClick={status.refresh}>
+                <RefreshCw />
+                重试读取
+              </Button>
+              {route !== "system" && (
+                <a
+                  href="#/system"
+                  onClick={() => setErrorOpen(false)}
+                  className="inline-flex items-center gap-1 text-2xs font-medium text-info hover:underline"
+                >
+                  前往系统设置
+                  <ArrowUpRight className="size-3" />
+                </a>
+              )}
+            </footer>
+          </section>
+        </PopoverContent>
+      </Popover>
+    );
+  }
+
+  return (
+    <>
+      {status.data?.map((service, i) => (
+        <span key={service.service} className={cn("flex items-center", i > 0 && "border-l pl-1.5", i > 0 && "ml-1.5")}>
+          <ServiceStatusPopoverItem
+            service={service}
+            pollError={status.error?.problem.message}
+            refreshStatus={refreshStatus}
+            onRefreshStatus={onRefreshStatus}
+            route={route}
+          />
+        </span>
+      ))}
+      {status.error && status.data && (
+        <Tip side="bottom" align="end" content={`自动轮询失败：${status.error.problem.message}（点击重试）`}>
+          <button
+            type="button"
+            aria-label="服务状态轮询失败，点击重试"
+            onClick={status.refresh}
+            className="ml-1.5 grid size-6 place-items-center rounded-md text-warn-fg transition-colors hover:bg-warn/15"
+          >
+            <AlertTriangle className="size-3.5" />
+          </button>
+        </Tip>
+      )}
+    </>
+  );
+}
+
+/** 单个顶栏服务状态项 + 交互详情浮层（替代原生 title 提示）。 */
+function ServiceStatusPopoverItem({
+  service: s,
+  pollError,
+  refreshStatus,
+  onRefreshStatus,
+  route,
+}: {
+  service: ServiceStatus;
+  pollError: string | undefined;
+  refreshStatus: Command<[], ServiceStatus[]>;
+  onRefreshStatus: () => Promise<void>;
+  route: Route;
+}) {
+  const [open, setOpen] = useState(false);
+  const [label, tone] = SERVICE_STATE[s.state];
+  const displayName = SERVICE[s.service];
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={`${displayName}：${label}`}
+          className={cn(
+            "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-2xs transition-colors hover:bg-overlay/[.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[state=open]:bg-overlay/[.05]",
+          )}
+        >
+          <i aria-hidden className={cn("size-1.5 flex-none rounded-full", TONE_DOT[tone])} />
+          <span className="text-faint">{displayName}</span>
+          <span
+            className={cn(
+              "font-medium text-body",
+              tone === "warn" && "text-warn-fg",
+              tone === "fail" && "text-fail-fg",
+            )}
+          >
+            {label}
+          </span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-[336px] p-0">
+        <section aria-label={`${displayName}服务状态详情`}>
+          <header
+            className={cn(
+              "flex items-center justify-between gap-2 border-b px-3.5 py-2.5",
+              tone === "fail"
+                ? "border-destructive/25 bg-destructive/[.07]"
+                : tone === "warn"
+                  ? "border-warn/25 bg-warn/[.07]"
+                  : "border-border-soft bg-inset/50",
+            )}
+          >
+            <div className="flex min-w-0 items-baseline gap-2">
+              <span className="text-xs font-semibold text-foreground">{displayName}</span>
+              {displayName !== s.service && <span className="font-mono text-2xs text-faint">{s.service}</span>}
+            </div>
+            <Badge tone={tone} dot>
+              {label}
+            </Badge>
+          </header>
+
+          <div className="flex flex-col gap-2.5 px-3.5 py-3">
+            <div className="flex flex-col gap-1">
+              <span className="text-2xs font-medium text-faint">状态说明</span>
+              <p
+                className={cn(
+                  "text-xs leading-relaxed break-words",
+                  tone === "fail" ? "text-fail-fg" : tone === "warn" ? "text-warn-fg" : "text-body",
+                )}
+              >
+                {s.reason ?? serviceFallbackReason(s)}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-border-soft pt-2 text-2xs">
+              <span className="text-faint">最近检查</span>
+              <span className="font-mono text-body">{s.checked_at ? beijingDateTime(s.checked_at) : "尚未检查"}</span>
+            </div>
+
+            {pollError && (
+              <p className="rounded-md border border-warn/25 bg-warn/8 px-2.5 py-1.5 text-2xs text-warn-fg">
+                轮询刷新失败（{pollError}），当前展示上次成功结果。
+              </p>
+            )}
+
+            <ErrorBanner error={refreshStatus.error} />
+          </div>
+
+          <footer className="flex items-center justify-between gap-2 border-t border-border-soft bg-inset/50 px-3.5 py-2">
+            <Button size="sm" variant="secondary" disabled={refreshStatus.pending} onClick={onRefreshStatus}>
+              <RefreshCw className={refreshStatus.pending ? "animate-spin" : undefined} />
+              {refreshStatus.pending ? "检查中…" : refreshStatus.uncertain ? "按原身份重试" : "立即检查"}
+            </Button>
+            {route !== "system" ? (
+              <a
+                href="#/system"
+                onClick={() => setOpen(false)}
+                className="inline-flex items-center gap-1 text-2xs font-medium text-info hover:underline"
+              >
+                前往系统设置
+                <ArrowUpRight className="size-3" />
+              </a>
+            ) : (
+              <span className="text-2xs text-faint">当前位于系统页</span>
+            )}
+          </footer>
+        </section>
+      </PopoverContent>
+    </Popover>
   );
 }

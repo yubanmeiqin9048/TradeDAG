@@ -3,6 +3,7 @@
  */
 import { Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
 
+import { Tip } from "@/components/ui/tooltip";
 import type { ThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
@@ -26,21 +27,21 @@ export function ThemeSwitch({
       {OPTIONS.map(({ value: option, label, title, icon: Icon }) => {
         const on = option === value;
         return (
-          <button
-            key={option}
-            type="button"
-            title={title}
-            aria-label={title}
-            aria-pressed={on}
-            onClick={() => onChange(option)}
-            className={cn(
-              "flex h-6 items-center justify-center gap-1 rounded text-2xs text-muted-foreground transition-colors hover:text-foreground",
-              on && "bg-card font-medium text-foreground shadow-sm shadow-black/15",
-            )}
-          >
-            <Icon className="size-3" strokeWidth={1.8} />
-            {label}
-          </button>
+          <Tip key={option} content={title}>
+            <button
+              type="button"
+              aria-label={title}
+              aria-pressed={on}
+              onClick={() => onChange(option)}
+              className={cn(
+                "flex h-6 items-center justify-center gap-1 rounded text-2xs text-muted-foreground transition-colors hover:text-foreground",
+                on && "bg-card font-medium text-foreground ring-1 ring-border-soft",
+              )}
+            >
+              <Icon className="size-3" strokeWidth={1.8} />
+              {label}
+            </button>
+          </Tip>
         );
       })}
     </div>
