@@ -20,6 +20,17 @@ export type ConnectionView = S["ConnectionView"];
 export type ConnectionId = ConnectionView["connection_id"];
 export type TerminalView = S["TerminalView"];
 export type TerminalConfiguration = S["TerminalConfiguration"];
+export type PluginsOverview = S["PluginsOverview"];
+export type PluginView = S["PluginView"];
+export type PluginCapabilityView = S["PluginCapabilityView"];
+export type CapabilitySummaryView = S["CapabilitySummaryView"];
+export type PluginConfigView = S["PluginConfigView"];
+export type PluginConfigFieldView = S["PluginConfigFieldView"];
+export type PluginConfigUpdate = S["PluginConfigUpdate"];
+export type SingleCapabilitySelection = S["SingleCapabilitySelection"];
+export type MultipleCapabilitySelection = S["MultipleCapabilitySelection"];
+export type CapabilitySelectionBody = SingleCapabilitySelection | MultipleCapabilitySelection;
+export type PluginConfigValue = PluginConfigUpdate["values"][string];
 export type AccountReconciliation = S["AccountReconciliation"];
 export type AccountResources = S["AccountResources"];
 export type AccountSnapshot = S["AccountSnapshot"];
@@ -72,6 +83,15 @@ export const api = {
   terminal: (signal?: AbortSignal) => get<TerminalView>("/terminal", undefined, signal),
   saveTerminal: (body: TerminalConfiguration) => write<TerminalView>("PUT", "/terminal", body),
   connectTerminal: () => write<TerminalView>("POST", "/terminal/connect"),
+  listPlugins: (signal?: AbortSignal) => get<PluginsOverview>("/plugins", undefined, signal),
+  getPluginConfig: (pluginId: string, signal?: AbortSignal) =>
+    get<PluginConfigView>(`/plugins/${seg(pluginId)}/config`, undefined, signal),
+  savePluginConfig: (pluginId: string, values: PluginConfigUpdate["values"]) =>
+    write<PluginConfigView>("PUT", `/plugins/${seg(pluginId)}/config`, { values }),
+  clearPluginSecret: (pluginId: string, fieldKey: string) =>
+    write<PluginConfigView>("DELETE", `/plugins/${seg(pluginId)}/secrets/${seg(fieldKey)}`),
+  selectCapabilityPlugins: (capabilityId: string, body: CapabilitySelectionBody) =>
+    write<CapabilitySummaryView>("PUT", `/plugins/capabilities/${seg(capabilityId)}`, body),
   status: (signal?: AbortSignal) => get<ServiceStatus[]>("/status", undefined, signal),
   pending: (signal?: AbortSignal) => get<PendingOverview>("/pending", undefined, signal),
   plans: (

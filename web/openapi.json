@@ -5,6 +5,545 @@
     "version": "1"
   },
   "paths": {
+    "/api/workbench/plugins": {
+      "get": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "List Plugins",
+        "description": "列出全部已发现或已选用的插件、能力汇总及是否需要重启生效。",
+        "operationId": "list_plugins",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginsOverview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/capabilities/{capability_id}": {
+      "put": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Select Capability Plugins",
+        "description": "按能力选择策略保存选用插件；单选使用 plugin_id，多选使用 plugin_ids，重启后生效。",
+        "operationId": "select_capability_plugins",
+        "parameters": [
+          {
+            "name": "capability_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Capability Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SingleCapabilitySelection"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MultipleCapabilitySelection"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilitySummaryView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/{plugin_id}/config": {
+      "get": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Get Plugin Config",
+        "description": "读取指定插件的配置字段定义、非敏感当前值与敏感项是否已设置状态；未选用插件也可读取。",
+        "operationId": "get_plugin_config",
+        "parameters": [
+          {
+            "name": "plugin_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Plugin Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginConfigView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Save Plugin Config",
+        "description": "立即调用插件校验并保存共享配置；未提交或留空的敏感项保留原值，变更重启后生效。",
+        "operationId": "save_plugin_config",
+        "parameters": [
+          {
+            "name": "plugin_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Plugin Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginConfigUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginConfigView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/{plugin_id}/secrets/{field_key}": {
+      "delete": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Clear Plugin Secret",
+        "description": "显式清空指定插件的一个敏感项字段；非敏感字段将被拒绝，变更重启后生效。",
+        "operationId": "clear_plugin_secret",
+        "parameters": [
+          {
+            "name": "plugin_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Plugin Id"
+            }
+          },
+          {
+            "name": "field_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Field Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginConfigView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/connections": {
       "get": {
         "tags": [
@@ -10742,6 +11281,119 @@
         "title": "BuyNode",
         "description": "终止候选路径，引用唯一交易单元。"
       },
+      "CapabilitySummaryView": {
+        "properties": {
+          "capability_id": {
+            "type": "string",
+            "title": "Capability Id",
+            "description": "宿主注册的能力类型标识"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "能力类型中文名"
+          },
+          "api_version": {
+            "type": "integer",
+            "title": "Api Version",
+            "description": "宿主当前要求的能力接口主版本"
+          },
+          "selection": {
+            "type": "string",
+            "enum": [
+              "single",
+              "multiple"
+            ],
+            "title": "Selection",
+            "description": "能力选择策略：单选或多选"
+          },
+          "active_selection": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Active Selection",
+            "description": "本次启动时生效的插件标识列表；单选未选时为空列表"
+          },
+          "configured_selection": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Configured Selection",
+            "description": "已保存的插件标识列表；变更将在重启后生效"
+          },
+          "restart_required": {
+            "type": "boolean",
+            "title": "Restart Required",
+            "description": "该能力的选择或所选插件配置是否需要重启生效"
+          },
+          "plugin_state": {
+            "type": "string",
+            "enum": [
+              "unselected",
+              "unavailable",
+              "partial",
+              "available"
+            ],
+            "title": "Plugin State",
+            "description": "所选插件的加载与启动汇总状态"
+          },
+          "service_state": {
+            "type": "string",
+            "enum": [
+              "available",
+              "limited",
+              "failed",
+              "unknown"
+            ],
+            "title": "Service State",
+            "description": "结合插件状态与最近外部观测的综合可用状态"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At",
+            "description": "最近外部读取或核验时刻；尚无观测时为空"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "脱敏后的能力可用性或重启提示"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "capability_id",
+          "name",
+          "api_version",
+          "selection",
+          "active_selection",
+          "configured_selection",
+          "restart_required",
+          "plugin_state",
+          "service_state",
+          "checked_at",
+          "reason"
+        ],
+        "title": "CapabilitySummaryView",
+        "description": "宿主已注册能力的汇总状态与选择；区分插件自身启动状态与外部读取观测状态。"
+      },
       "CashSync": {
         "properties": {
           "previous_unassigned_cash": {
@@ -12168,6 +12820,25 @@
         ],
         "title": "Member",
         "description": "节点历史成员；保存来源、选定快照输出、条件结果和原名次，不重新抓行情。"
+      },
+      "MultipleCapabilitySelection": {
+        "properties": {
+          "plugin_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Plugin Ids",
+            "description": "选用的插件标识列表，按顺序去重保存"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plugin_ids"
+        ],
+        "title": "MultipleCapabilitySelection",
+        "description": "多选能力的插件选择提交体；传空列表表示不选用任何插件。"
       },
       "Name": {
         "properties": {
@@ -14022,6 +14693,384 @@
         "title": "PlanningSkip",
         "description": "本批一项命中意图未生成计划的原因。阻挡身份固定到裁决时的计划或原单。"
       },
+      "PluginCapabilityView": {
+        "properties": {
+          "capability_id": {
+            "type": "string",
+            "title": "Capability Id",
+            "description": "能力类型标识"
+          },
+          "declared_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared Version",
+            "description": "插件声明的能力接口主版本；加载失败或未声明时为空"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "discovered",
+              "incompatible",
+              "unselected",
+              "unavailable",
+              "available"
+            ],
+            "title": "State",
+            "description": "该插件此项能力的兼容与启用状态"
+          },
+          "selected": {
+            "type": "boolean",
+            "title": "Selected",
+            "description": "本次启动时是否被该能力选中"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "脱敏后的不可用或不兼容说明"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "capability_id",
+          "declared_version",
+          "state",
+          "selected",
+          "reason"
+        ],
+        "title": "PluginCapabilityView",
+        "description": "单个插件某项声明或被选能力的兼容与启用状态。"
+      },
+      "PluginConfigFieldView": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "配置字段键名"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "配置字段显示名称"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "path",
+              "integer",
+              "boolean",
+              "choice",
+              "secret"
+            ],
+            "title": "Kind",
+            "description": "配置控件类型"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "配置字段填写说明"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "description": "是否必填"
+          },
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Choices",
+            "description": "可选项列表，仅用于 choice 类型"
+          },
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default",
+            "description": "未填写时的默认值；secret 字段固定为空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "kind",
+          "description",
+          "required",
+          "choices"
+        ],
+        "title": "PluginConfigFieldView",
+        "description": "插件声明的单个配置字段元数据；宿主据此渲染表单控件与必填提示。"
+      },
+      "PluginConfigUpdate": {
+        "properties": {
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Values",
+            "description": "按插件声明字段提交的配置键值；secret 字段留空或省略时保留原值"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "values"
+        ],
+        "title": "PluginConfigUpdate",
+        "description": "更新单个插件的共享配置；未包含或留空的 secret 字段保留原已保存值。"
+      },
+      "PluginConfigView": {
+        "properties": {
+          "plugin_id": {
+            "type": "string",
+            "title": "Plugin Id",
+            "description": "插件唯一标识"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "插件展示名称"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/PluginConfigFieldView"
+            },
+            "type": "array",
+            "title": "Fields",
+            "description": "插件声明的全部配置字段元数据"
+          },
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Values",
+            "description": "已保存的非敏感字段当前值，已补全声明的默认值；不含 secret 字段"
+          },
+          "secrets": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object",
+            "title": "Secrets",
+            "description": "各 secret 字段是否已设置的布尔状态；绝不回显密文"
+          },
+          "restart_required": {
+            "type": "boolean",
+            "title": "Restart Required",
+            "description": "该插件配置或选用状态相对启动时是否已变更，需要重启后生效"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plugin_id",
+          "name",
+          "fields",
+          "values",
+          "secrets",
+          "restart_required"
+        ],
+        "title": "PluginConfigView",
+        "description": "单个插件的共享配置视图；敏感字段仅暴露是否已设置，绝不回显密文。"
+      },
+      "PluginView": {
+        "properties": {
+          "plugin_id": {
+            "type": "string",
+            "title": "Plugin Id",
+            "description": "源码目录声明的插件唯一标识"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "插件展示名称"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "插件自身版本号；无法加载或未发现时为空"
+          },
+          "framework_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Framework Version",
+            "description": "插件声明的通用框架主版本；无法加载或未发现时为空"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "discovered",
+              "incompatible",
+              "unselected",
+              "load_failed",
+              "invalid_config",
+              "start_failed",
+              "available",
+              "close_failed",
+              "not_found"
+            ],
+            "title": "State",
+            "description": "插件加载与启动生命周期状态"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "脱敏后的状态或失败说明"
+          },
+          "dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dependencies",
+            "description": "插件声明的第三方依赖列表，仅作安装提示"
+          },
+          "configurable": {
+            "type": "boolean",
+            "title": "Configurable",
+            "description": "当前插件是否允许查看与保存配置"
+          },
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/PluginCapabilityView"
+            },
+            "type": "array",
+            "title": "Capabilities",
+            "description": "插件声明或被选中的各项能力状态"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plugin_id",
+          "name",
+          "version",
+          "framework_version",
+          "state",
+          "reason",
+          "dependencies",
+          "configurable",
+          "capabilities"
+        ],
+        "title": "PluginView",
+        "description": "通用插件目录中的单个插件快照；状态仅反映加载与启动结果，不代表外部服务可达。"
+      },
+      "PluginsOverview": {
+        "properties": {
+          "plugins": {
+            "items": {
+              "$ref": "#/components/schemas/PluginView"
+            },
+            "type": "array",
+            "title": "Plugins",
+            "description": "已发现或已选用的全部插件状态列表"
+          },
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/CapabilitySummaryView"
+            },
+            "type": "array",
+            "title": "Capabilities",
+            "description": "宿主已注册能力的汇总状态与选择"
+          },
+          "restart_required": {
+            "type": "boolean",
+            "title": "Restart Required",
+            "description": "是否存在需重启工作台后才生效的插件配置或能力选择变更"
+          },
+          "directory_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Directory Error",
+            "description": "读取插件目录失败时的脱敏提示；正常时为空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plugins",
+          "capabilities",
+          "restart_required"
+        ],
+        "title": "PluginsOverview",
+        "description": "通用插件管理页的完整快照，包含全部插件、能力汇总与全局重启提示。"
+      },
       "Position": {
         "properties": {
           "position": {
@@ -15158,15 +16207,15 @@
           "service": {
             "type": "string",
             "enum": [
-              "gushi",
-              "eltdx",
+              "sources",
+              "market",
               "terminal",
               "calendar",
               "scheduler",
               "reconciliation"
             ],
             "title": "Service",
-            "description": "服务身份"
+            "description": "能力或内置服务身份"
           },
           "state": {
             "type": "string",
@@ -15180,7 +16229,7 @@
               "closed"
             ],
             "title": "State",
-            "description": "可用性、空闲状态或日历判定"
+            "description": "外部可用性、空闲状态或日历判定"
           },
           "checked_at": {
             "anyOf": [
@@ -15206,6 +16255,24 @@
             ],
             "title": "Reason",
             "description": "脱敏后的状态说明"
+          },
+          "plugin_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "unselected",
+                  "unavailable",
+                  "partial",
+                  "available"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin State",
+            "description": "能力对应的插件加载与启动汇总状态；内置服务或尚未插件化的能力为空"
           }
         },
         "additionalProperties": false,
@@ -15217,7 +16284,7 @@
           "reason"
         ],
         "title": "ServiceStatus",
-        "description": "各服务分别展示最近证据，不以系统总门禁代替。"
+        "description": "各能力或内置服务分别展示最近证据，区分插件启动状态与外部读取状态，不以系统总门禁代替。"
       },
       "SetNode": {
         "properties": {
@@ -15263,6 +16330,29 @@
           "buy",
           "sell"
         ]
+      },
+      "SingleCapabilitySelection": {
+        "properties": {
+          "plugin_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Id",
+            "description": "选用的单个插件标识；空值表示不选用"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plugin_id"
+        ],
+        "title": "SingleCapabilitySelection",
+        "description": "单选能力的插件选择提交体；传空值表示取消选用。"
       },
       "SortNode-Input": {
         "properties": {
@@ -15568,7 +16658,8 @@
               "path",
               "integer",
               "boolean",
-              "choice"
+              "choice",
+              "secret"
             ],
             "title": "Kind",
             "description": "通用控件类型"
