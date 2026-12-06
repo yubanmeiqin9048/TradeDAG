@@ -5,17 +5,14 @@
 import argparse
 import copy
 import json
-from collections.abc import Callable, Iterator
-from contextvars import ContextVar
-from dataclasses import dataclass
+from collections.abc import Callable
 from datetime import datetime
 from functools import cache
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from fastapi import FastAPI
 from starlette.routing import BaseRoute
-from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.terminal_plugins import TerminalPlugins
 from contracts.common import Clock
@@ -23,8 +20,9 @@ from contracts.data import MarketData, Sources
 from contracts.ledger import AccountReconciliation
 from execution_rules.api import router as execution_router
 from execution_rules.service import WorkbenchExecution
-from factors.api import create_router as formula_router
+from factors.api import router as formula_router
 from factors.service import FormulaService
+from management.workbench_admin import AdminState
 from management.workbench_admin import router as admin_router
 from management.workbench_events import ChangeFeed
 from management.workbench_events import router as events_router
@@ -41,69 +39,6 @@ from storage.workbench_backups import Backups
 from storage.workbench_settings import ConnectionId, Settings
 
 
-@dataclass(frozen=True)
-class _WorkbenchRuntime:
-    workflows: WorkflowService
-    formulas: FormulaService
-    ledger: WorkbenchLedger
-    execution: WorkbenchExecution
-    sources: Sources
-    market: MarketData
-    settings: Settings
-    backups: Backups
-    calendar: XshgCalendar
-    clock: Clock
-    terminal: TerminalPlugins
-    feed: ChangeFeed
-    active_connections: dict[ConnectionId, tuple[str, str]]
-    observation: Callable[[ConnectionId], tuple[datetime, bool] | None]
-    worker_status: Callable[[], tuple[ServiceStatus, ...]]
-    reconcile: Callable[[], AccountReconciliation]
-
-
-_CURRENT_RUNTIME: ContextVar[_WorkbenchRuntime | None] = ContextVar("workbench_runtime", default=None)
-
-
-def _runtime() -> _WorkbenchRuntime:
-    runtime = _CURRENT_RUNTIME.get()
-    if runtime is None:
-        raise RuntimeError("工作台请求缺少运行态依赖上下文")
-    return runtime
-
-
-class _ServiceProxy:
-    def __init__(self, field_name: str) -> None:
-        self._field_name = field_name
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(getattr(_runtime(), self._field_name), name)
-
-
-class _ActiveConnectionsProxy:
-    def __iter__(self) -> Iterator[ConnectionId]:
-        return iter(_runtime().active_connections)
-
-    def items(self) -> Any:
-        return _runtime().active_connections.items()
-
-
-class _RuntimeMiddleware:
-    """
-    在每个 ASGI 请求生命周期内绑定当前应用对应的工作台依赖，隔离并发或多次打开的实例。
-    """
-
-    def __init__(self, app: ASGIApp, runtime: _WorkbenchRuntime) -> None:
-        self.app = app
-        self.runtime = runtime
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        token = _CURRENT_RUNTIME.set(self.runtime)
-        try:
-            await self.app(scope, receive, send)
-        finally:
-            _CURRENT_RUNTIME.reset(token)
-
-
 @cache
 def _shared_template() -> tuple[tuple[BaseRoute, ...], dict[str, Any]]:
     """
@@ -111,39 +46,17 @@ def _shared_template() -> tuple[tuple[BaseRoute, ...], dict[str, Any]]:
     """
     template = create_http_app(
         (
-            admin_router(
-                cast(Settings, _ServiceProxy("settings")),
-                cast(Backups, _ServiceProxy("backups")),
-                cast(XshgCalendar, _ServiceProxy("calendar")),
-                cast(Clock, _ServiceProxy("clock")),
-                lambda kind: _runtime().observation(kind),
-                lambda: _runtime().worker_status(),
-                cast(TerminalPlugins, _ServiceProxy("terminal")),
-                lambda: _runtime().reconcile(),
-                cast(dict[ConnectionId, tuple[str, str]], _ActiveConnectionsProxy()),
-                lambda: _runtime().feed.publish(("status",)),
-            ),
-            pending_router(
-                cast(WorkbenchExecution, _ServiceProxy("execution")),
-                cast(WorkflowService, _ServiceProxy("workflows")),
-                cast(WorkbenchLedger, _ServiceProxy("ledger")),
-                cast(Clock, _ServiceProxy("clock")),
-            ),
-            source_router(cast(Sources, _ServiceProxy("sources"))),
-            formula_router(
-                cast(FormulaService, _ServiceProxy("formulas")),
-                cast(MarketData, _ServiceProxy("market")),
-                cast(WorkbenchLedger, _ServiceProxy("ledger")),
-                cast(Clock, _ServiceProxy("clock")),
-            ),
-            workflow_router(cast(WorkflowService, _ServiceProxy("workflows"))),
-            ledger_router(cast(WorkbenchLedger, _ServiceProxy("ledger"))),
-            execution_router(cast(WorkbenchExecution, _ServiceProxy("execution"))),
-            events_router(cast(ChangeFeed, _ServiceProxy("feed"))),
+            admin_router,
+            pending_router,
+            source_router,
+            formula_router,
+            workflow_router,
+            ledger_router,
+            execution_router,
+            events_router,
         ),
         port=9001,
     )
-    # 触发一次 OpenAPI 导出，顺带预热全部 _IncludedRouter 的有效路由上下文。
     schema = template.openapi()
     api_routes = tuple(route for route in template.router.routes if getattr(route, "path", None) != "/openapi.json")
     return api_routes, schema
@@ -170,29 +83,30 @@ def create_app(
     port: int,
 ) -> FastAPI:
     """
-    只注册路由并保留启动连接快照；业务依赖仅在请求到达时使用。
+    绑定当前实例依赖到 `app.state` 并挂载预热后的业务路由；依赖仅在请求到达时读取。
     """
     api_routes, template_schema = _shared_template()
-    runtime = _WorkbenchRuntime(
-        workflows=workflows,
-        formulas=formulas,
-        ledger=ledger,
-        execution=execution,
-        sources=sources,
-        market=market,
+    app = create_http_shell(port)
+    app.state.workflows = workflows
+    app.state.formulas = formulas
+    app.state.ledger = ledger
+    app.state.execution = execution
+    app.state.sources = sources
+    app.state.market = market
+    app.state.clock = clock
+    app.state.feed = feed
+    app.state.admin = AdminState(
         settings=settings,
         backups=backups,
         calendar=calendar,
         clock=clock,
-        terminal=terminal,
-        feed=feed,
-        active_connections=active_connections,
         observation=observation,
         worker_status=worker_status,
+        terminal=terminal,
         reconcile=reconcile,
+        active_connections=active_connections,
+        on_status_change=lambda: feed.publish(("status",)),
     )
-    app = create_http_shell(port)
-    app.add_middleware(_RuntimeMiddleware, runtime=runtime)
     app.router.routes.extend(api_routes)
 
     def cached_openapi() -> dict[str, Any]:
@@ -206,7 +120,7 @@ def create_app(
 
 def openapi_contract() -> dict[str, Any]:
     """
-    以未绑定的运行依赖导出真实路由类型；此应用只供内省，不处理请求。
+    以未绑定运行态依赖的共享路由导出真实 OpenAPI 合同；仅用于内省，不处理请求。
     """
     return copy.deepcopy(_shared_template()[1])
 

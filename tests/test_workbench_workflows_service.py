@@ -222,7 +222,8 @@ def test_management_routes_use_contract(workflow_setup):
 
     service, *_ = workflow_setup
     app = FastAPI()
-    app.include_router(router(service))
+    app.state.workflows = service
+    app.include_router(router)
     client = TestClient(app)
     url = "/api/workbench/workflows"
     data = client.post(url, json={"name": "测试图"}).json()

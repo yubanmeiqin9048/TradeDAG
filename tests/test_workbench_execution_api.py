@@ -23,7 +23,8 @@ def test_every_unplanned_hit_has_a_reason_in_its_batch(tmp_path: Path) -> None:
     scene.clock.at += timedelta(minutes=4)
     scene.execution.plan_batch(Batch("expired", "w", "run-2", (hits[0],)))
     app = FastAPI()
-    app.include_router(router(scene.execution))
+    app.state.execution = scene.execution
+    app.include_router(router)
     with TestClient(app, base_url="http://test/api/workbench/") as client:
         for bid, intent, reason in (("limited", hits[3], "名额"), ("expired", hits[0], "到期")):
             (skip,) = client.get(f"batches/{bid}/skips").json()["items"]
@@ -35,7 +36,8 @@ def test_fixed_plan_routes_and_no_replay(tmp_path: Path):
     scene = Scene(tmp_path / "db")
     scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "main", 1),)))
     app = FastAPI()
-    app.include_router(router(scene.execution))
+    app.state.execution = scene.execution
+    app.include_router(router)
     with TestClient(app, base_url="http://test/api/workbench/") as client:
         assert client.get("batches", params={"run_id": "other"}).json()["total"] == 0
         page = client.get("plans", params={"unit_id": "u", "status": "pending"}).json()
@@ -77,7 +79,8 @@ def test_expired_filter_keeps_plan_visible_after_leaving_queue(tmp_path: Path) -
     scene = Scene(tmp_path / "db")
     (plan,) = scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "main", 1),)))
     app = FastAPI()
-    app.include_router(router(scene.execution))
+    app.state.execution = scene.execution
+    app.include_router(router)
     with TestClient(app, base_url="http://test/api/workbench/") as client:
         assert client.get("plans", params={"expired": True}).json()["total"] == 0
         scene.clock.at = plan.deadline

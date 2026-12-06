@@ -1,8 +1,11 @@
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
+from fastapi.testclient import TestClient
 
-from management.workbench_api import openapi_contract
+from contracts.data import Strategy
+from management.workbench_api import create_app, openapi_contract
 
 
 @pytest.fixture(scope="module")
@@ -41,3 +44,38 @@ def test_confirmation_returns_an_identifiable_original_order_not_a_fill(api: dic
         "cancel_state",
         "filled_shares",
     } <= properties.keys()
+
+
+def test_create_app_isolates_state_across_instances_while_reusing_routes() -> None:
+    def make_app(strategy_id: str, port: int):
+        sources = Mock()
+        sources.strategies.return_value = (Strategy(strategy_id=strategy_id, name=strategy_id),)
+        return create_app(
+            workflows=Mock(),
+            formulas=Mock(),
+            ledger=Mock(),
+            execution=Mock(),
+            sources=sources,
+            market=Mock(),
+            settings=Mock(),
+            backups=Mock(),
+            calendar=Mock(),
+            clock=Mock(),
+            terminal=Mock(),
+            feed=Mock(),
+            active_connections={},
+            observation=lambda _: None,
+            worker_status=lambda: (),
+            reconcile=Mock(),
+            port=port,
+        )
+
+    app_a = make_app("alpha", 9011)
+    app_b = make_app("beta", 9012)
+    assert app_a.router.routes[1:] == app_b.router.routes[1:]
+    with (
+        TestClient(app_a, base_url="http://127.0.0.1:9011", client=("127.0.0.1", 4001)) as client_a,
+        TestClient(app_b, base_url="http://127.0.0.1:9012", client=("127.0.0.1", 4002)) as client_b,
+    ):
+        assert client_a.get("/api/workbench/strategies").json() == [{"strategy_id": "alpha", "name": "alpha"}]
+        assert client_b.get("/api/workbench/strategies").json() == [{"strategy_id": "beta", "name": "beta"}]

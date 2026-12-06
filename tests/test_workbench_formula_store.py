@@ -92,7 +92,7 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(library):
     from pydantic import TypeAdapter
 
     from contracts.formulas import Definition
-    from factors.api import create_router
+    from factors.api import router
 
     class Clock:
         def now(self):
@@ -107,7 +107,11 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(library):
     from contracts.ledger import Ledger
 
     app = FastAPI()
-    app.include_router(create_router(library, Mock(spec_set=MarketData), Mock(spec_set=Ledger), Clock()))
+    app.state.formulas = library
+    app.state.market = Mock(spec_set=MarketData)
+    app.state.ledger = Mock(spec_set=Ledger)
+    app.state.clock = Clock()
+    app.include_router(router)
     client = TestClient(app)
     prefix = "/api/workbench/formulas"
     assert client.get(prefix, params={"limit": 1}).json()["total"] == 23
