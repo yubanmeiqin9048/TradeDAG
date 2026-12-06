@@ -16,5 +16,5 @@ web/*.tsbuildinfo
 .windows-validation/
 build/
 dist/
-# 独立终端仓库复制来的运行副本，不锁定插件源码提交。
-/terminals/
+# 独立插件仓库复制来的运行副本，不锁定插件源码提交。
+/plugins/
