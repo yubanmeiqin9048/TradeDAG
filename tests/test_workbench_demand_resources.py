@@ -250,8 +250,9 @@ def test_full_reconciliation_cash_failure_backs_off_and_preserves_original_deadl
         assert len(scene.window.commands) == 1
 
 
+@pytest.mark.parametrize("sellable", [100, 0, None])
 def test_reconnect_cash_failure_waits_for_full_reconciliation_while_same_day_basis_preserves_sale(
-    tmp_path: Path,
+    tmp_path: Path, sellable: int | None
 ) -> None:
     scene = Scene(tmp_path / "live")
     scene.auction_codes = ["000001"]
@@ -303,14 +304,24 @@ def test_reconnect_cash_failure_waits_for_full_reconciliation_while_same_day_bas
         cash_fails = False
         assert s.call("POST", "account/refresh")["complete"]
         cash_fails = True
-        assert not s.call("POST", "account/refresh")["complete"]
+        scene.window.holdings = () if sellable is None else (position_fact("000002", "SZ", 100, sellable),)
+        partial = s.call("POST", "account/refresh")
+        assert not partial["complete"]
+        assert partial["checks"]["cash"]["state"] == "failed"
+        assert partial["checks"]["holdings"]["state"] == ("failed" if sellable is None else "verified")
         assert (
             s.http.post(f"plans/{plans['buy']['plan_id']}/confirm", headers={"Idempotency-Key": "b2"}).status_code
             == 503
         )
         sale = s.http.post(f"plans/{plans['sell']['plan_id']}/confirm", headers={"Idempotency-Key": "s2"})
-        assert sale.status_code == 200
-        assert scene.window.commands == ["sell 000002 10.00 100 -notip"]
+        assert sale.status_code == (200 if sellable == 100 else 503)
+        assert scene.window.commands == (["sell 000002 10.00 100 -notip"] if sellable == 100 else [])
+        if sellable == 0:
+            cash_fails = False
+            scene.clock.at += timedelta(seconds=3)
+            recovered = s.http.post(f"plans/{plans['sell']['plan_id']}/confirm", headers={"Idempotency-Key": "s3"})
+            assert recovered.status_code == 409 and recovered.json()["code"] == "insufficient_assets"
+            assert scene.window.commands == []
 
 
 def test_full_reconciliation_on_shortfall_discovers_external_change_and_keeps_fixed_buy(tmp_path: Path) -> None:

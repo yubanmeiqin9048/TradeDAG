@@ -4,6 +4,7 @@
 
 from collections.abc import Callable
 from concurrent.futures import Future
+from contextvars import ContextVar
 from datetime import datetime
 from queue import Queue
 from threading import Lock, Thread
@@ -64,6 +65,7 @@ class Budget:
 
 
 _REQUEST_TIMEOUT = 4.0
+_active_budget: ContextVar[Budget | None] = ContextVar("workbench_request_budget", default=None)
 
 
 class _BudgetSocket:
@@ -79,6 +81,8 @@ class _BudgetSocket:
         if self._socket is not None:
             return self._socket
         endpoints = resolve_hosts(self._hosts)
+        if (budget := _active_budget.get()) is not None:
+            budget.remaining()
         addresses = [f"[{e.address}]:{e.port}" if ":" in e.address else f"{e.address}:{e.port}" for e in endpoints]
         if not addresses:
             raise ValueError("未解析到行情地址。")
@@ -138,6 +142,7 @@ class RequestSlot:
     def _loop(self) -> None:
         while (item := self._queue.get()) is not None:
             budget, operation, done = item
+            token = _active_budget.set(budget)
             try:
                 value = operation(budget)
                 self.observation = (self.clock.now(), True)
@@ -149,6 +154,7 @@ class RequestSlot:
                 self.observation = (self.clock.now(), False)
                 done.set_exception(Rejected(Problem("read_failed", "上游响应无法读取。")))
             finally:
+                _active_budget.reset(token)
                 self._slot.release()
 
     def drain(self) -> None:

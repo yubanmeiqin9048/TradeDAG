@@ -813,6 +813,7 @@ class AccountCollection:
     def _asset_blockers(
         self, tx: Connection, full: _FullRound, account: AccountSnapshot
     ) -> tuple[dict[tuple[str, str, str], str], set[tuple[str, str, str]]]:
+        holdings_read_ok = full.holdings == _VERIFIED
         _, mismatched_securities = self.ledger.account_totals_match(tx, account)
         shortfall = self.ledger.cash_shortfall(tx, account)
         blockers: dict[tuple[str, str, str], str] = {}
@@ -837,4 +838,14 @@ class AccountCollection:
             full.holdings = _failed(reason)
             full.needs_review = True
             blockers.update({("security", s.market, s.code): reason for s in mismatched_securities})
+        if blockers and holdings_read_ok:
+            sellable_dropped = self.ledger.unconfirmed_holdings(tx, account) - mismatched_securities
+            if sellable_dropped:
+                drop_reason = "证券可卖量已低于当前基准，等待完整账户核对"
+                all_retryable = set(blockers) == retryable
+                for security in sellable_dropped:
+                    scope = ("security", security.market, security.code)
+                    blockers[scope] = drop_reason
+                    if all_retryable:
+                        retryable.add(scope)
         return blockers, retryable

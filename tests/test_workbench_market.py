@@ -495,3 +495,34 @@ def test_budget_socket_reuses_connection_and_reconnects_only_on_transport_error(
     created[0].close.assert_called_once()
     assert socket.execute(4) == "ok"
     assert len(resolved) == 2 and len(created) == 2
+
+
+def test_budget_socket_aborts_before_transport_when_dns_exhausts_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import market.requests as req
+
+    clock = Clock()
+    created: list[Mock] = []
+
+    def slow_resolve(hosts):
+        clock.at += timedelta(seconds=2)
+        return [Row(address="127.0.0.1", port=7709)]
+
+    def fake_transport(*, hosts, timeout, heartbeat_interval):
+        sock = Mock()
+        created.append(sock)
+        return sock
+
+    monkeypatch.setattr(req, "resolve_hosts", slow_resolve)
+    monkeypatch.setattr(req, "SocketTransport", fake_transport)
+
+    slot = req.RequestSlot(clock)
+    socket = req._BudgetSocket("127.0.0.1:7709")
+    try:
+        with pytest.raises(Rejected) as caught:
+            slot.run(START + timedelta(seconds=1), lambda budget: budget.read(lambda: socket.execute(1)))
+        assert caught.value.problem.code == "timeout"
+        assert created == []
+    finally:
+        slot.drain()
