@@ -32,7 +32,7 @@ function chain(): Graph {
   return {
     ...blankGraph(),
     nodes: [
-      node("src", { kind: "source", strategy_id: "s1" }),
+      node("src", { kind: "source", plugin_id: "gushi", strategy_id: "s1" }),
       node("sort", {
         kind: "sort",
         method: "lexicographic",
@@ -135,8 +135,8 @@ describe("图本地校验", () => {
     const g: Graph = {
       ...blankGraph(),
       nodes: [
-        node("a", { kind: "source", strategy_id: "s1" }),
-        node("b", { kind: "source", strategy_id: "s2" }),
+        node("a", { kind: "source", plugin_id: "gushi", strategy_id: "s1" }),
+        node("b", { kind: "source", plugin_id: "gushi", strategy_id: "s2" }),
         node("d", {
           kind: "set",
           operation: "difference",
@@ -185,8 +185,8 @@ it("入口只能连接起点，且须覆盖汇合所需的每个输入", () => {
   const g: Graph = {
     nodes: [
       node("entry", defaultConfig("trigger")),
-      node("a", { kind: "source", strategy_id: "first" }),
-      node("b", { kind: "source", strategy_id: "second" }),
+      node("a", { kind: "source", plugin_id: "gushi", strategy_id: "first" }),
+      node("b", { kind: "source", plugin_id: "gushi", strategy_id: "second" }),
       node("join", { kind: "set", operation: "union", primary_node_id: null }),
     ],
     edges: [edge("entry","a","start"), edge("a","join"), edge("b","join")],
@@ -214,10 +214,23 @@ it("入口调度须至少有一个午休外的实际格点", () => {
     [interval("12:30:00", "13:01:00", 1800), true],
     [interval("11:29:59", "12:00:00", 3600), true],
   ] as const) {
-    const graph = {nodes: [node("入口", {...config, schedule}), node("来源", {kind:"source", strategy_id:"s"})],
+    const graph = {nodes: [node("入口", {...config, schedule}), node("来源", {kind:"source", plugin_id:"gushi", strategy_id:"s"})],
       edges: [edge("入口", "来源", "start")]};
     const errors = validate(graph);
     if (valid) expect(errors).toEqual([]);
     else expect(errors).toContainEqual(expect.objectContaining({node_id: "入口", field: "schedule", message: expect.stringContaining("午休")}));
   }
+});
+
+it("来源节点必须同时具备 plugin_id 与 strategy_id", () => {
+  expect(validate({ nodes: [node("src", { kind: "source", plugin_id: "", strategy_id: "s1" })], edges: [] })).toContainEqual({
+    message: "须选择来源策略",
+    field: "source",
+    node_id: "src",
+  });
+  expect(validate({ nodes: [node("src", { kind: "source", plugin_id: "alpha", strategy_id: "" })], edges: [] })).toContainEqual({
+    message: "须选择来源策略",
+    field: "source",
+    node_id: "src",
+  });
 });

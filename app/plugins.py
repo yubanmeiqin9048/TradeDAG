@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 from collections.abc import Callable, Mapping, Sequence
@@ -29,6 +30,12 @@ from app.plugin_api.market import (
     MARKET_API_VERSION,
     MARKET_CAPABILITY_ID,
     MarketCapability,
+)
+from app.plugin_api.sources import (
+    SOURCES_API_VERSION,
+    SOURCES_CAPABILITY_ID,
+    ManagedSourceReader,
+    SourcesCapability,
 )
 from app.plugin_api.terminal import (
     TERMINAL_API_VERSION,
@@ -184,6 +191,27 @@ def terminal_capability_spec() -> CapabilitySpec[TerminalSession]:
     )
 
 
+def sources_capability_spec() -> CapabilitySpec[ManagedSourceReader]:
+    """
+    构造选股来源能力 v1 的标准注册定义。
+
+    :return: 多选选股来源能力类型定义。
+    """
+
+    def wrap(_plugin_id: str, capability: SourcesCapability, _clock: Clock) -> ManagedCapability[ManagedSourceReader]:
+        reader = ManagedSourceReader(capability)
+        return ManagedCapability(value=reader, drain=reader.drain)
+
+    return CapabilitySpec(
+        capability_id=SOURCES_CAPABILITY_ID,
+        name="选股来源",
+        api_version=SOURCES_API_VERSION,
+        selection="multiple",
+        interface=SourcesCapability,
+        wrap=wrap,
+    )
+
+
 def market_capability_spec() -> CapabilitySpec[MarketService]:
     """
     构造行情来源能力 v1 的标准注册定义；宿主行情服务排空仅等待在途调用，不关闭插件实例。
@@ -207,9 +235,69 @@ def market_capability_spec() -> CapabilitySpec[MarketService]:
 
 def default_capability_registry() -> CapabilityRegistry:
     """
-    返回宿主默认能力注册表，注册终端接入 v8 与行情来源 v1。
+    返回宿主默认能力注册表，注册终端接入 v8、选股来源 v1 与行情来源 v1。
     """
-    return CapabilityRegistry((terminal_capability_spec(), market_capability_spec()))
+    return CapabilityRegistry((terminal_capability_spec(), sources_capability_spec(), market_capability_spec()))
+
+
+def _extract_dependencies_from_ast(tree: ast.Module, class_name: str) -> tuple[str, ...] | None:
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef) or node.name != class_name:
+            continue
+        for stmt in node.body:
+            value_node: ast.expr | None = None
+            if isinstance(stmt, ast.Assign):
+                if any(isinstance(target, ast.Name) and target.id == "dependencies" for target in stmt.targets):
+                    value_node = stmt.value
+            elif (
+                isinstance(stmt, ast.AnnAssign)
+                and isinstance(stmt.target, ast.Name)
+                and stmt.target.id == "dependencies"
+            ):
+                value_node = stmt.value
+            if value_node is None or not isinstance(value_node, (ast.Tuple, ast.List)):
+                continue
+            items: list[str] = []
+            valid = True
+            for element in value_node.elts:
+                if isinstance(element, ast.Constant) and isinstance(element.value, str) and element.value.strip():
+                    items.append(element.value)
+                else:
+                    valid = False
+                    break
+            if valid:
+                return tuple(items)
+    return None
+
+
+def _parse_ast(path: Path) -> ast.Module | None:
+    try:
+        return ast.parse(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 — 静态解析失败时静默回退，绝不泄露源码细节。
+        return None
+
+
+def _extract_declared_dependencies(directory: Path) -> tuple[str, ...]:
+    tree = _parse_ast(directory / "__init__.py")
+    if tree is None:
+        return ()
+    direct = _extract_dependencies_from_ast(tree, "Plugin")
+    if direct is not None:
+        return direct
+    for node in tree.body:
+        if not isinstance(node, ast.ImportFrom) or node.level != 1 or not node.module or not node.module.isidentifier():
+            continue
+        for alias in node.names:
+            exported = alias.asname or alias.name
+            if exported != "Plugin":
+                continue
+            subtree = _parse_ast(directory / f"{node.module}.py")
+            if subtree is None:
+                continue
+            found = _extract_dependencies_from_ast(subtree, alias.name)
+            if found is not None:
+                return found
+    return ()
 
 
 def _config_digest(fields: tuple[ConfigField, ...], config: Mapping[str, ConfigValue]) -> str:
@@ -298,7 +386,7 @@ class PluginManager:
                         framework_version=None,
                         state="load_failed",
                         reason=f"plugins/{path.name}：插件加载失败、身份不符或导出声明不完整",
-                        dependencies=(),
+                        dependencies=_extract_declared_dependencies(path),
                         fields=(),
                         capabilities={},
                     )
@@ -725,6 +813,35 @@ class PluginManager:
         default: str | None | tuple[str, ...] = None if spec.selection == "single" else ()
         return self._active_selections.get(capability_id, default)
 
+    def configured_selection(self, capability_id: str) -> str | None | tuple[str, ...]:
+        """
+        返回当前已持久化的能力选择；变更将在下次启动后生效。
+        """
+        spec = self.capabilities.get(capability_id)
+        if spec is None:
+            return None
+        if spec.selection == "single":
+            return self.settings.single_selection(capability_id)
+        return self.settings.multiple_selection(capability_id)
+
+    def is_configurable(self, plugin_id: str) -> bool:
+        """
+        判断指定插件是否已通过框架兼容性检查，允许查看和保存配置。
+        """
+        return plugin_id in self._classes
+
+    def is_selectable(self, plugin_id: str, capability_id: str) -> bool:
+        """
+        判断指定插件是否已加载且提供与宿主兼容的对应能力。
+        """
+        if plugin_id not in self._classes:
+            return False
+        record = self._records.get(plugin_id)
+        if record is None:
+            return False
+        cap = record.capabilities.get(capability_id)
+        return cap is not None and cap.state != "incompatible"
+
     def single_capability_entry(self, capability_id: str) -> tuple[str, Any] | None:
         """
         返回单选能力当前激活的 `(plugin_id, 受管包装值)`；未激活时返回 None。
@@ -792,8 +909,10 @@ class PluginManager:
         """
         plugin_cls = self._classes.get(plugin_id)
         record = self._records.get(plugin_id)
-        if plugin_cls is None or record is None:
-            raise Rejected(Problem("invalid", "插件不存在或当前版本不兼容，无法保存配置"))
+        if record is None or record.state == "not_found":
+            raise Rejected(Problem("not_found", "未找到指定插件"))
+        if plugin_cls is None:
+            raise Rejected(Problem("invalid", "插件加载失败或框架版本不兼容，无法保存配置"))
         existing = self.settings.plugin_config(plugin_id)
         merged: dict[str, Any] = dict(values)
         for field in record.fields:
@@ -821,8 +940,10 @@ class PluginManager:
         :raises Rejected: 插件或字段不存在，或字段不是 `secret` 类型时抛出。
         """
         record = self._records.get(plugin_id)
-        if record is None or plugin_id not in self._classes:
-            raise Rejected(Problem("invalid", "插件不存在或当前版本不兼容"))
+        if record is None or record.state == "not_found":
+            raise Rejected(Problem("not_found", "未找到指定插件"))
+        if plugin_id not in self._classes:
+            raise Rejected(Problem("invalid", "插件加载失败或框架版本不兼容"))
         field = next((item for item in record.fields if item.key == field_key), None)
         if field is None or field.kind != "secret":
             raise Rejected(Problem("invalid", "指定字段不是可清空的敏感项"))
@@ -844,7 +965,7 @@ class PluginManager:
         """
         spec = self.capabilities.get(capability_id)
         if spec is None:
-            raise Rejected(Problem("invalid", "未知的插件能力类型"))
+            raise Rejected(Problem("not_found", "未知的插件能力类型"))
         if spec.selection == "single":
             if selection is not None and not isinstance(selection, str):
                 raise Rejected(Problem("invalid", "单选能力须提供单个插件标识或空值"))
@@ -859,6 +980,32 @@ class PluginManager:
             return dict(raw)
         defaults = {field.key: field.default for field in record.fields if field.default is not None}
         return defaults | dict(raw)
+
+    def plugin_restart_required(self, plugin_id: str) -> bool:
+        """
+        判断指定插件的选用状态或已保存配置是否相对本次启动发生变化，需要重启生效。
+        """
+        for spec in self.capabilities.all():
+            if spec.selection == "single":
+                active_ids: tuple[str, ...] = (
+                    (active,) if isinstance(active := self._active_selections.get(spec.capability_id), str) else ()
+                )
+                configured = self.settings.single_selection(spec.capability_id)
+                configured_ids: tuple[str, ...] = (configured,) if configured is not None else ()
+            else:
+                active_multi = self._active_selections.get(spec.capability_id, ())
+                active_ids = active_multi if isinstance(active_multi, tuple) else ()
+                configured_ids = self.settings.multiple_selection(spec.capability_id)
+            in_active = plugin_id in active_ids
+            in_configured = plugin_id in configured_ids
+            if in_active != in_configured:
+                return True
+            if in_active:
+                saved = self._effective_config(plugin_id, self.settings.plugin_config(plugin_id))
+                active_cfg = self._effective_config(plugin_id, self._active_configs.get(plugin_id, {}))
+                if saved != active_cfg:
+                    return True
+        return False
 
     def capability_restart_required(self, capability_id: str) -> bool:
         """

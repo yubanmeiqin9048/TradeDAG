@@ -12,7 +12,7 @@ afterEach(() => {
 
 const GRAPH = {
   nodes: [
-    { node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", strategy_id: "s" } },
+    { node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "gushi", strategy_id: "s" } },
     { node_id: "b", x: 1200, y: 0, enabled: true, config: { kind: "take", count: 2 } },
   ],
   edges: [],
@@ -57,7 +57,7 @@ it("编辑画布允许将节点拖入居中偏移后的上半区，且仅在松�
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
   const onMove = vi.fn();
   const single = {
-    nodes: [{ node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", strategy_id: "s" } }],
+    nodes: [{ node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "gushi", strategy_id: "s" } }],
     edges: [],
   } as unknown as Graph;
 
@@ -90,7 +90,7 @@ it("运行与编辑画布点选节点仅在松手后触发选中，按下或拖�
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
   const single = {
-    nodes: [{ node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", strategy_id: "s" } }],
+    nodes: [{ node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "gushi", strategy_id: "s" } }],
     edges: [],
   } as unknown as Graph;
 

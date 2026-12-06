@@ -90,11 +90,15 @@ class WorkflowCommands:
         return steps
 
     def _validate_sources(self, wid: str, graph: Graph) -> None:
-        nodes = [(n.node_id, n.config.strategy_id) for n in graph.nodes if isinstance(n.config, SourceNode)]
+        nodes = [
+            (n.node_id, n.config.plugin_id, n.config.strategy_id)
+            for n in graph.nodes
+            if isinstance(n.config, SourceNode)
+        ]
         if nodes:
-            catalog = {s.strategy_id for s in self.sources.strategies()}
-            for nid, strategy in nodes:
-                if strategy not in catalog:
+            catalog = {(s.plugin_id, s.strategy_id) for s in self.sources.strategies()}
+            for nid, plugin_id, strategy in nodes:
+                if (plugin_id, strategy) not in catalog:
                     raise Rejected(Problem("invalid", "来源策略不在目录中", wid, node_id=nid, field="strategy_id"))
 
     def validate(self, wid: str, graph: Graph) -> None:

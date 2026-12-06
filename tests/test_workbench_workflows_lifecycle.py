@@ -12,8 +12,8 @@ from storage.workbench import WorkbenchDatabase
 from tests.test_workbench_workflows_service import _entry_graph, _finished, _ready
 
 
-def _node(key, strategy):
-    return Node(key, 0, 0, True, SourceNode("source", strategy))
+def _node(key, strategy, plugin_id="gushi"):
+    return Node(key, 0, 0, True, SourceNode("source", plugin_id, strategy))
 
 
 def _wait(check):
@@ -30,9 +30,10 @@ def test_pending_waits_per_round_without_blocking_another_graph(workflow_setup):
     now = clock.now()
     calls = []
 
-    def read(s, d, deadline):
+    def read(p, s, d, deadline):
         calls.append((s, clock.now(), deadline))
         return SourceResult(
+            p,
             s,
             d,
             "pending" if s == "wait" and clock.now() == now else "ready",
@@ -76,11 +77,12 @@ def test_late_read_and_failed_join_never_deliver_partial_members(workflow_setup)
     seq = Event()
     resume = Event()
 
-    def read(s, d, deadline):
+    def read(p, s, d, deadline):
         if s == "late":
             seq.set()
             assert resume.wait(3)
         return SourceResult(
+            p,
             s,
             d,
             "ready",
@@ -115,10 +117,10 @@ def test_archiving_interrupts_active_run(workflow_setup):
     entered = Event()
     release = Event()
 
-    def read(s, d, deadline):
+    def read(p, s, d, deadline):
         entered.set()
         assert release.wait(3)
-        return SourceResult(s, d, "ready", (), clock.now(), snapshot_id="source-snapshot")
+        return SourceResult(p, s, d, "ready", (), clock.now(), snapshot_id="source-snapshot")
 
     sources.candidates.side_effect = read
     wid, rev = _ready(svc, Graph((_node("a", "a"),), ()))
@@ -136,10 +138,10 @@ def test_restart_keeps_entry_controls_and_interrupts_active_run(disk_workflow_se
     entered = Event()
     release = Event()
 
-    def read(s, d, deadline):
+    def read(p, s, d, deadline):
         entered.set()
         assert release.wait(3)
-        return SourceResult(s, d, "ready", (), clock.now(), snapshot_id="source-snapshot")
+        return SourceResult(p, s, d, "ready", (), clock.now(), snapshot_id="source-snapshot")
 
     sources.candidates.side_effect = read
     wid, rev = _ready(svc, Graph((_node("a", "a"),), ()), authorized=True)
@@ -185,9 +187,10 @@ def test_unauthorized_trade_results_appear_while_observer_waits(workflow_setup):
     now = clock.now()
     ledger.units.return_value = (SimpleNamespace(unit_id="u", archived=False),)
 
-    def read(s, d, deadline):
+    def read(p, s, d, deadline):
         pending = s == "observer" or s == "slow" and clock.now() == now
         return SourceResult(
+            p,
             s,
             d,
             "pending" if pending else "ready",

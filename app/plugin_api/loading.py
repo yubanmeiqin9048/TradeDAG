@@ -16,13 +16,14 @@ from uuid import uuid4
 
 from .market import MARKET_API_VERSION, MARKET_CAPABILITY_ID
 from .plugin import FRAMEWORK_VERSION, ConfigField, ConfigValue, Plugin
+from .sources import SOURCES_API_VERSION, SOURCES_CAPABILITY_ID
 from .terminal import TERMINAL_API_VERSION, TERMINAL_CAPABILITY_ID
 
 _VALID_KINDS = frozenset({"text", "path", "integer", "boolean", "choice", "secret"})
 KNOWN_CAPABILITY_VERSIONS: Mapping[str, int] = MappingProxyType(
     {
         TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION,
-        "sources": 1,
+        SOURCES_CAPABILITY_ID: SOURCES_API_VERSION,
         MARKET_CAPABILITY_ID: MARKET_API_VERSION,
     }
 )

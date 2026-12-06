@@ -73,7 +73,7 @@ def test_gushi_decodes_gzip_validates_and_orders_distinct_candidates(source_fact
         return httpx2.Response(200, headers={"Content-Encoding": "gzip"}, stream=httpx2.ByteStream(gzip.compress(raw)))
 
     source = source_factory(clock, token="private", transport=httpx2.MockTransport(send))
-    result = source.candidates("auction_long", START.date(), END + timedelta(minutes=1))
+    result = source.candidates("gushi", "auction_long", START.date(), END + timedelta(minutes=1))
     assert (result.status, result.members, result.received_at) == ("ready", (Security("SH", "688001"), STOCK), END)
     assert result.names == {Security("SH", "688001"): "样本", STOCK: "样本"}
     assert result.snapshot_id
@@ -95,13 +95,13 @@ def test_network_and_pending_retry_at_source_interval_then_empty_after_publicati
 
     source = source_factory(clock, token="private", transport=httpx2.MockTransport(send))
     deadline = END + timedelta(minutes=1)
-    failed = source.candidates("auction_long", START.date(), deadline)
+    failed = source.candidates("gushi", "auction_long", START.date(), deadline)
     assert failed.status == "pending" and failed.problem.code == "read_failed" and len(reads) == 1
     clock.at = failed.next_check_at
-    pending = source.candidates("auction_long", START.date(), deadline)
+    pending = source.candidates("gushi", "auction_long", START.date(), deadline)
     assert pending.status == "pending" and pending.problem is None
     clock.at = pending.next_check_at
-    ready = source.candidates("auction_long", START.date(), deadline)
+    ready = source.candidates("gushi", "auction_long", START.date(), deadline)
     assert (ready.status, ready.members) == ("ready", ())
     assert [at for at, _ in reads] == [END, END + timedelta(seconds=12), END + timedelta(seconds=22)]
 
@@ -123,7 +123,7 @@ def test_gushi_invalid_retries_with_reason_without_delivering_empty(change, sour
         return httpx2.Response(200, json=raw)
 
     source = source_factory(Clock(), token="private", transport=httpx2.MockTransport(send))
-    result = source.candidates("auction_long", START.date(), END)
+    result = source.candidates("gushi", "auction_long", START.date(), END)
     assert result.status == "pending" and result.members == () and result.snapshot_id is None
     assert result.problem.code == "invalid" and len(calls) == 1
 
@@ -141,7 +141,7 @@ def test_request_sent_before_cutoff_cannot_deliver_at_cutoff_or_start_another(so
     clock.at = END - timedelta(seconds=1)
     for _ in range(2):
         with pytest.raises(Rejected) as exc:
-            source.candidates("auction_long", START.date(), END)
+            source.candidates("gushi", "auction_long", START.date(), END)
         assert exc.value.problem.code == "timeout"
     assert len(calls) == 1
 
@@ -164,9 +164,9 @@ def test_gushi_logical_timeout_does_not_release_transport(source_factory):
     source = source_factory(clock, token="private", transport=httpx2.MockTransport(send))
     try:
         with pytest.raises(Rejected) as exc:
-            source.candidates("auction_long", START.date(), deadline)
+            source.candidates("gushi", "auction_long", START.date(), deadline)
         assert exc.value.problem.code == "timeout" and entered.is_set()
-        other = source.candidates("morning_star", START.date(), deadline + timedelta(seconds=1))
+        other = source.candidates("gushi", "morning_star", START.date(), deadline + timedelta(seconds=1))
         assert other.status == "pending" and other.members == () and other.snapshot_id is None
         assert other.next_check_at == deadline + timedelta(seconds=0.1)
         assert len(calls) == 1
@@ -186,8 +186,15 @@ def test_strategy_route_lists_catalog_without_sending_requests(source_factory):
     app.state.sources = sources
     app.include_router(router)
     with TestClient(app) as client:
-        catalog = client.get("/api/workbench/strategies").json()
-        assert len(catalog) == 5 and catalog[1] == {"strategy_id": "morning_star", "name": "早盘之星"}
+        groups = client.get("/api/workbench/strategies").json()
+        assert len(groups) == 1
+        assert groups[0]["plugin_id"] == "gushi" and groups[0]["available"] is True
+        assert len(groups[0]["strategies"]) == 5
+        assert groups[0]["strategies"][1] == {
+            "plugin_id": "gushi",
+            "strategy_id": "morning_star",
+            "name": "早盘之星",
+        }
 
 
 @pytest.mark.parametrize("kind,expected", [("network", "read_failed"), ("gzip", "invalid"), ("status", "read_failed")])
@@ -203,7 +210,7 @@ def test_gushi_redacts_secrets_and_defers_retry_to_source_interval(kind, expecte
         return httpx2.Response(403, content=b"credential-not-for-logs")
 
     source = source_factory(Clock(), token="credential-not-for-logs", transport=httpx2.MockTransport(send))
-    result = source.candidates("auction_long", START.date(), END)
+    result = source.candidates("gushi", "auction_long", START.date(), END)
     assert result.status == "pending" and result.problem.code == expected and len(calls) == 1
     assert "credential-not-for-logs" not in str(result.problem) + caplog.text
 
@@ -283,7 +290,7 @@ def test_gushi_sources_isolates_snapshots_by_token_and_endpoint(source_factory, 
         endpoint="https://example.invalid/",
         transport=httpx2.MockTransport(lambda _: httpx2.Response(200, json=payload(["000001"]))),
     )
-    initial = first.candidates("auction_long", START.date(), END + timedelta(minutes=1))
+    initial = first.candidates("gushi", "auction_long", START.date(), END + timedelta(minutes=1))
     calls = []
 
     def send(request):
@@ -296,6 +303,6 @@ def test_gushi_sources_isolates_snapshots_by_token_and_endpoint(source_factory, 
         endpoint="https://other.invalid/" if change == "endpoint" else "https://example.invalid/",
         transport=httpx2.MockTransport(send),
     )
-    second = other.candidates("auction_long", START.date(), END + timedelta(minutes=1))
+    second = other.candidates("gushi", "auction_long", START.date(), END + timedelta(minutes=1))
     assert second.status == "ready" and second.members == (Security("SZ", "000002"),)
     assert second.snapshot_id != initial.snapshot_id and len(calls) == 1

@@ -1,0 +1,878 @@
+"""
+通用插件管理后端 HTTP API 测试（接缝 1：宿主装配 + FastAPI TestClient）。
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from pathlib import Path
+from typing import ClassVar
+
+from fastapi.testclient import TestClient
+
+from app.host import _schema, open_workbench
+from app.plugin_api import (
+    FRAMEWORK_VERSION,
+    ConfigField,
+    ConfigValue,
+    Plugin,
+    PluginContext,
+)
+from app.plugins import CapabilityRegistry, CapabilitySpec, ManagedCapability, terminal_capability_spec
+from management.workbench_api import openapi_contract
+from management.workbench_events import ChangeFeed
+from storage.workbench import WorkbenchDatabase
+from storage.workbench_revisions import ChangeTopic
+from storage.workbench_settings import Settings
+from tests.terminal_fake import Control, OfflinePlugin, OfflineTerminal
+from tests.test_workbench_execution import Clock as FakeClock
+
+BASE = "http://127.0.0.1:9001"
+
+
+class FakeSourcesCap(ABC):
+    @abstractmethod
+    def tag(self) -> str: ...
+
+
+class FakeMarketCap(ABC):
+    @abstractmethod
+    def tag(self) -> str: ...
+
+
+def _test_registry() -> CapabilityRegistry:
+    return CapabilityRegistry(
+        (
+            terminal_capability_spec(),
+            CapabilitySpec(
+                capability_id="sources",
+                name="选股来源",
+                api_version=1,
+                selection="multiple",
+                interface=FakeSourcesCap,
+                wrap=lambda _pid, cap, _clock: ManagedCapability(value=cap, drain=lambda: None),
+            ),
+            CapabilitySpec(
+                capability_id="market",
+                name="行情来源",
+                api_version=1,
+                selection="single",
+                interface=FakeMarketCap,
+                wrap=lambda _pid, cap, _clock: ManagedCapability(value=cap, drain=lambda: None),
+            ),
+        )
+    )
+
+
+def _client(app) -> TestClient:
+    return TestClient(
+        app,
+        base_url=BASE + "/api/workbench/",
+        client=("127.0.0.1", 3214),
+        headers={"Origin": BASE},
+    )
+
+
+def test_list_plugins_exposes_states_capabilities_and_import_failure_dependencies(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    plugins_dir = tmp_path / "plugins"
+
+    (plugins_dir / "combo").mkdir(parents=True)
+    (plugins_dir / "combo" / "__init__.py").write_text(
+        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin as BasePlugin
+from app.plugin_api.terminal import TERMINAL_API_VERSION, TERMINAL_CAPABILITY_ID
+
+class Plugin(BasePlugin):
+    plugin_id = "combo"
+    name = "全能插件"
+    version = "2.0.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION, "sources": 1, "market": 1}
+    dependencies = ("demo-sdk>=1.0",)
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return (ConfigField("host", "地址", "text", "服务地址", default="https://ok.invalid"),)
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+        encoding="utf-8",
+    )
+
+    (plugins_dir / "broken_dep").mkdir(parents=True)
+    (plugins_dir / "broken_dep" / "__init__.py").write_text(
+        """raise ModuleNotFoundError("RAW_SECRET_IMPORT_ERR: missing_pkg")
+
+from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin as BasePlugin
+
+class Plugin(BasePlugin):
+    plugin_id = "broken_dep"
+    name = "缺依赖插件"
+    version = "1.0.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {"market": 1}
+    dependencies = ("missing-pkg>=2.0", "extra-lib")
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return ()
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+        encoding="utf-8",
+    )
+
+    (plugins_dir / "old_fw").mkdir(parents=True)
+    (plugins_dir / "old_fw" / "__init__.py").write_text(
+        """from app.plugin_api import ConfigField, ConfigValue, Plugin as BasePlugin
+
+class Plugin(BasePlugin):
+    plugin_id = "old_fw"
+    name = "旧框架插件"
+    version = "0.5.0"
+    framework_version = 99
+    capabilities = {"sources": 1}
+    dependencies = ("legacy-pkg",)
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return ()
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+        encoding="utf-8",
+    )
+
+    db = WorkbenchDatabase.initialize(data_dir, _schema)
+    settings = Settings(db)
+    settings.set_single_selection("market", "ghost")
+
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugin_directory=plugins_dir,
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        reply = http.get("plugins")
+        assert reply.status_code == 200
+        body = reply.json()
+        assert body["restart_required"] is False
+        assert body["directory_error"] is None
+
+        by_id = {item["plugin_id"]: item for item in body["plugins"]}
+        assert set(by_id) == {"broken_dep", "combo", "ghost", "old_fw"}
+
+        combo = by_id["combo"]
+        assert combo["name"] == "全能插件"
+        assert combo["version"] == "2.0.0"
+        assert combo["framework_version"] == FRAMEWORK_VERSION
+        assert combo["state"] == "unselected"
+        assert combo["dependencies"] == ["demo-sdk>=1.0"]
+        assert combo["configurable"] is True
+        combo_caps = {cap["capability_id"]: cap for cap in combo["capabilities"]}
+        assert combo_caps["sources"]["declared_version"] == 1
+        assert combo_caps["sources"]["state"] == "unselected"
+        assert combo_caps["market"]["declared_version"] == 1
+        assert combo_caps["terminal"]["declared_version"] == 8
+
+        broken = by_id["broken_dep"]
+        assert broken["state"] == "load_failed"
+        assert broken["reason"] and "RAW_SECRET_IMPORT_ERR" not in broken["reason"]
+        assert broken["dependencies"] == ["missing-pkg>=2.0", "extra-lib"]
+        assert broken["configurable"] is False
+
+        old_fw = by_id["old_fw"]
+        assert old_fw["state"] == "incompatible"
+        assert old_fw["framework_version"] == 99
+        assert old_fw["dependencies"] == ["legacy-pkg"]
+        assert old_fw["configurable"] is False
+        assert old_fw["capabilities"][0]["state"] == "incompatible"
+
+        ghost = by_id["ghost"]
+        assert ghost["state"] == "not_found"
+        assert ghost["configurable"] is False
+        assert ghost["capabilities"][0]["capability_id"] == "market"
+        assert ghost["capabilities"][0]["selected"] is True
+        assert ghost["capabilities"][0]["state"] == "unavailable"
+
+        caps = {cap["capability_id"]: cap for cap in body["capabilities"]}
+        assert set(caps) == {"terminal", "sources", "market"}
+        assert caps["terminal"]["selection"] == "single"
+        assert caps["terminal"]["active_selection"] == []
+        assert caps["terminal"]["configured_selection"] == []
+        assert caps["terminal"]["plugin_state"] == "unselected"
+        assert caps["terminal"]["service_state"] == "limited"
+        assert caps["sources"]["selection"] == "multiple"
+        assert caps["sources"]["active_selection"] == []
+        assert caps["market"]["selection"] == "single"
+        assert caps["market"]["active_selection"] == ["ghost"]
+        assert caps["market"]["configured_selection"] == ["ghost"]
+        assert caps["market"]["plugin_state"] == "unavailable"
+        assert caps["market"]["service_state"] == "limited"
+
+
+class _DualCapabilityPlugin(Plugin):
+    plugin_id = "dual"
+    name = "双能力插件"
+    version = "1.1.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities: ClassVar[dict[str, int]] = {"sources": 1, "market": 1}
+    dependencies: ClassVar[tuple[str, ...]] = ("dual-sdk>=1.0",)
+    seen_configs: ClassVar[list[dict[str, ConfigValue]]] = []
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return (
+            ConfigField("endpoint", "接口地址", "text", "须以 https:// 开头", default="https://default.invalid"),
+            ConfigField("work_dir", "工作目录", "path", "可选目录", required=False),
+            ConfigField("timeout", "超时秒数", "integer", "正整数秒", default=5),
+            ConfigField("use_gzip", "启用压缩", "boolean", "开启 gzip", default=True),
+            ConfigField("mode", "模式", "choice", "运行模式", choices=("fast", "safe"), default="fast"),
+            ConfigField("token", "访问令牌", "secret", "私密令牌", required=True),
+        )
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        endpoint = str(config["endpoint"])
+        token = str(config["token"])
+        if not endpoint.startswith("https://"):
+            raise ValueError(f"bad endpoint={endpoint} token={token}")
+        if int(config["timeout"]) <= 0:
+            raise ValueError(f"bad timeout with token={token}")
+        return dict(config)
+
+    def start(self) -> None:
+        type(self).seen_configs.append(dict(self.config))
+
+    def capability(self, capability_id: str) -> object | None:
+        if capability_id == "sources":
+
+            class _Src(FakeSourcesCap):
+                def tag(self) -> str:
+                    return "dual-src"
+
+            return _Src()
+        if capability_id == "market":
+
+            class _Mkt(FakeMarketCap):
+                def tag(self) -> str:
+                    return "dual-mkt"
+
+            return _Mkt()
+        return None
+
+    def close(self) -> None:
+        return None
+
+
+def test_plugin_config_read_validate_save_for_unselected_multi_capability_plugin(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    plugins_dir = tmp_path / "plugins"
+    (plugins_dir / "broken").mkdir(parents=True)
+    (plugins_dir / "broken" / "__init__.py").write_text('raise RuntimeError("boom")\n', encoding="utf-8")
+
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugins=(_DualCapabilityPlugin,),
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        assert http.get("plugins/nonexistent/config").status_code == 404
+        assert http.put("plugins/nonexistent/config", json={"values": {}}).status_code == 404
+
+        initial = http.get("plugins/dual/config")
+        assert initial.status_code == 200
+        cfg = initial.json()
+        assert cfg["plugin_id"] == "dual"
+        assert cfg["name"] == "双能力插件"
+        assert [f["key"] for f in cfg["fields"]] == ["endpoint", "work_dir", "timeout", "use_gzip", "mode", "token"]
+        assert cfg["values"] == {
+            "endpoint": "https://default.invalid",
+            "timeout": 5,
+            "use_gzip": True,
+            "mode": "fast",
+        }
+        assert "token" not in cfg["values"]
+        assert cfg["secrets"] == {"token": False}
+        assert cfg["restart_required"] is False
+
+        bad = http.put(
+            "plugins/dual/config",
+            json={"values": {"endpoint": "http://bad.invalid", "token": "SECRET_DO_NOT_ECHO"}},
+        )
+        assert bad.status_code == 422
+        assert bad.json()["code"] == "invalid"
+        assert "SECRET_DO_NOT_ECHO" not in bad.text
+        assert "http://bad.invalid" not in bad.text
+
+        extra = http.put(
+            "plugins/dual/config",
+            json={"values": {"endpoint": "https://ok.invalid", "token": "SECRET_DO_NOT_ECHO"}, "extra": 1},
+        )
+        assert extra.status_code == 422
+        assert "SECRET_DO_NOT_ECHO" not in extra.text
+
+        saved = http.put(
+            "plugins/dual/config",
+            json={
+                "values": {
+                    "endpoint": "https://api.example.invalid",
+                    "timeout": 12,
+                    "use_gzip": False,
+                    "mode": "safe",
+                    "token": "TOP_SECRET_VALUE",
+                }
+            },
+        )
+        assert saved.status_code == 200
+        assert "TOP_SECRET_VALUE" not in saved.text
+        saved_body = saved.json()
+        assert saved_body["values"] == {
+            "endpoint": "https://api.example.invalid",
+            "timeout": 12,
+            "use_gzip": False,
+            "mode": "safe",
+        }
+        assert "token" not in saved_body["values"]
+        assert saved_body["secrets"] == {"token": True}
+
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugins=(_DualCapabilityPlugin,),
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        reloaded = http.get("plugins/dual/config")
+        assert reloaded.status_code == 200
+        assert "TOP_SECRET_VALUE" not in reloaded.text
+        assert reloaded.json()["values"]["endpoint"] == "https://api.example.invalid"
+        assert reloaded.json()["secrets"] == {"token": True}
+
+    with (
+        open_workbench(
+            tmp_path / "broken_data",
+            port=9001,
+            clock=FakeClock(),
+            plugin_directory=plugins_dir,
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        assert http.get("plugins/broken/config").status_code == 422
+        assert http.put("plugins/broken/config", json={"values": {}}).status_code == 422
+
+
+def test_secret_preserved_on_omit_or_empty_and_cleared_only_explicitly(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    db = WorkbenchDatabase.initialize(data_dir, _schema)
+    settings = Settings(db)
+    settings.save_plugin_config("dual", {"endpoint": "https://a.invalid", "token": "ORIGINAL_SECRET"})
+    settings.set_single_selection("market", "dual")
+    _DualCapabilityPlugin.seen_configs = []
+
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugins=(_DualCapabilityPlugin,),
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        assert _DualCapabilityPlugin.seen_configs[-1]["token"] == "ORIGINAL_SECRET"
+
+        omitted = http.put("plugins/dual/config", json={"values": {"endpoint": "https://b.invalid"}})
+        assert omitted.status_code == 200
+        assert "ORIGINAL_SECRET" not in omitted.text
+        assert omitted.json()["secrets"] == {"token": True}
+        assert omitted.json()["restart_required"] is True
+        assert http.get("plugins").json()["restart_required"] is True
+
+        empty = http.put("plugins/dual/config", json={"values": {"endpoint": "https://c.invalid", "token": ""}})
+        assert empty.status_code == 200
+        assert "ORIGINAL_SECRET" not in empty.text
+        assert empty.json()["secrets"] == {"token": True}
+
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugins=(_DualCapabilityPlugin,),
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        assert _DualCapabilityPlugin.seen_configs[-1]["endpoint"] == "https://c.invalid"
+        assert _DualCapabilityPlugin.seen_configs[-1]["token"] == "ORIGINAL_SECRET"
+
+        assert http.delete("plugins/dual/secrets/endpoint").status_code == 422
+        assert http.delete("plugins/dual/secrets/missing_key").status_code == 422
+        assert http.delete("plugins/nonexistent/secrets/token").status_code == 404
+
+        cleared = http.delete("plugins/dual/secrets/token")
+        assert cleared.status_code == 200
+        assert cleared.json()["secrets"] == {"token": False}
+        assert cleared.json()["restart_required"] is True
+        assert http.get("plugins").json()["restart_required"] is True
+
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugins=(_DualCapabilityPlugin,),
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        dual = next(item for item in http.get("plugins").json()["plugins"] if item["plugin_id"] == "dual")
+        assert dual["state"] == "invalid_config"
+        assert http.get("plugins/dual/config").json()["secrets"] == {"token": False}
+
+
+def test_capability_selection_single_and_multiple_restart_and_single_instance(tmp_path: Path) -> None:
+    events: list[str] = []
+
+    class TrackedDual(_DualCapabilityPlugin):
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context)
+            events.append("init:dual")
+
+        def start(self) -> None:
+            super().start()
+            events.append("start:dual")
+
+        def close(self) -> None:
+            events.append("close:dual")
+
+    class SourceOnly(Plugin):
+        plugin_id = "src_only"
+        name = "纯选股来源"
+        version = "1.0.0"
+        framework_version = FRAMEWORK_VERSION
+        capabilities: ClassVar[dict[str, int]] = {"sources": 1}
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            events.append("start:src_only")
+
+        def capability(self, capability_id: str) -> object | None:
+            if capability_id == "sources":
+
+                class _Src(FakeSourcesCap):
+                    def tag(self) -> str:
+                        return "src-only"
+
+                return _Src()
+            return None
+
+        def close(self) -> None:
+            events.append("close:src_only")
+
+    data_dir = tmp_path / "data"
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugins=(TrackedDual, SourceOnly),
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        assert (
+            http.put(
+                "plugins/dual/config", json={"values": {"endpoint": "https://ok.invalid", "token": "t"}}
+            ).status_code
+            == 200
+        )
+
+        assert http.put("plugins/capabilities/unknown", json={"plugin_id": "dual"}).status_code == 404
+        assert http.put("plugins/capabilities/market", json={"plugin_ids": ["dual"]}).status_code == 422
+        assert http.put("plugins/capabilities/market", json={}).status_code == 422
+        assert (
+            http.put("plugins/capabilities/market", json={"plugin_id": "dual", "plugin_ids": ["dual"]}).status_code
+            == 422
+        )
+        assert http.put("plugins/capabilities/market", json={"plugin_id": "src_only"}).status_code == 422
+        assert http.put("plugins/capabilities/market", json={"plugin_id": "missing"}).status_code == 422
+
+        selected_market = http.put("plugins/capabilities/market", json={"plugin_id": "dual"})
+        assert selected_market.status_code == 200
+        assert selected_market.json()["active_selection"] == []
+        assert selected_market.json()["configured_selection"] == ["dual"]
+        assert selected_market.json()["restart_required"] is True
+        assert http.get("plugins").json()["restart_required"] is True
+
+        cleared_market = http.put("plugins/capabilities/market", json={"plugin_id": None})
+        assert cleared_market.status_code == 200
+        assert cleared_market.json()["configured_selection"] == []
+        assert cleared_market.json()["restart_required"] is False
+
+        assert http.put("plugins/capabilities/market", json={"plugin_id": "dual"}).status_code == 200
+
+        assert http.put("plugins/capabilities/sources", json={"plugin_id": "src_only"}).status_code == 422
+        selected_sources = http.put("plugins/capabilities/sources", json={"plugin_ids": ["dual", "src_only", "dual"]})
+        assert selected_sources.status_code == 200
+        assert selected_sources.json()["active_selection"] == []
+        assert selected_sources.json()["configured_selection"] == ["dual", "src_only"]
+        assert selected_sources.json()["restart_required"] is True
+
+        cleared_sources = http.put("plugins/capabilities/sources", json={"plugin_ids": []})
+        assert cleared_sources.status_code == 200
+        assert cleared_sources.json()["configured_selection"] == []
+
+        assert http.put("plugins/capabilities/sources", json={"plugin_ids": ["dual", "src_only"]}).status_code == 200
+        assert events == []
+
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugins=(TrackedDual, SourceOnly),
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        overview = http.get("plugins").json()
+        assert overview["restart_required"] is False
+        caps = {cap["capability_id"]: cap for cap in overview["capabilities"]}
+        assert caps["market"]["active_selection"] == ["dual"]
+        assert caps["market"]["configured_selection"] == ["dual"]
+        assert caps["market"]["plugin_state"] == "available"
+        assert caps["sources"]["active_selection"] == ["dual", "src_only"]
+        assert caps["sources"]["configured_selection"] == ["dual", "src_only"]
+        assert caps["sources"]["plugin_state"] == "available"
+        assert events.count("init:dual") == 1
+        assert events.count("start:dual") == 1
+        assert events.count("start:src_only") == 1
+
+    assert events.count("close:dual") == 1
+    assert events.count("close:src_only") == 1
+
+
+def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_external_read(tmp_path: Path) -> None:
+    clock = FakeClock()
+    control = Control(clock)
+    fail_terminal_read = False
+
+    class ToggleTerminal(OfflineTerminal):
+        def reconciliation(self, start_date, end_date, context):
+            if fail_terminal_read:
+                raise RuntimeError("terminal disconnected")
+            return super().reconciliation(start_date, end_date, context)
+
+    class TermPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=control)
+
+        def start(self) -> None:
+            self._terminal = ToggleTerminal(self.config, self.context.clock, control=control)
+
+    class StartFailMarket(Plugin):
+        plugin_id = "bad_market"
+        name = "启动失败行情"
+        version = "1.0.0"
+        framework_version = FRAMEWORK_VERSION
+        capabilities: ClassVar[dict[str, int]] = {"market": 1}
+        dependencies: ClassVar[tuple[str, ...]] = ("eltdx>=3.0",)
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            raise RuntimeError("RAW_START_SECRET")
+
+        def capability(self, capability_id: str) -> object | None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    class StartFailSource(Plugin):
+        plugin_id = "bad_source"
+        name = "启动失败来源"
+        version = "1.0.0"
+        framework_version = FRAMEWORK_VERSION
+        capabilities: ClassVar[dict[str, int]] = {"sources": 1}
+        dependencies: ClassVar[tuple[str, ...]] = ("src-dep>=1.0",)
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            raise RuntimeError("RAW_SOURCE_SECRET")
+
+        def capability(self, capability_id: str) -> object | None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    unselected_dir = tmp_path / "unselected"
+    with (
+        open_workbench(
+            unselected_dir,
+            port=9001,
+            clock=clock,
+            plugins=(TermPlugin, _DualCapabilityPlugin),
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        rows = {row["service"]: row for row in http.get("status").json()}
+        assert set(rows) == {"sources", "market", "terminal", "calendar", "scheduler", "reconciliation"}
+        for cap_id in ("sources", "market", "terminal"):
+            assert rows[cap_id]["state"] == "limited"
+            assert rows[cap_id]["plugin_state"] == "unselected"
+        assert rows["calendar"]["plugin_state"] is None
+        assert http.get("connections").status_code == 200
+
+    active_dir = tmp_path / "active"
+    db = WorkbenchDatabase.initialize(active_dir, _schema)
+    settings = Settings(db)
+    settings.save_plugin_config("xiadan", {"path": str(tmp_path / "xiadan.exe"), "account_id": "test"})
+    settings.set_single_selection("terminal", "xiadan")
+    settings.save_plugin_config("dual", {"endpoint": "https://ok.invalid", "token": "t"})
+    settings.set_single_selection("market", "dual")
+    settings.set_multiple_selection("sources", ["dual"])
+
+    feed = ChangeFeed()
+    published: list[tuple[ChangeTopic, ...]] = []
+    original_publish = feed.publish
+
+    def record_publish(topics: tuple[ChangeTopic, ...]) -> None:
+        published.append(topics)
+        original_publish(topics)
+
+    feed.publish = record_publish  # type: ignore[method-assign]
+
+    with (
+        open_workbench(
+            active_dir,
+            port=9001,
+            clock=clock,
+            plugins=(TermPlugin, _DualCapabilityPlugin),
+            capabilities=_test_registry(),
+            change_feed=feed,
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        rows = {row["service"]: row for row in http.get("status").json()}
+        for cap_id in ("sources", "market", "terminal"):
+            assert rows[cap_id]["plugin_state"] == "available"
+            assert rows[cap_id]["state"] == "unknown"
+            assert rows[cap_id]["checked_at"] is None
+
+        assert http.post("terminal/connect").status_code == 200
+        rows = {row["service"]: row for row in http.post("status/refresh").json()}
+        assert rows["terminal"]["plugin_state"] == "available"
+        assert rows["terminal"]["state"] == "available"
+        assert rows["terminal"]["checked_at"] is not None
+
+        fail_terminal_read = True
+        assert http.post("terminal/connect").status_code == 503
+        rows = {row["service"]: row for row in http.get("status").json()}
+        assert rows["terminal"]["plugin_state"] == "available"
+        assert rows["terminal"]["state"] == "failed"
+        assert rows["terminal"]["checked_at"] is not None
+
+        plugins = {item["plugin_id"]: item for item in http.get("plugins").json()["plugins"]}
+        assert plugins["xiadan"]["state"] == "available"
+
+        published.clear()
+        assert http.put("plugins/capabilities/market", json={"plugin_id": None}).status_code == 200
+        assert any("status" in topics for topics in published)
+        rows = {row["service"]: row for row in http.get("status").json()}
+        assert rows["market"]["state"] == "limited"
+
+    degraded_dir = tmp_path / "degraded"
+    db2 = WorkbenchDatabase.initialize(degraded_dir, _schema)
+    settings2 = Settings(db2)
+    settings2.save_plugin_config("dual", {"endpoint": "https://ok.invalid", "token": "t"})
+    settings2.set_single_selection("market", "bad_market")
+    settings2.set_multiple_selection("sources", ["dual", "bad_source"])
+
+    with (
+        open_workbench(
+            degraded_dir,
+            port=9001,
+            clock=clock,
+            plugins=(_DualCapabilityPlugin, StartFailMarket, StartFailSource),
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        rows = {row["service"]: row for row in http.get("status").json()}
+        assert rows["market"]["plugin_state"] == "unavailable"
+        assert rows["market"]["state"] == "limited"
+        assert "RAW_START_SECRET" not in (rows["market"]["reason"] or "")
+        assert rows["sources"]["plugin_state"] == "partial"
+        assert rows["sources"]["state"] == "limited"
+
+        plugins = {item["plugin_id"]: item for item in http.get("plugins").json()["plugins"]}
+        assert plugins["bad_source"]["state"] == "start_failed"
+        assert plugins["bad_source"]["dependencies"] == ["src-dep>=1.0"]
+        assert "RAW_SOURCE_SECRET" not in (plugins["bad_source"]["reason"] or "")
+
+
+def test_reexported_plugin_import_failure_preserves_dependencies_and_openapi_has_chinese_descriptions(
+    tmp_path: Path,
+) -> None:
+    plugins_dir = tmp_path / "plugins"
+    (plugins_dir / "reexport_fail").mkdir(parents=True)
+    (plugins_dir / "reexport_fail" / "__init__.py").write_text(
+        "from .impl import CustomPlugin as Plugin\n",
+        encoding="utf-8",
+    )
+    (plugins_dir / "reexport_fail" / "impl.py").write_text(
+        """raise ImportError("PRIVATE_SUBMODULE_TOKEN")
+
+from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+
+class CustomPlugin(Plugin):
+    plugin_id = "reexport_fail"
+    name = "子模块失败插件"
+    version = "1.0.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {"market": 1}
+    dependencies: tuple[str, ...] = ("submod-dep>=3.1",)
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return ()
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+        encoding="utf-8",
+    )
+
+    with (
+        open_workbench(
+            tmp_path / "data",
+            port=9001,
+            clock=FakeClock(),
+            plugin_directory=plugins_dir,
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        item = next(p for p in http.get("plugins").json()["plugins"] if p["plugin_id"] == "reexport_fail")
+        assert item["state"] == "load_failed"
+        assert item["dependencies"] == ["submod-dep>=3.1"]
+        assert "PRIVATE_SUBMODULE_TOKEN" not in (item["reason"] or "")
+
+    schema = openapi_contract()
+    paths = schema["paths"]
+    assert "get" in paths["/api/workbench/plugins"]
+    assert "get" in paths["/api/workbench/plugins/{plugin_id}/config"]
+    assert "put" in paths["/api/workbench/plugins/{plugin_id}/config"]
+    assert "delete" in paths["/api/workbench/plugins/{plugin_id}/secrets/{field_key}"]
+    assert "put" in paths["/api/workbench/plugins/capabilities/{capability_id}"]
+
+    models = schema["components"]["schemas"]
+    for model_name in (
+        "PluginCapabilityView",
+        "PluginView",
+        "CapabilitySummaryView",
+        "PluginsOverview",
+        "PluginConfigFieldView",
+        "PluginConfigView",
+        "PluginConfigUpdate",
+        "SingleCapabilitySelection",
+        "MultipleCapabilitySelection",
+        "ServiceStatus",
+    ):
+        props = models[model_name]["properties"]
+        assert props, f"{model_name} 应包含字段定义"
+        for prop_name, prop_schema in props.items():
+            assert prop_schema.get("description"), f"{model_name}.{prop_name} 缺少中文 description"

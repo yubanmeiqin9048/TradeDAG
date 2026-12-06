@@ -36,8 +36,17 @@ from app.plugin_api import (
     Stamp,
 )
 from app.plugin_api.market import MARKET_API_VERSION, MARKET_CAPABILITY_ID, MarketCapability, StopSignal
+from app.plugin_api.sources import (
+    SOURCES_API_VERSION,
+    SOURCES_CAPABILITY_ID,
+    ObservedMember,
+    SourceObservation,
+    SourcesCapability,
+    SourceStrategy,
+)
 from execution_rules.store import PLANS
 from management.workbench_events import ChangeFeed
+from market.gushi_source import GushiSourceReader
 from market.sources import BEIJING
 from storage.workbench import WorkbenchDatabase
 from storage.workbench_settings import Settings
@@ -199,11 +208,73 @@ class Scene:
                 return None
 
         self.market_plugin: type[Plugin] = SceneMarketPlugin
+        scene_ref = self
+
+        class _SceneSourcesCap(SourcesCapability):
+            def __init__(self, reader: GushiSourceReader) -> None:
+                self._reader = reader
+
+            def strategies(self) -> tuple[SourceStrategy, ...]:
+                return self._reader.strategies()
+
+            def read(
+                self,
+                strategy_id: str,
+                trading_date,
+                deadline: datetime,
+                *,
+                observed: tuple[ObservedMember, ...] = (),
+                stop: StopSignal | None = None,
+            ) -> SourceObservation:
+                return self._reader.read(strategy_id, trading_date, deadline, observed=observed)
+
+        class SceneSourcesPlugin(Plugin):
+            plugin_id = "gushi"
+            name = "Gushi"
+            version = "1.0.0"
+            framework_version = FRAMEWORK_VERSION
+            capabilities: ClassVar[dict[str, int]] = {SOURCES_CAPABILITY_ID: SOURCES_API_VERSION}
+
+            def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+                super().__init__(config, context)
+                self._reader: GushiSourceReader | None = None
+                self._cap: _SceneSourcesCap | None = None
+
+            @classmethod
+            def config_fields(cls) -> tuple[ConfigField, ...]:
+                return (
+                    ConfigField("endpoint", "地址", "text", "地址", default="https://www.gushi.in/quant_api/v1/"),
+                    ConfigField("token", "凭据", "secret", "凭据", required=False),
+                )
+
+            @classmethod
+            def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+                return dict(config)
+
+            def start(self) -> None:
+                self._reader = GushiSourceReader(
+                    self.context.clock,
+                    token=str(self.config.get("token", "")),
+                    endpoint=str(self.config["endpoint"]),
+                    transport=httpx2.MockTransport(lambda req: scene_ref.source(req)),
+                )
+                self._cap = _SceneSourcesCap(self._reader)
+
+            def capability(self, capability_id: str) -> object | None:
+                return self._cap if capability_id == SOURCES_CAPABILITY_ID else None
+
+            def close(self) -> None:
+                if self._reader is not None:
+                    self._reader.close()
+
+        self.sources_plugin: type[Plugin] = SceneSourcesPlugin
         self.auction_codes = ["000001", "000002", "000001"]
         self.pending = set()
         self.requests = []
         settings = Settings(replace(WorkbenchDatabase.initialize(path, _schema), synchronous="OFF"))
         settings.update("gushi", "secret", "offline")
+        settings.set_multiple_selection("sources", ("gushi",))
+        settings.save_plugin_config("gushi", {"endpoint": "https://www.gushi.in/quant_api/v1/", "token": "offline"})
         settings.save_plugin_and_single_selection(
             "terminal",
             "xiadan",
@@ -224,14 +295,15 @@ class Scene:
     def open(self, path=None, *, change_feed: ChangeFeed | None = None, plugin_available: bool = True):
         self.scheduler_wake.clear()
         injected: tuple[type[Plugin], ...] = (
-            (self.plugin, self.market_plugin) if plugin_available else (self.market_plugin,)
+            (self.plugin, self.sources_plugin, self.market_plugin)
+            if plugin_available
+            else (self.sources_plugin, self.market_plugin)
         )
         with (
             open_workbench(
                 path or self.path,
                 port=9001,
                 clock=self.clock,
-                transport=httpx2.MockTransport(self.source),
                 plugins=injected,
                 change_feed=change_feed,
                 scheduler_wake=self.scheduler_wake,
@@ -342,8 +414,8 @@ class Scene:
         }
 
 
-def source(key):
-    return {"kind": "source", "strategy_id": key}
+def source(key, plugin_id="gushi"):
+    return {"kind": "source", "plugin_id": plugin_id, "strategy_id": key}
 
 
 def trade(unit=None, priority=0, confirmation="manual"):
@@ -948,7 +1020,7 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
         states = {v["node_id"]: v for v in s.call("GET", f"runs/{rid}/results")["items"]}
         ranked = s.call("GET", "results/" + states["sort"]["result_id"] + "/members")["items"]
         assert [(v["subject"]["code"], v["rank"], v["score"]) for v in ranked] == [("000002", 1, 11), ("000001", 2, 10)]
-        assert set(ranked[0]["source_ids"]) == {"auction_long", "morning_star"}
+        assert set(ranked[0]["source_ids"]) == {"gushi/auction_long", "gushi/morning_star"}
         (batch,) = s.call("GET", f"batches?run_id={rid}")["items"]
         (plan,) = s.call("GET", "plans?batch_id=" + batch["batch_id"])["items"]
         assert plan["main_node_id"] == "manual" and len(plan["intent_ids"]) == 2
@@ -959,10 +1031,10 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
             5,
         )
         observed = s.call("POST", "status/refresh")
+        by_service = {v["service"]: v for v in observed}
         assert all(
-            v["state"] == "available" and v["checked_at"]
-            for v in observed
-            if v["service"] in {"gushi", "eltdx", "terminal"}
+            by_service[name]["state"] == "available" and by_service[name]["checked_at"]
+            for name in ("sources", "market", "terminal")
         )
         assert not s.window.commands
         order = s.call("POST", "plans/" + plan["plan_id"] + "/confirm")
@@ -1198,7 +1270,7 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
         assert Decimal(original[0]["cash"]) == 5005
         with WorkbenchDatabase.open(scene.path).read() as tx:
             publications = tx.execute(
-                "SELECT * FROM source_publications ORDER BY context,trading_date,strategy"
+                "SELECT * FROM source_publications ORDER BY plugin_id,context,trading_date,strategy"
             ).fetchall()
         assert publications
         saved = s.call("POST", "backups")["backup_id"]
@@ -1212,7 +1284,9 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
         with scene.open(directory) as s:
             with WorkbenchDatabase.open(directory).read() as tx:
                 assert (
-                    tx.execute("SELECT * FROM source_publications ORDER BY context,trading_date,strategy").fetchall()
+                    tx.execute(
+                        "SELECT * FROM source_publications ORDER BY plugin_id,context,trading_date,strategy"
+                    ).fetchall()
                     == publications
                 )
             assert s.call("GET", f"runs/{wrun}")["status"] == "interrupted"

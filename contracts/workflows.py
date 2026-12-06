@@ -83,7 +83,8 @@ class SourceNode:
     """
 
     kind: Literal["source"]
-    strategy_id: str
+    plugin_id: Annotated[str, Field(description="提供该策略的选股来源插件标识")]
+    strategy_id: Annotated[str, Field(description="外部策略标识")]
 
 
 @dataclass(frozen=True)
