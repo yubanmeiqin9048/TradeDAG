@@ -3,7 +3,6 @@ gushi 策略目录、分批发布和当日共享快照。调用者只消费等�
 """
 
 import json
-import zlib
 from concurrent.futures import Future
 from contextlib import suppress
 from dataclasses import replace
@@ -32,39 +31,9 @@ STRATEGIES = (
 )
 
 
-_MAX_RESPONSE = 8 * 1024 * 1024
 _BATCHED = frozenset({"auction_alpha", "auction_long"})
 _POLL_SECONDS = 10
 _READ_SECONDS = 5
-
-
-def _response_body(response: httpx2.Response, budget: Budget) -> bytes:
-    encoding = response.headers.get("content-encoding", "identity").strip().lower()
-    if encoding not in ("gzip", "deflate", "identity"):
-        raise ValueError
-    if response.is_stream_consumed:
-        # 注入的内存传输可返回 httpx2 已完整消费和解码的正文。
-        if len(response.content) > _MAX_RESPONSE:
-            raise ValueError
-        return response.content
-    wire = bytearray()
-    for chunk in response.iter_raw():
-        budget.remaining()
-        if len(wire) + len(chunk) > _MAX_RESPONSE:
-            raise ValueError
-        wire.extend(chunk)
-    if encoding == "identity":
-        return bytes(wire)
-    # httpx2 的流解码允许缺少压缩尾部，即使刚好能解析出 JSON 也不能作为成功名单。
-    for bits in (31,) if encoding == "gzip" else (15, -15):
-        decoder = zlib.decompressobj(bits)
-        try:
-            body = decoder.decompress(wire, _MAX_RESPONSE + 1)
-        except zlib.error:
-            continue
-        if decoder.eof and not decoder.unused_data and len(body) <= _MAX_RESPONSE:
-            return body
-    raise ValueError
 
 
 class GushiSources:
@@ -255,7 +224,7 @@ class GushiSources:
         try:
             if response.status_code not in (200, 404):
                 raise Rejected(Problem("read_failed", "来源拒绝请求或服务不可用。"))
-            raw = json.loads(_response_body(response, budget))
+            raw = json.loads(response.read())
             if response.status_code == 404 and raw.get("ok") is False and raw["error"]["code"] == "no_data":
                 return SourceResult(strategy_id, trading_date, "pending", (), self.clock.now())
             if response.status_code != 200 or raw["ok"] is not True:

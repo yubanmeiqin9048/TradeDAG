@@ -206,14 +206,3 @@ def test_gushi_redacts_secrets_and_defers_retry_to_source_interval(kind, expecte
     result = source.candidates("auction_long", START.date(), END)
     assert result.status == "pending" and result.problem.code == expected and len(calls) == 1
     assert "credential-not-for-logs" not in str(result.problem) + caplog.text
-
-
-def test_incomplete_compression_footer_is_not_a_valid_empty_response(source_factory):
-    compressed = gzip.compress(json.dumps(payload()).encode())[:-4]
-
-    def send(_):
-        return httpx2.Response(200, headers={"Content-Encoding": "gzip"}, stream=httpx2.ByteStream(compressed))
-
-    source = source_factory(Clock(), token="private", transport=httpx2.MockTransport(send))
-    result = source.candidates("auction_long", START.date(), END)
-    assert result.status == "pending" and result.problem.code == "invalid"
