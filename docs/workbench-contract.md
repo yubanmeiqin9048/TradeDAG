@@ -19,6 +19,7 @@
 - 写请求携带同源 `Origin`。只有交易命令必须携带非空 `Idempotency-Key`：`POST /plans/{plan_id}/confirm`、`POST /plans/{plan_id}/cancel`、`POST /orders/{order_id}/query`、`POST /orders/{order_id}/cancel`、`POST /orders/{order_id}/evidence` 和手动触发 `POST /workflows/{workflow_id}/entries/{entry_id}/runs`。因响应丢失重试这些命令时，沿用原键和原内容。其余写请求不读取该头、直接写入：结果未知时先重新读取核对，再决定是否重发；新建类请求重发可能产生重复资源，按资源 id 的 `PUT`（公式、参数预设）和按预览 id 的确认分配天然幂等。取舍见 [ADR-0011](adr/0011-idempotency-only-for-trading-commands.md)。收到修订冲突后先重新读取资源，再决定新的修改。
 - 编辑整图时，用 `preview_revision_impact` 将草稿与预期修订比较。编辑公式时，用 `preview_formula_impact` 查询当前引用它的入口。保存回执的 `affected_entries` 给出提交时的工作流、入口和变更类型；保存整图结果未知时重新读取工作流，已保存的修订会使原预期修订的重发返回修订冲突。公式试算只返回本次计算结果和输入采集信息，不返回过期状态。
 - `PUT /workflows/{workflow_id}/authorization` 批量设置当前全部触发入口的提交许可，`PUT /workflows/{workflow_id}/entries/{entry_id}/authorization` 只设置指定入口。`Workflow.authorized` 仅汇总是否有入口且全部允许提交，不参与判断；新轮只取发起入口的许可。禁止提交使对应未发送计划失效但不停止计算；重新允许不恢复旧轮或计划。
+- 最终发送许可复查通过后，并发暂停、撤销授权或重连不保证阻止本次发送。这些操作成功不表示原单未发送或已撤销；原单及预占继续按既定流程核对，处理时沿用原单身份。发送许可与事务边界见 [ADR-0002](adr/0002-host-owned-terminal-plugins.md)。
 - 保存修订保留已有入口的暂停状态和提交许可。新建或复制入口默认暂停且禁止提交。删除入口会中断其活动轮次并使未发送计划失效。手动启动时提交预期修订，遇忙可按响应中的当前轮次查看进度。同一键重发已接纳的手动触发返回该轮次的当前状态（`run_id` 不变）；被拒绝的触发不记录，换键或同键重发都会重新判断。历史结果按轮次保存的入口和原修订解释。
 - 单张计划取消与发送按同一身份裁决。收到已生成原单的响应时，按返回的原单身份查询核对状态或申请撤单。刷新或重试时沿用原计划、原单及命令身份。
 - 展示节点结果时分别读取有效、未通过和不可计算成员。不能用当前分页长度判断整节点是否成功，也不能把不可计算显示成条件不满足。买卖节点的计算结果只代表交易意图；批次交接受阻看 `submission_problem`，有批次时按意图身份关联固定计划。计划已生成原单不等于终端已受理或已成交。

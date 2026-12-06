@@ -73,7 +73,7 @@ class WorkbenchTerminal:
     def __init__(self, uow: UnitOfWork, clock: Clock, session: TerminalSession | None = None) -> None:
         self.uow, self.clock, self.session = uow, clock, session
         self.observation: tuple[datetime, bool] | None = None
-        self.submission_permit: Callable[[str, Plan, Callable[[], None]], None] | None = None
+        self.submission_permit: Callable[[str, Plan], None] | None = None
         self.on_dispatch: Callable[[str], None] | None = None
         self.account_identity_failed: Callable[[], None] | None = None
         # 会话随启动固定、不热替换，账户绑定核验通过一次后在进程内有效。
@@ -89,7 +89,7 @@ class WorkbenchTerminal:
         deadline: datetime,
         request_id: str = "",
         allowed: Callable[[], bool] | None = None,
-        permit_send: Callable[[Callable[[], None]], None] | None = None,
+        permit_send: Callable[[], None] | None = None,
         *,
         read_only: bool = False,
     ) -> TerminalCall:
@@ -302,11 +302,9 @@ class WorkbenchTerminal:
             return self._e(order_id, day, None, "not_sent", "原账户绑定或发送时段未通过，未发送")
         try:
 
-            def permit(dispatch: Callable[[], None]) -> None:
+            def permit() -> None:
                 if self.submission_permit is not None:
-                    self.submission_permit(order_id, plan, dispatch)
-                else:
-                    dispatch()
+                    self.submission_permit(order_id, plan)
 
             proof = self._session().send(self._request(plan, day), self._call(end, order_id, permit_send=permit))
             return self._send_evidence(order_id, day, proof)

@@ -371,10 +371,52 @@ def test_scoped_cash_check_discovers_external_change_and_keeps_fixed_buy(tmp_pat
         assert scene.window.commands == ["buy 000002 10.00 200 -notip", "buy 000001 10.00 200 -notip"]
 
 
-def test_pause_serializes_with_native_dispatch_and_can_commit_during_echo(tmp_path: Path) -> None:
+def test_pause_during_identity_check_commits_without_blocking_and_aborts_send(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "live")
     scene.auction_codes = ["000001"]
-    at_native, allow_native, waiting_echo, allow_echo, pausing = (Event() for _ in range(5))
+    at_verify, allow_verify = Event(), Event()
+
+    class SlowIdentityPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
+            super().__init__(config, clock, control=scene.window)
+
+        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
+            def verify() -> None:
+                at_verify.set()
+                assert allow_verify.wait(3)
+
+            def dispatch() -> None:
+                scene.window.commands.append("已原生发送")
+
+            context.before_send(dispatch, verify_identity=verify)
+            return SendEvidence(
+                SendStatus.ECHO, ExternalOrderReference(self.account_id, request.order_date, "1"), "回显"
+            )
+
+    scene.plugin = SlowIdentityPlugin
+    with scene.open() as s, ThreadPoolExecutor(2) as pool:
+        unit = s.setup_unit("核验期间暂停", 3000)
+        workflow, revision = s.graph({"s": source("auction_long"), "b": trade(unit)}, [("s", "b")])
+        s.run(workflow, revision)
+        (plan,) = s.call("GET", "plans")["items"]
+        sending = pool.submit(s.call, "POST", f"plans/{plan['plan_id']}/confirm")
+        try:
+            assert at_verify.wait(2)
+            paused = pool.submit(s.call, "POST", f"workflows/{workflow}/pause")
+            paused.result(timeout=1)
+        finally:
+            allow_verify.set()
+        order = sending.result(timeout=2)
+        assert order["send_state"] == "not_sent"
+        assert order["reconciliation"] == "reconciled"
+        assert scene.window.commands == []
+        assert Decimal(s.call("GET", f"units/{unit}")["reserved_cash"]) == 0
+
+
+def test_slow_native_dispatch_does_not_block_sqlite_writes(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    at_native, allow_native, waiting_echo, allow_echo = (Event() for _ in range(4))
 
     class SlowDispatchPlugin(OfflinePlugin):
         def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
@@ -395,25 +437,17 @@ def test_pause_serializes_with_native_dispatch_and_can_commit_during_echo(tmp_pa
 
     scene.plugin = SlowDispatchPlugin
     with scene.open() as s, ThreadPoolExecutor(2) as pool:
-        unit = s.setup_unit("暂停与发送串行", 3000)
+        unit = s.setup_unit("发送不锁写库", 3000)
         workflow, revision = s.graph({"s": source("auction_long"), "b": trade(unit)}, [("s", "b")])
         s.run(workflow, revision)
         (plan,) = s.call("GET", "plans")["items"]
         sending = pool.submit(s.call, "POST", f"plans/{plan['plan_id']}/confirm")
-
-        def pause() -> None:
-            pausing.set()
-            s.call("POST", f"workflows/{workflow}/pause")
-
         try:
             assert at_native.wait(2)
-            paused = pool.submit(pause)
-            assert pausing.wait(2)
-            with pytest.raises(TimeoutError):
-                paused.result(timeout=0.15)
+            paused = pool.submit(s.call, "POST", f"workflows/{workflow}/pause")
+            paused.result(timeout=1)
             allow_native.set()
             assert waiting_echo.wait(2)
-            paused.result(timeout=2)
             assert not sending.done() and scene.window.commands == ["已原生发送"]
         finally:
             allow_native.set()

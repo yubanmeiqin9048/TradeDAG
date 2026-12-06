@@ -40,7 +40,7 @@ class ScopedReadNeeded(Rejected):
 
 class WorkbenchExecution(Planner):
     """
-    同一实例处理账户内批次与原单；发送事务只覆盖许可复核和同步原生命令提交。
+    同一实例处理账户内批次与原单；原单及预占先提交，最终发送许可在只读事务内复核，原生命令在事务外发送。
     """
 
     notify_authorized_plans: Callable[[], None] | None = None
@@ -429,13 +429,13 @@ class WorkbenchExecution(Planner):
                     return orders[0], PLANS.get(tx, plan_id), False
             raise Rejected(Problem("commit_unknown", "发送前事务未确认，没有调用终端")) from exc
 
-    def permit_send(self, order_id: str, plan: Plan, dispatch: Callable[[], None]) -> None:
+    def permit_send(self, order_id: str, plan: Plan) -> None:
         """
-        与暂停、授权变化及账户核对事务串行，复查已预占的固定计划并同步提交原生命令。
-        原单先前已提交，跨发送点后即使本事务退出失败也只能核对。回显等待由调用方在事务外完成。
+        在只读事务内复查已预占的固定计划、提交授权、账户阻断及预占资源，退出事务后再由终端提交原生命令。
+        原单先前已提交，跨发送点后只能核对，不持数据库锁等待外部窗口响应。
         """
         try:
-            with self.uow.write() as tx:
+            with self.uow.read() as tx:
                 now = self.clock.now()
                 current = PLANS.get(tx, plan.plan_id)
                 order = ORDERS.get(tx, order_id)
@@ -447,7 +447,6 @@ class WorkbenchExecution(Planner):
                 phase_end(now, plan.rule)
                 account = self.ledger.check_reserved_submission(tx, order_id, plan)
                 self._require_quantity(plan, account)
-                dispatch()
         except (Rejected, DatabaseError) as exc:
             raise BeforeSendError("发送许可已失效，未发送") from exc
 

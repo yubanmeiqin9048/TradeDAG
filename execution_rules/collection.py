@@ -282,12 +282,10 @@ class AccountCollection:
         deadline: datetime | None = None,
         reuse: _ReusableActivity | None = None,
     ) -> AccountReconciliation | None:
-        if reconnect:
-            # 与提交及归属写事务串行，重连请求登记后旧基准立即失去准入资格。
-            with self.uow.write(), self._full_lock:
+        with self._full_lock:
+            if reconnect:
                 self._generation += 1
                 self._retry_at = None
-        with self._full_lock:
             if automatic_at is not None and not self._lifecycle_due(automatic_at):
                 return None
             coverage = (self.clock.now().astimezone(BEIJING).date(), self._generation)

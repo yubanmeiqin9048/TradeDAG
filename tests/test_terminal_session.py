@@ -8,6 +8,7 @@ from threading import Event
 
 import pytest
 
+from app.terminal_api.context import AccountIdentityError, BeforeSendError
 from app.terminal_api.models import (
     Exchange,
     ExternalOrderReference,
@@ -159,3 +160,86 @@ def test_cancel_timeout_keeps_original_identity_and_never_resends(after_send):
         adapter.release.set()
         session.close()
     assert adapter.sent == int(after_send)
+
+
+def test_before_send_skips_identity_when_initial_permit_fails():
+    events: list[str] = []
+
+    class IdentityAdapter(BlockingAdapter):
+        def send(self, request, context):
+            context.before_send(
+                lambda: events.append("dispatch"),
+                verify_identity=lambda: events.append("verify"),
+            )
+            return SendEvidence(SendStatus.ECHO, ExternalOrderReference("test", request.order_date, "0008"), "回显")
+
+    def deny() -> None:
+        events.append("permit")
+        raise BeforeSendError("许可已失效")
+
+    clock, adapter = SystemClock(), IdentityAdapter(False)
+    session = ManagedSession(adapter, clock)
+    try:
+        proof = session.send(request(clock), TerminalCall(clock.monotonic() + 1, permit_send=deny))
+        assert proof.status == SendStatus.NOT_SENT
+    finally:
+        session.close()
+    assert events == ["permit"]
+
+
+def test_before_send_rechecks_permit_after_identity_and_blocks_dispatch():
+    events: list[str] = []
+    checks = 0
+
+    class IdentityAdapter(BlockingAdapter):
+        def send(self, request, context):
+            context.before_send(
+                lambda: events.append("dispatch"),
+                verify_identity=lambda: events.append("verify"),
+            )
+            return SendEvidence(SendStatus.ECHO, ExternalOrderReference("test", request.order_date, "0008"), "回显")
+
+    def permit() -> None:
+        nonlocal checks
+        checks += 1
+        events.append(f"permit-{checks}")
+        if checks == 2:
+            raise BeforeSendError("核验期间许可失效")
+
+    clock, adapter = SystemClock(), IdentityAdapter(False)
+    session = ManagedSession(adapter, clock)
+    try:
+        proof = session.send(request(clock), TerminalCall(clock.monotonic() + 1, permit_send=permit))
+        assert proof.status == SendStatus.NOT_SENT
+    finally:
+        session.close()
+    assert events == ["permit-1", "verify", "permit-2"]
+
+
+def test_before_send_identity_mismatch_notifies_host_without_dispatch():
+    events: list[str] = []
+
+    class IdentityMismatchAdapter(BlockingAdapter):
+        def send(self, request, context):
+            def verify() -> None:
+                events.append("verify")
+                raise AccountIdentityError("账户变化")
+
+            context.before_send(lambda: events.append("dispatch"), verify_identity=verify)
+            return SendEvidence(SendStatus.ECHO, ExternalOrderReference("test", request.order_date, "0008"), "回显")
+
+    clock, adapter = SystemClock(), IdentityMismatchAdapter(False)
+    session = ManagedSession(adapter, clock)
+    try:
+        proof = session.send(
+            request(clock),
+            TerminalCall(
+                clock.monotonic() + 1,
+                permit_send=lambda: events.append("permit"),
+                identity_failed=lambda: events.append("identity_failed"),
+            ),
+        )
+        assert proof.status == SendStatus.NOT_SENT
+    finally:
+        session.close()
+    assert events == ["permit", "verify", "identity_failed"]

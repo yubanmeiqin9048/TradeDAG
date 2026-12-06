@@ -55,32 +55,35 @@ class CommandContext:
 
     def before_send(self, dispatch: Callable[[], None], *, verify_identity: Callable[[], None] | None = None) -> None:
         """
-        获得许可后同步调用原生发送；回显等待应在本方法返回后进行。
+        在宿主只读许可复查和窗口身份核验全部通过后，无锁标记发送点并调用原生发送；回显等待应在本方法返回后进行。
 
         :param dispatch: 只执行实际发送的同步操作，不等待命令回显或券商处理。
-        :param verify_identity: 可选的实际发送窗口核验，在标记可能发送之前调用。
+        :param verify_identity: 可选的实际发送窗口核验，在不持有数据库锁的条件下调用，通过后再次复查宿主许可。
         :raises BeforeSendError: 超时、停止或许可撤销；跨过发送点后仍须独立核对结果。
         """
-
-        def send() -> None:
+        with self._lock:
+            if self._dispatched:
+                raise RuntimeError("同一次调用不能再次申请发送许可。")
+            if self._expired:
+                raise BeforeSendError("等待期限已到，尚未发送。")
+        self.check()
+        if self.call.permit_send is not None:
+            self.call.permit_send()
+        if verify_identity is not None:
+            verify_identity()
             self.check()
-            if verify_identity is not None:
-                verify_identity()
-            with self._lock:
-                self.check()
-                if self._expired:
-                    raise BeforeSendError("等待期限已到，尚未发送。")
-                if self._dispatched:
-                    raise RuntimeError("同一次调用不能再次申请发送许可。")
-                self._dispatched = True
-            if self.call.on_dispatch is not None:
-                self.call.on_dispatch()
-            dispatch()
-
-        if self.call.permit_send is None:
-            send()
-        else:
-            self.call.permit_send(send)
+            if self.call.permit_send is not None:
+                self.call.permit_send()
+        with self._lock:
+            self.check()
+            if self._expired:
+                raise BeforeSendError("等待期限已到，尚未发送。")
+            if self._dispatched:
+                raise RuntimeError("同一次调用不能再次申请发送许可。")
+            self._dispatched = True
+        if self.call.on_dispatch is not None:
+            self.call.on_dispatch()
+        dispatch()
 
     def expire(self) -> bool:
         """
