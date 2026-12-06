@@ -19,7 +19,7 @@ from app.terminal_api.models import (
     SendStatus,
     Side,
 )
-from app.terminal_api.plugin import AccountEvidence, ActivityEvidence
+from app.terminal_api.plugin import AccountEvidence, ActivityEvidence, ReconciliationEvidence
 from app.terminal_api.session import ManagedSession
 from contracts.common import Rejected
 from contracts.execution import Batch
@@ -37,6 +37,9 @@ class ActivityPlugin(OfflinePlugin):
     cash = D(60000)
     complete = True
     cash_available = True
+    activity_error: str | None = None
+    omit_activity = False
+    omit_freezes = False
 
     def __init__(self, config, clock):
         super().__init__(config, clock)
@@ -47,11 +50,20 @@ class ActivityPlugin(OfflinePlugin):
             super().account(context),
             available_cash=self.cash if self.cash_available else None,
             frozen_cash=D(0) if self.cash_available else None,
+            freezes=None if self.omit_freezes else (),
         )
 
     def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
         self.ranges.append((start_date, end_date))
         return replace(super().activity(start_date, end_date, context), complete=self.complete)
+
+    def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+        evidence = super().reconciliation(start_date, end_date, context)
+        if self.omit_activity:
+            return replace(evidence, activity=None, activity_error=self.activity_error)
+        if self.activity_error is not None:
+            return replace(evidence, activity_error=self.activity_error)
+        return evidence
 
 
 def setup_collection(tmp_path: Path):
@@ -272,3 +284,95 @@ def test_reconnect_cannot_reuse_a_recent_collection(tmp_path: Path) -> None:
     before = len(plugin.ranges)
     collection.reconnect()
     assert len(plugin.ranges) == before + 1
+
+
+def test_transient_activity_read_failure_preserves_reason_and_schedules_retry(tmp_path: Path) -> None:
+    scene, plugin, ledger, execution, collection, _ = setup_collection(tmp_path)
+    plugin.omit_activity = True
+    plugin.omit_freezes = True
+    plugin.activity_error = "当日委托读取失败：表格未复制成功（账户test）"
+    restarted = AccountCollection(execution, ledger, collection.terminal)
+
+    failed = restarted.run_lifecycle(scene.clock.now())
+    assert failed is not None and not failed.complete
+    assert failed.checks.activity.state == "failed"
+    assert failed.checks.activity.reason == "当日委托读取失败：表格未复制成功（账户***）"
+    assert failed.checks.cash.state == "verified"
+    assert failed.checks.holdings.state == "verified"
+    assert failed.checks.freezes.state == "failed"
+    # 临时读表失败不能进入人工复核停摆，等待退避后应允许自动重试。
+    assert not restarted.lifecycle_due(scene.clock.now() + timedelta(seconds=4))
+    assert restarted.lifecycle_due(scene.clock.now() + timedelta(seconds=6))
+
+    plugin.omit_activity = False
+    plugin.omit_freezes = False
+    plugin.activity_error = None
+    scene.clock.at += timedelta(seconds=6)
+    recovered = restarted.run_lifecycle(scene.clock.now())
+    assert recovered is not None and recovered.complete
+
+
+def test_history_read_failure_still_reconciles_today_order_and_retries(tmp_path: Path) -> None:
+    scene, plugin, ledger, execution, collection, unit = setup_collection(tmp_path)
+    collection.reconcile()
+    day = scene.clock.now().date()
+    intent = replace(
+        scene.intent("600001", "n", 0),
+        position=replace(scene.intent("600001", "n", 0).position, unit_id=unit.unit_id),
+    )
+    (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
+    order = execution.confirm_plan(plan.plan_id)
+    assert order.reconciliation == "tracking" and order.external_order_id is not None
+    plugin.control.orders = (
+        order_fact(
+            "600001",
+            "SH",
+            "买入",
+            order.external_order_id,
+            day.strftime("%Y%m%d"),
+            quantity=plan.shares,
+            filled=0,
+            price=plan.limit_price,
+            status="已撤",
+            cancelled=plan.shares,
+            amount=0,
+        ),
+    )
+    with scene.db.write() as tx:
+        tx.execute("UPDATE wb_collection SET covered=? WHERE id=1", ((day - timedelta(days=1)).isoformat(),))
+
+    current = ActivityEvidence(
+        "test",
+        day,
+        day,
+        scene.clock.now(),
+        plugin.control.orders,
+        (),
+        True,
+        freezes=(),
+    )
+
+    def reconciliation_with_history_read_error(
+        start_date: date, end_date: date, context: CommandContext
+    ) -> ReconciliationEvidence:
+        account = plugin.account(context)
+        incomplete = ActivityEvidence(
+            "test",
+            start_date,
+            end_date,
+            scene.clock.now(),
+            (),
+            (),
+            False,
+            "历史委托读取失败：表格未复制成功",
+            current=current,
+        )
+        return ReconciliationEvidence(incomplete, account, activity_error="历史委托读取失败：表格未复制成功")
+
+    plugin.reconciliation = reconciliation_with_history_read_error  # type: ignore[method-assign]
+    restarted = AccountCollection(execution, ledger, collection.terminal)
+    failed = restarted.run_lifecycle(scene.clock.now())
+    assert failed is not None and not failed.complete
+    assert failed.checks.activity.reason == "历史委托读取失败：表格未复制成功"
+    assert execution.get_order(order.order_id).reconciliation == "reconciled"
+    assert restarted.lifecycle_due(scene.clock.now() + timedelta(seconds=6))

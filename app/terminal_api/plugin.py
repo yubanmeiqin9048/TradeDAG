@@ -181,12 +181,15 @@ class ReconciliationEvidence:
 
     :param cash_transfer_error: 资金流水读取失败的中文脱敏原因，不含账户、路径、配置值或原始响应；
         非空时现金不可用于核对，但保留独立的持仓与活动证据。
+    :param activity_error: 活动读取失败的中文脱敏原因，不含账户、路径、配置值或原始响应；
+        表达可重试的读取失败，区别于覆盖不完整或证据矛盾。
     """
 
     activity: ActivityEvidence | None
     account: AccountEvidence | None
     cash_transfers: tuple[CashTransferEvidence, ...] = ()
     cash_transfer_error: str | None = None
+    activity_error: str | None = None
 
 
 class TerminalSession(Protocol):

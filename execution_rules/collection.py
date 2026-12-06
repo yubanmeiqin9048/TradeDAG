@@ -17,7 +17,13 @@ from pydantic import TypeAdapter
 from app.terminal_api.models import Exchange, ExternalOrderReference, FillEvidence
 from app.terminal_api.models import Security as TerminalSecurity
 from app.terminal_api.models import Side as TerminalSide
-from app.terminal_api.plugin import ActivityEvidence, CashTransferEvidence, QueryEvidence, ResourceScope
+from app.terminal_api.plugin import (
+    ActivityEvidence,
+    CashTransferEvidence,
+    QueryEvidence,
+    ReconciliationEvidence,
+    ResourceScope,
+)
 from contracts.common import Problem, Rejected, Security
 from contracts.execution import Order, Plan
 from contracts.ledger import (
@@ -932,7 +938,8 @@ class AccountCollection:
             raise
         if activity is not None and evidence.activity != activity:
             raise Rejected(Problem("insufficient_evidence", "补读资产时活动证据发生变化"))
-        self._validate_activity(full, evidence.activity, start, end)
+        activity_failure = self._sanitize_error(evidence.activity_error, evidence)
+        self._validate_activity(full, evidence.activity, start, end, read_error=activity_failure)
         activity_error = full.activity_error
         if evidence.cash_transfer_error and evidence.account is not None:
             evidence = replace(evidence, account=replace(evidence.account, available_cash=None, frozen_cash=None))
@@ -974,10 +981,8 @@ class AccountCollection:
                 )
         if evidence.cash_transfer_error:
             # 插件契约要求返回脱敏业务原因；额外遮蔽已绑定账户，避免错误回显账户标识。
-            reason = evidence.cash_transfer_error
-            for account in (evidence.activity, evidence.account):
-                if account is not None and account.account_id:
-                    reason = reason.replace(account.account_id, "***")
+            reason = self._sanitize_error(evidence.cash_transfer_error, evidence)
+            assert reason is not None
             full.cash = _failed(reason)
         if evidence.activity is None and activity_error is not None:
             raise activity_error
@@ -1011,10 +1016,42 @@ class AccountCollection:
             return evidence.activity, None
         return evidence.activity, full.snapshot
 
-    def _validate_activity(self, full: _FullRound, activity: ActivityEvidence | None, start: date, end: date) -> None:
+    def _sanitize_error(self, reason: str | None, evidence: ReconciliationEvidence) -> str | None:
+        if not reason:
+            return None
+        account_ids = {
+            *(
+                account.account_id
+                for account in (evidence.activity, evidence.account)
+                if account is not None and account.account_id
+            ),
+            *(
+                (self.terminal.session.account_id,)
+                if self.terminal.session is not None and self.terminal.session.account_id
+                else ()
+            ),
+        }
+        for account_id in account_ids:
+            reason = reason.replace(account_id, "***")
+        return reason
+
+    def _validate_activity(
+        self,
+        full: _FullRound,
+        activity: ActivityEvidence | None,
+        start: date,
+        end: date,
+        *,
+        read_error: str | None = None,
+    ) -> None:
         try:
             if activity is None:
-                raise Rejected(Problem("read_failed", "未取得完整委托和成交证据"))
+                raise Rejected(Problem("read_failed", read_error or "未取得完整委托和成交证据"))
+            if read_error is not None and not activity.complete:
+                session = self.terminal.session
+                if session is not None and activity.account_id != session.account_id:
+                    raise Rejected(Problem("blocked", "终端活动账户身份不一致"))
+                raise Rejected(Problem("read_failed", read_error))
             self.terminal.activity_evidence(activity, start, end)
             full.identity = full.activity = _VERIFIED
         except Rejected as exc:
