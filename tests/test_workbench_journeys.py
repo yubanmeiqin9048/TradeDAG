@@ -266,7 +266,6 @@ class Scene:
         self.pending = set()
         self.requests = []
         settings = Settings(replace(WorkbenchDatabase.initialize(path, _schema), synchronous="OFF"))
-        settings.update("gushi", "secret", "offline")
         settings.set_multiple_selection("sources", ("gushi",))
         settings.save_plugin_config("gushi", {"endpoint": "https://www.gushi.in/quant_api/v1/", "token": "offline"})
         settings.save_plugin_and_single_selection(

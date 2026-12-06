@@ -4,7 +4,6 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -17,9 +16,6 @@ from management.workbench_forms import (
     Backup,
     BackupEntry,
     CapabilitySummaryView,
-    ConnectionSettings,
-    ConnectionView,
-    Credential,
     MultipleCapabilitySelection,
     PluginConfigUpdate,
     PluginConfigView,
@@ -28,13 +24,11 @@ from management.workbench_forms import (
     RestoreTarget,
     ServiceStatus,
     SingleCapabilitySelection,
-    TerminalConfiguration,
-    TerminalView,
+    TerminalRuntimeView,
 )
 from market.calendar import XshgCalendar
 from market.source_service import BEIJING
 from storage.workbench_backups import Backups
-from storage.workbench_settings import ConnectionId, Settings
 
 
 @dataclass(frozen=True)
@@ -43,17 +37,13 @@ class AdminState:
     宿主管理路由所需的运行态依赖，挂载于 `app.state.admin`。
     """
 
-    settings: Settings
     backups: Backups
     calendar: XshgCalendar
     clock: Clock
-    observation: Callable[[ConnectionId], tuple[datetime, bool] | None]
     worker_status: Callable[[], tuple[ServiceStatus, ...]]
     terminal: TerminalBridge
     plugins: PluginAdmin
     reconcile: Callable[[], AccountReconciliation]
-    active_connections: dict[ConnectionId, tuple[str, str]]
-    market_status: Callable[[], ServiceStatus] | None = None
     on_status_change: Callable[[], None] = lambda: None
 
 
@@ -66,45 +56,22 @@ type AdminDep = Annotated[AdminState, Depends(_admin)]
 router = APIRouter(prefix="/api/workbench", tags=["P08"])
 
 
-def _legacy_connection_status(
-    admin: AdminState,
-    service: Literal["sources", "market"],
-    kind: ConnectionId,
-) -> ServiceStatus:
-    endpoint, secret = admin.active_connections.get(kind, ("", ""))
-    limited = kind != "eltdx" and not (endpoint and secret)
-    changed = (endpoint, secret) != admin.settings.parameters(kind)
-    reason = "连接设置已保存，重启后生效" if changed else "必要设置未配置" if limited else "尚无可验证的连通证据"
-    evidence = admin.observation(kind)
-    if evidence and not limited and not changed:
-        checked, ok = evidence
-        return ServiceStatus(
-            service=service,
-            state="available" if ok else "failed",
-            checked_at=checked,
-            reason=None if ok else "最近读取失败",
-        )
-    return ServiceStatus(
-        service=service,
-        state="limited" if limited or changed else "unknown",
-        checked_at=None,
-        reason=reason,
-    )
-
-
 def _capability_service_status(
     admin: AdminState,
     service: Literal["sources", "market", "terminal"],
-    legacy_kind: ConnectionId | None = None,
 ) -> ServiceStatus:
-    if service == "market" and admin.market_status is not None:
-        return admin.market_status()
     status = admin.plugins.capability_status(service)
     if status is not None:
         return status
-    if service != "terminal" and legacy_kind is not None:
-        return _legacy_connection_status(admin, service, legacy_kind)
-    return admin.terminal.status()
+    if service == "terminal":
+        return admin.terminal.status()
+    return ServiceStatus(
+        service=service,
+        state="limited",
+        checked_at=None,
+        reason="能力尚未在当前宿主注册",
+        plugin_state="unselected",
+    )
 
 
 def _collect_status(admin: AdminState) -> tuple[ServiceStatus, ...]:
@@ -116,8 +83,8 @@ def _collect_status(admin: AdminState) -> tuple[ServiceStatus, ...]:
         reason=None,
     )
     return (
-        _capability_service_status(admin, "sources", "gushi"),
-        _capability_service_status(admin, "market", "eltdx"),
+        _capability_service_status(admin, "sources"),
+        _capability_service_status(admin, "market"),
         calendar,
         _capability_service_status(admin, "terminal"),
         *admin.worker_status(),
@@ -174,25 +141,19 @@ def clear_plugin_secret(admin: AdminDep, plugin_id: str, field_key: str) -> Plug
     return result
 
 
-@router.get("/connections", operation_id="connections")
-def connections(admin: AdminDep) -> tuple[ConnectionView, ...]:
-    return tuple(admin.settings.view(kind) for kind in admin.active_connections)
-
-
 @router.get("/terminal", operation_id="get_terminal")
-def get_terminal(admin: AdminDep) -> TerminalView:
+def get_terminal(admin: AdminDep) -> TerminalRuntimeView:
+    """
+    读取当前终端运行态会话与核验结果；插件选择与配置在通用插件接口中管理。
+    """
     return admin.terminal.view()
 
 
-@router.put("/terminal", operation_id="configure_terminal")
-def configure_terminal(admin: AdminDep, body: TerminalConfiguration) -> TerminalView:
-    result = admin.terminal.configure(body)
-    admin.on_status_change()
-    return result
-
-
 @router.post("/terminal/connect", operation_id="connect_terminal")
-def connect_terminal(admin: AdminDep) -> TerminalView:
+def connect_terminal(admin: AdminDep) -> TerminalRuntimeView:
+    """
+    使用当前启动会话连接或重连已登录终端，并核验原账户身份。
+    """
     admin.terminal.require_active_configuration()
     result = admin.reconcile()
     admin.on_status_change()
@@ -201,30 +162,6 @@ def connect_terminal(admin: AdminDep) -> TerminalView:
         reason = result.checks.identity.reason if code == "blocked" else result.checks.activity.reason
         raise Rejected(Problem(code, reason or "未能核验终端账户"))
     return admin.terminal.view()
-
-
-@router.put("/connections/{connection_id}", operation_id="configure_connection")
-def configure(admin: AdminDep, connection_id: ConnectionId, body: ConnectionSettings) -> ConnectionView:
-    result = admin.settings.update(connection_id, "endpoint", body.endpoint)
-    admin.on_status_change()
-    return result
-
-
-@router.put("/connections/{connection_id}/credential", operation_id="set_credential")
-def credential(admin: AdminDep, connection_id: Literal["gushi"], body: Credential) -> ConnectionView:
-    value = body.secret.get_secret_value()
-    if not value:
-        raise Rejected(Problem("invalid", "凭据不能为空"))
-    result = admin.settings.update(connection_id, "secret", value)
-    admin.on_status_change()
-    return result
-
-
-@router.delete("/connections/{connection_id}/credential", operation_id="clear_credential")
-def clear(admin: AdminDep, connection_id: Literal["gushi"]) -> ConnectionView:
-    result = admin.settings.update(connection_id, "secret", "")
-    admin.on_status_change()
-    return result
 
 
 @router.get("/status", operation_id="get_status")

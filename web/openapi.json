@@ -544,107 +544,13 @@
         }
       }
     },
-    "/api/workbench/connections": {
-      "get": {
-        "tags": [
-          "P08"
-        ],
-        "summary": "Connections",
-        "operationId": "connections",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ConnectionView"
-                  },
-                  "type": "array",
-                  "title": "Response Connections"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/workbench/terminal": {
       "get": {
         "tags": [
           "P08"
         ],
         "summary": "Get Terminal",
+        "description": "读取当前终端运行态会话与核验结果；插件选择与配置在通用插件接口中管理。",
         "operationId": "get_terminal",
         "responses": {
           "200": {
@@ -652,106 +558,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TerminalView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "P08"
-        ],
-        "summary": "Configure Terminal",
-        "operationId": "configure_terminal",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TerminalConfiguration"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TerminalView"
+                  "$ref": "#/components/schemas/TerminalRuntimeView"
                 }
               }
             }
@@ -835,6 +642,7 @@
           "P08"
         ],
         "summary": "Connect Terminal",
+        "description": "使用当前启动会话连接或重连已登录终端，并核验原账户身份。",
         "operationId": "connect_terminal",
         "responses": {
           "200": {
@@ -842,337 +650,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TerminalView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/workbench/connections/{connection_id}": {
-      "put": {
-        "tags": [
-          "P08"
-        ],
-        "summary": "Configure",
-        "operationId": "configure_connection",
-        "parameters": [
-          {
-            "name": "connection_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "enum": [
-                "gushi",
-                "eltdx"
-              ],
-              "type": "string",
-              "title": "Connection Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConnectionSettings"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/workbench/connections/{connection_id}/credential": {
-      "put": {
-        "tags": [
-          "P08"
-        ],
-        "summary": "Credential",
-        "operationId": "set_credential",
-        "parameters": [
-          {
-            "name": "connection_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "const": "gushi",
-              "type": "string",
-              "title": "Connection Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Credential"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "P08"
-        ],
-        "summary": "Clear",
-        "operationId": "clear_credential",
-        "parameters": [
-          {
-            "name": "connection_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "const": "gushi",
-              "type": "string",
-              "title": "Connection Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionView"
+                  "$ref": "#/components/schemas/TerminalRuntimeView"
                 }
               }
             }
@@ -11518,72 +10996,6 @@
           }
         }
       },
-      "ConnectionSettings": {
-        "properties": {
-          "endpoint": {
-            "type": "string",
-            "title": "Endpoint",
-            "description": "不含凭据的 gushi HTTPS 根地址或 eltdx 主机:端口；eltdx 留空使用 SDK 默认主机"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "endpoint"
-        ],
-        "title": "ConnectionSettings",
-        "description": "可返回的非秘密连接设置。地址不得内嵌凭据，更新不隐式清除凭据。"
-      },
-      "ConnectionView": {
-        "properties": {
-          "endpoint": {
-            "type": "string",
-            "title": "Endpoint",
-            "description": "不含凭据的 gushi HTTPS 根地址或 eltdx 主机:端口；eltdx 留空使用 SDK 默认主机"
-          },
-          "connection_id": {
-            "type": "string",
-            "enum": [
-              "gushi",
-              "eltdx"
-            ],
-            "title": "Connection Id",
-            "description": "连接身份"
-          },
-          "credential_configured": {
-            "type": "boolean",
-            "title": "Credential Configured",
-            "description": "已配置凭据，不代表真实连接通过"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "endpoint",
-          "connection_id",
-          "credential_configured"
-        ],
-        "title": "ConnectionView",
-        "description": "连接视图只暴露凭据是否存在。"
-      },
-      "Credential": {
-        "properties": {
-          "secret": {
-            "type": "string",
-            "format": "password",
-            "title": "Secret",
-            "description": "替换此连接的必要凭据",
-            "writeOnly": true
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "secret"
-        ],
-        "title": "Credential",
-        "description": "仅接收秘密；禁止回显、日志记录或随业务快照传递。"
-      },
       "DailySchedule": {
         "properties": {
           "mode": {
@@ -16668,205 +16080,48 @@
         "title": "TakeNode",
         "description": "按当前顺序取前 count 项。"
       },
-      "TerminalConfiguration": {
+      "TerminalRuntimeView": {
         "properties": {
           "plugin_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Plugin Id",
-            "description": "启用的源码目录插件身份；保存后重启应用"
+            "description": "本次启动生效的终端插件标识；未选用时为空"
           },
-          "values": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "boolean"
-                }
-              ]
-            },
-            "type": "object",
-            "title": "Values",
-            "description": "插件声明的配置字段和值"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "plugin_id",
-          "values"
-        ],
-        "title": "TerminalConfiguration",
-        "description": "选择一个已安装插件及其有限类型配置，不包含登录密码。"
-      },
-      "TerminalField": {
-        "properties": {
-          "key": {
-            "type": "string",
-            "title": "Key",
-            "description": "配置字段身份"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label",
-            "description": "显示名称"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "text",
-              "path",
-              "integer",
-              "boolean",
-              "choice",
-              "secret"
+          "plugin_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Kind",
-            "description": "通用控件类型"
+            "title": "Plugin Name",
+            "description": "本次启动生效的终端插件展示名称；未选用或未发现时为空"
           },
-          "description": {
-            "type": "string",
-            "title": "Description",
-            "description": "填写说明"
+          "plugin_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Version",
+            "description": "本次启动生效的终端插件版本号；未加载时为空"
           },
-          "required": {
+          "session_ready": {
             "type": "boolean",
-            "title": "Required",
-            "description": "是否必填"
-          },
-          "choices": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Choices",
-            "description": "可选文本值，仅用于 choice"
-          },
-          "default": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "integer"
-              },
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Default",
-            "description": "未填写时采用的默认值；空表示没有默认值"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "key",
-          "label",
-          "kind",
-          "description",
-          "required",
-          "choices"
-        ],
-        "title": "TerminalField",
-        "description": "插件声明的通用配置字段。"
-      },
-      "TerminalPluginView": {
-        "properties": {
-          "plugin_id": {
-            "type": "string",
-            "title": "Plugin Id",
-            "description": "源码目录声明的插件身份"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name",
-            "description": "插件名称"
-          },
-          "version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Version",
-            "description": "插件自身版本；无法加载时为空"
-          },
-          "api_version": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Api Version",
-            "description": "插件接口主版本；无法加载时为空"
-          },
-          "available": {
-            "type": "boolean",
-            "title": "Available",
-            "description": "接口兼容且成功加载"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason",
-            "description": "不可用原因，不回显驱动异常"
-          },
-          "fields": {
-            "items": {
-              "$ref": "#/components/schemas/TerminalField"
-            },
-            "type": "array",
-            "title": "Fields",
-            "description": "插件配置字段"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "plugin_id",
-          "name",
-          "version",
-          "api_version",
-          "available",
-          "reason",
-          "fields"
-        ],
-        "title": "TerminalPluginView",
-        "description": "启动时发现的插件；不可加载的插件不阻止其他工作台功能。"
-      },
-      "TerminalView": {
-        "properties": {
-          "configuration": {
-            "$ref": "#/components/schemas/TerminalConfiguration",
-            "description": "已保存的插件配置"
-          },
-          "plugins": {
-            "items": {
-              "$ref": "#/components/schemas/TerminalPluginView"
-            },
-            "type": "array",
-            "title": "Plugins",
-            "description": "本次启动发现的插件"
+            "title": "Session Ready",
+            "description": "本次启动是否已建立可用终端会话，可发起连接或重连"
           },
           "state": {
             "type": "string",
@@ -16907,21 +16162,23 @@
           "restart_required": {
             "type": "boolean",
             "title": "Restart Required",
-            "description": "保存配置与本次加载配置是否不同"
+            "description": "已保存的终端插件选择或配置与本次启动配置是否不同"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "configuration",
-          "plugins",
+          "plugin_id",
+          "plugin_name",
+          "plugin_version",
+          "session_ready",
           "state",
           "reason",
           "checked_at",
           "restart_required"
         ],
-        "title": "TerminalView",
-        "description": "已保存配置及当前运行会话状态。"
+        "title": "TerminalRuntimeView",
+        "description": "终端运行区所需的精简会话状态；终端插件选择与配置统一由通用插件接口管理。"
       },
       "TradeRule-Input": {
         "properties": {

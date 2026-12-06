@@ -4,38 +4,15 @@
 
 import json
 import os
-import re
 from collections.abc import Sequence
 from threading import RLock
-from typing import Any, Literal
-from urllib.parse import urlsplit
+from typing import Any
 from uuid import uuid4
 
 from contracts.common import Problem, Rejected
-from management.workbench_forms import ConnectionView
 from storage.workbench import CONFIG_NAME, FormatError, WorkbenchDatabase
 
 type ConfigValue = str | int | bool
-
-ConnectionId = Literal["gushi", "eltdx"]
-DEFAULTS: dict[ConnectionId, str] = {"gushi": "https://www.gushi.in/quant_api/v1/", "eltdx": ""}
-
-
-def _endpoint(kind: ConnectionId, value: str) -> bool:
-    if not value:
-        return kind == "eltdx"
-    if any(ord(c) < 32 for c in value) or any(c in value for c in "@?#"):
-        return False
-    if " " in value:
-        return False
-    if kind == "eltdx":
-        match = re.fullmatch(r"[a-zA-Z0-9.-]+:([0-9]{1,5})", value)
-        return bool(match and 0 < int(match[1]) < 65536)
-    try:
-        url = urlsplit(value)
-        return url.scheme == "https" and bool(url.hostname) and not url.username and "\\" not in value and url.port != 0
-    except ValueError:
-        return False
 
 
 def _is_config_value(value: Any) -> bool:
@@ -98,11 +75,8 @@ class Settings:
             raise FormatError("工作台配置文件无法解析") from exc
         if not isinstance(self.document, dict):
             raise FormatError("工作台配置根结构无效")
-        connections = self.document.setdefault("connections", {})
-        if not isinstance(connections, dict):
-            raise FormatError("连接配置格式无效")
-        for name, default in DEFAULTS.items():
-            connections.setdefault(name, {"endpoint": default, "secret": ""})
+        if "connections" in self.document or "terminal" in self.document:
+            raise FormatError("工作台配置包含已移除的旧配置键，请先离线迁移")
         if "plugins" not in self.document or "capabilities" not in self.document:
             raise FormatError("插件配置或能力选择结构缺失")
         self._plugins = _validate_plugins(self.document["plugins"])
@@ -247,30 +221,3 @@ class Settings:
             self._capabilities[capability_id] = plugin_id
             if plugin_id and cleaned is not None:
                 self._plugins[plugin_id] = dict(cleaned)
-
-    def parameters(self, kind: ConnectionId) -> tuple[str, str]:
-        """
-        仅供宿主构造旧直连适配器时读取位置与凭据。
-        """
-        with self.lock:
-            entry = self.document["connections"][kind]
-            return entry["endpoint"], entry["secret"]
-
-    def view(self, kind: ConnectionId) -> ConnectionView:
-        """
-        返回不含凭据的已保存旧连接设置。
-        """
-        endpoint, secret = self.parameters(kind)
-        return ConnectionView(connection_id=kind, endpoint=endpoint, credential_configured=bool(secret))
-
-    def update(self, kind: ConnectionId, field: Literal["endpoint", "secret"], value: str) -> ConnectionView:
-        """
-        校验旧连接位置后原子覆盖写入；重复提交相同设置结果不变。
-        """
-        if field == "endpoint" and not _endpoint(kind, value):
-            raise Rejected(Problem("invalid", "连接位置不合法或含凭据"))
-        with self.lock:
-            updated = json.loads(json.dumps(self.document))
-            updated["connections"][kind][field] = value
-            self._save(updated)
-        return self.view(kind)

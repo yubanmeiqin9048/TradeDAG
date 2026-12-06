@@ -561,7 +561,7 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
         alpha_plan_input_ids = alpha_plans[0]["input_ids"]
         assert alpha_plan_input_ids
 
-        app.state.admin.settings.set_single_selection(MARKET_CAPABILITY_ID, "market_beta")
+        _call(http, "PUT", f"plugins/capabilities/{MARKET_CAPABILITY_ID}", {"plugin_id": "market_beta"})
         restarting = {row["service"]: row for row in _call(http, "GET", "status")}
         assert restarting["market"]["state"] == "limited"
 

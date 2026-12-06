@@ -701,7 +701,7 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
             assert rows[cap_id]["state"] == "limited"
             assert rows[cap_id]["plugin_state"] == "unselected"
         assert rows["calendar"]["plugin_state"] is None
-        assert http.get("connections").status_code == 200
+        assert http.get("connections").status_code == 404
 
     active_dir = tmp_path / "active"
     db = WorkbenchDatabase.initialize(active_dir, _schema)

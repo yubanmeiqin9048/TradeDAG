@@ -37,7 +37,7 @@ from scheduler.store import create_tables
 from storage.workbench import FormatError, WorkbenchDatabase
 from storage.workbench_backups import Backups
 from storage.workbench_revisions import install_change_tracking
-from storage.workbench_settings import DEFAULTS, ConnectionId, Settings
+from storage.workbench_settings import Settings
 
 
 def _schema(tx: Connection) -> None:
@@ -136,11 +136,8 @@ def open_workbench(
             market = MarketService(clock, reader=None, source="")
             stack.callback(market.drain)
         terminal = WorkbenchTerminal(db, clock)
-        terminal_bridge = TerminalBridge(plugin_manager, terminal, settings)
+        terminal_bridge = TerminalBridge(plugin_manager, terminal)
         stack.callback(terminal.close)
-
-        def observation(kind: ConnectionId) -> tuple[datetime, bool] | None:
-            return {"eltdx": market, "gushi": sources}[kind].observation
 
         def capability_observation(capability_id: str) -> tuple[datetime, bool] | None:
             if capability_id == "sources":
@@ -269,15 +266,12 @@ def open_workbench(
             execution=execution,
             sources=sources,
             market=market,
-            settings=settings,
             backups=Backups(db, settings),
             calendar=market,
             clock=clock,
             terminal=terminal_bridge,
             plugins=PluginAdmin(plugin_manager, capability_observation),
             feed=feed,
-            active_connections={name: settings.parameters(name) for name in DEFAULTS},
-            observation=observation,
             worker_status=worker_status,
             reconcile=collection.reconnect,
             port=port,

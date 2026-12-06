@@ -37,7 +37,7 @@ def _services(
     settings = Settings(scene.db)
     manager = PluginManager(settings, scene.clock, plugins=(Plugin,) if available else ())
     terminal = WorkbenchTerminal(scene.db, scene.clock)
-    bridge = TerminalBridge(manager, terminal, settings)
+    bridge = TerminalBridge(manager, terminal)
     try:
         ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
         execution = WorkbenchExecution(
@@ -88,10 +88,8 @@ def test_configuration_reconnects_and_preserves_unit_after_restart(terminal_setu
             before = ledger.get_unit(tx, unit.unit_id)
     with _services(scene, control) as (plugins, ledger, _, collection):
         assert isinstance(scene.db, WorkbenchDatabase)
-        assert plugins.view().configuration.model_dump() == {
-            "plugin_id": "xiadan",
-            "values": {"path": str(scene.db.directory.parent / "xiadan.exe"), "account_id": "test"},
-        }
+        assert plugins.view().plugin_id == "xiadan"
+        assert plugins.view().session_ready is True
         control.identity = lambda ctx: (_ for _ in ()).throw(RuntimeError("尚未登录"))
         assert collection.reconnect().checks.identity.state == "unverified"
         control.identity = lambda ctx: "test"

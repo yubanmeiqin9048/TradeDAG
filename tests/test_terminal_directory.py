@@ -21,8 +21,10 @@ def test_empty_plugin_directory_keeps_workbench_available(tmp_path: Path) -> Non
         open_workbench(tmp_path / "data", port=9001, plugin_directory=tmp_path / "plugins", synchronous="OFF") as app,
         TestClient(app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 3214)) as http,
     ):
+        overview = http.get("/api/workbench/plugins").json()
+        assert overview["plugins"] == []
         terminal = http.get("/api/workbench/terminal").json()
-        assert terminal["plugins"] == [] and terminal["state"] == "limited"
+        assert terminal["plugin_id"] is None and terminal["session_ready"] is False and terminal["state"] == "limited"
         assert http.get("/api/workbench/formulas").json()["total"] == 23
         assert http.get("/api/workbench/account").status_code == 503
 
@@ -53,7 +55,7 @@ def source_plugin(tmp_path: Path, source: str = SOURCE) -> Path:
 def test_source_plugin_defaults_configuration_and_restart(tmp_path: Path) -> None:
     directory = source_plugin(tmp_path)
     base = "http://127.0.0.1:9001"
-    expected = {"plugin_id": "demo", "values": {"account_id": "test", "count": 2, "enabled": False, "mode": "A"}}
+    expected_values = {"account_id": "test", "count": 2, "enabled": False, "mode": "A"}
     for restarted in (False, True):
         with (
             open_workbench(tmp_path / "data", port=9001, plugin_directory=directory, synchronous="OFF") as app,
@@ -61,20 +63,29 @@ def test_source_plugin_defaults_configuration_and_restart(tmp_path: Path) -> Non
                 app, base_url=base + "/api/workbench/", client=("127.0.0.1", 3214), headers={"Origin": base}
             ) as http,
         ):
+            overview = http.get("plugins").json()
+            assert overview["plugins"][0]["version"] == "3.4.5"
             view = http.get("terminal").json()
-            assert view["plugins"][0]["version"] == "3.4.5"
-            assert view["plugins"][0]["available"]
             if restarted:
-                assert view["configuration"] == expected and not view["restart_required"]
+                assert view["plugin_id"] == "demo"
+                assert view["plugin_version"] == "3.4.5"
+                assert view["session_ready"] is True
+                assert not view["restart_required"]
+                assert http.get("plugins/demo/config").json()["values"] == expected_values
                 assert http.post("terminal/connect").json()["state"] == "available"
             else:
-                response = http.put(
-                    "terminal", json={"plugin_id": "demo", "values": {"account_id": "test", "count": "2"}}
-                )
+                response = http.put("plugins/demo/config", json={"values": {"account_id": "test", "count": "2"}})
                 assert response.status_code == 422
-                result = http.put("terminal", json={"plugin_id": "demo", "values": {"account_id": "test"}})
-                assert result.json()["configuration"] == expected and result.json()["restart_required"]
+                saved = http.put("plugins/demo/config", json={"values": {"account_id": "test"}})
+                assert saved.status_code == 200 and saved.json()["values"] == expected_values
+                selected = http.put("plugins/capabilities/terminal", json={"plugin_id": "demo"})
+                assert selected.status_code == 200 and selected.json()["restart_required"] is True
+                assert http.get("terminal").json()["restart_required"] is True
                 assert http.post("terminal/connect").status_code == 409
+                assert (
+                    http.put("terminal", json={"plugin_id": "demo", "values": {"account_id": "test"}}).status_code
+                    == 405
+                )
 
 
 @pytest.mark.parametrize(
@@ -96,13 +107,16 @@ def test_broken_source_is_isolated_without_leaking_import_error(tmp_path: Path, 
     clock = Clock()
     manager = PluginManager(settings, clock, directory=directory)
     terminal = WorkbenchTerminal(db, clock)
-    bridge = TerminalBridge(manager, terminal, settings)
+    bridge = TerminalBridge(manager, terminal)
     try:
+        record = manager.records()[0]
+        assert (
+            record.state in ("load_failed", "incompatible") or record.capabilities["terminal"].state == "incompatible"
+        )
+        assert "private-configuration" not in (record.reason or "")
         view = bridge.view()
-        plugin = view.plugins[0]
-        assert not plugin.available and plugin.reason is not None
         assert "private-configuration" not in view.model_dump_json()
-        assert view.state == "limited"
+        assert view.state == "limited" and not view.session_ready
     finally:
         terminal.close()
         manager.close()

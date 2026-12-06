@@ -37,13 +37,21 @@ def test_initialize_creates_plugin_settings_and_persists_selections(tmp_path: Pa
     assert Settings(WorkbenchDatabase.open(db.directory)).single_selection("terminal") is None
 
 
-def test_settings_keeps_gushi_eltdx_connections_for_expand_contract(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "legacy_key,value",
+    [
+        ("connections", {"gushi": {"endpoint": "https://example.invalid/", "secret": ""}}),
+        ("terminal", {"plugin_id": "xiadan", "values": {}}),
+    ],
+)
+def test_settings_rejects_legacy_top_level_keys(tmp_path: Path, legacy_key: str, value: dict[str, object]) -> None:
     db = WorkbenchDatabase.initialize(tmp_path / "live")
-    settings = Settings(db)
-    assert settings.parameters("eltdx") == ("", "")
-    settings.update("gushi", "secret", "offline-secret")
-    assert settings.parameters("gushi")[1] == "offline-secret"
-    assert settings.view("gushi").credential_configured is True
+    config_path = db.directory / CONFIG_NAME
+    doc = json.loads(config_path.read_text(encoding="utf-8"))
+    doc[legacy_key] = value
+    config_path.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(FormatError):
+        Settings(db)
 
 
 @pytest.mark.parametrize(
