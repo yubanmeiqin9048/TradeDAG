@@ -79,6 +79,7 @@ def initialize_schema(tx: Connection) -> None:
     tx.execute(
         "CREATE TABLE IF NOT EXISTS ex_command(action TEXT,target TEXT,key TEXT,body TEXT NOT NULL,PRIMARY KEY(action,target,key))"
     )
+    tx.execute("CREATE TABLE IF NOT EXISTS ex_manual_evidence(evidence_id TEXT PRIMARY KEY REFERENCES ex_evidence(id))")
     tx.execute(
         "CREATE TABLE ex_resource_rejection(order_id TEXT PRIMARY KEY REFERENCES ex_order(id),state TEXT NOT NULL)"
     )

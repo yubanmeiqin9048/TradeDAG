@@ -2,6 +2,7 @@
 通过管理路由验证分页、固定计划确认与原单核对，真实执行模块只连接合同替身。
 """
 
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from contracts.execution import Batch, Fill, OrderEvidence
 from execution_rules.api import router
+from execution_rules.store import EVIDENCE
 from tests.test_workbench_execution import Scene
 
 
@@ -190,3 +192,39 @@ def test_ex_command_prunes_reconciled_prior_day_orders_only(tmp_path: Path) -> N
 
     scene.execution.recover()
     assert command_targets() == set()
+
+
+def test_pruning_ex_command_preserves_manual_evidence_protection(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "db")
+    (plan,) = scene.execution.plan_batch(Batch("b1", "w", "r1", (scene.intent("600001", "m1", 1),)))
+    order = scene.execution.confirm_plan(plan.plan_id)
+    now = scene.clock.now()
+    amount = plan.shares * plan.limit_price
+    manual = OrderEvidence(
+        "ev-manual",
+        order.order_id,
+        "ext-1",
+        now,
+        now.date(),
+        "同源回执",
+        "filled",
+        plan.shares,
+        None,
+        (Fill("F1", order.order_id, "ext-1", now.date(), plan.shares, amount),),
+        cumulative_amount=amount,
+    )
+    scene.execution.reconcile_order(order.order_id, manual, key="k-manual")
+
+    scene.clock.at += timedelta(days=1)
+    scene.execution.recover()
+    with scene.db.read() as tx:
+        assert tx.execute("SELECT 1 FROM ex_command WHERE target=?", (order.order_id,)).fetchone() is None
+
+    later = scene.clock.now()
+    auto = replace(manual, evidence_id="ev-auto-later", observed_at=later)
+    observed, conflict = scene.execution.observe_terminal(order.order_id, auto)
+    assert not conflict and observed.reconciliation == "reconciled"
+    with scene.db.read() as tx:
+        rows = EVIDENCE.select(tx, order_id=order.order_id)
+    assert rows == (manual, auto)
+    assert scene.execution.reconcile_order(order.order_id, manual, key="k-manual").reconciliation == "reconciled"

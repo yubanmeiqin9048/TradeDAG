@@ -93,6 +93,8 @@ def apply_evidence(
     previous = EVIDENCE.find(tx, e.evidence_id)
     if previous:
         _check(previous == e and e.order_id == order_id, "证据身份已用于其他内容")
+        if key is not None:
+            tx.execute("INSERT OR IGNORE INTO ex_manual_evidence(evidence_id) VALUES (?)", (e.evidence_id,))
         return order
     plan = PLANS.get(tx, order.plan_id)
     day = date.fromisoformat(tx.execute("SELECT day FROM ex_origin WHERE id=?", (order_id,)).fetchone()[0])
@@ -130,8 +132,8 @@ def apply_evidence(
     if refresh_observation and key is None and history and same_observation(history[-1], e):
         last = history[-1]
         manual = tx.execute(
-            "SELECT 1 FROM ex_command WHERE action='evidence' AND target=? AND json_extract(body,'$.evidence_id')=?",
-            (order_id, last.evidence_id),
+            "SELECT 1 FROM ex_manual_evidence WHERE evidence_id=?",
+            (last.evidence_id,),
         ).fetchone()
         if manual is None:
             if e.observed_at > last.observed_at:
@@ -237,6 +239,8 @@ def apply_evidence(
             result, reconciliation="needs_evidence" if terminal or total < known or e.fact == "unknown" else "tracking"
         )
     EVIDENCE.put(tx, e.evidence_id, e)
+    if key is not None:
+        tx.execute("INSERT OR IGNORE INTO ex_manual_evidence(evidence_id) VALUES (?)", (e.evidence_id,))
     ORDERS.put(tx, order_id, result)
     if complete:
         prune_commands(tx, now.astimezone(BEIJING).date(), exclude=order_id)
