@@ -6,7 +6,6 @@ import argparse
 import copy
 import json
 from collections.abc import Callable
-from datetime import datetime
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -37,7 +36,6 @@ from portfolio.ledger import WorkbenchLedger
 from scheduler.api import router as workflow_router
 from scheduler.service import WorkflowService
 from storage.workbench_backups import Backups
-from storage.workbench_settings import ConnectionId, Settings
 
 
 @cache
@@ -71,19 +69,15 @@ def create_app(
     execution: WorkbenchExecution,
     sources: Sources,
     market: MarketData,
-    settings: Settings,
     backups: Backups,
     calendar: XshgCalendar,
     clock: Clock,
     terminal: TerminalBridge,
     plugins: PluginAdmin,
     feed: ChangeFeed,
-    active_connections: dict[ConnectionId, tuple[str, str]],
-    observation: Callable[[ConnectionId], tuple[datetime, bool] | None],
     worker_status: Callable[[], tuple[ServiceStatus, ...]],
     reconcile: Callable[[], AccountReconciliation],
     port: int,
-    market_status: Callable[[], ServiceStatus] | None = None,
 ) -> FastAPI:
     """
     绑定当前实例依赖到 `app.state` 并挂载预热后的业务路由；依赖仅在请求到达时读取。
@@ -100,17 +94,13 @@ def create_app(
     app.state.feed = feed
 
     app.state.admin = AdminState(
-        settings=settings,
         backups=backups,
         calendar=calendar,
         clock=clock,
-        observation=observation,
         worker_status=worker_status,
         terminal=terminal,
         plugins=plugins,
         reconcile=reconcile,
-        active_connections=active_connections,
-        market_status=market_status,
         on_status_change=lambda: feed.publish(("status",)),
     )
     app.router.routes.extend(api_routes)

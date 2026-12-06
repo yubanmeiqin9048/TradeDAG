@@ -55,7 +55,7 @@ describe("工作台客户端", () => {
 
   it("非交易写请求网络中断返回 read_failed，不伪造 commit_unknown", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("network"));
-    const error = (await write("PUT", "/terminal", { plugin_id: "demo", values: {} }).catch((e: unknown) => e)) as ApiError;
+    const error = (await write("PUT", "/plugins/demo/config", { values: {} }).catch((e: unknown) => e)) as ApiError;
     expect(error.problem.code).toBe("read_failed");
     expect(error.problem.message).not.toContain("原身份");
   });

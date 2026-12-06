@@ -1,8 +1,8 @@
 /**
- * 系统：视口锁定非对称双栏工作区；
- * 左栏独立滚动接入与终端配置（连接与只写凭据、交易终端插件设置），
- * 右栏上侧固定展示服务状态体检、下侧独立滚动备份列表；
- * 清除 gushi 凭据使用非阻塞 ConfirmDialog，隔离恢复使用聚焦 Dialog。
+ * 系统：视口锁定双栏工作区；
+ * 左栏独立滚动展示交易终端运行控制与服务状态体检，
+ * 右栏独立滚动展示本机备份列表与聚焦隔离恢复 Dialog。
+ * 插件选择与配置统一在通用“插件”页面（#/plugins）维护；
  * 账户快照、未分配资产与 A 股交易费用在交易单元页。
  */
 import {
@@ -11,29 +11,21 @@ import {
   CheckCircle2,
   Copy,
   DatabaseBackup,
-  Eye,
-  EyeOff,
   FolderOutput,
-  KeyRound,
-  Link2,
   Plus,
   RefreshCw,
-  RotateCcw,
   ShieldCheck,
-  Trash2,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
 import {
   api,
   type BackupEntry,
-  type ConnectionView,
   type Page,
   type Restored,
   type ServiceStatus,
 } from "@/api/workbench";
-import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -57,20 +49,10 @@ import { useAction } from "@/hooks/use-command";
 import { usePoll, type Poll } from "@/hooks/use-poll";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { beijingDateTime, beijingTime, shortId } from "@/lib/format";
-import { SERVICE, SERVICE_STATE, type Tone } from "@/lib/labels";
+import { SERVICE, type Tone } from "@/lib/labels";
 import { describeCapabilityService } from "@/lib/plugins";
 import { cn } from "@/lib/utils";
-import { TerminalSettings } from "./terminal-settings";
-
-const CONNECTION_HINT: Record<ConnectionView["connection_id"], [string, string, string]> = {
-  gushi: ["选股来源", "来源地址", "https://…"],
-  eltdx: ["行情", "行情地址", "主机:端口"],
-};
-
-const LEGACY_CONNECTION_SERVICE: Record<ConnectionView["connection_id"], ServiceStatus["service"]> = {
-  gushi: "sources",
-  eltdx: "market",
-};
+import { TerminalRuntimeCard } from "./terminal-runtime";
 
 const SERVICE_ROLE: Record<ServiceStatus["service"], string> = {
   sources: "能力汇总",
@@ -103,43 +85,28 @@ async function copyText(label: string, text: string) {
 }
 
 export function SystemPage() {
-  const connections = usePoll((s) => api.connections(s), [], { topics: ["status"] });
   const status = useWorkbenchStatus();
   const backups = usePoll((s) => api.backups({ limit: 20 }, s), [], { polling: false });
   const [verified, setVerified] = useState<VerifiedMap>({});
   const [serviceFilter, setServiceFilter] = useState<"all" | "attention">("all");
-
-  const statusByService = useMemo(() => {
-    const map = new Map<ServiceStatus["service"], ServiceStatus>();
-    for (const item of status.data ?? []) map.set(item.service, item);
-    return map;
-  }, [status.data]);
 
   const attentionCount = (status.data ?? []).filter(isAttentionService).length;
   const effectiveServiceFilter = attentionCount > 0 ? serviceFilter : "all";
 
   return (
     <div className="grid h-full min-h-[600px] grid-cols-12 gap-4 overflow-hidden px-6 py-5">
-      {/* 左栏独立滚动：连接与只写凭据、交易终端插件配置 */}
-      <div className="col-span-7 flex min-h-0 flex-col gap-4 overflow-y-auto pr-1 pb-1">
-        <ConnectionsCard
-          poll={connections}
-          statusByService={statusByService}
-          onSaved={() => {
-            connections.refresh();
-            status.refresh();
-          }}
-        />
-        <TerminalSettings onStateChange={status.refresh} />
-      </div>
-
-      {/* 右栏：上侧固定服务状态体检，下侧独立滚动备份与隔离恢复 */}
-      <div className="col-span-5 flex min-h-0 flex-col gap-4 overflow-hidden">
+      {/* 左栏独立滚动：交易终端运行控制与服务状态体检 */}
+      <div className="col-span-6 flex min-h-0 flex-col gap-4 overflow-y-auto pr-1 pb-1">
+        <TerminalRuntimeCard onStateChange={status.refresh} />
         <ServiceHealthCard
           poll={status}
           filter={effectiveServiceFilter}
           onFilterChange={setServiceFilter}
         />
+      </div>
+
+      {/* 右栏：独立滚动备份与隔离恢复 */}
+      <div className="col-span-6 flex min-h-0 flex-col gap-4 overflow-hidden">
         <BackupCard
           poll={backups}
           verified={verified}
@@ -150,349 +117,7 @@ export function SystemPage() {
   );
 }
 
-/** 左侧上半部：选股来源（gushi）与实时行情（eltdx）连接配置卡。 */
-function ConnectionsCard({
-  poll,
-  statusByService,
-  onSaved,
-}: {
-  poll: Poll<ConnectionView[]>;
-  statusByService: Map<ServiceStatus["service"], ServiceStatus>;
-  onSaved: () => void;
-}) {
-  const list = poll.data ?? [];
-  const gushi = list.find((c) => c.connection_id === "gushi");
-  const initialLoading = poll.loading && !poll.data;
-  const accentClass = !poll.data ? "bg-border" : gushi?.credential_configured ? "bg-ok" : "bg-warn";
-
-  return (
-    <Card className="flex min-w-0 flex-none flex-col overflow-hidden">
-      <div aria-hidden className={cn("h-[3px] flex-none transition-colors", accentClass)} />
-      <CardHeader
-        title={
-          <>
-            <Link2 aria-hidden className="size-3.5 text-muted-foreground" />
-            <span>连接</span>
-          </>
-        }
-        hint="eltdx 不需要凭据；gushi 令牌单独保存，不回显"
-        aside={
-          <Button size="sm" variant="ghost" onClick={poll.refresh}>
-            <RefreshCw />
-            刷新
-          </Button>
-        }
-      />
-
-      {poll.error && poll.data && (
-        <Banner
-          tone="warn"
-          variant="inline"
-          role="alert"
-          className="mx-4 mt-3"
-          action={
-            <Button size="sm" variant="secondary" onClick={poll.refresh}>
-              <RefreshCw />
-              重试读取
-            </Button>
-          }
-        >
-          {poll.error.problem.message}
-        </Banner>
-      )}
-
-      {initialLoading ? (
-        <div className="divide-y divide-border-soft">
-          {[0, 1].map((i) => (
-            <div key={i} className="flex flex-col gap-2.5 px-4 py-3.5">
-              <div className="flex items-center justify-between">
-                <Skeleton className="h-4 w-28" />
-                <Skeleton className="h-5 w-20" />
-              </div>
-              <div className="grid grid-cols-[64px_1fr_80px] items-center gap-2">
-                <Skeleton className="h-4 w-12" />
-                <Skeleton className="h-8 w-full" />
-                <Skeleton className="h-8 w-full" />
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : list.length > 0 ? (
-        <div className="divide-y divide-border-soft">
-          {list.map((c) => (
-            <ConnectionRow
-              key={`${c.connection_id}:${c.endpoint}`}
-              view={c}
-              liveStatus={statusByService.get(LEGACY_CONNECTION_SERVICE[c.connection_id])}
-              onSaved={onSaved}
-            />
-          ))}
-        </div>
-      ) : poll.error && poll.error.problem.code !== "not_found" ? (
-        <EmptyState
-          compact
-          tone="warn"
-          title="读取连接设置失败"
-          description={poll.error.problem.message}
-          action={
-            <Button size="sm" variant="secondary" onClick={poll.refresh}>
-              <RefreshCw />
-              重试读取
-            </Button>
-          }
-        />
-      ) : (
-        <EmptyState compact icon={Link2} title="没有可配置的连接" />
-      )}
-    </Card>
-  );
-}
-
-function ConnectionRow({
-  view,
-  liveStatus,
-  onSaved,
-}: {
-  view: ConnectionView;
-  liveStatus: ServiceStatus | undefined;
-  onSaved: () => void;
-}) {
-  const [endpoint, setEndpoint] = useState(view.endpoint);
-  const [secret, setSecret] = useState("");
-  const [showSecret, setShowSecret] = useState(false);
-  const [confirmClear, setConfirmClear] = useState(false);
-  const [lastCmd, setLastCmd] = useState<"save" | "setCred" | "clearCred">("save");
-
-  const save = useAction(api.saveConnection);
-  const setCred = useAction(api.setCredential);
-  const clearCred = useAction(api.clearCredential);
-
-  const [role, field, example] = CONNECTION_HINT[view.connection_id];
-  const address = endpoint.trim();
-  const endpointDirty = address !== view.endpoint;
-  const gushiEmptyError = view.connection_id === "gushi" && address === "";
-  const canSave = endpointDirty && !gushiEmptyError && !save.pending;
-
-  const activeError =
-    lastCmd === "save"
-      ? (save.error ?? setCred.error ?? clearCred.error)
-      : lastCmd === "setCred"
-        ? (setCred.error ?? save.error ?? clearCred.error)
-        : (clearCred.error ?? save.error ?? setCred.error);
-
-  const liveBadge = liveStatus ? SERVICE_STATE[liveStatus.state] : undefined;
-
-  return (
-    <div className="flex flex-col gap-2.5 px-4 py-3.5">
-      <div className="flex items-center gap-2">
-        <span className="font-mono text-xs font-semibold text-foreground">{view.connection_id}</span>
-        <span className="text-2xs text-faint">{role}</span>
-        {liveBadge && (
-          <Tip
-            content={
-              liveStatus?.reason
-                ? `${liveBadge[0]}：${liveStatus.reason}`
-                : liveStatus?.checked_at
-                  ? `最近检查于 ${beijingTime(liveStatus.checked_at)}`
-                  : "尚未检查"
-            }
-          >
-            <Badge tone={liveBadge[1]} dot className="ml-1">
-              检查：{liveBadge[0]}
-            </Badge>
-          </Tip>
-        )}
-        <div className="ml-auto flex items-center gap-1.5">
-          {view.connection_id === "gushi" ? (
-            <Badge tone={view.credential_configured ? "ok" : "warn"}>
-              <KeyRound className="size-3" />
-              {view.credential_configured ? "凭据已配置" : "凭据未配置"}
-            </Badge>
-          ) : (
-            <Badge tone={view.endpoint ? "live" : "mute"}>
-              {view.endpoint ? "自定义主机" : "SDK 默认主机"}
-            </Badge>
-          )}
-        </div>
-      </div>
-
-      {/* 地址配置表单 */}
-      <form
-        className="grid grid-cols-[64px_1fr_auto] items-center gap-2"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (!canSave) return;
-          setLastCmd("save");
-          const result = await save.run(view.connection_id, address);
-          if (result) {
-            toast.success(
-              `已保存 ${view.connection_id} 地址`,
-              view.connection_id === "eltdx" && address === ""
-                ? "已恢复 SDK 默认主机，重启工作台后生效"
-                : address,
-            );
-            onSaved();
-          }
-        }}
-      >
-        <Label htmlFor={`ep-${view.connection_id}`}>
-          {field}
-        </Label>
-        <Input
-          id={`ep-${view.connection_id}`}
-          className="font-mono"
-          placeholder={example}
-          aria-describedby={view.connection_id === "eltdx" ? "eltdx-address-hint" : undefined}
-          value={endpoint}
-          disabled={save.pending}
-          onChange={(e) => setEndpoint(e.target.value)}
-        />
-        <div className="flex items-center gap-1.5">
-          {endpointDirty && !save.pending && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="md"
-              onClick={() => {
-                save.reset();
-                setEndpoint(view.endpoint);
-              }}
-            >
-              <RotateCcw />
-              还原
-            </Button>
-          )}
-          <Button type="submit" variant={canSave ? "primary" : "secondary"} size="md" disabled={!canSave}>
-            {save.pending ? "保存中…" : "保存地址"}
-          </Button>
-        </div>
-      </form>
-
-      {gushiEmptyError && (
-        <p className="pl-[72px] text-xs text-warn-fg">来源地址不能为空，请填写完整的 https:// 根地址。</p>
-      )}
-
-      {view.connection_id === "eltdx" && (
-        <div className="flex items-center justify-between gap-2 pl-[72px]">
-          <p id="eltdx-address-hint" className="text-xs text-faint">
-            清空地址并保存可恢复 SDK 默认主机，重启后生效。
-          </p>
-          {address !== "" && !save.pending && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => setEndpoint("")}
-            >
-              清空为默认
-            </Button>
-          )}
-        </div>
-      )}
-
-      {/* 仅 gushi 显示只写凭据配置 */}
-      {view.connection_id === "gushi" && (
-        <div className="flex flex-col gap-1.5 border-t border-border-soft pt-2.5">
-          <form
-            className="grid grid-cols-[64px_1fr_auto_auto] items-center gap-2"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (!secret || setCred.pending) return;
-              setLastCmd("setCred");
-              if (await setCred.run("gushi", secret)) {
-                setSecret("");
-                setShowSecret(false);
-                toast.success(
-                  view.credential_configured ? "已替换 gushi 凭据" : "已保存 gushi 凭据",
-                  "凭据只写不读，配置变更后请结合服务状态确认连通性",
-                );
-                onSaved();
-              }
-            }}
-          >
-            <Label htmlFor="cr-gushi">
-              凭据
-            </Label>
-            <div className="relative flex items-center">
-              <Input
-                id="cr-gushi"
-                type={showSecret ? "text" : "password"}
-                autoComplete="off"
-                className="pr-8 font-mono"
-                placeholder={view.credential_configured ? "输入新凭据以替换" : "输入凭据"}
-                value={secret}
-                disabled={setCred.pending}
-                onChange={(e) => setSecret(e.target.value)}
-              />
-              <button
-                type="button"
-                aria-label={showSecret ? "隐藏凭据" : "显示凭据"}
-                className="absolute right-1.5 grid size-6 place-items-center rounded text-faint transition-colors hover:bg-overlay/5 hover:text-foreground"
-                onClick={() => setShowSecret((prev) => !prev)}
-              >
-                {showSecret ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-              </button>
-            </div>
-            <Button
-              type="submit"
-              variant={secret ? "primary" : "secondary"}
-              size="md"
-              disabled={!secret || setCred.pending}
-            >
-              {setCred.pending ? "保存中…" : view.credential_configured ? "替换" : "保存"}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="md"
-              disabled={!view.credential_configured || clearCred.pending}
-              onClick={() => setConfirmClear(true)}
-            >
-              <Trash2 />
-              清除
-            </Button>
-          </form>
-          <p className="pl-[72px] text-xs text-faint">
-            凭据仅单向写入本机密钥存储，提交后自动清空输入框且不回显原文。
-          </p>
-
-          <ConfirmDialog
-            open={confirmClear}
-            onOpenChange={setConfirmClear}
-            tone="danger"
-            title="清除 gushi 凭据？"
-            description="清除后本机将移除已保存的选股来源令牌，工作台重启后 gushi 连接将不可用。"
-            details={
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-faint">连接身份</span>
-                  <span className="font-mono font-medium text-foreground">gushi（选股来源）</span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-faint">当前地址</span>
-                  <span className="truncate font-mono text-body">{view.endpoint || "未设置"}</span>
-                </div>
-              </div>
-            }
-            confirmLabel="确认清除"
-            pending={clearCred.pending}
-            onConfirm={async () => {
-              setLastCmd("clearCred");
-              if (await clearCred.run("gushi")) {
-                toast.success("已清除 gushi 凭据", "工作台重启后生效");
-                onSaved();
-              }
-            }}
-          />
-        </div>
-      )}
-
-      <ErrorBanner error={activeError} />
-    </div>
-  );
-}
-
-/** 右侧上半部：6 项核心服务实时体检卡。 */
+/** 6 项核心能力与内置服务实时体检卡。 */
 function ServiceHealthCard({
   poll,
   filter,
@@ -535,7 +160,7 @@ function ServiceHealthCard({
               ))}
           </>
         }
-        hint="已配置凭据不代表连接可用，以检查结果为准"
+        hint="插件已启动不代表外部可达，以最近检查或读取结果为准"
         aside={
           <div className="flex items-center gap-1.5">
             {attentionCount > 0 && (

@@ -163,3 +163,44 @@ def test_no_eltdx_imports_or_host_dependency_remain() -> None:
     assert violations == []
     assert "eltdx" not in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert "eltdx" not in (ROOT / "start-trading.cmd").read_text(encoding="utf-8")
+
+
+def test_no_legacy_connection_or_terminal_config_symbols_remain() -> None:
+    forbidden = frozenset(
+        {
+            "ConnectionId",
+            "ConnectionSettings",
+            "ConnectionView",
+            "Credential",
+            "TerminalConfiguration",
+            "TerminalField",
+            "TerminalPluginView",
+            "TerminalView",
+        }
+    )
+    violations: list[str] = []
+    scan_dirs = (
+        "app",
+        "contracts",
+        "execution_rules",
+        "factors",
+        "management",
+        "market",
+        "portfolio",
+        "scheduler",
+        "storage",
+        "examples",
+    )
+    for directory in scan_dirs:
+        for path in _python_files(directory):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ClassDef) and node.name in forbidden:
+                    violations.append(f"{path.relative_to(ROOT)} defines class {node.name}")
+                elif isinstance(node, ast.ImportFrom):
+                    violations.extend(
+                        f"{path.relative_to(ROOT)} imports {alias.name}"
+                        for alias in node.names
+                        if alias.name in forbidden
+                    )
+    assert violations == []
