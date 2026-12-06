@@ -398,8 +398,8 @@ def test_missing_or_failed_market_plugin_starts_workbench_and_rejects_reads_with
         _http_client(app) as http,
     ):
         statuses = {row["service"]: row for row in _call(http, "GET", "status")}
-        assert statuses["eltdx"]["state"] == "limited"
-        assert statuses["eltdx"]["reason"]
+        assert statuses["market"]["state"] == "limited"
+        assert statuses["market"]["reason"]
         assert statuses["calendar"]["state"] == "open"
 
         stock_subject = {"market": "SZ", "code": "000001"}
@@ -439,8 +439,8 @@ def test_missing_or_failed_market_plugin_starts_workbench_and_rejects_reads_with
         _http_client(app) as http,
     ):
         statuses = {row["service"]: row for row in _call(http, "GET", "status")}
-        assert statuses["eltdx"]["state"] == "limited"
-        assert "SECRET_MARKET_KEY" not in (statuses["eltdx"]["reason"] or "")
+        assert statuses["market"]["state"] == "limited"
+        assert "SECRET_MARKET_KEY" not in (statuses["market"]["reason"] or "")
         reply = http.post("formulas/trial", json=_trial_payload("DYNAINFO(7)", {"market": "SZ", "code": "000001"}))
         assert reply.status_code == 503 and reply.json()["code"] == "read_failed"
 
@@ -486,7 +486,7 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
         assert [stamp["source"] for stamp in trial_alpha["inputs"]] == ["market_alpha"]
 
         statuses = {row["service"]: row for row in _call(http, "GET", "status")}
-        assert statuses["eltdx"]["state"] == "available" and statuses["eltdx"]["checked_at"] is not None
+        assert statuses["market"]["state"] == "available" and statuses["market"]["checked_at"] is not None
         assert statuses["calendar"]["state"] == "open"
 
         unit_id = _setup_unit_and_position(http, cash="5000", with_holding=True)
@@ -513,7 +513,7 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
 
         app.state.admin.settings.set_single_selection(MARKET_CAPABILITY_ID, "market_beta")
         restarting = {row["service"]: row for row in _call(http, "GET", "status")}
-        assert restarting["eltdx"]["state"] == "limited"
+        assert restarting["market"]["state"] == "limited"
 
     with (
         open_workbench(
@@ -550,7 +550,7 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
         assert held_beta == held_alpha
         statuses_beta = {row["service"]: row for row in _call(http, "GET", "status")}
         assert statuses_beta["calendar"]["state"] == "open"
-        assert statuses_beta["eltdx"]["state"] == "available"
+        assert statuses_beta["market"]["state"] == "available"
 
 
 def test_multi_capability_plugin_constructs_once_and_drains_in_flight_market_before_close(tmp_path: Path) -> None:
