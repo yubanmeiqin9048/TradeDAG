@@ -7,7 +7,7 @@ from datetime import timedelta
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query, Request
 
 from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rejected
 from contracts.data import MarketData
@@ -105,66 +105,98 @@ def trial_formula(
         ) from exc
 
 
-def create_router(service: FormulaService, market: MarketData, ledger: Ledger, clock: Clock) -> APIRouter:
-    """
-    返回带完整工作台前缀的 P03 路由；宿主安装统一的业务及表单错误处理器。
-    """
-    router = APIRouter(prefix="/api/workbench", tags=["P03"])
+async def _formulas(request: Request) -> FormulaService:
+    return request.app.state.formulas
 
-    def page[T](items: tuple[T, ...], offset: int, limit: int) -> Page[T]:
-        return Page(items[offset : offset + limit], len(items), clock.now())
 
-    @router.get("/snapshots/{snapshot_id}", operation_id="formula_snapshot")
-    def snapshot(snapshot_id: str) -> FormulaSnapshot:
-        return service.get_snapshot(snapshot_id)
+async def _market(request: Request) -> MarketData:
+    return request.app.state.market
 
-    @router.get("/formulas", operation_id="list_formulas")
-    def listing(offset: Offset = 0, limit: Limit = 50) -> Page[Definition]:
-        return page(service.list_formulas(), offset, limit)
 
-    @router.post("/formulas/validate", operation_id="validate_formula")
-    def validate(body: Definition) -> Validation:
-        validate_definition(body)
-        return Validation(valid=True)
+async def _ledger(request: Request) -> Ledger:
+    return request.app.state.ledger
 
-    @router.post("/formulas/trial", operation_id="trial_formula")
-    def trial(body: Trial) -> TrialValue:
-        return trial_formula(service, market, ledger, clock, body)
 
-    @router.get("/formulas/{formula_id}", operation_id="get_formula")
-    def current(formula_id: str) -> Definition:
-        return service.get_formula(formula_id)
+async def _clock(request: Request) -> Clock:
+    return request.app.state.clock
 
-    @router.put("/formulas/{formula_id}", operation_id="save_formula")
-    def save(formula_id: str, body: Definition) -> SavedFormula:
-        if formula_id != body.formula_id:
-            raise Rejected(Problem("invalid", "路径与正文的公式身份不一致", formula_id=formula_id))
-        return service.save_formula(body)
 
-    @router.post("/formulas/{formula_id}/archive", operation_id="archive_formula")
-    def archive(formula_id: str) -> Definition:
-        return service.archive(formula_id)
+type FormulasDep = Annotated[FormulaService, Depends(_formulas)]
+type MarketDep = Annotated[MarketData, Depends(_market)]
+type LedgerDep = Annotated[Ledger, Depends(_ledger)]
+type ClockDep = Annotated[Clock, Depends(_clock)]
 
-    @router.get("/formulas/{formula_id}/references", operation_id="formula_references")
-    def references(formula_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Reference]:
-        return page(service.references(formula_id), offset, limit)
+router = APIRouter(prefix="/api/workbench", tags=["P03"])
 
-    @router.get("/formulas/{formula_id}/impact", operation_id="preview_formula_impact")
-    def preview_formula_impact(formula_id: str) -> tuple[EntryImpact, ...]:
-        return service.preview_impact(formula_id)
 
-    @router.get("/formulas/{formula_id}/presets", operation_id="list_presets")
-    def presets(formula_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Preset]:
-        return page(service.presets(formula_id), offset, limit)
+def _page[T](clock: Clock, items: tuple[T, ...], offset: int, limit: int) -> Page[T]:
+    return Page(items[offset : offset + limit], len(items), clock.now())
 
-    @router.put("/formulas/{formula_id}/presets/{preset_id}", operation_id="save_preset")
-    def save_preset(formula_id: str, preset_id: str, body: Preset) -> Preset:
-        if formula_id != body.formula_id or preset_id != body.preset_id:
-            raise Rejected(Problem("invalid", "路径与正文的预设身份不一致", formula_id=formula_id))
-        return service.save_preset(body)
 
-    @router.delete("/formulas/{formula_id}/presets/{preset_id}", operation_id="delete_preset")
-    def delete(formula_id: str, preset_id: str) -> Preset:
-        return service.delete_preset(formula_id, preset_id)
+@router.get("/snapshots/{snapshot_id}", operation_id="formula_snapshot")
+def snapshot(service: FormulasDep, snapshot_id: str) -> FormulaSnapshot:
+    return service.get_snapshot(snapshot_id)
 
-    return router
+
+@router.get("/formulas", operation_id="list_formulas")
+def listing(service: FormulasDep, clock: ClockDep, offset: Offset = 0, limit: Limit = 50) -> Page[Definition]:
+    return _page(clock, service.list_formulas(), offset, limit)
+
+
+@router.post("/formulas/validate", operation_id="validate_formula")
+def validate(body: Definition) -> Validation:
+    validate_definition(body)
+    return Validation(valid=True)
+
+
+@router.post("/formulas/trial", operation_id="trial_formula")
+def trial(service: FormulasDep, market: MarketDep, ledger: LedgerDep, clock: ClockDep, body: Trial) -> TrialValue:
+    return trial_formula(service, market, ledger, clock, body)
+
+
+@router.get("/formulas/{formula_id}", operation_id="get_formula")
+def current(service: FormulasDep, formula_id: str) -> Definition:
+    return service.get_formula(formula_id)
+
+
+@router.put("/formulas/{formula_id}", operation_id="save_formula")
+def save(service: FormulasDep, formula_id: str, body: Definition) -> SavedFormula:
+    if formula_id != body.formula_id:
+        raise Rejected(Problem("invalid", "路径与正文的公式身份不一致", formula_id=formula_id))
+    return service.save_formula(body)
+
+
+@router.post("/formulas/{formula_id}/archive", operation_id="archive_formula")
+def archive(service: FormulasDep, formula_id: str) -> Definition:
+    return service.archive(formula_id)
+
+
+@router.get("/formulas/{formula_id}/references", operation_id="formula_references")
+def references(
+    service: FormulasDep, clock: ClockDep, formula_id: str, offset: Offset = 0, limit: Limit = 50
+) -> Page[Reference]:
+    return _page(clock, service.references(formula_id), offset, limit)
+
+
+@router.get("/formulas/{formula_id}/impact", operation_id="preview_formula_impact")
+def preview_formula_impact(service: FormulasDep, formula_id: str) -> tuple[EntryImpact, ...]:
+    return service.preview_impact(formula_id)
+
+
+@router.get("/formulas/{formula_id}/presets", operation_id="list_presets")
+def presets(
+    service: FormulasDep, clock: ClockDep, formula_id: str, offset: Offset = 0, limit: Limit = 50
+) -> Page[Preset]:
+    return _page(clock, service.presets(formula_id), offset, limit)
+
+
+@router.put("/formulas/{formula_id}/presets/{preset_id}", operation_id="save_preset")
+def save_preset(service: FormulasDep, formula_id: str, preset_id: str, body: Preset) -> Preset:
+    if formula_id != body.formula_id or preset_id != body.preset_id:
+        raise Rejected(Problem("invalid", "路径与正文的预设身份不一致", formula_id=formula_id))
+    return service.save_preset(body)
+
+
+@router.delete("/formulas/{formula_id}/presets/{preset_id}", operation_id="delete_preset")
+def delete(service: FormulasDep, formula_id: str, preset_id: str) -> Preset:
+    return service.delete_preset(formula_id, preset_id)

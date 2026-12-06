@@ -7,8 +7,9 @@ import json
 from collections.abc import AsyncGenerator
 from contextlib import suppress
 from threading import Lock
+from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 
 from storage.workbench_revisions import ChangeTopic
@@ -82,24 +83,25 @@ class ChangeFeed:
                 self._subscribers.pop(ready)
 
 
-def router(feed: ChangeFeed) -> APIRouter:
-    """
-    创建仅用于监听变化的同源 SSE 路由。
-    """
-    api = APIRouter(tags=["P08"])
+async def _feed(request: Request) -> ChangeFeed:
+    return request.app.state.feed
 
-    @api.get(
-        EVENTS_PATH,
-        operation_id=EVENTS_OPERATION,
-        response_class=StreamingResponse,
-        responses={
-            200: {
-                "description": "工作台查询变化事件流",
-                "content": {"text/event-stream": {"schema": {"type": "string"}}},
-            }
-        },
-    )
-    async def events() -> StreamingResponse:
-        return StreamingResponse(feed.stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
 
-    return api
+type FeedDep = Annotated[ChangeFeed, Depends(_feed)]
+
+router = APIRouter(tags=["P08"])
+
+
+@router.get(
+    EVENTS_PATH,
+    operation_id=EVENTS_OPERATION,
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": "工作台查询变化事件流",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        }
+    },
+)
+async def events(feed: FeedDep) -> StreamingResponse:
+    return StreamingResponse(feed.stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})

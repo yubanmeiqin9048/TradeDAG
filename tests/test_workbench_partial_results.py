@@ -137,7 +137,8 @@ def test_difference_does_not_reintroduce_skipped_member_and_api_keeps_reason(wor
     assert svc.members(states["difference"].result_id).items == ()
 
     app = FastAPI()
-    app.include_router(router(svc))
+    app.state.workflows = svc
+    app.include_router(router)
     client = TestClient(app)
     url = f"/api/workbench/results/{states['first'].result_id}"
     assert client.get(url + "/members").json()["items"] == []

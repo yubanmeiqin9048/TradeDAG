@@ -3,10 +3,11 @@
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.terminal_plugins import TerminalPlugins
 from contracts.common import Clock, Page, Problem, Rejected
@@ -29,120 +30,142 @@ from storage.workbench_backups import Backups
 from storage.workbench_settings import ConnectionId, Settings
 
 
-def router(
-    settings: Settings,
-    backups: Backups,
-    calendar: XshgCalendar,
-    clock: Clock,
-    observation: Callable[[ConnectionId], tuple[datetime, bool] | None],
-    worker_status: Callable[[], tuple[ServiceStatus, ...]],
-    terminal: TerminalPlugins,
-    reconcile: Callable[[], AccountReconciliation],
-    active: dict[ConnectionId, tuple[str, str]],
-) -> APIRouter:
+@dataclass(frozen=True)
+class AdminState:
     """
-    挂载本机维护动作；恢复只发布独立副本，不改变运行实例。
+    宿主管理路由所需的运行态依赖，挂载于 `app.state.admin`。
     """
-    api = APIRouter(prefix="/api/workbench", tags=["P08"])
 
-    @api.get("/connections", operation_id="connections")
-    def connections() -> tuple[ConnectionView, ...]:
-        return tuple(settings.view(kind) for kind in active)
+    settings: Settings
+    backups: Backups
+    calendar: XshgCalendar
+    clock: Clock
+    observation: Callable[[ConnectionId], tuple[datetime, bool] | None]
+    worker_status: Callable[[], tuple[ServiceStatus, ...]]
+    terminal: TerminalPlugins
+    reconcile: Callable[[], AccountReconciliation]
+    active_connections: dict[ConnectionId, tuple[str, str]]
 
-    @api.get("/terminal", operation_id="get_terminal")
-    def get_terminal() -> TerminalView:
-        return terminal.view()
 
-    @api.put("/terminal", operation_id="configure_terminal")
-    def configure_terminal(body: TerminalConfiguration) -> TerminalView:
-        return terminal.configure(body)
+async def _admin(request: Request) -> AdminState:
+    return request.app.state.admin
 
-    @api.post("/terminal/connect", operation_id="connect_terminal")
-    def connect_terminal() -> TerminalView:
-        terminal.require_active_configuration()
-        result = reconcile()
-        if result.checks.identity.state != "verified":
-            code = "blocked" if result.checks.identity.state == "failed" else "read_failed"
-            reason = result.checks.identity.reason if code == "blocked" else result.checks.activity.reason
-            raise Rejected(Problem(code, reason or "未能核验终端账户"))
-        return terminal.view()
 
-    @api.put("/connections/{connection_id}", operation_id="configure_connection")
-    def configure(connection_id: ConnectionId, body: ConnectionSettings) -> ConnectionView:
-        return settings.update(connection_id, "endpoint", body.endpoint)
+type AdminDep = Annotated[AdminState, Depends(_admin)]
 
-    @api.put("/connections/{connection_id}/credential", operation_id="set_credential")
-    def credential(connection_id: Literal["gushi"], body: Credential) -> ConnectionView:
-        value = body.secret.get_secret_value()
-        if not value:
-            raise Rejected(Problem("invalid", "凭据不能为空"))
-        return settings.update(connection_id, "secret", value)
+router = APIRouter(prefix="/api/workbench", tags=["P08"])
 
-    @api.delete("/connections/{connection_id}/credential", operation_id="clear_credential")
-    def clear(connection_id: Literal["gushi"]) -> ConnectionView:
-        return settings.update(connection_id, "secret", "")
 
-    @api.get("/status", operation_id="get_status")
-    def status() -> tuple[ServiceStatus, ...]:
-        rows = []
-        for kind, (endpoint, secret) in active.items():
-            limited = kind != "eltdx" and not (endpoint and secret)
-            reason = (
-                "连接设置已保存，重启后生效"
-                if (endpoint, secret) != settings.parameters(kind)
-                else "必要设置未配置"
-                if limited
-                else "尚无可验证的连通证据"
-            )
-            evidence = observation(kind)
-            if evidence and not limited and (endpoint, secret) == settings.parameters(kind):
-                checked, ok = evidence
-                rows.append(
-                    ServiceStatus(
-                        service=kind,
-                        state="available" if ok else "failed",
-                        checked_at=checked,
-                        reason=None if ok else "最近读取失败",
-                    )
-                )
-            else:
-                rows.append(
-                    ServiceStatus(
-                        service=kind, state="limited" if limited else "unknown", checked_at=None, reason=reason
-                    )
-                )
-        now = clock.now()
-        rows.append(
-            ServiceStatus(
-                service="calendar",
-                state=calendar.trading_day(now.astimezone(BEIJING).date()),
-                checked_at=now,
-                reason=None,
-            )
+def _collect_status(admin: AdminState) -> tuple[ServiceStatus, ...]:
+    rows = []
+    for kind, (endpoint, secret) in admin.active_connections.items():
+        limited = kind != "eltdx" and not (endpoint and secret)
+        reason = (
+            "连接设置已保存，重启后生效"
+            if (endpoint, secret) != admin.settings.parameters(kind)
+            else "必要设置未配置"
+            if limited
+            else "尚无可验证的连通证据"
         )
-        return (*rows, terminal.status(), *worker_status())
+        evidence = admin.observation(kind)
+        if evidence and not limited and (endpoint, secret) == admin.settings.parameters(kind):
+            checked, ok = evidence
+            rows.append(
+                ServiceStatus(
+                    service=kind,
+                    state="available" if ok else "failed",
+                    checked_at=checked,
+                    reason=None if ok else "最近读取失败",
+                )
+            )
+        else:
+            rows.append(
+                ServiceStatus(service=kind, state="limited" if limited else "unknown", checked_at=None, reason=reason)
+            )
+    now = admin.clock.now()
+    rows.append(
+        ServiceStatus(
+            service="calendar",
+            state=admin.calendar.trading_day(now.astimezone(BEIJING).date()),
+            checked_at=now,
+            reason=None,
+        )
+    )
+    return (*rows, admin.terminal.status(), *admin.worker_status())
 
-    @api.post("/status/refresh", operation_id="refresh_status")
-    def refresh_status() -> tuple[ServiceStatus, ...]:
-        return status()
 
-    @api.get("/backups", operation_id="list_backups")
-    def list_backups(
-        offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1)] = 50
-    ) -> Page[BackupEntry]:
-        rows, total = backups.list(offset, limit)
-        return Page(rows, total, clock.now())
+@router.get("/connections", operation_id="connections")
+def connections(admin: AdminDep) -> tuple[ConnectionView, ...]:
+    return tuple(admin.settings.view(kind) for kind in admin.active_connections)
 
-    @api.post("/backups", operation_id="create_backup")
-    def create() -> Backup:
-        return backups.create()
 
-    @api.post("/backups/{backup_id}/verify", operation_id="verify_backup")
-    def verify(backup_id: str) -> Backup:
-        return backups.verify(backup_id)
+@router.get("/terminal", operation_id="get_terminal")
+def get_terminal(admin: AdminDep) -> TerminalView:
+    return admin.terminal.view()
 
-    @api.post("/backups/{backup_id}/restore", operation_id="restore_backup")
-    def restore(backup_id: str, body: RestoreTarget) -> Restored:
-        return backups.restore(backup_id, body.directory)
 
-    return api
+@router.put("/terminal", operation_id="configure_terminal")
+def configure_terminal(admin: AdminDep, body: TerminalConfiguration) -> TerminalView:
+    return admin.terminal.configure(body)
+
+
+@router.post("/terminal/connect", operation_id="connect_terminal")
+def connect_terminal(admin: AdminDep) -> TerminalView:
+    admin.terminal.require_active_configuration()
+    result = admin.reconcile()
+    if result.checks.identity.state != "verified":
+        code = "blocked" if result.checks.identity.state == "failed" else "read_failed"
+        reason = result.checks.identity.reason if code == "blocked" else result.checks.activity.reason
+        raise Rejected(Problem(code, reason or "未能核验终端账户"))
+    return admin.terminal.view()
+
+
+@router.put("/connections/{connection_id}", operation_id="configure_connection")
+def configure(admin: AdminDep, connection_id: ConnectionId, body: ConnectionSettings) -> ConnectionView:
+    return admin.settings.update(connection_id, "endpoint", body.endpoint)
+
+
+@router.put("/connections/{connection_id}/credential", operation_id="set_credential")
+def credential(admin: AdminDep, connection_id: Literal["gushi"], body: Credential) -> ConnectionView:
+    value = body.secret.get_secret_value()
+    if not value:
+        raise Rejected(Problem("invalid", "凭据不能为空"))
+    return admin.settings.update(connection_id, "secret", value)
+
+
+@router.delete("/connections/{connection_id}/credential", operation_id="clear_credential")
+def clear(admin: AdminDep, connection_id: Literal["gushi"]) -> ConnectionView:
+    return admin.settings.update(connection_id, "secret", "")
+
+
+@router.get("/status", operation_id="get_status")
+def status(admin: AdminDep) -> tuple[ServiceStatus, ...]:
+    return _collect_status(admin)
+
+
+@router.post("/status/refresh", operation_id="refresh_status")
+def refresh_status(admin: AdminDep) -> tuple[ServiceStatus, ...]:
+    return _collect_status(admin)
+
+
+@router.get("/backups", operation_id="list_backups")
+def list_backups(
+    admin: AdminDep, offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1)] = 50
+) -> Page[BackupEntry]:
+    rows, total = admin.backups.list(offset, limit)
+    return Page(rows, total, admin.clock.now())
+
+
+@router.post("/backups", operation_id="create_backup")
+def create(admin: AdminDep) -> Backup:
+    return admin.backups.create()
+
+
+@router.post("/backups/{backup_id}/verify", operation_id="verify_backup")
+def verify(admin: AdminDep, backup_id: str) -> Backup:
+    return admin.backups.verify(backup_id)
+
+
+@router.post("/backups/{backup_id}/restore", operation_id="restore_backup")
+def restore(admin: AdminDep, backup_id: str, body: RestoreTarget) -> Restored:
+    return admin.backups.restore(backup_id, body.directory)
