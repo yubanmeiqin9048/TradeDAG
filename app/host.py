@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, OperationalError
 from threading import Event, Lock, Thread
-from typing import Any, Literal
+from typing import Literal
 
 from fastapi import FastAPI
 
@@ -30,7 +30,6 @@ from management.workbench_api import create_app
 from management.workbench_events import ChangeFeed
 from management.workbench_forms import ServiceStatus
 from market import source_store
-from market.market import EltdxMarket
 from market.service import MarketService
 from market.source_service import MultiSourceService, SourcePluginEntry
 from portfolio.storage import initialize_schema as ledger_schema
@@ -94,7 +93,6 @@ def open_workbench(
     *,
     port: int,
     clock: Clock | None = None,
-    client: Any = None,
     plugins: tuple[type[Plugin], ...] | None = None,
     plugin_directory: Path | None = None,
     capabilities: CapabilityRegistry | None = None,
@@ -131,36 +129,12 @@ def open_workbench(
         stack.callback(plugin_manager.drain)
         sources = MultiSourceService(clock, db, _build_source_entries(plugin_manager))
         stack.callback(sources.close)
-        market_status: Callable[[], ServiceStatus] | None = None
-        if client is not None:
-            market: MarketService = EltdxMarket(clock, client=client)
-            stack.callback(market.drain)
-
-            def _injected_market_status() -> ServiceStatus:
-                evidence = market.observation
-                if evidence is not None:
-                    checked, ok = evidence
-                    return ServiceStatus(
-                        service="market",
-                        state="available" if ok else "failed",
-                        checked_at=checked,
-                        reason=None if ok else "最近读取失败",
-                    )
-                return ServiceStatus(
-                    service="market",
-                    state="unknown",
-                    checked_at=None,
-                    reason="尚无可验证的行情读取证据",
-                )
-
-            market_status = _injected_market_status
+        attached_market = plugin_manager.single_capability(MARKET_CAPABILITY_ID)
+        if isinstance(attached_market, MarketService):
+            market: MarketService = attached_market
         else:
-            attached_market = plugin_manager.single_capability(MARKET_CAPABILITY_ID)
-            if isinstance(attached_market, MarketService):
-                market = attached_market
-            else:
-                market = MarketService(clock, reader=None, source="")
-                stack.callback(market.drain)
+            market = MarketService(clock, reader=None, source="")
+            stack.callback(market.drain)
         terminal = WorkbenchTerminal(db, clock)
         terminal_bridge = TerminalBridge(plugin_manager, terminal, settings)
         stack.callback(terminal.close)
@@ -307,7 +281,6 @@ def open_workbench(
             worker_status=worker_status,
             reconcile=collection.reconnect,
             port=port,
-            market_status=market_status,
         )
         mount_web(app, Path(__file__).resolve().parents[1] / "web" / "static")
         yield app

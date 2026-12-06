@@ -134,3 +134,32 @@ def test_no_gushi_protocol_module_or_imports_remain_in_host() -> None:
                 if name in ("GushiSources", "GushiSourceReader")
             )
     assert violations == []
+
+
+def test_no_eltdx_imports_or_host_dependency_remain() -> None:
+    violations: list[str] = []
+    scan_dirs = (
+        "app",
+        "contracts",
+        "execution_rules",
+        "factors",
+        "management",
+        "market",
+        "portfolio",
+        "scheduler",
+        "storage",
+        "tests",
+        "examples",
+    )
+    forbidden_modules = ("eltdx", "market.eltdx", "market.market", "market.requests")
+    for directory in scan_dirs:
+        for path in _python_files(directory):
+            modules, _ = _imports(path)
+            violations.extend(
+                f"{path.relative_to(ROOT)} -> {mod}"
+                for mod in modules
+                if any(mod == prefix or mod.startswith(prefix + ".") for prefix in forbidden_modules)
+            )
+    assert violations == []
+    assert "eltdx" not in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert "eltdx" not in (ROOT / "start-trading.cmd").read_text(encoding="utf-8")

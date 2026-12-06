@@ -10,9 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
-from types import SimpleNamespace as Row
 from typing import Any, ClassVar
-from unittest.mock import Mock
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -52,26 +50,6 @@ class _FixedClock:
 
     def monotonic(self) -> float:
         return (self.at - self._origin).total_seconds()
-
-
-def _fake_market_client() -> Mock:
-    sdk = Mock()
-
-    def record(code: str, **kw: object) -> Row:
-        return Row(code=code[-6:], exchange="sz", market_id=0, **kw)
-
-    codes = ["000001", "000002", "000003"]
-    directory = [record(c, name=f"股票{c[-1]}", category="a_share") for c in codes]
-    sdk.codes.list.side_effect = lambda market, start=0, limit=1600: [] if start else directory
-    sdk.quotes.legacy.side_effect = lambda symbols: [record(symbols[0], trading_status_raw=0)]
-    sdk.quotes.get_snapshots.side_effect = lambda symbols, **kwargs: [
-        record(code, last_price=10, pre_close_price=10, open_price=10) for code in symbols
-    ]
-    sdk.quotes.get_depth.side_effect = lambda symbols: Row(records=[record(symbols[0], buy_levels=[], sell_levels=[])])
-    sdk.limits.special.return_value = Row(
-        start_index=0, count=len(codes), records=[record(c, limit_up_price=11, limit_down_price=9) for c in codes]
-    )
-    return sdk
 
 
 def _make_source_plugin(
@@ -246,7 +224,6 @@ def test_multiple_source_plugins_distinguish_same_strategy_and_record_plugin_id(
             data_dir,
             port=9001,
             clock=clock,
-            client=_fake_market_client(),
             plugins=(alpha, beta),
             synchronous="OFF",
         ) as app,
@@ -326,7 +303,6 @@ def test_two_workflows_share_inflight_read_and_completed_snapshot_across_host(tm
             data_dir,
             port=9001,
             clock=clock,
-            client=_fake_market_client(),
             plugins=(alpha,),
             synchronous="OFF",
         ) as app,
@@ -380,7 +356,6 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
             data_dir,
             port=9001,
             clock=clock,
-            client=_fake_market_client(),
             plugins=(alpha_v1,),
             synchronous="OFF",
         ) as app,
@@ -422,7 +397,6 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
             data_dir,
             port=9001,
             clock=clock,
-            client=_fake_market_client(),
             plugins=(alpha_v2,),
             synchronous="OFF",
         ) as app,
@@ -454,7 +428,6 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
             data_dir,
             port=9001,
             clock=clock,
-            client=_fake_market_client(),
             plugins=(alpha_v2_new,),
             synchronous="OFF",
         ) as app,
@@ -489,7 +462,6 @@ def test_missing_or_failed_source_plugin_fails_node_explicitly_never_empty_list(
             data_dir,
             port=9001,
             clock=clock,
-            client=_fake_market_client(),
             plugins=(alpha_ok,),
             synchronous="OFF",
         ) as app,
@@ -521,7 +493,6 @@ def test_missing_or_failed_source_plugin_fails_node_explicitly_never_empty_list(
             data_dir,
             port=9001,
             clock=clock,
-            client=_fake_market_client(),
             plugins=(alpha_broken,),
             synchronous="OFF",
         ) as app,
@@ -548,7 +519,6 @@ def test_missing_or_failed_source_plugin_fails_node_explicitly_never_empty_list(
             data_dir,
             port=9001,
             clock=clock,
-            client=_fake_market_client(),
             plugins=(),
             synchronous="OFF",
         ) as app,

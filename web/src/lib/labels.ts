@@ -9,8 +9,8 @@ export type Tone = "live" | "warn" | "fail" | "ok" | "mute";
 export const SIDE: Record<Plan["side"], string> = { buy: "买入", sell: "卖出" };
 
 export const SERVICE: Record<ServiceStatus["service"], string> = {
-  gushi: "gushi",
-  eltdx: "eltdx",
+  sources: "选股来源",
+  market: "行情",
   terminal: "终端",
   calendar: "日历",
   scheduler: "调度",
