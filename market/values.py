@@ -1,13 +1,11 @@
 """
-eltdx 数据边界：证券范围、十进制单位、采集身份及槽内按需淘汰的缓存。
+宿主行情数据边界：证券范围、采集依据、五秒新鲜度判断及按需淘汰缓存。
 """
 
 from collections import OrderedDict
 from collections.abc import Callable
 from datetime import datetime
-from decimal import Decimal
 from threading import Lock
-from typing import Any
 from uuid import uuid4
 
 from contracts.common import Clock, Problem, Rejected, Security, market_for
@@ -63,32 +61,14 @@ class Cache[K, V]:
 
 def symbol(security: Security) -> str:
     """
-    按合同验证证券身份后生成 SDK 专用代码。
+    按合同验证沪深普通 A 股身份并生成规范代码标识。
     """
     if market_for(security.code) != security.market:
         raise Rejected(Problem("unsupported", "不支持该证券市场或品种。", subject=security))
     return f"{security.market.lower()}{security.code}"
 
 
-def check_identity(raw: Any, security: Security) -> None:
-    """
-    核对单证券响应的市场与代码；不符时由请求槽统一转换为脱敏的 read_failed。
-    """
-    if Security(raw.exchange.upper(), raw.code) != security:
-        raise ValueError("证券身份不匹配。")
-
-
-def number(value: Any, *, price: bool = False) -> Decimal | None:
-    """
-    转为十进制；价格零是缺失，量额零是实际零。
-    """
-    if value is None:
-        return None
-    result = Decimal(str(value))
-    return None if price and not result else result
-
-
-def stamp(clock: Clock, source_time: datetime | None = None, *, source: str = "eltdx") -> Stamp:
+def stamp(clock: Clock, source_time: datetime | None = None, *, source: str = "") -> Stamp:
     """
     为独立成功响应记录采集身份，不解码含义未定的原始时刻。
 
