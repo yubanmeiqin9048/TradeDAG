@@ -58,8 +58,8 @@ const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string; accent: stri
   set: { icon: Merge, tone: NEUTRAL, accent: "bg-muted-foreground/45" },
   sort: { icon: ListOrdered, tone: NEUTRAL, accent: "bg-muted-foreground/45" },
   take: { icon: Scissors, tone: NEUTRAL, accent: "bg-muted-foreground/45" },
-  buy: { icon: ArrowUpRight, tone: "bg-buy/12 text-buy", accent: "bg-buy" },
-  sell: { icon: ArrowDownRight, tone: "bg-sell/12 text-sell", accent: "bg-sell" },
+  buy: { icon: ArrowUpRight, tone: "bg-buy/12 text-buy-fg", accent: "bg-buy" },
+  sell: { icon: ArrowDownRight, tone: "bg-sell/12 text-sell-fg", accent: "bg-sell" },
 };
 
 /** 节点类别图标块，画布、节点面板与结果表共用同一套视觉。 */
@@ -437,8 +437,8 @@ export function Canvas({
                   key={n.node_id}
                   style={{ left: n.x, top: n.y, width: NODE_W, height: NODE_H }}
                   className={cn(
-                    "absolute flex touch-none items-center gap-2.5 rounded-xl border bg-card pr-3 pl-3 shadow-[0_1px_2px_rgb(15_23_42/.06),0_4px_12px_rgb(15_23_42/.06)] transition-[border-color,box-shadow,transform] select-none dark:shadow-[0_2px_6px_rgb(0_0_0/.45),0_6px_18px_rgb(0_0_0/.3)]",
-                    onSelect && "cursor-pointer hover:border-input hover:shadow-[0_4px_16px_rgb(15_23_42/.1)] dark:hover:shadow-[0_6px_22px_rgb(0_0_0/.45)]",
+                    "absolute flex touch-none items-center gap-2.5 rounded-xl border bg-card pr-3 pl-3 shadow-node transition-[border-color,box-shadow,transform] select-none",
+                    onSelect && "cursor-pointer hover:border-input hover:shadow-node-hover",
                     onMove && "cursor-grab active:cursor-grabbing",
                     !n.enabled && "border-dashed opacity-55",
                     muted && "opacity-60",

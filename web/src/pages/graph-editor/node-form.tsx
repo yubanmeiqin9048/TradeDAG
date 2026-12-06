@@ -161,7 +161,7 @@ export function Field({
     <div className={cn("flex min-w-0 flex-col gap-1", className)}>
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-2xs font-medium text-muted-foreground">{label}</span>
-        {aside && <span className="truncate font-mono text-[10px] text-faint">{aside}</span>}
+        {aside && <span className="truncate font-mono text-2xs text-faint">{aside}</span>}
       </div>
       {children}
       {hint && <span className="text-2xs leading-snug text-faint">{hint}</span>}
@@ -235,7 +235,7 @@ export function Segmented<T extends string>({
         <RadioGroupItem
           key={v}
           value={v}
-          className="min-w-0 truncate rounded-md px-2 text-2xs text-muted-foreground transition-all hover:text-foreground data-[state=checked]:bg-card data-[state=checked]:font-medium data-[state=checked]:text-foreground data-[state=checked]:shadow-xs data-[state=checked]:ring-1 data-[state=checked]:ring-border"
+          className="min-w-0 truncate rounded-md px-2 text-2xs text-muted-foreground transition-colors hover:text-foreground data-[state=checked]:bg-card data-[state=checked]:font-medium data-[state=checked]:text-foreground data-[state=checked]:shadow-xs data-[state=checked]:ring-1 data-[state=checked]:ring-border"
         >
           {text}
         </RadioGroupItem>
@@ -306,7 +306,7 @@ function Section({
       <div className="flex min-w-0 items-center gap-2">
         <h4 className="shrink-0 text-xs font-semibold text-foreground">{title}</h4>
         {aside && (
-          <span className="ml-auto max-w-[65%] truncate rounded-md border border-border-soft bg-card px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+          <span className="ml-auto max-w-[65%] truncate rounded-md border border-border-soft bg-card px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
             {aside}
           </span>
         )}
@@ -345,7 +345,7 @@ function Item({
       open={open}
       onOpenChange={onToggle}
       className={cn(
-        "overflow-hidden rounded-xl border transition-all",
+        "overflow-hidden rounded-xl border transition-colors",
         open
           ? "border-primary/35 bg-card shadow-xs ring-1 ring-primary/10"
           : "border-border-soft bg-card/70 hover:border-input hover:bg-card",
@@ -365,7 +365,7 @@ function Item({
             />
             <span
               className={cn(
-                "grid size-5 shrink-0 place-items-center rounded-md font-mono text-[10px] font-semibold",
+                "grid size-5 shrink-0 place-items-center rounded-md font-mono text-2xs font-semibold",
                 open ? "bg-primary/14 text-info" : "bg-overlay/[.06] text-muted-foreground",
               )}
             >
@@ -674,7 +674,7 @@ export function NodeForm({
                     <span className="block text-xs font-medium text-foreground">
                       {label}
                     </span>
-                    <span className="block text-[10.5px] leading-snug text-faint">
+                    <span className="block text-2xs leading-snug text-faint">
                       {hint}
                     </span>
                   </div>
@@ -1010,7 +1010,7 @@ function FilterForm({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-xs font-semibold text-foreground">{name}</span>
-                        <span className="rounded bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        <span className="rounded bg-card px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
                           {comparisonText(cond.comparisons[name])}
                         </span>
                       </div>
@@ -1438,7 +1438,7 @@ function FormulaPicker({
             <ChevronRight className="size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90" />
             <SlidersHorizontal aria-hidden className="size-3 shrink-0 text-faint" />
             <span className="font-medium">K 线输入</span>
-            <span className="ml-auto flex min-w-0 items-center gap-1 truncate font-mono text-[10.5px] text-faint">
+            <span className="ml-auto flex min-w-0 items-center gap-1 truncate font-mono text-2xs text-faint">
               <span className="rounded bg-card px-1 py-0.5">{nameOf(PERIODS, inputs.period)}</span>
               <span className="rounded bg-card px-1 py-0.5">{nameOf(ADJUST, inputs.adjustment)}</span>
               <span className="rounded bg-card px-1 py-0.5">

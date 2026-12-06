@@ -1205,7 +1205,7 @@ function EntryDock({
                   type="button"
                   aria-label="展开全部入口"
                   onClick={() => setExpanded(true)}
-                  className="inline-flex h-6 items-center gap-1 rounded border border-border-soft bg-card px-1.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:border-input hover:bg-overlay/[.04] hover:text-foreground"
+                  className="inline-flex h-6 items-center gap-1 rounded border border-border-soft bg-card px-1.5 text-2xs font-medium text-muted-foreground transition-colors hover:border-input hover:bg-overlay/[.04] hover:text-foreground"
                 >
                   <LayoutGrid className="size-3" />
                   <span className="font-mono tabular-nums">{entryList.length}</span>
@@ -1841,7 +1841,7 @@ function RunList({
                             {name ?? r.entry_id}
                           </span>
                           {!current && (
-                            <span className="flex-none rounded bg-warn/10 px-1 font-mono text-[10px] text-warn-fg">
+                            <span className="flex-none rounded bg-warn/10 px-1 font-mono text-2xs text-warn-fg">
                               {shortId(r.revision_id, "r-")}
                             </span>
                           )}
@@ -2103,7 +2103,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
       </section>
       <div
         className={cn(
-          "flex min-h-0 flex-none flex-col border-t bg-card shadow-[0_-4px_20px_rgb(15_23_42/.05)] transition-[max-height] duration-150 dark:shadow-[0_-6px_24px_rgb(0_0_0/.28)]",
+          "flex min-h-0 flex-none flex-col border-t bg-card shadow-panel-up",
           consoleMode === "compact" && "max-h-[40%]",
           consoleMode === "expanded" && "max-h-[65%]",
         )}
@@ -2160,7 +2160,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                             {" · "}截止 {beijingTime(r.deadline)}
                           </div>
                           {meta.outcome && <div className="text-warn-fg">{meta.outcome}</div>}
-                          <div className="text-[10px] text-faint">点击在右侧抽屉查看详情</div>
+                          <div className="text-2xs text-faint">点击在右侧抽屉查看详情</div>
                         </div>
                       }
                     >
@@ -2168,7 +2168,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                         type="button"
                         onClick={() => openDrawerFor(r.result_id)}
                         className={cn(
-                          "inline-flex h-6.5 items-center gap-1 rounded-md border px-2 text-2xs whitespace-nowrap transition-all",
+                          "inline-flex h-6.5 items-center gap-1 rounded-md border px-2 text-2xs whitespace-nowrap transition-colors",
                           active
                             ? "border-primary/45 bg-primary/10 font-medium text-info shadow-xs"
                             : meta.attention
@@ -2251,14 +2251,15 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                 key={r.result_id}
                 data-result={r.result_id}
                 tabIndex={0}
-                aria-selected={on}
+                aria-current={on ? "true" : undefined}
+                data-selected={on ? "true" : undefined}
                 onClick={() => toggle(r.result_id)}
                 onKeyDown={(e) =>
                   (e.key === "Enter" || e.key === " ") &&
                   (e.preventDefault(), toggle(r.result_id))
                 }
                 className={cn(
-                  "group cursor-pointer border-b border-border-soft transition-colors hover:bg-overlay/[.025] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset [&>td]:h-11 [&>td]:px-4",
+                  "group cursor-pointer border-b border-border-soft transition-colors hover:bg-overlay/[.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&>td]:h-11 [&>td]:px-4",
                   on && "bg-primary/[.06] shadow-[inset_3px_0_0_var(--primary)]",
                 )}
               >
@@ -2272,7 +2273,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                           on && "rotate-90 text-foreground",
                         )}
                       />
-                      <span className="w-4 flex-none font-mono text-[10.5px] text-faint tabular-nums">
+                      <span className="w-4 flex-none font-mono text-2xs text-faint tabular-nums">
                         {String(stepIdx + 1).padStart(2, "0")}
                       </span>
                       {meta.kind && <KindIcon kind={meta.kind} className="size-6" />}
@@ -2373,7 +2374,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                         e.stopPropagation();
                         openDrawerFor(r.result_id);
                       }}
-                      className="grid size-7 place-items-center rounded-md text-faint opacity-60 transition-all hover:bg-overlay/[.06] hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
+                      className="grid size-7 place-items-center rounded-md text-faint opacity-60 transition-[color,background-color,opacity] hover:bg-overlay/[.06] hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
                     >
                       <PanelRightOpen className="size-3.5" />
                     </button>
@@ -2456,7 +2457,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                               >
                                 <i aria-hidden className={cn("size-1.5 rounded-full", TONE_DOT[dotTone])} />
                                 <span>{pipelineStepLabel(itemMeta.kind, itemMeta.known, kindOf(r.node_id))}</span>
-                                <span className="font-mono text-[10.5px] font-semibold tabular-nums">
+                                <span className="font-mono text-2xs font-semibold tabular-nums">
                                   {itemMeta.known ? r.total : "—"}
                                 </span>
                               </button>
@@ -2514,7 +2515,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
 
                 <div className="mt-3 grid grid-cols-3 gap-2">
                   <div className="rounded-lg border border-border-soft bg-card px-3 py-1.5">
-                    <span className="block text-[10.5px] text-faint">输出成员</span>
+                    <span className="block text-2xs text-faint">输出成员</span>
                     <b className="font-mono text-sm font-semibold tabular-nums">
                       {drawerMeta.known
                         ? drawerMeta.kind
@@ -2528,13 +2529,13 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                     </b>
                   </div>
                   <div className="rounded-lg border border-border-soft bg-card px-3 py-1.5">
-                    <span className="block text-[10.5px] text-faint">未通过</span>
+                    <span className="block text-2xs text-faint">未通过</span>
                     <b className="font-mono text-sm font-semibold text-muted-foreground tabular-nums">
                       {drawerResult.rejected_total ?? 0}
                     </b>
                   </div>
                   <div className="rounded-lg border border-border-soft bg-card px-3 py-1.5">
-                    <span className="block text-[10.5px] text-faint">不可计算 / 跳过</span>
+                    <span className="block text-2xs text-faint">不可计算 / 跳过</span>
                     <b className={cn("font-mono text-sm font-semibold tabular-nums", (drawerResult.skipped_total ?? 0) > 0 ? "text-warn-fg" : "text-muted-foreground")}>
                       {drawerResult.skipped_total ?? 0}
                     </b>
@@ -2853,7 +2854,7 @@ function Members({
           {configDetails.items.map((item, idx) => (
             <span
               key={idx}
-              className="rounded-md border border-border-soft bg-card px-2 py-0.5 font-mono text-body shadow-[0_1px_1px_rgb(15_23_42/.03)]"
+              className="rounded-md border border-border-soft bg-card px-2 py-0.5 font-mono text-body"
             >
               {item}
             </span>
@@ -2885,7 +2886,7 @@ function Members({
                       <span>
                         {isSort ? "名次" : "原名次"}
                         {rankHint && (
-                          <span className="ml-1 rounded bg-overlay/[.05] px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          <span className="ml-1 rounded bg-overlay/[.05] px-1 py-0.5 font-mono text-2xs text-muted-foreground">
                             {rankHint}
                           </span>
                         )}
@@ -2899,7 +2900,7 @@ function Members({
                       <span>
                         {scoreHeading}
                         {scoreHint && (
-                          <span className="ml-1 rounded bg-overlay/[.05] px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          <span className="ml-1 rounded bg-overlay/[.05] px-1 py-0.5 font-mono text-2xs text-muted-foreground">
                             {scoreHint}
                           </span>
                         )}
@@ -2918,7 +2919,7 @@ function Members({
                         <span>
                           {label}
                           {hint && (
-                            <span className="ml-1 rounded bg-overlay/[.05] px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            <span className="ml-1 rounded bg-overlay/[.05] px-1 py-0.5 font-mono text-2xs text-muted-foreground">
                               {hint}
                             </span>
                           )}
@@ -2972,7 +2973,7 @@ function Members({
                               <span
                                 key={idx}
                                 className={cn(
-                                  "inline-grid size-[18px] place-items-center rounded border text-[10.5px] font-semibold",
+                                  "inline-grid size-[18px] place-items-center rounded border text-2xs font-semibold",
                                   p
                                     ? "border-ok/30 bg-ok/12 text-ok-fg"
                                     : "border-destructive/30 bg-destructive/12 text-fail-fg",

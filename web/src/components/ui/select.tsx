@@ -99,7 +99,7 @@ export function SelectItem({
       {...props}
     >
       <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-      <span className="pointer-events-none absolute right-2 flex size-3.5 items-center justify-center text-primary">
+      <span className="pointer-events-none absolute right-2 flex size-3.5 items-center justify-center text-info">
         <SelectPrimitive.ItemIndicator>
           <Check className="size-3.5" strokeWidth={2.2} />
         </SelectPrimitive.ItemIndicator>

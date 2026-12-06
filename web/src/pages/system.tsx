@@ -195,9 +195,9 @@ function ConnectionsCard({
       )}
 
       {initialLoading ? (
-        <div className="flex flex-col gap-3 p-4">
+        <div className="divide-y divide-border-soft">
           {[0, 1].map((i) => (
-            <div key={i} className="flex flex-col gap-2.5 rounded-lg border border-border-soft bg-inset/50 p-3.5">
+            <div key={i} className="flex flex-col gap-2.5 px-4 py-3.5">
               <div className="flex items-center justify-between">
                 <Skeleton className="h-4 w-28" />
                 <Skeleton className="h-5 w-20" />
@@ -211,7 +211,7 @@ function ConnectionsCard({
           ))}
         </div>
       ) : list.length > 0 ? (
-        <div className="flex flex-col gap-2.5 p-3">
+        <div className="divide-y divide-border-soft">
           {list.map((c) => (
             <ConnectionRow
               key={`${c.connection_id}:${c.endpoint}`}
@@ -276,7 +276,7 @@ function ConnectionRow({
   const liveBadge = liveStatus ? SERVICE_STATE[liveStatus.state] : undefined;
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/45 p-3">
+    <div className="flex flex-col gap-2.5 px-4 py-3.5">
       <div className="flex items-center gap-2">
         <span className="font-mono text-xs font-semibold text-foreground">{view.connection_id}</span>
         <span className="text-2xs text-faint">{role}</span>
@@ -362,12 +362,12 @@ function ConnectionRow({
       </form>
 
       {gushiEmptyError && (
-        <p className="pl-[72px] text-2xs text-warn-fg">来源地址不能为空，请填写完整的 https:// 根地址。</p>
+        <p className="pl-[72px] text-xs text-warn-fg">来源地址不能为空，请填写完整的 https:// 根地址。</p>
       )}
 
       {view.connection_id === "eltdx" && (
         <div className="flex items-center justify-between gap-2 pl-[72px]">
-          <p id="eltdx-address-hint" className="text-2xs text-faint">
+          <p id="eltdx-address-hint" className="text-xs text-faint">
             清空地址并保存可恢复 SDK 默认主机，重启后生效。
           </p>
           {address !== "" && !save.pending && (
@@ -445,7 +445,7 @@ function ConnectionRow({
               清除
             </Button>
           </form>
-          <p className="pl-[72px] text-2xs text-faint">
+          <p className="pl-[72px] text-xs text-faint">
             凭据仅单向写入本机密钥存储，提交后自动清空输入框且不回显原文。
           </p>
 
@@ -614,7 +614,7 @@ function ServiceHealthCard({
                 <i aria-hidden className={cn("size-2 flex-none rounded-full", TONE_DOT[tone])} />
                 <div className="w-[74px] flex-none">
                   <span className="block text-xs leading-tight font-medium text-body">{SERVICE[s.service]}</span>
-                  <span className="block text-[10.5px] leading-tight text-faint">{SERVICE_ROLE[s.service]}</span>
+                  <span className="block text-2xs leading-tight text-faint">{SERVICE_ROLE[s.service]}</span>
                 </div>
                 <Tip content={s.reason ?? undefined}>
                   <span className="min-w-0 flex-1 truncate text-2xs text-muted-foreground">{s.reason ?? "—"}</span>
@@ -785,7 +785,7 @@ function BackupCard({
                       <button
                         type="button"
                         onClick={() => copyText("备份编号", b.backup_id)}
-                        className="group inline-flex items-center gap-1 rounded font-mono text-xs font-medium text-foreground transition-colors hover:text-primary"
+                        className="group inline-flex items-center gap-1 rounded font-mono text-xs font-medium text-foreground transition-colors hover:text-info"
                       >
                         <span>{shortId(b.backup_id, "BK-")}</span>
                         <Copy className="size-3 text-faint opacity-0 transition-opacity group-hover:opacity-100" />
@@ -939,7 +939,7 @@ function RestoreBackupDialog({
             <button
               type="button"
               onClick={() => copyText("备份编号", backup.backup_id)}
-              className="inline-flex items-center gap-1 font-mono text-foreground hover:text-primary"
+              className="inline-flex items-center gap-1 font-mono text-foreground hover:text-info"
             >
               <span>{shortId(backup.backup_id, "BK-")}</span>
               <Copy className="size-3 text-faint" />

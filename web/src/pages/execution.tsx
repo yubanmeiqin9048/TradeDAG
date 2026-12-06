@@ -375,7 +375,7 @@ export function ExecutionPage() {
                   const Icon = meta.icon;
                   const hasWarn = (f === "needs_evidence" && (c ?? 0) > 0) || (f === "tracking" && possiblySentCount > 0);
                   const iconAccent = active
-                    ? "text-primary"
+                    ? "text-info"
                     : hasWarn
                       ? "text-warn-fg"
                       : f === "tracking" && (c ?? 0) > 0
@@ -476,7 +476,7 @@ export function ExecutionPage() {
                             {shortId(o.order_id, "O-")}
                           </span>
                           {o.external_order_id && (
-                            <span className="truncate rounded bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            <span className="truncate rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
                               #{o.external_order_id}
                             </span>
                           )}
@@ -490,7 +490,7 @@ export function ExecutionPage() {
                             {SEND_STATE[o.send_state]} · {TERMINATION[o.termination]}
                           </span>
                           {o.cancel_state !== "none" && (
-                            <span className="flex-none text-[10px] text-faint">撤单 {CANCEL[o.cancel_state]}</span>
+                            <span className="flex-none text-2xs text-faint">撤单 {CANCEL[o.cancel_state]}</span>
                           )}
                         </div>
 
@@ -750,7 +750,7 @@ function OrderDetail({
             <h2 className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-lg font-semibold">
               {p ? (
                 <>
-                  <span className={p.side === "buy" ? "text-buy" : "text-sell"}>{SIDE[p.side]}</span>
+                  <span className={p.side === "buy" ? "text-buy-fg" : "text-sell-fg"}>{SIDE[p.side]}</span>
                   <span className="font-mono text-[16px] text-foreground">
                     {p.position.security.market}
                     {p.position.security.code}
@@ -940,7 +940,7 @@ function OrderDetail({
               <>
                 <dt className="text-faint">委托标的</dt>
                 <dd className="font-mono">
-                  <span className={cn("mr-1.5 font-sans font-medium", p.side === "buy" ? "text-buy" : "text-sell")}>
+                  <span className={cn("mr-1.5 font-sans font-medium", p.side === "buy" ? "text-buy-fg" : "text-sell-fg")}>
                     {SIDE[p.side]}
                   </span>
                   {p.position.security.market}
@@ -981,7 +981,7 @@ function StageCell({ step, label, value, tone }: { step: string; label: string; 
   return (
     <div className="min-w-0">
       <div className="flex items-center gap-1.5 text-2xs text-faint">
-        <span className="font-mono text-[10px] opacity-70">{step}</span>
+        <span className="font-mono text-2xs opacity-70">{step}</span>
         <span>{label}</span>
       </div>
       <div className="mt-1 flex items-center gap-1.5">
@@ -1197,7 +1197,7 @@ function EvidenceLine({ e }: { e: Evidence }) {
           <button
             type="button"
             onClick={() => void copyText("证据编号", e.evidence_id)}
-            className="inline-flex items-center gap-0.5 font-mono text-[10px] text-faint hover:text-foreground"
+            className="inline-flex items-center gap-0.5 font-mono text-2xs text-faint hover:text-foreground"
           >
             {shortId(e.evidence_id, "E-")}
             <Copy className="size-2.5 opacity-60" />
@@ -1220,7 +1220,7 @@ function EvidenceLine({ e }: { e: Evidence }) {
         <span className="font-mono text-faint">明细 {e.fills.length} 笔</span>
       </div>
 
-      <p className="mt-1.5 flex items-start gap-1.5 text-2xs leading-relaxed text-muted-foreground">
+      <p className="mt-1.5 flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground">
         <FileText aria-hidden className="mt-0.5 size-3 flex-none text-faint" />
         <span className="min-w-0 break-words">{e.source_reference}</span>
       </p>
@@ -1356,7 +1356,7 @@ function EvidenceSheet({
               <button
                 type="button"
                 onClick={() => void copyText("证据身份", evidenceId)}
-                className="inline-flex items-center gap-1 rounded bg-inset px-1.5 py-0.5 font-mono text-[10px] text-faint hover:text-foreground"
+                className="inline-flex items-center gap-1 rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-faint hover:text-foreground"
               >
                 {shortId(evidenceId, "E-")}
                 <Copy className="size-2.5 opacity-60" />
@@ -1374,7 +1374,7 @@ function EvidenceSheet({
                 <span className="font-mono font-semibold text-foreground">{shortId(order.order_id, "O-")}</span>
                 {plan && (
                   <>
-                    <span className={plan.side === "buy" ? "font-semibold text-buy" : "font-semibold text-sell"}>
+                    <span className={plan.side === "buy" ? "font-semibold text-buy-fg" : "font-semibold text-sell-fg"}>
                       {SIDE[plan.side]}
                     </span>
                     <span className="font-mono text-body">
@@ -1396,7 +1396,7 @@ function EvidenceSheet({
             <div className="rounded-lg border bg-card p-4">
               <div className="mb-2.5">
                 <h3 className="text-xs font-semibold text-foreground">1. 凭证事实</h3>
-                <p className="text-2xs text-faint">选择本次券商回报、交割单或终端截图所证明的委托状态</p>
+                <p className="text-xs text-faint">选择本次券商回报、交割单或终端截图所证明的委托状态</p>
               </div>
               <RadioGroup
                 aria-label="凭证事实"
@@ -1431,7 +1431,7 @@ function EvidenceSheet({
             <div className="rounded-lg border bg-card p-4">
               <div className="mb-3">
                 <h3 className="text-xs font-semibold text-foreground">2. 凭证信息与来源</h3>
-                <p className="text-2xs text-faint">来源用于审计追溯；若录入逐笔成交明细，必须提供券商委托编号</p>
+                <p className="text-xs text-faint">来源用于审计追溯；若录入逐笔成交明细，必须提供券商委托编号</p>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <Field label={needExternal ? "券商委托编号（必填）" : "券商委托编号"}>
@@ -1477,7 +1477,7 @@ function EvidenceSheet({
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-semibold text-foreground">3. 累计数量与金额</h3>
-                  <p className="text-2xs text-faint">按券商累计口径填写，未知项保持空白</p>
+                  <p className="text-xs text-faint">按券商累计口径填写，未知项保持空白</p>
                 </div>
                 <div className="flex items-center gap-1.5">
                   {plan && (
@@ -1543,7 +1543,7 @@ function EvidenceSheet({
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-semibold text-foreground">4. 逐笔成交明细（可选）</h3>
-                  <p className="text-2xs text-faint">核对通过后将按明细入账；成交编号务必保留券商原文前导零</p>
+                  <p className="text-xs text-faint">核对通过后将按明细入账；成交编号务必保留券商原文前导零</p>
                 </div>
                 <Button
                   size="sm"

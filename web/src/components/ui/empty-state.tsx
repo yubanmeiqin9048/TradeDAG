@@ -51,7 +51,7 @@ export function EmptyState({
         <p className={cn("font-medium", compact ? "text-xs text-muted-foreground" : "text-sm font-semibold text-foreground")}>
           {title}
         </p>
-        {description && <p className="text-2xs leading-relaxed text-faint">{description}</p>}
+        {description && <p className="text-xs leading-relaxed text-faint">{description}</p>}
       </div>
       {action && <div className="pt-1">{action}</div>}
     </div>

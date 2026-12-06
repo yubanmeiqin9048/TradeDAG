@@ -141,7 +141,7 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
             <ShieldCheck className="size-3" />
             本机模式 · 数据不出本机
           </div>
-          <p className="mt-1 text-2xs leading-relaxed text-faint">计划只读，提交需人工确认。</p>
+          <p className="mt-1 text-xs leading-relaxed text-faint">计划只读，提交需人工确认。</p>
         </div>
       </aside>
 

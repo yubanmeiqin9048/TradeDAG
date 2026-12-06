@@ -437,7 +437,7 @@ export function FormulaEditor({
                 >
                   <span
                     aria-hidden
-                    className={cn("inline-grid size-[18px] flex-none place-items-center rounded-sm bg-overlay/[.06] text-[10px] font-bold", BADGE[item.kind][1])}
+                    className={cn("inline-grid size-[18px] flex-none place-items-center rounded-sm bg-overlay/[.06] text-2xs font-bold", BADGE[item.kind][1])}
                   >
                     {BADGE[item.kind][0]}
                   </span>
@@ -465,7 +465,7 @@ export function FormulaEditor({
             {signature.spec.params.map((param, index) => (
               <span key={index}>
                 {index > 0 && ","}
-                <span className={cn(index === signature.argument && "font-bold text-primary underline underline-offset-2")}>{param}</span>
+                <span className={cn(index === signature.argument && "font-bold text-info underline underline-offset-2")}>{param}</span>
               </span>
             ))}
             )<span className="ml-2 font-sans text-faint">{signature.spec.summary}</span>

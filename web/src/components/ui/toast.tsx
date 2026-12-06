@@ -89,7 +89,7 @@ export function Toaster() {
             duration={item.duration}
             onOpenChange={(open) => !open && dismiss(item.id)}
             className={cn(
-              "pointer-events-auto flex w-80 items-start gap-2.5 rounded-lg border bg-popover px-3.5 py-2.5 text-popover-foreground shadow-popover transition-all data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-right-full data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-bottom-2",
+              "pointer-events-auto flex w-80 items-start gap-2.5 rounded-lg border bg-popover px-3.5 py-2.5 text-popover-foreground shadow-popover transition-[opacity,transform] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-right-full data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-bottom-2",
               TONE_CLASS[item.tone],
             )}
           >

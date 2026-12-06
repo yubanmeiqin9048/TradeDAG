@@ -828,8 +828,8 @@ function SidePill({ side, muted }: { side: Plan["side"]; muted?: boolean }) {
       className={cn(
         "inline-flex h-[18px] items-center rounded border px-1.5 text-2xs font-semibold",
         side === "buy"
-          ? "border-buy/25 bg-buy/10 text-buy"
-          : "border-sell/25 bg-sell/10 text-sell",
+          ? "border-buy/25 bg-buy/10 text-buy-fg"
+          : "border-sell/25 bg-sell/10 text-sell-fg",
         muted && "opacity-70",
       )}
     >
@@ -945,9 +945,10 @@ function ClosedRow({
       onClick={onSelect}
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onSelect())}
       tabIndex={0}
-      aria-selected={selected}
+      aria-current={selected ? "true" : undefined}
+      data-selected={selected ? "true" : undefined}
       className={cn(
-        "cursor-pointer text-muted-foreground outline-none transition-colors hover:bg-overlay/[.025] focus-visible:bg-overlay/[.04] [&>td]:h-10 [&>td]:border-b [&>td]:border-border-soft [&>td]:px-2.5 [&:last-child>td]:border-b-0",
+        "cursor-pointer text-muted-foreground outline-none transition-colors hover:bg-overlay/[.025] focus-visible:bg-overlay/[.04] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&>td]:h-10 [&>td]:border-b [&>td]:border-border-soft [&>td]:px-2.5 [&:last-child>td]:border-b-0",
         selected && "[&>td]:bg-primary/[.07] [&>td:first-child]:shadow-[inset_3px_0_0_var(--primary)]",
       )}
     >
@@ -1028,7 +1029,7 @@ function Kpi({
         <span className="flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
           {label}
           {activeFilter && (
-            <span className="rounded bg-primary/12 px-1 py-px text-[10px] font-semibold text-info">筛选中</span>
+            <span className="rounded bg-primary/12 px-1 py-px text-2xs font-semibold text-info">筛选中</span>
           )}
         </span>
         <span
@@ -1202,9 +1203,10 @@ function Row({
       onClick={onSelect}
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onSelect())}
       tabIndex={0}
-      aria-selected={selected}
+      aria-current={selected ? "true" : undefined}
+      data-selected={selected ? "true" : undefined}
       className={cn(
-        "cursor-pointer outline-none transition-colors hover:bg-overlay/[.025] focus-visible:bg-overlay/[.04] [&>td]:h-14 [&>td]:border-b [&>td]:border-border-soft [&>td]:px-2.5 [&>td]:py-1",
+        "cursor-pointer outline-none transition-colors hover:bg-overlay/[.025] focus-visible:bg-overlay/[.04] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&>td]:h-14 [&>td]:border-b [&>td]:border-border-soft [&>td]:px-2.5 [&>td]:py-1",
         urgent && !selected && "[&>td]:bg-destructive/[.03] [&>td:first-child]:shadow-[inset_2px_0_0_var(--destructive)]",
         selected && "[&>td]:bg-primary/[.07] [&>td:first-child]:shadow-[inset_3px_0_0_var(--primary)]",
       )}
@@ -1466,7 +1468,7 @@ function PlanDetail({
               </>
             )}
           </div>
-          <p className="mt-1.5 text-2xs leading-relaxed text-faint">
+          <p className="mt-1.5 text-xs leading-relaxed text-faint">
             计划金额未含费用。账户推算使用本地费用规则，发送前另行核验并预占资源。
           </p>
           {available?.account_baseline && (
@@ -1798,7 +1800,7 @@ function Readiness({ status, onRefreshed }: { status: ServiceStatus[] | undefine
           </Tip>
         </div>
         <h2 className="mt-2 text-lg font-semibold">运行条件</h2>
-        <p className="mt-0.5 text-2xs text-faint">现在没有待处理事项。受限服务会阻止计划生成或提交。</p>
+        <p className="mt-0.5 text-xs text-faint">现在没有待处理事项。受限服务会阻止计划生成或提交。</p>
         <ErrorBanner error={refresh.error} className="mt-2" />
       </div>
       <ul className="min-h-0 flex-1 overflow-auto px-[18px]">

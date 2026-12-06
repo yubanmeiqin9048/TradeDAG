@@ -442,7 +442,7 @@ export function GraphEditor({
                 </div>
               ))}
             </div>
-            <p className="flex-none border-t bg-inset/60 px-3 py-2 text-2xs leading-relaxed text-faint">
+            <p className="flex-none border-t bg-inset/60 px-3 py-2 text-xs leading-relaxed text-faint">
               点击添加节点 · 拖端口连线 · Delete 删除
             </p>
           </nav>
@@ -602,7 +602,7 @@ export function GraphEditor({
               </PopoverTrigger>
               <PopoverContent align="end" className="w-80 p-4">
                 <h3 className="text-xs font-semibold">快速编排步骤</h3>
-                <p className="mt-1 text-2xs leading-relaxed text-faint">
+                <p className="mt-1 text-xs leading-relaxed text-faint">
                   点击画布上的任意节点即可滑出属性检查器；选中连线可按 Delete 删除。
                 </p>
                 <ol className="mt-3 flex flex-col gap-2 text-xs text-body">
@@ -627,7 +627,7 @@ export function GraphEditor({
       </div>
 
       {(issues.length > 0 || problem) && (
-        <section aria-label="校验问题" className="flex max-h-40 flex-none flex-col border-t border-destructive/25 bg-card shadow-[0_-4px_16px_rgb(220_38_38/.06)]">
+        <section aria-label="校验问题" className="flex max-h-40 flex-none flex-col border-t border-destructive/25 bg-card shadow-danger-panel">
           <h3 className="flex flex-none items-center gap-2 border-b border-border-soft bg-destructive/[.06] px-5 py-2 text-2xs font-semibold text-fail-fg">
             <CircleExclamationPoint aria-hidden className="size-3.5" />
             校验问题 {issues.length + (problem ? 1 : 0)}

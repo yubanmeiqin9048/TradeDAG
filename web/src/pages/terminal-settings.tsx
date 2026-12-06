@@ -118,15 +118,15 @@ export function TerminalSettings({ onStateChange }: { onStateChange?: () => void
 
 function TerminalSkeleton() {
   return (
-    <div className="flex flex-col gap-3 p-4">
-      <div className="rounded-lg border border-border-soft bg-inset/50 p-3">
-        <div className="flex items-center gap-3">
+    <div className="divide-y divide-border-soft">
+      <div className="bg-inset/35 px-4 py-3.5">
+        <div className="grid grid-cols-[88px_1fr] items-center gap-2.5">
           <Skeleton className="h-4 w-16" />
-          <Skeleton className="h-8 flex-1" />
+          <Skeleton className="h-8 w-full" />
         </div>
-        <Skeleton className="mt-2 ml-[76px] h-3 w-44" />
+        <Skeleton className="mt-2 ml-[98px] h-3 w-44" />
       </div>
-      <div className="flex flex-col gap-2.5 rounded-lg border border-border-soft p-3">
+      <div className="flex flex-col gap-2.5 px-4 py-3.5">
         <Skeleton className="h-3.5 w-20" />
         <div className="grid grid-cols-[88px_1fr] items-center gap-2">
           <Skeleton className="h-4 w-14" />
@@ -193,22 +193,21 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
 
   return (
     <div className="flex flex-col">
-      <div className="flex flex-col gap-2.5 p-3">
-        <form
-          id="terminal-settings-form"
-          className="flex flex-col gap-2.5"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            const result = await save.run(draft);
-            if (result) {
-              toast.success("终端配置已保存", result.restart_required ? "请重启工作台后重新连接" : undefined);
-              onSaved();
-            }
-          }}
-        >
-          {/* 插件选择与兼容信息 */}
-          <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/50 p-3">
-            <div className="grid grid-cols-[76px_1fr] items-center gap-2.5">
+      <form
+        id="terminal-settings-form"
+        className="divide-y divide-border-soft"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          const result = await save.run(draft);
+          if (result) {
+            toast.success("终端配置已保存", result.restart_required ? "请重启工作台后重新连接" : undefined);
+            onSaved();
+          }
+        }}
+      >
+        {/* 插件选择与兼容信息 */}
+        <div className="flex flex-col gap-2 bg-inset/35 px-4 py-3.5">
+            <div className="grid grid-cols-[88px_1fr] items-center gap-2.5">
               <Label htmlFor="terminal-plugin">终端插件</Label>
               <Select
                 value={draft.plugin_id || undefined}
@@ -238,7 +237,7 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
             </div>
 
             {plugin?.available && (
-              <div className="flex items-center gap-1.5 pl-[86px] text-2xs text-faint">
+              <div className="flex items-center gap-1.5 pl-[98px] text-2xs text-faint">
                 <CheckCircle2 aria-hidden className="size-3 flex-none text-ok-fg" />
                 <span>
                   版本 {plugin.version} · 接口 {plugin.api_version} 兼容
@@ -259,14 +258,14 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
             )}
 
             {!view.plugins.length && (
-              <p className="pl-[86px] text-2xs text-faint">未发现可用终端插件。</p>
+              <p className="pl-[98px] text-xs text-faint">未发现可用终端插件。</p>
             )}
           </div>
 
           {/* 插件声明的动态配置字段 */}
           {plugin && plugin.fields.length > 0 && (
-            <div className="flex flex-col gap-2.5 rounded-lg border border-border-soft p-3">
-              <div className="flex items-center justify-between border-b border-border-soft pb-2">
+            <div className="flex flex-col gap-2.5 px-4 py-3.5">
+              <div className="flex items-center justify-between pb-1">
                 <span className="text-2xs font-semibold text-muted-foreground">插件参数</span>
                 <span className="font-mono text-2xs text-faint">{plugin.fields.length} 项</span>
               </div>
@@ -348,7 +347,7 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
                         )}
                       </div>
                       {field.description && (
-                        <p className="pl-[98px] text-2xs leading-relaxed text-faint">{field.description}</p>
+                        <p className="pl-[98px] text-xs leading-relaxed text-faint">{field.description}</p>
                       )}
                     </div>
                   );
@@ -356,23 +355,26 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
               </div>
             </div>
           )}
-        </form>
+      </form>
 
-        {save.error &&
-          (save.uncertain ? (
-            <Banner tone="warn" variant="inline" role="alert">
-              保存结果未知，请重试同一配置。
+      {(save.error || connect.error || view.restart_required) && (
+        <div className="flex flex-col gap-2 border-t border-border-soft px-4 py-3">
+          {save.error &&
+            (save.uncertain ? (
+              <Banner tone="warn" variant="inline" role="alert">
+                保存结果未知，请重试同一配置。
+              </Banner>
+            ) : (
+              <ErrorBanner error={save.error} />
+            ))}
+          <ErrorBanner error={connect.error} />
+          {view.restart_required && (
+            <Banner tone="warn" variant="inline">
+              配置已保存，请重启工作台后连接。
             </Banner>
-          ) : (
-            <ErrorBanner error={save.error} />
-          ))}
-        <ErrorBanner error={connect.error} />
-        {view.restart_required && (
-          <Banner tone="warn" variant="inline">
-            配置已保存，请重启工作台后连接。
-          </Banner>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {/* 吸底状态与操作栏：直接展示原因，不把不可点原因藏在悬停提示里 */}
       <div className="flex flex-col gap-1.5 border-t border-border-soft bg-inset/40 px-4 py-2.5">

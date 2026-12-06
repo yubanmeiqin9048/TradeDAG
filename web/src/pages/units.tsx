@@ -412,7 +412,7 @@ export function UnitsPage() {
                         <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-slot">
                           <div
                             className={cn(
-                              "h-full rounded-full transition-all",
+                              "h-full rounded-full transition-[width,background-color]",
                               u.archived ? "bg-faint/50" : u.blockers.length ? "bg-warn" : "bg-primary",
                             )}
                             style={{ width: `${Math.round(ratio * 100)}%` }}
@@ -847,13 +847,16 @@ function AccountStrip({
 
       {latestCheck && !latestCheck.complete && (
         <Banner tone="warn" variant="strip" className="border-t border-b-0 border-warn/25 px-[18px] py-2">
-          <span className="font-semibold">账户核对未完成</span>
-          <span className="text-body">{reconciliationIssues(latestCheck).join("；")}</span>
-          <span className="text-muted-foreground">
-            {latestCheck.snapshot
-              ? `本轮实测于 ${beijingDateTime(latestCheck.snapshot.received_at)}`
-              : `本轮核对于 ${beijingDateTime(latestCheck.checked_at)}`}
-          </span>
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="font-semibold">账户核对未完成</span>
+            <span className="text-body">{reconciliationIssues(latestCheck).join("；")}</span>
+            <span className="font-mono text-muted-foreground">
+              ·{" "}
+              {latestCheck.snapshot
+                ? `本轮实测于 ${beijingDateTime(latestCheck.snapshot.received_at)}`
+                : `本轮核对于 ${beijingDateTime(latestCheck.checked_at)}`}
+            </span>
+          </div>
         </Banner>
       )}
 
@@ -1358,7 +1361,7 @@ function UnitDetail({
                   <Tip key="se" content={`含 ${shares(locked)} 股 T+1 冻结不可卖`}>
                     <span className="inline-flex cursor-default items-center gap-1 font-mono text-body">
                       {shares(p.sellable_shares)}
-                      <span className="rounded bg-overlay/[.05] px-1 text-[10px] text-faint">T+1</span>
+                      <span className="rounded bg-overlay/[.05] px-1 text-2xs text-faint">T+1</span>
                     </span>
                   </Tip>
                 ) : (
@@ -1941,7 +1944,7 @@ function AllocationWorkflow({
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-xs font-semibold text-foreground">持仓批次</h3>
-                <p className="text-2xs text-faint">买入金额与费用需与券商成交记录一致，用于核算成本与 T+1 可卖</p>
+                <p className="text-xs text-faint">买入金额与费用需与券商成交记录一致，用于核算成本与 T+1 可卖</p>
               </div>
               <Button size="sm" variant="secondary" onClick={() => setLots([...lots, NEW_LOT])}>
                 <Plus />
@@ -2100,7 +2103,7 @@ function StepPill({ index, label, active, done }: { index: number; label: string
     <span className={cn("inline-flex items-center gap-1.5 font-medium", active ? "text-info" : done ? "text-ok-fg" : "text-faint")}>
       <span
         className={cn(
-          "grid size-4 place-items-center rounded-full font-mono text-[10px]",
+          "grid size-4 place-items-center rounded-full font-mono text-2xs",
           active
             ? "bg-primary text-primary-foreground"
             : done
@@ -2350,8 +2353,8 @@ function ExternalTrades({ units }: { units: Unit[] }) {
                   <Sec m={trade.security.market} c={trade.security.code} />
                   <span
                     className={cn(
-                      "rounded px-1.5 py-0.5 text-[10.5px] font-semibold",
-                      trade.side === "buy" ? "bg-buy/12 text-buy" : "bg-sell/12 text-sell",
+                      "rounded px-1.5 py-0.5 text-2xs font-semibold",
+                      trade.side === "buy" ? "bg-buy/12 text-buy-fg" : "bg-sell/12 text-sell-fg",
                     )}
                   >
                     {trade.side === "buy" ? "买入" : "卖出"}
@@ -2377,7 +2380,7 @@ function ExternalTrades({ units }: { units: Unit[] }) {
                   key="cd"
                   className={cn(
                     "font-mono font-medium",
-                    part.cash_delta.startsWith("-") ? "text-buy" : "text-sell",
+                    part.cash_delta.startsWith("-") ? "text-buy-fg" : "text-sell-fg",
                   )}
                 >
                   {yuan(part.cash_delta)}
@@ -2553,7 +2556,7 @@ function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved: () => 
           <div className="grid grid-cols-2 divide-x divide-border-soft">
             <div className="flex flex-col gap-2.5 p-4">
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-buy">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-buy-fg">
                   <i aria-hidden className="size-1.5 rounded-full bg-buy" />
                   买入 {sampleYuan.toLocaleString("zh-CN")} 元
                 </span>
@@ -2578,7 +2581,7 @@ function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved: () => 
             </div>
             <div className="flex flex-col gap-2.5 p-4">
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sell">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sell-fg">
                   <i aria-hidden className="size-1.5 rounded-full bg-sell" />
                   卖出 {sampleYuan.toLocaleString("zh-CN")} 元
                 </span>
@@ -2652,7 +2655,7 @@ function TableSkeleton({ rows = 3 }: { rows?: number }) {
 function Sec({ m, c }: { m: string; c: string }) {
   return (
     <span className="inline-flex items-center gap-1.5 font-mono text-body">
-      <span className="rounded bg-overlay/[.05] px-1 py-0.5 text-[10px] font-semibold text-muted-foreground">{m}</span>
+      <span className="rounded bg-overlay/[.05] px-1 py-0.5 text-2xs font-semibold text-muted-foreground">{m}</span>
       <span className="font-medium text-foreground">{c}</span>
     </span>
   );

@@ -25,6 +25,10 @@
   --popover: #ffffff;
   --popover-foreground: #111827;
   --popover-shadow: 0 8px 24px rgb(15 23 42 / 0.14);
+  --node-shadow: 0 1px 2px rgb(15 23 42 / 0.06), 0 4px 12px rgb(15 23 42 / 0.06);
+  --node-shadow-hover: 0 4px 16px rgb(15 23 42 / 0.1);
+  --panel-up-shadow: 0 -4px 20px rgb(15 23 42 / 0.05);
+  --danger-panel-shadow: 0 -4px 16px rgb(220 38 38 / 0.06);
   --scrim: rgb(15 23 42 / 0.42);
   --inset: #f6f8fa;
 
@@ -35,8 +39,8 @@
   --secondary: #eef1f5;
   --secondary-foreground: #1f2937;
   --muted: #eef1f5;
-  --muted-foreground: #556070;
-  --faint: #6b7485;
+  --muted-foreground: #4b5565;
+  --faint: #5c6677;
   --accent: #e2e7ee;
   --accent-foreground: #111827;
   --destructive: #dc2626;
@@ -55,11 +59,13 @@
   --sell: #16a34a;
   --warn: #d97706;
   --ok: #16a34a;
-  --info: #2563eb;
-  /* 状态文字：比状态底色更深，保证浅底上的对比度 */
-  --warn-fg: #b45309;
+  --info: #1e56d9;
+  /* 状态文字：比状态底色更深，保证浅底及浅色徽标上的 AA 对比度 */
+  --buy-fg: #c81e1e;
+  --sell-fg: #147336;
+  --warn-fg: #9a4505;
   --fail-fg: #b91c1c;
-  --ok-fg: #15803d;
+  --ok-fg: #147336;
 
   --syntax-function: #0369a1;
   --syntax-field: #047857;
@@ -88,18 +94,22 @@
   --popover: #262d3b;
   --popover-foreground: #eef1f5;
   --popover-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+  --node-shadow: 0 2px 6px rgb(0 0 0 / 0.45), 0 6px 18px rgb(0 0 0 / 0.3);
+  --node-shadow-hover: 0 6px 22px rgb(0 0 0 / 0.45);
+  --panel-up-shadow: 0 -6px 24px rgb(0 0 0 / 0.28);
+  --danger-panel-shadow: 0 -6px 20px rgb(0 0 0 / 0.32);
   --scrim: rgb(0 0 0 / 0.58);
   --inset: #191e28;
 
-  --primary: #3b82f6;
+  --primary: #2563eb;
   --primary-foreground: #ffffff;
-  --primary-edge: #2563eb;
-  --primary-hover: #4f8ff7;
+  --primary-edge: #3b82f6;
+  --primary-hover: #1d4ed8;
   --secondary: #283041;
   --secondary-foreground: #dde2ea;
   --muted: #232a37;
   --muted-foreground: #a7b0bf;
-  --faint: #8a94a6;
+  --faint: #8e98aa;
   --accent: #2a3346;
   --accent-foreground: #ffffff;
   --destructive: #dc2626;
@@ -118,6 +128,8 @@
   --warn: #f59e0b;
   --ok: #22c55e;
   --info: #60a5fa;
+  --buy-fg: #f87171;
+  --sell-fg: #4ade80;
   --warn-fg: #fbbf24;
   --fail-fg: #fca5a5;
   --ok-fg: #4ade80;
@@ -175,6 +187,8 @@
   --color-warn: var(--warn);
   --color-ok: var(--ok);
   --color-info: var(--info);
+  --color-buy-fg: var(--buy-fg);
+  --color-sell-fg: var(--sell-fg);
   --color-warn-fg: var(--warn-fg);
   --color-fail-fg: var(--fail-fg);
   --color-ok-fg: var(--ok-fg);
@@ -188,6 +202,10 @@
   --color-syntax-number: var(--syntax-number);
 
   --shadow-popover: var(--popover-shadow);
+  --shadow-node: var(--node-shadow);
+  --shadow-node-hover: var(--node-shadow-hover);
+  --shadow-panel-up: var(--panel-up-shadow);
+  --shadow-danger-panel: var(--danger-panel-shadow);
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -208,7 +226,7 @@
     height: 100%;
   }
   body {
-    @apply bg-background text-foreground font-sans text-[13px] leading-normal antialiased;
+    @apply bg-background text-foreground font-sans text-[0.8125rem] leading-normal antialiased;
     font-variant-numeric: tabular-nums;
   }
   :focus-visible {
@@ -225,7 +243,18 @@
     *,
     *::before,
     *::after {
+      scroll-behavior: auto !important;
+    }
+    .animate-in,
+    .animate-out,
+    .animate-pulse {
       animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+    }
+    .animate-spin {
+      animation-duration: 2.4s;
+    }
+    [class*="transition-transform"] {
       transition-duration: 0.01ms !important;
     }
   }

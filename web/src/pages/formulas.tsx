@@ -386,7 +386,7 @@ export function FormulasPage() {
                         className="flex flex-col items-center justify-center gap-0.5 rounded-md border border-border-soft bg-inset/45 px-1 py-1.5 text-muted-foreground hover:border-border hover:bg-overlay/[.03] hover:text-foreground data-[state=active]:border-primary/45 data-[state=active]:bg-primary/[.07] data-[state=active]:text-foreground data-[state=active]:ring-1 data-[state=active]:ring-primary/20 data-[state=active]:ring-inset"
                       >
                         <span className="flex items-center gap-1">
-                          <Icon aria-hidden className={cn("size-3.5", active ? "text-primary" : meta.accent)} />
+                          <Icon aria-hidden className={cn("size-3.5", active ? "text-info" : meta.accent)} />
                           {initialLoading ? (
                             <Skeleton className="h-3.5 w-4" />
                           ) : (
@@ -491,7 +491,7 @@ export function FormulasPage() {
                               )}
                             </span>
                             {d.parameters.length > 0 && (
-                              <span className="flex-none rounded bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                              <span className="flex-none rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
                                 {d.parameters.length} 参
                               </span>
                             )}
@@ -1185,7 +1185,7 @@ function SyntaxReferencePopover() {
                       <span className="font-semibold text-syntax-function">{fn.name}</span>
                       <span className="text-muted-foreground">({fn.params.join(", ")})</span>
                     </div>
-                    <p className="mt-0.5 text-2xs text-faint">{fn.summary}</p>
+                    <p className="mt-0.5 text-xs text-faint">{fn.summary}</p>
                   </li>
                 ))}
               </ul>
@@ -1199,7 +1199,7 @@ function SyntaxReferencePopover() {
                   <li key={f.name} className="flex items-start justify-between gap-2 rounded-md px-2.5 py-1.5 hover:bg-overlay/[.03]">
                     <div className="min-w-0">
                       <span className="font-mono text-xs font-semibold text-syntax-field">{f.name}</span>
-                      <p className="mt-0.5 text-2xs text-faint">{f.summary}</p>
+                      <p className="mt-0.5 text-xs text-faint">{f.summary}</p>
                     </div>
                     <Badge className="flex-none">{FIELD_GROUP_LABELS[f.group]}</Badge>
                   </li>
@@ -1546,7 +1546,7 @@ function TrialCard({
                       className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-soft bg-inset/50 px-2.5 text-2xs data-[state=on]:border-primary/45 data-[state=on]:bg-primary/10 data-[state=on]:font-medium data-[state=on]:text-foreground data-[state=on]:ring-0"
                     >
                       <span className="font-mono">{o.name}</span>
-                      <span className={cn("text-[10px]", o.kind === "signal" ? "text-info" : "text-faint")}>
+                      <span className={cn("text-2xs", o.kind === "signal" ? "text-info" : "text-faint")}>
                         {o.kind === "signal" ? "信号" : "数值"}
                       </span>
                     </ToggleGroupItem>

@@ -21,7 +21,7 @@ export function CardHeader({
     <header className={cn("flex h-12 flex-none items-center justify-between gap-3 border-b px-4", className)}>
       <div className="min-w-0">
         <h2 className="flex items-center gap-2 text-[12.5px] font-semibold">{title}</h2>
-        {hint && <p className="truncate text-2xs text-faint">{hint}</p>}
+        {hint && <span className="block truncate text-2xs text-faint">{hint}</span>}
       </div>
       {aside && <div className="flex-none text-2xs text-faint">{aside}</div>}
     </header>
