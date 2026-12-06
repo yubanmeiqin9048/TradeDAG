@@ -18,6 +18,8 @@ from eltdx.transport import SocketTransport
 
 from contracts.common import Clock, Problem, Rejected
 
+from .reader import StopSignal
+
 
 def _timeout() -> Rejected:
     return Rejected(Problem("timeout", "数据读取已截止。"))
@@ -29,14 +31,17 @@ class Budget:
     截止只限制何时停止发起或等待读取；已经成功返回的值直接交付，新鲜度由缓存复用规则约束。
     """
 
-    def __init__(self, clock: Clock, deadline: datetime, seconds: float) -> None:
+    def __init__(self, clock: Clock, deadline: datetime, seconds: float, *, stop: StopSignal | None = None) -> None:
         self.clock = clock
         self._end = clock.monotonic() + min(seconds, (deadline - clock.now()).total_seconds())
+        self._stop = stop
 
     def remaining(self) -> float:
         """
-        返回可用于实际传输或等候的剩余秒数；等于零即拒收。
+        返回可用于实际传输或等候的剩余秒数；等于零或已停止即拒收。
         """
+        if self._stop is not None and self._stop.is_set():
+            raise _timeout()
         left = self._end - self.clock.monotonic()
         if left <= 0:
             raise _timeout()
@@ -169,11 +174,18 @@ class RequestSlot:
         if worker is not None:
             worker.join()
 
-    def run[T](self, deadline: datetime, operation: Callable[[Budget], T], *, seconds: float = 15) -> T:
+    def run[T](
+        self,
+        deadline: datetime,
+        operation: Callable[[Budget], T],
+        *,
+        seconds: float = 15,
+        stop: StopSignal | None = None,
+    ) -> T:
         """
         有限等待；只有实际工作退出才释放槽，调用方停止等待后迟到的返回值不交付。
         """
-        budget = Budget(self.clock, deadline, seconds)
+        budget = Budget(self.clock, deadline, seconds, stop=stop)
         if not self._slot.acquire(timeout=budget.remaining()):
             raise _timeout()
         submitted = False
