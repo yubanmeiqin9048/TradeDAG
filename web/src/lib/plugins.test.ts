@@ -173,7 +173,6 @@ describe("能力插件选择状态与提交组装", () => {
     expect(hasPendingRestart(overviewClean)).toBe(false);
     expect(hasPendingRestart({ ...overviewClean, restart_required: true })).toBe(true);
     expect(hasPendingRestart({ ...overviewClean, capabilities: [{ ...capClean, restart_required: true }] })).toBe(true);
-    expect(hasPendingRestart(overviewClean, true)).toBe(true);
   });
 
   it("按能力筛出可选插件时排除框架不兼容、加载失败与单项能力不兼容插件", () => {

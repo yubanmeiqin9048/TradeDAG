@@ -188,10 +188,9 @@ export function isCapabilitySelectionDirty(
 /**
  * 判断是否存在需要重启工作台后才生效的插件配置或能力选择变更。
  */
-export function hasPendingRestart(overview: PluginsOverview | undefined, extraRestart = false): boolean {
+export function hasPendingRestart(overview: PluginsOverview | undefined): boolean {
   return Boolean(
-    extraRestart ||
-      overview?.restart_required ||
+    overview?.restart_required ||
       overview?.capabilities.some((capability) => capability.restart_required),
   );
 }

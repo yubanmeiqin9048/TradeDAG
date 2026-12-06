@@ -324,13 +324,29 @@ class SourcePublicationService:
             True,
         )
 
+    def stop_accepting(self) -> None:
+        """
+        停止接收新的来源读取请求，不阻塞等待当前在途观测结束。
+        """
+        with self._lock:
+            self._closed = True
+
+    def request_stop(self) -> None:
+        """
+        通知支持协作停止的底层读取器尽早结束当前外部读取，不阻塞等待。
+        """
+        stop_fn = getattr(self._reader, "request_stop", None)
+        if callable(stop_fn):
+            stop_fn()
+
     def close(self) -> None:
         """
-        停止接收新读取并等待当前在途观测结束；不关闭外部读取对象自身，便于多能力插件统一收尾。
+        停止接收新读取、置位底层协作停止信号并等待当前在途观测结束；不关闭外部读取对象自身，便于多能力插件统一收尾。
         """
         with self._lock:
             self._closed = True
             active = self._active
+        self.request_stop()
         if active:
             with suppress(Rejected):
                 active[1].result()
@@ -463,10 +479,21 @@ class MultiSourceService:
             raise Rejected(Problem("read_failed", f"选股来源插件 {plugin_id} 不可用：{detail}"))
         raise Rejected(Problem("read_failed", f"未找到已启用的选股来源插件 {plugin_id}，请检查插件安装与选择后重启"))
 
+    def stop_accepting(self) -> None:
+        """
+        停止全部子来源接收新的读取请求，不阻塞等待在途观测结束。
+        """
+        for service in self._services.values():
+            service.stop_accepting()
+
     def close(self) -> None:
         """
-        依次排空全部子来源发布服务的在途读取；单个排空异常不阻断其余来源收尾。
+        先停止全部子来源接收新读取并置位底层协作停止信号，再依次排空在途读取；单个排空异常不阻断其余来源收尾。
         """
+        self.stop_accepting()
+        for service in self._services.values():
+            with suppress(Exception):
+                service.request_stop()
         for service in self._services.values():
             with suppress(Exception):
                 service.close()

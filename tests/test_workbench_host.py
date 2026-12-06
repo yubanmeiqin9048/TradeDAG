@@ -1,12 +1,25 @@
+import time
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from threading import Event, Thread
 from typing import ClassVar
 
 from fastapi.testclient import TestClient
 
 from app.data_directory import DataDirectory
-from app.host import open_workbench
-from app.plugin_api import FRAMEWORK_VERSION, ConfigField, ConfigValue, Plugin
+from app.host import _schema, open_workbench
+from app.plugin_api import ConfigField, ConfigValue, Plugin, Problem, Rejected
+from app.plugin_api.sources import (
+    ObservedMember,
+    SourceObservation,
+    SourcesCapability,
+    SourceStrategy,
+    StopSignal,
+)
+from contracts.data import Sources
 from management.workbench_api import openapi_contract
+from storage.workbench import WorkbenchDatabase
+from storage.workbench_settings import Settings
 
 
 def test_official_assembly_has_every_route(tmp_path: Path) -> None:
@@ -31,7 +44,7 @@ def test_backup_restores_settings_and_unit_to_separate_store(tmp_path: Path) -> 
         plugin_id = "demo_secret"
         name = "备份测试插件"
         version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
+        framework_version = 1
         capabilities: ClassVar[dict[str, int]] = {"sources": 1}
 
         @classmethod
@@ -96,3 +109,104 @@ def test_backup_restore_locked_directory_returns_busy_and_can_retry(tmp_path: Pa
             assert response.json()["message"] == "隔离目录不能取得本机独占锁"
             assert str(target) not in response.text and not any(target.iterdir())
         assert http.post(f"backups/{backup}/restore", json={"directory": str(target)}).is_success
+
+
+def test_shutdown_signals_cooperative_stop_for_inflight_source_read_before_plugin_close(tmp_path: Path) -> None:
+    beijing = timezone(timedelta(hours=8))
+
+    class FixedClock:
+        def __init__(self) -> None:
+            self._now = datetime(2026, 4, 2, 10, 0, tzinfo=beijing)
+
+        def now(self) -> datetime:
+            return self._now
+
+        def monotonic(self) -> float:
+            return time.monotonic()
+
+    read_entered = Event()
+    observed_stop = False
+    events: list[str] = []
+
+    class CoopSources(SourcesCapability):
+        def strategies(self) -> tuple[SourceStrategy, ...]:
+            return (SourceStrategy("s1", "协作停止测试策略"),)
+
+        def read(
+            self,
+            strategy_id: str,
+            trading_date: date,
+            deadline: datetime,
+            *,
+            observed: tuple[ObservedMember, ...] = (),
+            stop: StopSignal | None = None,
+        ) -> SourceObservation:
+            nonlocal observed_stop
+            read_entered.set()
+            wait_until = time.monotonic() + 2.0
+            while time.monotonic() < wait_until:
+                if stop is not None and stop.is_set():
+                    observed_stop = True
+                    break
+                time.sleep(0.01)
+            events.append("read_exited")
+            return SourceObservation("failed", problem=Problem("read_failed", "已协作停止"))
+
+    class CoopSourcePlugin(Plugin):
+        plugin_id = "coop_src"
+        name = "协作停止来源插件"
+        version = "1.0.0"
+        framework_version = 1
+        capabilities: ClassVar[dict[str, int]] = {"sources": 1}
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            self._cap = CoopSources()
+
+        def capability(self, capability_id: str) -> object | None:
+            return self._cap if capability_id == "sources" else None
+
+        def close(self) -> None:
+            events.append("plugin_closed")
+
+    data_dir = tmp_path / "data"
+    db = WorkbenchDatabase.initialize(data_dir, _schema)
+    Settings(db).set_multiple_selection("sources", ["coop_src"])
+    clock = FixedClock()
+
+    caller_done = Event()
+
+    def call_candidates(sources_svc: Sources) -> None:
+        try:
+            sources_svc.candidates(
+                "coop_src",
+                "s1",
+                clock.now().date(),
+                clock.now() + timedelta(minutes=5),
+            )
+        except Rejected:
+            pass
+        finally:
+            caller_done.set()
+
+    with open_workbench(
+        data_dir,
+        port=9001,
+        clock=clock,
+        plugins=(CoopSourcePlugin,),
+        synchronous="OFF",
+    ) as app:
+        worker = Thread(target=call_candidates, args=(app.state.sources,), daemon=True)
+        worker.start()
+        assert read_entered.wait(timeout=2.0)
+
+    assert caller_done.wait(timeout=2.0)
+    assert observed_stop is True
+    assert events == ["read_exited", "plugin_closed"]

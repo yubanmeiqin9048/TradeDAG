@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any, Literal
 
@@ -22,6 +22,36 @@ from management.workbench_forms import (
     ServiceStatus,
     SingleCapabilitySelection,
 )
+
+
+@dataclass(frozen=True)
+class _CapabilityCopy:
+    unselected: str
+    restart: str
+    unknown: str
+    failed: str
+
+
+_CAPABILITY_COPY: dict[str, _CapabilityCopy] = {
+    "terminal": _CapabilityCopy(
+        unselected="未选择终端插件，请在插件页面选择兼容终端插件并重启",
+        restart="终端配置已保存，请重启工作台后连接",
+        unknown="请人工启动并登录终端，再点击连接",
+        failed="终端读取或原账户核验失败，请检查人工登录状态",
+    ),
+}
+
+
+def _copy_for(spec: CapabilitySpec[Any]) -> _CapabilityCopy:
+    override = _CAPABILITY_COPY.get(spec.capability_id)
+    if override is not None:
+        return override
+    return _CapabilityCopy(
+        unselected=f"未选择{spec.name}插件，请在插件页面选择兼容插件并重启",
+        restart=f"{spec.name}配置或插件选择已保存，重启后生效",
+        unknown="插件已启动，尚无可验证的外部读取证据",
+        failed="插件已启动，但最近外部读取失败",
+    )
 
 
 def _selection_tuple(value: str | None | tuple[str, ...]) -> tuple[str, ...]:
@@ -76,6 +106,7 @@ class PluginAdmin:
         active = _selection_tuple(self.manager.active_selection(spec.capability_id))
         configured = _selection_tuple(self.manager.configured_selection(spec.capability_id))
         restart_required = self.manager.capability_restart_required(spec.capability_id)
+        copy = _copy_for(spec)
 
         plugin_state: Literal["unselected", "unavailable", "partial", "available"]
         plugin_reason: str | None = None
@@ -84,11 +115,7 @@ class PluginAdmin:
             plugin_reason = self.manager.directory_error
         elif not active:
             plugin_state = "unselected"
-            plugin_reason = (
-                "未选择终端插件，请在插件页面选择兼容终端插件并重启"
-                if spec.capability_id == "terminal"
-                else f"未选择{spec.name}插件，请在插件页面选择兼容插件并重启"
-            )
+            plugin_reason = copy.unselected
         else:
             available_count = 0
             failed_reasons: list[str] = []
@@ -114,46 +141,33 @@ class PluginAdmin:
 
         evidence = self._capability_observation(spec.capability_id)
         checked_at = evidence[0] if evidence is not None else None
-        restart_message = (
-            "终端配置已保存，请重启工作台后连接"
-            if spec.capability_id == "terminal"
-            else f"{spec.name}配置或插件选择已保存，重启后生效"
-        )
 
         service_state: Literal["available", "limited", "failed", "unknown"]
         reason: str | None
         if plugin_state in ("unselected", "unavailable"):
             service_state = "limited"
             checked_at = None
-            reason = restart_message if restart_required else plugin_reason
+            reason = copy.restart if restart_required else plugin_reason
         elif plugin_state == "partial":
             if evidence is not None and not evidence[1]:
                 service_state = "failed"
                 reason = f"部分{spec.name}插件不可用且最近外部读取失败"
             else:
                 service_state = "limited"
-                reason = restart_message if restart_required else plugin_reason
+                reason = copy.restart if restart_required else plugin_reason
         else:
             if restart_required:
                 service_state = "limited"
-                reason = restart_message
+                reason = copy.restart
             elif evidence is None:
                 service_state = "unknown"
-                reason = (
-                    "请人工启动并登录终端，再点击连接"
-                    if spec.capability_id == "terminal"
-                    else "插件已启动，尚无可验证的外部读取证据"
-                )
+                reason = copy.unknown
             elif evidence[1]:
                 service_state = "available"
                 reason = None
             else:
                 service_state = "failed"
-                reason = (
-                    "终端读取或原账户核验失败，请检查人工登录状态"
-                    if spec.capability_id == "terminal"
-                    else "插件已启动，但最近外部读取失败"
-                )
+                reason = copy.failed
 
         return CapabilitySummaryView(
             capability_id=spec.capability_id,

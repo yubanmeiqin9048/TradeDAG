@@ -68,11 +68,8 @@ def terminal_setup(tmp_path: Path) -> tuple[Scene, Control]:
     scene = Scene(tmp_path / "db", persistent=True)
     assert isinstance(scene.db, WorkbenchDatabase)
     settings = Settings(scene.db)
-    settings.save_plugin_and_single_selection(
-        "terminal",
-        "xiadan",
-        {"path": str(tmp_path / "xiadan.exe"), "account_id": "test"},
-    )
+    settings.save_plugin_config("xiadan", {"path": str(tmp_path / "xiadan.exe"), "account_id": "test"})
+    settings.set_single_selection("terminal", "xiadan")
     return scene, Control(scene.clock)
 
 

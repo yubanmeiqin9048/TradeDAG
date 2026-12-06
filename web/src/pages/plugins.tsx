@@ -84,7 +84,6 @@ export function PluginsPage() {
   const overview = usePoll((signal) => api.listPlugins(signal), [], { topics: ["status"] });
   const status = useWorkbenchStatus();
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null);
-  const [localRestart, setLocalRestart] = useState(false);
 
   const data = overview.data;
   const plugins = data?.plugins ?? [];
@@ -111,18 +110,16 @@ export function PluginsPage() {
     return plugins[0];
   }, [plugins, selectedPluginId]);
 
-  const restartRequired = hasPendingRestart(data, localRestart);
+  const restartRequired = hasPendingRestart(data);
   const initialLoading = overview.loading && !data;
 
-  const handleChanged = (markedRestart?: boolean) => {
-    if (markedRestart) setLocalRestart(true);
+  const handleChanged = () => {
     overview.refresh();
     status.refresh();
   };
 
   return (
     <div className="flex h-full min-h-[600px] flex-col gap-3 overflow-hidden px-6 py-5">
-      {/* 顶部全局重启与目录异常提示 */}
       {(restartRequired || data?.directory_error || (overview.error && data)) && (
         <div className="flex flex-none flex-col gap-2">
           {restartRequired && (
@@ -171,7 +168,6 @@ export function PluginsPage() {
         </Card>
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-12 gap-4 overflow-hidden">
-          {/* 左栏：能力选用 + 插件目录 */}
           <div className="col-span-5 flex min-h-0 flex-col gap-4 overflow-y-auto pr-1 pb-1">
             <CapabilitiesCard
               overview={data}
@@ -187,7 +183,6 @@ export function PluginsPage() {
             />
           </div>
 
-          {/* 右栏：选中插件详情与共享配置编辑器 */}
           <div className="col-span-7 flex min-h-0 flex-col overflow-y-auto pr-1 pb-1">
             {activePlugin ? (
               <PluginDetailCard
@@ -253,7 +248,7 @@ function CapabilitiesCard({
   overview: PluginsOverview;
   pluginNames: ReadonlyMap<string, string>;
   onRefresh: () => void;
-  onChanged: (restartRequired?: boolean) => void;
+  onChanged: () => void;
 }) {
   const anyRestart = overview.capabilities.some((c) => c.restart_required);
   const anyIssue = overview.capabilities.some(
@@ -311,7 +306,7 @@ function CapabilitySelectionRow({
   capability: CapabilitySummaryView;
   plugins: readonly PluginView[];
   pluginNames: ReadonlyMap<string, string>;
-  onSaved: (restartRequired?: boolean) => void;
+  onSaved: () => void;
 }) {
   const [draft, setDraft] = useState<string[]>(() => [...cap.configured_selection]);
   const save = useAction(api.selectCapabilityPlugins);
@@ -335,7 +330,7 @@ function CapabilitySelectionRow({
         `已保存${cap.name}选用`,
         updated.restart_required ? "变更将在重启工作台后生效" : "已与当前运行配置一致",
       );
-      onSaved(updated.restart_required);
+      onSaved();
     }
   };
 
@@ -366,7 +361,6 @@ function CapabilitySelectionRow({
         </div>
       </div>
 
-      {/* 本次生效 vs 已保存选用对比 */}
       <div className="grid grid-cols-2 gap-2 rounded-md border border-border-soft bg-inset/45 px-2.5 py-2 text-2xs">
         <div className="min-w-0">
           <span className="block text-faint">本次启动生效</span>
@@ -396,7 +390,6 @@ function CapabilitySelectionRow({
         </p>
       )}
 
-      {/* 选择控件：单选 Select / 多选 Checkbox 列表 */}
       {cap.selection === "single" ? (
         <div className="flex items-center gap-2">
           <Select
@@ -650,7 +643,7 @@ function PluginDetailCard({
 }: {
   plugin: PluginView;
   capabilityNames: ReadonlyMap<string, string>;
-  onChanged: (restartRequired?: boolean) => void;
+  onChanged: () => void;
 }) {
   const [stateLabel, stateTone] = PLUGIN_STATE[plugin.state];
   const accentClass =
@@ -681,7 +674,6 @@ function PluginDetailCard({
         }
       />
 
-      {/* 插件元信息、脱敏原因与依赖 */}
       <div className="flex flex-col gap-3 border-b border-border-soft bg-inset/35 px-4 py-3.5">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-2xs">
           <span>
@@ -736,7 +728,6 @@ function PluginDetailCard({
           </div>
         )}
 
-        {/* 单项能力状态列表 */}
         {plugin.capabilities.length > 0 && (
           <div className="flex flex-col gap-1.5">
             <span className="text-2xs font-medium text-faint">声明的能力与兼容状态</span>
@@ -766,7 +757,6 @@ function PluginDetailCard({
         )}
       </div>
 
-      {/* 共享配置表单区 */}
       {plugin.configurable ? (
         <PluginConfigPanel plugin={plugin} onChanged={onChanged} />
       ) : (
@@ -791,7 +781,7 @@ function PluginConfigPanel({
   onChanged,
 }: {
   plugin: PluginView;
-  onChanged: (restartRequired?: boolean) => void;
+  onChanged: () => void;
 }) {
   const poll = usePoll((signal) => api.getPluginConfig(plugin.plugin_id, signal), [plugin.plugin_id], {
     topics: ["status"],
@@ -830,9 +820,9 @@ function PluginConfigPanel({
       key={`${view.plugin_id}:${JSON.stringify(view.values)}:${JSON.stringify(view.secrets)}`}
       plugin={plugin}
       view={view}
-      onUpdated={(next) => {
+      onUpdated={() => {
         poll.refresh();
-        onChanged(next.restart_required);
+        onChanged();
       }}
     />
   );

@@ -195,29 +195,3 @@ class Settings:
             self._save(updated)
             self._capabilities[capability_id] = list(deduped)
             return tuple(deduped)
-
-    def save_plugin_and_single_selection(
-        self,
-        capability_id: str,
-        plugin_id: str | None,
-        values: dict[str, ConfigValue] | None = None,
-    ) -> None:
-        """
-        在一次原子写入中同时保存单选能力选择及对应插件配置。
-
-        :param capability_id: 单选能力标识。
-        :param plugin_id: 选中的插件标识或 None。
-        :param values: 可选的插件配置值字典；仅当 plugin_id 非空且提供时写入。
-        """
-        if plugin_id is not None and (not isinstance(plugin_id, str) or not plugin_id.strip()):
-            raise Rejected(Problem("invalid", "插件标识不能为空"))
-        cleaned = _validate_plugins({plugin_id: dict(values)})[plugin_id] if plugin_id and values is not None else None
-        with self.lock:
-            updated = json.loads(json.dumps(self.document))
-            updated["capabilities"][capability_id] = plugin_id
-            if plugin_id and cleaned is not None:
-                updated["plugins"][plugin_id] = dict(cleaned)
-            self._save(updated)
-            self._capabilities[capability_id] = plugin_id
-            if plugin_id and cleaned is not None:
-                self._plugins[plugin_id] = dict(cleaned)

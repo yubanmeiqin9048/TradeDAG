@@ -5,11 +5,9 @@
 from datetime import date
 from typing import ClassVar
 
-from app.plugin_api import FRAMEWORK_VERSION, ConfigField, ConfigValue, PluginContext
+from app.plugin_api import ConfigField, ConfigValue, PluginContext
 from app.plugin_api import Plugin as BasePlugin
 from app.plugin_api.terminal import (
-    TERMINAL_API_VERSION,
-    TERMINAL_CAPABILITY_ID,
     AccountEvidence,
     ActivityEvidence,
     CommandContext,
@@ -92,8 +90,8 @@ class Plugin(BasePlugin):
     plugin_id = "demo"
     name = "开发示例（不可交易）"
     version = "2.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities: ClassVar[dict[str, int]] = {TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION}
+    framework_version = 1
+    capabilities: ClassVar[dict[str, int]] = {"terminal": 8}
 
     def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
         super().__init__(config, context)
@@ -126,7 +124,7 @@ class Plugin(BasePlugin):
         """
         返回终端能力对象。
         """
-        if capability_id == TERMINAL_CAPABILITY_ID:
+        if capability_id == "terminal":
             return self._terminal
         return None
 

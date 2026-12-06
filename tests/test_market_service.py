@@ -262,7 +262,7 @@ def test_quote_freshness_fixed_prices_and_pre_open_rule() -> None:
     clock = Clock()
     clock.at = START.replace(hour=9, minute=20)
     reader = FakeReader(clock)
-    service = MarketService(clock, reader)
+    service = MarketService(clock, reader, source="test_market")
 
     pre_open = service.quote(STOCK, clock.at + timedelta(minutes=20))
     assert pre_open.open is None and pre_open.previous_close == Decimal(8)
@@ -270,7 +270,11 @@ def test_quote_freshness_fixed_prices_and_pre_open_rule() -> None:
     clock.at = START
     first = service.quote(STOCK, END)
     assert first.open == Decimal("8.08") and first.previous_close == Decimal(8)
-    assert first.stamp.source == "eltdx" and first.book_stamp is not None and first.book_stamp.source == "eltdx"
+    assert (
+        first.stamp.source == "test_market"
+        and first.book_stamp is not None
+        and first.book_stamp.source == "test_market"
+    )
 
     clock.at += timedelta(seconds=5)
     assert service.quote(STOCK, END) is first

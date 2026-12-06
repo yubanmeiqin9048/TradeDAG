@@ -864,6 +864,17 @@ class PluginManager:
         返回多选能力当前激活的 `{plugin_id: 受管包装值}` 映射，保留选择顺序。
         """
         entries = self._attached.get(capability_id, {})
+        active = self._active_selections.get(capability_id)
+        if isinstance(active, tuple):
+            ordered: dict[str, Any] = {}
+            for plugin_id in active:
+                wrapper = entries.get(plugin_id)
+                if wrapper is not None:
+                    ordered[plugin_id] = wrapper.value
+            for plugin_id, wrapper in entries.items():
+                if plugin_id not in ordered:
+                    ordered[plugin_id] = wrapper.value
+            return ordered
         return {plugin_id: wrapper.value for plugin_id, wrapper in entries.items()}
 
     def config_digest(self, plugin_id: str) -> str | None:
@@ -981,30 +992,33 @@ class PluginManager:
         defaults = {field.key: field.default for field in record.fields if field.default is not None}
         return defaults | dict(raw)
 
+    def _selection_pair(self, spec: CapabilitySpec[Any]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        if spec.selection == "single":
+            active = self._active_selections.get(spec.capability_id)
+            active_ids: tuple[str, ...] = (active,) if isinstance(active, str) else ()
+            configured = self.settings.single_selection(spec.capability_id)
+            configured_ids: tuple[str, ...] = (configured,) if configured is not None else ()
+            return active_ids, configured_ids
+        active_multi = self._active_selections.get(spec.capability_id, ())
+        active_ids = active_multi if isinstance(active_multi, tuple) else ()
+        return active_ids, self.settings.multiple_selection(spec.capability_id)
+
+    def _config_changed(self, plugin_id: str) -> bool:
+        saved = self._effective_config(plugin_id, self.settings.plugin_config(plugin_id))
+        active_cfg = self._effective_config(plugin_id, self._active_configs.get(plugin_id, {}))
+        return saved != active_cfg
+
     def plugin_restart_required(self, plugin_id: str) -> bool:
         """
         判断指定插件的选用状态或已保存配置是否相对本次启动发生变化，需要重启生效。
         """
         for spec in self.capabilities.all():
-            if spec.selection == "single":
-                active_ids: tuple[str, ...] = (
-                    (active,) if isinstance(active := self._active_selections.get(spec.capability_id), str) else ()
-                )
-                configured = self.settings.single_selection(spec.capability_id)
-                configured_ids: tuple[str, ...] = (configured,) if configured is not None else ()
-            else:
-                active_multi = self._active_selections.get(spec.capability_id, ())
-                active_ids = active_multi if isinstance(active_multi, tuple) else ()
-                configured_ids = self.settings.multiple_selection(spec.capability_id)
+            active_ids, configured_ids = self._selection_pair(spec)
             in_active = plugin_id in active_ids
-            in_configured = plugin_id in configured_ids
-            if in_active != in_configured:
+            if in_active != (plugin_id in configured_ids):
                 return True
-            if in_active:
-                saved = self._effective_config(plugin_id, self.settings.plugin_config(plugin_id))
-                active_cfg = self._effective_config(plugin_id, self._active_configs.get(plugin_id, {}))
-                if saved != active_cfg:
-                    return True
+            if in_active and self._config_changed(plugin_id):
+                return True
         return False
 
     def capability_restart_required(self, capability_id: str) -> bool:
@@ -1014,23 +1028,10 @@ class PluginManager:
         spec = self.capabilities.get(capability_id)
         if spec is None:
             return False
-        if spec.selection == "single":
-            current = self.settings.single_selection(capability_id)
-            active = self._active_selections.get(capability_id)
-            if current != active:
-                return True
-            ids: tuple[str, ...] = (current,) if isinstance(current, str) else ()
-        else:
-            current_multi = self.settings.multiple_selection(capability_id)
-            if current_multi != self._active_selections.get(capability_id, ()):
-                return True
-            ids = current_multi
-        for plugin_id in ids:
-            saved = self._effective_config(plugin_id, self.settings.plugin_config(plugin_id))
-            active_cfg = self._effective_config(plugin_id, self._active_configs.get(plugin_id, {}))
-            if saved != active_cfg:
-                return True
-        return False
+        active_ids, configured_ids = self._selection_pair(spec)
+        if configured_ids != active_ids:
+            return True
+        return any(self._config_changed(plugin_id) for plugin_id in configured_ids)
 
     def restart_required(self) -> bool:
         """

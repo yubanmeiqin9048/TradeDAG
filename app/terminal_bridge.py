@@ -3,7 +3,7 @@
 """
 
 from app.plugin_api import Problem, Rejected
-from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID, TerminalSession
+from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import PluginManager
 from execution_rules.terminal import WorkbenchTerminal
 from management.workbench_forms import ServiceStatus, TerminalRuntimeView
@@ -20,12 +20,6 @@ class TerminalBridge:
         session = manager.single_capability(TERMINAL_CAPABILITY_ID)
         if session is not None:
             self.terminal.session = session
-
-    def attach(self, session: TerminalSession | None) -> None:
-        """
-        显式绑定或清空当前终端会话。
-        """
-        self.terminal.session = session
 
     def require_active_configuration(self) -> None:
         """

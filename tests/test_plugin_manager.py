@@ -763,3 +763,71 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
     assert close_done.is_set()
     assert stop_seen.is_set()
     assert events == ["init", "start", "in_flight_finished", "close"]
+
+
+def test_multiple_capabilities_preserves_configured_selection_order() -> None:
+    from datetime import date, datetime
+
+    from app.plugin_api.sources import (
+        SOURCES_CAPABILITY_ID,
+        ObservedMember,
+        SourceObservation,
+        SourcesCapability,
+        SourceStrategy,
+        StopSignal,
+    )
+
+    class _StubSource(SourcesCapability):
+        def __init__(self, tag: str) -> None:
+            self.tag = tag
+
+        def strategies(self) -> tuple[SourceStrategy, ...]:
+            return (SourceStrategy(self.tag, self.tag),)
+
+        def read(
+            self,
+            strategy_id: str,
+            trading_date: date,
+            deadline: datetime,
+            *,
+            observed: tuple[ObservedMember, ...] = (),
+            stop: StopSignal | None = None,
+        ) -> SourceObservation:
+            return SourceObservation("complete", members=())
+
+    def _make_source_plugin(pid: str) -> type[Plugin]:
+        class _SourcePlugin(Plugin):
+            plugin_id = pid
+            name = pid
+            version = "1.0.0"
+            framework_version = 1
+            capabilities: ClassVar[dict[str, int]] = {"sources": 1}
+
+            @classmethod
+            def config_fields(cls) -> tuple[ConfigField, ...]:
+                return ()
+
+            @classmethod
+            def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+                return dict(config)
+
+            def start(self) -> None:
+                self._cap = _StubSource(pid)
+
+            def capability(self, capability_id: str) -> object | None:
+                return self._cap if capability_id == "sources" else None
+
+            def close(self) -> None:
+                return None
+
+        return _SourcePlugin
+
+    plugin_a = _make_source_plugin("a_src")
+    plugin_z = _make_source_plugin("z_src")
+    settings = _MemorySettings(multiples={SOURCES_CAPABILITY_ID: ("z_src", "a_src")})
+    manager = PluginManager(settings, SystemClock(), plugins=(plugin_a, plugin_z))
+    try:
+        attached = manager.multiple_capabilities(SOURCES_CAPABILITY_ID)
+        assert list(attached.keys()) == ["z_src", "a_src"]
+    finally:
+        manager.close()
