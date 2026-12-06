@@ -206,3 +206,96 @@ def test_gushi_redacts_secrets_and_defers_retry_to_source_interval(kind, expecte
     result = source.candidates("auction_long", START.date(), END)
     assert result.status == "pending" and result.problem.code == expected and len(calls) == 1
     assert "credential-not-for-logs" not in str(result.problem) + caplog.text
+
+
+def test_gushi_raw_reader_enforces_batched_window_without_database():
+    from market.gushi_source import GushiSourceReader
+    from market.source_reader import ObservedMember
+
+    clock = Clock()
+    responses = [payload(["000001"]), payload(["000001"]), payload(), payload(["000001", "000002"]), payload()]
+    calls = []
+
+    def send(_):
+        calls.append(clock.now())
+        return httpx2.Response(200, json=responses.pop(0))
+
+    reader = GushiSourceReader(clock, token="private", transport=httpx2.MockTransport(send))
+    try:
+        assert len(reader.strategies()) == 5 and not calls
+        day_end = END + timedelta(hours=12)
+
+        clock.at = START - timedelta(seconds=30)
+        before = reader.read("auction_long", START.date(), day_end)
+        assert before.status == "pending" and before.received_at is None
+        assert before.next_check_at == START and before.cutoff == END and not calls
+
+        clock.at = START
+        batch1 = reader.read("auction_long", START.date(), day_end)
+        assert batch1.status == "pending" and batch1.members == (STOCK,)
+        assert batch1.cutoff == END and batch1.next_check_at == START + timedelta(seconds=10)
+        assert batch1.replace is False
+
+        observed = (ObservedMember(STOCK, START, "样本"),)
+        clock.at = START + timedelta(seconds=10)
+        same = reader.read("auction_long", START.date(), day_end, observed=observed)
+        assert same.status == "pending" and same.replace is False
+
+        clock.at = START + timedelta(seconds=20)
+        empty_mid = reader.read("auction_long", START.date(), day_end, observed=observed)
+        assert empty_mid.status == "pending" and empty_mid.members == () and empty_mid.replace is False
+
+        clock.at = START + timedelta(seconds=30)
+        batch2 = reader.read("auction_long", START.date(), day_end, observed=observed)
+        assert batch2.status == "complete" and batch2.members == (STOCK, Security("SZ", "000002"))
+        assert batch2.cutoff == END and batch2.replace is False
+
+        clock.at = END
+        after = reader.read("auction_long", START.date(), day_end, observed=observed)
+        assert after.status == "complete" and after.members == ()
+        assert after.cutoff is None and after.replace is True
+        assert len(calls) == 5
+    finally:
+        reader.close()
+
+
+def test_gushi_raw_reader_rejects_missing_token_without_sending_request():
+    from market.gushi_source import GushiSourceReader
+
+    clock = Clock()
+    clock.at = END
+    reader = GushiSourceReader(clock, token="", transport=httpx2.MockTransport(lambda _: pytest.fail("无凭据不联网")))
+    try:
+        with pytest.raises(Rejected) as exc:
+            reader.read("auction_long", START.date(), END + timedelta(minutes=1))
+        assert exc.value.problem.code == "read_failed"
+    finally:
+        reader.close()
+
+
+@pytest.mark.parametrize("change", ["token", "endpoint"])
+def test_gushi_sources_isolates_snapshots_by_token_and_endpoint(source_factory, change):
+    clock = Clock()
+    clock.at = END
+    first = source_factory(
+        clock,
+        token="private",
+        endpoint="https://example.invalid/",
+        transport=httpx2.MockTransport(lambda _: httpx2.Response(200, json=payload(["000001"]))),
+    )
+    initial = first.candidates("auction_long", START.date(), END + timedelta(minutes=1))
+    calls = []
+
+    def send(request):
+        calls.append(request)
+        return httpx2.Response(200, json=payload(["000002"]))
+
+    other = source_factory(
+        clock,
+        token="other" if change == "token" else "private",
+        endpoint="https://other.invalid/" if change == "endpoint" else "https://example.invalid/",
+        transport=httpx2.MockTransport(send),
+    )
+    second = other.candidates("auction_long", START.date(), END + timedelta(minutes=1))
+    assert second.status == "ready" and second.members == (Security("SZ", "000002"),)
+    assert second.snapshot_id != initial.snapshot_id and len(calls) == 1

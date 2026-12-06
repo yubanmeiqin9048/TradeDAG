@@ -8,24 +8,15 @@ from sqlite3 import Connection
 
 from pydantic import TypeAdapter
 
-from contracts.common import Problem, Security
+from contracts.common import Problem
 
-
-@dataclass(frozen=True)
-class ObservedMember:
-    """
-    来源累计的一只证券及其最初成功接收时刻；重复读取不改写首次时间。
-    """
-
-    security: Security
-    first_seen_at: datetime
-    name: str | None = None
+from .source_reader import ObservedMember
 
 
 @dataclass(frozen=True)
 class Publication:
     """
-    完成时分配快照身份；失败保留已有成员，next_read_at 限制重试频率。
+    完成时分配快照身份；失败保留已有成员，next_read_at 限制重试频率，cutoff 记录尚未结束的来源发布截止时刻。
     """
 
     members: tuple[ObservedMember, ...]
@@ -33,6 +24,7 @@ class Publication:
     next_read_at: datetime
     snapshot_id: str | None = None
     problem: Problem | None = None
+    cutoff: datetime | None = None
 
 
 _PUBLICATION = TypeAdapter(Publication)
