@@ -406,3 +406,92 @@ def test_delisting_quote_remains_available_but_cannot_price_orders(name: str) ->
             price_at(STOCK, TradeRule(1, pricing), quote, facts, clock.now())
         assert exc.value.problem.code == "invalid"
     assert client.codes.list.call_count == 2
+
+
+def test_cache_hits_bypass_request_slot_and_reuse_single_worker_thread() -> None:
+    from threading import Event, Thread, get_ident
+
+    from contracts.common import Security
+    from contracts.data import InputSpec
+    from tests.test_workbench_history import bar
+
+    client = sdk()
+    clock = Clock()
+    client.quotes.legacy.return_value = [record(trading_status_raw=0)]
+    client.corporate.finance_batch.return_value = Row(records=[record(circulating_shares=120000, total_shares=200000)])
+    client.bars.get.return_value = Row(exchange="sz", code="000001", bars=[bar(START - timedelta(days=1))])
+    market = EltdxMarket(clock, client=client)
+    spec = InputSpec("day", "none", False, 1)
+
+    quote = market.quote(STOCK, END)
+    facts = market.facts(STOCK, END)
+    many_facts = market.facts_many((STOCK,), END, fields=("name", "circulating_shares"))
+    history = market.history(STOCK, spec, START, END)
+
+    seen_threads: list[int] = []
+    entered, release = Event(), Event()
+    other = Security("SZ", "000002")
+
+    def slow_snapshots(codes, **kwargs):
+        seen_threads.append(get_ident())
+        if codes == ["sz000002"]:
+            entered.set()
+            assert release.wait(2)
+            return [Row(exchange="sz", code="000002", market_id=0, last_price=9, pre_close_price=8, open_price=8)]
+        return [record(last_price=8.4, pre_close_price=8, open_price=8.08)]
+
+    client.quotes.get_snapshots.side_effect = slow_snapshots
+    holder = Thread(target=lambda: market.quote_many((other,), END, fields=("last",)))
+    holder.start()
+    try:
+        assert entered.wait(2)
+        assert market.quote(STOCK, END) is quote
+        assert market.quote_many((STOCK,), END, fields=("last",))[STOCK] is quote
+        assert market.facts(STOCK, END) is facts
+        assert market.facts_many((STOCK,), END, fields=("name", "circulating_shares")) == many_facts
+        assert market.history(STOCK, spec, START, END) is history
+    finally:
+        release.set()
+        holder.join(timeout=2)
+
+    clock.at += timedelta(seconds=6)
+    market.quote_many((STOCK,), END, fields=("last",))
+    assert len(seen_threads) == 2 and seen_threads[0] == seen_threads[1]
+    market.drain()
+    assert market._slot._worker is None
+
+
+def test_budget_socket_reuses_connection_and_reconnects_only_on_transport_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import market.requests as req
+
+    resolved: list[tuple[str, ...]] = []
+    created: list[Mock] = []
+
+    def fake_resolve(hosts):
+        resolved.append(tuple(hosts))
+        return [Row(address="127.0.0.1", port=7709)]
+
+    def fake_transport(*, hosts, timeout, heartbeat_interval):
+        assert hosts == ["127.0.0.1:7709"] and timeout == 4.0 and heartbeat_interval is None
+        sock = Mock()
+        sock.execute.return_value = "ok"
+        created.append(sock)
+        return sock
+
+    monkeypatch.setattr(req, "resolve_hosts", fake_resolve)
+    monkeypatch.setattr(req, "SocketTransport", fake_transport)
+
+    socket = req._BudgetSocket("127.0.0.1:7709")
+    assert socket.execute(1) == "ok"
+    assert socket.execute(2) == "ok"
+    assert len(resolved) == 1 and len(created) == 1
+    created[0].close.assert_not_called()
+
+    created[0].execute.side_effect = OSError("broken pipe")
+    with pytest.raises(OSError):
+        socket.execute(3)
+    created[0].close.assert_called_once()
+    assert socket.execute(4) == "ok"
+    assert len(resolved) == 2 and len(created) == 2

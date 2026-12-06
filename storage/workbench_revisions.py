@@ -23,7 +23,6 @@ TABLE_TOPICS: dict[str, tuple[ChangeTopic, ...]] = {
     "wb_fee_rule": ("account",),
     "wb_account": ("account",),
     "wb_account_baseline": ("account",),
-    "wb_account_resource_basis": ("account",),
     "wb_difference": ("account",),
     "wb_allocation": ("account",),
     "wb_external_cash": ("account",),

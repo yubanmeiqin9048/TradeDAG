@@ -33,7 +33,6 @@ from app.terminal_api.plugin import (
     OrderRequest,
     QueryEvidence,
     ReconciliationEvidence,
-    ResourceScope,
     TerminalSession,
 )
 from contracts.common import Clock, Problem, Rejected, Security
@@ -128,24 +127,12 @@ class WorkbenchTerminal:
                 )
             }
 
-    def reconciliation(
-        self,
-        start: date,
-        end: date,
-        deadline: datetime,
-        *,
-        scope: ResourceScope | None = None,
-        activity: ActivityEvidence | None = None,
-    ) -> ReconciliationEvidence:
+    def reconciliation(self, start: date, end: date, deadline: datetime) -> ReconciliationEvidence:
         """
-        以一个终端调用取得完整或按需核对证据，身份或日期核验失败时拒绝整轮。
+        以一个终端调用取得完整核对证据，身份或日期核验失败时拒绝整轮。
         """
         try:
             session, call = self._session(), self._call(deadline, read_only=True)
-            if activity is not None:
-                return session.reconciliation_from_activity(activity, call)
-            if scope is not None:
-                return session.resources(start, end, scope, call)
             return session.reconciliation(start, end, call)
         except AccountIdentityError as exc:
             self.observation = (self.clock.now(), False)

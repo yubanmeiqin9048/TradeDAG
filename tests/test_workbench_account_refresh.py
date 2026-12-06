@@ -21,7 +21,6 @@ from app.terminal_api.plugin import (
     OrderFreeze,
     OrderRequest,
     ReconciliationEvidence,
-    ResourceScope,
 )
 from contracts.ledger import AccountReconciliation
 from execution_rules import collection
@@ -601,15 +600,15 @@ def test_cash_deficit_with_manual_buy_rolls_back_and_recovers_after_exact_defici
         assert scene.call("GET", "account/external-trades")["total"] == 1
 
 
-@pytest.mark.parametrize(("measured_cash", "escalates"), [(Decimal("62000.03"), False), (Decimal("2999.98"), True)])
-def test_scoped_cash_check_syncs_non_deficit_and_escalates_on_deficit(
-    tmp_path: Path, measured_cash: Decimal, escalates: bool
+@pytest.mark.parametrize(("measured_cash", "deficit"), [(Decimal("62000.03"), False), (Decimal("2999.98"), True)])
+def test_rejection_full_reconciliation_syncs_non_deficit_and_blocks_deficit(
+    tmp_path: Path, measured_cash: Decimal, deficit: bool
 ) -> None:
     scene = Scene(tmp_path / "live")
     scene.auction_codes = ["000001"]
     reads: list[str] = []
 
-    class ScopedPlugin(OfflinePlugin):
+    class RecordingPlugin(OfflinePlugin):
         def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
             super().__init__(config, clock, control=scene.window)
 
@@ -618,24 +617,11 @@ def test_scoped_cash_check_syncs_non_deficit_and_escalates_on_deficit(
             reference = ExternalOrderReference(self.account_id, request.order_date, "0007")
             return SendEvidence(SendStatus.REJECTED, reference, "券商证实可用资金不足", resource_rejected=True)
 
-        def resources(
-            self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
-        ) -> ReconciliationEvidence:
-            assert scope == "cash"
-            reads.append("现金补查")
-            return super().resources(start_date, end_date, scope, context)
-
         def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
             reads.append("完整核对")
             return super().reconciliation(start_date, end_date, context)
 
-        def reconciliation_from_activity(
-            self, activity: ActivityEvidence, context: CommandContext
-        ) -> ReconciliationEvidence:
-            reads.append("活动升级")
-            return super().reconciliation_from_activity(activity, context)
-
-    scene.plugin = ScopedPlugin
+    scene.plugin = RecordingPlugin
     with scene.open():
         unit = scene.setup_unit("补查同步", 3000)
         scene.clock.at += timedelta(seconds=1)
@@ -645,10 +631,10 @@ def test_scoped_cash_check_syncs_non_deficit_and_escalates_on_deficit(
         reads.clear()
         order = scene.call("POST", f"plans/{plan['plan_id']}/confirm")
         assert order["reconciliation"] == "reconciled"
-        assert reads == (["现金补查", "活动升级"] if escalates else ["现金补查"])
+        assert reads == ["完整核对"]
         assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == Decimal(3000)
         resources = scene.call("GET", "account/resources")
-        if escalates:
+        if deficit:
             assert resources["available_cash"] is None
             assert [item["scope"] for item in resources["issues"]] == ["cash"]
         else:
@@ -688,27 +674,21 @@ def test_default_collection_budget_covers_history_months(tmp_path: Path, months:
         assert budgets == [expected_budget]
 
 
-def test_escalation_keeps_fixed_plan_deadline(tmp_path: Path) -> None:
+def test_demand_reconciliation_keeps_fixed_plan_deadline(tmp_path: Path) -> None:
     scene = DemandScene(tmp_path / "live")
     budgets: list[float] = []
+    delay = False
 
     class BudgetPlugin(OfflinePlugin):
         def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
             super().__init__(config, clock, control=scene.window)
 
-        def resources(
-            self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
-        ) -> ReconciliationEvidence:
-            budgets.append(context.remaining())
-            return super().resources(start_date, end_date, scope, context)
-
-        def reconciliation_from_activity(
-            self, activity: ActivityEvidence, context: CommandContext
-        ) -> ReconciliationEvidence:
-            budgets.append(context.remaining())
-            scene.clock.at += timedelta(seconds=4)
-            context.check()
-            return super().reconciliation_from_activity(activity, context)
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            if delay:
+                budgets.append(context.remaining())
+                scene.clock.at += timedelta(seconds=4)
+                context.check()
+            return super().reconciliation(start_date, end_date, context)
 
     scene.plugin = BudgetPlugin
     with scene.open():
@@ -717,10 +697,11 @@ def test_escalation_keeps_fixed_plan_deadline(tmp_path: Path) -> None:
         scene.call("POST", f"plans/{first['plan_id']}/confirm")
         scene.clock.at = datetime.fromisoformat(second["deadline"]) - timedelta(seconds=3)
         scene.window.available_cash = Decimal(2000)
+        delay = True
         path = f"plans/{second['plan_id']}"
         response = scene.http.post(path + "/confirm", headers={"Idempotency-Key": "deadline-not-extended"})
         assert not response.is_success
-        assert budgets == [3, 3]
+        assert budgets == [3]
         assert scene.call("GET", path)["deadline"] == second["deadline"]
         assert len(scene.window.commands) == 1
         assert Decimal(scene.call("GET", "account/unassigned")["cash"]) == Decimal(57000)

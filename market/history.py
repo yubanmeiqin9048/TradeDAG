@@ -74,6 +74,26 @@ class SeriesReader:
             4096, max_weight=cache_bytes // 4, weight=lambda item: 512 + len(item[1].bars) * 1024
         )
 
+    def cached(self, security: Security, spec: InputSpec, as_of: datetime) -> History | None:
+        """
+        查询当日有效缓存；命中时返回符合调用方窗口的副本，未命中返回 None。
+        """
+        symbol(security)
+        as_of = as_of.astimezone(BEIJING)
+        bucket, active = _cutoff(as_of, spec)
+        scope = replace(spec, window=0)
+        key = (security, scope, as_of.date(), bucket, active)
+        found = self._ranges.get(key)
+        day = self._clock.now().astimezone(BEIJING).date()
+        if (
+            found
+            and len(found.bars) >= spec.window
+            and found.stamp.trading_date == day
+            and (not active or fresh(self._clock, found.stamp))
+        ):
+            return found if found.spec == spec else replace(found, spec=spec, bars=found.bars[-spec.window :])
+        return None
+
     def collect(self, security: Security, spec: InputSpec, as_of: datetime, refresh: bool, budget: Budget) -> History:
         """
         按 SDK 开始时间请求；只有实际空页表示取尽。进行中的记录不当作完成历史。
@@ -81,19 +101,11 @@ class SeriesReader:
         code = symbol(security)
         as_of = as_of.astimezone(BEIJING)
         bucket, active = _cutoff(as_of, spec)
-        # 同口径、同截止桶只保存最大已读窗口；交付时仍使用调用方原来的 InputSpec。
         scope = replace(spec, window=0)
         key = (security, scope, as_of.date(), bucket, active)
-        cached = self._ranges.get(key)
         day = self._clock.now().astimezone(BEIJING).date()
-        if (
-            not refresh
-            and cached
-            and len(cached.bars) >= spec.window
-            and cached.stamp.trading_date == day
-            and (not active or fresh(self._clock, cached.stamp))
-        ):
-            return cached if cached.spec == spec else replace(cached, spec=spec, bars=cached.bars[-spec.window :])
+        if not refresh and (found := self.cached(security, spec, as_of)) is not None:
+            return found
         prefix: tuple[Bar, ...] = ()
         boundary = None
         target = spec.window

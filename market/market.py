@@ -96,6 +96,50 @@ class EltdxMarket(XshgCalendar):
         self._named_facts = Cache[Security, SecurityFacts](2048)
         self._fixed = Cache[tuple[Security, date], Prices]()
 
+    def _ensure_deadline(self, deadline: datetime) -> None:
+        if deadline <= self.clock.now():
+            raise Rejected(Problem("timeout", "数据读取已截止。"))
+
+    def _cached_quotes(
+        self, securities: tuple[Security, ...], limits: bool
+    ) -> tuple[dict[Security, Quote | Problem], list[Security]]:
+        result: dict[Security, Quote | Problem] = {}
+        needed: list[Security] = []
+        for security in securities:
+            cached = self._quotes.get(security)
+            if cached is None or not fresh(self.clock, cached.stamp):
+                cached = self._factor_quotes.get((security, limits))
+            if cached is not None and fresh(self.clock, cached.stamp):
+                result[security] = cached
+            else:
+                needed.append(security)
+        return result, needed
+
+    def _cached_facts(
+        self, securities: tuple[Security, ...], *, financial: bool, need_name: bool
+    ) -> dict[Security, SecurityFacts | Problem] | None:
+        day = self.clock.now().astimezone(BEIJING).date()
+        result: dict[Security, SecurityFacts | Problem] = {}
+        for security in securities:
+            if financial:
+                prior = self._financial_facts.get(security)
+                if prior is None or prior.finance_stamp is None or prior.finance_stamp.trading_date != day:
+                    return None
+                facts = prior
+            else:
+                facts = SecurityFacts(security, stamp(self.clock), None, None, None, None)
+            if need_name:
+                named = self._named_facts.get(security)
+                if named is None or named.stamp.trading_date != day:
+                    return None
+                facts = (
+                    replace(facts, stamp=named.stamp, name=named.name, ordinary_a_share=named.ordinary_a_share)
+                    if financial
+                    else named
+                )
+            result[security] = facts
+        return result
+
     def quote_many(
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
     ) -> dict[Security, Quote | Problem]:
@@ -106,20 +150,17 @@ class EltdxMarket(XshgCalendar):
         securities = tuple(dict.fromkeys(securities))
         for security in securities:
             symbol(security)
+        if not securities:
+            return {}
+        self._ensure_deadline(deadline)
         limits = "upper_limit" in fields
+        cached_result, missing = self._cached_quotes(securities, limits)
+        if not missing:
+            return cached_result
 
         def collect(budget: Budget) -> dict[Security, Quote | Problem]:
             day = self.clock.now().astimezone(BEIJING).date()
-            result: dict[Security, Quote | Problem] = {}
-            needed = []
-            for security in securities:
-                cached = self._quotes.get(security)
-                if cached is None or not fresh(self.clock, cached.stamp):
-                    cached = self._factor_quotes.get((security, limits))
-                if cached is not None and fresh(self.clock, cached.stamp):
-                    result[security] = cached
-                else:
-                    needed.append(security)
+            result, needed = self._cached_quotes(securities, limits)
             for offset in range(0, len(needed), 80):
                 batch = tuple(needed[offset : offset + 80])
                 names = {security: self._quote_name(security, day, budget) for security in batch} if limits else {}
@@ -141,7 +182,7 @@ class EltdxMarket(XshgCalendar):
                     result[security] = Problem("expired", "批量读取完成时该证券报价已过期。", subject=security)
             return result
 
-        return self._slot.run(deadline, collect) if securities else {}
+        return self._slot.run(deadline, collect)
 
     def facts_many(
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
@@ -152,7 +193,13 @@ class EltdxMarket(XshgCalendar):
         securities = tuple(dict.fromkeys(securities))
         for security in securities:
             symbol(security)
+        if not securities:
+            return {}
+        self._ensure_deadline(deadline)
         financial = bool(set(fields) & _FINANCE_FIELDS)
+        need_name = "name" in fields
+        if (cached := self._cached_facts(securities, financial=financial, need_name=need_name)) is not None:
+            return cached
 
         def collect(budget: Budget) -> dict[Security, SecurityFacts | Problem]:
             day = self.clock.now().astimezone(BEIJING).date()
@@ -191,7 +238,7 @@ class EltdxMarket(XshgCalendar):
                     )
                     self._financial_facts.put(security, facts)
                     result[security] = facts
-            if "name" in fields:
+            if need_name:
                 for security, facts in result.items():
                     if isinstance(facts, SecurityFacts):
                         named = self._named_facts.get(security)
@@ -206,7 +253,7 @@ class EltdxMarket(XshgCalendar):
                         )
             return result
 
-        return self._slot.run(deadline, collect) if securities else {}
+        return self._slot.run(deadline, collect)
 
     def _quote_name(
         self, security: Security, day: date, budget: Budget
@@ -280,6 +327,10 @@ class EltdxMarket(XshgCalendar):
         """
         读取实际窗口；refresh 强制重新固定全部所需记录，不改变已交付输入。
         """
+        symbol(security)
+        self._ensure_deadline(deadline)
+        if not refresh and (cached := self._history.cached(security, spec, as_of)) is not None:
+            return cached
 
         def collect(budget: Budget) -> History:
             return self._history.collect(security, spec, as_of, refresh, budget)
@@ -337,6 +388,11 @@ class EltdxMarket(XshgCalendar):
         财务事实当日缓存，缺记录或未知字段不补零；失败保留原有中文脱敏错误语义。
         """
         code = symbol(security)
+        self._ensure_deadline(deadline)
+        if not financial:
+            cached = self._facts.get(security)
+            if cached and fresh(self.clock, cached.stamp):
+                return cached
 
         def collect(budget: Budget) -> SecurityFacts:
             cached = self._facts.get(security)
@@ -377,6 +433,10 @@ class EltdxMarket(XshgCalendar):
         快照及五档分别留据，均未超过五秒才可复用；实际开盘与昨收按当日固定。
         """
         code = symbol(security)
+        self._ensure_deadline(deadline)
+        cached = self._quotes.get(security)
+        if cached and cached.book_stamp and fresh(self.clock, cached.stamp) and fresh(self.clock, cached.book_stamp):
+            return cached
 
         def collect(budget: Budget) -> Quote:
             cached = self._quotes.get(security)

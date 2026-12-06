@@ -4,8 +4,8 @@
 
 from collections.abc import Callable
 from concurrent.futures import Future
-from contextvars import ContextVar
 from datetime import datetime
+from queue import Queue
 from threading import Lock, Thread
 from typing import Any
 
@@ -63,43 +63,42 @@ class Budget:
         raise AssertionError
 
 
-_active_budget = ContextVar[Budget]("workbench_request_budget")
+_REQUEST_TIMEOUT = 4.0
 
 
 class _BudgetSocket:
     """
-    通过 SDK 的 Transport 接口适配截止时间；地址解析与原生命令都在同一请求槽内。
+    复用固定超时的原生连接；仅在未建连或传输异常时重连，不因剩余预算缩短主动拆链重做 DNS。
     """
 
     def __init__(self, server: str) -> None:
         self._hosts = (server,) if server else DEFAULT_HOSTS
         self._socket: SocketTransport | None = None
-        self._timeout = 0.0
 
     def _for_request(self) -> SocketTransport:
-        budget = _active_budget.get()
-        if budget.remaining() >= 4 and self._timeout == 4 and self._socket is not None:
+        if self._socket is not None:
             return self._socket
-        self.close()
         endpoints = resolve_hosts(self._hosts)
-        # 仅交付数字地址：SDK 对数字地址不再做 DNS，创建引擎时使用解析后的剩余秒数。
         addresses = [f"[{e.address}]:{e.port}" if ":" in e.address else f"{e.address}:{e.port}" for e in endpoints]
         if not addresses:
             raise ValueError("未解析到行情地址。")
-        self._timeout = min(4.0, budget.remaining())
-        self._socket = SocketTransport(hosts=addresses, timeout=self._timeout, heartbeat_interval=None)
+        self._socket = SocketTransport(hosts=addresses, timeout=_REQUEST_TIMEOUT, heartbeat_interval=None)
         return self._socket
 
     def execute(self, command: int, payload: dict[str, Any] | None = None) -> Any:
         socket = self._for_request()
         try:
             return socket.execute(command, payload)
-        finally:
-            if self._timeout < 4:
-                self.close()
+        except (TransportError, OSError):
+            self.close()
+            raise
 
     def connect(self) -> None:
-        self._for_request().connect()
+        try:
+            self._for_request().connect()
+        except (TransportError, OSError):
+            self.close()
+            raise
 
     def close(self) -> None:
         if self._socket is not None:
@@ -107,7 +106,11 @@ class _BudgetSocket:
             self._socket = None
 
     def request(self, command: str) -> str:
-        return self._for_request().request(command)
+        try:
+            return self._for_request().request(command)
+        except (TransportError, OSError):
+            self.close()
+            raise
 
     def poll_push(self, timeout: float | None = 0.0, *, parse: bool = False) -> Any:
         return self._socket.poll_push(timeout, parse=parse) if self._socket is not None else None
@@ -115,39 +118,26 @@ class _BudgetSocket:
 
 def native_client(server: str) -> TdxClient:
     """
-    创建按请求预算传输的行情客户端；不探测主机、不启动心跳。
+    创建复用长连接的行情客户端；不探测主机、不启动心跳。
     """
     return TdxClient(transport=_BudgetSocket(server), probe_hosts=False, heartbeat_interval=None)
 
 
 class RequestSlot:
     """
-    仅给已取得槽的工作启动线程；未获准的调用不排入后台任务队列。
+    复用单一常驻工作线程串行执行实际网络读取；未获准的调用不排入后台队列。
     """
 
     def __init__(self, clock: Clock) -> None:
         self.clock = clock
         self._slot = Lock()
+        self._queue: Queue[tuple[Budget, Callable[[Budget], Any], Future[Any]] | None] = Queue(maxsize=1)
+        self._worker: Thread | None = None
         self.observation: tuple[datetime, bool] | None = None
 
-    def drain(self) -> None:
-        """
-        宿主停止接收后等待实际传输退出，而非仅等待调用方超时。
-        """
-        with self._slot:
-            pass
-
-    def run[T](self, deadline: datetime, operation: Callable[[Budget], T], *, seconds: float = 15) -> T:
-        """
-        有限等待；只有实际工作退出才释放槽，调用方停止等待后迟到的返回值不交付。
-        """
-        budget = Budget(self.clock, deadline, seconds)
-        if not self._slot.acquire(timeout=budget.remaining()):
-            raise _timeout()
-        done: Future[T] = Future()
-
-        def work() -> None:
-            token = _active_budget.set(budget)
+    def _loop(self) -> None:
+        while (item := self._queue.get()) is not None:
+            budget, operation, done = item
             try:
                 value = operation(budget)
                 self.observation = (self.clock.now(), True)
@@ -159,11 +149,42 @@ class RequestSlot:
                 self.observation = (self.clock.now(), False)
                 done.set_exception(Rejected(Problem("read_failed", "上游响应无法读取。")))
             finally:
-                _active_budget.reset(token)
                 self._slot.release()
 
-        Thread(target=work, daemon=True).start()
+    def drain(self) -> None:
+        """
+        宿主停止接收后等待实际传输退出并回收工作线程，而非仅等待调用方超时。
+        """
+        with self._slot:
+            worker = self._worker
+            if worker is not None:
+                self._queue.put(None)
+                self._worker = None
+        if worker is not None:
+            worker.join()
+
+    def run[T](self, deadline: datetime, operation: Callable[[Budget], T], *, seconds: float = 15) -> T:
+        """
+        有限等待；只有实际工作退出才释放槽，调用方停止等待后迟到的返回值不交付。
+        """
+        budget = Budget(self.clock, deadline, seconds)
+        if not self._slot.acquire(timeout=budget.remaining()):
+            raise _timeout()
+        submitted = False
         try:
-            return done.result(timeout=budget.remaining())
+            wait = budget.remaining()
+            if self._worker is None:
+                self._worker = Thread(target=self._loop, name="market-request", daemon=True)
+                self._worker.start()
+            done: Future[T] = Future()
+            self._queue.put((budget, operation, done))
+            submitted = True
+        finally:
+            if not submitted:
+                self._slot.release()
+        try:
+            value = done.result(timeout=wait)
         except TimeoutError:
             raise _timeout() from None
+        budget.remaining()
+        return value

@@ -29,9 +29,9 @@ CANCELLED_REASON = "用户已取消计划"
 _RETRY_DELAY = timedelta(seconds=2)
 
 
-class ScopedReadNeeded(Rejected):
+class AccountRefreshNeeded(Rejected):
     """
-    当前基准的证据暂不可用，可按固定计划所需范围重新读取。
+    当前账户存在可重试的读取阻断，可在固定计划原期限内触发一次完整核对。
     """
 
     def __init__(self, reason: str) -> None:
@@ -69,7 +69,6 @@ class WorkbenchExecution(Planner):
         self._action_lock = Lock()
         self._order_actions: dict[str, datetime | None] = {}
         self._actions_in_flight: set[str] = set()
-        self._action_revision = 0
 
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]:
         """
@@ -141,7 +140,6 @@ class WorkbenchExecution(Planner):
         with self._action_lock:
             self._order_actions[order_id] = None
             self._actions_in_flight.add(order_id)
-            self._action_revision += 1
 
     def mark_dispatched(self, order_id: str) -> None:
         """
@@ -149,21 +147,12 @@ class WorkbenchExecution(Planner):
         """
         with self._action_lock:
             self._order_actions[order_id] = self.clock.now()
-            self._action_revision += 1
 
     def _finish_order_action(self, order_id: str) -> None:
         with self._action_lock:
             self._actions_in_flight.discard(order_id)
             if self._order_actions.get(order_id) is None:
                 self._order_actions[order_id] = self.clock.now()
-            self._action_revision += 1
-
-    def action_revision(self) -> int:
-        """
-        返回发撤动作版本，供需要跨两次原生读取的核对检测证据之间的动作。
-        """
-        with self._action_lock:
-            return self._action_revision
 
     def activity_covers(self, order_id: str, started: datetime) -> bool:
         """
@@ -309,7 +298,7 @@ class WorkbenchExecution(Planner):
             try:
                 with self.uow.read() as tx:
                     self.account_submission_check(tx, p)
-            except ScopedReadNeeded:
+            except AccountRefreshNeeded:
                 if self.check_resources is None:
                     raise
             with self._retry_lock:
@@ -323,7 +312,7 @@ class WorkbenchExecution(Planner):
                 order, p, staged = self._stage(plan_id, data)
             except Rejected as exc:
                 if self.check_resources is None or (
-                    exc.problem.code != "insufficient_assets" and not isinstance(exc, ScopedReadNeeded)
+                    exc.problem.code != "insufficient_assets" and not isinstance(exc, AccountRefreshNeeded)
                 ):
                     raise
                 try:

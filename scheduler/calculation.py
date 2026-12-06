@@ -186,14 +186,9 @@ def calculate(
             except Rejected as exc:
                 reject_member(snap, m, exc)
 
-    def remaining_deadline() -> datetime:
-        return min([evidence.deadline] + [p.deadline for sub, p in member_evidence.items() if sub not in skipped])
-
-    input_deadline = remaining_deadline()
-
-    def check_inputs() -> None:
+    def check_deadline(deadline: datetime) -> None:
         check()
-        if service.clock.now() >= input_deadline:
+        if service.clock.now() >= deadline:
             raise Rejected(Problem("expired", "固定输入在计算前已过期"))
 
     names: dict[Security, str] = {}
@@ -204,9 +199,11 @@ def calculate(
     for m in rows:
         if m.subject in skipped:
             continue
+        proof = member_evidence[m.subject]
+        member_deadline = min(evidence.deadline, proof.deadline)
         outputs = m.outputs.copy()
         for snap in active:
-            check_inputs()
+            check_deadline(member_deadline)
             i = fixed[snap.snapshot_id, m.subject]
             key = (
                 snap.snapshot_id,
@@ -236,7 +233,6 @@ def calculate(
                     }:
                         raise Rejected(problem) from exc
                     skipped[m.subject] = replace(m, outputs=outputs, problem=problem)
-                    input_deadline = remaining_deadline()
                     break
                 cache[key] = value
             outputs[snap.snapshot_id] = cache[key]
@@ -244,10 +240,9 @@ def calculate(
             sec = m.subject.security if isinstance(m.subject, PositionKey) else m.subject
             name = m.name or names.get(sec) or service.market.cached_name(sec)
             result.append(replace(m, outputs=outputs, name=name))
-            proof = member_evidence[m.subject]
             evidence.deadline = min(evidence.deadline, proof.deadline)
             evidence.stamps.update(proof.stamps)
-    check_inputs()
+    check_deadline(evidence.deadline)
     if isinstance(config, FilterNode):
         computed = evaluate_conditions(config, tuple(result), snapshots)
     else:

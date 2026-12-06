@@ -321,11 +321,16 @@ def test_tracking_attributes_external_fill_once_and_reconciles_assets_from_same_
         resources = s.call("GET", "account/resources")
         assert resources["baseline"] != old_basis
         assert resources["holdings"][0]["shares"] == 100
-        assert s.activity_reads == s.asset_reads == [sent + timedelta(seconds=2)]
+        assert s.activity_reads == [sent + timedelta(seconds=2)] * 2
+        assert s.asset_reads == [sent + timedelta(seconds=2)]
         s.advance(sent + timedelta(seconds=4))
         s.wait_for(lambda: s.collection_checked_at() == s.clock.now())
         assert s.call("GET", "account/external-trades")["total"] == 1
-        assert s.activity_reads == [sent + timedelta(seconds=n) for n in (2, 4)]
+        assert s.activity_reads == [
+            sent + timedelta(seconds=2),
+            sent + timedelta(seconds=2),
+            sent + timedelta(seconds=4),
+        ]
         assert s.asset_reads == [sent + timedelta(seconds=2)]
 
 

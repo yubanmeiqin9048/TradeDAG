@@ -337,60 +337,13 @@ class WorkbenchLedger(ExternalSettlement):
         baseline = TypeAdapter(AccountBaseline).validate_json(row[0])
         snapshot = TypeAdapter(AccountSnapshot).validate_json(row[1])
         today = self.clock.now().astimezone(BEIJING).date()
-        basis_rows = [
-            (market, code, TypeAdapter(AccountSnapshot).validate_json(evidence), cash, holdings, reservations)
-            for market, code, evidence, cash, holdings, reservations in tx.execute(
-                "SELECT market,code,snapshot,cash,holdings,reservations FROM wb_account_resource_basis ORDER BY code"
-            )
-        ]
-        if baseline.covered_through != today:
-            current = {
-                market
-                for market, _, evidence, *_ in basis_rows
-                if evidence.received_at.astimezone(BEIJING).date() == today
-            }
-            missing = (
-                ("all",)
-                if not current
-                else tuple(scope for market, scope in (("", "cash"), ("holdings", "holdings")) if market not in current)
-            )
-            issues += tuple(
-                AccountResourceIssue(scope, None, "等待当日账户核对")
-                for scope in missing
-                if not any(issue.scope in ("all", scope) for issue in issues)
-            )
-        # 表单在证据待核实时继续显示保存的依据和差异；发送仍使用按故障范围遮蔽的值。
+        if baseline.covered_through != today and not any(issue.scope == "all" for issue in issues):
+            issues += (AccountResourceIssue("all", None, "等待当日账户核对"),)
         scopes = set() if saved_basis else {issue.scope for issue in issues}
         blocked_securities = {issue.security for issue in issues if issue.security is not None and not saved_basis}
-        covered_holdings = row[3]
         cash, holdings = self._account_book(tx, baseline.covered_through)
         active = tuple(r for r in self.reservations(tx, ()) if r.status == "active" and r.order_id != exclude_order_id)
-        available, projected = self._project(
-            snapshot, Decimal(row[2]), covered_holdings, row[4], cash, holdings, active
-        )
-        for market, code, evidence, cash_at_read, holdings_at_read, reservations_at_read in basis_rows:
-            evidence_day = evidence.received_at.astimezone(BEIJING).date()
-            current_cash, current_holdings = (
-                (cash, holdings) if evidence_day == baseline.covered_through else self._account_book(tx, evidence_day)
-            )
-            scoped_cash, scoped_holdings = self._project(
-                evidence,
-                Decimal(cash_at_read),
-                holdings_at_read,
-                reservations_at_read,
-                current_cash,
-                current_holdings,
-                active,
-            )
-            if market == "holdings":
-                projected = scoped_holdings
-            elif market:
-                security = Security(market, code)
-                projected.pop(security, None)
-                if security in scoped_holdings:
-                    projected[security] = scoped_holdings[security]
-            else:
-                available = scoped_cash
+        available, projected = self._project(snapshot, Decimal(row[2]), row[3], row[4], cash, holdings, active)
         for security in projected.keys() | blocked_securities:
             if security in blocked_securities or scopes & {"all", "holdings"}:
                 projected[security] = ProjectedAccountHolding(security, None, None)
@@ -481,7 +434,6 @@ class WorkbenchLedger(ExternalSettlement):
                holdings=excluded.holdings,reservations=excluded.reservations""",
             (_json(baseline), baseline.account_snapshot_id, str(cash), _json(tuple(holdings.values())), _json(active)),
         )
-        tx.execute("DELETE FROM wb_account_resource_basis")
 
     def basis_matches(self, tx: Connection, snapshot_id: str) -> bool:
         """
@@ -583,55 +535,6 @@ class WorkbenchLedger(ExternalSettlement):
             )
         )
         return mismatched
-
-    def save_resource_basis(self, tx: Connection, account: AccountSnapshot, security: Security | None) -> bool:
-        """
-        核对所需资产并固定局部推算依据；现金范围以实测同步未分配现金，现金亏空或证券总股数不符时不保存。
-        """
-        day = account.received_at.astimezone(BEIJING).date()
-        if security is None:
-            assert account.available_cash is not None and account.frozen_cash is not None
-            if self.sync_unassigned_cash(tx, account, self.clock.now(), record_zero=False) is None:
-                return False
-            cash, holdings = self._account_book(tx, day)
-        else:
-            cash, holdings = self._account_book(tx, day)
-            expected = holdings.get(security, AccountHolding(security, 0, 0))
-            measured = next((h for h in account.holdings if h.security == security), AccountHolding(security, 0, 0))
-            if measured.shares != expected.shares:
-                return False
-            holdings = {security: expected}
-        market, code = (security.market, security.code) if security else ("", "")
-        self._store_resource_basis(tx, market, code, account, cash, holdings)
-        return True
-
-    def save_partial_resource_basis(
-        self, tx: Connection, account: AccountSnapshot, *, cash_verified: bool, holdings_observed: bool
-    ) -> None:
-        """
-        更新有效的局部推算依据；有差额的证券由同一核对事务中的阻断记录遮蔽。
-        """
-        cash, holdings = self._account_book(tx, account.received_at.astimezone(BEIJING).date())
-        if cash_verified:
-            self._store_resource_basis(tx, "", "", account, cash, {})
-        if holdings_observed:
-            tx.execute("DELETE FROM wb_account_resource_basis WHERE market != ''")
-            self._store_resource_basis(tx, "holdings", "", account, cash, holdings)
-
-    def _store_resource_basis(
-        self,
-        tx: Connection,
-        market: str,
-        code: str,
-        account: AccountSnapshot,
-        cash: Decimal,
-        holdings: dict[Security, AccountHolding],
-    ) -> None:
-        active = tuple(r for r in self.reservations(tx, ()) if r.status == "active")
-        tx.execute(
-            """INSERT OR REPLACE INTO wb_account_resource_basis VALUES (?,?,?,?,?,?)""",
-            (market, code, _json(account), str(cash), _json(tuple(holdings.values())), _json(active)),
-        )
 
     def latest_unassigned(self) -> Unassigned:
         """

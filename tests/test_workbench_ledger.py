@@ -625,36 +625,3 @@ def test_sync_unassigned_cash_updates_only_unassigned_and_records_delta(desk):
     with db.write() as tx:
         assert ledger.sync_unassigned_cash(tx, deficit_snapshot, NOW) is None
         assert D(tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0]) == D("3999.98")
-
-
-def test_scoped_cash_basis_syncs_unassigned_without_double_counting_delta(desk):
-    ledger, db, facts = desk
-    uid = ledger.create_unit(CONFIG).unit_id
-    allocate(ledger, uid, cash=6000)
-    measured = replace(
-        facts.snapshot,
-        account_snapshot_id="s-scoped",
-        available_cash=D("10250.03"),
-        frozen_cash=D(0),
-    )
-    with db.write() as tx:
-        assert ledger.save_resource_basis(tx, measured, None)
-        resources = ledger.account_resources(tx)
-        assert resources.available_cash == D("10250.03")
-        assert resources.cash_sync is not None
-        assert resources.cash_sync.delta == D("250.03")
-        assert resources.cash_sync.unassigned_cash == D("4250.03")
-        assert ledger.get_unit(tx, uid).cash == D(6000)
-
-    same_again = replace(measured, account_snapshot_id="s-scoped-2")
-    with db.write() as tx:
-        assert ledger.save_resource_basis(tx, same_again, None)
-        resources = ledger.account_resources(tx)
-        assert resources.available_cash == D("10250.03")
-        assert resources.cash_sync is not None
-        assert resources.cash_sync.delta == D("250.03")
-
-    deficit = replace(measured, account_snapshot_id="s-scoped-deficit", available_cash=D("5999.99"))
-    with db.write() as tx:
-        assert not ledger.save_resource_basis(tx, deficit, None)
-        assert D(tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0]) == D("4250.03")

@@ -21,7 +21,6 @@ from app.terminal_api.plugin import (
     ConfigValue,
     OrderRequest,
     ReconciliationEvidence,
-    ResourceScope,
 )
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_workbench_data import payload
@@ -78,24 +77,23 @@ def test_old_same_day_basis_supports_consecutive_fixed_plans_without_account_rea
         assert reads == []
 
 
-def test_concurrent_fixed_plans_cannot_double_spend_and_only_check_needed_cash(tmp_path: Path) -> None:
+def test_concurrent_fixed_plans_cannot_double_spend_and_reconcile_on_shortfall(tmp_path: Path) -> None:
     scene = DemandScene(tmp_path / "live")
-    scopes: list[ResourceScope] = []
+    reconciliations: list[tuple[date, date]] = []
 
     class RecordingPlugin(OfflinePlugin):
         def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
             super().__init__(config, clock, control=scene.window)
 
-        def resources(
-            self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
-        ) -> ReconciliationEvidence:
-            scopes.append(scope)
-            return super().resources(start_date, end_date, scope, context)
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            reconciliations.append((start_date, end_date))
+            return super().reconciliation(start_date, end_date, context)
 
     scene.plugin = RecordingPlugin
     with scene.open() as s, ThreadPoolExecutor(2) as pool:
         unit = s.setup_unit("不能重复支出", 3000)
         plans = scene.competing_plans(unit)
+        reconciliations.clear()
         for plan in plans:
             assert (plan["limit_price"], plan["shares"]) == ("10", 200)
         paths = [f"plans/{plan['plan_id']}" for plan in plans]
@@ -108,7 +106,7 @@ def test_concurrent_fixed_plans_cannot_double_spend_and_only_check_needed_cash(t
         (rejected,) = (path for path in paths if replies[path] == 409)
         assert s.call("GET", rejected)["status"] == "invalid"
         assert s.http.post(rejected + "/confirm", headers={"Idempotency-Key": "retry-rejected"}).status_code == 409
-        assert scopes == ["cash"]
+        assert len(reconciliations) == 1
         assert len(scene.window.commands) == 1
 
 
@@ -175,7 +173,7 @@ def test_live_account_mismatch_blocks_all_new_orders_without_asset_queries(tmp_p
 def test_terminal_resource_rejection_is_saved_and_checked_without_resending(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "live")
     scene.auction_codes = ["000001"]
-    scopes: list[ResourceScope] = []
+    reconciliations: list[tuple[date, date]] = []
 
     class RejectingPlugin(OfflinePlugin):
         def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
@@ -186,43 +184,41 @@ def test_terminal_resource_rejection_is_saved_and_checked_without_resending(tmp_
             reference = ExternalOrderReference(self.account_id, request.order_date, "0001")
             return SendEvidence(SendStatus.REJECTED, reference, "券商证实可用资金不足", resource_rejected=True)
 
-        def resources(
-            self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
-        ) -> ReconciliationEvidence:
-            scopes.append(scope)
-            return super().resources(start_date, end_date, scope, context)
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            reconciliations.append((start_date, end_date))
+            return super().reconciliation(start_date, end_date, context)
 
     scene.plugin = RejectingPlugin
     with scene.open() as s:
         unit = s.setup_unit("拒单只核对", 3000)
         s.run(*s.graph({"s": source("auction_long"), "b": trade(unit)}, [("s", "b")]))
         (plan,) = s.call("GET", "plans")["items"]
+        reconciliations.clear()
         path = f"plans/{plan['plan_id']}/confirm"
         order = s.call("POST", path)
         assert (order["acceptance"], order["reconciliation"]) == ("rejected", "reconciled")
         assert s.call("POST", path) == order
-        assert scopes == ["cash"] and len(scene.window.commands) == 1
+        assert len(reconciliations) == 1 and len(scene.window.commands) == 1
 
 
 @pytest.mark.parametrize("expires", [True, False])
-def test_scoped_cash_failure_backs_off_and_preserves_original_deadline(tmp_path: Path, expires: bool) -> None:
+def test_full_reconciliation_cash_failure_backs_off_and_preserves_original_deadline(
+    tmp_path: Path, expires: bool
+) -> None:
     scene = DemandScene(tmp_path / "live")
     attempts: list[datetime] = []
-    cash_fails = True
+    cash_fails = False
 
     class IntermittentPlugin(OfflinePlugin):
         def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
             super().__init__(config, clock, control=scene.window)
 
-        def resources(
-            self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
-        ) -> ReconciliationEvidence:
-            result = super().resources(start_date, end_date, scope, context)
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            result = super().reconciliation(start_date, end_date, context)
             assert result.account is not None
-            if scope == "cash":
-                attempts.append(self.clock.now())
-                if cash_fails:
-                    return replace(result, account=replace(result.account, available_cash=None, frozen_cash=None))
+            attempts.append(self.clock.now())
+            if cash_fails:
+                return replace(result, account=replace(result.account, available_cash=None, frozen_cash=None))
             return result
 
     scene.plugin = IntermittentPlugin
@@ -230,6 +226,8 @@ def test_scoped_cash_failure_backs_off_and_preserves_original_deadline(tmp_path:
         buyer = s.setup_unit("保留确认期限", 3000)
         first, second = scene.competing_plans(buyer)
         s.call("POST", f"plans/{first['plan_id']}/confirm")
+        attempts.clear()
+        cash_fails = True
         path = f"plans/{second['plan_id']}"
         response = s.http.post(path + "/confirm", headers={"Idempotency-Key": "wait-for-cash"})
         assert response.status_code == 503 and response.json()["code"] == "read_failed"
@@ -252,8 +250,9 @@ def test_scoped_cash_failure_backs_off_and_preserves_original_deadline(tmp_path:
         assert len(scene.window.commands) == 1
 
 
-@pytest.mark.parametrize("sellable", [100, 0, None])
-def test_cash_evidence_failure_preserves_sale_with_confirmed_share_basis(tmp_path: Path, sellable: int | None) -> None:
+def test_reconnect_cash_failure_waits_for_full_reconciliation_while_same_day_basis_preserves_sale(
+    tmp_path: Path,
+) -> None:
     scene = Scene(tmp_path / "live")
     scene.auction_codes = ["000001"]
     scene.window.holdings = (position_fact("000002", "SZ", 100, 100),)
@@ -286,20 +285,35 @@ def test_cash_evidence_failure_preserves_sale_with_confirmed_share_basis(tmp_pat
         s.run(*s.graph({"p": {"kind": "positions", "unit_ids": [seller]}, "s": trade()}, [("p", "s")]))
         s.run(*s.graph({"s": source("auction_long"), "b": trade(buyer)}, [("s", "b")]))
         plans = {p["side"]: p for p in s.call("GET", "plans?status=pending")["items"]}
+
         cash_fails = True
-        scene.window.holdings = () if sellable is None else (position_fact("000002", "SZ", 100, sellable),)
         s.call("POST", "terminal/connect")
         failure = s.call("GET", "account/reconciliation")
         assert failure["checks"]["cash"]["state"] == "failed"
-        assert failure["checks"]["holdings"]["state"] == ("failed" if sellable is None else "verified")
-        buy = s.http.post(f"plans/{plans['buy']['plan_id']}/confirm", headers={"Idempotency-Key": "cash-missing"})
-        assert buy.status_code == 503
-        sale = s.http.post(f"plans/{plans['sell']['plan_id']}/confirm", headers={"Idempotency-Key": "current-holdings"})
-        assert sale.status_code == {100: 200, 0: 409, None: 503}[sellable]
-        assert scene.window.commands == (["sell 000002 10.00 100 -notip"] if sellable == 100 else [])
+        assert failure["checks"]["holdings"]["state"] == "verified"
+        assert (
+            s.http.post(f"plans/{plans['buy']['plan_id']}/confirm", headers={"Idempotency-Key": "b1"}).status_code
+            == 503
+        )
+        assert (
+            s.http.post(f"plans/{plans['sell']['plan_id']}/confirm", headers={"Idempotency-Key": "s1"}).status_code
+            == 503
+        )
+
+        cash_fails = False
+        assert s.call("POST", "account/refresh")["complete"]
+        cash_fails = True
+        assert not s.call("POST", "account/refresh")["complete"]
+        assert (
+            s.http.post(f"plans/{plans['buy']['plan_id']}/confirm", headers={"Idempotency-Key": "b2"}).status_code
+            == 503
+        )
+        sale = s.http.post(f"plans/{plans['sell']['plan_id']}/confirm", headers={"Idempotency-Key": "s2"})
+        assert sale.status_code == 200
+        assert scene.window.commands == ["sell 000002 10.00 100 -notip"]
 
 
-def test_scoped_cash_check_discovers_external_change_and_keeps_fixed_buy(tmp_path: Path) -> None:
+def test_full_reconciliation_on_shortfall_discovers_external_change_and_keeps_fixed_buy(tmp_path: Path) -> None:
     scene = DemandScene(tmp_path / "live")
     scene.window.available_cash = Decimal(3000)
     scene.window.holdings = (position_fact("000002", "SZ", 100, 100),)
@@ -309,21 +323,9 @@ def test_scoped_cash_check_discovers_external_change_and_keeps_fixed_buy(tmp_pat
         def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
             super().__init__(config, clock, control=scene.window)
 
-        def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
-            reads.append("活动")
-            return super().activity(start_date, end_date, context)
-
-        def reconciliation_from_activity(
-            self, activity: ActivityEvidence, context: CommandContext
-        ) -> ReconciliationEvidence:
-            reads.append("补读资产")
-            return super().reconciliation_from_activity(activity, context)
-
-        def resources(
-            self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
-        ) -> ReconciliationEvidence:
-            reads.append(str(scope))
-            return super().resources(start_date, end_date, scope, context)
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            reads.append("完整核对")
+            return super().reconciliation(start_date, end_date, context)
 
     scene.plugin = RecordingPlugin
     with scene.open() as s:
@@ -364,7 +366,7 @@ def test_scoped_cash_check_discovers_external_change_and_keeps_fixed_buy(tmp_pat
         result = s.call("POST", replacement + "/confirm")
         assert result["plan_id"] == second["plan_id"]
         assert s.call("GET", f"orders/{sent['order_id']}")["termination"] == "remainder_cancelled"
-        assert reads == ["cash", "活动", "补读资产"]
+        assert reads == ["完整核对"]
         assert s.call("GET", "account/external-trades")["total"] == 1
         assert Decimal(s.call("GET", "account/unassigned")["cash"]) == 994
         assert s.call("GET", replacement) == {**second, "status": "submitted", "reason": None}

@@ -469,3 +469,58 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
         (member,) = svc.members(states["again"].result_id).items
         assert member.conditions == (True,) and member.name == "浦发银行"
         assert list(member.outputs.values()) == [{"甲": 1, "乙": -1}]
+
+
+def test_skipped_member_with_older_quote_does_not_expire_retained_member() -> None:
+    older = Security("SZ", "000001")
+    service = Mock()
+    service.clock = Clock()
+    now = service.clock.now()
+    service.formulas.dependencies.return_value = Dependencies((), ("last",), (), 0)
+    snapshot = FormulaSnapshot(
+        "snapshot", "run", Definition("factor", "值", "out:1;", (), (Output("out", "number"),)), USE
+    )
+
+    def make_quote(sec: Security, at):
+        return Quote(
+            sec,
+            Stamp(f"q-{sec.code}", at, None, at.date(), "测试报价"),
+            Decimal(10),
+            None,
+            None,
+            None,
+            None,
+            None,
+            (),
+            (),
+            None,
+            high=None,
+            volume_shares=None,
+            amount=None,
+            low=None,
+            problems=(),
+        )
+
+    service.market.quote_many.return_value = {
+        older: make_quote(older, now - timedelta(seconds=3)),
+        SEC: make_quote(SEC, now),
+    }
+    service.market.cached_name.return_value = None
+
+    def evaluate(snap, inputs):
+        if inputs.subject == older:
+            service.clock.at = now + timedelta(seconds=2)
+            raise Rejected(Problem("division_by_zero", "单股除零"))
+        return {"out": 1}
+
+    service.formulas.evaluate.side_effect = evaluate
+    rows = tuple(Member(sec, (), {}, (), None, None, None, None) for sec in (older, SEC))
+    config = FilterNode("filter", (FormulaCondition(USE, {"out": Comparison("ge", 0)}, "all"),), "all")
+    evidence = Evidence(now + timedelta(seconds=60))
+
+    result = calculate(service, "filter", config, rows, {dump(USE): snapshot}, {}, evidence, 5, lambda: None)
+    retained = [m for m in result if m.problem is None]
+    skipped = [m for m in result if m.problem is not None]
+    assert [m.subject for m in retained] == [SEC]
+    assert [m.subject for m in skipped] == [older]
+    assert evidence.deadline == now + timedelta(seconds=5)
