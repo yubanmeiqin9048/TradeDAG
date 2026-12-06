@@ -45,6 +45,7 @@ class AdminState:
     terminal: TerminalBridge
     reconcile: Callable[[], AccountReconciliation]
     active_connections: dict[ConnectionId, tuple[str, str]]
+    market_status: Callable[[], ServiceStatus] | None = None
     on_status_change: Callable[[], None] = lambda: None
 
 
@@ -60,6 +61,9 @@ router = APIRouter(prefix="/api/workbench", tags=["P08"])
 def _collect_status(admin: AdminState) -> tuple[ServiceStatus, ...]:
     rows = []
     for kind, (endpoint, secret) in admin.active_connections.items():
+        if kind == "eltdx" and admin.market_status is not None:
+            rows.append(admin.market_status())
+            continue
         limited = kind != "eltdx" and not (endpoint and secret)
         reason = (
             "连接设置已保存，重启后生效"
