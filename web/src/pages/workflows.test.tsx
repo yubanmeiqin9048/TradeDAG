@@ -184,8 +184,11 @@ it("总览按全部入口分页显示提交许可，部分允许时可批量允�
   expect(await screen.findByText("提交：部分允许")).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "第二页入口" })).toHaveTextContent("允许提交");
   expect(screen.getByRole("region", { name: "首页入口" })).toHaveTextContent("禁止提交");
-  expect(screen.getByRole("button", { name: "全部允许提交" })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "全部禁止提交" })).toBeEnabled();
+  const batchBtn = screen.getByRole("button", { name: "提交许可" });
+  expect(batchBtn).toBeEnabled();
+  fireEvent.keyDown(batchBtn, { key: "Enter" });
+  expect(await screen.findByRole("menuitem", { name: "全部允许提交" })).toBeInTheDocument();
+  expect(screen.getByRole("menuitem", { name: "全部禁止提交" })).toBeInTheDocument();
 });
 
 it("批量允许需确认，两种批量操作都会立即同步入口开关与工作流状态", async () => {
@@ -205,15 +208,17 @@ it("批量允许需确认，两种批量操作都会立即同步入口开关与�
   render(<WorkflowsPage />);
   await screen.findByText("提交：部分允许");
   const switches = screen.getAllByRole("switch", { name: "允许提交" });
-  const allowAll = screen.getByRole("button", { name: "全部允许提交" });
-  fireEvent.click(allowAll);
+  const batchBtn = screen.getByRole("button", { name: "提交许可" });
+  fireEvent.keyDown(batchBtn, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "全部允许提交" }));
   const dialog = within(await screen.findByRole("alertdialog"));
   expect(dialog.getByText("允许「两轮历史」的全部入口提交？")).toBeInTheDocument();
   expect(dialog.getByText(/自动提交节点可直接发送原单/)).toBeInTheDocument();
   fireEvent.click(dialog.getByRole("button", { name: "取消" }));
   expect(authorize).not.toHaveBeenCalled();
 
-  fireEvent.click(allowAll);
+  fireEvent.keyDown(batchBtn, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "全部允许提交" }));
   const workflowReads = vi.mocked(api.workflows).mock.calls.length;
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "确认允许提交" }));
   expect(await screen.findByText("提交：全允许")).toBeInTheDocument();
@@ -232,6 +237,7 @@ it("空图显示全禁止，但不能批量变更提交许可", async () => {
   historyPage();
   render(<WorkflowsPage />);
   expect(await screen.findByText("提交：全禁止")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "提交许可" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "全部允许提交" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "全部禁止提交" })).not.toBeInTheDocument();
 });

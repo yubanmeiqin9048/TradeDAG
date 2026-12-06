@@ -35,6 +35,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Shield,
   ShieldCheck,
   ShieldOff,
   SlidersHorizontal,
@@ -90,7 +91,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Progress } from "@/components/ui/progress";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -375,15 +375,15 @@ function WorkflowSwitcher({
       }}
     >
       <PopoverTrigger asChild>
-        <button
+          <button
           type="button"
           aria-label="切换工作流"
-          className="-ml-1.5 flex min-w-0 items-center gap-2.5 rounded-lg py-1 pr-2 pl-1.5 transition-colors hover:bg-overlay/[.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className="-ml-1.5 flex min-w-0 items-center gap-2 rounded-lg py-1 pr-2 pl-1.5 transition-colors hover:bg-overlay/[.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
-          <span className="grid size-8 flex-none place-items-center rounded-lg border border-primary/25 bg-primary/10 text-info">
-            <WorkflowIcon className="size-4" />
+          <span className="grid size-7 flex-none place-items-center rounded-lg border border-primary/25 bg-primary/10 text-info">
+            <WorkflowIcon className="size-3.5" />
           </span>
-          <span className="truncate text-[15px] font-semibold">{current?.name ?? "工作流"}</span>
+          <span className="max-w-[190px] truncate text-sm font-semibold">{current?.name ?? "工作流"}</span>
           <ChevronDown aria-hidden className={cn("size-3.5 flex-none text-faint transition-transform", open && "rotate-180")} />
         </button>
       </PopoverTrigger>
@@ -559,7 +559,7 @@ function MoreMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="sm" variant="ghost" className="px-2" aria-label="更多操作">
+        <Button size="sm" variant="ghost" className="w-7 px-0" aria-label="更多操作">
           <Ellipsis />
         </Button>
       </DropdownMenuTrigger>
@@ -589,12 +589,14 @@ function ModeSwitch({ editing, disabled, onRun, onEdit }: {
   onRun: () => void;
   onEdit: () => void;
 }) {
-  const item = "flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-medium [&_svg]:size-3.5 data-[state=on]:shadow-xs data-[state=on]:ring-border";
+  const item =
+    "flex h-6 items-center gap-1.5 rounded-[5px] px-2.5 text-2xs font-medium [&_svg]:size-3.5 data-[state=on]:shadow-xs data-[state=on]:ring-border";
   return (
     <ToggleGroup
       type="single"
       aria-label="工作室模式"
       value={editing ? "edit" : "run"}
+      className="h-7 rounded-md"
       onValueChange={(next) => {
         if (next === "run" && editing) onRun();
         if (next === "edit" && !editing) onEdit();
@@ -669,6 +671,8 @@ function WorkflowStudio({
       : latest;
   const [sched, schedTone] = scheduleState(wf);
   const entryList = entries.data?.items ?? [];
+  const hasAllowedEntry = entryList.some((entry) => entry.authorized);
+  const hasBlockedEntry = entryList.some((entry) => !entry.authorized);
   const permissionKnown = !!entries.data && !entries.error;
   const [submission, submissionTone] = permissionKnown
     ? submissionState(entryList)
@@ -708,35 +712,32 @@ function WorkflowStudio({
   };
 
   const topBar = (
-    <header className="flex min-h-[54px] flex-none flex-wrap items-center gap-2.5 border-b bg-card px-5 py-2">
-      {switcher}
-      <ChevronRight aria-hidden className="hidden size-3.5 flex-none text-faint/60 sm:block" />
-      <span className="hidden text-xs font-medium text-muted-foreground sm:inline">
-        {editing ? "编辑图" : currentRun ? `轮次 ${shortId(currentRun.run_id, "#")}` : "当前修订"}
-      </span>
-      <span className="hidden h-4 w-px bg-border sm:block" aria-hidden />
-      <Badge tone={schedTone} dot>{sched}</Badge>
-      {!wf.archived && <Badge tone={submissionTone}>{`提交：${submission}`}</Badge>}
-      <Tip content={`点击复制当前修订编号：${wf.revision_id}（工作流 ${id}）`}>
-        <button
-          type="button"
-          onClick={() => copyText("修订编号", wf.revision_id)}
-          className="hidden items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-2xs text-faint transition-colors hover:bg-overlay/[.05] hover:text-body xl:inline-flex"
-        >
-          <GitBranch aria-hidden className="size-3" />
-          {shortId(id, "W-")} · {shortId(wf.revision_id, "r-")}
-        </button>
-      </Tip>
-      <div className="ml-auto flex items-center gap-2">
+    <header className="flex h-[52px] flex-none items-center gap-2 border-b bg-card px-4">
+      <div className="flex min-w-0 items-center gap-2">
+        {switcher}
+        <Badge tone={schedTone} dot>{sched}</Badge>
+        {!wf.archived && <Badge tone={submissionTone}>{`提交：${submission}`}</Badge>}
+        <Tip content={`点击复制当前修订编号：${wf.revision_id}（工作流 ${id}）`}>
+          <button
+            type="button"
+            onClick={() => copyText("修订编号", wf.revision_id)}
+            className="hidden items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-2xs text-faint transition-colors hover:bg-overlay/[.05] hover:text-body 2xl:inline-flex"
+          >
+            <GitBranch aria-hidden className="size-3" />
+            {shortId(id, "W-")} · {shortId(wf.revision_id, "r-")}
+          </button>
+        </Tip>
+      </div>
+      <div className="ml-auto flex flex-none items-center gap-1.5">
         <ModeSwitch
           editing={editing}
           disabled={wf.archived}
           onRun={() => editing && guarded(() => go(id))}
           onEdit={() => !editing && go(id, undefined, true)}
         />
-        <span className="mx-0.5 h-5 w-px bg-border" aria-hidden />
+        <span className="mx-0.5 h-4 w-px bg-border" aria-hidden />
         {wf.archived ? (
-          <Button size="sm" disabled={action.pending} onClick={() => runAction("restore")}>
+          <Button size="sm" variant="secondary" disabled={action.pending} onClick={() => runAction("restore")}>
             <RotateCcw />
             恢复工作流
           </Button>
@@ -751,7 +752,27 @@ function WorkflowStudio({
               {wf.paused ? <Play /> : <Pause />}
               {wf.paused ? "恢复调度" : "暂停调度"}
             </Button>
-            {entryList.some((entry) => !entry.authorized) && (
+            {hasAllowedEntry && hasBlockedEntry ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" variant="ghost" disabled={!canChangeSubmission}>
+                    <Shield />
+                    提交许可
+                    <ChevronDown className="size-3 text-faint" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => setConfirmState("authorize-all")}>
+                    <ShieldCheck />
+                    全部允许提交
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => runAuthorize(false)}>
+                    <ShieldOff />
+                    全部禁止提交
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : hasBlockedEntry ? (
               <Button
                 size="sm"
                 variant="ghost"
@@ -761,8 +782,7 @@ function WorkflowStudio({
                 <ShieldCheck />
                 全部允许提交
               </Button>
-            )}
-            {entryList.some((entry) => entry.authorized) && (
+            ) : hasAllowedEntry ? (
               <Button
                 size="sm"
                 variant="ghost"
@@ -772,12 +792,12 @@ function WorkflowStudio({
                 <ShieldOff />
                 全部禁止提交
               </Button>
-            )}
+            ) : null}
           </>
         )}
         {!editing && (
           <>
-            <span className="mx-0.5 h-5 w-px bg-border" aria-hidden />
+            <span className="mx-0.5 h-4 w-px bg-border" aria-hidden />
             <Tip content={entriesOpen ? "收起顶部触发入口栏，扩大画布视野" : "展开触发入口控制栏"}>
               <Button
                 size="sm"
@@ -800,7 +820,7 @@ function WorkflowStudio({
                 aria-label={runsOpen ? "收起轮次栏" : "展开轮次栏"}
                 aria-pressed={runsOpen}
                 onClick={() => setRunsOpen((v) => !v)}
-                className={cn("px-2", runsOpen && "bg-overlay/[.04] text-foreground")}
+                className={cn("w-7 px-0", runsOpen && "bg-overlay/[.04] text-foreground")}
               >
                 {runsOpen ? <PanelRightClose /> : <PanelRightOpen />}
               </Button>
@@ -1173,8 +1193,8 @@ function EntryDock({
     >
       {entries.loading && !entries.data ? (
         <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
-          <Skeleton className="h-[52px] w-full rounded-lg" />
-          <Skeleton className="hidden h-[52px] w-full rounded-lg lg:block" />
+          <Skeleton className="h-[68px] w-full rounded-lg" />
+          <Skeleton className="hidden h-[68px] w-full rounded-lg lg:block" />
         </div>
       ) : entryList.length > 0 ? (
         multi && !gridExpanded ? (
@@ -1197,7 +1217,7 @@ function EntryDock({
                   canChangeSubmission={canChangeSubmission}
                   onSubmissionChange={(next) => onSubmissionChange(entry, next)}
                   onRun={onRun}
-                  className="w-[min(460px,46vw)] min-w-[390px] flex-none"
+                  className="w-[min(460px,46vw)] min-w-[420px] flex-none"
                 />
               ))}
             </div>
@@ -1339,97 +1359,106 @@ function EntryCard({ wf, entry, refresh, canChangeSubmission, onSubmissionChange
       )}
     >
       <Collapsible open={expanded} onOpenChange={setExpanded}>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <KindIcon kind="trigger" className="size-5 rounded" />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <KindIcon kind="trigger" className="size-5 flex-none rounded" />
             <strong className="min-w-0 truncate text-xs font-semibold">{entry.name}</strong>
             <Badge tone={entry.paused ? "warn" : "ok"} dot>{entry.paused ? "已暂停" : "可运行"}</Badge>
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pl-[26px] text-2xs text-muted-foreground">
-            <span>{scheduleText(entry.schedule)}</span>
-            {entry.schedule.mode !== "manual" && (
-              <span className="inline-flex items-center gap-1">
-                <Clock aria-hidden className="size-3 flex-none text-faint" />
+
+          <div className="flex flex-none items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={wf.archived || action.pending}
+              onClick={async () => {
+                const next = entry.paused ? "resume" : "pause";
+                if (await action.run(id, entry.entry_id, next)) {
+                  refresh();
+                  toast.success(next === "resume" ? "已恢复触发入口" : "已暂停触发入口", entry.name);
+                }
+              }}
+            >
+              {entry.paused ? <Play /> : <Pause />}
+              {entry.paused ? "恢复入口" : "暂停入口"}
+            </Button>
+            <Tip content={entry.authorized ? "点击禁止此入口提交原单" : "点击允许此入口提交原单"}>
+              <Button
+                size="sm"
+                variant="ghost"
+                role="switch"
+                aria-checked={entry.authorized}
+                aria-label="允许提交"
+                disabled={wf.archived || !canChangeSubmission}
+                onClick={() => onSubmissionChange(!entry.authorized)}
+                className={cn(
+                  entry.authorized && "border-ok/35 bg-ok/10 text-ok-fg hover:border-ok/50 hover:text-ok-fg",
+                )}
+              >
+                {entry.authorized ? <ShieldCheck /> : <ShieldOff />}
+                {entry.authorized ? "允许提交" : "禁止提交"}
+              </Button>
+            </Tip>
+            <Button
+              size="sm"
+              variant="ghost"
+              className={cn(
+                canRun &&
+                  "border-primary/35 bg-primary/10 font-medium text-info hover:border-primary hover:bg-primary hover:text-primary-foreground",
+              )}
+              disabled={!canRun}
+              onClick={async () => {
+                const run = await trigger.run();
+                if (run) {
+                  toast.success("已发起手动运行", `${entry.name} · 轮次 ${shortId(run.run_id, "#")}`);
+                  onRun(run);
+                }
+              }}
+            >
+              <Play />
+              {trigger.pending ? "请求中…" : original ? "按原身份重试" : "立即运行"}
+            </Button>
+          </div>
+        </div>
+
+        <div className="mt-1.5 flex min-h-5 items-center gap-x-2.5 overflow-hidden pl-[26px] text-2xs text-muted-foreground">
+          <span className="shrink-0 whitespace-nowrap">{scheduleText(entry.schedule)}</span>
+          {entry.schedule.mode !== "manual" && (
+            <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap">
+              <Clock aria-hidden className="size-3 flex-none text-faint" />
+              <span className="truncate">
                 下次预定（北京）{" "}
                 {entry.next_scheduled_at
                   ? beijingDateTime(entry.next_scheduled_at)
                   : entry.schedule_problem ?? "暂无"}
               </span>
-            )}
-            {entry.current_run_id && (
+            </span>
+          )}
+          {entry.current_run_id && (
+            <button
+              type="button"
+              onClick={() => go(id, entry.current_run_id!)}
+              className="inline-flex shrink-0 items-center gap-1.5 font-medium whitespace-nowrap text-info hover:underline"
+            >
+              <i aria-hidden className="size-[5px] animate-pulse rounded-full bg-current" />
+              当前轮次 {shortId(entry.current_run_id)}
+            </button>
+          )}
+          {entry.latest_skip && (
+            <CollapsibleTrigger asChild>
               <button
                 type="button"
-                onClick={() => go(id, entry.current_run_id!)}
-                className="inline-flex items-center gap-1.5 font-medium text-info hover:underline"
+                className="inline-flex min-w-0 items-center gap-0.5 text-warn-fg hover:underline"
               >
-                <i aria-hidden className="size-[5px] animate-pulse rounded-full bg-current" />
-                当前轮次 {shortId(entry.current_run_id)}
+                <span className="truncate">
+                  跳过 {entry.skip_count} 次 · 最近 {beijingTime(entry.latest_skip.scheduled_at)}{" "}
+                  {skipReason(entry.latest_skip)}
+                </span>
+                <ChevronRight aria-hidden className={cn("size-3 flex-none transition-transform", expanded && "rotate-90")} />
               </button>
-            )}
-            {entry.latest_skip && (
-              <CollapsibleTrigger asChild>
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-0.5 text-warn-fg hover:underline"
-                >
-                  跳过 {entry.skip_count} 次 · 最近 {beijingTime(entry.latest_skip.scheduled_at)}
-                  {" "}{skipReason(entry.latest_skip)}
-                  <ChevronRight aria-hidden className={cn("size-3 transition-transform", expanded && "rotate-90")} />
-                </button>
-              </CollapsibleTrigger>
-            )}
-          </div>
+            </CollapsibleTrigger>
+          )}
         </div>
-
-        <div className="ml-auto flex flex-none items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 px-2"
-            disabled={wf.archived || action.pending}
-            onClick={async () => {
-              const next = entry.paused ? "resume" : "pause";
-              if (await action.run(id, entry.entry_id, next)) {
-                refresh();
-                toast.success(next === "resume" ? "已恢复触发入口" : "已暂停触发入口", entry.name);
-              }
-            }}
-          >
-            {entry.paused ? <Play /> : <Pause />}
-            {entry.paused ? "恢复入口" : "暂停入口"}
-          </Button>
-          <Label className="gap-1.5 whitespace-nowrap text-2xs text-muted-foreground">
-            <Switch
-              size="sm"
-              aria-label="允许提交"
-              checked={entry.authorized}
-              disabled={wf.archived || !canChangeSubmission}
-              onCheckedChange={onSubmissionChange}
-            />
-            {entry.authorized ? "允许提交" : "禁止提交"}
-          </Label>
-          <Button
-            size="sm"
-            variant="secondary"
-            className={cn(
-              "h-7 px-2.5",
-              canRun && "border-primary/35 bg-primary/10 font-medium text-info hover:border-primary hover:bg-primary hover:text-primary-foreground",
-            )}
-            disabled={!canRun}
-            onClick={async () => {
-              const run = await trigger.run();
-              if (run) {
-                toast.success("已发起手动运行", `${entry.name} · 轮次 ${shortId(run.run_id, "#")}`);
-                onRun(run);
-              }
-            }}
-          >
-            <Play />
-            {trigger.pending ? "请求中…" : original ? "按原身份重试" : "立即运行"}
-          </Button>
-        </div>
-      </div>
 
         <CollapsibleContent className="mt-2">
           <SkipHistory id={id} entry={entry} onOpenDrawer={() => setSkipDrawerOpen(true)} />
