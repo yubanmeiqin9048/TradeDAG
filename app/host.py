@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, OperationalError
 from threading import Event, Lock, Thread
-from typing import Any, Literal
+from typing import Literal
 
 import httpx2
 from fastapi import FastAPI
@@ -29,7 +29,6 @@ from management.workbench_api import create_app
 from management.workbench_events import ChangeFeed
 from management.workbench_forms import ServiceStatus
 from market import source_store
-from market.market import EltdxMarket
 from market.service import MarketService
 from market.sources import GushiSources
 from portfolio.storage import initialize_schema as ledger_schema
@@ -105,7 +104,6 @@ def open_workbench(
     port: int,
     clock: Clock | None = None,
     transport: httpx2.BaseTransport | None = None,
-    client: Any = None,
     plugins: tuple[type[Plugin], ...] | None = None,
     plugin_directory: Path | None = None,
     change_feed: ChangeFeed | None = None,
@@ -136,23 +134,16 @@ def open_workbench(
         plugin_manager = PluginManager(settings, clock, plugins=plugins, directory=plugin_directory)
         stack.callback(plugin_manager.close)
         stack.callback(plugin_manager.drain)
-        market_status: Callable[[], ServiceStatus] | None
-        if client is not None:
-            market: MarketService = EltdxMarket(clock, client=client)
-            stack.callback(market.drain)
-            market_status = None
+        attached_market = plugin_manager.single_capability(MARKET_CAPABILITY_ID)
+        if attached_market is not None:
+            market: MarketService = attached_market
         else:
-            attached_market = plugin_manager.single_capability(MARKET_CAPABILITY_ID)
-            if attached_market is not None:
-                market = attached_market
-            else:
-                market = MarketService(clock, reader=None, source="")
-                stack.callback(market.drain)
+            market = MarketService(clock, reader=None, source="")
+            stack.callback(market.drain)
 
-            def _current_market_status() -> ServiceStatus:
-                return _market_status(plugin_manager, market)
+        def market_status() -> ServiceStatus:
+            return _market_status(plugin_manager, market)
 
-            market_status = _current_market_status
         terminal = WorkbenchTerminal(db, clock)
         terminal_bridge = TerminalBridge(plugin_manager, terminal, settings)
         stack.callback(terminal.close)

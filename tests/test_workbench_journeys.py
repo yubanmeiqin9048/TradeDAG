@@ -12,8 +12,7 @@ from decimal import Decimal
 from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
-from types import SimpleNamespace as Row
-from unittest.mock import Mock
+from typing import ClassVar
 from uuid import uuid4
 
 import httpx2
@@ -21,9 +20,25 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.host import _schema, open_workbench
-from app.plugin_api import ConfigValue, PluginContext
+from app.plugin_api import (
+    FRAMEWORK_VERSION,
+    Bar,
+    ConfigField,
+    ConfigValue,
+    History,
+    InputSpec,
+    Plugin,
+    PluginContext,
+    Problem,
+    Quote,
+    Security,
+    SecurityFacts,
+    Stamp,
+)
+from app.plugin_api.market import MARKET_API_VERSION, MARKET_CAPABILITY_ID, MarketCapability, StopSignal
 from execution_rules.store import PLANS
 from management.workbench_events import ChangeFeed
+from market.sources import BEIJING
 from storage.workbench import WorkbenchDatabase
 from storage.workbench_settings import Settings
 from tests.terminal_fake import Control, OfflinePlugin, fill_fact, order_fact, position_fact
@@ -39,6 +54,110 @@ class Window(Control):
         return super().send(request, context)
 
 
+class OfflineMarketCapability(MarketCapability):
+    def __init__(self, clock: Clock) -> None:
+        self.clock = clock
+        self.calls: list[tuple[str, object]] = []
+
+    def _stamp(self) -> Stamp:
+        now = self.clock.now()
+        return Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), "offline_market")
+
+    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
+        self.calls.append(("quote", security))
+        last = Decimal(9 + int(security.code[-1]))
+        evidence = self._stamp()
+        book = self._stamp()
+        return Quote(
+            security=security,
+            stamp=evidence,
+            last=last,
+            open=Decimal(10),
+            previous_close=Decimal(10),
+            change_pct=(last / Decimal(10) - 1) * 100,
+            upper_limit=Decimal(11),
+            lower_limit=Decimal(9),
+            bids=(),
+            asks=(),
+            book_stamp=book,
+            high=last,
+            volume_shares=Decimal(100000),
+            amount=last * Decimal(100000),
+            low=last,
+            problems=(),
+        )
+
+    def quote_many(
+        self,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        fields: tuple[str, ...],
+        stop: StopSignal | None = None,
+    ) -> dict[Security, Quote | Problem]:
+        return {sec: self.quote(sec, deadline, stop=stop) for sec in securities}
+
+    def facts(
+        self,
+        security: Security,
+        deadline: datetime,
+        *,
+        financial: bool = False,
+        stop: StopSignal | None = None,
+    ) -> SecurityFacts:
+        self.calls.append(("facts", (security, financial)))
+        evidence = self._stamp()
+        return SecurityFacts(
+            security=security,
+            stamp=evidence,
+            name="普通股",
+            ordinary_a_share=True,
+            st=False,
+            suspended=False,
+            circulating_shares=Decimal(1000000) if financial else None,
+            total_shares=Decimal(2000000) if financial else None,
+            finance_stamp=self._stamp() if financial else None,
+        )
+
+    def facts_many(
+        self,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        fields: tuple[str, ...],
+        stop: StopSignal | None = None,
+    ) -> dict[Security, SecurityFacts | Problem]:
+        financial = bool(set(fields) & {"circulating_shares", "total_shares"})
+        return {sec: self.facts(sec, deadline, financial=financial, stop=stop) for sec in securities}
+
+    def history(
+        self,
+        security: Security,
+        spec: InputSpec,
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> History:
+        self.calls.append(("history", (security, spec)))
+        last = Decimal(9 + int(security.code[-1]))
+        bars = tuple(
+            Bar(
+                start=(as_of - timedelta(days=offset)).replace(hour=9, minute=30),
+                end=(as_of - timedelta(days=offset)).replace(hour=15, minute=0),
+                complete=True,
+                open=last,
+                high=last,
+                low=last,
+                close=last,
+                volume_shares=Decimal(10000),
+                amount=last * Decimal(10000),
+            )
+            for offset in range(spec.window, 0, -1)
+        )
+        return History(security=security, spec=spec, stamp=self._stamp(), bars=bars)
+
+
 class Scene:
     def __init__(self, path):
         self.path = path
@@ -52,27 +171,37 @@ class Scene:
                 super().__init__(config, context, control=window)
 
         self.plugin: type[OfflinePlugin] = ScenePlugin
+        self.market_capability = OfflineMarketCapability(self.clock)
+        market_capability = self.market_capability
+
+        class SceneMarketPlugin(Plugin):
+            plugin_id: ClassVar[str] = "offline_market"
+            name: ClassVar[str] = "离线行情替身"
+            version: ClassVar[str] = "1.0.0"
+            framework_version: ClassVar[int] = FRAMEWORK_VERSION
+            capabilities: ClassVar[dict[str, int]] = {MARKET_CAPABILITY_ID: MARKET_API_VERSION}
+
+            @classmethod
+            def config_fields(cls) -> tuple[ConfigField, ...]:
+                return ()
+
+            @classmethod
+            def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+                return dict(config)
+
+            def start(self) -> None:
+                return None
+
+            def capability(self, capability_id: str) -> object | None:
+                return market_capability if capability_id == MARKET_CAPABILITY_ID else None
+
+            def close(self) -> None:
+                return None
+
+        self.market_plugin: type[Plugin] = SceneMarketPlugin
         self.auction_codes = ["000001", "000002", "000001"]
         self.pending = set()
         self.requests = []
-        self.sdk = Mock()
-
-        def record(code, **kw):
-            return Row(code=code[-6:], exchange="sz", market_id=0, **kw)
-
-        codes = ["000001", "000002"]
-        directory = [record(c, name="普通股", category="a_share") for c in codes]
-        self.sdk.codes.list.side_effect = lambda market, start=0, limit=1600: [] if start else directory
-        self.sdk.quotes.legacy.side_effect = lambda symbols: [record(symbols[0], trading_status_raw=0)]
-        self.sdk.quotes.get_snapshots.side_effect = lambda symbols, **kwargs: [
-            record(code, last_price=9 + int(code[-1]), pre_close_price=10, open_price=10) for code in symbols
-        ]
-        self.sdk.quotes.get_depth.side_effect = lambda symbols: Row(
-            records=[record(symbols[0], buy_levels=[], sell_levels=[])]
-        )
-        self.sdk.limits.special.return_value = Row(
-            start_index=0, count=2, records=[record(c, limit_up_price=11, limit_down_price=9) for c in codes]
-        )
         settings = Settings(replace(WorkbenchDatabase.initialize(path, _schema), synchronous="OFF"))
         settings.update("gushi", "secret", "offline")
         settings.save_plugin_and_single_selection(
@@ -80,6 +209,7 @@ class Scene:
             "xiadan",
             {"path": str(path.parent / "xiadan.exe"), "account_id": "test"},
         )
+        settings.save_plugin_and_single_selection(MARKET_CAPABILITY_ID, "offline_market", {})
 
     def source(self, request):
         key = request.url.params["strategy"]
@@ -93,14 +223,16 @@ class Scene:
     @contextmanager
     def open(self, path=None, *, change_feed: ChangeFeed | None = None, plugin_available: bool = True):
         self.scheduler_wake.clear()
+        injected: tuple[type[Plugin], ...] = (
+            (self.plugin, self.market_plugin) if plugin_available else (self.market_plugin,)
+        )
         with (
             open_workbench(
                 path or self.path,
                 port=9001,
                 clock=self.clock,
                 transport=httpx2.MockTransport(self.source),
-                client=self.sdk,
-                plugins=(self.plugin,) if plugin_available else (),
+                plugins=injected,
                 change_feed=change_feed,
                 scheduler_wake=self.scheduler_wake,
                 synchronous="OFF",
@@ -455,14 +587,14 @@ def test_reauthorizing_during_planning_cannot_restore_old_round(tmp_path: Path) 
         unit = s.setup_unit("许可重验", 6000)
         wid, rev = s.graph({"s": source("auction_long"), "buy": trade(unit)}, [("s", "buy")])
         started, resume = Event(), Event()
-        snapshot = s.sdk.quotes.get_snapshots.side_effect
+        original_quote = s.market_capability.quote
 
-        def delayed_quote(symbols):
+        def delayed_quote(security, deadline, *, stop=None):
             started.set()
             assert resume.wait(10)
-            return snapshot(symbols)
+            return original_quote(security, deadline, stop=stop)
 
-        s.sdk.quotes.get_snapshots.side_effect = delayed_quote
+        s.market_capability.quote = delayed_quote  # type: ignore[method-assign]
         rid = s.run(wid, rev, wait=False)
         try:
             assert started.wait(8)
@@ -470,6 +602,7 @@ def test_reauthorizing_during_planning_cannot_restore_old_round(tmp_path: Path) 
             s.call("PUT", auth, {"authorized": False})
             s.call("PUT", auth, {"authorized": True})
         finally:
+            s.market_capability.quote = original_quote  # type: ignore[method-assign]
             resume.set()
         s.wait_run(rid)
         result = next(r for r in s.call("GET", f"runs/{rid}/results")["items"] if r["node_id"] == "buy")
@@ -522,13 +655,13 @@ def test_entry_control_races_fixed_plan_confirmation(tmp_path: Path, monkeypatch
         if send_first:
             boundary, attribute = s.window, "send"
         else:
-            boundary, attribute = s.sdk.quotes.get_snapshots, "side_effect"
+            boundary, attribute = s.market_capability, "quote"
         original = getattr(boundary, attribute)
 
-        def delayed(*args):
+        def delayed(*args, **kwargs):
             started.set()
             assert resume.wait(10)
-            return original(*args)
+            return original(*args, **kwargs)
 
         monkeypatch.setattr(boundary, attribute, delayed)
         with ThreadPoolExecutor(max_workers=1) as worker:

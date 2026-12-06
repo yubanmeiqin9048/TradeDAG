@@ -54,7 +54,7 @@ def test_history_keeps_original_revision_formula_and_members_after_reopen(tmp_pa
         assert s.call("POST", "account/refresh")["complete"]
         terminal_read.reset_mock()
         source_reads = list(scene.requests)
-        market_reads = list(scene.sdk.mock_calls)
+        market_reads = list(scene.market_capability.calls)
         assert [e["entry_id"] for e in s.call("GET", workflow_path + "/entries")["items"]] == ["second"]
         listed = s.call("GET", workflow_path + "/runs")["items"]
         assert {(r["entry_id"], r["revision_id"]) for r in listed} == {
@@ -87,5 +87,5 @@ def test_history_keeps_original_revision_formula_and_members_after_reopen(tmp_pa
         assert failure["code"] == "not_found" and "修订" in failure["message"]
         assert (failure["workflow_id"], failure["revision_id"]) == (w["workflow_id"], other["revision_id"])
         assert scene.requests == source_reads and not scene.window.commands
-        assert scene.sdk.mock_calls == market_reads
+        assert scene.market_capability.calls == market_reads
         terminal_read.assert_not_called()
