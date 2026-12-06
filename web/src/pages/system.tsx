@@ -95,7 +95,6 @@ export function SystemPage() {
 
   return (
     <div className="grid h-full min-h-[600px] grid-cols-12 gap-4 overflow-hidden px-6 py-5">
-      {/* 左栏独立滚动：交易终端运行控制与服务状态体检 */}
       <div className="col-span-6 flex min-h-0 flex-col gap-4 overflow-y-auto pr-1 pb-1">
         <TerminalRuntimeCard onStateChange={status.refresh} />
         <ServiceHealthCard
@@ -105,7 +104,6 @@ export function SystemPage() {
         />
       </div>
 
-      {/* 右栏：独立滚动备份与隔离恢复 */}
       <div className="col-span-6 flex min-h-0 flex-col gap-4 overflow-hidden">
         <BackupCard
           poll={backups}

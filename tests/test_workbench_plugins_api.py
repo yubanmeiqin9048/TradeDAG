@@ -8,6 +8,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import ClassVar
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.host import _schema, open_workbench
@@ -615,7 +616,9 @@ def test_capability_selection_single_and_multiple_restart_and_single_instance(tm
     assert events.count("close:src_only") == 1
 
 
-def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_external_read(tmp_path: Path) -> None:
+def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_external_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock = FakeClock()
     control = Control(clock)
     fail_terminal_read = False
@@ -720,7 +723,7 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
         published.append(topics)
         original_publish(topics)
 
-    feed.publish = record_publish  # type: ignore[method-assign]
+    monkeypatch.setattr(feed, "publish", record_publish)
 
     with (
         open_workbench(

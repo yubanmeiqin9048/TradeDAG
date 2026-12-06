@@ -47,7 +47,7 @@ class MarketService(XshgCalendar):
         clock: Clock,
         reader: MarketReader | None = None,
         *,
-        source: str = "eltdx",
+        source: str = "",
         cache_bytes: int = 64 * 1024 * 1024,
     ) -> None:
         self.clock = clock

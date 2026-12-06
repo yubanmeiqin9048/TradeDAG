@@ -268,12 +268,10 @@ class Scene:
         settings = Settings(replace(WorkbenchDatabase.initialize(path, _schema), synchronous="OFF"))
         settings.set_multiple_selection("sources", ("gushi",))
         settings.save_plugin_config("gushi", {"endpoint": "https://www.gushi.in/quant_api/v1/", "token": "offline"})
-        settings.save_plugin_and_single_selection(
-            "terminal",
-            "xiadan",
-            {"path": str(path.parent / "xiadan.exe"), "account_id": "test"},
-        )
-        settings.save_plugin_and_single_selection(MARKET_CAPABILITY_ID, "offline_market", {})
+        settings.save_plugin_config("xiadan", {"path": str(path.parent / "xiadan.exe"), "account_id": "test"})
+        settings.set_single_selection("terminal", "xiadan")
+        settings.save_plugin_config("offline_market", {})
+        settings.set_single_selection(MARKET_CAPABILITY_ID, "offline_market")
 
     def source(
         self,
@@ -686,7 +684,9 @@ def test_entry_controls_invalidate_only_owned_unsent_plans(tmp_path: Path) -> No
         assert len(s.window.commands) == 1
 
 
-def test_reauthorizing_during_planning_cannot_restore_old_round(tmp_path: Path) -> None:
+def test_reauthorizing_during_planning_cannot_restore_old_round(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     scene = Scene(tmp_path / "live")
     scene.auction_codes = ["000001"]
     with scene.open() as s:
@@ -700,7 +700,7 @@ def test_reauthorizing_during_planning_cannot_restore_old_round(tmp_path: Path) 
             assert resume.wait(10)
             return original_quote(security, deadline, stop=stop)
 
-        s.market_capability.quote = delayed_quote  # type: ignore[method-assign]
+        monkeypatch.setattr(s.market_capability, "quote", delayed_quote)
         rid = s.run(wid, rev, wait=False)
         try:
             assert started.wait(8)
@@ -708,7 +708,7 @@ def test_reauthorizing_during_planning_cannot_restore_old_round(tmp_path: Path) 
             s.call("PUT", auth, {"authorized": False})
             s.call("PUT", auth, {"authorized": True})
         finally:
-            s.market_capability.quote = original_quote  # type: ignore[method-assign]
+            monkeypatch.setattr(s.market_capability, "quote", original_quote)
             resume.set()
         s.wait_run(rid)
         result = next(r for r in s.call("GET", f"runs/{rid}/results")["items"] if r["node_id"] == "buy")

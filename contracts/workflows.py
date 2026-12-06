@@ -79,7 +79,7 @@ class TriggerNode:
 @dataclass(frozen=True)
 class SourceNode:
     """
-    选择外部策略；发布、计批及轮询规则由来源模块管理。
+    选择外部策略；发布、计批及轮询规则由选股来源管理。
     """
 
     kind: Literal["source"]

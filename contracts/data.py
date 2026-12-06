@@ -177,7 +177,7 @@ class Sources(Protocol):
 
 class MarketData(Protocol):
     """
-    P02 提供唯一 eltdx 行情及 XSHG 日历。held_days 不含买入日，含判定日。
+    P02 提供单选行情插件能力及固定本地 XSHG 日历。held_days 不含买入日，含判定日。
     """
 
     def quote(self, security: Security, deadline: datetime) -> Quote: ...

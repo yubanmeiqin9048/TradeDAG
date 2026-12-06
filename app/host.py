@@ -126,9 +126,10 @@ def open_workbench(
             directory=plugin_directory,
         )
         stack.callback(plugin_manager.close)
-        stack.callback(plugin_manager.drain)
         sources = MultiSourceService(clock, db, _build_source_entries(plugin_manager))
         stack.callback(sources.close)
+        stack.callback(plugin_manager.drain)
+        stack.callback(sources.stop_accepting)
         attached_market = plugin_manager.single_capability(MARKET_CAPABILITY_ID)
         if isinstance(attached_market, MarketService):
             market: MarketService = attached_market

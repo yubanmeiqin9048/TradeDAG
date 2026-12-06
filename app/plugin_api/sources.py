@@ -168,6 +168,14 @@ class ManagedSourceReader:
                 if self._in_flight == 0:
                     self._cond.notify_all()
 
+    def request_stop(self) -> None:
+        """
+        阻止新读取并置位协作停止信号，不阻塞等待在途调用结束。
+        """
+        with self._cond:
+            self._closed = True
+            self._stop.set()
+
     def drain(self) -> None:
         """
         阻止新读取、置位协作停止信号并等待全部在途读取结束；不调用插件容器的 `close()`。

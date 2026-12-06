@@ -384,9 +384,78 @@ it("未选用插件可预编辑并清晰展示后端脱敏校验错误，加载�
   expect(await screen.findByText("插件配置无效，请按插件字段说明填写")).toBeInTheDocument();
   expect(endpoint).toHaveValue("not-a-url");
 
-  // 切换到加载失败插件，展示脱敏原因与依赖列表，且不可编辑配置
   fireEvent.click(screen.getByRole("button", { name: /故障行情插件/ }));
   expect(await screen.findByText("当前插件不可编辑配置")).toBeInTheDocument();
   expect(screen.getByText("pytdx>=1.7")).toBeInTheDocument();
   expect(screen.getByText("numpy>=2.0")).toBeInTheDocument();
+});
+
+it("能力选择或插件配置改回本次启动状态后，顶部需要重启提示应自动清除", async () => {
+  let sourcesCap: CapabilitySummaryView = {
+    capability_id: "sources",
+    name: "选股来源",
+    api_version: 1,
+    selection: "multiple",
+    active_selection: ["combo"],
+    configured_selection: ["combo"],
+    restart_required: false,
+    plugin_state: "available",
+    service_state: "available",
+    checked_at: "2026-12-05T02:10:00Z",
+    reason: null,
+  };
+  let globalRestart = false;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/plugins/capabilities/sources") && options?.method === "PUT") {
+        const body = JSON.parse(String(options.body)) as { plugin_ids: string[] };
+        const matchesActive =
+          body.plugin_ids.length === sourcesCap.active_selection.length &&
+          body.plugin_ids.every((id, index) => id === sourcesCap.active_selection[index]);
+        sourcesCap = {
+          ...sourcesCap,
+          configured_selection: body.plugin_ids,
+          restart_required: !matchesActive,
+        };
+        globalRestart = !matchesActive;
+        return new Response(JSON.stringify(sourcesCap));
+      }
+      if (path.endsWith("/plugins/combo/config")) {
+        return new Response(JSON.stringify(makeComboConfig({ restart_required: globalRestart })));
+      }
+      if (path.endsWith("/plugins")) {
+        return new Response(
+          JSON.stringify({
+            plugins: [makeComboPlugin(), makeUnselectedPlugin()],
+            capabilities: [sourcesCap],
+            restart_required: globalRestart,
+            directory_error: null,
+          } satisfies PluginsOverview),
+        );
+      }
+      return new Response(JSON.stringify([]));
+    }),
+  );
+
+  renderPluginsPage();
+
+  const sourcesSection = within(await screen.findByRole("region", { name: "选股来源能力选用" }));
+  fireEvent.click(sourcesSection.getByRole("checkbox", { name: /备用选股插件/ }));
+  fireEvent.click(sourcesSection.getByRole("button", { name: "保存选用" }));
+  expect(await screen.findByText(/需要重启工作台后才会生效/)).toBeInTheDocument();
+
+  await waitFor(() => {
+    const refreshed = within(screen.getByRole("region", { name: "选股来源能力选用" }));
+    expect(refreshed.getByRole("checkbox", { name: /备用选股插件/ })).toBeChecked();
+  });
+  const updatedSection = within(screen.getByRole("region", { name: "选股来源能力选用" }));
+  fireEvent.click(updatedSection.getByRole("checkbox", { name: /备用选股插件/ }));
+  fireEvent.click(updatedSection.getByRole("button", { name: "保存选用" }));
+
+  await waitFor(() => {
+    expect(screen.queryByText(/需要重启工作台后才会生效/)).not.toBeInTheDocument();
+  });
 });

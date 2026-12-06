@@ -433,11 +433,8 @@ def test_missing_or_failed_market_plugin_starts_workbench_and_rejects_reads_with
 
     settings = Settings(replace(WorkbenchDatabase.initialize(live, _schema), synchronous="OFF"))
     settings.set_multiple_selection(SOURCES_CAPABILITY_ID, ("gushi",))
-    settings.save_plugin_and_single_selection(
-        TERMINAL_CAPABILITY_ID,
-        "xiadan",
-        {"path": str(tmp_path / "xiadan.exe"), "account_id": "test"},
-    )
+    settings.save_plugin_config("xiadan", {"path": str(tmp_path / "xiadan.exe"), "account_id": "test"})
+    settings.set_single_selection(TERMINAL_CAPABILITY_ID, "xiadan")
 
     with (
         open_workbench(
@@ -513,11 +510,8 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
 
     settings = Settings(replace(WorkbenchDatabase.initialize(live, _schema), synchronous="OFF"))
     settings.set_multiple_selection(SOURCES_CAPABILITY_ID, ("gushi",))
-    settings.save_plugin_and_single_selection(
-        TERMINAL_CAPABILITY_ID,
-        "xiadan",
-        {"path": str(tmp_path / "xiadan.exe"), "account_id": "test"},
-    )
+    settings.save_plugin_config("xiadan", {"path": str(tmp_path / "xiadan.exe"), "account_id": "test"})
+    settings.set_single_selection(TERMINAL_CAPABILITY_ID, "xiadan")
     settings.set_single_selection(MARKET_CAPABILITY_ID, "market_alpha")
 
     stock_subject = {"market": "SZ", "code": "000001"}
