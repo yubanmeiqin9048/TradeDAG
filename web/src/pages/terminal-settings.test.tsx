@@ -225,7 +225,7 @@ it("未保存修改时行内提示不可连接原因，还原后可直接连接�
   expect(screen.getByText("：已连接")).toBeInTheDocument();
 });
 
-it("保存终端配置遇到 commit_unknown 时锁定表单并以同一配置重试（不带 Idempotency-Key）", async () => {
+it("保存终端配置失败时不锁定表单，可直接修改或重试（不带 Idempotency-Key）", async () => {
   const view = {
     configuration: { plugin_id: "demo", values: { account: "1001" } },
     state: "unknown",
@@ -255,7 +255,7 @@ it("保存终端配置遇到 commit_unknown 时锁定表单并以同一配置重
         attempts += 1;
         keys.push(new Headers(options.headers).get("Idempotency-Key") ?? "");
         if (attempts === 1) {
-          return new Response(JSON.stringify({ code: "commit_unknown", message: "超时" }), { status: 503 });
+          return new Response(JSON.stringify({ code: "read_failed", message: "数据库写入失败" }), { status: 503 });
         }
         view.configuration = JSON.parse(String(options.body));
         view.restart_required = true;
@@ -269,9 +269,9 @@ it("保存终端配置遇到 commit_unknown 时锁定表单并以同一配置重
   fireEvent.change(account, { target: { value: "2002" } });
   fireEvent.click(screen.getByRole("button", { name: "保存终端配置" }));
 
-  expect(await screen.findByText("保存结果未知，请重试同一配置。")).toBeInTheDocument();
-  expect(account).toBeDisabled();
-  expect(screen.getByLabelText("终端插件")).toBeDisabled();
+  expect(await screen.findByText("数据库写入失败")).toBeInTheDocument();
+  expect(account).toBeEnabled();
+  expect(screen.getByLabelText("终端插件")).toBeEnabled();
   expect(screen.getByRole("button", { name: "连接／重新连接" })).toBeDisabled();
 
   fireEvent.click(screen.getByRole("button", { name: "保存终端配置" }));

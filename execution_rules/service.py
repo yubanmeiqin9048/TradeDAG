@@ -23,7 +23,7 @@ from storage.account_state import resource_revision
 from .evidence import apply_evidence
 from .planning import EXPIRED_REASON, Planner
 from .rules import BEIJING, cancellable, phase_end, price_at, quantity_rule, sell_quantity, tracks_stable_orders
-from .store import BATCHES, EVIDENCE, ORDERS, PLANS
+from .store import BATCHES, EVIDENCE, ORDERS, PLANS, prune_commands
 
 CANCELLED_REASON = "用户已取消计划"
 _RETRY_DELAY = timedelta(seconds=2)
@@ -666,6 +666,7 @@ class WorkbenchExecution(Planner):
         重启失效所有未发计划，保留既有原单和占用，供启动账户核对恢复证据。
         """
         with self.uow.write() as tx:
+            prune_commands(tx, self.clock.now().astimezone(BEIJING).date())
             tx.execute("UPDATE ex_resource_rejection SET state='pending' WHERE state='checking'")
             for status in ("pending", "authorized"):
                 for p in PLANS.select(tx, status=status):

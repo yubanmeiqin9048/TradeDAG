@@ -198,7 +198,7 @@ it("gushi 凭据支持显隐切换与只写清空，清除使用非阻塞 Confir
   expect(confirmSpy).not.toHaveBeenCalled();
 });
 
-it("隔离恢复通过聚焦弹窗执行，遇到 commit_unknown 时锁定目标目录、重试同一目录且不带幂等键", async () => {
+it("隔离恢复通过聚焦弹窗执行，失败时不锁定目标目录且不带幂等键", async () => {
   const backup: BackupEntry = {
     backup_id: "b".repeat(32),
     store_id: "store-99887766",
@@ -229,7 +229,7 @@ it("隔离恢复通过聚焦弹窗执行，遇到 commit_unknown 时锁定目标
         const body = JSON.parse(String(options.body));
         restoreDirs.push(body.directory);
         if (restoreAttempts === 1) {
-          return new Response(JSON.stringify({ code: "commit_unknown", message: "超时" }), { status: 503 });
+          return new Response(JSON.stringify({ code: "read_failed", message: "本机文件操作未完成" }), { status: 503 });
         }
         return new Response(
           JSON.stringify({
@@ -257,11 +257,10 @@ it("隔离恢复通过聚焦弹窗执行，遇到 commit_unknown 时锁定目标
   expect(submitBtn).toBeEnabled();
 
   fireEvent.click(submitBtn);
-  expect(await screen.findByText("未收到回应，结果未知。请先核对结果，再决定是否重试。")).toBeInTheDocument();
-  expect(dirInput).toBeDisabled();
+  expect(await screen.findByText("本机文件操作未完成")).toBeInTheDocument();
+  expect(dirInput).toBeEnabled();
 
-  const retryBtn = screen.getByRole("button", { name: "重试" });
-  fireEvent.click(retryBtn);
+  fireEvent.click(screen.getByRole("button", { name: "开始隔离恢复" }));
 
   await waitFor(() => expect(restoreAttempts).toBe(2));
   expect(restoreKeys).toEqual(["", ""]);

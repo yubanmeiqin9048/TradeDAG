@@ -41,11 +41,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("顶栏服务状态通过交互浮层展示完整原因、检查时刻，并支持就地检查与 commit_unknown 后重试", async () => {
+it("顶栏服务状态通过交互浮层展示完整原因、检查时刻，并支持就地检查与失败后重试", async () => {
   mockShellApis({ status: DEGRADED_STATUS });
   const refresh = vi
     .spyOn(api, "refreshStatus")
-    .mockRejectedValueOnce(new ApiError(504, { code: "commit_unknown", message: "请求超时" }))
+    .mockRejectedValueOnce(new ApiError(503, { code: "read_failed", message: "无法连接本机工作台，请检查后重试" }))
     .mockResolvedValueOnce(HEALTHY_STATUS);
 
   render(
@@ -65,9 +65,9 @@ it("顶栏服务状态通过交互浮层展示完整原因、检查时刻，并�
   expect(popover.getByText("12/05 09:30:05")).toBeInTheDocument();
   expect(popover.getByRole("link", { name: /前往系统设置/ })).toHaveAttribute("href", "#/system");
 
-  // 首次检查遇到 commit_unknown：浮层内联保留不确定提示，按钮切换为「重试」
+  // 首次检查失败：浮层内联保留错误提示，按钮切换为「重试」
   fireEvent.click(popover.getByRole("button", { name: "立即检查" }));
-  expect(await popover.findByText(/未收到回应，结果未知/)).toBeInTheDocument();
+  expect(await popover.findByText("无法连接本机工作台，请检查后重试")).toBeInTheDocument();
   const retryBtn = popover.getByRole("button", { name: "重试" });
 
   vi.mocked(api.status).mockResolvedValue(HEALTHY_STATUS);

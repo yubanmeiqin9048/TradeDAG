@@ -19,6 +19,7 @@ from storage.workbench import BACKUP_FORMAT, CONFIG_NAME, DATABASE_NAME, Workben
 from storage.workbench_settings import Settings
 
 FILES = (CONFIG_NAME, DATABASE_NAME)
+SQLITE_SIDECARS = (f"{DATABASE_NAME}-wal", f"{DATABASE_NAME}-shm", f"{DATABASE_NAME}-journal")
 
 
 def _digest(path: Path) -> str:
@@ -37,7 +38,7 @@ class Backups:
 
     def verify(self, identity: str) -> Backup:
         """
-        校验备份清单、内容哈希、配置、库身份与完整性；拒绝清单之外的日志等额外文件。
+        校验备份清单、内容哈希、配置、库身份与完整性；拒绝残留的 SQLite 日志伴随文件，忽略无关系统文件。
         """
         if not re.fullmatch(r"[0-9a-f]{32}", identity) or not (folder := self.root / identity).is_dir():
             raise Rejected(Problem("not_found", "备份不存在"))
@@ -46,7 +47,7 @@ class Backups:
     def _verify(self, folder: Path, identity: str) -> Backup:
         result = Backup(backup_id=identity, store_id=str(self.db.store_id), format=BACKUP_FORMAT)
         try:
-            if {p.name for p in folder.iterdir()} != {*FILES, "manifest.json"}:
+            if any((folder / name).exists() for name in SQLITE_SIDECARS):
                 raise ValueError
             manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
             if manifest != {**result.model_dump(), "sha256": {name: _digest(folder / name) for name in FILES}}:

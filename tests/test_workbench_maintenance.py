@@ -102,3 +102,31 @@ def test_restore_publishes_verified_copy_only_into_empty_directory(tmp_path: Pat
     assert exc.value.problem.code == "busy"
     assert {f.name: f.read_bytes() for f in dest.iterdir()} == published
     assert {f.name: f.read_bytes() for f in (live / "backups" / bid).iterdir()} == source
+
+
+def test_backup_verify_and_restore_ignore_os_metadata_but_reject_sqlite_sidecars(tmp_path: Path) -> None:
+    from contracts.common import Rejected
+    from storage.workbench import DATABASE_NAME, WorkbenchDatabase
+    from storage.workbench_backups import Backups
+    from storage.workbench_settings import Settings
+
+    live, dest, rejected_dest = tmp_path / "live", tmp_path / "dest", tmp_path / "rejected"
+    db = WorkbenchDatabase.initialize(live)
+    backups = Backups(db, Settings(db))
+    bid = backups.create().backup_id
+    folder = live / "backups" / bid
+    (folder / "desktop.ini").write_text("[.ShellClassInfo]\n", encoding="utf-8")
+    (folder / "Thumbs.db").write_bytes(b"thumb")
+
+    assert backups.verify(bid).backup_id == bid
+    restored = backups.restore(bid, str(dest))
+    assert restored.backup_id == bid
+    assert {f.name for f in dest.iterdir()} == {"workbench.json", DATABASE_NAME}
+
+    (folder / f"{DATABASE_NAME}-wal").write_bytes(b"stray wal")
+    with pytest.raises(Rejected) as verify_exc:
+        backups.verify(bid)
+    assert verify_exc.value.problem.code == "format_mismatch"
+    with pytest.raises(Rejected) as restore_exc:
+        backups.restore(bid, str(rejected_dest))
+    assert restore_exc.value.problem.code == "format_mismatch"

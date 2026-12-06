@@ -192,7 +192,7 @@ it("未保存切换时通过 ConfirmDialog 拦截，归档通过更多菜单与 
   expect(screen.getAllByRole("button", { name: "复制为新公式" })).toHaveLength(1);
 });
 
-it("在弹窗中新增参数预设并处理 commit_unknown 重试、套用到多输出试算、以及确认删除预设", async () => {
+it("在弹窗中新增参数预设并处理失败重试、套用到多输出试算、以及确认删除预设", async () => {
   const def: Definition = {
     formula_id: "f-cross",
     name: "均线策略",
@@ -219,7 +219,7 @@ it("在弹窗中新增参数预设并处理 commit_unknown 重试、套用到多
   vi.spyOn(api, "savePreset").mockImplementation(async (body) => {
     presetSaves.push(body);
     if (presetSaves.length === 1) {
-      throw new ApiError(500, { code: "commit_unknown", message: "未收到回应" });
+      throw new ApiError(503, { code: "read_failed", message: "数据库写入失败" });
     }
     presetItems = [body];
     return body;
@@ -256,9 +256,9 @@ it("在弹窗中新增参数预设并处理 commit_unknown 重试、套用到多
   fireEvent.change(fastInput, { target: { value: "8" } });
   fireEvent.change(within(dialog).getByLabelText("预设参数 SLOW"), { target: { value: "30" } });
 
-  // 第一次保存遇到 commit_unknown，重试沿用同一 preset_id（PUT 按资源 id 天然幂等）
+  // 第一次保存失败，重试沿用同一 preset_id（PUT 按资源 id 天然幂等）
   fireEvent.click(within(dialog).getByRole("button", { name: "保存预设" }));
-  expect(await within(dialog).findByRole("alert")).toHaveTextContent(/结果未知/);
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("数据库写入失败");
   fireEvent.click(within(dialog).getByRole("button", { name: "重试" }));
 
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -298,7 +298,7 @@ it("在弹窗中新增参数预设并处理 commit_unknown 重试、套用到多
   expect(await screen.findByText("尚无参数预设")).toBeInTheDocument();
 });
 
-it("展示语法速查浮层、带行列定位的校验错误，并在保存遇到 commit_unknown 时按同一公式 id 重试", async () => {
+it("展示语法速查浮层、带行列定位的校验错误，并在保存失败时按同一公式 id 重试", async () => {
   let def: Definition = {
     formula_id: "f-err",
     name: "因子校验",
@@ -321,7 +321,7 @@ it("展示语法速查浮层、带行列定位的校验错误，并在保存遇�
   vi.spyOn(api, "saveFormula").mockImplementation(async (draft) => {
     saveBodies.push(draft);
     if (saveBodies.length === 1) {
-      throw new ApiError(500, { code: "commit_unknown", message: "未收到回应" });
+      throw new ApiError(503, { code: "read_failed", message: "数据库写入失败" });
     }
     def = draft;
     return { definition: def, affected_entries: [] };
@@ -343,10 +343,10 @@ it("展示语法速查浮层、带行列定位的校验错误，并在保存遇�
   fireEvent.click(screen.getByRole("button", { name: "校验" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("第 1 行第 3 列：不支持该函数");
 
-  // 修改名称后保存遇到 commit_unknown -> 按同一公式 id 重试成功
+  // 修改名称后保存失败 -> 按同一公式 id 重试成功
   fireEvent.change(screen.getByRole("textbox", { name: "公式名称" }), { target: { value: "因子校验-已修" } });
   fireEvent.click(screen.getByRole("button", { name: "保存公式" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(/结果未知/);
+  expect(await screen.findByRole("alert")).toHaveTextContent("数据库写入失败");
 
   fireEvent.click(screen.getByRole("button", { name: "重试" }));
   await waitFor(() => expect(saveBodies).toHaveLength(2));

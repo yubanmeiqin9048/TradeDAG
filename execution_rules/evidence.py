@@ -15,7 +15,7 @@ from contracts.execution import BookedFill, Order, OrderEvidence, Plan
 from contracts.ledger import Ledger
 
 from .rules import BEIJING
-from .store import EVIDENCE, FILLS, ORDERS, PLANS
+from .store import EVIDENCE, FILLS, ORDERS, PLANS, prune_commands
 
 
 def _check(condition: bool, message: str) -> None:
@@ -238,4 +238,6 @@ def apply_evidence(
         )
     EVIDENCE.put(tx, e.evidence_id, e)
     ORDERS.put(tx, order_id, result)
+    if complete:
+        prune_commands(tx, now.astimezone(BEIJING).date(), exclude=order_id)
     return result

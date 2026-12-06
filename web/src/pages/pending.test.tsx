@@ -186,7 +186,7 @@ it.each(["pending", "authorized"] as const)("取消 %s 计划经非阻塞确认�
   fireEvent.click(detail.getByRole("button", { name: "取消计划" }));
   const secondDialog = within(await screen.findByRole("alertdialog"));
   fireEvent.click(secondDialog.getByRole("button", { name: "确认取消计划" }));
-  await waitFor(() => expect(cancel).toHaveBeenCalledWith(expect.any(String), WAITING.plan_id));
+  await waitFor(() => expect(cancel).toHaveBeenCalledWith(WAITING.plan_id));
   expect(await detail.findByText("失效原因：用户已取消计划")).toBeInTheDocument();
   fireEvent.click(closedList().getByRole("button", { name: "展开失效计划" }));
   expect(await closedList().findByRole("row", { name: /用户已取消计划/ })).toBeInTheDocument();

@@ -376,11 +376,6 @@ export function GraphEditor({
           </Button>
         </div>
       </div>
-      {save.uncertain && (
-        <Banner tone="warn">
-          保存结果未知：请先核对修订是否已保存；若已保存，再次点击「保存为新修订」会因当前修订已变更被拒绝。
-        </Banner>
-      )}
 
       {/* 全出血无限画布舞台：节点面板与属性检查器作为毛玻璃悬浮岛覆盖在画布之上，未选中节点时画布完整铺满视野。 */}
       <div className="relative min-h-[440px] flex-1 overflow-hidden">

@@ -2,6 +2,7 @@
 批次、固定计划、原单和证据的 SQLite 仓储。只加入调用方事务，不提交。
 """
 
+from datetime import date
 from sqlite3 import Connection
 
 from pydantic import TypeAdapter
@@ -85,3 +86,27 @@ def initialize_schema(tx: Connection) -> None:
         "CREATE TABLE IF NOT EXISTS ex_decision(batch_id TEXT REFERENCES ex_batch(id),intent_id TEXT,reason TEXT NOT NULL,basis TEXT NOT NULL,PRIMARY KEY(batch_id,intent_id))"
     )
     install_resource_triggers(tx, "ex_order")
+
+
+def prune_commands(tx: Connection, today: date, *, exclude: str | None = None) -> None:
+    """
+    清理早于当日且已核清原单的历史命令收据，保留当日及未核清原单记录以支持原身份重试。
+
+    :param tx: 调用方写事务连接。
+    :param today: 当前北京交易日，早于该日期且已核清的原单收据会被清理。
+    :param exclude: 可选排除的当前原单身份，避免清理本次事务刚写入的收据。
+    """
+    if exclude is None:
+        tx.execute(
+            "DELETE FROM ex_command WHERE target IN ("
+            "SELECT o.id FROM ex_order o JOIN ex_origin g ON g.id=o.id "
+            "WHERE json_extract(o.body,'$.reconciliation')='reconciled' AND g.day<?)",
+            (today.isoformat(),),
+        )
+        return
+    tx.execute(
+        "DELETE FROM ex_command WHERE target<>? AND target IN ("
+        "SELECT o.id FROM ex_order o JOIN ex_origin g ON g.id=o.id "
+        "WHERE json_extract(o.body,'$.reconciliation')='reconciled' AND g.day<?)",
+        (exclude, today.isoformat()),
+    )

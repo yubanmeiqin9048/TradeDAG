@@ -91,8 +91,8 @@ export const api = {
   planResources: (id: string, signal?: AbortSignal) =>
     get<S["PlanResources"]>(`/plans/${seg(id)}/resources`, undefined, signal),
 
-  confirmPlan: (key: string, planId: string) => command<Order>("POST", `/plans/${seg(planId)}/confirm`, key),
-  cancelPlan: (key: string, planId: string) => command<Plan>("POST", `/plans/${seg(planId)}/cancel`, key),
+  confirmPlan: (planId: string) => write<Order>("POST", `/plans/${seg(planId)}/confirm`),
+  cancelPlan: (planId: string) => write<Plan>("POST", `/plans/${seg(planId)}/cancel`),
   queryOrder: (key: string, orderId: string) => command<Order>("POST", `/orders/${seg(orderId)}/query`, key),
   cancelOrder: (key: string, orderId: string) => command<Order>("POST", `/orders/${seg(orderId)}/cancel`, key),
   order: (id: string, signal?: AbortSignal) => get<Order>(`/orders/${seg(id)}`, undefined, signal),

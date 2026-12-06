@@ -11232,9 +11232,7 @@ export interface operations {
     confirm_plan: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 plan_id: string;
             };
@@ -11319,9 +11317,7 @@ export interface operations {
     cancel_plan: {
         parameters: {
             query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
+            header?: never;
             path: {
                 plan_id: string;
             };

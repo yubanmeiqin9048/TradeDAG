@@ -161,7 +161,7 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
   const active = view.plugins.find((p) => p.plugin_id === view.configuration.plugin_id);
   const unavailablePlugins = view.plugins.filter((p) => !p.available);
   const dirty = JSON.stringify(draft) !== JSON.stringify(initialize(view.configuration.plugin_id, false));
-  const locked = save.pending || save.uncertain;
+  const locked = save.pending;
 
   const canSave = !!plugin?.available && dirty && !save.pending;
   const canConnect =
@@ -169,8 +169,7 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
     !!active?.available &&
     !dirty &&
     !connect.pending &&
-    !save.pending &&
-    !save.uncertain;
+    !save.pending;
 
   const update = (key: string, value: string | number | boolean | undefined) => {
     const values = { ...draft.values };
@@ -179,17 +178,15 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
     setDraft({ ...draft, values });
   };
 
-  const actionNote = save.uncertain
-    ? "上次保存结果未知，请核对当前配置后重新点击「保存终端配置」"
-    : view.restart_required
-      ? "配置变更需重启工作台后才可重新连接"
-      : !plugin?.available
-        ? "当前所选终端插件不可用，无法保存配置"
-        : dirty
-          ? "有未保存修改，请先保存或还原后再连接终端"
-          : !active?.available
-            ? "当前生效插件不可用，请先切换并保存可用插件"
-            : null;
+  const actionNote = view.restart_required
+    ? "配置变更需重启工作台后才可重新连接"
+    : !plugin?.available
+      ? "当前所选终端插件不可用，无法保存配置"
+      : dirty
+        ? "有未保存修改，请先保存或还原后再连接终端"
+        : !active?.available
+          ? "当前生效插件不可用，请先切换并保存可用插件"
+          : null;
 
   return (
     <div className="flex flex-col">
@@ -359,14 +356,7 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
 
       {(save.error || connect.error || view.restart_required) && (
         <div className="flex flex-col gap-2 border-t border-border-soft px-4 py-3">
-          {save.error &&
-            (save.uncertain ? (
-              <Banner tone="warn" variant="inline" role="alert">
-                保存结果未知，请重试同一配置。
-              </Banner>
-            ) : (
-              <ErrorBanner error={save.error} />
-            ))}
+          <ErrorBanner error={save.error} />
           <ErrorBanner error={connect.error} />
           {view.restart_required && (
             <Banner tone="warn" variant="inline">
@@ -430,7 +420,7 @@ function TerminalForm({ view, onSaved }: { view: TerminalView; onSaved: () => vo
           </div>
         </div>
         {actionNote && (
-          <p className={cn("text-2xs", view.restart_required || save.uncertain ? "text-warn-fg" : "text-faint")}>
+          <p className={cn("text-2xs", view.restart_required ? "text-warn-fg" : "text-faint")}>
             {actionNote}
           </p>
         )}

@@ -1063,7 +1063,7 @@ function FormulaDetail({
                     }
                   }}
                 >
-                  {save.pending ? "保存中…" : save.uncertain ? "重试" : "保存公式"}
+                  {save.pending ? "保存中…" : save.error ? "重试" : "保存公式"}
                 </Button>
               </div>
             </div>
@@ -1683,7 +1683,7 @@ function TrialCard({
 
           <Button type="submit" variant="primary" className="flex-none" disabled={!valid || trial.pending}>
             <Play />
-            {trial.pending ? "试算中…" : trial.uncertain ? "重试" : "试算"}
+            {trial.pending ? "试算中…" : trial.error ? "重试" : "试算"}
           </Button>
         </div>
       </form>
@@ -1970,7 +1970,7 @@ function AddPresetDialog({
                 取消
               </Button>
               <Button type="submit" variant="primary" disabled={!!disabledReason || save.pending}>
-                {save.pending ? "保存中…" : save.uncertain ? "重试" : "保存预设"}
+                {save.pending ? "保存中…" : save.error ? "重试" : "保存预设"}
               </Button>
             </div>
           </DialogFooter>
