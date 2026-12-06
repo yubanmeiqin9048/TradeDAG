@@ -81,6 +81,7 @@ def create_app(
     worker_status: Callable[[], tuple[ServiceStatus, ...]],
     reconcile: Callable[[], AccountReconciliation],
     port: int,
+    market_status: Callable[[], ServiceStatus] | None = None,
 ) -> FastAPI:
     """
     绑定当前实例依赖到 `app.state` 并挂载预热后的业务路由；依赖仅在请求到达时读取。
@@ -105,6 +106,7 @@ def create_app(
         terminal=terminal,
         reconcile=reconcile,
         active_connections=active_connections,
+        market_status=market_status,
         on_status_change=lambda: feed.publish(("status",)),
     )
     app.router.routes.extend(api_routes)

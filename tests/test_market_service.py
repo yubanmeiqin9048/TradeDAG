@@ -13,9 +13,9 @@ from uuid import uuid4
 
 import pytest
 
+from app.plugin_api.market import MarketCapability, StopSignal
 from contracts.common import Problem, Rejected, Security
 from contracts.data import Bar, BookLevel, History, InputSpec, Quote, SecurityFacts, Stamp
-from market.reader import StopSignal
 from market.service import MarketService
 from market.sources import BEIJING
 from tests.test_workbench_data import END, START, STOCK, Clock
@@ -101,19 +101,23 @@ def _bar(start: datetime, minutes: int | None = None, *, close: Decimal = Decima
     return Bar(s, e, complete, Decimal(10), Decimal(15), Decimal(6), close, Decimal(100), Decimal(1000))
 
 
-class FakeReader:
+class FakeReader(MarketCapability):
     """
-    可编程内存行情读取替身，记录实际外部调用参数以便断言宿主缓存与排空行为。
+    可编程内存行情能力替身，记录实际外部调用参数以便断言宿主缓存与排空行为。
     """
 
     def __init__(self, clock: Clock) -> None:
         self.clock = clock
         self.calls: list[tuple[str, object]] = []
+        self.closed = False
         self.quote_fn = None
         self.quote_many_fn = None
         self.facts_fn = None
         self.facts_many_fn = None
         self.history_fn = None
+
+    def close(self) -> None:
+        self.closed = True
 
     def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
         self.calls.append(("quote", security))
@@ -584,6 +588,7 @@ def test_caller_timeout_keeps_in_flight_counted_and_close_drains_it() -> None:
     assert close_done.is_set()
     assert stop_seen.is_set()
     assert service.in_flight == 0
+    assert reader.closed is False
 
 
 def test_host_market_modules_do_not_import_eltdx() -> None:

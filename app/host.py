@@ -16,6 +16,7 @@ from fastapi import FastAPI
 
 from app.data_directory import DataDirectory
 from app.plugin_api import Plugin, SystemClock
+from app.plugin_api.market import MARKET_CAPABILITY_ID
 from app.plugins import PluginManager
 from app.terminal_bridge import TerminalBridge
 from app.workbench import assemble
@@ -29,7 +30,7 @@ from management.workbench_events import ChangeFeed
 from management.workbench_forms import ServiceStatus
 from market import source_store
 from market.market import EltdxMarket
-from market.requests import native_client
+from market.service import MarketService
 from market.sources import GushiSources
 from portfolio.storage import initialize_schema as ledger_schema
 from scheduler.store import create_tables
@@ -46,6 +47,55 @@ def _schema(tx: Connection) -> None:
     execution_schema(tx)
     source_store.create_tables(tx)
     install_change_tracking(tx)
+
+
+def _market_limited_reason(manager: PluginManager) -> str:
+    if manager.directory_error:
+        return manager.directory_error
+    active = manager.active_selection(MARKET_CAPABILITY_ID)
+    if not isinstance(active, str):
+        return "未选择行情插件，请在设置中选择兼容行情插件并重启"
+    record = manager.record(active)
+    if record is None:
+        return "未找到所选行情插件，请确认源码目录存在后重启"
+    cap = record.capabilities.get(MARKET_CAPABILITY_ID)
+    if cap is not None and cap.reason:
+        return cap.reason
+    if record.reason:
+        return record.reason
+    return "行情插件当前不可用，请检查设置后重启"
+
+
+def _market_status(manager: PluginManager, market: MarketService) -> ServiceStatus:
+    if manager.capability_restart_required(MARKET_CAPABILITY_ID):
+        return ServiceStatus(
+            service="eltdx",
+            state="limited",
+            checked_at=None,
+            reason="行情插件设置已保存，请重启工作台后生效",
+        )
+    if manager.single_capability(MARKET_CAPABILITY_ID) is None:
+        return ServiceStatus(
+            service="eltdx",
+            state="limited",
+            checked_at=None,
+            reason=_market_limited_reason(manager),
+        )
+    evidence = market.observation
+    if evidence is not None:
+        checked, ok = evidence
+        return ServiceStatus(
+            service="eltdx",
+            state="available" if ok else "failed",
+            checked_at=checked,
+            reason=None if ok else "最近读取失败",
+        )
+    return ServiceStatus(
+        service="eltdx",
+        state="unknown",
+        checked_at=None,
+        reason="尚无可验证的行情读取证据",
+    )
 
 
 @contextmanager
@@ -81,17 +131,28 @@ def open_workbench(
         db = replace(db, on_change=feed.publish, synchronous=synchronous)
         settings = Settings(db)
         endpoint, token = settings.parameters("gushi")
-        server, _ = settings.parameters("eltdx")
         sources = GushiSources(clock, db, token=token, endpoint=endpoint, transport=transport)
         stack.callback(sources.close)
-        if client is None:
-            client = native_client(server)
-            stack.callback(client.close)
-        market = EltdxMarket(clock, client=client)
-        stack.callback(market.drain)
         plugin_manager = PluginManager(settings, clock, plugins=plugins, directory=plugin_directory)
         stack.callback(plugin_manager.close)
         stack.callback(plugin_manager.drain)
+        market_status: Callable[[], ServiceStatus] | None
+        if client is not None:
+            market: MarketService = EltdxMarket(clock, client=client)
+            stack.callback(market.drain)
+            market_status = None
+        else:
+            attached_market = plugin_manager.single_capability(MARKET_CAPABILITY_ID)
+            if attached_market is not None:
+                market = attached_market
+            else:
+                market = MarketService(clock, reader=None, source="")
+                stack.callback(market.drain)
+
+            def _current_market_status() -> ServiceStatus:
+                return _market_status(plugin_manager, market)
+
+            market_status = _current_market_status
         terminal = WorkbenchTerminal(db, clock)
         terminal_bridge = TerminalBridge(plugin_manager, terminal, settings)
         stack.callback(terminal.close)
@@ -228,6 +289,7 @@ def open_workbench(
             worker_status=worker_status,
             reconcile=collection.reconnect,
             port=port,
+            market_status=market_status,
         )
         mount_web(app, Path(__file__).resolve().parents[1] / "web" / "static")
         yield app

@@ -14,6 +14,7 @@ from types import MappingProxyType
 from typing import Any
 from uuid import uuid4
 
+from .market import MARKET_API_VERSION, MARKET_CAPABILITY_ID
 from .plugin import FRAMEWORK_VERSION, ConfigField, ConfigValue, Plugin
 from .terminal import TERMINAL_API_VERSION, TERMINAL_CAPABILITY_ID
 
@@ -22,7 +23,7 @@ KNOWN_CAPABILITY_VERSIONS: Mapping[str, int] = MappingProxyType(
     {
         TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION,
         "sources": 1,
-        "market": 1,
+        MARKET_CAPABILITY_ID: MARKET_API_VERSION,
     }
 )
 _LOAD_DIAGNOSTICS: Mapping[str, str] = MappingProxyType(
