@@ -8823,17 +8823,6 @@
               "type": "string",
               "title": "Plan Id"
             }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
-            }
           }
         ],
         "responses": {
@@ -8935,17 +8924,6 @@
             "schema": {
               "type": "string",
               "title": "Plan Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "title": "Idempotency-Key"
             }
           }
         ],

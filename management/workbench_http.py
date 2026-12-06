@@ -16,7 +16,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from contracts.common import Problem, Rejected
 from contracts.errors import StorageUnavailable
 
-# 交易命令的请求身份；只有走 ex_command 的交易路由使用。
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1, pattern=r"\S")]
 
 ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
@@ -82,9 +81,9 @@ def create_http_shell(port: int, *, include_error_responses: bool = False) -> Fa
     @app.exception_handler(DatabaseError)
     async def database_error(request: Request, exc: DatabaseError) -> JSONResponse:
         problem = (
-            Problem("read_failed", "数据库读取失败")
-            if request.method == "GET"
-            else Problem("commit_unknown", "数据库写入未确认，请按原身份重新核对")
+            Problem("commit_unknown", "数据库写入未确认，请按原身份重新核对")
+            if request.headers.get("Idempotency-Key")
+            else Problem("read_failed", "数据库读取失败" if request.method == "GET" else "数据库写入失败")
         )
         return _problem(problem, 503)
 

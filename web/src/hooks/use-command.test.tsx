@@ -45,17 +45,18 @@ describe("命令身份", () => {
 });
 
 describe("非交易写请求", () => {
-  it("不生成命令身份，结果未知时标记 uncertain，成功后清除错误", async () => {
+  it("不生成命令身份也不暴露 uncertain，失败记录 error 并在成功后清除", async () => {
     const calls: unknown[][] = [];
     let fail = true;
     const action = async (...args: unknown[]) => {
       calls.push(args);
-      if (fail) throw new ApiError(0, { code: "commit_unknown", message: "未知" });
+      if (fail) throw new ApiError(503, { code: "read_failed", message: "数据库写入失败" });
       return "ok";
     };
     const { result } = renderHook(() => useAction(action));
     await act(async () => void (await result.current.run("u1")));
-    expect(result.current.uncertain).toBe(true);
+    expect(result.current.error?.problem.code).toBe("read_failed");
+    expect("uncertain" in result.current).toBe(false);
     fail = false;
     await act(async () => void (await result.current.run("u1")));
     expect(result.current.error).toBeUndefined();

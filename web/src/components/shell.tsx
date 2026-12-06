@@ -26,7 +26,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Separator } from "@/components/ui/separator";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
-import { useAction, type Command } from "@/hooks/use-command";
+import { useAction, type Action } from "@/hooks/use-command";
 import { useNow } from "@/hooks/use-now";
 import { usePoll, type Poll } from "@/hooks/use-poll";
 import type { Route } from "@/hooks/use-route";
@@ -186,7 +186,7 @@ function ServiceStatusStrip({
   route,
 }: {
   status: Poll<ServiceStatus[]>;
-  refreshStatus: Command<[], ServiceStatus[]>;
+  refreshStatus: Action<[], ServiceStatus[]>;
   onRefreshStatus: () => Promise<void>;
   route: Route;
 }) {
@@ -276,7 +276,7 @@ function ServiceStatusPopoverItem({
 }: {
   service: ServiceStatus;
   pollError: string | undefined;
-  refreshStatus: Command<[], ServiceStatus[]>;
+  refreshStatus: Action<[], ServiceStatus[]>;
   onRefreshStatus: () => Promise<void>;
   route: Route;
 }) {
@@ -358,7 +358,7 @@ function ServiceStatusPopoverItem({
           <footer className="flex items-center justify-between gap-2 border-t border-border-soft bg-inset/50 px-3.5 py-2">
             <Button size="sm" variant="secondary" disabled={refreshStatus.pending} onClick={onRefreshStatus}>
               <RefreshCw className={refreshStatus.pending ? "animate-spin" : undefined} />
-              {refreshStatus.pending ? "检查中…" : refreshStatus.uncertain ? "重试" : "立即检查"}
+              {refreshStatus.pending ? "检查中…" : refreshStatus.error ? "重试" : "立即检查"}
             </Button>
             {route !== "system" ? (
               <a

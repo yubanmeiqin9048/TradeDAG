@@ -1265,8 +1265,8 @@ function PlanDetail({
   const batch = usePoll((s) => api.batch(plan.batch_id, s), [plan.batch_id]);
   const resources = usePoll((s) => api.planResources(plan.plan_id, s), [plan.plan_id], RESOURCE_CHANGES);
   const available = resources.data;
-  const confirm = useCommand(api.confirmPlan);
-  const cancel = useCommand(api.cancelPlan);
+  const confirm = useAction(api.confirmPlan);
+  const cancel = useAction(api.cancelPlan);
   const [confirmedOrder, setOrder] = useState<Order>();
   const [cancelOpen, setCancelOpen] = useState(false);
   const submitted = planState === "submitted";
@@ -1531,7 +1531,7 @@ function PlanDetail({
             <ErrorBanner error={confirm.error} />
             <Button variant="primary" size="lg" disabled={confirm.pending || cancel.pending} onClick={submit}>
               <Check strokeWidth={2.4} />
-              {confirm.pending ? "提交中…" : confirm.uncertain ? "按原身份重试" : "确认此计划"}
+              {confirm.pending ? "提交中…" : "确认此计划"}
             </Button>
           </>
         ) : (
@@ -1552,16 +1552,10 @@ function PlanDetail({
           <Button
             variant="secondary"
             disabled={confirm.pending || cancel.pending}
-            onClick={() => {
-              if (cancel.uncertain) {
-                void executeCancel();
-              } else {
-                setCancelOpen(true);
-              }
-            }}
+            onClick={() => setCancelOpen(true)}
             className="hover:border-destructive/40 hover:bg-destructive/8 hover:text-fail-fg"
           >
-            {cancel.pending ? "取消中…" : cancel.uncertain ? "按原身份重试取消" : "取消计划"}
+            {cancel.pending ? "取消中…" : "取消计划"}
           </Button>
         )}
 

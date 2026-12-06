@@ -1,11 +1,14 @@
+from sqlite3 import DatabaseError
 from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
 from contracts.data import Strategy
 from management.workbench_api import create_app, openapi_contract
+from management.workbench_http import create_http_app
 
 
 @pytest.fixture(scope="module")
@@ -32,7 +35,10 @@ def test_ui_can_save_one_graph_conditionally_and_locate_a_conflict(api: dict[str
 
 def test_confirmation_returns_an_identifiable_original_order_not_a_fill(api: dict[str, Any]) -> None:
     confirm = api["paths"]["/api/workbench/plans/{plan_id}/confirm"]["post"]
+    cancel = api["paths"]["/api/workbench/plans/{plan_id}/cancel"]["post"]
     assert "requestBody" not in confirm
+    assert {p["name"] for p in confirm["parameters"] if p["required"]} == {"plan_id"}
+    assert {p["name"] for p in cancel["parameters"] if p["required"]} == {"plan_id"}
     schema = confirm["responses"]["200"]["content"]["application/json"]["schema"]
     properties = api["components"]["schemas"][schema["$ref"].split("/")[-1]]["properties"]
     assert {
@@ -79,3 +85,27 @@ def test_create_app_isolates_state_across_instances_while_reusing_routes() -> No
     ):
         assert client_a.get("/api/workbench/strategies").json() == [{"strategy_id": "alpha", "name": "alpha"}]
         assert client_b.get("/api/workbench/strategies").json() == [{"strategy_id": "beta", "name": "beta"}]
+
+
+def test_database_error_only_reports_commit_unknown_with_idempotency_key() -> None:
+    router = APIRouter(prefix="/api/workbench")
+
+    @router.get("/fail")
+    def fail_get() -> None:
+        raise DatabaseError("disk io")
+
+    @router.post("/fail")
+    def fail_post() -> None:
+        raise DatabaseError("disk io")
+
+    base = "http://127.0.0.1:9013"
+    app = create_http_app((router,), port=9013)
+    with TestClient(
+        app, base_url=base + "/api/workbench/", client=("127.0.0.1", 4003), headers={"Origin": base}
+    ) as http:
+        get_err = http.get("fail")
+        assert get_err.status_code == 503 and get_err.json()["code"] == "read_failed"
+        post_err = http.post("fail")
+        assert post_err.status_code == 503 and post_err.json()["code"] == "read_failed"
+        keyed_err = http.post("fail", headers={"Idempotency-Key": "cmd-1"})
+        assert keyed_err.status_code == 503 and keyed_err.json()["code"] == "commit_unknown"

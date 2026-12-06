@@ -2,7 +2,7 @@
  * 系统：视口锁定非对称双栏工作区；
  * 左栏独立滚动接入与终端配置（连接与只写凭据、交易终端插件设置），
  * 右栏上侧固定展示服务状态体检、下侧独立滚动备份列表；
- * 清除 gushi 凭据使用非阻塞 ConfirmDialog，隔离恢复使用聚焦 Dialog（commit_unknown 后锁定目标目录重试）。
+ * 清除 gushi 凭据使用非阻塞 ConfirmDialog，隔离恢复使用聚焦 Dialog。
  * 账户快照、未分配资产与 A 股交易费用在交易单元页。
  */
 import {
@@ -338,11 +338,11 @@ function ConnectionRow({
           placeholder={example}
           aria-describedby={view.connection_id === "eltdx" ? "eltdx-address-hint" : undefined}
           value={endpoint}
-          disabled={save.pending || save.uncertain}
+          disabled={save.pending}
           onChange={(e) => setEndpoint(e.target.value)}
         />
         <div className="flex items-center gap-1.5">
-          {endpointDirty && !save.pending && !save.uncertain && (
+          {endpointDirty && !save.pending && (
             <Button
               type="button"
               variant="ghost"
@@ -906,7 +906,7 @@ function BackupCard({
   );
 }
 
-/** 隔离恢复模态弹窗：展示源备份元信息，commit_unknown 后锁定目标目录，重试仍恢复到同一目录。 */
+/** 隔离恢复模态弹窗：展示源备份元信息，目标目录必须为未使用的空目录。 */
 function RestoreBackupDialog({
   backup,
   verification,
@@ -921,7 +921,6 @@ function RestoreBackupDialog({
   const [dir, setDir] = useState("");
   const restore = useAction(api.restoreBackup);
   const trimmed = dir.trim();
-  const locked = restore.pending || restore.uncertain;
 
   return (
     <Dialog open onOpenChange={(open) => !open && !restore.pending && onClose()}>
@@ -992,16 +991,11 @@ function RestoreBackupDialog({
             className="font-mono"
             placeholder="目标空目录，如 D:\\恢复\\2026-12-05"
             value={dir}
-            disabled={locked}
+            disabled={restore.pending}
             onChange={(e) => setDir(e.target.value)}
           />
-          {!trimmed && !restore.uncertain && (
+          {!trimmed && (
             <p className="text-2xs text-faint">请输入本机尚未使用的空目录路径后再执行恢复。</p>
-          )}
-          {restore.uncertain && (
-            <p className="text-2xs text-warn-fg">
-              上次恢复结果未知，已锁定目标目录；若上次已恢复成功，目标目录非空，重试会被拒绝。
-            </p>
           )}
         </form>
 
@@ -1018,7 +1012,7 @@ function RestoreBackupDialog({
             disabled={!trimmed || restore.pending}
           >
             <FolderOutput />
-            {restore.pending ? "恢复中…" : restore.uncertain ? "重试" : "开始隔离恢复"}
+            {restore.pending ? "恢复中…" : "开始隔离恢复"}
           </Button>
         </DialogFooter>
       </DialogContent>

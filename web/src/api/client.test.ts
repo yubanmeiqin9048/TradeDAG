@@ -47,9 +47,16 @@ describe("工作台客户端", () => {
     expect(error.problem.code).toBe("read_failed");
   });
 
-  it("写命令网络中断视为结果未知", async () => {
+  it("带请求身份的命令网络中断视为结果未知", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("network"));
-    const error = (await command("POST", "/plans/p1/confirm", "k").catch((e: unknown) => e)) as ApiError;
+    const error = (await command("POST", "/orders/o1/query", "k").catch((e: unknown) => e)) as ApiError;
     expect(error.problem.code).toBe("commit_unknown");
+  });
+
+  it("非交易写请求网络中断返回 read_failed，不伪造 commit_unknown", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("network"));
+    const error = (await write("PUT", "/terminal", { plugin_id: "demo", values: {} }).catch((e: unknown) => e)) as ApiError;
+    expect(error.problem.code).toBe("read_failed");
+    expect(error.problem.message).not.toContain("原身份");
   });
 });

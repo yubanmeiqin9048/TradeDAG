@@ -1,5 +1,5 @@
 /**
- * 工作台 HTTP 客户端：只有交易命令（确认/撤销计划、查询/撤单、补录证据、手动触发）携带 Idempotency-Key，
+ * 工作台 HTTP 客户端：只有需要按收据去重的命令（查询/撤单、补录证据、手动触发）携带 Idempotency-Key，
  * 其余写请求直接发送；错误一律抛出 ApiError(Problem)。
  * 金额、价格等 Decimal 字段保持后端返回的十进制字符串，不在此转换为浮点。
  */
@@ -78,15 +78,15 @@ export function newCommandKey(): string {
 type Method = "POST" | "PUT" | "PATCH" | "DELETE";
 
 /**
- * 发送非交易写请求，不带命令身份；后端直接写入，网络重试可能产生重复资源（已接受）。
- * 网络中断时结果未知，抛出 commit_unknown，调用方应重新读取核对。
+ * 发送不带命令身份的写请求；后端直接写入或按资源身份天然幂等。
+ * 网络中断时抛出 read_failed，调用方按需核对或重试。
  */
 export function write<T>(method: Method, path: string, body?: unknown): Promise<T> {
   return send<T>(method, path, null, body);
 }
 
 /**
- * 发送交易命令。key 由调用方为“一次用户意图”生成并在重试时复用，后端按命令收据去重。
+ * 发送带请求身份的命令。key 由调用方为“一次用户意图”生成并在重试时复用，后端按命令收据去重。
  * 网络中断时结果未知，抛出 commit_unknown，调用方应按原身份重试而非换键重发。
  */
 export function command<T>(method: Method, path: string, key: string, body?: unknown): Promise<T> {
@@ -105,7 +105,10 @@ async function send<T>(method: Method, path: string, key: string | null, body?: 
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError(0, { code: "commit_unknown", message: "请求已发出但未收到回应，请按原身份重新核对" });
+    if (key !== null) {
+      throw new ApiError(0, { code: "commit_unknown", message: "请求已发出但未收到回应，请按原身份重新核对" });
+    }
+    throw new ApiError(0, { code: "read_failed", message: "无法连接本机工作台，请检查后重试" });
   }
   return parse<T>(response);
 }

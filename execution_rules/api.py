@@ -110,14 +110,14 @@ def plan_resources(execution: ExecutionDep, plan_id: str) -> PlanResources:
 
 
 @router.post("/plans/{plan_id}/confirm", operation_id="confirm_plan")
-def confirm_plan(execution: ExecutionDep, plan_id: str, key: Key) -> Order:
+def confirm_plan(execution: ExecutionDep, plan_id: str) -> Order:
     return execution.confirm_plan(plan_id)
 
 
 @router.post(
     "/plans/{plan_id}/cancel", operation_id="cancel_plan", responses={409: {"model": PlanCancellationConflict}}
 )
-def cancel_plan(execution: ExecutionDep, plan_id: str, key: Key) -> Plan:
+def cancel_plan(execution: ExecutionDep, plan_id: str) -> Plan:
     return execution.cancel_plan(plan_id)
 
 
