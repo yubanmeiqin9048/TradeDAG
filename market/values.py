@@ -88,12 +88,17 @@ def number(value: Any, *, price: bool = False) -> Decimal | None:
     return None if price and not result else result
 
 
-def stamp(clock: Clock, source_time: datetime | None = None) -> Stamp:
+def stamp(clock: Clock, source_time: datetime | None = None, *, source: str = "eltdx") -> Stamp:
     """
     为独立成功响应记录采集身份，不解码含义未定的原始时刻。
+
+    :param clock: 注入时钟，用于记录成功接收时点与北京交易自然日。
+    :param source_time: 可选的来源原始时刻，缺失时保持 None。
+    :param source: 记录在 Stamp.source 中的数据来源或插件标识。
+    :return: 新生成的采集依据。
     """
     now = clock.now()
-    return Stamp(uuid4().hex, now, source_time, now.astimezone(BEIJING).date(), "eltdx")
+    return Stamp(uuid4().hex, now, source_time, now.astimezone(BEIJING).date(), source)
 
 
 def fresh(clock: Clock, evidence: Stamp) -> bool:

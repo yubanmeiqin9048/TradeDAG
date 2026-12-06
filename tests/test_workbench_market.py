@@ -458,7 +458,7 @@ def test_cache_hits_bypass_request_slot_and_reuse_single_worker_thread() -> None
     market.quote_many((STOCK,), END, fields=("last",))
     assert len(seen_threads) == 2 and seen_threads[0] == seen_threads[1]
     market.drain()
-    assert market._slot._worker is None
+    assert market._eltdx._slot._worker is None
 
 
 def test_budget_socket_reuses_connection_and_reconnects_only_on_transport_error(
@@ -526,3 +526,46 @@ def test_budget_socket_aborts_before_transport_when_dns_exhausts_budget(
         assert created == []
     finally:
         slot.drain()
+
+
+def test_eltdx_reader_contract_units_missing_batch_vs_common_failure_and_stop() -> None:
+    from threading import Event
+
+    from contracts.common import Problem, Security
+    from contracts.data import Quote
+    from market.eltdx import EltdxReader
+
+    clock = Clock()
+    client = sdk()
+    client.quotes.legacy.return_value = [record(trading_status_raw=0)]
+    client.corporate.finance_batch.return_value = Row(records=[record(circulating_shares=0, total_shares=200000)])
+    reader = EltdxReader(clock, client=client)
+    try:
+        assert not hasattr(reader, "trading_day") and not hasattr(reader, "held_days")
+        quote = reader.quote(STOCK, END)
+        assert quote.last == Decimal("8.4") and quote.bids[0].shares == Decimal("112.5")
+        assert quote.book_stamp is not None and quote.stamp != quote.book_stamp
+
+        facts = reader.facts(STOCK, END, financial=True)
+        assert facts.circulating_shares is None and facts.total_shares == Decimal(200000)
+        assert facts.finance_stamp is not None and facts.finance_stamp != facts.stamp
+
+        other = Security("SZ", "000002")
+        batch = reader.quote_many((STOCK, other), END, fields=("last",))
+        assert isinstance(batch[STOCK], Quote)
+        missing = batch[other]
+        assert isinstance(missing, Problem) and (missing.code, missing.subject) == ("missing_input", other)
+
+        client.quotes.get_snapshots.side_effect = OSError("private")
+        with pytest.raises(Rejected) as failed:
+            reader.quote_many((STOCK, other), END, fields=("last",))
+        assert failed.value.problem.code == "read_failed"
+
+        client.quotes.get_snapshots.side_effect = None
+        stop = Event()
+        stop.set()
+        with pytest.raises(Rejected) as stopped:
+            reader.quote(STOCK, END, stop=stop)
+        assert stopped.value.problem.code == "timeout"
+    finally:
+        reader.drain()
