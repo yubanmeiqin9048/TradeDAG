@@ -398,3 +398,92 @@ class Plugin(Plugin):
         encoding="utf-8",
     )
     assert cli_main(["check", str(plugin_dir)]) == 0
+
+
+def test_market_capability_exports_and_cli_check(tmp_path: Path) -> None:
+    from app.plugin_api.__main__ import main as cli_main
+    from app.plugin_api.market import (
+        MARKET_API_VERSION,
+        MARKET_CAPABILITY_ID,
+        MarketCapability,
+        StopSignal,
+    )
+    from market.reader import StopSignal as ReaderStopSignal
+
+    assert MARKET_CAPABILITY_ID == "market"
+    assert MARKET_API_VERSION == 1
+    assert ReaderStopSignal is StopSignal
+    assert {
+        "quote",
+        "quote_many",
+        "facts",
+        "facts_many",
+        "history",
+    } <= set(MarketCapability.__abstractmethods__)
+
+    good_dir = tmp_path / "plugins" / "quote_demo"
+    good_dir.mkdir(parents=True)
+    (good_dir / "__init__.py").write_text(
+        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+from app.plugin_api.market import MARKET_API_VERSION, MARKET_CAPABILITY_ID
+
+class Plugin(Plugin):
+    plugin_id = "quote_demo"
+    name = "行情演示"
+    version = "1.0.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {MARKET_CAPABILITY_ID: MARKET_API_VERSION}
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return ()
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+        encoding="utf-8",
+    )
+    assert cli_main(["check", str(good_dir)]) == 0
+
+    bad_dir = tmp_path / "plugins" / "quote_old"
+    bad_dir.mkdir(parents=True)
+    (bad_dir / "__init__.py").write_text(
+        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+
+class Plugin(Plugin):
+    plugin_id = "quote_old"
+    name = "旧行情"
+    version = "1.0.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {"market": 99}
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return ()
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+        encoding="utf-8",
+    )
+    assert cli_main(["check", str(bad_dir)]) == 1

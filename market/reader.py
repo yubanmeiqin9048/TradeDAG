@@ -5,20 +5,9 @@
 from datetime import datetime
 from typing import Protocol
 
+from app.plugin_api.market import MarketCapability, StopSignal
 from contracts.common import Problem, Security
 from contracts.data import History, InputSpec, Quote, SecurityFacts
-
-
-class StopSignal(Protocol):
-    """
-    只读停止信号；行情读取实现在等待、重试或分页前检查宿主是否已停止或本次调用已超时。
-    """
-
-    def is_set(self) -> bool:
-        """
-        返回是否应停止继续读取。
-        """
-        ...
 
 
 class MarketReader(Protocol):
@@ -119,3 +108,6 @@ class MarketReader(Protocol):
         :raises Rejected: 根数不足、超时或上游失败时抛出。
         """
         ...
+
+
+__all__ = ["MarketCapability", "MarketReader", "StopSignal"]

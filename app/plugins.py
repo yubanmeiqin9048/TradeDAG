@@ -25,6 +25,11 @@ from app.plugin_api import (
     validate_config_fields,
     validate_plugin_metadata,
 )
+from app.plugin_api.market import (
+    MARKET_API_VERSION,
+    MARKET_CAPABILITY_ID,
+    MarketCapability,
+)
 from app.plugin_api.sources import (
     SOURCES_API_VERSION,
     SOURCES_CAPABILITY_ID,
@@ -38,6 +43,7 @@ from app.plugin_api.terminal import (
     TerminalCapability,
     TerminalSession,
 )
+from market.service import MarketService
 
 type PluginState = Literal[
     "discovered",
@@ -205,11 +211,32 @@ def sources_capability_spec() -> CapabilitySpec[ManagedSourceReader]:
     )
 
 
+def market_capability_spec() -> CapabilitySpec[MarketService]:
+    """
+    构造行情来源能力 v1 的标准注册定义；宿主行情服务排空仅等待在途调用，不关闭插件实例。
+
+    :return: 单选行情能力类型定义。
+    """
+
+    def wrap(plugin_id: str, capability: MarketCapability, clock: Clock) -> ManagedCapability[MarketService]:
+        service = MarketService(clock, capability, source=plugin_id)
+        return ManagedCapability(value=service, drain=service.drain)
+
+    return CapabilitySpec(
+        capability_id=MARKET_CAPABILITY_ID,
+        name="行情来源",
+        api_version=MARKET_API_VERSION,
+        selection="single",
+        interface=MarketCapability,
+        wrap=wrap,
+    )
+
+
 def default_capability_registry() -> CapabilityRegistry:
     """
-    返回宿主默认能力注册表，包含终端接入能力 v8 与选股来源能力 v1。
+    返回宿主默认能力注册表，注册终端接入 v8、选股来源 v1 与行情来源 v1。
     """
-    return CapabilityRegistry((terminal_capability_spec(), sources_capability_spec()))
+    return CapabilityRegistry((terminal_capability_spec(), sources_capability_spec(), market_capability_spec()))
 
 
 def _config_digest(fields: tuple[ConfigField, ...], config: Mapping[str, ConfigValue]) -> str:
