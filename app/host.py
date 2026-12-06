@@ -15,8 +15,9 @@ import httpx2
 from fastapi import FastAPI
 
 from app.data_directory import DataDirectory
+from app.plugin_admin import PluginAdmin
 from app.plugin_api import Plugin, SystemClock
-from app.plugins import PluginManager
+from app.plugins import CapabilityRegistry, PluginManager
 from app.terminal_bridge import TerminalBridge
 from app.workbench import assemble
 from contracts.common import Clock, Rejected
@@ -58,6 +59,7 @@ def open_workbench(
     client: Any = None,
     plugins: tuple[type[Plugin], ...] | None = None,
     plugin_directory: Path | None = None,
+    capabilities: CapabilityRegistry | None = None,
     change_feed: ChangeFeed | None = None,
     scheduler_interval: float = 0.25,
     reconciliation_interval: float = 5.0,
@@ -89,7 +91,13 @@ def open_workbench(
             stack.callback(client.close)
         market = EltdxMarket(clock, client=client)
         stack.callback(market.drain)
-        plugin_manager = PluginManager(settings, clock, plugins=plugins, directory=plugin_directory)
+        plugin_manager = PluginManager(
+            settings,
+            clock,
+            capabilities=capabilities,
+            plugins=plugins,
+            directory=plugin_directory,
+        )
         stack.callback(plugin_manager.close)
         stack.callback(plugin_manager.drain)
         terminal = WorkbenchTerminal(db, clock)
@@ -98,6 +106,15 @@ def open_workbench(
 
         def observation(kind: ConnectionId) -> tuple[datetime, bool] | None:
             return {"eltdx": market, "gushi": sources}[kind].observation
+
+        def capability_observation(capability_id: str) -> tuple[datetime, bool] | None:
+            if capability_id == "sources":
+                return sources.observation
+            if capability_id == "market":
+                return market.observation
+            if capability_id == "terminal":
+                return terminal.observation
+            return None
 
         services = assemble(db, clock, sources, market, terminal)
         workflows, execution = services.workflows, services.execution
@@ -222,6 +239,7 @@ def open_workbench(
             calendar=market,
             clock=clock,
             terminal=terminal_bridge,
+            plugins=PluginAdmin(plugin_manager, capability_observation),
             feed=feed,
             active_connections={name: settings.parameters(name) for name in DEFAULTS},
             observation=observation,

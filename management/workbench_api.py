@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import FastAPI
 from starlette.routing import BaseRoute
 
+from app.plugin_admin import PluginAdmin
 from app.terminal_bridge import TerminalBridge
 from contracts.common import Clock
 from contracts.data import MarketData, Sources
@@ -75,6 +76,7 @@ def create_app(
     calendar: XshgCalendar,
     clock: Clock,
     terminal: TerminalBridge,
+    plugins: PluginAdmin,
     feed: ChangeFeed,
     active_connections: dict[ConnectionId, tuple[str, str]],
     observation: Callable[[ConnectionId], tuple[datetime, bool] | None],
@@ -95,6 +97,7 @@ def create_app(
     app.state.market = market
     app.state.clock = clock
     app.state.feed = feed
+
     app.state.admin = AdminState(
         settings=settings,
         backups=backups,
@@ -103,6 +106,7 @@ def create_app(
         observation=observation,
         worker_status=worker_status,
         terminal=terminal,
+        plugins=plugins,
         reconcile=reconcile,
         active_connections=active_connections,
         on_status_change=lambda: feed.publish(("status",)),
