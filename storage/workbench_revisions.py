@@ -32,7 +32,7 @@ TABLE_TOPICS: dict[str, tuple[ChangeTopic, ...]] = {
     "wb_external_order": ("account",),
     "wb_collection": ("account", "status"),
     "wb_reconciliation": ("account", "status"),
-    "wb_cash_transfer": ("account",),
+    "wb_cash_sync": ("account",),
     "wb_collection_blocker": ("account", "status"),
     "ex_account": ("account",),
     "wf_workflows": ("workflows",),

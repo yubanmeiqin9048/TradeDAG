@@ -30,7 +30,7 @@ def initialize_account_state(tx: Connection) -> None:
         "CREATE TABLE wb_external_order(id TEXT PRIMARY KEY, amount TEXT NOT NULL, rule TEXT NOT NULL)",
         "CREATE TABLE wb_collection(id INTEGER PRIMARY KEY CHECK(id=1), baseline TEXT, covered TEXT, checked TEXT, reason TEXT)",
         "CREATE TABLE wb_reconciliation(id INTEGER PRIMARY KEY CHECK(id=1), result TEXT NOT NULL)",
-        "CREATE TABLE wb_cash_transfer(id TEXT PRIMARY KEY, evidence TEXT NOT NULL)",
+        "CREATE TABLE wb_cash_sync(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)",
         "CREATE TABLE wb_activity_seen(id TEXT PRIMARY KEY, evidence TEXT NOT NULL)",
         "CREATE TABLE wb_collection_blocker(scope TEXT, market TEXT, code TEXT, reason TEXT, PRIMARY KEY(scope,market,code))",
     ):

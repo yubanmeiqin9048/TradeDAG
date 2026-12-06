@@ -431,3 +431,60 @@ it("部分账户核对显示失败范围和实测时间，不提示完整成功"
   expect(screen.getByText(/本轮实测于/)).toBeInTheDocument();
   expect(success).not.toHaveBeenCalled();
 });
+
+it("展示大额现金同步差额醒目提示，并在亏空受阻时允许将单元未预占现金转回未分配", async () => {
+  const unit: Unit = {
+    unit_id: "u-blocked-01",
+    config: { name: "零缓冲单元", max_holdings: 3, allocation: "equal_batch" },
+    archived: false,
+    cash: "60000.00",
+    reserved_cash: "10000.00",
+    occupied_holding_quota: 1,
+    blockers: [{ code: "cash_deficit", security: null, message: "账户资金少于已归属现金" }],
+  };
+  let currentUnit = unit;
+  const returnedRequests: { path: string; body: unknown }[] = [];
+  const cashSync = {
+    previous_unassigned_cash: "1000.00",
+    measured_total_cash: "61250.00",
+    unassigned_cash: "1250.00",
+    delta: "250.00",
+    account_snapshot_id: "snap-sync-01",
+    synced_at: NOW,
+  };
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    const path = new URL(input, "http://localhost").pathname;
+    if (path.endsWith("/units/u-blocked-01/return-cash") && init?.method === "POST") {
+      const body = JSON.parse(init.body as string) as { amount: string };
+      returnedRequests.push({ path, body });
+      currentUnit = { ...currentUnit, cash: "59999.98" };
+      return Response.json(currentUnit);
+    }
+    if (path.endsWith("/units")) return Response.json({ items: [currentUnit], total: 1, refreshed_at: NOW });
+    if (path.endsWith("/account/resources")) {
+      return Response.json({
+        baseline: null,
+        available_cash: "61250.00",
+        holdings: [],
+        issues: [],
+        cash_sync: cashSync,
+      });
+    }
+    if (path.endsWith("/account/reconciliation")) return Response.json(null);
+    if (path.endsWith("/account")) return Response.json(SNAPSHOT);
+    if (path.endsWith("/account/unassigned")) return Response.json(UNASSIGNED_DATA);
+    if (path.endsWith("/account/fee-rule")) return Response.json(FEE);
+    return Response.json({ items: [], total: 0, refreshed_at: NOW });
+  }));
+
+  render(<UnitsPage />);
+  expect(await screen.findByText(/大额现金同步差额提示/)).toBeInTheDocument();
+  expect(screen.getByText(/\+250\.00 元/)).toBeInTheDocument();
+
+  fireEvent.click(await screen.findByRole("button", { name: /转回未分配/ }));
+  const input = await screen.findByLabelText("转回金额（元）");
+  fireEvent.change(input, { target: { value: "0.02" } });
+  fireEvent.click(screen.getByRole("button", { name: "确认转回" }));
+
+  await waitFor(() => expect(returnedRequests).toEqual([{ path: "/api/workbench/units/u-blocked-01/return-cash", body: { amount: "0.02" } }]));
+});

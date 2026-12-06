@@ -160,35 +160,16 @@ class ActivityEvidence:
 
 
 @dataclass(frozen=True)
-class CashTransferEvidence:
-    """
-    银证记录确认的转入资金，金额单位为元；转账身份在同一资金账户内稳定。
-
-    :param occurred_at: 带时区 datetime 表示确切时刻；date 仅证明北京时间自然日，
-        不得补成午夜或据此推断与同日成交的先后。
-    """
-
-    account_id: str
-    transfer_id: str
-    occurred_at: datetime | date
-    amount: Decimal
-
-
-@dataclass(frozen=True)
 class ReconciliationEvidence:
     """
     同一串行调用中的独立活动和资产证据；任一读取失败时保留另一项，身份失配须抛错。
 
-    :param cash_transfer_error: 资金流水读取失败的中文脱敏原因，不含账户、路径、配置值或原始响应；
-        非空时现金不可用于核对，但保留独立的持仓与活动证据。
     :param activity_error: 活动读取失败的中文脱敏原因，不含账户、路径、配置值或原始响应；
         表达可重试的读取失败，区别于覆盖不完整或证据矛盾。
     """
 
     activity: ActivityEvidence | None
     account: AccountEvidence | None
-    cash_transfers: tuple[CashTransferEvidence, ...] = ()
-    cash_transfer_error: str | None = None
     activity_error: str | None = None
 
 
@@ -213,7 +194,7 @@ class TerminalSession(Protocol):
 
     def reconciliation_from_activity(self, activity: ActivityEvidence, call: TerminalCall) -> ReconciliationEvidence:
         """
-        使用本轮已有的活动证据，只补读资产及可核实的资金流水。
+        使用本轮已有的活动证据，只补读资产。
         """
         ...
 
@@ -303,7 +284,7 @@ class TerminalPlugin(ABC):
         self, activity: ActivityEvidence, context: CommandContext
     ) -> ReconciliationEvidence:
         """
-        只补读资产及可核实的资金流水。若账户查询依赖委托表，应覆盖此方法并复用本轮冻结证据。
+        只补读资产。若账户查询依赖委托表，应覆盖此方法并复用本轮冻结证据。
         """
         return ReconciliationEvidence(activity, self.account(context))
 

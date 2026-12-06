@@ -220,6 +220,22 @@ class ReconciliationChecks:
 
 
 @dataclass(frozen=True)
+class CashSync:
+    """
+    以终端实测总现金同步未分配现金的核对记录；差额不直接认定为手续费、结息或其他单一原因。
+    """
+
+    previous_unassigned_cash: Annotated[Decimal, Field(description="同步前的账面未分配现金，单位元")]
+    measured_total_cash: Annotated[Decimal, Field(description="终端实测总现金（可用加冻结），单位元")]
+    unassigned_cash: Annotated[
+        Decimal, Field(description="同步后的未分配现金（实测总现金减去已归属单元现金合计），单位元")
+    ]
+    delta: Annotated[Decimal, Field(description="现金同步差额（实测总现金减去同步前账本估算总现金），单位元")]
+    account_snapshot_id: Annotated[str, Field(description="本次同步依据的账户快照身份")]
+    synced_at: Annotated[datetime, Field(description="本次未分配现金同步的完成时间")]
+
+
+@dataclass(frozen=True)
 class AccountReconciliation:
     """
     保存的完整核对结果；有任一未通过项时保留上次连续覆盖，并提供本次可用的实测证据。
@@ -230,6 +246,9 @@ class AccountReconciliation:
     covered_through: Annotated[date | None, Field(description="最近成功覆盖的北京时间日期，含当天")]
     checks: ReconciliationChecks
     snapshot: Annotated[AccountSnapshot | None, Field(description="本轮取得的账户快照，未取得时为空")]
+    cash_sync: Annotated[
+        CashSync | None, Field(default=None, description="本轮核对以实测现金同步未分配余额的记录；未执行同步时为空")
+    ] = None
 
 
 @dataclass(frozen=True)
@@ -279,6 +298,9 @@ class AccountResources:
     available_cash: Annotated[Decimal | None, Field(description="扣除冻结及预占的推算可用现金，单位元，未知时为空")]
     holdings: Annotated[tuple[ProjectedAccountHolding, ...], Field(description="推算持仓及按证券区分的可卖股数")]
     issues: Annotated[tuple[AccountResourceIssue, ...], Field(description="阻断推算的证据影响范围及原因")]
+    cash_sync: Annotated[
+        CashSync | None, Field(default=None, description="最近一次未分配现金同步记录；尚未执行同步时为空")
+    ] = None
 
 
 @dataclass(frozen=True)

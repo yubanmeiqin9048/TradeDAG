@@ -14,7 +14,6 @@ from pydantic import TypeAdapter
 
 from app.terminal_api.models import FillEvidence
 from app.terminal_api.models import Side as TerminalSide
-from app.terminal_api.plugin import CashTransferEvidence
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
 from contracts.ledger import AccountSnapshot, ExternalAllocation, ExternalTrade, FeeRule
 
@@ -137,33 +136,65 @@ class ExternalSettlement(Settlement):
                         (uuid4().hex, holding.security.market, holding.security.code, bought.isoformat(), shares),
                     )
 
-    def unseen_transfers(
-        self, tx: Connection, transfers: tuple[CashTransferEvidence, ...]
-    ) -> tuple[CashTransferEvidence, ...]:
+    def manual_fills_cash_delta(self, tx: Connection, fills: tuple[FillEvidence, ...]) -> Decimal:
         """
-        在调用方核对事务中登记转入身份，返回首次核验的流水；重复身份出现不同事实时拒绝整批。
-        """
-        adapter = TypeAdapter(CashTransferEvidence)
-        fresh = []
-        for transfer in transfers:
-            row = tx.execute("SELECT evidence FROM wb_cash_transfer WHERE id=?", (transfer.transfer_id,)).fetchone()
-            if row is None:
-                tx.execute(
-                    "INSERT INTO wb_cash_transfer VALUES(?,?)",
-                    (transfer.transfer_id, adapter.dump_json(transfer).decode()),
-                )
-                fresh.append(transfer)
-            elif adapter.validate_json(row[0]) != transfer:
-                raise Rejected(Problem("insufficient_evidence", "同一现金转入编号对应的证据不一致"))
-        return tuple(fresh)
+        按现有原单累计与账户费用规则计算一批新人工成交的规则现金净变动，不写入数据库。
 
-    def credit_transfer(self, tx: Connection, amount: Decimal) -> None:
+        :param tx: 调用方事务连接。
+        :param fills: 按时间顺序排列的待入账外部人工成交。
+        :return: 卖入减费与买入加费汇总后的现金净变动，单位元。
+        :raises Rejected: 存在新原委托且尚未配置账户费用规则。
         """
-        将已核验且去重的转入金额（元）记入未分配现金，与活动覆盖在调用方事务内一起提交。
+        if not fills:
+            return ZERO
+        default_rule: FeeRule | None = None
+        orders: dict[str, tuple[Decimal, FeeRule]] = {}
+        delta = ZERO
+        for fill in fills:
+            order_key = TypeAdapter(type(fill.reference)).dump_json(fill.reference).decode()
+            state = orders.get(order_key)
+            if state is None:
+                previous = tx.execute("SELECT amount,rule FROM wb_external_order WHERE id=?", (order_key,)).fetchone()
+                if previous:
+                    state = Decimal(previous[0]), TypeAdapter(FeeRule).validate_json(previous[1])
+                else:
+                    if default_rule is None:
+                        stored = tx.execute("SELECT rule FROM wb_fee_rule WHERE id=1").fetchone()
+                        if stored is None:
+                            raise Rejected(Problem("missing_input", "人工成交归属需要账户费用规则"))
+                        default_rule = TypeAdapter(FeeRule).validate_json(stored[0])
+                    state = ZERO, default_rule
+            amount, rule = state
+            side = _side(fill)
+            fee = self.cumulative_fee(rule, side, amount + fill.amount) - self.cumulative_fee(rule, side, amount)
+            orders[order_key] = (amount + fill.amount, rule)
+            delta += fill.amount - fee if side == "sell" else -(fill.amount + fee)
+        return delta
+
+    def stage_external_cash_for_fills(
+        self, tx: Connection, fills: tuple[FillEvidence, ...], measured_total_cash: Decimal
+    ) -> tuple[Decimal, Decimal]:
         """
-        (cash,) = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
-        tx.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(Decimal(cash) + amount),))
-        tx.execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
+        在分摊本轮新人工成交前，将区间现金同步差额先作用于未分配现金（最低归零），不修改已归属单元。
+
+        :param tx: 调用方核对写事务连接；后续失败时随事务回滚。
+        :param fills: 按时间顺序排列的本轮新外部人工成交。
+        :param measured_total_cash: 终端实测总现金（可用加冻结），单位元。
+        :return: 同步前未分配现金与本区间现金同步差额（元）。
+        :raises Rejected: 尚未建立未分配资产基准或缺少费用规则。
+        """
+        row = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
+        if row is None:
+            raise Rejected(Problem("blocked", "尚未建立账户成交基准"))
+        unassigned_before = Decimal(row[0])
+        owned_before = sum((Decimal(r[0]) for r in tx.execute("SELECT cash FROM wb_unit")), ZERO)
+        net_manual = self.manual_fills_cash_delta(tx, fills)
+        sync_delta = measured_total_cash - (owned_before + unassigned_before + net_manual)
+        staged = max(ZERO, unassigned_before + sync_delta)
+        if staged != unassigned_before:
+            tx.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(staged),))
+            tx.execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
+        return unassigned_before, sync_delta
 
     def apply_external_fill(self, tx: Connection, fill: FillEvidence) -> tuple[ExternalAllocation, ...]:
         """

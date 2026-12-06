@@ -5,7 +5,7 @@
 import json
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from sqlite3 import Connection
 from uuid import uuid4
@@ -22,6 +22,7 @@ from contracts.ledger import (
     AccountResourceIssue,
     AccountResources,
     AccountSnapshot,
+    CashSync,
     DifferenceCode,
     FeeRule,
     ProjectedAccountHolding,
@@ -38,6 +39,7 @@ from storage.account_state import resource_revision
 
 from .book import BEIJING, ZERO
 from .external import ExternalSettlement
+from .settlement import CENT
 
 
 def _json(value: object) -> str:
@@ -147,6 +149,33 @@ class WorkbenchLedger(ExternalSettlement):
             if reasons:
                 raise Rejected(Problem("blocked", "不能归档：" + "；".join(reasons)))
             tx.execute("UPDATE wb_unit SET archived=1 WHERE id=?", (unit_id,))
+            return self.get_unit(tx, unit_id)
+
+    def return_unit_cash(self, unit_id: str, amount: Decimal) -> Unit:
+        """
+        将单元内未预占现金转回未分配现金，不依赖完整现金核对通过。
+
+        :param unit_id: 待转回现金的交易单元身份。
+        :param amount: 转回金额，单位元，须大于零且精确到分。
+        :return: 更新后的交易单元状态。
+        :raises Rejected: 金额无效、单元已归档或超过单元未预占现金。
+        """
+        if not amount.is_finite() or amount <= ZERO:
+            raise Rejected(Problem("invalid", "转回金额必须大于零"))
+        if amount % CENT:
+            raise Rejected(Problem("invalid", "转回金额须精确到分"))
+        with self.uow.write() as tx:
+            unit = self.get_unit(tx, unit_id)
+            if unit.archived:
+                raise Rejected(Problem("blocked", "单元已归档"))
+            unreserved = max(ZERO, unit.cash - unit.reserved_cash)
+            if amount > unreserved:
+                raise Rejected(Problem("insufficient_assets", "转回金额不能超过单元未预占现金"))
+            tx.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(unit.cash - amount), unit.unit_id))
+            external = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
+            if external is not None:
+                tx.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(Decimal(external[0]) + amount),))
+            tx.execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
             return self.get_unit(tx, unit_id)
 
     def _assets(self, tx: Connection, account: AccountSnapshot) -> tuple[Unassigned, dict[str, list[UnitBlocker]]]:
@@ -279,6 +308,10 @@ class WorkbenchLedger(ExternalSettlement):
         """
         return self._project_resources(tx, saved_basis=False)
 
+    def _latest_cash_sync(self, tx: Connection) -> CashSync | None:
+        row = tx.execute("SELECT body FROM wb_cash_sync ORDER BY id DESC LIMIT 1").fetchone()
+        return TypeAdapter(CashSync).validate_json(row[0]) if row else None
+
     def _project_resources(
         self, tx: Connection, *, saved_basis: bool, exclude_order_id: str | None = None
     ) -> AccountResources:
@@ -292,8 +325,15 @@ class WorkbenchLedger(ExternalSettlement):
                 "SELECT scope,market,code,reason FROM wb_collection_blocker ORDER BY scope,market,code"
             )
         )
+        cash_sync = self._latest_cash_sync(tx)
         if row is None:
-            return AccountResources(None, None, (), issues or (AccountResourceIssue("all", None, "尚无账户核对基准"),))
+            return AccountResources(
+                None,
+                None,
+                (),
+                issues or (AccountResourceIssue("all", None, "尚无账户核对基准"),),
+                cash_sync,
+            )
         baseline = TypeAdapter(AccountBaseline).validate_json(row[0])
         snapshot = TypeAdapter(AccountSnapshot).validate_json(row[1])
         today = self.clock.now().astimezone(BEIJING).date()
@@ -359,6 +399,7 @@ class WorkbenchLedger(ExternalSettlement):
             None if scopes & {"all", "cash"} else available,
             tuple(sorted(projected.values(), key=lambda h: (h.security.market, h.security.code))),
             issues,
+            cash_sync,
         )
 
     @staticmethod
@@ -448,18 +489,70 @@ class WorkbenchLedger(ExternalSettlement):
         """
         return tx.execute("SELECT snapshot_id FROM wb_account_baseline WHERE id=1").fetchone() == (snapshot_id,)
 
+    def cash_shortfall(self, tx: Connection, account: AccountSnapshot) -> tuple[Decimal, Decimal] | None:
+        """
+        检查实测总现金是否少于已归属单元现金合计；存在亏空时返回 (实测总现金, 已归属单元现金合计)。
+        """
+        if account.available_cash is None or account.frozen_cash is None:
+            return None
+        measured_total = account.available_cash + account.frozen_cash
+        owned_cash = sum((Decimal(row[0]) for row in tx.execute("SELECT cash FROM wb_unit")), ZERO)
+        return (measured_total, owned_cash) if measured_total < owned_cash else None
+
+    def sync_unassigned_cash(
+        self,
+        tx: Connection,
+        account: AccountSnapshot,
+        synced_at: datetime,
+        *,
+        previous_unassigned: Decimal | None = None,
+        delta_override: Decimal | None = None,
+        record_zero: bool = True,
+    ) -> CashSync | None:
+        """
+        以实测总现金同步未分配现金，不修改任何交易单元现金；实测少于已归属单元现金合计或尚未建基准时返回空。
+
+        :param tx: 调用方核对写事务连接。
+        :param account: 已核验可用与冻结金额的账户快照。
+        :param synced_at: 本次同步完成时间。
+        :param previous_unassigned: 存在本轮人工成交预同步时传入同步前的未分配现金。
+        :param delta_override: 存在本轮人工成交预同步时传入区间现金同步差额。
+        :param record_zero: 差额为零时是否写入同步记录；局部现金核对传 False 以避免覆盖未查看的大额差额记录。
+        :return: 已完成的现金同步记录；现金亏空、缺失现金证据或未建基准时返回 None。
+        """
+        if account.available_cash is None or account.frozen_cash is None:
+            return None
+        row = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
+        if row is None:
+            return None
+        measured_total = account.available_cash + account.frozen_cash
+        owned_cash = sum((Decimal(r[0]) for r in tx.execute("SELECT cash FROM wb_unit")), ZERO)
+        if measured_total < owned_cash:
+            return None
+        current_unassigned = Decimal(row[0])
+        new_unassigned = measured_total - owned_cash
+        prev = current_unassigned if previous_unassigned is None else previous_unassigned
+        delta = (new_unassigned - current_unassigned) if delta_override is None else delta_override
+        if new_unassigned != current_unassigned:
+            tx.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(new_unassigned),))
+            tx.execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
+        sync = CashSync(prev, measured_total, new_unassigned, delta, account.account_snapshot_id, synced_at)
+        if record_zero or delta != ZERO:
+            tx.execute("INSERT INTO wb_cash_sync(body) VALUES(?)", (_json(sync),))
+        return sync
+
     def account_totals_match(self, tx: Connection, account: AccountSnapshot) -> tuple[bool, set[Security]]:
         """
-        对照实测现金总额及持仓总股数，返回现金是否相符和存在差异的证券。
+        核对实测总现金是否覆盖已归属单元现金合计，以及持仓总股数是否与成交账本逐股相等。
         调用方按独立读取状态决定是否使用对应结果；可卖量使用实测值。
         """
-        cash, holdings = self._account_book(tx, account.received_at.astimezone(BEIJING).date())
+        _, holdings = self._account_book(tx, account.received_at.astimezone(BEIJING).date())
         expected = {security: holding.shares for security, holding in holdings.items()}
         actual = {holding.security: holding.shares for holding in account.holdings}
         matches = (
             account.available_cash is not None
             and account.frozen_cash is not None
-            and cash == account.available_cash + account.frozen_cash
+            and self.cash_shortfall(tx, account) is None
         )
         return matches, {
             security
@@ -493,14 +586,16 @@ class WorkbenchLedger(ExternalSettlement):
 
     def save_resource_basis(self, tx: Connection, account: AccountSnapshot, security: Security | None) -> bool:
         """
-        核对所需资产总量并固定其局部推算依据。现金范围的证券为空；账本存在未解释差额时不保存。
+        核对所需资产并固定局部推算依据；现金范围以实测同步未分配现金，现金亏空或证券总股数不符时不保存。
         """
-        cash, holdings = self._account_book(tx, account.received_at.astimezone(BEIJING).date())
+        day = account.received_at.astimezone(BEIJING).date()
         if security is None:
             assert account.available_cash is not None and account.frozen_cash is not None
-            if cash != account.available_cash + account.frozen_cash:
+            if self.sync_unassigned_cash(tx, account, self.clock.now(), record_zero=False) is None:
                 return False
+            cash, holdings = self._account_book(tx, day)
         else:
+            cash, holdings = self._account_book(tx, day)
             expected = holdings.get(security, AccountHolding(security, 0, 0))
             measured = next((h for h in account.holdings if h.security == security), AccountHolding(security, 0, 0))
             if measured.shares != expected.shares:

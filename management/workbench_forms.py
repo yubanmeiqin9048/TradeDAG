@@ -129,6 +129,14 @@ class Allocation(Form):
     lots: tuple[AllocateLot, ...] = Field(description="拟归属的已有持仓批次")
 
 
+class ReturnCash(Form):
+    """
+    将交易单元内未预占现金转回未分配现金，不依赖完整现金核对通过。
+    """
+
+    amount: Decimal = Field(gt=0, description="拟转回未分配的现金金额，单位元，须精确到分")
+
+
 class AllocationView(Form):
     """
     预览身份只允许确认一次；确认须重验账户事实和预占。

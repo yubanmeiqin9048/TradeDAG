@@ -150,3 +150,35 @@ def test_frozen_unassigned_shares_remain_mature_at_baseline(desk) -> None:
         assert ledger.positions(tx, (uid,))[0].shares == 100
         assert ledger.get_unit(tx, uid).cash == 0
         assert ledger.external_trades(tx)[0].allocations == allocation
+
+
+def test_manual_fills_cash_delta_computes_cumulative_rule_fees_without_mutating_ledger(desk) -> None:
+    ledger, db, _facts = desk
+    ledger.set_fee_rule(RULE)
+    buy_a = FillEvidence(
+        ExternalOrderReference("test", NOW.date(), "m-buy"),
+        NOW.date(),
+        "f1",
+        Security(Exchange.SH, STOCK.code),
+        Side.BUY,
+        100,
+        D(1000),
+        None,
+        NOW,
+    )
+    buy_b = replace(buy_a, fill_id="f2", quantity=200, amount=D(2000))
+    sell = FillEvidence(
+        ExternalOrderReference("test", NOW.date(), "m-sell"),
+        NOW.date(),
+        "f3",
+        Security(Exchange.SH, STOCK.code),
+        Side.SELL,
+        100,
+        D(1000),
+        None,
+        NOW,
+    )
+    with db.read() as tx:
+        delta = ledger.manual_fills_cash_delta(tx, (buy_a, buy_b, sell))
+        assert delta == -(D(3000) + D(6)) + (D(1000) - D(6))
+        assert tx.execute("SELECT COUNT(*) FROM wb_external_order").fetchone()[0] == 0

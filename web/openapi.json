@@ -6547,6 +6547,118 @@
         }
       }
     },
+    "/api/workbench/units/{unit_id}/return-cash": {
+      "post": {
+        "tags": [
+          "P05"
+        ],
+        "summary": "Return Unit Cash",
+        "operationId": "return_unit_cash",
+        "parameters": [
+          {
+            "name": "unit_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Unit Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnCash"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unit"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/positions": {
       "get": {
         "tags": [
@@ -10022,6 +10134,17 @@
               }
             ],
             "description": "本轮取得的账户快照，未取得时为空"
+          },
+          "cash_sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashSync"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "本轮核对以实测现金同步未分配余额的记录；未执行同步时为空"
           }
         },
         "type": "object",
@@ -10114,6 +10237,17 @@
             "type": "array",
             "title": "Issues",
             "description": "阻断推算的证据影响范围及原因"
+          },
+          "cash_sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashSync"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次未分配现金同步记录；尚未执行同步时为空"
           }
         },
         "type": "object",
@@ -10629,6 +10763,52 @@
         ],
         "title": "BuyNode",
         "description": "终止候选路径，引用唯一交易单元。"
+      },
+      "CashSync": {
+        "properties": {
+          "previous_unassigned_cash": {
+            "type": "string",
+            "title": "Previous Unassigned Cash",
+            "description": "同步前的账面未分配现金，单位元"
+          },
+          "measured_total_cash": {
+            "type": "string",
+            "title": "Measured Total Cash",
+            "description": "终端实测总现金（可用加冻结），单位元"
+          },
+          "unassigned_cash": {
+            "type": "string",
+            "title": "Unassigned Cash",
+            "description": "同步后的未分配现金（实测总现金减去已归属单元现金合计），单位元"
+          },
+          "delta": {
+            "type": "string",
+            "title": "Delta",
+            "description": "现金同步差额（实测总现金减去同步前账本估算总现金），单位元"
+          },
+          "account_snapshot_id": {
+            "type": "string",
+            "title": "Account Snapshot Id",
+            "description": "本次同步依据的账户快照身份"
+          },
+          "synced_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Synced At",
+            "description": "本次未分配现金同步的完成时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "previous_unassigned_cash",
+          "measured_total_cash",
+          "unassigned_cash",
+          "delta",
+          "account_snapshot_id",
+          "synced_at"
+        ],
+        "title": "CashSync",
+        "description": "以终端实测总现金同步未分配现金的核对记录；差额不直接认定为手续费、结息或其他单一原因。"
       },
       "Comparison": {
         "properties": {
@@ -14566,6 +14746,30 @@
         ],
         "title": "Restored",
         "description": "已验证并恢复的隔离副本，不表示已切换运行现场。"
+      },
+      "ReturnCash": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount",
+            "description": "拟转回未分配的现金金额，单位元，须精确到分"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "amount"
+        ],
+        "title": "ReturnCash",
+        "description": "将交易单元内未预占现金转回未分配现金，不依赖完整现金核对通过。"
       },
       "Revision": {
         "properties": {

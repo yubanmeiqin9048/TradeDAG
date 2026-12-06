@@ -19,7 +19,7 @@ from contracts.ledger import (
     Unit,
     UnitConfig,
 )
-from management.workbench_forms import Allocation, AllocationView, Unassigned
+from management.workbench_forms import Allocation, AllocationView, ReturnCash, Unassigned
 
 from .ledger import WorkbenchLedger
 
@@ -65,6 +65,11 @@ def edit_unit(ledger: LedgerDep, unit_id: str, body: UnitConfig) -> Unit:
 @router.post("/units/{unit_id}/archive", operation_id="archive_unit")
 def archive_unit(ledger: LedgerDep, unit_id: str) -> Unit:
     return ledger.archive_unit(unit_id)
+
+
+@router.post("/units/{unit_id}/return-cash", operation_id="return_unit_cash")
+def return_unit_cash(ledger: LedgerDep, unit_id: str, body: ReturnCash) -> Unit:
+    return ledger.return_unit_cash(unit_id, body.amount)
 
 
 @router.get("/positions", operation_id="list_positions")

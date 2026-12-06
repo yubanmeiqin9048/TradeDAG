@@ -880,6 +880,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/units/{unit_id}/return-cash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Return Unit Cash */
+        post: operations["return_unit_cash"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/positions": {
         parameters: {
             query?: never;
@@ -1449,6 +1466,8 @@ export interface components {
             checks: components["schemas"]["ReconciliationChecks"];
             /** @description 本轮取得的账户快照，未取得时为空 */
             snapshot: components["schemas"]["AccountSnapshot"] | null;
+            /** @description 本轮核对以实测现金同步未分配余额的记录；未执行同步时为空 */
+            cash_sync?: components["schemas"]["CashSync"] | null;
         };
         /**
          * AccountResourceIssue
@@ -1491,6 +1510,8 @@ export interface components {
              * @description 阻断推算的证据影响范围及原因
              */
             issues: components["schemas"]["AccountResourceIssue"][];
+            /** @description 最近一次未分配现金同步记录；尚未执行同步时为空 */
+            cash_sync?: components["schemas"]["CashSync"] | null;
         };
         /**
          * AccountSnapshot
@@ -1779,6 +1800,43 @@ export interface components {
             /** Unit Id */
             unit_id: string;
             rule: components["schemas"]["TradeRule-Output"];
+        };
+        /**
+         * CashSync
+         * @description 以终端实测总现金同步未分配现金的核对记录；差额不直接认定为手续费、结息或其他单一原因。
+         */
+        CashSync: {
+            /**
+             * Previous Unassigned Cash
+             * @description 同步前的账面未分配现金，单位元
+             */
+            previous_unassigned_cash: string;
+            /**
+             * Measured Total Cash
+             * @description 终端实测总现金（可用加冻结），单位元
+             */
+            measured_total_cash: string;
+            /**
+             * Unassigned Cash
+             * @description 同步后的未分配现金（实测总现金减去已归属单元现金合计），单位元
+             */
+            unassigned_cash: string;
+            /**
+             * Delta
+             * @description 现金同步差额（实测总现金减去同步前账本估算总现金），单位元
+             */
+            delta: string;
+            /**
+             * Account Snapshot Id
+             * @description 本次同步依据的账户快照身份
+             */
+            account_snapshot_id: string;
+            /**
+             * Synced At
+             * Format: date-time
+             * @description 本次未分配现金同步的完成时间
+             */
+            synced_at: string;
         };
         /**
          * Comparison
@@ -3608,6 +3666,17 @@ export interface components {
              * @description 已恢复库身份
              */
             store_id: string;
+        };
+        /**
+         * ReturnCash
+         * @description 将交易单元内未预占现金转回未分配现金，不依赖完整现金核对通过。
+         */
+        ReturnCash: {
+            /**
+             * Amount
+             * @description 拟转回未分配的现金金额，单位元，须精确到分
+             */
+            amount: number | string;
         };
         /**
          * Revision
@@ -9527,6 +9596,95 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unit"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    return_unit_cash: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReturnCash"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

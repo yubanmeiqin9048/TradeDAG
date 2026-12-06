@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   Archive,
   ArrowDownToLine,
+  ArrowUpFromLine,
   ArrowUpRight,
   Calculator,
   Check,
@@ -92,7 +93,12 @@ function reconciliationIssues(result: Reconciliation): string[] {
 
 function reportReconciliation(result: Reconciliation) {
   if (result.complete) {
-    toast.success("账户核对完成", result.snapshot ? `采集于 ${beijingTime(result.snapshot.received_at)}` : undefined);
+    const parts: string[] = [];
+    if (result.snapshot) parts.push(`采集于 ${beijingTime(result.snapshot.received_at)}`);
+    if (result.cash_sync && isNonZeroDecimal(result.cash_sync.delta)) {
+      parts.push(`现金同步差额 ${signedYuan(result.cash_sync.delta)} 元`);
+    }
+    toast.success("账户核对完成", parts.join(" · ") || undefined);
   } else {
     toast.warn("账户核对未完成", reconciliationIssues(result).join("；"));
   }
@@ -186,6 +192,51 @@ function isPositiveDecimal(value: string | null | undefined): boolean {
   const m = /^(\d+)(?:\.(\d+))?$/.exec(value.trim());
   if (!m) return false;
   return BigInt(m[1] + (m[2] ?? "")) > 0n;
+}
+
+const LARGE_CASH_SYNC_THRESHOLD = "100.00";
+const CENT_DEC = /^\d+(?:\.\d{1,2})?$/;
+
+function parseSignedDecimal(value: string | null | undefined): { sign: bigint; int: string; frac: string } | null {
+  if (!value) return null;
+  const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(value.trim());
+  if (!m) return null;
+  return { sign: m[1] === "-" ? -1n : 1n, int: m[2], frac: m[3] ?? "" };
+}
+
+function compareDecimal(a: string, b: string): number {
+  const pa = parseSignedDecimal(a);
+  const pb = parseSignedDecimal(b);
+  if (!pa || !pb) return 0;
+  const scale = Math.max(pa.frac.length, pb.frac.length);
+  const va = pa.sign * BigInt(pa.int + pa.frac.padEnd(scale, "0"));
+  const vb = pb.sign * BigInt(pb.int + pb.frac.padEnd(scale, "0"));
+  return va < vb ? -1 : va > vb ? 1 : 0;
+}
+
+function subtractDecimal(a: string, b: string): string {
+  const pb = parseSignedDecimal(b);
+  if (!pb) return a;
+  const negated = `${pb.sign < 0n ? "" : "-"}${pb.int}${pb.frac ? `.${pb.frac}` : ""}`;
+  return sumDecimal([a, negated]);
+}
+
+function isNonZeroDecimal(value: string | null | undefined): boolean {
+  const p = parseSignedDecimal(value);
+  if (!p) return false;
+  return BigInt(p.int + p.frac) !== 0n;
+}
+
+function isLargeCashSyncDelta(value: string | null | undefined): boolean {
+  const p = parseSignedDecimal(value);
+  if (!p) return false;
+  const abs = `${p.int}${p.frac ? `.${p.frac}` : ""}`;
+  return compareDecimal(abs, LARGE_CASH_SYNC_THRESHOLD) >= 0;
+}
+
+function signedYuan(value: string): string {
+  const formatted = yuan(value);
+  return isPositiveDecimal(value) ? `+${formatted}` : formatted;
 }
 
 /** 将小数费率转为可读口语换算（纯十进制字符串移位，无浮点误差）。 */
@@ -713,6 +764,9 @@ function AccountStrip({
   const latestCheck = reconciliation.data;
   const projected = resources.data;
   const basis = projected?.baseline;
+  const cashSync = projected?.cash_sync ?? latestCheck?.cash_sync ?? null;
+  const hasCashSyncDelta = cashSync !== null && isNonZeroDecimal(cashSync.delta);
+  const largeCashSyncDelta = hasCashSyncDelta && isLargeCashSyncDelta(cashSync.delta);
   const a = account.data;
   const u = unassigned.data;
   const missing =
@@ -918,6 +972,31 @@ function AccountStrip({
               {latestCheck.snapshot
                 ? `本轮实测于 ${beijingDateTime(latestCheck.snapshot.received_at)}`
                 : `本轮核对于 ${beijingDateTime(latestCheck.checked_at)}`}
+            </span>
+          </div>
+        </Banner>
+      )}
+
+      {cashSync && hasCashSyncDelta && (
+        <Banner
+          tone={largeCashSyncDelta ? "warn" : "info"}
+          variant="strip"
+          className={cn(
+            "border-t border-b-0 px-[18px] py-2",
+            largeCashSyncDelta ? "border-warn/25" : "border-info/25",
+          )}
+        >
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="font-semibold">
+              {largeCashSyncDelta ? "大额现金同步差额提示" : "已按实测现金同步未分配余额"}
+            </span>
+            <span className="text-body">
+              现金同步差额 <span className="font-mono font-medium">{signedYuan(cashSync.delta)} 元</span>
+              （同步前未分配 {yuan(cashSync.previous_unassigned_cash)} 元 → 实测总现金{" "}
+              {yuan(cashSync.measured_total_cash)} 元，同步后未分配 {yuan(cashSync.unassigned_cash)} 元）
+            </span>
+            <span className="font-mono text-muted-foreground">
+              · 快照 {shortId(cashSync.account_snapshot_id, "A-")} · 同步于 {beijingDateTime(cashSync.synced_at)}
             </span>
           </div>
         </Banner>
@@ -1204,6 +1283,7 @@ function UnitDetail({
   const archive = useAction(api.archiveUnit);
 
   const [editOpen, setEditOpen] = useState(false);
+  const [returnOpen, setReturnOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [posSearch, setPosSearch] = useState("");
   const [onlyActiveRes, setOnlyActiveRes] = useState(false);
@@ -1216,6 +1296,9 @@ function UnitDetail({
   const ua = unassigned.data;
   const hasUnassigned = isPositiveDecimal(ua?.cash) || (ua?.holdings.length ?? 0) > 0;
   const hasReservedCash = isPositiveDecimal(unit.reserved_cash);
+  const unreservedRaw = subtractDecimal(unit.cash, unit.reserved_cash);
+  const unreservedCash = isPositiveDecimal(unreservedRaw) ? unreservedRaw : "0.00";
+  const hasUnreservedCash = isPositiveDecimal(unreservedCash);
 
   const posItems = positions.data?.items ?? [];
   const filteredPos = useMemo(() => {
@@ -1288,6 +1371,10 @@ function UnitDetail({
                     className="ml-0.5 size-1.5 rounded-full bg-primary-foreground/90"
                   />
                 )}
+              </Button>
+              <Button size="sm" variant="secondary" disabled={!hasUnreservedCash} onClick={() => setReturnOpen(true)}>
+                <ArrowUpFromLine />
+                转回未分配
               </Button>
               <Button size="sm" variant="secondary" onClick={() => setEditOpen(true)}>
                 <Edit3 />
@@ -1674,6 +1761,17 @@ function UnitDetail({
         onDone={(saved) => {
           onChanged();
           toast.success("单元配置已保存", saved.config.name);
+        }}
+      />
+
+      <ReturnCashDialog
+        open={returnOpen}
+        onOpenChange={setReturnOpen}
+        unit={unit}
+        unreservedCash={unreservedCash}
+        onDone={(saved, returnedAmount) => {
+          onChanged();
+          toast.success("已转回未分配现金", `${saved.config.name} 转回 ${yuan(returnedAmount)} 元`);
         }}
       />
 
@@ -2715,6 +2813,121 @@ function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved: () => 
         )}
       </Card>
     </div>
+  );
+}
+
+function ReturnCashDialog({
+  open,
+  onOpenChange,
+  unit,
+  unreservedCash,
+  onDone,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  unit: Unit;
+  unreservedCash: string;
+  onDone: (saved: Unit, returnedAmount: string) => void;
+}) {
+  const [amount, setAmount] = useState("");
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const submit = useAction((value: string) => api.returnUnitCash(unit.unit_id, value));
+
+  const handleOpenChange = (next: boolean) => {
+    if (next) {
+      setAmount("");
+      setValidationError(null);
+      submit.reset();
+    }
+    onOpenChange(next);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = amount.trim();
+    if (!CENT_DEC.test(trimmed) || !isPositiveDecimal(trimmed)) {
+      setValidationError("请输入大于零且精确到分的金额");
+      return;
+    }
+    if (compareDecimal(trimmed, unreservedCash) > 0) {
+      setValidationError(`转回金额不能超过单元未预占现金（${yuan(unreservedCash)} 元）`);
+      return;
+    }
+    setValidationError(null);
+    const saved = await submit.run(trimmed);
+    if (saved) {
+      onDone(saved, trimmed);
+      onOpenChange(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>转回未分配现金 · {unit.config.name}</DialogTitle>
+          <DialogDescription>
+            将单元内未预占现金转回未分配现金，无需等待完整现金核对通过。若当前存在现金亏空，转回对应差额后点击“刷新账户”即可核对恢复。
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
+          <dl className="grid grid-cols-3 gap-2 rounded-md border border-border-soft bg-inset px-3 py-2.5 text-2xs">
+            <div>
+              <dt className="text-faint">单元现金</dt>
+              <dd className="mt-0.5 font-mono text-xs font-medium text-foreground">{yuan(unit.cash)} 元</dd>
+            </div>
+            <div>
+              <dt className="text-faint">在途预占</dt>
+              <dd className="mt-0.5 font-mono text-xs font-medium text-body">{yuan(unit.reserved_cash)} 元</dd>
+            </div>
+            <div>
+              <dt className="text-faint">可转回未预占</dt>
+              <dd className="mt-0.5 font-mono text-xs font-medium text-info">{yuan(unreservedCash)} 元</dd>
+            </div>
+          </dl>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="return-cash-amount">转回金额（元）</Label>
+              <button
+                type="button"
+                className="text-2xs font-medium text-info hover:underline"
+                onClick={() => {
+                  setAmount(unreservedCash);
+                  setValidationError(null);
+                }}
+              >
+                填入全部可转回
+              </button>
+            </div>
+            <Input
+              id="return-cash-amount"
+              inputMode="decimal"
+              placeholder="例如 1000.00"
+              value={amount}
+              onChange={(e) => {
+                setAmount(e.target.value);
+                setValidationError(null);
+              }}
+              autoFocus
+            />
+          </div>
+          {validationError && (
+            <Banner tone="fail" variant="inline">
+              {validationError}
+            </Banner>
+          )}
+          {submit.error && <ErrorBanner error={submit.error} />}
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button type="submit" variant="primary" disabled={submit.pending}>
+              {submit.pending ? "转回中…" : "确认转回"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
