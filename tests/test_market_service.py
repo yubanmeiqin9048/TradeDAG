@@ -17,7 +17,7 @@ from app.plugin_api.market import MarketCapability, StopSignal
 from contracts.common import Problem, Rejected, Security
 from contracts.data import Bar, BookLevel, History, InputSpec, Quote, SecurityFacts, Stamp
 from market.service import MarketService
-from market.sources import BEIJING
+from market.source_service import BEIJING
 from tests.test_workbench_data import END, START, STOCK, Clock
 
 

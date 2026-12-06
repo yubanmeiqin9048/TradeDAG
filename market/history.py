@@ -8,7 +8,7 @@ from datetime import date, datetime
 from contracts.common import Clock, Security
 from contracts.data import Bar, History, InputSpec
 
-from .sources import BEIJING
+from .source_service import BEIJING
 from .values import Cache, fresh
 
 

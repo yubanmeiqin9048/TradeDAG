@@ -45,7 +45,7 @@ from app.plugin_api.sources import (
     SourceStrategy,
 )
 from app.plugin_api.terminal import TERMINAL_API_VERSION, TERMINAL_CAPABILITY_ID
-from market.sources import BEIJING
+from market.source_service import BEIJING
 from storage.workbench import WorkbenchDatabase
 from storage.workbench_settings import Settings
 from tests.terminal_fake import Control, OfflinePlugin, OfflineTerminal, position_fact

@@ -9,7 +9,6 @@ from decimal import Decimal
 from pathlib import Path
 from threading import Event
 
-import httpx2
 import pytest
 
 from app.plugin_api import ConfigValue, PluginContext
@@ -24,7 +23,6 @@ from app.plugin_api.terminal import (
     SendStatus,
 )
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
-from tests.test_workbench_data import payload
 from tests.test_workbench_journeys import Scene, source, trade
 
 
@@ -32,12 +30,6 @@ class DemandScene(Scene):
     def __init__(self, path: Path) -> None:
         super().__init__(path)
         self.auction_codes = ["000001"]
-
-    def source(self, request: httpx2.Request) -> httpx2.Response:
-        strategy = request.url.params["strategy"]
-        result = payload(["000001" if strategy == "auction_long" else "000002"])
-        result["data"]["strategy"]["key"] = strategy
-        return httpx2.Response(200, json=result)
 
     def competing_plans(self, unit_id: str) -> tuple[dict, dict]:
         for key in ("auction_long", "morning_star"):

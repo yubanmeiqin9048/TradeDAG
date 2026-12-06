@@ -12,8 +12,6 @@ from threading import Event
 from time import monotonic, sleep
 from typing import Any, cast
 
-import httpx2
-
 from app.plugin_api import ConfigValue, PluginContext
 from app.plugin_api.terminal import (
     AccountEvidence,
@@ -394,13 +392,6 @@ def test_first_tracking_interval_uses_native_dispatch_when_echo_is_slow(tmp_path
 def test_history_gap_still_reconciles_precisely_matched_current_order(tmp_path: Path) -> None:
     scene = TrackingScene(tmp_path / "live")
     scene.auction_codes = ["000001"]
-
-    def source_today(request: httpx2.Request) -> httpx2.Response:
-        data = Scene.source(scene, request).json()
-        data["data"]["trading_date"] = request.url.params["date"]
-        return httpx2.Response(200, json=data)
-
-    scene.source = source_today
 
     class DailyContractPlugin(cast(Any, scene.plugin)):
         def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:

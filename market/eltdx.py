@@ -14,7 +14,7 @@ from contracts.data import Bar, BookLevel, History, InputSpec, Quote, SecurityFa
 
 from .reader import StopSignal
 from .requests import Budget, RequestSlot
-from .sources import BEIJING
+from .source_service import BEIJING
 from .values import Cache, check_identity, number, stamp, symbol
 
 type Prices = tuple[Decimal | None, Decimal | None]

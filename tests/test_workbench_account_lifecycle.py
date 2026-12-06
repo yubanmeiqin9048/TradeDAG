@@ -10,12 +10,9 @@ from threading import Event
 from time import monotonic, sleep
 from typing import Any
 
-import httpx2
-
 from app.plugin_api import ConfigValue, PluginContext
 from app.plugin_api.terminal import ActivityEvidence, CommandContext, ReconciliationEvidence
 from tests.terminal_fake import OfflinePlugin, order_fact
-from tests.test_workbench_data import payload
 from tests.test_workbench_journeys import Scene, source, trade
 
 
@@ -105,13 +102,7 @@ def test_cross_day_failed_full_round_keeps_fixed_plan_until_recovery(tmp_path: P
             result = super().reconciliation(start_date, end_date, context)
             return result if available else replace(result, account=None)
 
-    def source_for_today(request: httpx2.Request) -> httpx2.Response:
-        response = payload(scene.auction_codes)
-        response["data"]["trading_date"] = request.url.params["date"]
-        return httpx2.Response(200, json=response)
-
     scene.plugin = IntermittentPlugin
-    scene.source = source_for_today
     with scene.open() as s:
         _reconciliation(s, "2026-11-20")
         unit = s.setup_unit("跨日恢复", 6000)
