@@ -1955,6 +1955,7 @@
           "P02"
         ],
         "summary": "List Strategies",
+        "description": "按已选用的选股来源插件分组返回外部策略目录及插件可用状态。\n\n:param sources: 宿主选股来源服务。\n:return: 按插件分组的策略目录元组。",
         "operationId": "list_strategies",
         "responses": {
           "200": {
@@ -1963,7 +1964,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/Strategy"
+                    "$ref": "#/components/schemas/StrategyGroup"
                   },
                   "type": "array",
                   "title": "Response List Strategies"
@@ -16485,15 +16486,22 @@
             "const": "source",
             "title": "Kind"
           },
+          "plugin_id": {
+            "type": "string",
+            "title": "Plugin Id",
+            "description": "提供该策略的选股来源插件标识"
+          },
           "strategy_id": {
             "type": "string",
-            "title": "Strategy Id"
+            "title": "Strategy Id",
+            "description": "外部策略标识"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "kind",
+          "plugin_id",
           "strategy_id"
         ],
         "title": "SourceNode",
@@ -16546,22 +16554,78 @@
       },
       "Strategy": {
         "properties": {
+          "plugin_id": {
+            "type": "string",
+            "title": "Plugin Id",
+            "description": "选股来源插件标识"
+          },
           "strategy_id": {
             "type": "string",
-            "title": "Strategy Id"
+            "title": "Strategy Id",
+            "description": "外部策略标识"
           },
           "name": {
             "type": "string",
-            "title": "Name"
+            "title": "Name",
+            "description": "策略显示名称"
           }
         },
         "type": "object",
         "required": [
+          "plugin_id",
           "strategy_id",
           "name"
         ],
         "title": "Strategy",
-        "description": "gushi 可选择的一个外部策略。"
+        "description": "单个选股来源插件提供的一个外部策略。"
+      },
+      "StrategyGroup": {
+        "properties": {
+          "plugin_id": {
+            "type": "string",
+            "title": "Plugin Id",
+            "description": "选股来源插件标识"
+          },
+          "plugin_name": {
+            "type": "string",
+            "title": "Plugin Name",
+            "description": "选股来源插件显示名称"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available",
+            "description": "该来源插件当前运行态是否可用"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "插件不可用时的脱敏原因"
+          },
+          "strategies": {
+            "items": {
+              "$ref": "#/components/schemas/Strategy"
+            },
+            "type": "array",
+            "title": "Strategies",
+            "description": "该插件提供的策略列表",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "plugin_id",
+          "plugin_name",
+          "available"
+        ],
+        "title": "StrategyGroup",
+        "description": "按选股来源插件分组的策略目录；不可用插件保留分组及脱敏原因供界面提示。"
       },
       "Subject-Input": {
         "anyOf": [

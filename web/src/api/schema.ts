@@ -285,7 +285,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Strategies */
+        /**
+         * List Strategies
+         * @description 按已选用的选股来源插件分组返回外部策略目录及插件可用状态。
+         *
+         *     :param sources: 宿主选股来源服务。
+         *     :return: 按插件分组的策略目录元组。
+         */
         get: operations["list_strategies"];
         put?: never;
         post?: never;
@@ -4407,7 +4413,15 @@ export interface components {
              * @constant
              */
             kind: "source";
-            /** Strategy Id */
+            /**
+             * Plugin Id
+             * @description 提供该策略的选股来源插件标识
+             */
+            plugin_id: string;
+            /**
+             * Strategy Id
+             * @description 外部策略标识
+             */
             strategy_id: string;
         };
         /**
@@ -4434,13 +4448,56 @@ export interface components {
         };
         /**
          * Strategy
-         * @description gushi 可选择的一个外部策略。
+         * @description 单个选股来源插件提供的一个外部策略。
          */
         Strategy: {
-            /** Strategy Id */
+            /**
+             * Plugin Id
+             * @description 选股来源插件标识
+             */
+            plugin_id: string;
+            /**
+             * Strategy Id
+             * @description 外部策略标识
+             */
             strategy_id: string;
-            /** Name */
+            /**
+             * Name
+             * @description 策略显示名称
+             */
             name: string;
+        };
+        /**
+         * StrategyGroup
+         * @description 按选股来源插件分组的策略目录；不可用插件保留分组及脱敏原因供界面提示。
+         */
+        StrategyGroup: {
+            /**
+             * Plugin Id
+             * @description 选股来源插件标识
+             */
+            plugin_id: string;
+            /**
+             * Plugin Name
+             * @description 选股来源插件显示名称
+             */
+            plugin_name: string;
+            /**
+             * Available
+             * @description 该来源插件当前运行态是否可用
+             */
+            available: boolean;
+            /**
+             * Reason
+             * @description 插件不可用时的脱敏原因
+             */
+            reason?: string | null;
+            /**
+             * Strategies
+             * @description 该插件提供的策略列表
+             * @default []
+             */
+            strategies: components["schemas"]["Strategy"][];
         };
         "Subject-Input": components["schemas"]["Security-Input"] | components["schemas"]["PositionKey-Input"];
         "Subject-Output": components["schemas"]["Security-Output"] | components["schemas"]["PositionKey-Output"];
@@ -6498,7 +6555,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Strategy"][];
+                    "application/json": components["schemas"]["StrategyGroup"][];
                 };
             };
             /** @description 正文无法解析 */

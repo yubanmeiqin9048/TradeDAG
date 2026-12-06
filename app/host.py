@@ -11,13 +11,13 @@ from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, OperationalError
 from threading import Event, Lock, Thread
 from typing import Any, Literal
 
-import httpx2
 from fastapi import FastAPI
 
 from app.data_directory import DataDirectory
 from app.plugin_admin import PluginAdmin
 from app.plugin_api import Plugin, SystemClock
 from app.plugin_api.market import MARKET_CAPABILITY_ID
+from app.plugin_api.sources import SOURCES_CAPABILITY_ID
 from app.plugins import CapabilityRegistry, PluginManager
 from app.terminal_bridge import TerminalBridge
 from app.workbench import assemble
@@ -32,7 +32,7 @@ from management.workbench_forms import ServiceStatus
 from market import source_store
 from market.market import EltdxMarket
 from market.service import MarketService
-from market.sources import GushiSources
+from market.source_service import MultiSourceService, SourcePluginEntry
 from portfolio.storage import initialize_schema as ledger_schema
 from scheduler.store import create_tables
 from storage.workbench import FormatError, WorkbenchDatabase
@@ -50,13 +50,50 @@ def _schema(tx: Connection) -> None:
     install_change_tracking(tx)
 
 
+def _build_source_entries(plugin_manager: PluginManager) -> tuple[SourcePluginEntry, ...]:
+    selected = plugin_manager.active_selection(SOURCES_CAPABILITY_ID)
+    selected_ids = selected if isinstance(selected, tuple) else ()
+    active_readers = plugin_manager.multiple_capabilities(SOURCES_CAPABILITY_ID)
+    entries: list[SourcePluginEntry] = []
+    for plugin_id in selected_ids:
+        record = plugin_manager.record(plugin_id)
+        plugin_name = record.name if record is not None else plugin_id
+        reader = active_readers.get(plugin_id)
+        digest = plugin_manager.config_digest(plugin_id)
+        if reader is not None and digest is not None:
+            entries.append(
+                SourcePluginEntry(
+                    plugin_id=plugin_id,
+                    plugin_name=plugin_name,
+                    reader=reader,
+                    config_digest=digest,
+                )
+            )
+            continue
+        cap_status = record.capabilities.get(SOURCES_CAPABILITY_ID) if record is not None else None
+        reason = (
+            (cap_status.reason if cap_status is not None and cap_status.reason else None)
+            or (record.reason if record is not None and record.reason else None)
+            or "选股来源插件不可用"
+        )
+        entries.append(
+            SourcePluginEntry(
+                plugin_id=plugin_id,
+                plugin_name=plugin_name,
+                reader=None,
+                config_digest=None,
+                reason=reason,
+            )
+        )
+    return tuple(entries)
+
+
 @contextmanager
 def open_workbench(
     directory: Path,
     *,
     port: int,
     clock: Clock | None = None,
-    transport: httpx2.BaseTransport | None = None,
     client: Any = None,
     plugins: tuple[type[Plugin], ...] | None = None,
     plugin_directory: Path | None = None,
@@ -68,7 +105,7 @@ def open_workbench(
     synchronous: Literal["FULL", "NORMAL", "OFF"] = "FULL",
 ) -> Generator[FastAPI]:
     """
-    仅空目录初始化；在目录独占期间装配真实服务，测试可传入原生传输、时钟、唤醒信号与同步级别。
+    仅空目录初始化；在目录独占期间装配真实服务，测试可传入插件类、时钟、唤醒信号与同步级别。
     """
     clock = clock or SystemClock()
     feed = change_feed if change_feed is not None else ChangeFeed()
@@ -83,9 +120,6 @@ def open_workbench(
             db = WorkbenchDatabase.initialize(directory, _schema)
         db = replace(db, on_change=feed.publish, synchronous=synchronous)
         settings = Settings(db)
-        endpoint, token = settings.parameters("gushi")
-        sources = GushiSources(clock, db, token=token, endpoint=endpoint, transport=transport)
-        stack.callback(sources.close)
         plugin_manager = PluginManager(
             settings,
             clock,
@@ -95,6 +129,8 @@ def open_workbench(
         )
         stack.callback(plugin_manager.close)
         stack.callback(plugin_manager.drain)
+        sources = MultiSourceService(clock, db, _build_source_entries(plugin_manager))
+        stack.callback(sources.close)
         market_status: Callable[[], ServiceStatus] | None = None
         if client is not None:
             market: MarketService = EltdxMarket(clock, client=client)

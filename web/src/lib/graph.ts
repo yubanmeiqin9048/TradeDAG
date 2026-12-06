@@ -96,7 +96,7 @@ export function defaultConfig(kind: NodeKind): NodeConfig {
     case "trigger":
       return { kind, name: "手动入口", schedule: {mode:"manual"}, run_seconds: 300, result_seconds: 60, plan_seconds: 60 };
     case "source":
-      return { kind, strategy_id: "" };
+      return { kind, plugin_id: "", strategy_id: "" };
     case "positions":
       return { kind, unit_ids: [] };
     case "filter":
@@ -430,7 +430,7 @@ export function validate(g: Graph): Issue[] {
     } else if (c.kind === "source" || c.kind === "positions") {
       if (ins.length) at("起点不能有输入", "edges");
       if (c.kind === "source") {
-        if (!c.strategy_id.trim()) at("须选择来源策略", "source");
+        if (!c.plugin_id.trim() || !c.strategy_id.trim()) at("须选择来源策略", "source");
       } else {
         step = { ...step, context: "position" };
         const ids = c.unit_ids;

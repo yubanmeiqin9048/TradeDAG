@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import Event, Thread
@@ -13,7 +13,6 @@ from time import monotonic, sleep
 from typing import Any, ClassVar
 from uuid import uuid4
 
-import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -37,12 +36,19 @@ from app.plugin_api import (
     Stamp,
 )
 from app.plugin_api.market import MARKET_API_VERSION, MARKET_CAPABILITY_ID, MarketCapability, StopSignal
+from app.plugin_api.sources import (
+    SOURCES_API_VERSION,
+    SOURCES_CAPABILITY_ID,
+    ObservedMember,
+    SourceObservation,
+    SourcesCapability,
+    SourceStrategy,
+)
 from app.plugin_api.terminal import TERMINAL_API_VERSION, TERMINAL_CAPABILITY_ID
 from market.sources import BEIJING
 from storage.workbench import WorkbenchDatabase
 from storage.workbench_settings import Settings
 from tests.terminal_fake import Control, OfflinePlugin, OfflineTerminal, position_fact
-from tests.test_workbench_data import payload
 from tests.test_workbench_execution import Clock as FakeClock
 
 BASE = "http://127.0.0.1:9001"
@@ -192,14 +198,61 @@ def _make_market_plugin(
     return _MarketPlugin
 
 
-def _source_transport(codes: list[str]) -> httpx2.MockTransport:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        key = request.url.params["strategy"]
-        body = payload(codes)
-        body["data"]["strategy"]["key"] = key
-        return httpx2.Response(200, json=body)
+def _make_source_plugin(codes: list[str]) -> type[Plugin]:
+    members = tuple(Security("SH" if code.startswith(("6", "9")) else "SZ", code) for code in codes)
 
-    return httpx2.MockTransport(handler)
+    class _SourceCap(SourcesCapability):
+        def __init__(self, clock: Clock) -> None:
+            self._clock = clock
+
+        def strategies(self) -> tuple[SourceStrategy, ...]:
+            return (SourceStrategy("morning_star", "早盘之星"),)
+
+        def read(
+            self,
+            strategy_id: str,
+            trading_date: date,
+            deadline: datetime,
+            *,
+            observed: tuple[ObservedMember, ...] = (),
+            stop: StopSignal | None = None,
+        ) -> SourceObservation:
+            return SourceObservation(
+                "complete",
+                members=members,
+                names={sec: "样本" for sec in members},
+                received_at=self._clock.now(),
+            )
+
+    class _SourcePlugin(Plugin):
+        plugin_id: ClassVar[str] = "gushi"
+        name: ClassVar[str] = "Gushi"
+        version: ClassVar[str] = "1.0.0"
+        framework_version: ClassVar[int] = FRAMEWORK_VERSION
+        capabilities: ClassVar[dict[str, int]] = {SOURCES_CAPABILITY_ID: SOURCES_API_VERSION}
+
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context)
+            self._cap: _SourceCap | None = None
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            self._cap = _SourceCap(self.context.clock)
+
+        def capability(self, capability_id: str) -> object | None:
+            return self._cap if capability_id == SOURCES_CAPABILITY_ID else None
+
+        def close(self) -> None:
+            self._cap = None
+
+    return _SourcePlugin
 
 
 def _http_client(app: Any) -> TestClient:
@@ -317,7 +370,7 @@ def _create_workflow(http: TestClient, unit_id: str, *, with_sort: bool = True) 
             "x": 1,
             "y": 0,
             "enabled": True,
-            "config": {"kind": "source", "strategy_id": "morning_star"},
+            "config": {"kind": "source", "plugin_id": "gushi", "strategy_id": "morning_star"},
         },
         {
             "node_id": "buy",
@@ -379,7 +432,7 @@ def test_missing_or_failed_market_plugin_starts_workbench_and_rejects_reads_with
             super().__init__(config, context, control=control)
 
     settings = Settings(replace(WorkbenchDatabase.initialize(live, _schema), synchronous="OFF"))
-    settings.update("gushi", "secret", "offline")
+    settings.set_multiple_selection(SOURCES_CAPABILITY_ID, ("gushi",))
     settings.save_plugin_and_single_selection(
         TERMINAL_CAPABILITY_ID,
         "xiadan",
@@ -391,8 +444,7 @@ def test_missing_or_failed_market_plugin_starts_workbench_and_rejects_reads_with
             live,
             port=9001,
             clock=clock,
-            transport=_source_transport(["000002"]),
-            plugins=(TermPlugin,),
+            plugins=(TermPlugin, _make_source_plugin(["000002"])),
             synchronous="OFF",
         ) as app,
         _http_client(app) as http,
@@ -432,8 +484,7 @@ def test_missing_or_failed_market_plugin_starts_workbench_and_rejects_reads_with
             live,
             port=9001,
             clock=clock,
-            transport=_source_transport(["000001"]),
-            plugins=(TermPlugin, broken_market),
+            plugins=(TermPlugin, _make_source_plugin(["000001"]), broken_market),
             synchronous="OFF",
         ) as app,
         _http_client(app) as http,
@@ -461,7 +512,7 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
     beta_cls = _make_market_plugin("market_beta", price=Decimal("12.25"))
 
     settings = Settings(replace(WorkbenchDatabase.initialize(live, _schema), synchronous="OFF"))
-    settings.update("gushi", "secret", "offline")
+    settings.set_multiple_selection(SOURCES_CAPABILITY_ID, ("gushi",))
     settings.save_plugin_and_single_selection(
         TERMINAL_CAPABILITY_ID,
         "xiadan",
@@ -475,8 +526,7 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
             live,
             port=9001,
             clock=clock,
-            transport=_source_transport(["000002"]),
-            plugins=(TermPlugin, alpha_cls, beta_cls),
+            plugins=(TermPlugin, _make_source_plugin(["000002"]), alpha_cls, beta_cls),
             synchronous="OFF",
         ) as app,
         _http_client(app) as http,
@@ -520,8 +570,7 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
             live,
             port=9001,
             clock=clock,
-            transport=_source_transport(["000002"]),
-            plugins=(TermPlugin, alpha_cls, beta_cls),
+            plugins=(TermPlugin, _make_source_plugin(["000002"]), alpha_cls, beta_cls),
             synchronous="OFF",
         ) as app,
         _http_client(app) as http,
