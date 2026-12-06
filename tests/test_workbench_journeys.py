@@ -21,9 +21,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.host import _schema, open_workbench
+from app.plugin_api import ConfigValue, PluginContext
 from execution_rules.store import PLANS
 from management.workbench_events import ChangeFeed
-from management.workbench_forms import TerminalConfiguration
 from storage.workbench import WorkbenchDatabase
 from storage.workbench_settings import Settings
 from tests.terminal_fake import Control, OfflinePlugin, fill_fact, order_fact, position_fact
@@ -48,8 +48,8 @@ class Scene:
         window = self.window
 
         class ScenePlugin(OfflinePlugin):
-            def __init__(self, config, clock):
-                super().__init__(config, clock, control=window)
+            def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+                super().__init__(config, context, control=window)
 
         self.plugin: type[OfflinePlugin] = ScenePlugin
         self.auction_codes = ["000001", "000002", "000001"]
@@ -75,10 +75,10 @@ class Scene:
         )
         settings = Settings(replace(WorkbenchDatabase.initialize(path, _schema), synchronous="OFF"))
         settings.update("gushi", "secret", "offline")
-        settings.configure_terminal(
-            TerminalConfiguration(
-                plugin_id="xiadan", values={"path": str(path.parent / "xiadan.exe"), "account_id": "test"}
-            )
+        settings.save_plugin_and_single_selection(
+            "terminal",
+            "xiadan",
+            {"path": str(path.parent / "xiadan.exe"), "account_id": "test"},
         )
 
     def source(self, request):
@@ -100,7 +100,7 @@ class Scene:
                 clock=self.clock,
                 transport=httpx2.MockTransport(self.source),
                 client=self.sdk,
-                terminal_plugins=(self.plugin,) if plugin_available else (),
+                plugins=(self.plugin,) if plugin_available else (),
                 change_feed=change_feed,
                 scheduler_wake=self.scheduler_wake,
                 synchronous="OFF",

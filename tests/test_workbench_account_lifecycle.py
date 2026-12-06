@@ -12,8 +12,8 @@ from typing import Any
 
 import httpx2
 
-from app.terminal_api.context import CommandContext
-from app.terminal_api.plugin import ActivityEvidence, Clock, ConfigValue, ReconciliationEvidence
+from app.plugin_api import ConfigValue, PluginContext
+from app.plugin_api.terminal import ActivityEvidence, CommandContext, ReconciliationEvidence
 from tests.terminal_fake import OfflinePlugin, order_fact
 from tests.test_workbench_data import payload
 from tests.test_workbench_journeys import Scene, source, trade
@@ -35,8 +35,8 @@ def test_idle_startup_completes_account_reconciliation_after_nine(tmp_path: Path
     started = Event()
 
     class RecordingPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
             started.set()
@@ -54,8 +54,8 @@ def test_each_reconnect_reconciles_and_daily_uses_beijing_calendar(tmp_path: Pat
     rounds: list[tuple[str, str]] = []
 
     class RecordingPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
             rounds.append((start_date.isoformat(), end_date.isoformat()))
@@ -98,8 +98,8 @@ def test_cross_day_failed_full_round_keeps_fixed_plan_until_recovery(tmp_path: P
     available = True
 
     class IntermittentPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
             result = super().reconciliation(start_date, end_date, context)
@@ -172,8 +172,8 @@ def test_reconnect_after_capture_started_requires_new_round_and_blocks_admission
     block_refresh, found_old, release_old, found_new, release_new = (Event() for _ in range(5))
 
     class PausedPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
             if block_refresh.is_set():
@@ -236,8 +236,8 @@ def test_incomplete_history_waits_for_evidence_and_keeps_successful_coverage(tmp
     missing = False
 
     class HistoryPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
             ranges.append((start_date.isoformat(), end_date.isoformat()))
@@ -282,8 +282,8 @@ def test_startup_reconciles_existing_order_even_when_assets_fail(tmp_path: Path)
     assets_available = True
 
     class TrackingPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
             result = super().reconciliation(start_date, end_date, context)

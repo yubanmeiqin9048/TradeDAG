@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from app.terminal_plugins import TerminalPlugins
+from app.terminal_bridge import TerminalBridge
 from contracts.common import Clock, Page, Problem, Rejected
 from contracts.ledger import AccountReconciliation
 from management.workbench_forms import (
@@ -42,7 +42,7 @@ class AdminState:
     clock: Clock
     observation: Callable[[ConnectionId], tuple[datetime, bool] | None]
     worker_status: Callable[[], tuple[ServiceStatus, ...]]
-    terminal: TerminalPlugins
+    terminal: TerminalBridge
     reconcile: Callable[[], AccountReconciliation]
     active_connections: dict[ConnectionId, tuple[str, str]]
     on_status_change: Callable[[], None] = lambda: None

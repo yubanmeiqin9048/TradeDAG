@@ -14,8 +14,13 @@ from typing import cast
 
 from pydantic import TypeAdapter
 
-from app.terminal_api.models import ExternalOrderReference, FillEvidence
-from app.terminal_api.plugin import ActivityEvidence, QueryEvidence, ReconciliationEvidence
+from app.plugin_api.terminal import (
+    ActivityEvidence,
+    ExternalOrderReference,
+    FillEvidence,
+    QueryEvidence,
+    ReconciliationEvidence,
+)
 from contracts.common import Problem, Rejected
 from contracts.execution import Order, Plan
 from contracts.ledger import (

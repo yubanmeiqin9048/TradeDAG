@@ -15,11 +15,13 @@ import httpx2
 from fastapi import FastAPI
 
 from app.data_directory import DataDirectory
-from app.terminal_api.plugin import SystemClock, TerminalPlugin
-from app.terminal_plugins import TerminalPlugins
+from app.plugin_api import Plugin, SystemClock
+from app.plugins import PluginManager
+from app.terminal_bridge import TerminalBridge
 from app.workbench import assemble
 from contracts.common import Clock, Rejected
 from execution_rules.store import initialize_schema as execution_schema
+from execution_rules.terminal import WorkbenchTerminal
 from factors.service import initialize_tables
 from management.web import mount_web
 from management.workbench_api import create_app
@@ -54,8 +56,8 @@ def open_workbench(
     clock: Clock | None = None,
     transport: httpx2.BaseTransport | None = None,
     client: Any = None,
-    terminal_plugins: tuple[type[TerminalPlugin], ...] | None = None,
-    terminal_directory: Path | None = None,
+    plugins: tuple[type[Plugin], ...] | None = None,
+    plugin_directory: Path | None = None,
     change_feed: ChangeFeed | None = None,
     scheduler_interval: float = 0.25,
     reconciliation_interval: float = 5.0,
@@ -87,8 +89,11 @@ def open_workbench(
             stack.callback(client.close)
         market = EltdxMarket(clock, client=client)
         stack.callback(market.drain)
-        plugins = TerminalPlugins(settings, db, clock, plugins=terminal_plugins, directory=terminal_directory)
-        terminal = plugins.terminal
+        plugin_manager = PluginManager(settings, clock, plugins=plugins, directory=plugin_directory)
+        stack.callback(plugin_manager.close)
+        stack.callback(plugin_manager.drain)
+        terminal = WorkbenchTerminal(db, clock)
+        terminal_bridge = TerminalBridge(plugin_manager, terminal, settings)
         stack.callback(terminal.close)
 
         def observation(kind: ConnectionId) -> tuple[datetime, bool] | None:
@@ -216,7 +221,7 @@ def open_workbench(
             backups=Backups(db, settings),
             calendar=market,
             clock=clock,
-            terminal=plugins,
+            terminal=terminal_bridge,
             feed=feed,
             active_connections={name: settings.parameters(name) for name in DEFAULTS},
             observation=observation,
