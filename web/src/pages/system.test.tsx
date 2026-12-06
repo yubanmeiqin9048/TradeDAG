@@ -271,12 +271,30 @@ it("隔离恢复通过聚焦弹窗执行，失败时不锁定目标目录且不�
 it("服务状态卡支持按需关注筛选并与立即检查联动恢复正常视图", async () => {
   let healthy = false;
   const makeStatus = (): ServiceStatus[] => [
-    { service: "gushi", state: healthy ? "available" : "limited", checked_at: "2026-12-05T02:15:00Z", reason: healthy ? null : "凭据未配置" },
-    { service: "eltdx", state: "available", checked_at: "2026-12-05T02:15:00Z", reason: null },
-    { service: "terminal", state: healthy ? "available" : "failed", checked_at: "2026-12-05T02:15:00Z", reason: healthy ? null : "终端未登录" },
-    { service: "calendar", state: "open", checked_at: "2026-12-05T02:15:00Z", reason: null },
-    { service: "scheduler", state: "idle", checked_at: null, reason: null },
-    { service: "reconciliation", state: "available", checked_at: "2026-12-05T02:15:00Z", reason: null },
+    {
+      service: "sources",
+      state: healthy ? "available" : "limited",
+      checked_at: "2026-12-05T02:15:00Z",
+      reason: healthy ? null : "凭据未配置",
+      plugin_state: healthy ? "available" : "unselected",
+    },
+    {
+      service: "market",
+      state: "available",
+      checked_at: "2026-12-05T02:15:00Z",
+      reason: null,
+      plugin_state: "available",
+    },
+    {
+      service: "terminal",
+      state: healthy ? "available" : "failed",
+      checked_at: "2026-12-05T02:15:00Z",
+      reason: healthy ? null : "终端未登录",
+      plugin_state: "available",
+    },
+    { service: "calendar", state: "open", checked_at: "2026-12-05T02:15:00Z", reason: null, plugin_state: null },
+    { service: "scheduler", state: "idle", checked_at: null, reason: null, plugin_state: null },
+    { service: "reconciliation", state: "available", checked_at: "2026-12-05T02:15:00Z", reason: null, plugin_state: null },
   ];
 
   vi.stubGlobal(

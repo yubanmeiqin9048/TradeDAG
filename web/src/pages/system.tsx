@@ -58,6 +58,7 @@ import { usePoll, type Poll } from "@/hooks/use-poll";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { beijingDateTime, beijingTime, shortId } from "@/lib/format";
 import { SERVICE, SERVICE_STATE, type Tone } from "@/lib/labels";
+import { describeCapabilityService } from "@/lib/plugins";
 import { cn } from "@/lib/utils";
 import { TerminalSettings } from "./terminal-settings";
 
@@ -66,10 +67,15 @@ const CONNECTION_HINT: Record<ConnectionView["connection_id"], [string, string, 
   eltdx: ["行情", "行情地址", "主机:端口"],
 };
 
+const LEGACY_CONNECTION_SERVICE: Record<ConnectionView["connection_id"], ServiceStatus["service"]> = {
+  gushi: "sources",
+  eltdx: "market",
+};
+
 const SERVICE_ROLE: Record<ServiceStatus["service"], string> = {
-  gushi: "选股来源",
-  eltdx: "实时行情",
-  terminal: "交易终端",
+  sources: "能力汇总",
+  market: "能力汇总",
+  terminal: "能力汇总",
   calendar: "交易日历",
   scheduler: "定时调度",
   reconciliation: "成交核对",
@@ -217,7 +223,7 @@ function ConnectionsCard({
             <ConnectionRow
               key={`${c.connection_id}:${c.endpoint}`}
               view={c}
-              liveStatus={statusByService.get(c.connection_id)}
+              liveStatus={statusByService.get(LEGACY_CONNECTION_SERVICE[c.connection_id])}
               onSaved={onSaved}
             />
           ))}
@@ -609,7 +615,8 @@ function ServiceHealthCard({
       ) : visible.length > 0 ? (
         <ul className="divide-y divide-border-soft px-4 py-1">
           {visible.map((s) => {
-            const [label, tone] = SERVICE_STATE[s.state];
+            const { pluginBadge, externalBadge } = describeCapabilityService(s);
+            const [label, tone] = externalBadge;
             return (
               <li key={s.service} className="flex min-h-[42px] items-center gap-2.5 py-2">
                 <i aria-hidden className={cn("size-2 flex-none rounded-full", TONE_DOT[tone])} />
@@ -625,6 +632,11 @@ function ServiceHealthCard({
                     {s.checked_at ? `检查于 ${beijingTime(s.checked_at)}` : s.state === "idle" ? "—" : "尚未检查"}
                   </span>
                 </Tip>
+                {pluginBadge && (
+                  <Badge tone={pluginBadge[1]} className="flex-none justify-center">
+                    {pluginBadge[0]}
+                  </Badge>
+                )}
                 <Badge tone={tone} className="min-w-[62px] flex-none justify-center">
                   {label}
                 </Badge>
