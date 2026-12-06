@@ -1,21 +1,22 @@
 """
-宿主选股来源发布服务：负责共享在途读取、观测去重合并、来源观测批次、快照持久化以及截止与迟到响应规则。
+宿主选股来源发布服务与多来源聚合器：负责共享在途读取、观测去重合并、快照持久化以及多插件目录分组与故障隔离。
 """
 
+from collections.abc import Sequence
 from concurrent.futures import Future
 from contextlib import suppress
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
 from threading import Lock, Thread
 from uuid import uuid4
 
 from contracts.common import Clock, Problem, Rejected, Security, market_for
-from contracts.data import SourceResult, Strategy
+from contracts.data import SourceResult, Strategy, StrategyGroup
 from contracts.runtime import UnitOfWork
 
 from . import source_store
 from .source_reader import ObservedMember, SourceObservation, SourceReader
-from .source_store import Publication
+from .source_store import Publication, PublicationKey
 
 BEIJING = timezone(timedelta(hours=8))
 
@@ -24,9 +25,22 @@ _DEFAULT_WAIT_SECONDS = 5.0
 _DEFAULT_RETRY_SECONDS = 10.0
 
 
+@dataclass(frozen=True)
+class SourcePluginEntry:
+    """
+    单个已选用选股来源插件的宿主装配条目；可用时附带受管读取器与配置摘要，不可用时附带脱敏原因。
+    """
+
+    plugin_id: str
+    plugin_name: str
+    reader: SourceReader | None = None
+    config_digest: str | None = None
+    reason: str | None = None
+
+
 class SourcePublicationService:
     """
-    基于原始来源读取实现业务协议 Sources；同一上下文、策略与交易日共享在途读取与持久化发布进度。
+    基于单个来源插件的原始读取实现业务协议 Sources；同一插件、配置摘要、策略与交易日共享在途读取与持久化发布进度。
     """
 
     def __init__(
@@ -35,49 +49,74 @@ class SourcePublicationService:
         uow: UnitOfWork,
         reader: SourceReader,
         *,
+        plugin_id: str,
         context: str,
+        plugin_name: str | None = None,
         wait_seconds: float = _DEFAULT_WAIT_SECONDS,
         default_retry_seconds: float = _DEFAULT_RETRY_SECONDS,
     ) -> None:
         """
-        构造宿主来源发布服务，构造阶段不发起任何外部读取。
+        构造单个插件的宿主来源发布服务，构造阶段不发起任何外部读取。
 
         :param clock: 墙钟与单调时钟。
         :param uow: 工作台事务工作单元，仅在短事务内读写来源进度表。
         :param reader: 负责目录与单次外部观测的原始来源读取对象。
-        :param context: 发布进度身份上下文摘要，用以隔离不同来源或配置。
+        :param plugin_id: 提供该能力的选股来源插件标识。
+        :param context: 发布进度配置摘要（secret 单向摘要且不含插件版本）。
+        :param plugin_name: 插件显示名称；缺省时回退为 `plugin_id`。
         :param wait_seconds: 单个调用者每次等待共享在途读取的最大切片秒数。
         :param default_retry_seconds: 原始读取未提供建议下次检查时刻时的默认等待秒数。
         """
         self.clock = clock
+        self.plugin_id = plugin_id
+        self.plugin_name = plugin_name or plugin_id
         self._uow = uow
         self._reader = reader
         self._context = context
         self._wait_seconds = wait_seconds
         self._default_retry_seconds = default_retry_seconds
         self._lock = Lock()
-        self._active: tuple[tuple[str, str, str], Future[tuple[Publication, datetime]]] | None = None
+        self._active: tuple[PublicationKey, Future[tuple[Publication, datetime]]] | None = None
         self._closed = False
         self._observation: tuple[datetime, bool] | None = None
 
     def strategies(self) -> tuple[Strategy, ...]:
         """
-        返回当前来源支持的外部策略目录。
+        返回当前来源插件支持的外部策略目录，每条策略附带已校验的 `plugin_id`。
 
         :return: 外部策略目录元组。
         """
-        return self._reader.strategies()
+        return tuple(Strategy(self.plugin_id, item.strategy_id, item.name) for item in self._reader.strategies())
 
-    def candidates(self, strategy_id: str, trading_date: date, deadline: datetime) -> SourceResult:
+    def strategy_groups(self) -> tuple[StrategyGroup, ...]:
+        """
+        返回按本插件分组的策略目录。
+
+        :return: 单元素策略分组元组。
+        """
+        return (
+            StrategyGroup(
+                plugin_id=self.plugin_id,
+                plugin_name=self.plugin_name,
+                available=True,
+                reason=None,
+                strategies=self.strategies(),
+            ),
+        )
+
+    def candidates(self, plugin_id: str, strategy_id: str, trading_date: date, deadline: datetime) -> SourceResult:
         """
         推进指定策略在当日的发布检查；等待状态不交付部分名单，完整状态返回共享快照。
 
+        :param plugin_id: 选股来源插件标识，须与本服务一致。
         :param strategy_id: 外部策略标识。
         :param trading_date: 本次交易日，须与当前北京时间自然日一致。
         :param deadline: 调用方等待的绝对截止时刻（不含等号，达到或超过即超时拒绝）。
         :return: 就绪快照或附带下次检查时刻的等待结果。
-        :raises Rejected: 策略或日期无效、服务已关闭、已达截止时刻或原始读取返回终止拒绝时抛出。
+        :raises Rejected: 插件标识不匹配、策略或日期无效、服务已关闭、已达截止时刻或原始读取返回终止拒绝时抛出。
         """
+        if plugin_id != self.plugin_id:
+            raise Rejected(Problem("read_failed", f"未找到已启用的选股来源插件 {plugin_id}。"))
         if (
             strategy_id not in {s.strategy_id for s in self._reader.strategies()}
             or trading_date != self.clock.now().astimezone(BEIJING).date()
@@ -88,7 +127,7 @@ class SourcePublicationService:
         caller_cutoff = min(deadline, day_end)
         if started_at >= caller_cutoff:
             raise Rejected(Problem("timeout", "来源获取已截止。"))
-        key = (self._context, trading_date.isoformat(), strategy_id)
+        key: PublicationKey = (self.plugin_id, self._context, trading_date.isoformat(), strategy_id)
         with self._lock:
             if self._closed:
                 raise Rejected(Problem("read_failed", "来源已经关闭。"))
@@ -105,6 +144,7 @@ class SourcePublicationService:
                 active_key, future = self._active
                 if active_key != key:
                     return SourceResult(
+                        self.plugin_id,
                         strategy_id,
                         trading_date,
                         "pending",
@@ -136,6 +176,7 @@ class SourcePublicationService:
                 raise Rejected(Problem("timeout", "数据读取已截止。")) from None
             now = self.clock.now()
             return SourceResult(
+                self.plugin_id,
                 strategy_id,
                 trading_date,
                 "pending",
@@ -153,6 +194,7 @@ class SourcePublicationService:
             raise Rejected(Problem("timeout", "来源响应晚于本次获取截止。"))
         ready = state.snapshot_id is not None
         return SourceResult(
+            state.plugin_id or self.plugin_id,
             strategy,
             day,
             "ready" if ready else "pending",
@@ -167,7 +209,7 @@ class SourcePublicationService:
 
     def _fetch(
         self,
-        key: tuple[str, str, str],
+        key: PublicationKey,
         trading_date: date,
         strategy_id: str,
         read_deadline: datetime,
@@ -190,7 +232,7 @@ class SourcePublicationService:
             next_read_at = observation.next_check_at or (now + timedelta(seconds=self._default_retry_seconds))
             late = now >= source_end or (observation.received_at is not None and observation.received_at >= source_end)
             with self._uow.write() as tx:
-                prior = source_store.read(tx, key) or Publication((), None, now)
+                prior = source_store.read(tx, key) or Publication((), None, now, plugin_id=self.plugin_id)
                 state, health = self._apply(prior, observation, now, next_read_at, late)
                 source_store.save(tx, key, state)
             with self._lock:
@@ -214,7 +256,16 @@ class SourcePublicationService:
     ) -> tuple[Publication, bool | None]:
         if observation.status == "failed":
             problem = observation.problem or Problem("read_failed", "来源读取失败，等待重试。")
-            return replace(prior, next_read_at=next_read_at, problem=problem, cutoff=observation.cutoff), False
+            return (
+                replace(
+                    prior,
+                    next_read_at=next_read_at,
+                    problem=problem,
+                    cutoff=observation.cutoff,
+                    plugin_id=self.plugin_id,
+                ),
+                False,
+            )
         if late:
             return (
                 replace(
@@ -222,11 +273,17 @@ class SourcePublicationService:
                     next_read_at=next_read_at,
                     problem=Problem("timeout", "数据读取已截止。"),
                     cutoff=observation.cutoff,
+                    plugin_id=self.plugin_id,
                 ),
                 False,
             )
         if observation.status == "pending" and observation.received_at is None and not observation.members:
-            return replace(prior, next_read_at=next_read_at, problem=None, cutoff=observation.cutoff), None
+            return (
+                replace(
+                    prior, next_read_at=next_read_at, problem=None, cutoff=observation.cutoff, plugin_id=self.plugin_id
+                ),
+                None,
+            )
         if any(market_for(sec.code) != sec.market for sec in observation.members):
             return (
                 replace(
@@ -234,6 +291,7 @@ class SourcePublicationService:
                     next_read_at=next_read_at,
                     problem=Problem("invalid", "候选响应格式、身份或数量不符，等待重试。"),
                     cutoff=observation.cutoff,
+                    plugin_id=self.plugin_id,
                 ),
                 False,
             )
@@ -261,6 +319,7 @@ class SourcePublicationService:
                 snapshot_id=uuid4().hex if complete else None,
                 problem=None,
                 cutoff=None if complete else observation.cutoff,
+                plugin_id=self.plugin_id,
             ),
             True,
         )
@@ -282,3 +341,144 @@ class SourcePublicationService:
         返回最近一次实际外部观测的完成时刻与结果，尚未发生外部读取时为 None。
         """
         return self._observation
+
+
+class MultiSourceService:
+    """
+    把多个已选用的选股来源插件汇总为一个 `Sources` 业务协议实例。
+
+    按 `plugin_id` 隔离各来源的策略目录、共享进度与在途槽位；
+    缺失或不可用插件调用 `candidates()` 时明确抛出脱敏后的 `Rejected`，绝不返回空名单。
+    """
+
+    def __init__(
+        self,
+        clock: Clock,
+        uow: UnitOfWork,
+        entries: Sequence[SourcePluginEntry],
+        *,
+        wait_seconds: float = _DEFAULT_WAIT_SECONDS,
+        default_retry_seconds: float = _DEFAULT_RETRY_SECONDS,
+    ) -> None:
+        """
+        装配零个或多个选股来源插件的发布服务；构造阶段不发起任何外部读取。
+
+        :param clock: 墙钟与单调时钟。
+        :param uow: 工作台事务工作单元。
+        :param entries: 按选择顺序排列的选股来源插件条目。
+        :param wait_seconds: 单个调用者每次等待共享在途读取的最大切片秒数。
+        :param default_retry_seconds: 原始读取未提供建议下次检查时刻时的默认等待秒数。
+        """
+        self._entries: tuple[SourcePluginEntry, ...] = tuple(entries)
+        self._services: dict[str, SourcePublicationService] = {}
+        self._unavailable: dict[str, SourcePluginEntry] = {}
+        for entry in self._entries:
+            if entry.reader is not None and entry.config_digest is not None:
+                self._services[entry.plugin_id] = SourcePublicationService(
+                    clock,
+                    uow,
+                    entry.reader,
+                    plugin_id=entry.plugin_id,
+                    plugin_name=entry.plugin_name,
+                    context=entry.config_digest,
+                    wait_seconds=wait_seconds,
+                    default_retry_seconds=default_retry_seconds,
+                )
+            else:
+                self._unavailable[entry.plugin_id] = entry
+
+    def strategies(self) -> tuple[Strategy, ...]:
+        """
+        汇总全部可用来源插件的策略列表；不同插件中同标识或同名策略各自保留 `plugin_id`。
+
+        :return: 有序策略元组。
+        """
+        items: list[Strategy] = []
+        for group in self.strategy_groups():
+            if group.available:
+                items.extend(group.strategies)
+        return tuple(items)
+
+    def strategy_groups(self) -> tuple[StrategyGroup, ...]:
+        """
+        按已选用来源插件顺序返回分组后的策略目录，包含不可用插件的脱敏原因。
+
+        :return: 分组策略目录元组。
+        """
+        groups: list[StrategyGroup] = []
+        for entry in self._entries:
+            service = self._services.get(entry.plugin_id)
+            if service is None:
+                groups.append(
+                    StrategyGroup(
+                        plugin_id=entry.plugin_id,
+                        plugin_name=entry.plugin_name,
+                        available=False,
+                        reason=entry.reason or "选股来源插件不可用",
+                        strategies=(),
+                    )
+                )
+                continue
+            try:
+                catalog = service.strategies()
+            except Exception:  # noqa: BLE001 — 单个插件目录读取异常不得拖垮其余来源目录。
+                groups.append(
+                    StrategyGroup(
+                        plugin_id=entry.plugin_id,
+                        plugin_name=entry.plugin_name,
+                        available=False,
+                        reason="读取插件策略目录失败",
+                        strategies=(),
+                    )
+                )
+                continue
+            groups.append(
+                StrategyGroup(
+                    plugin_id=entry.plugin_id,
+                    plugin_name=entry.plugin_name,
+                    available=True,
+                    reason=None,
+                    strategies=catalog,
+                )
+            )
+        return tuple(groups)
+
+    def candidates(self, plugin_id: str, strategy_id: str, trading_date: date, deadline: datetime) -> SourceResult:
+        """
+        按 `(plugin_id, strategy_id)` 路由至对应来源发布服务；插件缺失或不可用时明确拒绝。
+
+        :param plugin_id: 选股来源插件标识。
+        :param strategy_id: 策略标识。
+        :param trading_date: 本次交易日（北京时间自然日）。
+        :param deadline: 调用方等待的绝对截止时刻。
+        :return: 就绪快照或等待结果。
+        :raises Rejected: 插件缺失、未启用、启动失败或底层读取拒绝时抛出脱敏错误。
+        """
+        service = self._services.get(plugin_id)
+        if service is not None:
+            return service.candidates(plugin_id, strategy_id, trading_date, deadline)
+        unavailable = self._unavailable.get(plugin_id)
+        if unavailable is not None:
+            detail = unavailable.reason or "请检查插件状态后重启"
+            raise Rejected(Problem("read_failed", f"选股来源插件 {plugin_id} 不可用：{detail}"))
+        raise Rejected(Problem("read_failed", f"未找到已启用的选股来源插件 {plugin_id}，请检查插件安装与选择后重启"))
+
+    def close(self) -> None:
+        """
+        依次排空全部子来源发布服务的在途读取；单个排空异常不阻断其余来源收尾。
+        """
+        for service in self._services.values():
+            with suppress(Exception):
+                service.close()
+
+    @property
+    def observation(self) -> tuple[datetime, bool] | None:
+        """
+        返回全部可用来源中最近一次外部观测的完成时刻与结果；尚未读取时为 None。
+        """
+        latest: tuple[datetime, bool] | None = None
+        for service in self._services.values():
+            obs = service.observation
+            if obs is not None and (latest is None or obs[0] >= latest[0]):
+                latest = obs
+        return latest

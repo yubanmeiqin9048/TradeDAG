@@ -120,3 +120,38 @@ it("多项排序支持一键上移下移调整优先级顺序", () => {
   fireEvent.click(screen.getByRole("button", { name: "下移排序项 1" }));
   expect(saved!.kind === "sort" && saved!.terms.map((term) => term.use.outputs[0])).toEqual(["DIF", "DEA"]);
 });
+
+it("来源节点按插件分组选择同名策略并提示缺失插件状态", () => {
+  const grouped: Catalog = {
+    ...catalog,
+    strategies: [
+      {
+        plugin_id: "alpha_src",
+        plugin_name: "来源甲",
+        available: true,
+        reason: null,
+        strategies: [{ plugin_id: "alpha_src", strategy_id: "top10", name: "精选十股" }],
+      },
+      {
+        plugin_id: "beta_src",
+        plugin_name: "来源乙",
+        available: true,
+        reason: null,
+        strategies: [{ plugin_id: "beta_src", strategy_id: "top10", name: "精选十股" }],
+      },
+    ],
+  };
+  let saved: NodeConfig = { kind: "source", plugin_id: "removed_src", strategy_id: "top10" };
+  function Editor() {
+    const [config, setConfig] = useState<NodeConfig>(saved);
+    saved = config;
+    return <NodeForm config={config} catalog={grouped} inputs={[]} onChange={setConfig} />;
+  }
+  render(<Editor />);
+  expect(screen.getByText(/选股来源插件「removed_src」缺失或未启用/)).toBeInTheDocument();
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "来源策略" }), { key: "ArrowDown" });
+  const betaGroup = screen.getByRole("group", { name: "来源乙" });
+  fireEvent.click(within(betaGroup).getByRole("option", { name: "精选十股" }));
+  expect(saved).toEqual({ kind: "source", plugin_id: "beta_src", strategy_id: "top10" });
+  expect(screen.queryByText(/缺失或未启用/)).not.toBeInTheDocument();
+});

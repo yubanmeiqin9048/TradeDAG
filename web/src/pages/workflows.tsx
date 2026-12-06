@@ -1726,7 +1726,10 @@ function nodeConfigDetails(
   switch (c.kind) {
     case "trigger": return {heading:"触发入口",items:[c.name]};
     case "source":
-      return { heading: "选股来源", items: [`策略：${strategyLabel(c.strategy_id, catalog)}`] };
+      return {
+        heading: "选股来源",
+        items: [`策略：${strategyLabel({ plugin_id: c.plugin_id, strategy_id: c.strategy_id }, catalog)}`],
+      };
     case "positions":
       return {
         heading: "持仓范围",

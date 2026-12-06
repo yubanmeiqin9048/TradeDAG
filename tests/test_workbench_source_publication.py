@@ -13,15 +13,17 @@ import pytest
 from contracts.common import Problem, Rejected, Security
 from contracts.data import Strategy
 from market import source_store
-from market.source_reader import ObservedMember, SourceObservation
+from market.source_reader import ObservedMember, SourceObservation, SourceStrategy
 from market.source_service import SourcePublicationService
 from storage.workbench import WorkbenchDatabase
 from tests.memory_uow import MemoryUnitOfWork
 from tests.test_workbench_data import END, START, Clock
 
+PLUGIN_ID = "fake_src"
+
 STRATEGIES = (
-    Strategy("alpha", "策略甲"),
-    Strategy("beta", "策略乙"),
+    SourceStrategy("alpha", "策略甲"),
+    SourceStrategy("beta", "策略乙"),
 )
 
 
@@ -34,12 +36,12 @@ class FakeSourceReader:
         self,
         handler: Callable[[str, date, datetime, tuple[ObservedMember, ...]], SourceObservation],
         *,
-        catalog: tuple[Strategy, ...] = STRATEGIES,
+        catalog: tuple[SourceStrategy, ...] = STRATEGIES,
     ) -> None:
         self._handler = handler
         self._catalog = catalog
 
-    def strategies(self) -> tuple[Strategy, ...]:
+    def strategies(self) -> tuple[SourceStrategy, ...]:
         return self._catalog
 
     def read(
@@ -67,11 +69,12 @@ def setup():
     db = MemoryUnitOfWork(source_store.create_tables, include_account_state=False)
     services = []
 
-    def create(handler, *, context="ctx-default", catalog=STRATEGIES):
+    def create(handler, *, plugin_id=PLUGIN_ID, context="ctx-default", catalog=STRATEGIES):
         service = SourcePublicationService(
             clock,
             db,
             FakeSourceReader(handler, catalog=catalog),
+            plugin_id=plugin_id,
             context=context,
         )
         services.append(service)
@@ -89,11 +92,12 @@ def disk_setup(tmp_path):
     db = replace(WorkbenchDatabase.initialize(tmp_path / "db", source_store.create_tables), synchronous="OFF")
     services = []
 
-    def create(handler, *, context="ctx-default", catalog=STRATEGIES, reopen=False):
+    def create(handler, *, plugin_id=PLUGIN_ID, context="ctx-default", catalog=STRATEGIES, reopen=False):
         service = SourcePublicationService(
             clock,
             replace(WorkbenchDatabase.open(db.directory), synchronous="OFF") if reopen else db,
             FakeSourceReader(handler, catalog=catalog),
+            plugin_id=plugin_id,
             context=context,
         )
         services.append(service)
@@ -167,21 +171,21 @@ def test_publication_waits_merges_new_members_and_retries_without_exposing_parti
 
     source = create(read)
     clock.at = START - timedelta(seconds=30)
-    before = source.candidates("alpha", START.date(), END)
+    before = source.candidates(PLUGIN_ID, "alpha", START.date(), END)
     assert before.status == "pending" and before.next_check_at == START and source.observation is None
-    assert source.candidates("alpha", START.date(), END) == before and len(calls) == 1
+    assert source.candidates(PLUGIN_ID, "alpha", START.date(), END) == before and len(calls) == 1
     for i in range(5):
         clock.at = START + timedelta(seconds=10 * i)
-        result = source.candidates("alpha", START.date(), END)
+        result = source.candidates(PLUGIN_ID, "alpha", START.date(), END)
         assert result.status == "pending" and result.members == () and result.snapshot_id is None
         assert result.next_check_at == clock.at + timedelta(seconds=10)
         if i >= 3:
             assert result.problem is not None
             assert result.problem.code == ("read_failed" if i == 3 else "invalid")
-        assert source.candidates("alpha", START.date(), END) == result
+        assert source.candidates(PLUGIN_ID, "alpha", START.date(), END) == result
         assert len(calls) == i + 2
     clock.at += timedelta(seconds=10)
-    complete = source.candidates("alpha", START.date(), END)
+    complete = source.candidates(PLUGIN_ID, "alpha", START.date(), END)
     assert complete.status == "ready" and complete.problem is None and complete.snapshot_id
     assert complete.members == securities(*(first + extra))
     assert complete.names[Security("SZ", "000001")] == "新名"
@@ -189,7 +193,7 @@ def test_publication_waits_merges_new_members_and_retries_without_exposing_parti
     assert all(m.first_seen_at == START for m in seen_observed[-1])
     observed_at = clock.at
     clock.at += timedelta(seconds=20)
-    cached = source.candidates("alpha", START.date(), END)
+    cached = source.candidates(PLUGIN_ID, "alpha", START.date(), END)
     assert cached.snapshot_id == complete.snapshot_id and cached.received_at == observed_at
     assert cached.members == complete.members and len(calls) == 7
 
@@ -208,17 +212,17 @@ def test_complete_empty_list_is_distinct_from_pending_and_failed(setup):
     ]
     source = create(lambda *_: outcomes.pop(0))
     deadline = END + timedelta(minutes=1)
-    failed = source.candidates("alpha", START.date(), deadline)
+    failed = source.candidates(PLUGIN_ID, "alpha", START.date(), deadline)
     assert failed.status == "pending" and failed.problem is not None and failed.problem.code == "read_failed"
     assert failed.snapshot_id is None and source.observation == (END, False)
 
     clock.at = failed.next_check_at
-    pending = source.candidates("alpha", START.date(), deadline)
+    pending = source.candidates(PLUGIN_ID, "alpha", START.date(), deadline)
     assert pending.status == "pending" and pending.problem is None and pending.snapshot_id is None
     assert source.observation == (END + timedelta(seconds=10), True)
 
     clock.at = pending.next_check_at
-    complete = source.candidates("alpha", START.date(), deadline)
+    complete = source.candidates(PLUGIN_ID, "alpha", START.date(), deadline)
     assert complete.status == "ready" and complete.members == () and complete.snapshot_id is not None
     assert complete.problem is None and source.observation == (END + timedelta(seconds=20), True)
 
@@ -235,7 +239,7 @@ def test_partial_progress_and_completed_snapshot_survive_reopen_for_late_consume
             cutoff=END,
         )
     )
-    assert first.candidates("alpha", START.date(), END).status == "pending"
+    assert first.candidates(PLUGIN_ID, "alpha", START.date(), END).status == "pending"
     first.close()
 
     clock.at += timedelta(seconds=80)
@@ -252,14 +256,14 @@ def test_partial_progress_and_completed_snapshot_survive_reopen_for_late_consume
         )
 
     second = create(second_read, reopen=True)
-    complete = second.candidates("alpha", START.date(), END)
+    complete = second.candidates(PLUGIN_ID, "alpha", START.date(), END)
     assert captured_observed == [(ObservedMember(Security("SZ", "000001"), START, "样本"),)]
     assert complete.status == "ready" and complete.members == securities("000001", "000002")
     second.close()
 
     clock.at += timedelta(seconds=40)
     late = create(lambda *_: pytest.fail("完整共享快照不应重新请求"), reopen=True)
-    cached = late.candidates("alpha", START.date(), END)
+    cached = late.candidates(PLUGIN_ID, "alpha", START.date(), END)
     assert cached == complete
 
 
@@ -287,13 +291,13 @@ def test_late_cold_consumer_cannot_invent_batches_and_new_after_window_read_repl
         )
 
     source = create(read)
-    partial = source.candidates("alpha", START.date(), END + timedelta(minutes=1))
+    partial = source.candidates(PLUGIN_ID, "alpha", START.date(), END + timedelta(minutes=1))
     assert partial.status == "pending" and partial.members == () and partial.deadline == END
     clock.at = END
     with pytest.raises(Rejected) as expired:
-        source.candidates("alpha", START.date(), partial.deadline)
+        source.candidates(PLUGIN_ID, "alpha", START.date(), partial.deadline)
     assert expired.value.problem.code == "timeout" and len(calls) == 1
-    complete = source.candidates("alpha", START.date(), END + timedelta(minutes=1))
+    complete = source.candidates(PLUGIN_ID, "alpha", START.date(), END + timedelta(minutes=1))
     assert complete.status == "ready" and complete.members == () and len(calls) == 2
 
 
@@ -316,7 +320,7 @@ def test_late_response_is_not_added_to_shared_progress(disk_setup):
     source = create(late_read)
     clock.at = END - timedelta(seconds=1)
     with pytest.raises(Rejected) as exc:
-        source.candidates("alpha", START.date(), END + timedelta(minutes=1))
+        source.candidates(PLUGIN_ID, "alpha", START.date(), END + timedelta(minutes=1))
     assert exc.value.problem.code == "timeout"
     source.close()
 
@@ -333,7 +337,7 @@ def test_late_response_is_not_added_to_shared_progress(disk_setup):
         )
 
     reopened = create(after_read, reopen=True)
-    complete = reopened.candidates("alpha", START.date(), clock.at + timedelta(minutes=1))
+    complete = reopened.candidates(PLUGIN_ID, "alpha", START.date(), clock.at + timedelta(minutes=1))
     assert seen_after_reopen == [()]
     assert complete.members == (Security("SZ", "000003"),)
 
@@ -357,9 +361,9 @@ def test_short_consumer_timeout_preserves_shared_inflight_request_for_other_cons
 
     source = create(slow_read)
     with ThreadPoolExecutor(2) as pool:
-        short = pool.submit(source.candidates, "alpha", START.date(), END + timedelta(seconds=0.1))
+        short = pool.submit(source.candidates, PLUGIN_ID, "alpha", START.date(), END + timedelta(seconds=0.1))
         assert entered.wait(2)
-        long = pool.submit(source.candidates, "alpha", START.date(), END + timedelta(minutes=1))
+        long = pool.submit(source.candidates, PLUGIN_ID, "alpha", START.date(), END + timedelta(minutes=1))
         try:
             clock.at = END + timedelta(seconds=0.1)
             with pytest.raises(Rejected) as expired:
@@ -370,7 +374,7 @@ def test_short_consumer_timeout_preserves_shared_inflight_request_for_other_cons
             release.set()
         complete = long.result(timeout=2)
     assert complete.status == "ready" and len(calls) == 1
-    cached = source.candidates("alpha", START.date(), END + timedelta(minutes=1))
+    cached = source.candidates(PLUGIN_ID, "alpha", START.date(), END + timedelta(minutes=1))
     assert cached.snapshot_id == complete.snapshot_id and len(calls) == 1
 
 
@@ -401,10 +405,10 @@ def test_other_strategy_can_retry_while_first_waits_for_publication(setup):
 
     source = create(read)
     with ThreadPoolExecutor(1) as pool:
-        first = pool.submit(source.candidates, "beta", START.date(), deadline)
+        first = pool.submit(source.candidates, PLUGIN_ID, "beta", START.date(), deadline)
         try:
             assert entered.wait(2)
-            deferred = source.candidates("alpha", START.date(), deadline)
+            deferred = source.candidates(PLUGIN_ID, "alpha", START.date(), deadline)
             assert deferred.status == "pending" and deferred.members == () and deferred.snapshot_id is None
             assert deferred.deadline == deadline and deferred.next_check_at == END + timedelta(milliseconds=100)
             assert calls == ["beta"]
@@ -414,14 +418,14 @@ def test_other_strategy_can_retry_while_first_waits_for_publication(setup):
 
     assert waiting.status == "pending" and waiting.next_check_at == END + timedelta(seconds=10)
     clock.at = deferred.next_check_at
-    complete = source.candidates("alpha", START.date(), deadline)
+    complete = source.candidates(PLUGIN_ID, "alpha", START.date(), deadline)
     assert complete.status == "ready" and complete.members == (Security("SZ", "000001"),)
     assert complete.deadline == deadline and complete.snapshot_id
-    assert source.candidates("beta", START.date(), deadline) == waiting
+    assert source.candidates(PLUGIN_ID, "beta", START.date(), deadline) == waiting
     assert calls == ["beta", "alpha"]
 
 
-@pytest.mark.parametrize("change", ["context", "day", "strategy"])
+@pytest.mark.parametrize("change", ["plugin", "context", "day", "strategy"])
 def test_different_source_contexts_do_not_reuse_complete_snapshot(setup, change):
     clock, create = setup
     clock.at = END
@@ -433,7 +437,7 @@ def test_different_source_contexts_do_not_reuse_complete_snapshot(setup, change)
             received_at=clock.now(),
         )
     )
-    first = source.candidates("alpha", START.date(), END + timedelta(minutes=1))
+    first = source.candidates(PLUGIN_ID, "alpha", START.date(), END + timedelta(minutes=1))
     calls = []
 
     def second_read(strategy_id, trading_date, _deadline, _observed):
@@ -447,11 +451,80 @@ def test_different_source_contexts_do_not_reuse_complete_snapshot(setup, change)
 
     if change == "day":
         clock.at += timedelta(days=1)
-    other = create(second_read, context="ctx-other" if change == "context" else "ctx-default")
+    other_plugin = "other_src" if change == "plugin" else PLUGIN_ID
+    other = create(
+        second_read,
+        plugin_id=other_plugin,
+        context="ctx-other" if change == "context" else "ctx-default",
+    )
     result = other.candidates(
+        other_plugin,
         "beta" if change == "strategy" else "alpha",
         clock.at.date(),
         clock.at + timedelta(minutes=1),
     )
     assert result.status == "ready" and result.members == (Security("SZ", "000002"),)
     assert result.snapshot_id != first.snapshot_id and len(calls) == 1
+
+
+def test_multi_source_service_separates_identical_strategies_records_plugin_id_and_fails_on_missing() -> None:
+    from contracts.data import StrategyGroup
+    from market.source_reader import SourceStrategy
+    from market.source_service import MultiSourceService, SourcePluginEntry
+
+    clock = Clock()
+    clock.at = END
+    db = MemoryUnitOfWork(source_store.create_tables, include_account_state=False)
+    try:
+        dup_catalog = (SourceStrategy("top10", "精选十股"),)
+        reader_a = FakeSourceReader(
+            lambda *_: SourceObservation("complete", members=securities("000001"), received_at=clock.now()),
+            catalog=dup_catalog,
+        )
+        reader_b = FakeSourceReader(
+            lambda *_: SourceObservation("complete", members=securities("000002"), received_at=clock.now()),
+            catalog=dup_catalog,
+        )
+        multi = MultiSourceService(
+            clock,
+            db,
+            (
+                SourcePluginEntry("plugin_a", "来源甲", reader=reader_a, config_digest="digest-same"),
+                SourcePluginEntry("plugin_b", "来源乙", reader=reader_b, config_digest="digest-same"),
+                SourcePluginEntry("plugin_broken", "故障来源", reader=None, config_digest=None, reason="插件启动失败"),
+            ),
+        )
+        try:
+            assert multi.strategies() == (
+                Strategy("plugin_a", "top10", "精选十股"),
+                Strategy("plugin_b", "top10", "精选十股"),
+            )
+            assert multi.strategy_groups() == (
+                StrategyGroup("plugin_a", "来源甲", True, None, (Strategy("plugin_a", "top10", "精选十股"),)),
+                StrategyGroup("plugin_b", "来源乙", True, None, (Strategy("plugin_b", "top10", "精选十股"),)),
+                StrategyGroup("plugin_broken", "故障来源", False, "插件启动失败", ()),
+            )
+            res_a = multi.candidates("plugin_a", "top10", START.date(), END + timedelta(minutes=1))
+            res_b = multi.candidates("plugin_b", "top10", START.date(), END + timedelta(minutes=1))
+            assert res_a.plugin_id == "plugin_a" and res_a.members == securities("000001")
+            assert res_b.plugin_id == "plugin_b" and res_b.members == securities("000002")
+            assert res_a.snapshot_id != res_b.snapshot_id
+
+            with db.read() as tx:
+                pub_a = source_store.read(tx, ("plugin_a", "digest-same", START.date().isoformat(), "top10"))
+                pub_b = source_store.read(tx, ("plugin_b", "digest-same", START.date().isoformat(), "top10"))
+            assert pub_a is not None and pub_a.plugin_id == "plugin_a"
+            assert pub_b is not None and pub_b.plugin_id == "plugin_b"
+
+            with pytest.raises(Rejected) as unavailable:
+                multi.candidates("plugin_broken", "top10", START.date(), END + timedelta(minutes=1))
+            assert unavailable.value.problem.code == "read_failed"
+            assert "插件启动失败" in unavailable.value.problem.message
+
+            with pytest.raises(Rejected) as missing:
+                multi.candidates("plugin_missing", "top10", START.date(), END + timedelta(minutes=1))
+            assert missing.value.problem.code == "read_failed"
+        finally:
+            multi.close()
+    finally:
+        db.close()

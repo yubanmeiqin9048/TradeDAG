@@ -8,7 +8,6 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import ClassVar
 
-import httpx2
 from fastapi.testclient import TestClient
 
 from app.host import _schema, open_workbench
@@ -728,7 +727,6 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
             active_dir,
             port=9001,
             clock=clock,
-            transport=httpx2.MockTransport(lambda _req: httpx2.Response(500)),
             plugins=(TermPlugin, _DualCapabilityPlugin),
             capabilities=_test_registry(),
             change_feed=feed,

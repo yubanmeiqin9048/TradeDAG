@@ -44,6 +44,7 @@ export type Trial = S["Trial"];
 export type TrialValue = S["TrialValue"];
 export type InputSpec = S["InputSpec-Input"];
 export type Strategy = S["Strategy"];
+export type StrategyGroup = S["StrategyGroup"];
 export type Entry = S["Entry"];
 export type EntryImpact = S["EntryImpact"];
 export type EntryOverview = S["EntryOverview"];
@@ -138,7 +139,7 @@ export const api = {
     write<Preset>("DELETE", `/formulas/${seg(formulaId)}/presets/${seg(presetId)}`),
 
   nodeTypes: (signal?: AbortSignal) => get<NodeType[]>("/node-types", undefined, signal),
-  strategies: (signal?: AbortSignal) => get<Strategy[]>("/strategies", undefined, signal),
+  strategies: (signal?: AbortSignal) => get<StrategyGroup[]>("/strategies", undefined, signal),
   createWorkflow: (name: string) => write<Workflow>("POST", "/workflows", { name }),
   renameWorkflow: (id: string, name: string) =>
     write<Workflow>("PATCH", `/workflows/${seg(id)}`, { name }),

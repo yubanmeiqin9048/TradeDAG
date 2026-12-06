@@ -31,6 +31,12 @@ from app.plugin_api.market import (
     MARKET_CAPABILITY_ID,
     MarketCapability,
 )
+from app.plugin_api.sources import (
+    SOURCES_API_VERSION,
+    SOURCES_CAPABILITY_ID,
+    ManagedSourceReader,
+    SourcesCapability,
+)
 from app.plugin_api.terminal import (
     TERMINAL_API_VERSION,
     TERMINAL_CAPABILITY_ID,
@@ -185,6 +191,27 @@ def terminal_capability_spec() -> CapabilitySpec[TerminalSession]:
     )
 
 
+def sources_capability_spec() -> CapabilitySpec[ManagedSourceReader]:
+    """
+    构造选股来源能力 v1 的标准注册定义。
+
+    :return: 多选选股来源能力类型定义。
+    """
+
+    def wrap(_plugin_id: str, capability: SourcesCapability, _clock: Clock) -> ManagedCapability[ManagedSourceReader]:
+        reader = ManagedSourceReader(capability)
+        return ManagedCapability(value=reader, drain=reader.drain)
+
+    return CapabilitySpec(
+        capability_id=SOURCES_CAPABILITY_ID,
+        name="选股来源",
+        api_version=SOURCES_API_VERSION,
+        selection="multiple",
+        interface=SourcesCapability,
+        wrap=wrap,
+    )
+
+
 def market_capability_spec() -> CapabilitySpec[MarketService]:
     """
     构造行情来源能力 v1 的标准注册定义；宿主行情服务排空仅等待在途调用，不关闭插件实例。
@@ -208,9 +235,9 @@ def market_capability_spec() -> CapabilitySpec[MarketService]:
 
 def default_capability_registry() -> CapabilityRegistry:
     """
-    返回宿主默认能力注册表，注册终端接入 v8 与行情来源 v1。
+    返回宿主默认能力注册表，注册终端接入 v8、选股来源 v1 与行情来源 v1。
     """
-    return CapabilityRegistry((terminal_capability_spec(), market_capability_spec()))
+    return CapabilityRegistry((terminal_capability_spec(), sources_capability_spec(), market_capability_spec()))
 
 
 def _extract_dependencies_from_ast(tree: ast.Module, class_name: str) -> tuple[str, ...] | None:
