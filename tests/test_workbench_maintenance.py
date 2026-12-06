@@ -25,7 +25,7 @@ def test_eltdx_uses_default_address_without_credentials(tmp_path: Path) -> None:
         initial = next(row for row in http.get("connections").json() if row["connection_id"] == "eltdx")
         assert initial["endpoint"] == "" and initial["credential_configured"] is False
         status = next(row for row in http.get("status").json() if row["service"] == "market")
-        assert status["state"] == "unknown"
+        assert status["state"] == "limited"
 
         explicit = http.put(path, json={"endpoint": "quotes.example.invalid:7709"})
         assert explicit.status_code == 200 and explicit.json()["endpoint"] == "quotes.example.invalid:7709"

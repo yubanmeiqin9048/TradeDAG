@@ -1,0 +1,620 @@
+"""
+插件作者离线检查工具（接缝 4）：覆盖 `check_plugin` 入口与 `python -m app.plugin_api` CLI 行为。
+"""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from app.plugin_api import check_plugin
+from app.plugin_api.__main__ import main as cli_main
+
+
+def _write_plugin(root: Path, directory_name: str, source: str) -> Path:
+    plugin_dir = root / directory_name
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    (plugin_dir / "__init__.py").write_text(source, encoding="utf-8")
+    return plugin_dir
+
+
+def _valid_plugin_source(
+    *,
+    plugin_id: str = "demo_multi",
+    name: str = "综合示例插件",
+    version: str = "1.2.3",
+    capabilities: str = '{"terminal": 8, "sources": 1, "market": 1}',
+    marker: Path | None = None,
+) -> str:
+    touch_code = (
+        f'        Path({str(marker)!r}).write_text("called", encoding="utf-8")\n'
+        '        raise AssertionError("SHOULD_NOT_BE_CALLED")'
+        if marker is not None
+        else "        return None"
+    )
+    return f"""from pathlib import Path
+from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+
+class Plugin(Plugin):
+    plugin_id = {plugin_id!r}
+    name = {name!r}
+    version = {version!r}
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {capabilities}
+    dependencies = ("demo-sdk>=1.0",)
+
+    def __init__(self, config: dict[str, ConfigValue], context: object) -> None:
+{touch_code}
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return (
+            ConfigField("endpoint", "地址", "text", "服务地址", default="https://example.invalid"),
+            ConfigField("token", "令牌", "secret", "访问令牌", required=False),
+            ConfigField("retries", "重试次数", "integer", "最大重试次数", default=2),
+            ConfigField("enabled", "启用", "boolean", "是否启用", default=True),
+            ConfigField("mode", "模式", "choice", "运行模式", choices=("fast", "safe"), default="fast"),
+        )
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        endpoint = str(config["endpoint"]).strip()
+        if not endpoint.startswith("https://"):
+            raise ValueError("地址必须以 https:// 开头")
+        updated = dict(config)
+        updated["endpoint"] = endpoint
+        return updated
+
+    def start(self) -> None:
+{touch_code}
+
+    def capability(self, capability_id: str) -> object | None:
+{touch_code}
+
+    def close(self) -> None:
+{touch_code}
+"""
+
+
+def test_check_plugin_passes_for_all_known_capabilities_without_calling_lifecycle(tmp_path: Path) -> None:
+    marker = tmp_path / "lifecycle_called.txt"
+    plugin_dir = _write_plugin(tmp_path, "demo_multi", _valid_plugin_source(marker=marker))
+
+    ok, message = check_plugin(plugin_dir)
+
+    assert ok is True
+    assert "demo_multi" in message
+    assert "综合示例插件" in message
+    assert "1.2.3" in message
+    assert "v1" in message
+    assert "terminal:v8" in message
+    assert "sources:v1" in message
+    assert "market:v1" in message
+    assert "尚未验证真实外部操作" in message
+    assert not marker.exists()
+
+
+def test_check_plugin_rejects_unknown_capability_without_leaking_name(tmp_path: Path) -> None:
+    plugin_dir = _write_plugin(
+        tmp_path,
+        "unknown_cap",
+        _valid_plugin_source(plugin_id="unknown_cap", capabilities='{"CANARY_UNKNOWN_CAP": 1}'),
+    )
+
+    ok, message = check_plugin(plugin_dir)
+
+    assert ok is False
+    assert "未注册" in message
+    assert "CANARY_UNKNOWN_CAP" not in message
+
+
+def test_check_plugin_rejects_incompatible_capability_versions(tmp_path: Path) -> None:
+    cases = (
+        ("bad_terminal", '{"terminal": 7}'),
+        ("bad_sources", '{"sources": 2}'),
+        ("bad_market", '{"market": 2}'),
+    )
+    for plugin_id, caps in cases:
+        plugin_dir = _write_plugin(
+            tmp_path,
+            plugin_id,
+            _valid_plugin_source(plugin_id=plugin_id, capabilities=caps),
+        )
+        ok, message = check_plugin(plugin_dir)
+        assert ok is False
+        assert "不兼容" in message
+        assert "未注册" not in message
+
+
+def test_check_plugin_rejects_missing_dir_file_and_missing_init(tmp_path: Path) -> None:
+    missing_dir = tmp_path / "CANARY_MISSING_DIR"
+    ok_missing, msg_missing = check_plugin(missing_dir)
+    assert ok_missing is False
+    assert "不存在" in msg_missing
+    assert "CANARY_MISSING_DIR" not in msg_missing
+
+    regular_file = tmp_path / "CANARY_FILE.txt"
+    regular_file.write_text("not a dir", encoding="utf-8")
+    ok_file, msg_file = check_plugin(regular_file)
+    assert ok_file is False
+    assert "目录" in msg_file
+    assert "CANARY_FILE" not in msg_file
+
+    empty_dir = tmp_path / "empty_plugin"
+    empty_dir.mkdir()
+    ok_empty, msg_empty = check_plugin(empty_dir)
+    assert ok_empty is False
+    assert "__init__.py" in msg_empty
+
+
+def test_check_plugin_sanitizes_import_and_export_and_metadata_failures(tmp_path: Path) -> None:
+    import_err_dir = _write_plugin(
+        tmp_path,
+        "broken_import",
+        'from app.plugin_api import PluginLoadError\nraise PluginLoadError("CANARY_IMPORT_SECRET")\n',
+    )
+    ok, msg = check_plugin(import_err_dir)
+    assert ok is False
+    assert "导入插件模块失败" in msg
+    assert "CANARY_IMPORT_SECRET" not in msg
+
+    runtime_err_dir = _write_plugin(
+        tmp_path,
+        "broken_runtime",
+        'raise RuntimeError("CANARY_RUNTIME_SECRET")\n',
+    )
+    ok_rt, msg_rt = check_plugin(runtime_err_dir)
+    assert ok_rt is False
+    assert "导入插件模块失败" in msg_rt
+    assert "CANARY_RUNTIME_SECRET" not in msg_rt
+
+    no_export_dir = _write_plugin(tmp_path, "no_export", "VALUE = 1\n")
+    ok_no, msg_no = check_plugin(no_export_dir)
+    assert ok_no is False
+    assert "Plugin" in msg_no
+
+    non_subclass_dir = _write_plugin(tmp_path, "not_subclass", "class Plugin:\n    pass\n")
+    ok_ns, msg_ns = check_plugin(non_subclass_dir)
+    assert ok_ns is False
+    assert "Plugin" in msg_ns
+
+    abstract_dir = _write_plugin(
+        tmp_path,
+        "abstract_plugin",
+        "from app.plugin_api import Plugin\n",
+    )
+    ok_abs, msg_abs = check_plugin(abstract_dir)
+    assert ok_abs is False
+    assert "抽象方法" in msg_abs
+
+    mismatch_dir = _write_plugin(
+        tmp_path,
+        "expected_id",
+        _valid_plugin_source(plugin_id="CANARY_OTHER_ID"),
+    )
+    ok_mm, msg_mm = check_plugin(mismatch_dir)
+    assert ok_mm is False
+    assert "plugin_id" in msg_mm or "目录名" in msg_mm
+    assert "CANARY_OTHER_ID" not in msg_mm
+
+    bad_fw_dir = _write_plugin(
+        tmp_path,
+        "bad_fw",
+        _valid_plugin_source(plugin_id="bad_fw").replace(
+            "framework_version = FRAMEWORK_VERSION", "framework_version = 99"
+        ),
+    )
+    ok_fw, msg_fw = check_plugin(bad_fw_dir)
+    assert ok_fw is False
+    assert "框架主版本" in msg_fw
+
+    bad_deps_dir = _write_plugin(
+        tmp_path,
+        "bad_deps",
+        _valid_plugin_source(plugin_id="bad_deps").replace(
+            'dependencies = ("demo-sdk>=1.0",)', 'dependencies = "not-a-tuple"'
+        ),
+    )
+    ok_dep, msg_dep = check_plugin(bad_deps_dir)
+    assert ok_dep is False
+    assert "依赖" in msg_dep
+
+
+def test_check_plugin_sanitizes_config_fields_failures(tmp_path: Path) -> None:
+    raising_fields_dir = _write_plugin(
+        tmp_path,
+        "raising_fields",
+        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin, PluginLoadError
+
+class Plugin(Plugin):
+    plugin_id = "raising_fields"
+    name = "故障字段插件"
+    version = "1.0.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {"sources": 1}
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        raise PluginLoadError("CANARY_FIELDS_SECRET")
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+    )
+    ok_rf, msg_rf = check_plugin(raising_fields_dir)
+    assert ok_rf is False
+    assert "配置字段" in msg_rf
+    assert "CANARY_FIELDS_SECRET" not in msg_rf
+
+    bad_fields_dir = _write_plugin(
+        tmp_path,
+        "bad_fields",
+        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+
+class Plugin(Plugin):
+    plugin_id = "bad_fields"
+    name = "无效字段插件"
+    version = "1.0.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {"market": 1}
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return (ConfigField("token", "令牌", "secret", "令牌", default="CANARY_SECRET_DEFAULT"),)
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+    )
+    ok_bf, msg_bf = check_plugin(bad_fields_dir)
+    assert ok_bf is False
+    assert "配置字段" in msg_bf
+    assert "CANARY_SECRET_DEFAULT" not in msg_bf
+
+
+def test_check_plugin_validates_config_file_without_leaking_secrets_or_calling_start(tmp_path: Path) -> None:
+    marker = tmp_path / "cfg_lifecycle.txt"
+    plugin_dir = _write_plugin(tmp_path, "demo_multi", _valid_plugin_source(marker=marker))
+    cfg = tmp_path / "valid.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "endpoint": "  https://api.example.invalid  ",
+                "token": "CANARY_LIVE_TOKEN",
+                "retries": 3,
+                "enabled": False,
+                "mode": "safe",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    ok, msg = check_plugin(plugin_dir, config_path=cfg)
+
+    assert ok is True
+    assert "demo_multi" in msg
+    assert "配置校验通过" in msg
+    assert "尚未验证真实外部操作" in msg
+    assert "CANARY_LIVE_TOKEN" not in msg
+    assert not marker.exists()
+    assert not any(name.startswith("_plugin_demo_multi_") for name in sys.modules)
+
+
+def test_check_plugin_sanitizes_config_parse_schema_and_validator_failures(tmp_path: Path) -> None:
+    plugin_dir = _write_plugin(tmp_path, "demo_multi", _valid_plugin_source())
+
+    missing_cfg = tmp_path / "CANARY_MISSING_CFG.json"
+    ok_missing, msg_missing = check_plugin(plugin_dir, config_path=missing_cfg)
+    assert ok_missing is False
+    assert "无法读取配置文件" in msg_missing
+    assert "CANARY_MISSING_CFG" not in msg_missing
+
+    broken_json = tmp_path / "broken.json"
+    broken_json.write_text('{"token": "CANARY_BROKEN_JSON"', encoding="utf-8")
+    ok_json, msg_json = check_plugin(plugin_dir, config_path=broken_json)
+    assert ok_json is False
+    assert "JSON" in msg_json
+    assert "CANARY_BROKEN_JSON" not in msg_json
+
+    list_json = tmp_path / "list.json"
+    list_json.write_text('["CANARY_LIST_SECRET"]', encoding="utf-8")
+    ok_list, msg_list = check_plugin(plugin_dir, config_path=list_json)
+    assert ok_list is False
+    assert "JSON 对象" in msg_list
+    assert "CANARY_LIST_SECRET" not in msg_list
+
+    unknown_cfg = tmp_path / "unknown.json"
+    unknown_cfg.write_text('{"CANARY_KEY": "CANARY_UNKNOWN_VAL"}', encoding="utf-8")
+    ok_unk, msg_unk = check_plugin(plugin_dir, config_path=unknown_cfg)
+    assert ok_unk is False
+    assert "未声明的配置字段" in msg_unk
+    assert "CANARY_KEY" not in msg_unk
+    assert "CANARY_UNKNOWN_VAL" not in msg_unk
+
+    bad_type_cfg = tmp_path / "bad_type.json"
+    bad_type_cfg.write_text('{"retries": true, "token": "CANARY_TYPE_SECRET"}', encoding="utf-8")
+    ok_type, msg_type = check_plugin(plugin_dir, config_path=bad_type_cfg)
+    assert ok_type is False
+    assert "类型" in msg_type
+    assert "CANARY_TYPE_SECRET" not in msg_type
+
+    bad_choice_cfg = tmp_path / "bad_choice.json"
+    bad_choice_cfg.write_text('{"mode": "CANARY_CHOICE"}', encoding="utf-8")
+    ok_choice, msg_choice = check_plugin(plugin_dir, config_path=bad_choice_cfg)
+    assert ok_choice is False
+    assert "选项" in msg_choice
+    assert "CANARY_CHOICE" not in msg_choice
+
+    bad_val_cfg = tmp_path / "bad_val.json"
+    bad_val_cfg.write_text('{"endpoint": "http://CANARY_ENDPOINT", "token": "CANARY_TOKEN"}', encoding="utf-8")
+    ok_val, msg_val = check_plugin(plugin_dir, config_path=bad_val_cfg)
+    assert ok_val is False
+    assert "插件专属校验" in msg_val
+    assert "CANARY_ENDPOINT" not in msg_val
+    assert "CANARY_TOKEN" not in msg_val
+
+    leaking_validator_dir = _write_plugin(
+        tmp_path,
+        "leaking_val",
+        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin, PluginConfigError
+
+class Plugin(Plugin):
+    plugin_id = "leaking_val"
+    name = "泄漏测试插件"
+    version = "1.0.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {"sources": 1}
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return (ConfigField("token", "令牌", "secret", "访问令牌"),)
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        raise PluginConfigError(f"leaked={config['token']}")
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+    )
+    leak_cfg = tmp_path / "leak.json"
+    leak_cfg.write_text('{"token": "CANARY_VALIDATOR_EXC_SECRET"}', encoding="utf-8")
+    ok_leak, msg_leak = check_plugin(leaking_validator_dir, config_path=leak_cfg)
+    assert ok_leak is False
+    assert "插件专属校验" in msg_leak
+    assert "CANARY_VALIDATOR_EXC_SECRET" not in msg_leak
+
+
+def test_cli_help_and_usage_errors_are_clear_chinese(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as root_help:
+        cli_main(["--help"])
+    root_out = capsys.readouterr().out
+    assert root_help.value.code == 0
+    assert "用法：" in root_out
+    assert "工作台通用插件离线契约检查工具" in root_out
+    assert "显示此帮助信息并退出" in root_out
+    assert "usage:" not in root_out.lower()
+    assert "show this help message" not in root_out.lower()
+
+    with pytest.raises(SystemExit) as sub_help:
+        cli_main(["check", "--help"])
+    sub_out = capsys.readouterr().out
+    assert sub_help.value.code == 0
+    assert "用法：" in sub_out
+    assert "插件目录" in sub_out
+    assert "--config" in sub_out
+    assert "start()" in sub_out
+    assert "usage:" not in sub_out.lower()
+    assert "show this help message" not in sub_out.lower()
+
+    plugin_dir = _write_plugin(tmp_path, "demo_multi", _valid_plugin_source())
+    bad_invocations = (
+        [],
+        ["unknown_cmd", "CANARY_ARG"],
+        ["check"],
+        ["check", str(plugin_dir), "--unknown-flag", "CANARY_FLAG"],
+        ["check", str(plugin_dir), "--config"],
+    )
+    for argv in bad_invocations:
+        with pytest.raises(SystemExit) as exited:
+            cli_main(argv)
+        captured = capsys.readouterr()
+        assert exited.value.code == 2
+        assert "用法：" in captured.err
+        assert "参数" in captured.err
+        assert "CANARY_ARG" not in captured.err
+        assert "CANARY_FLAG" not in captured.err
+        assert "usage:" not in captured.err.lower()
+        assert "unrecognized arguments" not in captured.err.lower()
+        assert "the following arguments are required" not in captured.err.lower()
+
+
+def test_cli_main_checks_all_capabilities_and_optional_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    marker = tmp_path / "cli_started.txt"
+    plugin_dir = _write_plugin(tmp_path, "demo_multi", _valid_plugin_source(marker=marker))
+    cfg = tmp_path / "ok.json"
+    cfg.write_text('{"endpoint": "https://api.example.invalid", "token": "CANARY_CLI_OK"}', encoding="utf-8")
+
+    code_no_cfg = cli_main(["check", str(plugin_dir)])
+    out_no_cfg = capsys.readouterr().out
+    assert code_no_cfg == 0
+    assert "demo_multi" in out_no_cfg
+    assert "综合示例插件" in out_no_cfg
+    assert "sources:v1" in out_no_cfg
+    assert "market:v1" in out_no_cfg
+    assert "terminal:v8" in out_no_cfg
+    assert "尚未验证真实外部操作" in out_no_cfg
+    assert not marker.exists()
+
+    code_cfg = cli_main(["check", str(plugin_dir), "--config", str(cfg)])
+    out_cfg = capsys.readouterr().out
+    assert code_cfg == 0
+    assert "配置校验通过" in out_cfg
+    assert "CANARY_CLI_OK" not in out_cfg
+    assert not marker.exists()
+
+    bad_cfg = tmp_path / "bad.json"
+    bad_cfg.write_text('{"endpoint": "http://bad", "token": "CANARY_CLI_SECRET"}', encoding="utf-8")
+    code_fail = cli_main(["check", str(plugin_dir), "--config", str(bad_cfg)])
+    out_fail = capsys.readouterr().out
+    assert code_fail == 1
+    assert "检查失败" in out_fail
+    assert "CANARY_CLI_SECRET" not in out_fail
+    assert not marker.exists()
+
+
+def test_check_plugin_rejects_bad_metadata_fields_and_non_callable_methods(tmp_path: Path) -> None:
+    cases = (
+        ("empty_name", _valid_plugin_source(plugin_id="empty_name", name="   "), "名称"),
+        ("empty_ver", _valid_plugin_source(plugin_id="empty_ver", version=""), "版本"),
+        (
+            "bool_fw",
+            _valid_plugin_source(plugin_id="bool_fw").replace(
+                "framework_version = FRAMEWORK_VERSION", "framework_version = True"
+            ),
+            "框架主版本",
+        ),
+        ("empty_caps", _valid_plugin_source(plugin_id="empty_caps", capabilities="{}"), "能力"),
+        ("bool_cap_ver", _valid_plugin_source(plugin_id="bool_cap_ver", capabilities='{"market": True}'), "能力"),
+        (
+            "non_callable_validator",
+            _valid_plugin_source(plugin_id="non_callable_validator").replace(
+                "    @classmethod\n    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:\n"
+                '        endpoint = str(config["endpoint"]).strip()\n'
+                '        if not endpoint.startswith("https://"):\n'
+                '            raise ValueError("地址必须以 https:// 开头")\n'
+                "        updated = dict(config)\n"
+                '        updated["endpoint"] = endpoint\n'
+                "        return updated",
+                '    validate_config = "not-callable"',
+            ),
+            "抽象方法",
+        ),
+    )
+    for plugin_id, source, expected_fragment in cases:
+        plugin_dir = _write_plugin(tmp_path, plugin_id, source)
+        ok, msg = check_plugin(plugin_dir)
+        assert ok is False, f"{plugin_id} 应失败"
+        assert expected_fragment in msg
+
+
+def test_check_plugin_rejects_missing_required_and_bad_validator_return_and_cleans_submodules(
+    tmp_path: Path,
+) -> None:
+    helper_dir = tmp_path / "rel_pkg"
+    helper_dir.mkdir()
+    (helper_dir / "helper.py").write_text('TITLE = "相对导入插件"\n', encoding="utf-8")
+    (helper_dir / "__init__.py").write_text(
+        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+from .helper import TITLE
+
+class Plugin(Plugin):
+    plugin_id = "rel_pkg"
+    name = TITLE
+    version = "0.1.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {"sources": 1}
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return (ConfigField("api_key", "密钥", "secret", "密钥"),)
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+        encoding="utf-8",
+    )
+
+    missing_req = tmp_path / "missing_req.json"
+    missing_req.write_text("{}", encoding="utf-8")
+    ok_mr, msg_mr = check_plugin(helper_dir, config_path=missing_req)
+    assert ok_mr is False
+    assert "缺少必要配置" in msg_mr
+
+    blank_req = tmp_path / "blank_req.json"
+    blank_req.write_text('{"api_key": "   "}', encoding="utf-8")
+    ok_br, msg_br = check_plugin(helper_dir, config_path=blank_req)
+    assert ok_br is False
+    assert "不能为空" in msg_br
+
+    ok_rel, msg_rel = check_plugin(helper_dir)
+    assert ok_rel is True
+    assert "相对导入插件" in msg_rel
+    assert not any(name.startswith("_plugin_rel_pkg_") for name in sys.modules)
+
+    bad_return_dir = _write_plugin(
+        tmp_path,
+        "bad_ret",
+        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+
+class Plugin(Plugin):
+    plugin_id = "bad_ret"
+    name = "异常返回插件"
+    version = "1.0.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {"market": 1}
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return (ConfigField("host", "主机", "text", "主机"),)
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return {"host": config["host"], "CANARY_EXTRA": "CANARY_RET_SECRET"}
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+    )
+    ret_cfg = tmp_path / "ret.json"
+    ret_cfg.write_text('{"host": "127.0.0.1"}', encoding="utf-8")
+    ok_ret, msg_ret = check_plugin(bad_return_dir, config_path=ret_cfg)
+    assert ok_ret is False
+    assert "未声明的字段" in msg_ret
+    assert "CANARY_EXTRA" not in msg_ret
+    assert "CANARY_RET_SECRET" not in msg_ret

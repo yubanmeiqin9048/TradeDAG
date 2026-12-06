@@ -53,6 +53,7 @@ class AdminState:
     plugins: PluginAdmin
     reconcile: Callable[[], AccountReconciliation]
     active_connections: dict[ConnectionId, tuple[str, str]]
+    market_status: Callable[[], ServiceStatus] | None = None
     on_status_change: Callable[[], None] = lambda: None
 
 
@@ -96,6 +97,8 @@ def _capability_service_status(
     service: Literal["sources", "market", "terminal"],
     legacy_kind: ConnectionId | None = None,
 ) -> ServiceStatus:
+    if service == "market" and admin.market_status is not None:
+        return admin.market_status()
     status = admin.plugins.capability_status(service)
     if status is not None:
         return status

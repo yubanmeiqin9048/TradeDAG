@@ -16,6 +16,7 @@ from contracts.data import (
 )
 
 from .loading import (
+    KNOWN_CAPABILITY_VERSIONS,
     PluginConfigError,
     PluginIncompatibleError,
     PluginLoadError,
@@ -39,6 +40,7 @@ from .plugin import (
 
 __all__ = [
     "FRAMEWORK_VERSION",
+    "KNOWN_CAPABILITY_VERSIONS",
     "Bar",
     "BookLevel",
     "Clock",

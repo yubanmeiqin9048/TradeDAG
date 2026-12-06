@@ -579,3 +579,187 @@ def test_not_found_invalid_config_and_secret_preservation_and_clear(tmp_path: Pa
         assert manager2.single_capability("alpha") is None
     finally:
         manager2.close()
+
+
+def test_default_registry_market_single_selection_and_multi_capability_drain_order() -> None:
+    from datetime import datetime, timedelta
+    from decimal import Decimal
+    from threading import Event, Thread
+    from uuid import uuid4
+
+    from app.plugin_api import (
+        BookLevel,
+        History,
+        InputSpec,
+        Problem,
+        Quote,
+        Security,
+        SecurityFacts,
+        Stamp,
+    )
+    from app.plugin_api.market import MARKET_API_VERSION, MARKET_CAPABILITY_ID, MarketCapability, StopSignal
+    from app.plugin_api.terminal import TERMINAL_API_VERSION, TERMINAL_CAPABILITY_ID
+    from app.plugins import default_capability_registry
+    from market.service import MarketService
+    from market.sources import BEIJING
+    from tests.terminal_fake import OfflineTerminal
+    from tests.test_workbench_data import END, START, STOCK
+    from tests.test_workbench_data import Clock as MarketClock
+
+    registry = default_capability_registry()
+    market_spec = registry.get(MARKET_CAPABILITY_ID)
+    assert market_spec is not None
+    assert market_spec.api_version == MARKET_API_VERSION
+    assert market_spec.selection == "single"
+
+    clock = MarketClock()
+    events: list[str] = []
+    entered, release, stop_seen = Event(), Event(), Event()
+
+    class FakeMarketCap(MarketCapability):
+        def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
+            if security == Security("SZ", "000002"):
+                entered.set()
+                release.wait(5)
+                if stop is not None and stop.is_set():
+                    stop_seen.set()
+                events.append("in_flight_finished")
+            now = clock.now()
+            evidence = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), "ignored")
+            return Quote(
+                security=security,
+                stamp=evidence,
+                last=Decimal("10.0"),
+                open=Decimal("10.0"),
+                previous_close=Decimal("10.0"),
+                change_pct=Decimal(0),
+                upper_limit=Decimal("11.0"),
+                lower_limit=Decimal("9.0"),
+                bids=(BookLevel(1, Decimal("10.0"), Decimal(100)),),
+                asks=(BookLevel(1, Decimal("10.0"), Decimal(100)),),
+                book_stamp=evidence,
+                high=Decimal("10.2"),
+                volume_shares=Decimal(10000),
+                amount=Decimal(100000),
+                low=Decimal("9.8"),
+                problems=(),
+            )
+
+        def quote_many(
+            self,
+            securities: tuple[Security, ...],
+            deadline: datetime,
+            *,
+            fields: tuple[str, ...],
+            stop: StopSignal | None = None,
+        ) -> dict[Security, Quote | Problem]:
+            return {sec: self.quote(sec, deadline, stop=stop) for sec in securities}
+
+        def facts(
+            self,
+            security: Security,
+            deadline: datetime,
+            *,
+            financial: bool = False,
+            stop: StopSignal | None = None,
+        ) -> SecurityFacts:
+            now = clock.now()
+            evidence = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), "ignored")
+            return SecurityFacts(security, evidence, "平安银行", True, False, False)
+
+        def facts_many(
+            self,
+            securities: tuple[Security, ...],
+            deadline: datetime,
+            *,
+            fields: tuple[str, ...],
+            stop: StopSignal | None = None,
+        ) -> dict[Security, SecurityFacts | Problem]:
+            return {sec: self.facts(sec, deadline, stop=stop) for sec in securities}
+
+        def history(
+            self,
+            security: Security,
+            spec: InputSpec,
+            as_of: datetime,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> History:
+            raise NotImplementedError
+
+    class ComboMarketTerminalPlugin(Plugin):
+        plugin_id = "combo_mt"
+        name = "终端行情合一"
+        version = "1.0.0"
+        framework_version = FRAMEWORK_VERSION
+        capabilities: ClassVar[dict[str, int]] = {
+            TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION,
+            MARKET_CAPABILITY_ID: MARKET_API_VERSION,
+        }
+
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context)
+            events.append("init")
+            self._term: OfflineTerminal | None = None
+            self._mkt: FakeMarketCap | None = None
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            events.append("start")
+            self._term = OfflineTerminal({"account_id": "test"}, self.context.clock)
+            self._mkt = FakeMarketCap()
+
+        def capability(self, capability_id: str) -> object | None:
+            if capability_id == TERMINAL_CAPABILITY_ID:
+                return self._term
+            if capability_id == MARKET_CAPABILITY_ID:
+                return self._mkt
+            return None
+
+        def close(self) -> None:
+            events.append("close")
+
+    settings = _MemorySettings(singles={TERMINAL_CAPABILITY_ID: "combo_mt", MARKET_CAPABILITY_ID: "combo_mt"})
+    manager = PluginManager(settings, clock, plugins=(ComboMarketTerminalPlugin,))
+
+    assert events == ["init", "start"]
+    with pytest.raises(Rejected):
+        manager.set_capability_selection(MARKET_CAPABILITY_ID, ["combo_mt", "other"])
+    assert manager.set_capability_selection(MARKET_CAPABILITY_ID, "other") == "other"
+    assert settings.single_selection(MARKET_CAPABILITY_ID) == "other"
+    assert manager.capability_restart_required(MARKET_CAPABILITY_ID) is True
+    assert manager.set_capability_selection(MARKET_CAPABILITY_ID, "combo_mt") == "combo_mt"
+
+    service = manager.single_capability(MARKET_CAPABILITY_ID)
+    assert isinstance(service, MarketService)
+    assert manager.single_capability(TERMINAL_CAPABILITY_ID) is not None
+    quote = service.quote(STOCK, END)
+    assert quote.stamp.source == "combo_mt"
+    assert quote.book_stamp is not None and quote.book_stamp.source == "combo_mt"
+
+    with pytest.raises(Rejected) as timed_out:
+        service.quote(Security("SZ", "000002"), START + timedelta(milliseconds=80))
+    assert timed_out.value.problem.code == "timeout"
+    assert entered.wait(2)
+
+    close_done = Event()
+    closer = Thread(target=lambda: (manager.close(), close_done.set()))
+    closer.start()
+    try:
+        assert not close_done.wait(0.1)
+        assert "close" not in events
+    finally:
+        release.set()
+        closer.join(timeout=2)
+
+    assert close_done.is_set()
+    assert stop_seen.is_set()
+    assert events == ["init", "start", "in_flight_finished", "close"]

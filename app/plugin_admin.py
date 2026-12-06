@@ -250,9 +250,19 @@ class PluginAdmin:
         if spec.selection == "single":
             if not isinstance(body, SingleCapabilitySelection):
                 raise Rejected(Problem("invalid", "单选能力须提交 plugin_id 字段"))
+            if body.plugin_id is not None:
+                if not body.plugin_id.strip():
+                    raise Rejected(Problem("invalid", "插件标识不能为空"))
+                if not self.manager.is_selectable(body.plugin_id, capability_id):
+                    raise Rejected(Problem("invalid", "所选插件不存在或未提供兼容的该项能力"))
             self.manager.set_capability_selection(capability_id, body.plugin_id)
         else:
             if not isinstance(body, MultipleCapabilitySelection):
                 raise Rejected(Problem("invalid", "多选能力须提交 plugin_ids 字段"))
+            for plugin_id in body.plugin_ids:
+                if not plugin_id.strip():
+                    raise Rejected(Problem("invalid", "插件标识不能为空"))
+                if not self.manager.is_selectable(plugin_id, capability_id):
+                    raise Rejected(Problem("invalid", "所选插件不存在或未提供兼容的该项能力"))
             self.manager.set_capability_selection(capability_id, body.plugin_ids)
         return self._capability_summary(spec)

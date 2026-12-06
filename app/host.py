@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from app.data_directory import DataDirectory
 from app.plugin_admin import PluginAdmin
 from app.plugin_api import Plugin, SystemClock
+from app.plugin_api.market import MARKET_CAPABILITY_ID
 from app.plugins import CapabilityRegistry, PluginManager
 from app.terminal_bridge import TerminalBridge
 from app.workbench import assemble
@@ -30,7 +31,7 @@ from management.workbench_events import ChangeFeed
 from management.workbench_forms import ServiceStatus
 from market import source_store
 from market.market import EltdxMarket
-from market.requests import native_client
+from market.service import MarketService
 from market.sources import GushiSources
 from portfolio.storage import initialize_schema as ledger_schema
 from scheduler.store import create_tables
@@ -83,14 +84,8 @@ def open_workbench(
         db = replace(db, on_change=feed.publish, synchronous=synchronous)
         settings = Settings(db)
         endpoint, token = settings.parameters("gushi")
-        server, _ = settings.parameters("eltdx")
         sources = GushiSources(clock, db, token=token, endpoint=endpoint, transport=transport)
         stack.callback(sources.close)
-        if client is None:
-            client = native_client(server)
-            stack.callback(client.close)
-        market = EltdxMarket(clock, client=client)
-        stack.callback(market.drain)
         plugin_manager = PluginManager(
             settings,
             clock,
@@ -100,6 +95,36 @@ def open_workbench(
         )
         stack.callback(plugin_manager.close)
         stack.callback(plugin_manager.drain)
+        market_status: Callable[[], ServiceStatus] | None = None
+        if client is not None:
+            market: MarketService = EltdxMarket(clock, client=client)
+            stack.callback(market.drain)
+
+            def _injected_market_status() -> ServiceStatus:
+                evidence = market.observation
+                if evidence is not None:
+                    checked, ok = evidence
+                    return ServiceStatus(
+                        service="market",
+                        state="available" if ok else "failed",
+                        checked_at=checked,
+                        reason=None if ok else "最近读取失败",
+                    )
+                return ServiceStatus(
+                    service="market",
+                    state="unknown",
+                    checked_at=None,
+                    reason="尚无可验证的行情读取证据",
+                )
+
+            market_status = _injected_market_status
+        else:
+            attached_market = plugin_manager.single_capability(MARKET_CAPABILITY_ID)
+            if isinstance(attached_market, MarketService):
+                market = attached_market
+            else:
+                market = MarketService(clock, reader=None, source="")
+                stack.callback(market.drain)
         terminal = WorkbenchTerminal(db, clock)
         terminal_bridge = TerminalBridge(plugin_manager, terminal, settings)
         stack.callback(terminal.close)
@@ -246,6 +271,7 @@ def open_workbench(
             worker_status=worker_status,
             reconcile=collection.reconnect,
             port=port,
+            market_status=market_status,
         )
         mount_web(app, Path(__file__).resolve().parents[1] / "web" / "static")
         yield app
