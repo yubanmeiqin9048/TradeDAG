@@ -225,7 +225,7 @@ type PendingLeaveAction =
   | { kind: "cancel-new" };
 
 export function FormulasPage() {
-  const formulas = usePoll((s) => api.formulas({ limit: 500 }, s), []);
+  const formulas = usePoll((s) => api.formulas({ limit: 500 }, s), [], { topics: ["formulas"] });
   const [filter, setFilter] = useState<FilterKey>("active");
   const [selected, setSelected] = useState<string>();
   const [draft, setDraft] = useState<Definition>();
@@ -671,6 +671,7 @@ function FormulaDetail({
   const presets = usePoll(
     (s) => (isNew ? Promise.resolve(undefined) : api.presets(def.formula_id, { limit: 100 }, s)),
     [def.formula_id, isNew],
+    { topics: ["formulas"] },
   );
   const remembered = useRef({ params: new Map<string, Param>(), outs: new Map<string, Out>() });
   const save = useAction(api.saveFormula);
@@ -1980,8 +1981,10 @@ function AddPresetDialog({
 }
 
 function ReferencesCard({ formulaId }: { formulaId: string }) {
-  const refs = usePoll((s) => api.references(formulaId, { limit: 100 }, s), [formulaId]);
-  const workflows = usePoll((s) => api.workflows({ limit: 200 }, s), []);
+  const refs = usePoll((s) => api.references(formulaId, { limit: 100 }, s), [formulaId], {
+    topics: ["formulas", "workflows"],
+  });
+  const workflows = usePoll((s) => api.workflows({ limit: 200 }, s), [], { topics: ["workflows"] });
   const list: Reference[] = refs.data?.items ?? [];
   const wfName = (id: string) => workflows.data?.items.find((w) => w.workflow_id === id)?.name ?? shortId(id, "W-");
 

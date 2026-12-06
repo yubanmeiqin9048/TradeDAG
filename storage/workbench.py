@@ -14,7 +14,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from .account_state import initialize_account_state
-from .workbench_revisions import ChangeTopic, change_revisions
+from .workbench_revisions import ChangeTopic, track_changes
 
 CONFIG_FORMAT = "trading.workbench.config/2"
 BACKUP_FORMAT = "trading.workbench.backup/1"
@@ -112,17 +112,18 @@ class WorkbenchDatabase:
         """
         uri = (self.directory / DATABASE_NAME).as_uri()
         change = self.on_change
+        topics: list[ChangeTopic] = []
         with closing(sqlite3.connect(f"{uri}?mode=rw", uri=True)) as tx, tx:
             tx.execute("PRAGMA foreign_keys=ON")
             tx.execute(f"PRAGMA synchronous={self.synchronous}")
             tx.execute("BEGIN IMMEDIATE")
-            before = change_revisions(tx) if change is not None else {}
-            yield tx
-            after = change_revisions(tx) if change is not None else {}
-        if change is not None and (
-            topics := tuple(topic for topic, revision in after.items() if revision != before[topic])
-        ):
-            change(topics)
+            if change is not None:
+                with track_changes(tx) as topics:
+                    yield tx
+            else:
+                yield tx
+        if change is not None and topics:
+            change(tuple(topics))
 
     @contextmanager
     def read(self) -> Generator[sqlite3.Connection]:

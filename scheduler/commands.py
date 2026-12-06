@@ -396,17 +396,38 @@ class WorkflowCommands:
         rows = tx.execute(f"SELECT data FROM {source} ORDER BY {order} LIMIT ? OFFSET ?", (*args, limit, offset))
         return Page(tuple(load(model, row[0]) for row in rows), total, self.clock.now())
 
+    def workflows_in_tx(self, tx: Connection, *, offset: int = 0, limit: int = 50) -> tuple[Workflow, ...]:
+        """
+        在已有只读事务内按创建顺序读取工作流列表。
+        """
+        rows = tx.execute(
+            f"SELECT {WORKFLOW_SUMMARY_DATA} FROM wf_workflows w ORDER BY w.rowid LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+        return tuple(load(Workflow, row[0]) for row in rows)
+
+    def runs_in_tx(
+        self, tx: Connection, *, status: str | None = None, offset: int = 0, limit: int = 50
+    ) -> tuple[Run, ...]:
+        """
+        在已有只读事务内按接纳倒序读取全部工作流的轮次列表。
+        """
+        if status is None:
+            rows = tx.execute("SELECT data FROM wf_runs ORDER BY rowid DESC LIMIT ? OFFSET ?", (limit, offset))
+        else:
+            rows = tx.execute(
+                "SELECT data FROM wf_runs WHERE json_extract(data,'$.status')=? ORDER BY rowid DESC LIMIT ? OFFSET ?",
+                (status, limit, offset),
+            )
+        return tuple(load(Run, row[0]) for row in rows)
+
     def list_workflows(self, offset: int = 0, limit: int = 50) -> Page[Workflow]:
         """
         分页列出工作流，包含可恢复的归档图。
         """
         with self.uow.read() as tx:
             total = tx.execute("SELECT count(*) FROM wf_workflows").fetchone()[0]
-            rows = tx.execute(
-                f"SELECT {WORKFLOW_SUMMARY_DATA} FROM wf_workflows w ORDER BY w.rowid LIMIT ? OFFSET ?",
-                (limit, offset),
-            )
-            return Page(tuple(load(Workflow, row[0]) for row in rows), total, self.clock.now())
+            return Page(self.workflows_in_tx(tx, offset=offset, limit=limit), total, self.clock.now())
 
     def list_runs(self, wid: str, offset: int = 0, limit: int = 50) -> Page[Run]:
         """

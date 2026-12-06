@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils";
 const EMPTY_CHOICE = "__empty__";
 
 export function TerminalSettings({ onStateChange }: { onStateChange?: () => void } = {}) {
-  const poll = usePoll((signal) => api.terminal(signal), []);
+  const poll = usePoll((signal) => api.terminal(signal), [], { topics: ["status"] });
   const view = poll.data;
   const state = view ? SERVICE_STATE[view.state] : undefined;
   const initialLoading = poll.loading && !view;

@@ -39,6 +39,7 @@ def router(
     terminal: TerminalPlugins,
     reconcile: Callable[[], AccountReconciliation],
     active: dict[ConnectionId, tuple[str, str]],
+    on_status_change: Callable[[], None] = lambda: None,
 ) -> APIRouter:
     """
     挂载本机维护动作；恢复只发布独立副本，不改变运行实例。
@@ -55,12 +56,15 @@ def router(
 
     @api.put("/terminal", operation_id="configure_terminal")
     def configure_terminal(body: TerminalConfiguration) -> TerminalView:
-        return terminal.configure(body)
+        result = terminal.configure(body)
+        on_status_change()
+        return result
 
     @api.post("/terminal/connect", operation_id="connect_terminal")
     def connect_terminal() -> TerminalView:
         terminal.require_active_configuration()
         result = reconcile()
+        on_status_change()
         if result.checks.identity.state != "verified":
             code = "blocked" if result.checks.identity.state == "failed" else "read_failed"
             reason = result.checks.identity.reason if code == "blocked" else result.checks.activity.reason
@@ -69,18 +73,24 @@ def router(
 
     @api.put("/connections/{connection_id}", operation_id="configure_connection")
     def configure(connection_id: ConnectionId, body: ConnectionSettings) -> ConnectionView:
-        return settings.update(connection_id, "endpoint", body.endpoint)
+        result = settings.update(connection_id, "endpoint", body.endpoint)
+        on_status_change()
+        return result
 
     @api.put("/connections/{connection_id}/credential", operation_id="set_credential")
     def credential(connection_id: Literal["gushi"], body: Credential) -> ConnectionView:
         value = body.secret.get_secret_value()
         if not value:
             raise Rejected(Problem("invalid", "凭据不能为空"))
-        return settings.update(connection_id, "secret", value)
+        result = settings.update(connection_id, "secret", value)
+        on_status_change()
+        return result
 
     @api.delete("/connections/{connection_id}/credential", operation_id="clear_credential")
     def clear(connection_id: Literal["gushi"]) -> ConnectionView:
-        return settings.update(connection_id, "secret", "")
+        result = settings.update(connection_id, "secret", "")
+        on_status_change()
+        return result
 
     @api.get("/status", operation_id="get_status")
     def status() -> tuple[ServiceStatus, ...]:
@@ -124,7 +134,9 @@ def router(
 
     @api.post("/status/refresh", operation_id="refresh_status")
     def refresh_status() -> tuple[ServiceStatus, ...]:
-        return status()
+        result = status()
+        on_status_change()
+        return result
 
     @api.get("/backups", operation_id="list_backups")
     def list_backups(

@@ -2,7 +2,6 @@ import { act, renderHook } from "@testing-library/react";
 
 import { ApiError } from "@/api/client";
 
-import { pollInterval } from "./use-poll";
 import { useAction, useCommand } from "./use-command";
 
 describe("命令身份", () => {
@@ -61,13 +60,5 @@ describe("非交易写请求", () => {
     await act(async () => void (await result.current.run("u1")));
     expect(result.current.error).toBeUndefined();
     expect(calls).toEqual([["u1"], ["u1"]]);
-  });
-});
-
-describe("刷新间隔", () => {
-  it("竞价时段每秒，其余五秒", () => {
-    expect(pollInterval(new Date("2026-11-24T01:25:42Z"))).toBe(1000);
-    expect(pollInterval(new Date("2026-11-24T02:30:00Z"))).toBe(5000);
-    expect(pollInterval(new Date("2026-11-24T06:58:00Z"))).toBe(1000);
   });
 });

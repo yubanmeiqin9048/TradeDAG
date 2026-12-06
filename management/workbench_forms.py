@@ -10,9 +10,10 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, Strict
 
 from contracts.common import Problem, Security, Subject
 from contracts.data import Stamp
+from contracts.execution import Order, Plan
 from contracts.formulas import Definition, FormulaUse
-from contracts.ledger import AccountHolding
-from contracts.workflows import Graph
+from contracts.ledger import AccountHolding, Unit
+from contracts.workflows import Graph, Run, Workflow
 
 
 class Form(BaseModel):
@@ -277,3 +278,21 @@ class Restored(RestoreTarget):
 
     backup_id: str = Field(description="源备份身份")
     store_id: str = Field(description="已恢复库身份")
+
+
+class PendingOverview(Form):
+    """
+    待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次及关联目录，消除跨接口撕裂。
+    """
+
+    pending_plans: tuple[Plan, ...] = Field(description="待确认固定计划，按截止时间升序，最多 200 条")
+    authorized_plans: tuple[Plan, ...] = Field(description="等待账户证据的已授权计划，按截止时间升序，最多 200 条")
+    invalid_plans: tuple[Plan, ...] = Field(description="最近失效固定计划，按原截止时间倒序，最多 6 条")
+    unknown_orders: tuple[Order, ...] = Field(description="发送结果未知的在途原单，最多 200 条")
+    evidence_orders: tuple[Order, ...] = Field(description="需补充证据的原单，最多 200 条")
+    failed_runs: tuple[Run, ...] = Field(description="最近失败轮次，最近接纳在前，最多 50 条")
+    timed_out_runs: tuple[Run, ...] = Field(description="最近超时轮次，最近接纳在前，最多 50 条")
+    recent_runs: tuple[Run, ...] = Field(description="最近接纳的轮次，最多 6 条")
+    units: tuple[Unit, ...] = Field(description="单元目录，供首屏展示名称与活跃单元资金，最多 200 条")
+    workflows: tuple[Workflow, ...] = Field(description="工作流目录，供首屏展示名称，最多 200 条")
+    refreshed_at: datetime = Field(description="本份快照的读取时刻")

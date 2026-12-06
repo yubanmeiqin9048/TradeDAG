@@ -252,7 +252,7 @@ export function ExecutionPage() {
     [],
     ORDER_CHANGES,
   );
-  const units = usePoll((s) => api.units({ limit: 200 }, s), []);
+  const units = usePoll((s) => api.units({ limit: 200 }, s), [], { topics: ["account"] });
   const detail = usePoll(
     (signal) => (selected ? api.order(selected, signal) : Promise.resolve(undefined)),
     [selected],

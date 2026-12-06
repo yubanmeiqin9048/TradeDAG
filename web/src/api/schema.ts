@@ -177,6 +177,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pending Overview */
+        get: operations["pending_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/strategies": {
         parameters: {
             query?: never;
@@ -3056,6 +3073,68 @@ export interface components {
             maximum: number;
         };
         /**
+         * PendingOverview
+         * @description 待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次及关联目录，消除跨接口撕裂。
+         */
+        PendingOverview: {
+            /**
+             * Pending Plans
+             * @description 待确认固定计划，按截止时间升序，最多 200 条
+             */
+            pending_plans: components["schemas"]["Plan"][];
+            /**
+             * Authorized Plans
+             * @description 等待账户证据的已授权计划，按截止时间升序，最多 200 条
+             */
+            authorized_plans: components["schemas"]["Plan"][];
+            /**
+             * Invalid Plans
+             * @description 最近失效固定计划，按原截止时间倒序，最多 6 条
+             */
+            invalid_plans: components["schemas"]["Plan"][];
+            /**
+             * Unknown Orders
+             * @description 发送结果未知的在途原单，最多 200 条
+             */
+            unknown_orders: components["schemas"]["Order"][];
+            /**
+             * Evidence Orders
+             * @description 需补充证据的原单，最多 200 条
+             */
+            evidence_orders: components["schemas"]["Order"][];
+            /**
+             * Failed Runs
+             * @description 最近失败轮次，最近接纳在前，最多 50 条
+             */
+            failed_runs: components["schemas"]["Run"][];
+            /**
+             * Timed Out Runs
+             * @description 最近超时轮次，最近接纳在前，最多 50 条
+             */
+            timed_out_runs: components["schemas"]["Run"][];
+            /**
+             * Recent Runs
+             * @description 最近接纳的轮次，最多 6 条
+             */
+            recent_runs: components["schemas"]["Run"][];
+            /**
+             * Units
+             * @description 单元目录，供首屏展示名称与活跃单元资金，最多 200 条
+             */
+            units: components["schemas"]["Unit"][];
+            /**
+             * Workflows
+             * @description 工作流目录，供首屏展示名称，最多 200 条
+             */
+            workflows: components["schemas"]["Workflow"][];
+            /**
+             * Refreshed At
+             * Format: date-time
+             * @description 本份快照的读取时刻
+             */
+            refreshed_at: string;
+        };
+        /**
          * Permission
          * @description 单图显式切换真实提交许可。
          */
@@ -5373,6 +5452,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Restored"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pending_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingOverview"];
                 };
             };
             /** @description 正文无法解析 */

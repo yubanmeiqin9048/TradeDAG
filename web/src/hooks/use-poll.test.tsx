@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { FakeEventSource, fakeEventSource } from "@/test/event-source";
 
 import { LiveProvider } from "./use-live";
-import { usePoll } from "./use-poll";
+import { FALLBACK_POLL_MS, usePoll } from "./use-poll";
 
 function wrapper({ children }: { children: ReactNode }) {
   return <LiveProvider source={fakeEventSource}>{children}</LiveProvider>;
@@ -16,11 +16,11 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
-it("连接可用时停止轮询，只按订阅主题变化和重连补读", async () => {
+it("首次连接不触发重复首查，连接可用时停止轮询，只按订阅主题变化刷新", async () => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-11-24T02:30:00Z"));
   const load = vi.fn(async () => 1);
   const { result } = renderHook(() => usePoll(load, [], { topics: ["plans"] }), { wrapper });
   await act(async () => {});
@@ -29,42 +29,86 @@ it("连接可用时停止轮询，只按订阅主题变化和重连补读", asyn
   const source = FakeEventSource.instances[0];
   act(() => source.emit("open"));
   await act(async () => {});
-  expect(load).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenCalledTimes(1);
 
   act(() => vi.advanceTimersByTime(20000));
   await act(async () => {});
-  expect(load).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenCalledTimes(1);
 
   act(() => source.emit("change", '["orders"]'));
   await act(async () => {});
-  expect(load).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenCalledTimes(1);
 
   act(() => source.emit("change", '["plans"]'));
   await act(async () => {});
-  expect(load).toHaveBeenCalledTimes(3);
+  expect(load).toHaveBeenCalledTimes(2);
   expect(result.current.data).toBe(1);
 });
 
-it("连接不可用时保持原有 5 秒轮询", async () => {
+it("未声明 topics 的静态查询默认不轮询", async () => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-11-24T02:30:00Z"));
+  const load = vi.fn(async () => "static");
+  const { result } = renderHook(() => usePoll(load, []), { wrapper });
+  await act(async () => {});
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(result.current.data).toBe("static");
+
+  act(() => vi.advanceTimersByTime(30000));
+  await act(async () => {});
+  expect(load).toHaveBeenCalledTimes(1);
+
+  act(() => result.current.refresh());
+  await act(async () => {});
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+it("连接不可用时以统一 5 秒间隔兜底，页面隐藏时暂停且回到可见后补读", async () => {
+  vi.useFakeTimers();
+  let visibility: DocumentVisibilityState = "visible";
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+
   const load = vi.fn(async () => 1);
   renderHook(() => usePoll(load, [], { topics: ["plans"] }), { wrapper });
   await act(async () => {});
   expect(load).toHaveBeenCalledTimes(1);
 
-  act(() => vi.advanceTimersByTime(4999));
+  act(() => vi.advanceTimersByTime(FALLBACK_POLL_MS - 1));
   await act(async () => {});
   expect(load).toHaveBeenCalledTimes(1);
 
   act(() => vi.advanceTimersByTime(1));
   await act(async () => {});
   expect(load).toHaveBeenCalledTimes(2);
+
+  visibility = "hidden";
+  act(() => document.dispatchEvent(new Event("visibilitychange")));
+  act(() => vi.advanceTimersByTime(20000));
+  await act(async () => {});
+  expect(load).toHaveBeenCalledTimes(2);
+
+  visibility = "visible";
+  act(() => document.dispatchEvent(new Event("visibilitychange")));
+  await act(async () => {});
+  expect(load).toHaveBeenCalledTimes(3);
 });
 
-it("断线时立即补读并继续轮询，恢复连接后再次补读", async () => {
+it("首查失败后 SSE 首次连上时立即补读恢复", async () => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-11-24T02:30:00Z"));
+  const load = vi.fn().mockRejectedValueOnce(new Error("启动中")).mockResolvedValue(42);
+  const { result } = renderHook(() => usePoll(load, [], { topics: ["plans"] }), { wrapper });
+  await act(async () => {});
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(result.current.error?.problem.code).toBe("read_failed");
+
+  const source = FakeEventSource.instances[0];
+  await act(async () => source.emit("open"));
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(result.current.data).toBe(42);
+  expect(result.current.error).toBeUndefined();
+});
+
+it("断线时立即补读并继续 5 秒兜底，恢复连接后再次补读并停表", async () => {
+  vi.useFakeTimers();
   const load = vi.fn(async () => 1);
   renderHook(() => usePoll(load, [], { topics: ["plans"] }), { wrapper });
   await act(async () => {});
@@ -72,23 +116,23 @@ it("断线时立即补读并继续轮询，恢复连接后再次补读", async (
 
   act(() => source.emit("open"));
   await act(async () => {});
-  expect(load).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenCalledTimes(1);
 
   act(() => source.emit("error"));
   await act(async () => {});
-  expect(load).toHaveBeenCalledTimes(3);
+  expect(load).toHaveBeenCalledTimes(2);
 
-  act(() => vi.advanceTimersByTime(5000));
+  act(() => vi.advanceTimersByTime(FALLBACK_POLL_MS));
   await act(async () => {});
-  expect(load).toHaveBeenCalledTimes(4);
+  expect(load).toHaveBeenCalledTimes(3);
 
   act(() => source.emit("open"));
   await act(async () => {});
-  expect(load).toHaveBeenCalledTimes(5);
+  expect(load).toHaveBeenCalledTimes(4);
 
   act(() => vi.advanceTimersByTime(20000));
   await act(async () => {});
-  expect(load).toHaveBeenCalledTimes(5);
+  expect(load).toHaveBeenCalledTimes(4);
 });
 
 it("请求在途时合并多次变更，完成后只补读一次", async () => {
@@ -132,21 +176,21 @@ it("连接可用时手动刷新仍然立即重读", async () => {
 
 it("事件触发的查询失败后自动补读，成功后恢复仅按事件刷新", async () => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-11-24T02:30:00Z"));
   const load = vi.fn(async () => 1);
   const { result } = renderHook(() => usePoll(load, [], { topics: ["plans"] }), { wrapper });
+  await act(async () => {});
   const source = FakeEventSource.instances[0];
   await act(async () => source.emit("open"));
   load.mockRejectedValueOnce(new Error("暂时读取失败"));
   await act(async () => source.emit("change", '["plans"]'));
   expect(result.current.error?.problem.code).toBe("read_failed");
-  expect(load).toHaveBeenCalledTimes(3);
+  expect(load).toHaveBeenCalledTimes(2);
 
-  await act(async () => vi.advanceTimersByTime(5000));
-  expect(load).toHaveBeenCalledTimes(4);
+  await act(async () => vi.advanceTimersByTime(FALLBACK_POLL_MS));
+  expect(load).toHaveBeenCalledTimes(3);
   expect(result.current.error).toBeUndefined();
   await act(async () => vi.advanceTimersByTime(20000));
-  expect(load).toHaveBeenCalledTimes(4);
+  expect(load).toHaveBeenCalledTimes(3);
 });
 
 it("依赖变化中止在途请求并立即重读", () => {

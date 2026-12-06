@@ -30,6 +30,7 @@ import { useAction, type Command } from "@/hooks/use-command";
 import { useNow } from "@/hooks/use-now";
 import { usePoll, type Poll } from "@/hooks/use-poll";
 import type { Route } from "@/hooks/use-route";
+import { useWorkbenchStatus } from "@/hooks/use-status";
 import { useTheme } from "@/hooks/use-theme";
 import { beijingDateTime, beijingSeconds, beijingTime } from "@/lib/format";
 import { SERVICE, SERVICE_STATE, session, type Tone } from "@/lib/labels";
@@ -73,7 +74,7 @@ function serviceFallbackReason(service: ServiceStatus): string {
 export function Shell({ route, children }: { route: Route; children: ReactNode }) {
   const now = useNow();
   const theme = useTheme();
-  const status = usePoll((signal) => api.status(signal), []);
+  const status = useWorkbenchStatus();
   const pending = usePoll((signal) => api.plans({ status: "pending", limit: 1 }, signal), [], {
     topics: ["plans"],
   });

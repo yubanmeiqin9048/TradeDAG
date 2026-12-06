@@ -1,7 +1,7 @@
 /**
- * 变更事件单例连接：整个应用只建立一个 EventSource，页面通过 subscribe 注册所需主题。
- * 连接建立或恢复时通知全部订阅者补读，覆盖断线期间遗漏的变更；普通 change 事件只通知相关主题。
- * 事件流不可用时不做任何补偿，订阅查询自动退回原有轮询节奏。
+ * 变更事件跨标签页共享连接：同源浏览器通过 Web Locks 选出唯一主标签页持有 EventSource，
+ * 再经 BroadcastChannel 广播给其余标签页，避免 HTTP/1.1 6 并发连接上限被多标签页耗尽。
+ * 首次建连不强制全量重读，避免与组件挂载首查叠成双重请求浪涌；断线重连或主标签页切换后全量补读。
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
@@ -13,9 +13,9 @@ export type LiveListener = () => void;
 export interface LiveContextValue {
   /** 事件流当前是否可用；连接变化会触发消费者重新渲染。 */
   connected: boolean;
-  /** 同步读取连接状态，供异步刷新调度判断是否还需要轮询。 */
+  /** 同步读取连接状态，供异步刷新调度判断是否还需要兜底轮询。 */
   isConnected: () => boolean;
-  /** 注册主题变更回调，返回取消函数；连接恢复时的补读不走此回调。 */
+  /** 注册主题变更回调，返回取消函数。 */
   subscribe: (topics: readonly ChangeTopic[], listener: LiveListener) => () => void;
 }
 
@@ -27,19 +27,44 @@ const OFFLINE: LiveContextValue = {
 
 const LiveContext = createContext<LiveContextValue>(OFFLINE);
 
-/** 读取当前事件连接；未挂载 LiveProvider 时按断开处理，保持原有轮询。 */
+/** 读取当前事件连接；未挂载 LiveProvider 时按断开处理，使用低频兜底轮询。 */
 export function useLive(): LiveContextValue {
   return useContext(LiveContext);
 }
 
 export type EventSourceFactory = (url: string) => EventSource;
 
+export interface LiveChannel {
+  onmessage: ((event: MessageEvent<unknown>) => void) | null;
+  postMessage: (message: unknown) => void;
+  close: () => void;
+}
+
+export type LiveChannelFactory = (name: string) => LiveChannel;
+
+export interface LiveLockManager {
+  request: (
+    name: string,
+    options: { signal?: AbortSignal },
+    callback: () => Promise<void>,
+  ) => Promise<void>;
+}
+
 const defaultSource: EventSourceFactory = (url) => new EventSource(url);
+
+const CHANNEL_NAME = "trading-workbench-live";
+const LEADER_LOCK_NAME = "trading-workbench-sse-leader";
 
 interface Registration {
   topics: readonly ChangeTopic[];
   listener: LiveListener;
 }
+
+type LiveMessage =
+  | { type: "hello" }
+  | { type: "state"; connected: boolean }
+  | { type: "reconnect" }
+  | { type: "change"; topics: ChangeTopic[] };
 
 /** EventSource 判定连接失败并关闭时的 readyState。 */
 const CLOSED = 2;
@@ -47,13 +72,40 @@ const CLOSED = 2;
 /** 连接被浏览器判定关闭后主动重建的间隔，与不可用时的兜底轮询节奏一致。 */
 const RETRY_MS = 5000;
 
-export function LiveProvider({ children, source }: { children: ReactNode; source?: EventSourceFactory }) {
+function isLiveMessage(data: unknown): data is LiveMessage {
+  if (!data || typeof data !== "object") return false;
+  const type = (data as { type?: unknown }).type;
+  return type === "hello" || type === "state" || type === "reconnect" || type === "change";
+}
+
+function defaultChannelFactory(): LiveChannelFactory | undefined {
+  if (typeof BroadcastChannel === "undefined") return undefined;
+  return (name) => new BroadcastChannel(name);
+}
+
+function defaultLocks(): LiveLockManager | undefined {
+  if (typeof navigator === "undefined" || !navigator.locks) return undefined;
+  return navigator.locks as unknown as LiveLockManager;
+}
+
+export function LiveProvider({
+  children,
+  source,
+  channel,
+  locks,
+}: {
+  children: ReactNode;
+  source?: EventSourceFactory;
+  channel?: LiveChannelFactory;
+  locks?: LiveLockManager;
+}) {
   const [connected, setConnected] = useState(false);
   const connectedRef = useRef(false);
   const registrations = useRef(new Set<Registration>());
   const create = source ?? defaultSource;
 
   const updateConnected = useCallback((next: boolean) => {
+    if (connectedRef.current === next) return;
     connectedRef.current = next;
     setConnected(next);
   }, []);
@@ -78,32 +130,59 @@ export function LiveProvider({ children, source }: { children: ReactNode; source
 
   useEffect(() => {
     let disposed = false;
+    let isLeader = false;
+    let hasConnectedOnce = false;
     let events: EventSource | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let releaseLeader: (() => void) | undefined;
+
+    // 仅传入自定义 source（如单元测试）时不启用全局跨标签页锁，避免并行用例互相阻塞。
+    const useShared = channel !== undefined || locks !== undefined || source === undefined;
+    const createChannel = useShared ? (channel ?? defaultChannelFactory()) : undefined;
+    const lockManager = useShared ? (locks ?? defaultLocks()) : undefined;
+    const bus = createChannel && lockManager ? createChannel(CHANNEL_NAME) : undefined;
+    const lockAbort = new AbortController();
+
+    function broadcast(message: LiveMessage) {
+      if (!bus) return;
+      try {
+        bus.postMessage(message);
+      } catch {
+        // 通道已关闭时忽略广播失败。
+      }
+    }
 
     function scheduleRetry() {
-      if (disposed) return;
+      if (disposed || !isLeader) return;
       clearTimeout(retry);
       retry = setTimeout(connect, RETRY_MS);
     }
 
     function onOpen() {
       if (disposed) return;
+      const reconnected = hasConnectedOnce;
+      hasConnectedOnce = true;
       updateConnected(true);
-      // 首次连接和每次重连都可能错过事件，全部订阅查询补读一次。
-      notify("all");
+      if (reconnected) {
+        notify("all");
+        broadcast({ type: "reconnect" });
+      } else {
+        broadcast({ type: "state", connected: true });
+      }
     }
 
     function onChange(event: Event) {
       if (disposed) return;
       const topics = parseChangeTopics((event as MessageEvent<string>).data);
-      if (topics.length) notify(topics);
+      if (!topics.length) return;
+      notify(topics);
+      broadcast({ type: "change", topics });
     }
 
     function onError() {
       if (disposed) return;
       updateConnected(false);
-      // 浏览器通常自行重连；仅对已判定关闭的连接主动重建，避免永久停在轮询。
+      broadcast({ type: "state", connected: false });
       if (events?.readyState === CLOSED) {
         events.close();
         events = undefined;
@@ -112,11 +191,10 @@ export function LiveProvider({ children, source }: { children: ReactNode; source
     }
 
     function connect() {
-      if (disposed) return;
+      if (disposed || !isLeader) return;
       try {
         events = create(EVENTS_PATH);
       } catch {
-        // 缺少 EventSource 或构造失败：保持轮询，稍后重试连接。
         scheduleRetry();
         return;
       }
@@ -125,13 +203,63 @@ export function LiveProvider({ children, source }: { children: ReactNode; source
       events.addEventListener("error", onError);
     }
 
-    connect();
+    if (bus && lockManager) {
+      bus.onmessage = (event) => {
+        if (disposed || !isLiveMessage(event.data)) return;
+        const msg = event.data;
+        if (msg.type === "hello") {
+          if (isLeader) broadcast({ type: "state", connected: connectedRef.current });
+          return;
+        }
+        if (isLeader) return;
+        if (msg.type === "state") {
+          if (msg.connected) hasConnectedOnce = true;
+          updateConnected(msg.connected);
+        } else if (msg.type === "reconnect") {
+          hasConnectedOnce = true;
+          updateConnected(true);
+          notify("all");
+        } else if (msg.type === "change") {
+          notify(msg.topics);
+        }
+      };
+
+      broadcast({ type: "hello" });
+
+      void lockManager
+        .request(
+          LEADER_LOCK_NAME,
+          { signal: lockAbort.signal },
+          () =>
+            new Promise<void>((resolve) => {
+              if (disposed) {
+                resolve();
+                return;
+              }
+              releaseLeader = resolve;
+              isLeader = true;
+              connect();
+            }),
+        )
+        .catch(() => {
+          // 组件卸载取消等锁时忽略 AbortError。
+        });
+    } else {
+      isLeader = true;
+      connect();
+    }
+
     return () => {
       disposed = true;
+      isLeader = false;
       clearTimeout(retry);
       events?.close();
+      events = undefined;
+      lockAbort.abort();
+      releaseLeader?.();
+      bus?.close();
     };
-  }, [create, notify, updateConnected]);
+  }, [channel, create, locks, notify, source, updateConnected]);
 
   const value = useMemo<LiveContextValue>(
     () => ({ connected, isConnected, subscribe }),

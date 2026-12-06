@@ -100,9 +100,10 @@ sys.exit(main())
                 lines = events.iter_lines()
                 assert next(lines) == ": connected"
                 assert next(lines) == ""
-                # 客户端保持订阅时，正式入口仍要正常回收 HTTP、后台线程和数据锁。
+                # 客户端保持订阅时，正式入口仍要正常回收 HTTP、后台线程和数据锁，事件流随服务停止正常结束。
                 assert process.communicate(b"stop\n", timeout=12) is not None and process.returncode == 0
-                assert list(lines) == []
+                remaining = list(lines)
+                assert all(line in {"", "event: change", 'data: ["status"]'} for line in remaining)
     finally:
         if process.poll() is None:
             process.kill()

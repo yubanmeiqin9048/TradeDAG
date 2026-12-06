@@ -155,13 +155,17 @@ def open_workbench(
                         state, reason = "failed", "数据库异常，后台任务已停止，请检查现场"
                 except Exception:  # noqa: BLE001 — 后台边界公开故障并停止，不重试不明异常或回显账户信息。
                     state, reason = "failed", "后台任务异常停止，请检查现场"
+                next_status = ServiceStatus(
+                    service=name,
+                    state=state,
+                    reason=reason,
+                    checked_at=checked_at,
+                )
                 with lock:
-                    workers[name] = ServiceStatus(
-                        service=name,
-                        state=state,
-                        reason=reason,
-                        checked_at=checked_at,
-                    )
+                    previous = workers.get(name)
+                    workers[name] = next_status
+                if previous is None or (previous.state, previous.reason) != (next_status.state, next_status.reason):
+                    feed.publish(("status",))
                 if state == "failed":
                     return
 

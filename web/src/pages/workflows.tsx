@@ -187,7 +187,7 @@ async function copyText(label: string, text: string) {
 }
 
 export function WorkflowsPage() {
-  const workflows = usePoll((s) => api.workflows({ limit: 200 }, s), []);
+  const workflows = usePoll((s) => api.workflows({ limit: 200 }, s), [], { topics: ["workflows"] });
   const link = useDeepLink();
   const [showArchived, setShowArchived] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -633,13 +633,17 @@ function WorkflowStudio({
   const id = wf.workflow_id;
   const nodeTypes = usePoll((s) => api.nodeTypes(s), []);
   const strategies = usePoll((s) => api.strategies(s), []);
-  const units = usePoll((s) => api.units({ limit: 200 }, s), []);
+  const units = usePoll((s) => api.units({ limit: 200 }, s), [], { topics: ["account"] });
   const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id], { topics: ["runs"] });
   const action = useAction(api.workflowAction);
   const authorization = useAction(async (next: boolean, entry?: EntryOverview) =>
     entry ? api.authorizeEntry(id, entry.entry_id, next) : api.authorizeWorkflow(id, next),
   );
-  const entries = usePoll((s) => allPages((offset) => api.entries(id, { offset, limit: 100 }, s)), [id, wf.revision_id]);
+  const entries = usePoll(
+    (s) => allPages((offset) => api.entries(id, { offset, limit: 100 }, s)),
+    [id, wf.revision_id],
+    { topics: ["workflows", "runs"] },
+  );
   const [form, setForm] = useState<"rename" | "copy">();
   const [confirmState, setConfirmState] = useState<"archive" | "authorize-all" | EntryOverview>();
   const [entryFilter, setEntryFilter] = useState<string>();
@@ -1094,6 +1098,7 @@ function SkipHistory({
   const history = usePoll(
     (s) => api.entrySkips(id, entry.entry_id, { offset, limit: pageSize }, s),
     [id, entry.entry_id, offset, pageSize, entry.skip_count],
+    { topics: ["runs"] },
   );
   return (
     <div className="rounded-md border bg-inset/70 text-2xs">

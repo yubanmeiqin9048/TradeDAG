@@ -96,3 +96,29 @@ def test_change_topics_only_publish_committed_changes(tmp_path: Path) -> None:
     with db.write() as tx:
         tx.execute("""UPDATE ex_batch SET body='{"run_id":"r","state":"done"}'""")
     assert observed[1:] == [(("runs",), "after")]
+
+
+def test_extended_change_topics_cover_account_workflows_formulas_and_status(tmp_path: Path) -> None:
+    from app.host import _schema
+
+    db = WorkbenchDatabase.initialize(tmp_path, _schema)
+    published: list[tuple[ChangeTopic, ...]] = []
+    db = replace(db, on_change=published.append)
+
+    with pytest.raises(RuntimeError), db.write() as tx:
+        tx.execute("INSERT INTO wb_unit VALUES ('u1','{}',0,'0')")
+        raise RuntimeError
+    with db.write() as tx:
+        tx.execute("UPDATE wb_unit SET config='{}' WHERE id='missing'")
+    assert published == []
+
+    with db.write() as tx:
+        tx.execute("INSERT INTO wb_unit VALUES ('u1','{}',0,'0')")
+    with db.write() as tx:
+        tx.execute("INSERT INTO wf_workflows VALUES ('w1','r1','{}')")
+    with db.write() as tx:
+        tx.execute("INSERT INTO formula_definition VALUES ('f1', X'7B7D')")
+    with db.write() as tx:
+        tx.execute("INSERT INTO wb_collection VALUES (1, NULL, NULL, NULL, 'blocked')")
+
+    assert published == [("account",), ("workflows",), ("formulas",), ("account", "status")]

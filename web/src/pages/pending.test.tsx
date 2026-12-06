@@ -99,6 +99,25 @@ function mockQueue(
   plans: Plan[],
   options?: { orders?: Order[]; runs?: Run[]; status?: ServiceStatus[] },
 ) {
+  vi.spyOn(api, "pending").mockImplementation(async () => {
+    const allOrders = options?.orders ?? [];
+    const allRuns = options?.runs ?? [];
+    return {
+      pending_plans: plans.filter((plan) => plan.status === "pending"),
+      authorized_plans: plans.filter((plan) => plan.status === "authorized"),
+      invalid_plans: plans.filter((plan) => plan.status === "invalid"),
+      unknown_orders: allOrders.filter(
+        (order) => order.reconciliation === "tracking" && order.send_state === "possibly_sent",
+      ),
+      evidence_orders: allOrders.filter((order) => order.reconciliation === "needs_evidence"),
+      failed_runs: allRuns.filter((run) => run.status === "failed"),
+      timed_out_runs: allRuns.filter((run) => run.status === "timed_out"),
+      recent_runs: allRuns.slice(0, 6),
+      units: [],
+      workflows: [],
+      refreshed_at: EXPIRED.deadline,
+    };
+  });
   vi.spyOn(api, "plans").mockImplementation(async (q) =>
     page(plans.filter((plan) => plan.status === q.status)),
   );
@@ -108,12 +127,7 @@ function mockQueue(
     if (q.plan_id) return page(all.filter((o) => o.plan_id === q.plan_id));
     return page(all);
   });
-  vi.spyOn(api, "runs").mockImplementation(async (q) => {
-    const all = options?.runs ?? [];
-    return page(q.status ? all.filter((r) => r.status === q.status) : all);
-  });
   vi.spyOn(api, "units").mockResolvedValue(page([]));
-  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
   vi.spyOn(api, "status").mockResolvedValue(options?.status ?? []);
   vi.spyOn(api, "batch").mockResolvedValue({ batch_id: "batch", workflow_id: "wf", run_id: "run", intents: [], plan_seconds: 60 });
   vi.spyOn(api, "plan").mockImplementation(async (id) => plans.find((plan) => plan.plan_id === id)!);

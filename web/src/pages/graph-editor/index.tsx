@@ -135,8 +135,8 @@ export function GraphEditor({
   const [paletteOpen, setPaletteOpen] = useState(true);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
   const strategies = usePoll((s) => api.strategies(s), []);
-  const units = usePoll((s) => api.units({ limit: 100 }, s), []);
-  const formulas = usePoll((s) => api.formulas({ limit: 100 }, s), []);
+  const units = usePoll((s) => api.units({ limit: 100 }, s), [], { topics: ["account"] });
+  const formulas = usePoll((s) => api.formulas({ limit: 100 }, s), [], { topics: ["formulas"] });
   const overlay = useMemo(() => {
     const g = graphRef.current;
     const entries = g.nodes.filter((n) => n.config.kind === "trigger").map((n) => n.node_id);

@@ -7,6 +7,7 @@ import type { components, operations } from "./schema";
 type S = components["schemas"];
 
 export type ServiceStatus = S["ServiceStatus"];
+export type PendingOverview = S["PendingOverview"];
 export type Plan = S["Plan"];
 export type Order = S["Order"];
 export type Run = S["Run"];
@@ -71,6 +72,7 @@ export const api = {
   saveTerminal: (body: TerminalConfiguration) => write<TerminalView>("PUT", "/terminal", body),
   connectTerminal: () => write<TerminalView>("POST", "/terminal/connect"),
   status: (signal?: AbortSignal) => get<ServiceStatus[]>("/status", undefined, signal),
+  pending: (signal?: AbortSignal) => get<PendingOverview>("/pending", undefined, signal),
   plans: (
     q: Paging & { status?: Plan["status"]; batch_id?: string; unit_id?: string; expired?: boolean },
     signal?: AbortSignal,

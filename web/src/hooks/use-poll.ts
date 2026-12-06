@@ -1,32 +1,27 @@
 /**
- * 周期读取。竞价与开盘前后（北京时间 09:15–09:35、14:57–15:00）每秒刷新，其余时段 5 秒。
- * 订阅变更主题后，事件连接可用时停止轮询，由连接建立/恢复或对应主题的 change 事件触发重读；
- * 连接不可用时保持原有节奏。读取失败保留上次数据并给出错误，不把失败显示为空集。
+ * 数据读取与 SSE 实时刷新 Hook。
+ * - 声明 topics 的查询由 SSE 变更事件驱动重读，连接可用时不轮询；连接不可用或上次读取失败时以统一 5 秒间隔低频兜底，且标签页隐藏时暂停计时。
+ * - 未声明 topics 的静态/不可变查询默认不轮询（仅挂载、依赖变化或手动 refresh 时读取），除非显式传入 polling: true。
+ * 读取失败保留上次数据并给出错误，不把失败显示为空集。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "@/api/client";
 import type { ChangeTopic } from "@/api/events";
-import { beijingSeconds } from "@/lib/format";
 
 import { useLive } from "./use-live";
 
-const AUCTION = [
-  [9 * 3600 + 15 * 60, 9 * 3600 + 35 * 60],
-  [14 * 3600 + 57 * 60, 15 * 3600],
-] as const;
-
-export function pollInterval(now: Date): number {
-  const s = beijingSeconds(now);
-  return AUCTION.some(([start, end]) => s >= start && s < end) ? 1000 : 5000;
-}
+/** SSE 不可用或请求失败时的统一兜底重试间隔（毫秒）。 */
+export const FALLBACK_POLL_MS = 5000;
 
 export interface PollOptions {
-  /** 设为 false 时不安排定时请求；首次读取、显式刷新和已订阅的实时事件仍会触发读取。 */
+  /**
+   * 是否允许定时兜底轮询。未显式设置时：声明了 topics 的查询在断线/失败时启用兜底，未声明 topics 的静态查询默认关闭。
+   */
   polling?: boolean;
   /**
-   * 订阅的变更主题。SSE 连接可用时本查询停止周期轮询，只在这些主题变更或连接恢复时重读；
-   * 连接不可用时按原有节奏轮询。未列出的主题不会触发刷新。
+   * 订阅的变更主题。SSE 连接可用时本查询停止周期轮询，只在这些主题变更或断线重连时重读；
+   * 连接不可用时按 FALLBACK_POLL_MS 低频兜底。
    */
   topics?: readonly ChangeTopic[];
 }
@@ -41,8 +36,14 @@ export interface Poll<T> {
 interface PollControl {
   /** 立即重读；请求在途时合并为一次补读，不中断当前请求。 */
   wake: () => void;
-  /** 暂停已排期的轮询，用于事件连接变为可用。 */
-  pause: () => void;
+  /** SSE 变为可用：上次失败则立即补读，否则取消已排期的兜底定时器。 */
+  onConnected: () => void;
+  /** 页面可见性变化：隐藏时暂停兜底定时器，回到可见且离线/失败时立即补读。 */
+  onVisibilityChange: () => void;
+}
+
+function isHidden(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
 }
 
 export function usePoll<T>(
@@ -55,8 +56,6 @@ export function usePoll<T>(
   const [loading, setLoading] = useState(true);
   const loader = useRef(load);
   loader.current = load;
-  const polling = useRef(options?.polling !== false);
-  polling.current = options?.polling !== false;
 
   const live = useLive();
   const subscribe = live.subscribe;
@@ -67,6 +66,9 @@ export function usePoll<T>(
   topicsRef.current = topics;
   const subscribedRef = useRef(subscribed);
   subscribedRef.current = subscribed;
+
+  const polling = useRef(options?.polling ?? subscribed);
+  polling.current = options?.polling ?? subscribed;
 
   const control = useRef<PollControl | undefined>(undefined);
 
@@ -87,10 +89,10 @@ export function usePoll<T>(
 
     function schedule() {
       clearTimer();
-      if (stopped || !polling.current) return;
-      // SSE 只通知变化，不重发上次通知；重读失败时仍需重试，避免旧数据一直留在页面。
+      if (stopped || !polling.current || isHidden()) return;
+      // SSE 只通知变化，不重发上次通知；重读失败时仍需兜底重试，避免旧数据一直留在页面。
       if (!failed && subscribedRef.current && live.isConnected()) return;
-      timer = setTimeout(request, pollInterval(new Date()));
+      timer = setTimeout(request, FALLBACK_POLL_MS);
     }
 
     async function request() {
@@ -129,10 +131,26 @@ export function usePoll<T>(
 
     control.current = {
       wake: () => void request(),
-      pause: () => {
-        if (!failed) clearTimer();
+      onConnected: () => {
+        if (failed) {
+          void request();
+        } else {
+          clearTimer();
+        }
+      },
+      onVisibilityChange: () => {
+        if (isHidden()) {
+          clearTimer();
+        } else if (polling.current && (failed || !subscribedRef.current || !live.isConnected())) {
+          void request();
+        }
       },
     };
+
+    const handleVisibility = () => control.current?.onVisibilityChange();
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibility);
+    }
 
     void request();
     return () => {
@@ -140,12 +158,15 @@ export function usePoll<T>(
       controller.abort();
       clearTimer();
       control.current = undefined;
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibility);
+      }
     };
     // 只在业务依赖变化时重建请求；变更与连接状态通过订阅/ref 驱动，避免中断在途请求。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
-  // 主题变更只通知相关查询；连接建立/恢复由 Provider 统一补读，不在此重复注册。
+  // 主题变更只通知相关查询；断线重连由 Provider 统一补读。
   useEffect(() => {
     if (!subscribed) return;
     const requested = topicsRef.current;
@@ -153,7 +174,7 @@ export function usePoll<T>(
     return subscribe(requested, () => control.current?.wake());
   }, [subscribe, subscribed, topicsKey]);
 
-  // 连接状态只影响轮询调度：可用时停表，断开时补读一次并恢复原有节奏。
+  // 连接状态只影响兜底轮询调度：可用时停表（失败态则立即补读），断开时补读一次并恢复 5 秒兜底。
   const wasConnected = useRef(live.connected);
   useEffect(() => {
     if (!subscribed) {
@@ -161,10 +182,8 @@ export function usePoll<T>(
       return;
     }
     if (live.connected) {
-      // 连接可用时不轮询；订阅关系后建立时也清掉已排期的定时器。
-      control.current?.pause();
+      control.current?.onConnected();
     } else if (wasConnected.current !== live.connected) {
-      // 断线时立即补读一次，随后由请求结束时按原节奏继续轮询。
       control.current?.wake();
     }
     wasConnected.current = live.connected;

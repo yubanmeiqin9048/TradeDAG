@@ -1,10 +1,10 @@
 /**
  * 服务端变更事件合同：命名 change 事件，data 为 JSON 主题数组。
- * 只处理 plans、orders、runs 三个主题；其他主题或无法解析的正文一律忽略，避免误刷新。
+ * 只处理合同声明的主题；其他主题或无法解析的正文一律忽略，避免误刷新。
  */
 import { API_BASE } from "./client";
 
-export const CHANGE_TOPICS = ["plans", "orders", "runs"] as const;
+export const CHANGE_TOPICS = ["plans", "orders", "runs", "account", "workflows", "formulas", "status"] as const;
 
 export type ChangeTopic = (typeof CHANGE_TOPICS)[number];
 

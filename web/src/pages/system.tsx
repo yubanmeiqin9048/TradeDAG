@@ -55,6 +55,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { usePoll, type Poll } from "@/hooks/use-poll";
+import { useWorkbenchStatus } from "@/hooks/use-status";
 import { beijingDateTime, beijingTime, shortId } from "@/lib/format";
 import { SERVICE, SERVICE_STATE, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -96,8 +97,8 @@ async function copyText(label: string, text: string) {
 }
 
 export function SystemPage() {
-  const connections = usePoll((s) => api.connections(s), []);
-  const status = usePoll((s) => api.status(s), []);
+  const connections = usePoll((s) => api.connections(s), [], { topics: ["status"] });
+  const status = useWorkbenchStatus();
   const backups = usePoll((s) => api.backups({ limit: 20 }, s), [], { polling: false });
   const [verified, setVerified] = useState<VerifiedMap>({});
   const [serviceFilter, setServiceFilter] = useState<"all" | "attention">("all");

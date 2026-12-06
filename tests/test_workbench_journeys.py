@@ -3,6 +3,7 @@
 """
 
 import asyncio
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
@@ -314,7 +315,9 @@ def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) 
                 s.clock.at = max(plan.deadline for plan in plans)
                 s.wake_scheduler()
                 change = await asyncio.wait_for(anext(stream), timeout=3)
-                assert change == 'event: change\ndata: ["plans"]\n\n'
+                assert change.startswith("event: change\ndata: ")
+                topics = json.loads(change.split("data: ", 1)[1])
+                assert "plans" in topics
                 with db.read() as tx:
                     for plan in plans:
                         saved = PLANS.get(tx, plan.plan_id)
@@ -1092,3 +1095,43 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
             assert s.call("GET", f"orders/{oid}/evidence")["total"] >= 2
             assert s.call("GET", f"runs/{first}/results")["total"] == 3
             assert len(s.window.commands) == 1
+
+
+def test_pending_overview_returns_single_snapshot_and_status_changes_notify_sse(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    feed = ChangeFeed()
+    with scene.open(change_feed=feed) as s:
+        unit = s.setup_unit("首屏聚合", 6000)
+        wid, rev = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
+        run_id = s.run(wid, rev)
+
+        overview = s.call("GET", "pending")
+        assert len(overview["pending_plans"]) == 1
+        assert overview["authorized_plans"] == []
+        assert overview["invalid_plans"] == []
+        assert overview["unknown_orders"] == []
+        assert overview["evidence_orders"] == []
+        assert overview["failed_runs"] == []
+        assert overview["timed_out_runs"] == []
+        assert [r["run_id"] for r in overview["recent_runs"]] == [run_id]
+        assert [u["unit_id"] for u in overview["units"]] == [unit]
+        assert [w["workflow_id"] for w in overview["workflows"]] == [wid]
+
+        plan_id = overview["pending_plans"][0]["plan_id"]
+        s.call("POST", f"plans/{plan_id}/cancel")
+        after_cancel = s.call("GET", "pending")
+        assert after_cancel["pending_plans"] == []
+        assert [p["plan_id"] for p in after_cancel["invalid_plans"]] == [plan_id]
+
+        async def observe_status() -> None:
+            stream = feed.stream()
+            try:
+                assert await anext(stream) == ": connected\n\n"
+                s.call("POST", "status/refresh")
+                change = await asyncio.wait_for(anext(stream), timeout=3)
+                assert change == 'event: change\ndata: ["status"]\n\n'
+            finally:
+                await stream.aclose()
+
+        asyncio.run(observe_status())

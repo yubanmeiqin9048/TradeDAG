@@ -43,6 +43,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { useAction, useCommand } from "@/hooks/use-command";
 import { useNow } from "@/hooks/use-now";
 import { usePoll } from "@/hooks/use-poll";
+import { useWorkbenchStatus } from "@/hooks/use-status";
 import { UNKNOWN, beijingDateTime, beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
 import { RUN_STATUS, SEND_STATE, SERVICE, SERVICE_STATE, SIDE, pricingText, sessionsText, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -58,15 +59,11 @@ type Item =
 type OtherItem = Exclude<Item, { plan: Plan }>;
 type PlanItem = Extract<Item, { plan: Plan }>;
 
-const LIMIT = 200;
-const INVALID_LIMIT = 6;
-/** 待确认计划剩余时间低于该阈值（秒）时切为紧急高亮，提醒盘中立即决策。 */
-const URGENT_SECONDS = 20;
-
-/** 订阅服务端变更主题：连接可用时由事件触发重读，连接不可用时退回原有轮询。 */
+/** 订阅服务端变更主题：连接可用时由事件触发重读，连接不可用时退回低频兜底。 */
+const PENDING_CHANGES = { topics: ["plans", "orders", "runs", "account", "workflows"] } as const;
 const PLAN_CHANGES = { topics: ["plans"] } as const;
 const ORDER_CHANGES = { topics: ["orders"] } as const;
-const RUN_CHANGES = { topics: ["runs"] } as const;
+const RESOURCE_CHANGES = { topics: ["plans", "orders", "account"] } as const;
 
 const PLAN_MODE: Record<PlanMode, [string, Tone, boolean]> = {
   pending: ["待确认计划", "warn", true],
@@ -83,8 +80,10 @@ const TONE_DOT: Record<Tone, string> = {
   mute: "bg-faint",
 };
 
+/** 待确认计划剩余时间低于该阈值（秒）时切为紧急高亮，提醒盘中立即决策。 */
+const URGENT_SECONDS = 20;
+
 const PLAN_ORDER: Record<PlanMode, number> = { pending: 0, authorized: 1, submitted: 2, invalid: 3 };
-const PLAN_STATUS_ORDER: Record<Plan["status"], number> = { pending: 0, authorized: 1, invalid: 2, submitted: 3 };
 
 /** 计划展示状态由服务端状态和本地截止时间共同决定，超时后立即停止提供确认入口。 */
 function planMode(plan: Plan, now: number): PlanMode {
@@ -125,28 +124,10 @@ async function copyText(label: string, text: string) {
   }
 }
 
-function usePending() {
-  const plans = usePoll((s) => api.plans({ status: "pending", limit: LIMIT }, s), [], PLAN_CHANGES);
-  const waiting = usePoll((s) => api.plans({ status: "authorized", limit: LIMIT }, s), [], PLAN_CHANGES);
-  const expired = usePoll((s) => api.plans({ status: "invalid", limit: INVALID_LIMIT }, s), [], PLAN_CHANGES);
-  const tracking = usePoll((s) => api.orders({ reconciliation: "tracking", limit: LIMIT }, s), [], ORDER_CHANGES);
-  const evidence = usePoll(
-    (s) => api.orders({ reconciliation: "needs_evidence", limit: LIMIT }, s),
-    [],
-    ORDER_CHANGES,
-  );
-  const failed = usePoll((s) => api.runs({ status: "failed", limit: 50 }, s), [], RUN_CHANGES);
-  const timedOut = usePoll((s) => api.runs({ status: "timed_out", limit: 50 }, s), [], RUN_CHANGES);
-  const recent = usePoll((s) => api.runs({ limit: 6 }, s), [], RUN_CHANGES);
-  const units = usePoll((s) => api.units({ limit: LIMIT }, s), []);
-  const workflows = usePoll((s) => api.workflows({ limit: LIMIT }, s), []);
-  const status = usePoll((s) => api.status(s), []);
-  return { plans, waiting, expired, tracking, evidence, failed, timedOut, recent, units, workflows, status };
-}
-
 export function PendingPage({ planId }: { planId?: string }) {
   const now = useNow();
-  const d = usePending();
+  const overview = usePoll((s) => api.pending(s), [], PENDING_CHANGES);
+  const status = useWorkbenchStatus();
   const [selection, setSelection] = useState<{ id: string; plan?: Plan } | undefined>(
     planId ? { id: planId } : undefined,
   );
@@ -154,40 +135,45 @@ export function PendingPage({ planId }: { planId?: string }) {
   const [search, setSearch] = useState("");
   const [expiredOpen, setExpiredOpen] = useState(false);
 
+  const data = overview.data;
+  const unitList = data?.units ?? [];
+  const workflowList = data?.workflows ?? [];
+
   const unitName = useMemo(() => {
-    const map = new Map<string, Unit>((d.units.data?.items ?? []).map((u) => [u.unit_id, u]));
+    const map = new Map<string, Unit>(unitList.map((u) => [u.unit_id, u]));
     return (id: string) => map.get(id)?.config.name ?? shortId(id, "U-");
-  }, [d.units.data]);
+  }, [unitList]);
   const wfName = useMemo(() => {
-    const map = new Map<string, Workflow>((d.workflows.data?.items ?? []).map((w) => [w.workflow_id, w]));
+    const map = new Map<string, Workflow>(workflowList.map((w) => [w.workflow_id, w]));
     return (id: string) => map.get(id)?.name ?? shortId(id, "W-");
-  }, [d.workflows.data]);
+  }, [workflowList]);
 
-  // 选中计划单独读取，列表轮询后计划移出待确认或最近失效分页时仍保留同一计划的反馈。
-  const tracked = usePoll<Plan | undefined>(
-    (s) => (selection && (selection.plan || selection.id === planId) ? api.plan(selection.id, s) : Promise.resolve(undefined)),
-    [selection?.id],
-    PLAN_CHANGES,
-  );
-
-  const plans = [...(d.plans.data?.items ?? [])].sort((a, b) => a.deadline.localeCompare(b.deadline));
-  const waiting = [...(d.waiting.data?.items ?? [])].sort((a, b) => a.deadline.localeCompare(b.deadline));
-  const expired = d.expired.data?.items ?? [];
-  const unknown = (d.tracking.data?.items ?? []).filter((o) => o.send_state === "possibly_sent");
-  const evidence = d.evidence.data?.items ?? [];
-  const runs = [...(d.failed.data?.items ?? []), ...(d.timedOut.data?.items ?? [])].filter(
+  const plans = data?.pending_plans ?? [];
+  const waiting = data?.authorized_plans ?? [];
+  const expired = data?.invalid_plans ?? [];
+  const unknown = data?.unknown_orders ?? [];
+  const evidence = data?.evidence_orders ?? [];
+  const recentRuns = data?.recent_runs ?? [];
+  const runs = [...(data?.failed_runs ?? []), ...(data?.timed_out_runs ?? [])].filter(
     (r) => beijingDay(r.started_at) === beijingDay(new Date(now).toISOString()),
   );
 
+  // 仅查阅队列外的计划（深链或刚离开分页的选中项）时单独读取详情，避免常规列表重复拉取。
+  const listedPlans = [...plans, ...waiting, ...expired];
+  const inOverview = selection ? listedPlans.some((p) => p.plan_id === selection.id) : false;
+  const shouldTrack = Boolean(selection && (selection.plan || selection.id === planId) && !inOverview);
+  const tracked = usePoll<Plan | undefined>(
+    (s) => (shouldTrack && selection ? api.plan(selection.id, s) : Promise.resolve(undefined)),
+    [selection?.id, shouldTrack],
+    PLAN_CHANGES,
+  );
+
   const liveSelected = tracked.data?.plan_id === selection?.id ? tracked.data : undefined;
-  // 三个列表独立轮询，同一计划可能短暂同时出现在旧响应和失效结果中；按 plan_id 合并，保留更晚状态。
-  const planById = new Map<string, Plan>();
-  for (const plan of [selection?.plan, ...plans, ...waiting, ...expired, liveSelected]) {
-    if (!plan) continue;
-    const previous = planById.get(plan.plan_id);
-    if (!previous || PLAN_STATUS_ORDER[plan.status] >= PLAN_STATUS_ORDER[previous.status]) {
-      planById.set(plan.plan_id, plan);
-    }
+  const planById = new Map<string, Plan>(listedPlans.map((plan) => [plan.plan_id, plan]));
+  if (liveSelected && !planById.has(liveSelected.plan_id)) {
+    planById.set(liveSelected.plan_id, liveSelected);
+  } else if (selection?.plan && !planById.has(selection.plan.plan_id)) {
+    planById.set(selection.plan.plan_id, selection.plan);
   }
   const planItems: PlanItem[] = [...planById.values()]
     .map((plan) => ({ kind: planMode(plan, now), id: plan.plan_id, plan }))
@@ -239,17 +225,18 @@ export function PendingPage({ planId }: { planId?: string }) {
     (planId && selection?.id === planId ? undefined : (filteredItems[0] ?? items[0]));
   // 查阅队列之外的计划时提供关闭入口，回到队列首项或运行条件。
   const browsing = !!current && !items.some((i) => i.id === current.id);
-  const readErrors = Object.values(d).filter((p) => p.error).length;
-  const refreshed = d.plans.data?.refreshed_at;
+  const readErrors = Number(Boolean(overview.error)) + Number(Boolean(status.error));
+  const refreshed = data?.refreshed_at;
   const nearest = plans[0] ? secondsLeft(plans[0].deadline, now) : undefined;
   const nearestUrgent = nearest !== undefined && nearest > 0 && nearest <= URGENT_SECONDS;
   // 已归档单元不再参与交易，单元资金卡片只统计和展示仍在使用的单元。
-  const activeUnits = (d.units.data?.items ?? []).filter((u) => !u.archived);
-  const blockedServices = (d.status.data ?? []).filter(isServiceBlocked);
-  const queueInitialLoading = d.plans.loading && !d.plans.data && !items.length && !readErrors;
+  const activeUnits = unitList.filter((u) => !u.archived);
+  const blockedServices = (status.data ?? []).filter(isServiceBlocked);
+  const queueInitialLoading = overview.loading && !data && !items.length && !readErrors;
 
   const refreshAll = () => {
-    for (const poll of Object.values(d)) poll.refresh();
+    overview.refresh();
+    status.refresh();
     tracked.refresh();
   };
 
@@ -285,7 +272,7 @@ export function PendingPage({ planId }: { planId?: string }) {
             variant="inline"
             action={
               <div className="flex items-center gap-1.5">
-                <ServiceStatusPopover status={d.status.data ?? []} />
+                <ServiceStatusPopover status={status.data ?? []} />
                 <a
                   href="#/system"
                   className="inline-flex h-7 items-center gap-1 rounded-md border border-warn/30 bg-card px-2.5 text-2xs font-medium text-body hover:bg-accent"
@@ -306,8 +293,8 @@ export function PendingPage({ planId }: { planId?: string }) {
         <div className="grid flex-none grid-cols-4 gap-3">
           <Kpi
             label="待确认"
-            value={d.plans.data?.total}
-            loading={d.plans.loading && !d.plans.data}
+            value={data ? plans.length : undefined}
+            loading={overview.loading && !data}
             icon={Clock}
             tone={nearestUrgent ? "fail" : "warn"}
             activeFilter={filter === "pending"}
@@ -327,8 +314,8 @@ export function PendingPage({ planId }: { planId?: string }) {
           </Kpi>
           <Kpi
             label="结果未知"
-            value={d.tracking.data ? unknown.length : undefined}
-            loading={d.tracking.loading && !d.tracking.data}
+            value={data ? unknown.length : undefined}
+            loading={overview.loading && !data}
             icon={AlertTriangle}
             tone="warn"
             activeFilter={filter === "unknown"}
@@ -338,8 +325,8 @@ export function PendingPage({ planId }: { planId?: string }) {
           </Kpi>
           <Kpi
             label="需补证据"
-            value={d.evidence.data?.total}
-            loading={d.evidence.loading && !d.evidence.data}
+            value={data ? evidence.length : undefined}
+            loading={overview.loading && !data}
             icon={FileSearch}
             tone="live"
             activeFilter={filter === "evidence"}
@@ -351,8 +338,8 @@ export function PendingPage({ planId }: { planId?: string }) {
           </Kpi>
           <Kpi
             label="今日失败轮次"
-            value={d.failed.data && d.timedOut.data ? runs.length : undefined}
-            loading={(d.failed.loading && !d.failed.data) || (d.timedOut.loading && !d.timedOut.data)}
+            value={data ? runs.length : undefined}
+            loading={overview.loading && !data}
             icon={XCircle}
             tone="fail"
             activeFilter={filter === "run"}
@@ -577,7 +564,7 @@ export function PendingPage({ planId }: { planId?: string }) {
               hint="已过期、已取消或因故失效，无需处理，仅供查阅"
               aside={
                 <div className="flex items-center gap-2">
-                  <span>读取于 {beijingTime(d.expired.data?.refreshed_at)}</span>
+                  <span>读取于 {beijingTime(refreshed)}</span>
                   <Tip content={expiredOpen ? "收起失效计划列表" : "展开查看最近失效计划"}>
                     <CollapsibleTrigger asChild>
                       <Button
@@ -595,7 +582,7 @@ export function PendingPage({ planId }: { planId?: string }) {
               }
             />
             <CollapsibleContent>
-              {d.expired.loading && !d.expired.data ? (
+              {overview.loading && !data ? (
                 <div className="flex flex-col gap-2 px-4 py-3">
                   <Skeleton className="h-7 w-full" />
                   <Skeleton className="h-7 w-full" />
@@ -635,7 +622,7 @@ export function PendingPage({ planId }: { planId?: string }) {
               title="最近轮次"
               aside={
                 <div className="flex items-center gap-2.5">
-                  <span>读取于 {beijingTime(d.recent.data?.refreshed_at)}</span>
+                  <span>读取于 {beijingTime(refreshed)}</span>
                   <a href="#/workflows" className="text-info hover:underline">
                     全部工作流
                   </a>
@@ -643,14 +630,14 @@ export function PendingPage({ planId }: { planId?: string }) {
               }
             />
             <div className="py-1">
-              {d.recent.loading && !d.recent.data ? (
+              {overview.loading && !data ? (
                 <div className="flex flex-col gap-2 px-4 py-2.5">
                   <Skeleton className="h-8 w-full" />
                   <Skeleton className="h-8 w-full" />
                   <Skeleton className="h-8 w-full" />
                 </div>
-              ) : (d.recent.data?.items ?? []).length > 0 ? (
-                (d.recent.data?.items ?? []).slice(0, 4).map((r) => {
+              ) : recentRuns.length > 0 ? (
+                recentRuns.slice(0, 4).map((r) => {
                   const [label, tone] = RUN_STATUS[r.status];
                   return (
                     <a
@@ -700,7 +687,7 @@ export function PendingPage({ planId }: { planId?: string }) {
               }
             />
             <div className="flex flex-col gap-3 px-4 py-3 [&>*+*]:border-t [&>*+*]:border-border-soft [&>*+*]:pt-3">
-              {d.units.loading && !d.units.data ? (
+              {overview.loading && !data ? (
                 <div className="flex flex-col gap-3">
                   <Skeleton className="h-14 w-full" />
                   <Skeleton className="h-14 w-full" />
@@ -742,7 +729,7 @@ export function PendingPage({ planId }: { planId?: string }) {
             plan={current.plan}
             mode={current.kind}
             now={now}
-            unit={d.units.data?.items.find((u) => u.unit_id === current.plan.position.unit_id)}
+            unit={unitList.find((u) => u.unit_id === current.plan.position.unit_id)}
             wfName={wfName}
             onClose={browsing ? () => setSelection(undefined) : undefined}
             onStart={() => setSelection({ id: current.id, plan: current.plan })}
@@ -750,10 +737,7 @@ export function PendingPage({ planId }: { planId?: string }) {
               if (result) {
                 setSelection((selected) => (selected?.id === result.plan_id ? { id: result.plan_id, plan: result } : selected));
               }
-              d.plans.refresh();
-              d.waiting.refresh();
-              d.expired.refresh();
-              d.tracking.refresh();
+              overview.refresh();
               tracked.refresh();
             }}
           />
@@ -763,8 +747,7 @@ export function PendingPage({ planId }: { planId?: string }) {
             item={current}
             wfName={wfName}
             onDone={() => {
-              d.tracking.refresh();
-              d.evidence.refresh();
+              overview.refresh();
             }}
           />
         ) : planId && selection?.id === planId ? (
@@ -787,7 +770,7 @@ export function PendingPage({ planId }: { planId?: string }) {
             <PlanDetailSkeleton />
           )
         ) : (
-          <Readiness status={d.status.data} onRefreshed={() => d.status.refresh()} />
+          <Readiness status={status.data} onRefreshed={() => status.refresh()} />
         )}
       </aside>
     </div>
@@ -1280,7 +1263,7 @@ function PlanDetail({
   onDone: (plan?: Plan) => void;
 }) {
   const batch = usePoll((s) => api.batch(plan.batch_id, s), [plan.batch_id]);
-  const resources = usePoll((s) => api.planResources(plan.plan_id, s), [plan.plan_id]);
+  const resources = usePoll((s) => api.planResources(plan.plan_id, s), [plan.plan_id], RESOURCE_CHANGES);
   const available = resources.data;
   const confirm = useCommand(api.confirmPlan);
   const cancel = useCommand(api.cancelPlan);

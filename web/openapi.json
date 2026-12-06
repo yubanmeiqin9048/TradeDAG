@@ -1319,6 +1319,97 @@
         }
       }
     },
+    "/api/workbench/pending": {
+      "get": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Pending Overview",
+        "operationId": "pending_overview",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOverview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/strategies": {
       "get": {
         "tags": [
@@ -12286,6 +12377,7 @@
             "title": "Reconciliation"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "order_id",
@@ -13183,6 +13275,113 @@
         "title": "Parameter",
         "description": "参数默认值及闭区间；整数参数不得用非整数代替。"
       },
+      "PendingOverview": {
+        "properties": {
+          "pending_plans": {
+            "items": {
+              "$ref": "#/components/schemas/Plan"
+            },
+            "type": "array",
+            "title": "Pending Plans",
+            "description": "待确认固定计划，按截止时间升序，最多 200 条"
+          },
+          "authorized_plans": {
+            "items": {
+              "$ref": "#/components/schemas/Plan"
+            },
+            "type": "array",
+            "title": "Authorized Plans",
+            "description": "等待账户证据的已授权计划，按截止时间升序，最多 200 条"
+          },
+          "invalid_plans": {
+            "items": {
+              "$ref": "#/components/schemas/Plan"
+            },
+            "type": "array",
+            "title": "Invalid Plans",
+            "description": "最近失效固定计划，按原截止时间倒序，最多 6 条"
+          },
+          "unknown_orders": {
+            "items": {
+              "$ref": "#/components/schemas/Order"
+            },
+            "type": "array",
+            "title": "Unknown Orders",
+            "description": "发送结果未知的在途原单，最多 200 条"
+          },
+          "evidence_orders": {
+            "items": {
+              "$ref": "#/components/schemas/Order"
+            },
+            "type": "array",
+            "title": "Evidence Orders",
+            "description": "需补充证据的原单，最多 200 条"
+          },
+          "failed_runs": {
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            },
+            "type": "array",
+            "title": "Failed Runs",
+            "description": "最近失败轮次，最近接纳在前，最多 50 条"
+          },
+          "timed_out_runs": {
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            },
+            "type": "array",
+            "title": "Timed Out Runs",
+            "description": "最近超时轮次，最近接纳在前，最多 50 条"
+          },
+          "recent_runs": {
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            },
+            "type": "array",
+            "title": "Recent Runs",
+            "description": "最近接纳的轮次，最多 6 条"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/Unit"
+            },
+            "type": "array",
+            "title": "Units",
+            "description": "单元目录，供首屏展示名称与活跃单元资金，最多 200 条"
+          },
+          "workflows": {
+            "items": {
+              "$ref": "#/components/schemas/Workflow"
+            },
+            "type": "array",
+            "title": "Workflows",
+            "description": "工作流目录，供首屏展示名称，最多 200 条"
+          },
+          "refreshed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Refreshed At",
+            "description": "本份快照的读取时刻"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pending_plans",
+          "authorized_plans",
+          "invalid_plans",
+          "unknown_orders",
+          "evidence_orders",
+          "failed_runs",
+          "timed_out_runs",
+          "recent_runs",
+          "units",
+          "workflows",
+          "refreshed_at"
+        ],
+        "title": "PendingOverview",
+        "description": "待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次及关联目录，消除跨接口撕裂。"
+      },
       "Permission": {
         "properties": {
           "authorized": {
@@ -13284,6 +13483,7 @@
             "title": "Reason"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "plan_id",
@@ -14484,6 +14684,7 @@
             "description": "自动触发的预定整秒，手动轮次为空"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "run_id",
@@ -15682,6 +15883,7 @@
             "description": "待核对的账户差异；存在时受影响方向不得新委托"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "unit_id",
@@ -15718,6 +15920,7 @@
             "description": "面向用户的中文差异说明"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "code",
@@ -15801,6 +16004,7 @@
             "title": "Archived"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "workflow_id",

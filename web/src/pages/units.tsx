@@ -267,11 +267,13 @@ function estimateFee(
   };
 }
 
+const ACCOUNT_CHANGES = { topics: ["account"] } as const;
+
 export function UnitsPage() {
-  const units = usePoll((s) => api.units({ limit: 200 }, s), []);
-  const account = usePoll((s) => api.account(s), []);
-  const unassigned = usePoll((s) => api.unassigned(s), []);
-  const fee = usePoll((s) => api.feeRule(s), []);
+  const units = usePoll((s) => api.units({ limit: 200 }, s), [], ACCOUNT_CHANGES);
+  const account = usePoll((s) => api.account(s), [], ACCOUNT_CHANGES);
+  const unassigned = usePoll((s) => api.unassigned(s), [], ACCOUNT_CHANGES);
+  const fee = usePoll((s) => api.feeRule(s), [], ACCOUNT_CHANGES);
 
   const [selected, setSelected] = useState<string>();
   const [createOpen, setCreateOpen] = useState(false);
@@ -706,8 +708,8 @@ function AccountStrip({
   onRefreshed: () => void;
 }) {
   const refresh = useAction(api.refreshAccount);
-  const reconciliation = usePoll((signal) => api.accountReconciliation(signal), [], { polling: false });
-  const resources = usePoll((signal) => api.accountResources(signal), []);
+  const reconciliation = usePoll((signal) => api.accountReconciliation(signal), [], ACCOUNT_CHANGES);
+  const resources = usePoll((signal) => api.accountResources(signal), [], ACCOUNT_CHANGES);
   const latestCheck = reconciliation.data;
   const projected = resources.data;
   const basis = projected?.baseline;
@@ -1196,9 +1198,9 @@ function UnitDetail({
   onOpenAllocate: () => void;
 }) {
   const id = unit.unit_id;
-  const positions = usePoll((s) => api.positions({ unit_id: id, limit: 200 }, s), [id]);
-  const lots = usePoll((s) => api.lots({ unit_id: id, limit: 200 }, s), [id]);
-  const reservations = usePoll((s) => api.reservations({ unit_id: id, limit: 200 }, s), [id]);
+  const positions = usePoll((s) => api.positions({ unit_id: id, limit: 200 }, s), [id], ACCOUNT_CHANGES);
+  const lots = usePoll((s) => api.lots({ unit_id: id, limit: 200 }, s), [id], ACCOUNT_CHANGES);
+  const reservations = usePoll((s) => api.reservations({ unit_id: id, limit: 200 }, s), [id], ACCOUNT_CHANGES);
   const archive = useAction(api.archiveUnit);
 
   const [editOpen, setEditOpen] = useState(false);
@@ -2385,7 +2387,7 @@ function UnassignedDetail({
 /** 人工成交归属记录（带分页与方向语义着色）。 */
 function ExternalTrades({ units }: { units: Unit[] }) {
   const [offset, setOffset] = useState(0);
-  const trades = usePoll((signal) => api.externalTrades({ offset, limit: 50 }, signal), [offset]);
+  const trades = usePoll((signal) => api.externalTrades({ offset, limit: 50 }, signal), [offset], ACCOUNT_CHANGES);
   const unitNameById = useMemo(() => new Map(units.map((u) => [u.unit_id, u.config.name])), [units]);
   const items = trades.data?.items ?? [];
   const total = trades.data?.total ?? 0;

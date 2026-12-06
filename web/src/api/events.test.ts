@@ -6,9 +6,14 @@ describe("变更事件合同", () => {
     expect(EVENTS_PATH).toBe("/api/workbench/events");
   });
 
-  it("只接受 plans、orders、runs，去重并保持出现顺序", () => {
-    expect(parseChangeTopics('["plans","orders","plans","status"]')).toEqual(["plans", "orders"]);
-    expect([...CHANGE_TOPICS]).toEqual(["plans", "orders", "runs"]);
+  it("只接受合同主题，去重并保持出现顺序", () => {
+    expect(parseChangeTopics('["plans","orders","plans","account","status","unknown"]')).toEqual([
+      "plans",
+      "orders",
+      "account",
+      "status",
+    ]);
+    expect([...CHANGE_TOPICS]).toEqual(["plans", "orders", "runs", "account", "workflows", "formulas", "status"]);
   });
 
   it("非法正文和非数组正文按无变更处理", () => {

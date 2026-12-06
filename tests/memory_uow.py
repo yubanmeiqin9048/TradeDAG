@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from threading import RLock
 
 from storage.account_state import initialize_account_state
-from storage.workbench_revisions import ChangeTopic, change_revisions
+from storage.workbench_revisions import ChangeTopic, track_changes
 
 
 class MemoryUnitOfWork:
@@ -41,22 +41,22 @@ class MemoryUnitOfWork:
         取得写锁并开启 IMMEDIATE 事务；正常退出提交，异常回滚。
         """
         change = self.on_change
-        topics: tuple[ChangeTopic, ...] = ()
+        topics: list[ChangeTopic] = []
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
-                before = change_revisions(self._conn) if change is not None else {}
-                yield self._conn
-                after = change_revisions(self._conn) if change is not None else {}
+                if change is not None:
+                    with track_changes(self._conn) as topics:
+                        yield self._conn
+                else:
+                    yield self._conn
                 self._conn.execute("COMMIT")
             except BaseException:
                 if self._conn.in_transaction:
                     self._conn.execute("ROLLBACK")
                 raise
-            if change is not None:
-                topics = tuple(topic for topic, revision in after.items() if revision != before[topic])
         if change is not None and topics:
-            change(topics)
+            change(tuple(topics))
 
     @contextmanager
     def read(self) -> Generator[sqlite3.Connection]:

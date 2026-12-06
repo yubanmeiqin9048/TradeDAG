@@ -30,6 +30,7 @@ from management.workbench_events import ChangeFeed
 from management.workbench_events import router as events_router
 from management.workbench_forms import ServiceStatus
 from management.workbench_http import create_http_app, create_http_shell
+from management.workbench_pending import router as pending_router
 from market.api import router as source_router
 from market.calendar import XshgCalendar
 from portfolio.api import router as ledger_router
@@ -120,6 +121,13 @@ def _shared_template() -> tuple[tuple[BaseRoute, ...], dict[str, Any]]:
                 cast(TerminalPlugins, _ServiceProxy("terminal")),
                 lambda: _runtime().reconcile(),
                 cast(dict[ConnectionId, tuple[str, str]], _ActiveConnectionsProxy()),
+                lambda: _runtime().feed.publish(("status",)),
+            ),
+            pending_router(
+                cast(WorkbenchExecution, _ServiceProxy("execution")),
+                cast(WorkflowService, _ServiceProxy("workflows")),
+                cast(WorkbenchLedger, _ServiceProxy("ledger")),
+                cast(Clock, _ServiceProxy("clock")),
             ),
             source_router(cast(Sources, _ServiceProxy("sources"))),
             formula_router(
