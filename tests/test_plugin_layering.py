@@ -103,6 +103,39 @@ def test_no_legacy_terminal_api_or_terminal_plugins_imports_remain() -> None:
     assert violations == []
 
 
+def test_no_gushi_protocol_module_or_imports_remain_in_host() -> None:
+    assert not (ROOT / "market" / "gushi_source.py").exists()
+    assert not (ROOT / "market" / "sources.py").exists()
+    violations: list[str] = []
+    scan_dirs = (
+        "app",
+        "contracts",
+        "execution_rules",
+        "factors",
+        "management",
+        "market",
+        "portfolio",
+        "scheduler",
+        "storage",
+        "tests",
+        "examples",
+    )
+    for directory in scan_dirs:
+        for path in _python_files(directory):
+            modules, names = _imports(path)
+            violations.extend(
+                f"{path.relative_to(ROOT)} -> {mod}"
+                for mod in modules
+                if mod in ("market.gushi_source", "market.sources")
+            )
+            violations.extend(
+                f"{path.relative_to(ROOT)} imports {name}"
+                for name in names
+                if name in ("GushiSources", "GushiSourceReader")
+            )
+    assert violations == []
+
+
 def test_no_eltdx_imports_or_host_dependency_remain() -> None:
     violations: list[str] = []
     scan_dirs = (

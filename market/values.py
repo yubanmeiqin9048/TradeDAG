@@ -11,7 +11,7 @@ from uuid import uuid4
 from contracts.common import Clock, Problem, Rejected, Security, market_for
 from contracts.data import Stamp
 
-from .sources import BEIJING
+from .source_service import BEIJING
 
 
 class Cache[K, V]:

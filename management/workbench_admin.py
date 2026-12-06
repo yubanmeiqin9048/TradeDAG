@@ -32,7 +32,7 @@ from management.workbench_forms import (
     TerminalView,
 )
 from market.calendar import XshgCalendar
-from market.sources import BEIJING
+from market.source_service import BEIJING
 from storage.workbench_backups import Backups
 from storage.workbench_settings import ConnectionId, Settings
 

@@ -7,7 +7,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
@@ -15,7 +15,6 @@ from time import monotonic, sleep
 from typing import ClassVar
 from uuid import uuid4
 
-import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -34,6 +33,7 @@ from app.plugin_api import (
     Security,
     SecurityFacts,
     Stamp,
+    market_for,
 )
 from app.plugin_api.market import MARKET_API_VERSION, MARKET_CAPABILITY_ID, MarketCapability, StopSignal
 from app.plugin_api.sources import (
@@ -46,12 +46,10 @@ from app.plugin_api.sources import (
 )
 from execution_rules.store import PLANS
 from management.workbench_events import ChangeFeed
-from market.gushi_source import GushiSourceReader
-from market.sources import BEIJING
+from market.source_service import BEIJING
 from storage.workbench import WorkbenchDatabase
 from storage.workbench_settings import Settings
 from tests.terminal_fake import Control, OfflinePlugin, fill_fact, order_fact, position_fact
-from tests.test_workbench_data import payload
 from tests.test_workbench_execution import Clock
 
 BASE = "http://127.0.0.1:9001"
@@ -209,24 +207,28 @@ class Scene:
 
         self.market_plugin: type[Plugin] = SceneMarketPlugin
         scene_ref = self
+        catalog = (
+            SourceStrategy("auction_long", "竞价长龙"),
+            SourceStrategy("morning_star", "早盘之星"),
+            SourceStrategy("auction_alpha", "竞价阿尔法"),
+            SourceStrategy("gold_230", "金股230"),
+            SourceStrategy("half_past_ten", "十点半"),
+        )
 
         class _SceneSourcesCap(SourcesCapability):
-            def __init__(self, reader: GushiSourceReader) -> None:
-                self._reader = reader
-
             def strategies(self) -> tuple[SourceStrategy, ...]:
-                return self._reader.strategies()
+                return catalog
 
             def read(
                 self,
                 strategy_id: str,
-                trading_date,
+                trading_date: date,
                 deadline: datetime,
                 *,
                 observed: tuple[ObservedMember, ...] = (),
                 stop: StopSignal | None = None,
             ) -> SourceObservation:
-                return self._reader.read(strategy_id, trading_date, deadline, observed=observed)
+                return scene_ref.source(strategy_id, trading_date, deadline, observed)
 
         class SceneSourcesPlugin(Plugin):
             plugin_id = "gushi"
@@ -237,7 +239,6 @@ class Scene:
 
             def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
                 super().__init__(config, context)
-                self._reader: GushiSourceReader | None = None
                 self._cap: _SceneSourcesCap | None = None
 
             @classmethod
@@ -252,20 +253,13 @@ class Scene:
                 return dict(config)
 
             def start(self) -> None:
-                self._reader = GushiSourceReader(
-                    self.context.clock,
-                    token=str(self.config.get("token", "")),
-                    endpoint=str(self.config["endpoint"]),
-                    transport=httpx2.MockTransport(lambda req: scene_ref.source(req)),
-                )
-                self._cap = _SceneSourcesCap(self._reader)
+                self._cap = _SceneSourcesCap()
 
             def capability(self, capability_id: str) -> object | None:
                 return self._cap if capability_id == SOURCES_CAPABILITY_ID else None
 
             def close(self) -> None:
-                if self._reader is not None:
-                    self._reader.close()
+                self._cap = None
 
         self.sources_plugin: type[Plugin] = SceneSourcesPlugin
         self.auction_codes = ["000001", "000002", "000001"]
@@ -282,14 +276,55 @@ class Scene:
         )
         settings.save_plugin_and_single_selection(MARKET_CAPABILITY_ID, "offline_market", {})
 
-    def source(self, request):
-        key = request.url.params["strategy"]
-        self.requests.append(key)
-        if key in self.pending:
-            return httpx2.Response(404, json={"ok": False, "error": {"code": "no_data"}})
-        result = payload(self.auction_codes if key == "auction_long" else ["000002"])
-        result["data"]["strategy"]["key"] = key
-        return httpx2.Response(200, json=result)
+    def source(
+        self,
+        strategy_id: str,
+        trading_date: date,
+        deadline: datetime,
+        observed: tuple[ObservedMember, ...] = (),
+    ) -> SourceObservation:
+        now = self.clock.now()
+        window_start = datetime.combine(trading_date, time(9, 27), BEIJING)
+        window_end = datetime.combine(trading_date, time(9, 30), BEIJING)
+        publishing = strategy_id in ("auction_alpha", "auction_long") and now < window_end
+        cutoff = window_end if publishing else None
+        if publishing and now < window_start:
+            return SourceObservation("pending", next_check_at=window_start, cutoff=cutoff)
+        self.requests.append(strategy_id)
+        if strategy_id in self.pending:
+            return SourceObservation(
+                "pending",
+                members=(),
+                received_at=now,
+                next_check_at=now + timedelta(seconds=10),
+                cutoff=cutoff,
+                replace=False,
+            )
+        codes = self.auction_codes if strategy_id == "auction_long" else ["000002"]
+        securities = {Security(market, code): "样本" for code in codes if (market := market_for(code)) is not None}
+        ordered = tuple(sorted(securities, key=lambda sec: (sec.market, sec.code)))
+        if publishing:
+            seen = {member.security: member.first_seen_at for member in observed}
+            for sec in ordered:
+                seen.setdefault(sec, now)
+            complete = len(set(seen.values())) >= 2
+            return SourceObservation(
+                "complete" if complete else "pending",
+                members=ordered,
+                names=securities,
+                received_at=now,
+                next_check_at=None if complete else now + timedelta(seconds=10),
+                cutoff=cutoff,
+                replace=False,
+            )
+        return SourceObservation(
+            "complete",
+            members=ordered,
+            names=securities,
+            received_at=now,
+            cutoff=None,
+            replace=True,
+        )
 
     @contextmanager
     def open(self, path=None, *, change_feed: ChangeFeed | None = None, plugin_available: bool = True):
@@ -776,11 +811,11 @@ def test_ready_trading_source_hands_off_while_observation_read_is_blocked(tmp_pa
     observe, release = Event(), Event()
     source_read = scene.source
 
-    def delayed_source(request):
-        if request.url.params["strategy"] == "half_past_ten":
+    def delayed_source(strategy_id, trading_date, deadline, observed=()):
+        if strategy_id == "half_past_ten":
             observe.set()
             assert release.wait(12)
-        return source_read(request)
+        return source_read(strategy_id, trading_date, deadline, observed)
 
     scene.source = delayed_source
     with scene.open() as s:

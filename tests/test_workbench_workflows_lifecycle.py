@@ -221,22 +221,63 @@ def test_unauthorized_trade_results_appear_while_observer_waits(workflow_setup):
     assert _finished(svc, r.run_id).status == "timed_out" and not execution.plan_batch.called
 
 
+def _batched_source_service(clock, db, calls, members_per_call):
+    from contracts.common import Security, market_for
+    from market.source_reader import SourceObservation, SourceStrategy
+    from market.source_service import SourcePublicationService
+
+    window_end = clock.now() + timedelta(minutes=3)
+
+    class _FakeBatchedReader:
+        def strategies(self):
+            return (SourceStrategy("auction_long", "竞价长龙"),)
+
+        def read(self, strategy_id, trading_date, deadline, *, observed=()):
+            now = clock.now()
+            calls.append(now)
+            codes = members_per_call(len(calls))
+            names = {Security(market, code): "样本" for code in codes if (market := market_for(code)) is not None}
+            ordered = tuple(sorted(names, key=lambda sec: (sec.market, sec.code)))
+            publishing = now < window_end
+            if publishing:
+                seen = {member.security: member.first_seen_at for member in observed}
+                for sec in ordered:
+                    seen.setdefault(sec, now)
+                complete = len(set(seen.values())) >= 2
+                return SourceObservation(
+                    "complete" if complete else "pending",
+                    members=ordered,
+                    names=names,
+                    received_at=now,
+                    next_check_at=None if complete else now + timedelta(seconds=10),
+                    cutoff=window_end,
+                    replace=False,
+                )
+            return SourceObservation(
+                "complete",
+                members=ordered,
+                names=names,
+                received_at=now,
+                cutoff=None,
+                replace=True,
+            )
+
+    return SourcePublicationService(
+        clock,
+        db,
+        _FakeBatchedReader(),
+        plugin_id="gushi",
+        plugin_name="替身来源",
+        context="ctx-lifecycle",
+    )
+
+
 def test_shared_publication_survives_one_entry_pause_and_is_fixed_per_new_round(workflow_setup):
-    import httpx2
-
-    from market.sources import GushiSources
-    from tests.test_workbench_data import payload
-
     svc, db, _, _, _, _, _, clock = workflow_setup
     now = clock.now()
     clock.monotonic.side_effect = lambda: (clock.now() - now).total_seconds()
     calls = []
-
-    def send(_):
-        calls.append(clock.now())
-        return httpx2.Response(200, json=payload(["000001"] if len(calls) == 1 else ["000001", "000002"]))
-
-    source = GushiSources(clock, db, token="offline", transport=httpx2.MockTransport(send))
+    source = _batched_source_service(clock, db, calls, lambda n: ["000001"] if n == 1 else ["000001", "000002"])
     svc.sources = source
 
     try:
@@ -288,21 +329,11 @@ def test_shared_publication_survives_one_entry_pause_and_is_fixed_per_new_round(
 
 
 def test_source_cutoff_does_not_switch_waiting_round_to_after_window_read(workflow_setup):
-    import httpx2
-
-    from market.sources import GushiSources
-    from tests.test_workbench_data import payload
-
     svc, db, _, _, _, _, _, clock = workflow_setup
     now = clock.now()
     clock.monotonic.side_effect = lambda: (clock.now() - now).total_seconds()
     calls = []
-
-    def send(_):
-        calls.append(clock.now())
-        return httpx2.Response(200, json=payload(["000001"]))
-
-    source = GushiSources(clock, db, token="offline", transport=httpx2.MockTransport(send))
+    source = _batched_source_service(clock, db, calls, lambda _n: ["000001"])
     svc.sources = source
     try:
         wid, rev = _ready(svc, Graph((_node("src", "auction_long"),), ()))

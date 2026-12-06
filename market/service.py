@@ -15,7 +15,7 @@ from contracts.data import History, InputSpec, Quote, SecurityFacts, Stamp
 from .calendar import XshgCalendar
 from .history import HistoryCache
 from .reader import MarketReader, StopSignal
-from .sources import BEIJING
+from .source_service import BEIJING
 from .values import Cache, fresh, stamp, symbol
 
 type Prices = tuple[Decimal | None, Decimal | None]

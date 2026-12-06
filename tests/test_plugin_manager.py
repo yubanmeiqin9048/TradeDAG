@@ -601,7 +601,7 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
     from app.plugin_api.terminal import TERMINAL_API_VERSION, TERMINAL_CAPABILITY_ID
     from app.plugins import default_capability_registry
     from market.service import MarketService
-    from market.sources import BEIJING
+    from market.source_service import BEIJING
     from tests.terminal_fake import OfflineTerminal
     from tests.test_workbench_data import END, START, STOCK
     from tests.test_workbench_data import Clock as MarketClock
