@@ -8,7 +8,7 @@ from management.workbench_api import openapi_contract
 
 
 def test_official_assembly_has_every_route(tmp_path: Path) -> None:
-    with open_workbench(tmp_path, port=9001) as app:
+    with open_workbench(tmp_path, port=9001, terminal_plugins=(), synchronous="OFF") as app:
         assert app.openapi() == openapi_contract()
 
 

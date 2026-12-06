@@ -2,7 +2,7 @@
 通过官方工作台 HTTP 接口验证主动账户核对。
 """
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -23,6 +23,8 @@ from app.terminal_api.plugin import (
     ReconciliationEvidence,
     ResourceScope,
 )
+from contracts.ledger import AccountReconciliation
+from execution_rules import collection
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_workbench_demand_resources import DemandScene
 from tests.test_workbench_journeys import Scene, source, trade
@@ -724,10 +726,20 @@ def test_escalation_keeps_fixed_plan_deadline(tmp_path: Path) -> None:
         assert Decimal(scene.call("GET", "account/unassigned")["cash"]) == Decimal(57000)
 
 
-def test_concurrent_refreshes_share_one_round_and_page_reads_do_not_collect(tmp_path: Path) -> None:
+def test_concurrent_refreshes_share_one_round_and_page_reads_do_not_collect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     scene = Scene(tmp_path / "live")
-    hold_refresh, captured, release, follower_started = Event(), Event(), Event(), Event()
+    hold_refresh, captured, release, follower_joined = Event(), Event(), Event(), Event()
     requests: list[tuple[date, date]] = []
+
+    class RefreshFuture(Future[AccountReconciliation]):
+        def result(self, timeout: float | None = None) -> AccountReconciliation:
+            """
+            后续请求已选中共享轮次时通知测试线程，等待和结果仍由真实 Future 处理。
+            """
+            follower_joined.set()
+            return super().result(timeout)
 
     class CountingPlugin(OfflinePlugin):
         def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
@@ -740,24 +752,19 @@ def test_concurrent_refreshes_share_one_round_and_page_reads_do_not_collect(tmp_
                 assert release.wait(10)
             return super().reconciliation(start_date, end_date, context)
 
-    def follower():
-        follower_started.set()
-        return scene.call("POST", "account/refresh")
-
     scene.plugin = CountingPlugin
     with scene.open(), ThreadPoolExecutor(max_workers=2) as pool:
-        # 等启动核对完成，再单独阻塞要验证的主动刷新。
         initial = scene.call("POST", "account/refresh")
         assert initial["complete"]
+        monkeypatch.setattr(collection, "Future", RefreshFuture)
         requests.clear()
         hold_refresh.set()
         first = pool.submit(scene.call, "POST", "account/refresh")
         try:
             assert captured.wait(3)
-            second = pool.submit(follower)
-            assert follower_started.wait(3)
-            with pytest.raises(TimeoutError):
-                second.result(timeout=0.1)
+            second = pool.submit(scene.call, "POST", "account/refresh")
+            assert follower_joined.wait(3)
+            assert not second.done()
             assert scene.call("GET", "account/reconciliation") == initial
             assert scene.call("GET", "account") == initial["snapshot"]
             assert len(requests) == 1
