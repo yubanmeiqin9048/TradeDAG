@@ -12,7 +12,7 @@ def test_revision_conflict(workflow_setup):
     service, *_ = workflow_setup
     w = service.create("新流程")
     assert w.paused and not w.authorized
-    graph = Graph((Node("a", 0, 0, True, SourceNode("source", "first")),), ())
+    graph = Graph((Node("a", 0, 0, True, SourceNode("source", "gushi", "first")),), ())
     r = service.save(w.workflow_id, w.revision_id, graph)
     with pytest.raises(Rejected) as conflict:
         service.save(w.workflow_id, w.revision_id, graph)
@@ -58,7 +58,7 @@ def test_graph_submission_actions_only_set_entry_permissions(workflow_setup):
     w = service.create("批量提交控制")
     wid = w.workflow_id
     assert not service.authorize(wid, True).authorized
-    graph = _entry_graph(Graph((Node("source", 0, 0, True, SourceNode("source", "a")),), ()))
+    graph = _entry_graph(Graph((Node("source", 0, 0, True, SourceNode("source", "gushi", "a")),), ()))
     second = Node("second", 0, 0, True, TriggerNode("trigger", "第二入口", ManualSchedule("manual")))
     service.save(
         wid,
@@ -98,7 +98,7 @@ def test_entry_permission_applies_to_manual_and_scheduled_rounds(workflow_setup,
         "scheduled", 0, 0, True, TriggerNode("trigger", "定时", DailySchedule("daily", due.strftime("%H:%M:%S")))
     )
     blocked = Node("blocked", 0, 0, True, TriggerNode("trigger", "禁止", ManualSchedule("manual")))
-    source = Node("source", 0, 0, True, SourceNode("source", "a"))
+    source = Node("source", 0, 0, True, SourceNode("source", "gushi", "a"))
     entries = (manual, scheduled, blocked)
     graph = Graph((*entries, source), tuple(Edge(e.node_id, e.node_id, "source", "start") for e in entries))
     revision = service.save(wid, w.revision_id, graph)
@@ -159,8 +159,8 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
     service, _, sources, _, formulas, ledger, execution, clock = workflow_setup
     now = clock.now()
     stocks = [Security("SZ", f"{i:06}") for i in (3, 1, 2)]
-    sources.candidates.side_effect = lambda s, d, deadline: SourceResult(
-        s, d, "ready", tuple(stocks if s == "a" else stocks[1:]), now, snapshot_id="source-snapshot"
+    sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
+        p, s, d, "ready", tuple(stocks if s == "a" else stocks[1:]), now, snapshot_id="source-snapshot"
     )
     use = FormulaUse("f", ("n",), {}, InputSpec("day", "none", False, 1))
     const = FormulaUse("c", ("n",), {}, use.inputs)
@@ -171,8 +171,8 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
     formulas.evaluate.side_effect = lambda snap, i: {"n": 2 if snap.use == const else int(i.subject.code)}
     ledger.units.return_value = (SimpleNamespace(unit_id="unit", archived=False),)
     cfg = [
-        SourceNode("source", "a"),
-        SourceNode("source", "b"),
+        SourceNode("source", "gushi", "a"),
+        SourceNode("source", "gushi", "b"),
         SetNode("set", "union", None),
         SortNode("sort", "weighted", (SortTerm(use, "ascending", 1), SortTerm(const, "descending", 1))),
         TakeNode("take", 2),
@@ -193,7 +193,7 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
     (member,) = service.members(result.result_id).items
     assert (member.subject, member.source_ids, member.score, member.rank, member.sort_node_id) == (
         stocks[2],
-        ("a", "b"),
+        ("gushi/a", "gushi/b"),
         50,
         2,
         "3",
@@ -237,7 +237,7 @@ def test_source_requires_known_catalog_entry_without_writer_lock(workflow_setup,
 
     service, db, sources, *_ = workflow_setup
     workflow = service.create("目录")
-    graph = Graph((Node("n", 0, 0, True, SourceNode("source", "unknown")),), ())
+    graph = Graph((Node("n", 0, 0, True, SourceNode("source", "gushi", "unknown")),), ())
 
     def run():
         if command == "validate":

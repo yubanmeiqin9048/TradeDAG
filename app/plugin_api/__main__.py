@@ -6,10 +6,12 @@ import argparse
 from pathlib import Path
 
 from .loading import check_plugin
+from .sources import SOURCES_API_VERSION, SOURCES_CAPABILITY_ID
 from .terminal import TERMINAL_API_VERSION, TERMINAL_CAPABILITY_ID
 
 _KNOWN_CAPABILITIES: dict[str, int] = {
     TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION,
+    SOURCES_CAPABILITY_ID: SOURCES_API_VERSION,
 }
 
 

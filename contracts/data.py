@@ -5,7 +5,9 @@ P02 数据读取合同。deadline 为本次读取的绝对截止时点，排队�
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal, Protocol
+from typing import Annotated, Literal, Protocol
+
+from pydantic import Field
 
 from .common import Problem, Security
 
@@ -13,11 +15,25 @@ from .common import Problem, Security
 @dataclass(frozen=True)
 class Strategy:
     """
-    gushi 可选择的一个外部策略。
+    单个选股来源插件提供的一个外部策略。
     """
 
-    strategy_id: str
-    name: str
+    plugin_id: Annotated[str, Field(description="选股来源插件标识")]
+    strategy_id: Annotated[str, Field(description="外部策略标识")]
+    name: Annotated[str, Field(description="策略显示名称")]
+
+
+@dataclass(frozen=True)
+class StrategyGroup:
+    """
+    按选股来源插件分组的策略目录；不可用插件保留分组及脱敏原因供界面提示。
+    """
+
+    plugin_id: Annotated[str, Field(description="选股来源插件标识")]
+    plugin_name: Annotated[str, Field(description="选股来源插件显示名称")]
+    available: Annotated[bool, Field(description="该来源插件当前运行态是否可用")]
+    reason: Annotated[str | None, Field(description="插件不可用时的脱敏原因")] = None
+    strategies: Annotated[tuple[Strategy, ...], Field(description="该插件提供的策略列表")] = ()
 
 
 @dataclass(frozen=True)
@@ -27,6 +43,7 @@ class SourceResult:
     received_at 保留来源实际观测时点；可重试错误在 problem 中说明，终止失败抛 Rejected。
     """
 
+    plugin_id: str
     strategy_id: str
     trading_date: date
     status: Literal["ready", "pending"]
@@ -150,11 +167,12 @@ class SecurityFacts:
 
 class Sources(Protocol):
     """
-    P02 管理发布、共享进度及完整快照；P04 按返回的期限和下次检查时刻推进本轮。
+    P02 汇总多选股来源插件的目录、共享进度及完整快照；P04 按返回的期限和下次检查时刻推进本轮。
     """
 
     def strategies(self) -> tuple[Strategy, ...]: ...
-    def candidates(self, strategy_id: str, trading_date: date, deadline: datetime) -> SourceResult: ...
+    def strategy_groups(self) -> tuple[StrategyGroup, ...]: ...
+    def candidates(self, plugin_id: str, strategy_id: str, trading_date: date, deadline: datetime) -> SourceResult: ...
 
 
 class MarketData(Protocol):

@@ -8,18 +8,17 @@ from datetime import date, datetime, time, timedelta, timezone
 import httpx2
 
 from contracts.common import Clock, Problem, Rejected, Security, market_for
-from contracts.data import Strategy
 
-from .source_reader import ObservedMember, SourceObservation
+from .source_reader import ObservedMember, SourceObservation, SourceStrategy
 
 _BEIJING = timezone(timedelta(hours=8))
 
 STRATEGIES = (
-    Strategy("auction_long", "竞价长龙"),
-    Strategy("morning_star", "早盘之星"),
-    Strategy("auction_alpha", "竞价阿尔法"),
-    Strategy("gold_230", "金股230"),
-    Strategy("half_past_ten", "十点半"),
+    SourceStrategy("auction_long", "竞价长龙"),
+    SourceStrategy("morning_star", "早盘之星"),
+    SourceStrategy("auction_alpha", "竞价阿尔法"),
+    SourceStrategy("gold_230", "金股230"),
+    SourceStrategy("half_past_ten", "十点半"),
 )
 
 BATCHED_STRATEGIES = frozenset({"auction_alpha", "auction_long"})
@@ -53,7 +52,7 @@ class GushiSourceReader:
         self._endpoint = endpoint.rstrip("/") + "/pools"
         self._transport = transport if transport is not None else httpx2.HTTPTransport(trust_env=False)
 
-    def strategies(self) -> tuple[Strategy, ...]:
+    def strategies(self) -> tuple[SourceStrategy, ...]:
         """
         返回 Gushi 支持的外部策略目录；目录为常量，不发起网络请求。
 

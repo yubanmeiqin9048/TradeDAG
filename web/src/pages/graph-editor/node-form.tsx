@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import type { Definition, Strategy, Unit } from "@/api/workbench";
+import type { Definition, StrategyGroup, Unit } from "@/api/workbench";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -31,6 +31,7 @@ import {
   SelectContent,
   SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -48,10 +49,17 @@ import {
   type TradeRule,
 } from "@/lib/graph";
 import { TRADING_SESSIONS, sessionsText } from "@/lib/labels";
+import {
+  encodeSourceRef,
+  formatSourceRefLabel,
+  parseSourceRef,
+  resolveSourceRef,
+  sourceSelectorGroups,
+} from "@/lib/source-catalog";
 import { cn } from "@/lib/utils";
 
 export interface Catalog {
-  strategies: Strategy[];
+  strategies: StrategyGroup[];
   units: Unit[];
   formulas: Definition[];
 }
@@ -695,27 +703,85 @@ export function NodeForm({
           </Section>
         </>
       );
-    case "source":
+    case "source": {
+      const ref = { plugin_id: c.plugin_id, strategy_id: c.strategy_id };
+      const encoded = encodeSourceRef(c.plugin_id, c.strategy_id);
+      const status = resolveSourceRef(ref, catalog.strategies);
+      const groups = sourceSelectorGroups(catalog.strategies);
+      const hasOptions = groups.length > 0;
+      const staleLabel =
+        status.state === "plugin_missing" ||
+        status.state === "plugin_unavailable" ||
+        status.state === "strategy_missing"
+          ? formatSourceRefLabel(ref, catalog.strategies)
+          : null;
       return (
         <Section title="选股策略">
           <Field
             label="来源策略"
             hint={
-              catalog.strategies.length
-                ? "每轮读取该策略当时选出的股票作为候选成员"
-                : "尚无可用策略"
+              hasOptions
+                ? "按选股来源插件分组选择；每轮读取该策略当时选出的股票作为候选成员"
+                : "尚无可用的选股来源策略，请先在插件管理中启用选股来源插件"
             }
           >
-            <Select
-              ariaLabel="来源策略"
-              value={c.strategy_id}
-              placeholder="选择策略"
-              options={catalog.strategies.map((s) => [s.strategy_id, s.name])}
-              onChange={(v) => onChange({ ...c, strategy_id: v })}
-            />
+            <SelectPrimitive
+              value={encoded || undefined}
+              disabled={!hasOptions && !staleLabel}
+              onValueChange={(value) => {
+                const parsed = parseSourceRef(value);
+                if (parsed) onChange({ ...c, plugin_id: parsed.plugin_id, strategy_id: parsed.strategy_id });
+              }}
+            >
+              <SelectTrigger aria-label="来源策略">
+                <SelectValue placeholder="选择策略" />
+              </SelectTrigger>
+              <SelectContent>
+                {staleLabel && encoded && (
+                  <SelectGroup>
+                    <SelectLabel>当前引用（不可用）</SelectLabel>
+                    <SelectItem value={encoded} disabled>
+                      {staleLabel}
+                    </SelectItem>
+                  </SelectGroup>
+                )}
+                {groups.map((group) => (
+                  <SelectGroup key={group.plugin_id}>
+                    <SelectLabel>{group.plugin_name}</SelectLabel>
+                    {group.options.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                ))}
+              </SelectContent>
+            </SelectPrimitive>
           </Field>
+          {status.state === "plugin_missing" && (
+            <div className="flex items-start gap-1.5 rounded-md border border-danger/30 bg-danger/[.06] px-2.5 py-2 text-2xs text-danger">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              <span>引用的选股来源插件「{status.plugin_id}」缺失或未启用，运行时该节点将明确失败。</span>
+            </div>
+          )}
+          {status.state === "plugin_unavailable" && (
+            <div className="flex items-start gap-1.5 rounded-md border border-danger/30 bg-danger/[.06] px-2.5 py-2 text-2xs text-danger">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              <span>
+                选股来源插件「{status.plugin_name}」当前不可用
+                {status.reason ? `（${status.reason}）` : ""}，运行时该节点将明确失败。
+              </span>
+            </div>
+          )}
+          {status.state === "strategy_missing" && (
+            <div className="flex items-start gap-1.5 rounded-md border border-warning/35 bg-warning/[.08] px-2.5 py-2 text-2xs text-warning-foreground">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              <span>插件「{status.plugin_name}」当前目录中不含策略「{status.strategy_id}」。</span>
+            </div>
+          )}
         </Section>
       );
+    }
     case "positions": {
       const units = catalog.units.filter(
         (u) => !u.archived || c.unit_ids.includes(u.unit_id),

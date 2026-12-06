@@ -25,6 +25,12 @@ from app.plugin_api import (
     validate_config_fields,
     validate_plugin_metadata,
 )
+from app.plugin_api.sources import (
+    SOURCES_API_VERSION,
+    SOURCES_CAPABILITY_ID,
+    ManagedSourceReader,
+    SourcesCapability,
+)
 from app.plugin_api.terminal import (
     TERMINAL_API_VERSION,
     TERMINAL_CAPABILITY_ID,
@@ -178,11 +184,32 @@ def terminal_capability_spec() -> CapabilitySpec[TerminalSession]:
     )
 
 
+def sources_capability_spec() -> CapabilitySpec[ManagedSourceReader]:
+    """
+    构造选股来源能力 v1 的标准注册定义。
+
+    :return: 多选选股来源能力类型定义。
+    """
+
+    def wrap(_plugin_id: str, capability: SourcesCapability, _clock: Clock) -> ManagedCapability[ManagedSourceReader]:
+        reader = ManagedSourceReader(capability)
+        return ManagedCapability(value=reader, drain=reader.drain)
+
+    return CapabilitySpec(
+        capability_id=SOURCES_CAPABILITY_ID,
+        name="选股来源",
+        api_version=SOURCES_API_VERSION,
+        selection="multiple",
+        interface=SourcesCapability,
+        wrap=wrap,
+    )
+
+
 def default_capability_registry() -> CapabilityRegistry:
     """
-    返回宿主默认能力注册表，首期注册终端接入能力 v8。
+    返回宿主默认能力注册表，包含终端接入能力 v8 与选股来源能力 v1。
     """
-    return CapabilityRegistry((terminal_capability_spec(),))
+    return CapabilityRegistry((terminal_capability_spec(), sources_capability_spec()))
 
 
 def _config_digest(fields: tuple[ConfigField, ...], config: Mapping[str, ConfigValue]) -> str:

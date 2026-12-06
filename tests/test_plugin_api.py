@@ -289,3 +289,112 @@ def test_managed_session_close_drains_without_closing_terminal_capability() -> N
     assert proof.reference is not None and proof.reference.contract_number == "0007"
     session.close()
     assert cap.closed_called is False
+
+
+def test_sources_capability_api_cli_and_default_registry(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+    from threading import Event, Thread
+
+    from app.plugin_api.__main__ import main as cli_main
+    from app.plugin_api.sources import (
+        SOURCES_API_VERSION,
+        SOURCES_CAPABILITY_ID,
+        ManagedSourceReader,
+        ObservedMember,
+        SourceObservation,
+        SourcesCapability,
+        SourceStrategy,
+    )
+    from app.plugins import default_capability_registry
+
+    assert SOURCES_CAPABILITY_ID == "sources"
+    assert SOURCES_API_VERSION == 1
+
+    spec = default_capability_registry().get("sources")
+    assert spec is not None
+    assert spec.api_version == 1
+    assert spec.selection == "multiple"
+    assert spec.interface is SourcesCapability
+
+    started = Event()
+    release = Event()
+    saw_stop = Event()
+
+    class BlockingSources(SourcesCapability):
+        def strategies(self) -> tuple[SourceStrategy, ...]:
+            return (SourceStrategy("s1", "策略一"),)
+
+        def read(
+            self,
+            strategy_id: str,
+            trading_date: date,
+            deadline: datetime,
+            *,
+            observed: tuple[ObservedMember, ...] = (),
+            stop=None,
+        ) -> SourceObservation:
+            started.set()
+            release.wait(timeout=2.0)
+            if stop is not None and stop.is_set():
+                saw_stop.set()
+            return SourceObservation("complete", members=(Security("SZ", "000001"),), received_at=deadline)
+
+    managed = ManagedSourceReader(BlockingSources())
+    assert managed.strategies() == (SourceStrategy("s1", "策略一"),)
+    now = datetime(2026, 11, 20, 9, 30, tzinfo=UTC)
+    result_box: list[SourceObservation] = []
+    worker = Thread(target=lambda: result_box.append(managed.read("s1", now.date(), now)))
+    worker.start()
+    assert started.wait(timeout=2.0)
+    drained = Event()
+
+    def do_drain() -> None:
+        managed.drain()
+        drained.set()
+
+    drainer = Thread(target=do_drain)
+    drainer.start()
+    assert not drained.wait(timeout=0.05)
+    release.set()
+    drainer.join(timeout=2.0)
+    worker.join(timeout=2.0)
+    assert drained.is_set()
+    assert saw_stop.is_set()
+    assert len(result_box) == 1
+    with pytest.raises(Rejected) as closed:
+        managed.read("s1", now.date(), now)
+    assert closed.value.problem.code == "read_failed"
+
+    plugin_dir = tmp_path / "plugins" / "demo_src"
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "__init__.py").write_text(
+        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+from app.plugin_api.sources import SOURCES_API_VERSION, SOURCES_CAPABILITY_ID
+
+class Plugin(Plugin):
+    plugin_id = "demo_src"
+    name = "示例来源"
+    version = "1.0.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {SOURCES_CAPABILITY_ID: SOURCES_API_VERSION}
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return ()
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+        encoding="utf-8",
+    )
+    assert cli_main(["check", str(plugin_dir)]) == 0
