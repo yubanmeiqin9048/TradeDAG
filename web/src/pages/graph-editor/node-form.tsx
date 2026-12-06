@@ -1649,7 +1649,7 @@ function RuleForm({
         {rule.confirmation === "auto" && (
           <p className="flex items-start gap-1.5 rounded-lg border border-warn/25 bg-warn/8 px-2.5 py-1.5 text-2xs text-warn-fg">
             <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-            <span>整图与入口均已授权提交时，本节点生成的计划会自动发送原单。</span>
+            <span>触发本轮的入口允许提交时，本节点生成的计划会自动发送原单。</span>
           </p>
         )}
       </Section>

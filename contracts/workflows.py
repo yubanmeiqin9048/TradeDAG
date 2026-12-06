@@ -279,14 +279,14 @@ class Graph:
 @dataclass(frozen=True)
 class Workflow:
     """
-    当前保存身份及控制状态；暂停、授权和归档分别表达。
+    当前保存身份及控制状态；整图提交许可只是入口状态汇总。
     """
 
     workflow_id: str
     name: str
     revision_id: str
     paused: bool
-    authorized: bool
+    authorized: Annotated[bool, Field(description="是否至少有一个入口且所有入口均允许提交；仅用于汇总")]
     archived: bool
 
 

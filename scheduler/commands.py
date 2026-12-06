@@ -28,7 +28,17 @@ from contracts.workflows import (
 )
 from scheduler.graph import Step, analyze, revision_impact, unit_ids, uses
 from scheduler.schedules import next_slot
-from scheduler.store import dump, identity, load, result_by_id, revision, run_by_id, workflow
+from scheduler.store import (
+    WORKFLOW_SUMMARY_DATA,
+    dump,
+    identity,
+    load,
+    result_by_id,
+    revision,
+    run_by_id,
+    workflow,
+    workflow_summary,
+)
 
 
 def _expected(w: Workflow, rid: str) -> None:
@@ -211,7 +221,7 @@ class WorkflowCommands:
                 raise Rejected(Problem("not_found", "未找到入口", wid, entry_id=entry_id))
             tx.execute("UPDATE wf_entries SET authorized=? WHERE workflow=? AND entry=?", (authorized, wid, entry_id))
             if not authorized:
-                self._revoke_entry(tx, wid, entry_id, "入口已撤销提交授权")
+                self._revoke_entry(tx, wid, entry_id, "入口禁止提交")
             return Entry(entry_id, row[0], bool(row[1]), authorized)
 
     def create(self, name: str) -> Workflow:
@@ -283,19 +293,19 @@ class WorkflowCommands:
         with self.uow.write() as tx:
             w = replace(self._active(tx, wid), name=_named(name))
             tx.execute("UPDATE wf_workflows SET data=? WHERE id=?", (dump(w), wid))
-            return w
+            return workflow_summary(tx, wid)
 
     def authorize(self, wid: str, authorized: bool) -> Workflow:
         """
-        修改整图提交许可；关闭许可与未发计划失效在同一事务内，重新开启不恢复旧轮。
+        批量设置当前所有入口的提交许可；禁止时同事务失效未发送计划，允许时不恢复旧轮。
         """
         with self.uow.write() as tx:
-            w = replace(self._active(tx, wid), authorized=authorized)
+            self._active(tx, wid)
+            tx.execute("UPDATE wf_entries SET authorized=? WHERE workflow=?", (authorized, wid))
             if not authorized:
-                self.execution.invalidate_unsent(tx, wid, "关闭授权")
+                self.execution.invalidate_unsent(tx, wid, "整图禁止提交")
                 tx.execute("UPDATE wf_runs SET permitted=0 WHERE workflow=?", (wid,))
-            tx.execute("UPDATE wf_workflows SET data=? WHERE id=?", (dump(w), wid))
-            return w
+            return workflow_summary(tx, wid)
 
     def control(self, wid: str, action: Literal["pause", "resume", "archive", "restore"]) -> Workflow:
         """
@@ -316,11 +326,12 @@ class WorkflowCommands:
                     w = replace(self._active(tx, wid), paused=True)
                 else:
                     w = replace(w, paused=True, archived=True, authorized=False)
+                    tx.execute("UPDATE wf_entries SET authorized=0 WHERE workflow=?", (wid,))
                 self.execution.invalidate_unsent(tx, wid, {"archive": "归档", "pause": "暂停"}[action])
                 tx.execute("UPDATE wf_runs SET permitted=0 WHERE workflow=?", (wid,))
                 self._interrupt(tx, wid)
             tx.execute("UPDATE wf_workflows SET data=? WHERE id=?", (dump(w), wid))
-            return w
+            return workflow_summary(tx, wid)
 
     def _revoke_entry(self, tx: Connection, wid: str, entry_id: str, reason: str) -> None:
         # 已完成计算的轮次也可能还有待确认计划。按原轮身份失效，保留同图其他入口。
@@ -362,7 +373,7 @@ class WorkflowCommands:
         返回当前工作流及控制状态。
         """
         with self.uow.read() as tx:
-            return workflow(tx, wid)
+            return workflow_summary(tx, wid)
 
     def get_revision(self, wid: str, rid: str) -> Revision:
         """
@@ -390,7 +401,12 @@ class WorkflowCommands:
         分页列出工作流，包含可恢复的归档图。
         """
         with self.uow.read() as tx:
-            return self._page(tx, Workflow, "wf_workflows", (), "rowid", offset, limit)
+            total = tx.execute("SELECT count(*) FROM wf_workflows").fetchone()[0]
+            rows = tx.execute(
+                f"SELECT {WORKFLOW_SUMMARY_DATA} FROM wf_workflows w ORDER BY w.rowid LIMIT ? OFFSET ?",
+                (limit, offset),
+            )
+            return Page(tuple(load(Workflow, row[0]) for row in rows), total, self.clock.now())
 
     def list_runs(self, wid: str, offset: int = 0, limit: int = 50) -> Page[Run]:
         """

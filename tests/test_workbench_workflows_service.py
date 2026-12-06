@@ -1,7 +1,11 @@
+from datetime import timedelta
+from unittest.mock import ANY, Mock
+
 import pytest
 
 from contracts.common import Rejected
-from contracts.workflows import Edge, Graph, ManualSchedule, Node, PositionsNode, SourceNode, TriggerNode
+from contracts.workflows import DailySchedule, Edge, Graph, ManualSchedule, Node, PositionsNode, SourceNode, TriggerNode
+from scheduler.store import SubmissionGate
 
 
 def test_revision_conflict(workflow_setup):
@@ -38,14 +42,98 @@ def _entry_graph(graph):
     return Graph((entry, *graph.nodes), (*edges, *graph.edges))
 
 
-def _ready(service, graph):
+def _ready(service, graph, *, authorized: bool = False):
     w = service.create("图")
     wid = w.workflow_id
     r = service.save(wid, w.revision_id, _entry_graph(graph))
     service.control_entry(wid, "entry", "resume")
     service.control(wid, "resume")
-    service.authorize(wid, True)
+    if authorized:
+        service.authorize(wid, True)
     return wid, r.revision_id
+
+
+def test_graph_submission_actions_only_set_entry_permissions(workflow_setup):
+    service, *_ = workflow_setup
+    w = service.create("批量提交控制")
+    wid = w.workflow_id
+    assert not service.authorize(wid, True).authorized
+    graph = _entry_graph(Graph((Node("source", 0, 0, True, SourceNode("source", "a")),), ()))
+    second = Node("second", 0, 0, True, TriggerNode("trigger", "第二入口", ManualSchedule("manual")))
+    service.save(
+        wid,
+        w.revision_id,
+        Graph((*graph.nodes, second), (*graph.edges, Edge("second-start", "second", "source", "start"))),
+    )
+    assert service.authorize(wid, True).authorized
+    assert all(entry.paused and entry.authorized for entry in service.list_entries(wid).items)
+
+    service.authorize_entry(wid, "entry", False)
+    assert not service.get_workflow(wid).authorized
+    assert not service.list_workflows().items[0].authorized
+    assert {entry.entry_id: entry.authorized for entry in service.list_entries(wid).items} == {
+        "entry": False,
+        "second": True,
+    }
+
+    assert not service.authorize(wid, False).authorized
+    assert not any(entry.authorized for entry in service.list_entries(wid).items)
+    assert service.authorize_entry(wid, "second", True).authorized
+    assert not service.get_workflow(wid).authorized
+    assert service.authorize(wid, True).authorized
+    assert service.rename(wid, "改名").authorized
+    assert service.control(wid, "resume").authorized
+    assert not service.control(wid, "archive").authorized
+    assert not any(entry.authorized for entry in service.list_entries(wid).items)
+
+
+def test_entry_permission_applies_to_manual_and_scheduled_rounds(workflow_setup, monkeypatch):
+    service, db, _, _, _, _, execution, clock = workflow_setup
+    w = service.create("入口可独立提交")
+    wid = w.workflow_id
+    now = clock.now()
+    due = now + timedelta(seconds=1)
+    manual = Node("manual", 0, 0, True, TriggerNode("trigger", "手动", ManualSchedule("manual")))
+    scheduled = Node(
+        "scheduled", 0, 0, True, TriggerNode("trigger", "定时", DailySchedule("daily", due.strftime("%H:%M:%S")))
+    )
+    blocked = Node("blocked", 0, 0, True, TriggerNode("trigger", "禁止", ManualSchedule("manual")))
+    source = Node("source", 0, 0, True, SourceNode("source", "a"))
+    entries = (manual, scheduled, blocked)
+    graph = Graph((*entries, source), tuple(Edge(e.node_id, e.node_id, "source", "start") for e in entries))
+    revision = service.save(wid, w.revision_id, graph)
+    service.control(wid, "resume")
+    for entry in entries:
+        service.control_entry(wid, entry.node_id, "resume")
+    service.authorize(wid, False)
+    service.authorize_entry(wid, "manual", True)
+    service.authorize_entry(wid, "scheduled", True)
+    assert not service.get_workflow(wid).authorized
+
+    monkeypatch.setattr(service, "_start", Mock())
+    service.trigger(wid, "manual", revision.revision_id, "manual-once")
+    service.trigger(wid, "blocked", revision.revision_id, "blocked-once")
+    clock.now.return_value = due
+    service.tick(due)
+    runs = {run.entry_id: run.run_id for run in service.list_runs(wid).items}
+    assert runs.keys() == {"manual", "scheduled", "blocked"}
+    gate = SubmissionGate()
+    with db.read() as tx:
+        gate.require_submission(tx, wid, runs["manual"], due)
+        gate.require_submission(tx, wid, runs["scheduled"], due)
+        with pytest.raises(Rejected) as denied:
+            gate.require_submission(tx, wid, runs["blocked"], due)
+        assert denied.value.problem.code == "unauthorized"
+
+    service.authorize(wid, False)
+    execution.invalidate_unsent.assert_called_with(ANY, wid, "整图禁止提交")
+    assert all(run.status == "running" for run in service.list_runs(wid).items)
+    service.authorize(wid, True)
+    with db.read() as tx:
+        for run_id in runs.values():
+            with pytest.raises(Rejected) as old:
+                gate.require_submission(tx, wid, run_id, due)
+            assert old.value.problem.code == "unauthorized"
 
 
 def test_observe_trade_and_historical_original_rank(workflow_setup):

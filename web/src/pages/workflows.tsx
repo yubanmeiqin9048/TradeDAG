@@ -1,6 +1,5 @@
 /**
  * 工作流工作室：以图为中心，查看运行与编辑图是同一个工作室的两种模式。
- * - 顶栏：工作流切换器（Popover + 搜索）、调度与整图授权徽标（分开表达）、模式切换（运行 / 编辑图）、整图操作（DropdownMenu + Dialog / AlertDialog）。
  * - 运行模式：左侧主区是轮次上下文条 → 画布 → 节点结果面板（支持行内展开与右侧宽屏抽屉）；右栏是触发入口控制与轮次历史。
  *   选中轮次时画布与结果取自该轮次的原修订；尚无轮次时画布展示当前修订。
  * - 编辑模式：主区换成图编辑器（节点面板 | 画布 | 检查器），以当前修订为底稿。
@@ -91,6 +90,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Progress } from "@/components/ui/progress";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -170,8 +170,10 @@ function scheduleState(w: Workflow): [string, Tone] {
   return w.paused ? ["已暂停", "warn"] : ["调度中", "ok"];
 }
 
-function authState(w: Workflow): [string, Tone] {
-  return w.authorized ? ["已授权提交", "ok"] : ["未授权", "mute"];
+function submissionState(entries: EntryOverview[]): [string, Tone] {
+  const allowed = entries.filter((entry) => entry.authorized).length;
+  if (!allowed) return ["全禁止", "mute"];
+  return allowed === entries.length ? ["全允许", "ok"] : ["部分允许", "warn"];
 }
 
 /** 复制标识到剪贴板并弹出轻提示。 */
@@ -420,7 +422,6 @@ function WorkflowSwitcher({
           {filtered.map((w) => {
             const on = current?.workflow_id === w.workflow_id;
             const [sched, schedTone] = scheduleState(w);
-            const [auth] = authState(w);
             return (
               <li key={w.workflow_id}>
                 <button
@@ -439,10 +440,7 @@ function WorkflowSwitcher({
                   <i aria-hidden className={cn("size-1.5 flex-none rounded-full", TONE_DOT[schedTone])} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-xs font-medium">{w.name}</span>
-                    <span className="block text-2xs text-faint">
-                      {sched}
-                      {!w.archived && ` · ${auth}`}
-                    </span>
+                    <span className="block text-2xs text-faint">{sched}</span>
                   </span>
                   {on && <Check aria-hidden className="size-3.5 flex-none text-info" />}
                 </button>
@@ -636,10 +634,12 @@ function WorkflowStudio({
   const units = usePoll((s) => api.units({ limit: 200 }, s), []);
   const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id], { topics: ["runs"] });
   const action = useAction(api.workflowAction);
-  const authorize = useAction(api.authorizeWorkflow);
+  const authorization = useAction(async (next: boolean, entry?: EntryOverview) =>
+    entry ? api.authorizeEntry(id, entry.entry_id, next) : api.authorizeWorkflow(id, next),
+  );
   const entries = usePoll((s) => allPages((offset) => api.entries(id, { offset, limit: 100 }, s)), [id, wf.revision_id]);
   const [form, setForm] = useState<"rename" | "copy">();
-  const [confirmState, setConfirmState] = useState<"archive" | "authorize">();
+  const [confirmState, setConfirmState] = useState<"archive" | "authorize-all" | EntryOverview>();
   const [entryFilter, setEntryFilter] = useState<string>();
   const [entriesOpen, setEntriesOpen] = useState(true);
   const [runsOpen, setRunsOpen] = useState(true);
@@ -668,7 +668,13 @@ function WorkflowStudio({
       ? undefined
       : latest;
   const [sched, schedTone] = scheduleState(wf);
-  const [auth, authTone] = authState(wf);
+  const entryList = entries.data?.items ?? [];
+  const permissionKnown = !!entries.data && !entries.error;
+  const [submission, submissionTone] = permissionKnown
+    ? submissionState(entryList)
+    : [entries.error ? "读取失败" : "读取中…", "mute"] as const;
+  const canChangeSubmission = permissionKnown && !authorization.pending;
+  const confirmEntry = typeof confirmState === "object" ? confirmState : undefined;
   // 轮次列表用入口名称代替内部身份；已从当前修订删除的入口回退显示原身份。
   const entryNames = new Map(entries.data?.items.map((e) => [e.entry_id, e.name]));
   const shownRuns = entryFilter ? runList.filter((r) => r.entry_id === entryFilter) : runList;
@@ -690,24 +696,27 @@ function WorkflowStudio({
     }
   };
 
-  const runAuthorize = async (next: boolean) => {
-    if (await authorize.run(id, next)) {
+  const runAuthorize = async (next: boolean, entry?: EntryOverview): Promise<void> => {
+    if (await authorization.run(next, entry)) {
+      entries.refresh();
       onChanged();
-      toast.success(next ? "已授权整图提交" : "已撤销整图提交授权", wf.name);
+      toast.success(
+        entry ? (next ? "已允许入口提交" : "已禁止入口提交") : (next ? "已允许全部入口提交" : "已禁止全部入口提交"),
+        entry?.name ?? wf.name,
+      );
     }
   };
 
   const topBar = (
-    <header className="flex min-h-[54px] flex-none items-center gap-2.5 border-b bg-card px-5 py-2">
+    <header className="flex min-h-[54px] flex-none flex-wrap items-center gap-2.5 border-b bg-card px-5 py-2">
       {switcher}
       <ChevronRight aria-hidden className="hidden size-3.5 flex-none text-faint/60 sm:block" />
       <span className="hidden text-xs font-medium text-muted-foreground sm:inline">
         {editing ? "编辑图" : currentRun ? `轮次 ${shortId(currentRun.run_id, "#")}` : "当前修订"}
       </span>
       <span className="hidden h-4 w-px bg-border sm:block" aria-hidden />
-      {/* 调度与整图提交授权分开表达（PRODUCT 原则 4）。 */}
       <Badge tone={schedTone} dot>{sched}</Badge>
-      {!wf.archived && <Badge tone={authTone}>整图{auth}</Badge>}
+      {!wf.archived && <Badge tone={submissionTone}>{`提交：${submission}`}</Badge>}
       <Tip content={`点击复制当前修订编号：${wf.revision_id}（工作流 ${id}）`}>
         <button
           type="button"
@@ -742,16 +751,28 @@ function WorkflowStudio({
               {wf.paused ? <Play /> : <Pause />}
               {wf.paused ? "恢复调度" : "暂停调度"}
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={authorize.pending}
-              onClick={() => (wf.authorized ? runAuthorize(false) : setConfirmState("authorize"))}
-              className={cn(wf.authorized && "border-ok/30 text-ok-fg")}
-            >
-              {wf.authorized ? <ShieldOff /> : <ShieldCheck />}
-              {wf.authorized ? "撤销提交授权" : "授权提交"}
-            </Button>
+            {entryList.some((entry) => !entry.authorized) && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!canChangeSubmission}
+                onClick={() => setConfirmState("authorize-all")}
+              >
+                <ShieldCheck />
+                全部允许提交
+              </Button>
+            )}
+            {entryList.some((entry) => entry.authorized) && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!canChangeSubmission}
+                onClick={() => runAuthorize(false)}
+              >
+                <ShieldOff />
+                全部禁止提交
+              </Button>
+            )}
           </>
         )}
         {!editing && (
@@ -835,7 +856,7 @@ function WorkflowStudio({
           已归档：不按计划触发且不能编辑图。恢复工作流后可继续使用。
         </Banner>
       )}
-      <ErrorBanner error={action.error ?? authorize.error} className="mx-4 my-2" />
+      <ErrorBanner error={action.error ?? authorization.error} className="mx-4 my-2" />
     </>
   );
 
@@ -845,7 +866,7 @@ function WorkflowStudio({
         open={form === "rename"}
         onOpenChange={(open) => !open && setForm(undefined)}
         title="重命名工作流"
-        description="仅修改显示名称，不会产生新修订，也不影响现有调度或提交授权。"
+        description="仅修改显示名称，不会产生新修订，也不影响现有调度或入口的提交许可。"
         submitLabel="保存名称"
         initial={wf.name}
         action={(name) => api.renameWorkflow(id, name)}
@@ -858,7 +879,7 @@ function WorkflowStudio({
         open={form === "copy"}
         onOpenChange={(open) => !open && setForm(undefined)}
         title="复制为新工作流"
-        description="副本会复制当前修订的节点图与触发设置，但默认未授权提交且不继承轮次历史。"
+        description="副本会复制当前修订的节点图与触发设置；所有入口默认暂停且禁止提交，不继承轮次历史。"
         submitLabel="创建副本"
         initial={`${wf.name} 副本`}
         action={(name) => api.copyWorkflow(id, name)}
@@ -879,20 +900,14 @@ function WorkflowStudio({
         onConfirm={() => runAction("archive")}
       />
       <ConfirmDialog
-        open={confirmState === "authorize"}
+        open={confirmState === "authorize-all" || !!confirmEntry}
         onOpenChange={(open) => !open && setConfirmState(undefined)}
         tone="warn"
-        title={`授权「${wf.name}」提交原单？`}
-        description="授权整图提交后，已同时获得入口授权的新轮次可生成交易计划，其中自动提交节点会直接发送原单。"
-        details={
-          <div className="space-y-1">
-            <div>工作流：<b className="font-semibold">{wf.name}</b>（<span className="font-mono">{shortId(id, "W-")}</span>）</div>
-            <div>当前修订：<span className="font-mono">{shortId(wf.revision_id, "r-")}</span></div>
-          </div>
-        }
-        confirmLabel="确认授权"
-        pending={authorize.pending}
-        onConfirm={() => runAuthorize(true)}
+        title={confirmEntry ? `允许入口「${confirmEntry.name}」提交？` : `允许「${wf.name}」的全部入口提交？`}
+        description={`${confirmEntry ? "此入口" : "此工作流的所有入口"}后续触发的轮次可生成交易计划；自动提交节点可直接发送原单，人工确认节点仍需确认。此操作不会恢复已暂停的调度或入口。`}
+        confirmLabel="确认允许提交"
+        pending={authorization.pending}
+        onConfirm={() => runAuthorize(true, confirmEntry)}
       />
     </>
   );
@@ -911,8 +926,6 @@ function WorkflowStudio({
     );
   }
 
-  const entryList = entries.data?.items ?? [];
-
   return (
     <>
       <Studio>
@@ -924,6 +937,11 @@ function WorkflowStudio({
             wf={wf}
             entries={entries}
             entryList={entryList}
+            canChangeSubmission={canChangeSubmission}
+            onSubmissionChange={(entry, next) => {
+              if (next) setConfirmState(entry);
+              else void runAuthorize(false, entry);
+            }}
             onOpenEdit={() => go(id, undefined, true)}
             onRun={(run) => {
               runs.refresh();
@@ -1126,12 +1144,16 @@ function EntryDock({
   wf,
   entries,
   entryList,
+  canChangeSubmission,
+  onSubmissionChange,
   onOpenEdit,
   onRun,
 }: {
   wf: Workflow;
   entries: ReturnType<typeof usePoll<Page<EntryOverview>>>;
   entryList: EntryOverview[];
+  canChangeSubmission: boolean;
+  onSubmissionChange: (entry: EntryOverview, next: boolean) => void;
   onOpenEdit: () => void;
   onRun: (run: Run) => void;
 }) {
@@ -1172,6 +1194,8 @@ function EntryDock({
                   wf={wf}
                   entry={entry}
                   refresh={entries.refresh}
+                  canChangeSubmission={canChangeSubmission}
+                  onSubmissionChange={(next) => onSubmissionChange(entry, next)}
                   onRun={onRun}
                   className="w-[min(460px,46vw)] min-w-[390px] flex-none"
                 />
@@ -1241,6 +1265,8 @@ function EntryDock({
                   wf={wf}
                   entry={entry}
                   refresh={entries.refresh}
+                  canChangeSubmission={canChangeSubmission}
+                  onSubmissionChange={(next) => onSubmissionChange(entry, next)}
                   onRun={onRun}
                 />
               ))}
@@ -1264,16 +1290,17 @@ function EntryDock({
   );
 }
 
-function EntryCard({ wf, entry, refresh, onRun, className }: {
+function EntryCard({ wf, entry, refresh, canChangeSubmission, onSubmissionChange, onRun, className }: {
   wf: Workflow;
   entry: EntryOverview;
   refresh: () => void;
+  canChangeSubmission: boolean;
+  onSubmissionChange: (next: boolean) => void;
   onRun: (run: Run) => void;
   className?: string;
 }) {
   const id = wf.workflow_id;
   const action = useAction(api.entryAction);
-  const authorization = useAction(api.authorizeEntry);
   const storageKey = `workbench.trigger.${JSON.stringify([id, entry.entry_id])}`;
   const [original, setOriginal] = useState<{ key: string; revision: string } | null>(() => {
     const saved = sessionStorage.getItem(storageKey);
@@ -1300,14 +1327,6 @@ function EntryCard({ wf, entry, refresh, onRun, className }: {
   const busyRunId = trigger.error?.problem.current_run_id;
   const [expanded, setExpanded] = useState(false);
   const [skipDrawerOpen, setSkipDrawerOpen] = useState(false);
-  const [confirmAuth, setConfirmAuth] = useState(false);
-
-  const runAuthorize = async (next: boolean) => {
-    if (await authorization.run(id, entry.entry_id, next)) {
-      refresh();
-      toast.success(next ? "已授权入口提交" : "已撤销入口授权", entry.name);
-    }
-  };
 
   const canRun = !trigger.pending && (!!original || (!wf.archived && !wf.paused && !entry.paused));
 
@@ -1326,7 +1345,6 @@ function EntryCard({ wf, entry, refresh, onRun, className }: {
             <KindIcon kind="trigger" className="size-5 rounded" />
             <strong className="min-w-0 truncate text-xs font-semibold">{entry.name}</strong>
             <Badge tone={entry.paused ? "warn" : "ok"} dot>{entry.paused ? "已暂停" : "可运行"}</Badge>
-            <Badge tone={entry.authorized ? "ok" : "mute"}>{entry.authorized ? "已授权" : "未授权"}</Badge>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pl-[26px] text-2xs text-muted-foreground">
             <span>{scheduleText(entry.schedule)}</span>
@@ -1381,15 +1399,16 @@ function EntryCard({ wf, entry, refresh, onRun, className }: {
             {entry.paused ? <Play /> : <Pause />}
             {entry.paused ? "恢复入口" : "暂停入口"}
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className={cn("h-7 px-2", entry.authorized && "border-ok/30 text-ok-fg")}
-            disabled={wf.archived || authorization.pending}
-            onClick={() => (entry.authorized ? runAuthorize(false) : setConfirmAuth(true))}
-          >
-            {entry.authorized ? "撤销入口授权" : "授权入口提交"}
-          </Button>
+          <Label className="gap-1.5 whitespace-nowrap text-2xs text-muted-foreground">
+            <Switch
+              size="sm"
+              aria-label="允许提交"
+              checked={entry.authorized}
+              disabled={wf.archived || !canChangeSubmission}
+              onCheckedChange={onSubmissionChange}
+            />
+            {entry.authorized ? "允许提交" : "禁止提交"}
+          </Label>
           <Button
             size="sm"
             variant="secondary"
@@ -1418,24 +1437,7 @@ function EntryCard({ wf, entry, refresh, onRun, className }: {
       </Collapsible>
       {original && !trigger.pending && <p className="mt-1.5 text-2xs text-faint">原修订 {original.revision}</p>}
       {busyRunId && <Button size="sm" className="mt-1.5" onClick={() => go(id, busyRunId)}>查看活动轮次</Button>}
-      <ErrorBanner error={action.error ?? authorization.error ?? trigger.error} className="mt-2" />
-
-      <ConfirmDialog
-        open={confirmAuth}
-        onOpenChange={setConfirmAuth}
-        tone="warn"
-        title={`授权入口「${entry.name}」提交原单？`}
-        description="整图已授权时，此入口后续轮次的自动提交节点可直接发送原单，人工确认节点会生成待确认计划。"
-        details={
-          <div className="space-y-1">
-            <div>触发入口：<b className="font-semibold">{entry.name}</b></div>
-            <div>整图授权状态：{wf.authorized ? "已授权提交（生效后可自动提交）" : "未授权（需同时授权整图才会提交）"}</div>
-          </div>
-        }
-        confirmLabel="确认授权"
-        pending={authorization.pending}
-        onConfirm={() => runAuthorize(true)}
-      />
+      <ErrorBanner error={action.error ?? trigger.error} className="mt-2" />
 
       <Sheet open={skipDrawerOpen} onOpenChange={setSkipDrawerOpen}>
         <SheetContent className="w-[min(560px,85vw)]">

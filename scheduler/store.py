@@ -82,6 +82,21 @@ def workflow(tx: Connection, wid: str) -> Workflow:
     return one(tx, Workflow, "SELECT data FROM wf_workflows WHERE id=?", (wid,))
 
 
+WORKFLOW_SUMMARY_DATA = (
+    "json_set(w.data, '$.authorized', json(CASE WHEN "
+    "EXISTS (SELECT 1 FROM wf_entries e WHERE e.workflow=w.id) AND NOT EXISTS "
+    "(SELECT 1 FROM wf_entries e WHERE e.workflow=w.id AND e.authorized=0) "
+    "THEN 'true' ELSE 'false' END))"
+)
+
+
+def workflow_summary(tx: Connection, wid: str) -> Workflow:
+    """
+    读取对外状态；提交许可汇总为非空且所有入口均允许。
+    """
+    return one(tx, Workflow, f"SELECT {WORKFLOW_SUMMARY_DATA} FROM wf_workflows w WHERE w.id=?", (wid,))
+
+
 def revision(tx: Connection, wid: str, rid: str) -> Revision:
     """
     读取属于指定图的不可变修订。缺失和无法解析分别返回可定位的拒绝原因。
@@ -174,7 +189,7 @@ class SubmissionGate:
             "WHERE r.id=? AND r.workflow=?",
             (run_id, workflow_id),
         ).fetchone()
-        if entry is None or not w.authorized or not entry[1] or not entry[2]:
+        if entry is None or not entry[1] or not entry[2]:
             raise Rejected(Problem("unauthorized", "本轮未获提交授权", workflow_id, entry_id=r.entry_id))
         if entry[0]:
             raise Rejected(Problem("paused", "入口已暂停", workflow_id, entry_id=r.entry_id))

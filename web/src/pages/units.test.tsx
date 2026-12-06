@@ -67,10 +67,19 @@ it("分开展示账户实测与本地推算，普通读取只发出 GET", async 
 
   render(<UnitsPage />);
   expect(await screen.findByText("实测可用现金")).toBeInTheDocument();
-  expect((await screen.findByText("推算可用现金")).parentElement).toHaveTextContent("—");
-  expect(await screen.findByText(/活动覆盖.*2026-12-03.*2026-12-04/)).toBeInTheDocument();
-  expect(screen.getByText(/现金证据不可用/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "查看账户推算持仓" }));
+  const projectedCashCell = (await screen.findByText("推算可用现金")).closest("div.min-w-0");
+  expect(projectedCashCell).toHaveTextContent("—");
+  expect(screen.queryByText(/2026-12-03 至 2026-12-04/)).not.toBeInTheDocument();
+  expect(await screen.findByText(/本地推算受限/)).toBeInTheDocument();
+  expect(screen.getByText(/现金 · 现金证据不可用/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "查看推算基准详情" }));
+  expect(await screen.findByText("2026-12-03 至 2026-12-04")).toBeInTheDocument();
+  expect(screen.getByText("本地费用规则")).toBeInTheDocument();
+
+  const projectedHoldingsBtn = screen.getByRole("button", { name: "查看账户推算持仓" });
+  expect(projectedHoldingsBtn).toHaveTextContent("1只");
+  fireEvent.click(projectedHoldingsBtn);
   expect(await screen.findByText("600519")).toBeInTheDocument();
 });
 

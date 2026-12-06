@@ -167,7 +167,6 @@ class Scene:
         self.call("PUT", path + "/authorization", {"authorized": True})
         for entry in entries:
             self.call("POST", f"{path}/entries/{entry}/resume")
-            self.call("PUT", f"{path}/entries/{entry}/authorization", {"authorized": True})
         return w["workflow_id"], rev["revision_id"]
 
     def run(self, w, rev, wait=True, *, entry="entry"):

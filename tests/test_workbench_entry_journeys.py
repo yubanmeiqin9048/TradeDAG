@@ -310,43 +310,6 @@ def test_formula_save_fixes_all_current_entries_and_preserves_old_run_and_plan(t
         assert not s.window.commands
 
 
-@pytest.mark.parametrize("automatic", [False, True])
-def test_authorized_workflow_only_calculates_unpermitted_entry_trades(tmp_path: Path, automatic: bool):
-    with Scene(tmp_path / "live").open() as s:
-        unit = s.setup_unit("买入观察", 6000)
-        w = s.call("POST", "workflows", {"name": "买入分析"})
-        path = f"workflows/{w['workflow_id']}"
-        graph = {
-            "nodes": [
-                node(
-                    "entry",
-                    {
-                        "kind": "trigger",
-                        "name": "检查",
-                        "schedule": {"mode": "daily", "at": "10:00:01"} if automatic else {"mode": "manual"},
-                    },
-                ),
-                node("source", source("auction_long")),
-                node("buy", trade(unit)),
-            ],
-            "edges": [edge("entry", "source", "start"), edge("source", "buy", "data")],
-        }
-        revision = s.call("POST", path + "/revisions", {"expected_revision_id": w["revision_id"], "graph": graph})
-        s.call("POST", path + "/resume")
-        s.call("PUT", path + "/authorization", {"authorized": True})
-        s.call("POST", path + "/entries/entry/resume")
-        if automatic:
-            _wait_for_tick(s, s.clock.at + timedelta(seconds=1))
-            (run,) = s.call("GET", path + "/runs")["items"]
-        else:
-            run = s.call("POST", path + "/entries/entry/runs", {"revision_id": revision["revision_id"]})
-        s.wait_run(run["run_id"])
-        result = next(r for r in s.call("GET", f"runs/{run['run_id']}/results")["items"] if r["node_id"] == "buy")
-        assert (result["status"], result["total"]) == ("succeeded", 2)
-        assert result["submission_problem"]["code"] == "unauthorized"
-        assert s.call("GET", "plans")["total"] == 0 and not s.window.commands
-
-
 def _wait_for_tick(s: Scene, at: datetime) -> None:
     s.clock.at = at
     s.wake_scheduler()

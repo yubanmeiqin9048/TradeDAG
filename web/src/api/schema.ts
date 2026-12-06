@@ -4304,7 +4304,7 @@ export interface components {
         };
         /**
          * Workflow
-         * @description 当前保存身份及控制状态；暂停、授权和归档分别表达。
+         * @description 当前保存身份及控制状态；整图提交许可只是入口状态汇总。
          */
         Workflow: {
             /** Workflow Id */
@@ -4315,7 +4315,10 @@ export interface components {
             revision_id: string;
             /** Paused */
             paused: boolean;
-            /** Authorized */
+            /**
+             * Authorized
+             * @description 是否至少有一个入口且所有入口均允许提交；仅用于汇总
+             */
             authorized: boolean;
             /** Archived */
             archived: boolean;

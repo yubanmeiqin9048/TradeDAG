@@ -88,7 +88,7 @@ class WorkflowService(WorkflowCommands):
             raise Rejected(
                 Problem("busy", "入口已有活动轮次", workflow_id, entry_id=entry_id, current_run_id=active[0])
             )
-        return self._new_round(tx, w, entry_id, trigger_id, bool(w.authorized and entry[1]))
+        return self._new_round(tx, w, entry_id, trigger_id, bool(entry[1]))
 
     def _start(self, runner: Round) -> None:
         rid = runner.run.run_id
@@ -258,9 +258,7 @@ class WorkflowService(WorkflowCommands):
             # 固定公式和修订按保存校验不会失败；仍局部撤回整轮，避免连累同秒其他入口。
             tx.execute("SAVEPOINT entry_admission")
             try:
-                runner = self._new_round(
-                    tx, w, eid, identity(), bool(w.authorized and authorized), scheduled_at=at, accepted_at=actual
-                )
+                runner = self._new_round(tx, w, eid, identity(), bool(authorized), scheduled_at=at, accepted_at=actual)
             except Rejected as exc:
                 tx.execute("ROLLBACK TO entry_admission")
                 tx.execute("RELEASE entry_admission")

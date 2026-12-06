@@ -142,7 +142,7 @@ def test_restart_keeps_entry_controls_and_interrupts_active_run(disk_workflow_se
         return SourceResult(s, d, "ready", (), clock.now(), snapshot_id="source-snapshot")
 
     sources.candidates.side_effect = read
-    wid, rev = _ready(svc, Graph((_node("a", "a"),), ()))
+    wid, rev = _ready(svc, Graph((_node("a", "a"),), ()), authorized=True)
     svc.trigger(wid, "entry", rev, "before")
     assert entered.wait(2)
     svc.tick(now + timedelta(seconds=10))
@@ -158,6 +158,8 @@ def test_restart_keeps_entry_controls_and_interrupts_active_run(disk_workflow_se
         reopened.tick(clock.now() + timedelta(seconds=1))
         (old,) = reopened.list_runs(wid).items
         assert old.status == "interrupted" and not reopened.get_workflow(wid).paused
+        (entry,) = reopened.list_entries(wid).items
+        assert not entry.paused and not entry.authorized
         clock.now.return_value = now + timedelta(seconds=50)
         reopened.tick(clock.now())
         assert reopened.list_runs(wid).total == 1

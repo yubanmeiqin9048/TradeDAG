@@ -174,14 +174,66 @@ function entryControl(id: string): EntryOverview {
   };
 }
 
-it("总览读取全部入口分页", async () => {
+it("总览按全部入口分页显示提交许可，部分允许时可批量允许或禁止", async () => {
   historyPage();
+  const items = [entryControl("首页入口"), { ...entryControl("第二页入口"), authorized: true }];
   vi.mocked(api.entries).mockImplementation(async (_, query) => ({
-    items: [entryControl(query?.offset ? "第二页入口" : "首页入口")], total: 2, refreshed_at: NOW,
+    items: [items[query?.offset ?? 0]], total: items.length, refreshed_at: NOW,
   }));
   render(<WorkflowsPage />);
-  expect(await screen.findByRole("region", {name: "第二页入口"})).toBeInTheDocument();
-  expect(screen.getByRole("region", {name: "首页入口"})).toBeInTheDocument();
+  expect(await screen.findByText("提交：部分允许")).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "第二页入口" })).toHaveTextContent("允许提交");
+  expect(screen.getByRole("region", { name: "首页入口" })).toHaveTextContent("禁止提交");
+  expect(screen.getByRole("button", { name: "全部允许提交" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "全部禁止提交" })).toBeEnabled();
+});
+
+it("批量允许需确认，两种批量操作都会立即同步入口开关与工作流状态", async () => {
+  historyPage();
+  let items = [entryControl("甲"), { ...entryControl("乙"), authorized: true }];
+  const workflow = {
+    workflow_id: "wf-1", name: "两轮历史", revision_id: "rev-2", paused: false, archived: false, authorized: false,
+  };
+  vi.mocked(api.workflows).mockImplementation(async () => ({ items: [workflow], total: 1, refreshed_at: NOW }));
+  vi.mocked(api.entries).mockImplementation(async () => ({ items, total: items.length, refreshed_at: NOW }));
+  const authorize = vi.spyOn(api, "authorizeWorkflow").mockImplementation(async (_, authorized) => {
+    items = items.map((entry) => ({ ...entry, authorized }));
+    workflow.authorized = authorized;
+    return workflow;
+  });
+  const authorizeEntry = vi.spyOn(api, "authorizeEntry");
+  render(<WorkflowsPage />);
+  await screen.findByText("提交：部分允许");
+  const switches = screen.getAllByRole("switch", { name: "允许提交" });
+  const allowAll = screen.getByRole("button", { name: "全部允许提交" });
+  fireEvent.click(allowAll);
+  const dialog = within(await screen.findByRole("alertdialog"));
+  expect(dialog.getByText("允许「两轮历史」的全部入口提交？")).toBeInTheDocument();
+  expect(dialog.getByText(/自动提交节点可直接发送原单/)).toBeInTheDocument();
+  fireEvent.click(dialog.getByRole("button", { name: "取消" }));
+  expect(authorize).not.toHaveBeenCalled();
+
+  fireEvent.click(allowAll);
+  const workflowReads = vi.mocked(api.workflows).mock.calls.length;
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "确认允许提交" }));
+  expect(await screen.findByText("提交：全允许")).toBeInTheDocument();
+  expect(authorize).toHaveBeenCalledWith("wf-1", true);
+  expect(vi.mocked(api.workflows).mock.calls.length).toBeGreaterThan(workflowReads);
+  switches.forEach((permission) => expect(permission).toBeChecked());
+
+  fireEvent.click(screen.getByRole("button", { name: "全部禁止提交" }));
+  expect(await screen.findByText("提交：全禁止")).toBeInTheDocument();
+  expect(authorize).toHaveBeenCalledWith("wf-1", false);
+  expect(authorizeEntry).not.toHaveBeenCalled();
+  switches.forEach((permission) => expect(permission).not.toBeChecked());
+});
+
+it("空图显示全禁止，但不能批量变更提交许可", async () => {
+  historyPage();
+  render(<WorkflowsPage />);
+  expect(await screen.findByText("提交：全禁止")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "全部允许提交" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "全部禁止提交" })).not.toBeInTheDocument();
 });
 
 it("入口甲结果未知时，入口乙成功及修订切换后仍按甲原身份重试", async () => {
@@ -677,7 +729,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   fireEvent.click(savedImpactBtn);
   const impact = within(await screen.findByRole("region", {name: "已保存的入口影响"}));
   expect(impact.getByText(/开盘检查/)).toBeInTheDocument();
-  expect(impact.getByText(/暂停且未授权/)).toBeInTheDocument();
+  expect(impact.getByText(/暂停且禁止提交/)).toBeInTheDocument();
   expect(confirm).not.toHaveBeenCalled();
   const entryId=control[0].entry_id;
   expect(rev.graph.edges).toMatchObject([{kind:"start",source_node_id:entryId,target_node_id:"src"}]);
@@ -686,19 +738,26 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   expect(row.getByText(/每 45 秒/)).toBeInTheDocument();
   expect(row.getByText(/13:01:05/)).toBeInTheDocument();
   expect(row.getByRole("button",{name:"立即运行"})).toBeDisabled();
-  fireEvent.click(row.getByRole("button", { name: "授权入口提交" }));
+  const permission = row.getByRole("switch", { name: "允许提交" });
+  expect(permission).not.toBeChecked();
+  fireEvent.click(permission);
   const authDialog = await screen.findByRole("alertdialog");
-  expect(authDialog).toHaveTextContent("开盘检查");
+  expect(authDialog).toHaveTextContent("允许入口「开盘检查」提交？");
+  expect(authDialog).toHaveTextContent("自动提交节点可直接发送原单");
   expect(confirm).not.toHaveBeenCalled();
   fireEvent.click(within(authDialog).getByRole("button", { name: "取消" }));
   expect(authorize).not.toHaveBeenCalled();
-  fireEvent.click(row.getByRole("button", { name: "授权入口提交" }));
-  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "确认授权" }));
-  await waitFor(() => expect(authorize).toHaveBeenCalledWith("graph", entryId, true));
-  expect(await row.findByRole("button", { name: "撤销入口授权" })).toBeEnabled();
+  expect(permission).not.toBeChecked();
+  fireEvent.click(permission);
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "确认允许提交" }));
+  expect(await screen.findByText("提交：全允许")).toBeInTheDocument();
+  expect(authorize).toHaveBeenCalledWith("graph", entryId, true);
+  expect(permission).toBeChecked();
   expect(row.getByRole("button", { name: "立即运行" })).toBeDisabled();
-  fireEvent.click(row.getByRole("button", { name: "撤销入口授权" }));
-  await waitFor(() => expect(authorize).toHaveBeenCalledWith("graph", entryId, false));
+  fireEvent.click(permission);
+  expect(await screen.findByText("提交：全禁止")).toBeInTheDocument();
+  expect(authorize).toHaveBeenCalledWith("graph", entryId, false);
+  expect(permission).not.toBeChecked();
   fireEvent.click(row.getByRole("button",{name:"恢复入口"}));
   await waitFor(()=>expect(row.getByRole("button",{name:"立即运行"})).toBeEnabled());
   expect(row.getByText(/下次预定.*09:30:00/)).toBeInTheDocument();
@@ -744,7 +803,7 @@ it("复制入口并删除原入口时，在同一次保存前说明两者的运�
   fireEvent.click(previewBtn);
   const preview = within(await screen.findByRole("region", { name: "保存影响预览" }));
   expect(preview.getByText(/中断活动轮次并使未发送计划失效/)).toBeInTheDocument();
-  expect(preview.getByText(/暂停且未授权/)).toBeInTheDocument();
+  expect(preview.getByText(/暂停且禁止提交/)).toBeInTheDocument();
   fireEvent.click(previewBtn);
   fireEvent.click(screen.getByRole("button", { name: "保存为新修订" }));
   const savedBtn = await screen.findByRole("button", { name: /已保存 · 删 1 \/ 增 1/ });

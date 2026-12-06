@@ -12,6 +12,7 @@ import {
   Calculator,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Edit3,
   Info,
@@ -98,8 +99,22 @@ function reportReconciliation(result: Reconciliation) {
 }
 
 type Account = Awaited<ReturnType<typeof api.account>>;
+type AccountResources = Awaited<ReturnType<typeof api.accountResources>>;
+type ProjectionBasis = NonNullable<AccountResources["baseline"]>;
 type Unassigned = Awaited<ReturnType<typeof api.unassigned>>;
 type Poll<T> = { data: T | undefined; error: ApiError | undefined; loading: boolean; refresh: () => void };
+
+const RESOURCE_ISSUE_SCOPES = {
+  all: "全部资源",
+  cash: "现金",
+  holdings: "持仓",
+  security: "证券",
+} as const;
+
+function formatResourceIssue(issue: AccountResources["issues"][number]): string {
+  const scope = issue.security ? `${issue.security.market}${issue.security.code}` : RESOURCE_ISSUE_SCOPES[issue.scope];
+  return `${scope} · ${issue.reason}`;
+}
 
 /** 左侧列表里「未分配资产」条目的选中值。 */
 const UNASSIGNED = "__unassigned__";
@@ -702,11 +717,15 @@ function AccountStrip({
     account.error && account.error.problem.code !== "not_found" ? account.error.problem.message : "尚无账户快照";
   const hasUnassignedCash = isPositiveDecimal(u?.cash);
   const hasUnassignedHoldings = (u?.holdings.length ?? 0) > 0;
+  const projectedHoldingsUnknown =
+    projected?.issues.some((issue) => issue.scope === "all" || issue.scope === "holdings") ?? false;
+  const projectedHoldingsCount =
+    projected && !projectedHoldingsUnknown ? String(projected.holdings.length) : undefined;
 
   return (
     <Card className="flex-none overflow-hidden">
       <div className="flex items-stretch">
-        <div className="grid min-w-0 flex-1 grid-cols-6 [&>*]:px-3 [&>*]:py-3 [&>*+*]:border-l [&>*+*]:border-border-soft">
+        <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1.25fr)_minmax(0,1.15fr)_minmax(0,0.78fr)_minmax(0,1.25fr)_minmax(0,0.82fr)_minmax(0,1.05fr)_minmax(0,0.78fr)] [&>*]:px-3 [&>*]:py-3 [&>*+*]:border-l [&>*+*]:border-border-soft">
           <Figure
             label="实测可用现金"
             value={a ? yuan(a.available_cash) : "—"}
@@ -727,10 +746,82 @@ function AccountStrip({
           />
           <Figure
             label="推算可用现金"
+            labelAside={basis && <ProjectionBasisPopover basis={basis} />}
             value={yuan(projected?.available_cash)}
             unit={projected?.available_cash != null ? "元" : undefined}
             loading={resources.loading && !projected}
           />
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                disabled={!projected}
+                aria-label="查看账户推算持仓"
+                className="group min-w-0 text-left transition-colors hover:bg-overlay/[.025] disabled:cursor-default disabled:hover:bg-transparent"
+              >
+                <Figure
+                  label="推算持仓"
+                  labelAside={
+                    projected && (
+                      <ChevronDown className="size-3 flex-none text-faint transition-colors group-hover:text-foreground" />
+                    )
+                  }
+                  value={projectedHoldingsCount ?? "—"}
+                  unit={projectedHoldingsCount != null ? "只" : undefined}
+                  loading={resources.loading && !projected}
+                />
+              </button>
+            </PopoverTrigger>
+            {projected && (
+              <PopoverContent align="start" className="w-80 p-3.5 text-2xs">
+                <div className="flex items-center justify-between gap-2 pb-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-semibold text-foreground">账户推算持仓</span>
+                    {!projectedHoldingsUnknown && <Count value={projected.holdings.length} />}
+                  </div>
+                  <span className="text-2xs text-faint">本地费用规则</span>
+                </div>
+                <div className="max-h-64 overflow-y-auto border-t border-border-soft pt-2">
+                  {projected.holdings.length ? (
+                    <table className="w-full text-right">
+                      <thead>
+                        <tr className="text-2xs font-medium text-faint">
+                          <th className="pb-1.5 text-left font-medium">证券</th>
+                          <th className="pb-1.5 font-medium">持有（股）</th>
+                          <th className="pb-1.5 font-medium">可卖（股）</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border-soft">
+                        {projected.holdings.map((holding) => (
+                          <tr key={`${holding.security.market}${holding.security.code}`}>
+                            <td className="py-1.5 text-left">
+                              <Sec m={holding.security.market} c={holding.security.code} />
+                            </td>
+                            <td className="py-1.5 font-mono text-body">
+                              {holding.shares != null ? shares(holding.shares) : "—"}
+                            </td>
+                            <td className="py-1.5 font-mono text-body">
+                              {holding.sellable_shares != null ? shares(holding.sellable_shares) : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : projectedHoldingsUnknown ? (
+                    <p className="py-2 text-warn-fg">推算持仓未知</p>
+                  ) : (
+                    <p className="py-2 text-faint">当前无持仓</p>
+                  )}
+                </div>
+                {basis && (
+                  <p className="mt-2 border-t border-border-soft pt-2 text-2xs text-faint">
+                    基准实测 {beijingDateTime(basis.snapshot_received_at)} · 覆盖 {basis.covered_from} 至{" "}
+                    {basis.covered_through}
+                  </p>
+                )}
+              </PopoverContent>
+            )}
+          </Popover>
           <button
             type="button"
             onClick={onViewUnassigned}
@@ -806,43 +897,13 @@ function AccountStrip({
       </div>
 
       {refresh.error && <ErrorBanner error={refresh.error} className="mx-[18px] mb-3" />}
-      {projected && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border-soft px-[18px] py-2 text-xs text-faint">
-          {basis && (
-            <>
-              <span>基准实测于 {beijingDateTime(basis.snapshot_received_at)}</span>
-              <span>核对于 {beijingDateTime(basis.checked_at)}</span>
-              <span>活动覆盖 {basis.covered_from} 至 {basis.covered_through}</span>
-              <span>推算采用本地费用规则</span>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button size="sm" variant="secondary" aria-label="查看账户推算持仓">推算持仓</Button>
-                </PopoverTrigger>
-                <PopoverContent align="end" className="max-h-72 w-72 overflow-auto p-3 text-xs">
-                  {projected.holdings.length ? (
-                    <table className="w-full text-right">
-                      <thead><tr><th className="text-left">证券</th><th>持有股数</th><th>可卖股数</th></tr></thead>
-                      <tbody>
-                        {projected.holdings.map((holding) => (
-                          <tr key={`${holding.security.market}${holding.security.code}`}>
-                            <td className="text-left">{holding.security.code}</td>
-                            <td>{holding.shares ?? "—"}</td>
-                            <td>{holding.sellable_shares ?? "—"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  ) : projected.issues.some((issue) => issue.scope === "all" || issue.scope === "holdings") ? "推算持仓未知" : "无持仓"}
-                </PopoverContent>
-              </Popover>
-            </>
-          )}
-          {projected.issues.map((issue) => (
-            <span className="text-warn-fg" key={`${issue.scope}:${issue.security?.market ?? ""}:${issue.security?.code ?? ""}`}>
-              {issue.security ? `${issue.security.market}${issue.security.code}` : { all: "全部资源", cash: "现金", holdings: "持仓", security: "证券" }[issue.scope]}：{issue.reason}
-            </span>
-          ))}
-        </div>
+      {!!projected?.issues.length && (
+        <Banner tone="warn" variant="strip" className="border-t border-b-0 border-warn/25 px-[18px] py-2">
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="font-semibold">本地推算受限</span>
+            <span className="text-body">{projected.issues.map(formatResourceIssue).join("；")}</span>
+          </div>
+        </Banner>
       )}
 
       {latestCheck && !latestCheck.complete && (
@@ -887,6 +948,48 @@ function AccountStrip({
         </Banner>
       )}
     </Card>
+  );
+}
+
+/** 本地推算基准浮层，保留基准实测、核对时间、活动覆盖范围与费用口径。 */
+function ProjectionBasisPopover({ basis }: { basis: ProjectionBasis }) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label="查看推算基准详情"
+          className="grid size-4 flex-none place-items-center rounded text-faint transition-colors hover:bg-overlay/5 hover:text-foreground"
+        >
+          <Info className="size-3" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-72 p-3.5 text-2xs">
+        <div className="flex items-center justify-between gap-2 pb-2">
+          <span className="text-xs font-semibold text-foreground">本地推算基准</span>
+        </div>
+        <dl className="flex flex-col gap-1.5 border-t border-border-soft pt-2.5 text-muted-foreground">
+          <div className="flex items-center justify-between gap-2">
+            <dt className="text-faint">基准实测</dt>
+            <dd className="font-mono text-body">{beijingDateTime(basis.snapshot_received_at)}</dd>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <dt className="text-faint">核对时间</dt>
+            <dd className="font-mono text-body">{beijingDateTime(basis.checked_at)}</dd>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <dt className="text-faint">活动覆盖</dt>
+            <dd className="font-mono text-body">
+              {basis.covered_from} 至 {basis.covered_through}
+            </dd>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <dt className="text-faint">费用口径</dt>
+            <dd className="text-body">本地费用规则</dd>
+          </div>
+        </dl>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -2689,12 +2792,14 @@ function Field({ label, className, children }: { label: string; className?: stri
 
 function Figure({
   label,
+  labelAside,
   value,
   unit,
   loading,
   emphasis,
 }: {
   label: string;
+  labelAside?: ReactNode;
   value: string;
   unit?: string;
   loading?: boolean;
@@ -2702,7 +2807,10 @@ function Figure({
 }) {
   return (
     <div className="min-w-0">
-      <span className="block text-2xs text-faint">{label}</span>
+      <div className="flex h-4 items-center gap-1 text-2xs text-faint">
+        <span className="truncate">{label}</span>
+        {labelAside}
+      </div>
       {loading ? (
         <Skeleton className="mt-1 h-5 w-24" />
       ) : (

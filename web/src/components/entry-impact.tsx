@@ -9,8 +9,8 @@ import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 const EFFECT = {
-  created: "新增入口，暂停且未授权",
-  updated: "下一轮生效，保留暂停和提交授权状态",
+  created: "新增入口，默认暂停且禁止提交",
+  updated: "下一轮生效，保留暂停状态和提交许可",
   deleted: "删除入口，中断活动轮次并使未发送计划失效，原单继续核对",
 };
 
