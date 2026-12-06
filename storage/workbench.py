@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 from .account_state import initialize_account_state
 from .workbench_revisions import ChangeTopic, track_changes
 
-CONFIG_FORMAT = "trading.workbench.config/2"
+CONFIG_FORMAT = "trading.workbench.config/3"
 BACKUP_FORMAT = "trading.workbench.backup/1"
 DATABASE_NAME = "workbench.sqlite3"
 CONFIG_NAME = "workbench.json"
@@ -81,7 +81,8 @@ class WorkbenchDatabase:
                 {
                     "format": CONFIG_FORMAT,
                     "store_id": str(store_id),
-                    "terminal": {"plugin_id": "xiadan", "values": {"path": "", "account_id": ""}},
+                    "plugins": {},
+                    "capabilities": {},
                 },
                 config,
             )

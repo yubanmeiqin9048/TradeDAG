@@ -1,12 +1,12 @@
 """
-宿主提供的截止时间与发送许可，驱动在实际发送点调用 before_send。
+宿主提供的截止时间与发送许可，终端能力实现须在实际发送点调用 before_send。
 """
 
 from collections.abc import Callable
 from threading import Lock
 
+from ..plugin import Clock
 from .models import TerminalCall
-from .plugin import Clock
 
 
 class BeforeSendError(RuntimeError):
@@ -48,7 +48,7 @@ class CommandContext:
 
     def check(self) -> None:
         """
-        发送前检查截止时间、核心停止信号及终端关闭状态。
+        发送前检查截止时间、核心停止信号及会话关闭状态。
         """
         if self.remaining() <= 0 or (self.call.stop is not None and self.call.stop.is_set()) or not self.guard():
             raise BeforeSendError("截止时间已到或已停止，尚未发送。")

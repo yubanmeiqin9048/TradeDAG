@@ -11,29 +11,28 @@ from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 
-from app.terminal_api.context import AccountIdentityError, BeforeSendError
-from app.terminal_api.models import (
+from app.plugin_api.terminal import (
+    AccountEvidence,
+    AccountIdentityError,
+    ActivityEvidence,
+    BeforeSendError,
     Exchange,
     ExternalOrderReference,
+    OrderRequest,
     OrderStatus,
+    QueryEvidence,
+    ReconciliationEvidence,
     SendEvidence,
     SendStatus,
     Side,
     TerminalCall,
+    TerminalSession,
 )
-from app.terminal_api.models import (
+from app.plugin_api.terminal import (
     OrderEvidence as TerminalOrderEvidence,
 )
-from app.terminal_api.models import (
+from app.plugin_api.terminal import (
     Security as TerminalSecurity,
-)
-from app.terminal_api.plugin import (
-    AccountEvidence,
-    ActivityEvidence,
-    OrderRequest,
-    QueryEvidence,
-    ReconciliationEvidence,
-    TerminalSession,
 )
 from contracts.common import Clock, Problem, Rejected, Security
 from contracts.execution import Fill, Order, OrderEvidence, Plan

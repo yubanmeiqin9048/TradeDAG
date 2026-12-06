@@ -14,16 +14,18 @@ from typing import Any, cast
 
 import httpx2
 
-from app.terminal_api.context import CommandContext
-from app.terminal_api.models import ExternalOrderReference, FillEvidence, OrderStatus, SendEvidence
-from app.terminal_api.plugin import (
+from app.plugin_api import ConfigValue, PluginContext
+from app.plugin_api.terminal import (
     AccountEvidence,
     ActivityEvidence,
-    Clock,
-    ConfigValue,
+    CommandContext,
+    ExternalOrderReference,
+    FillEvidence,
     OrderFreeze,
     OrderRequest,
+    OrderStatus,
     QueryEvidence,
+    SendEvidence,
 )
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_workbench_journeys import Scene, source, trade
@@ -43,8 +45,8 @@ class TrackingScene(Scene):
         self.freezes: tuple[OrderFreeze, ...] = ()
 
         class RecordingPlugin(OfflinePlugin):
-            def __init__(plugin, config: dict[str, ConfigValue], clock: Clock) -> None:
-                super().__init__(config, clock, control=self.window)
+            def __init__(plugin, config: dict[str, ConfigValue], context: PluginContext) -> None:
+                super().__init__(config, context, control=self.window)
 
             def activity(plugin, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
                 self.activity_reads.append(plugin.clock.now())

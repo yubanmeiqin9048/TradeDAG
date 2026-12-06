@@ -216,7 +216,7 @@ class TerminalField(Form):
 
     key: str = Field(description="配置字段身份")
     label: str = Field(description="显示名称")
-    kind: Literal["text", "path", "integer", "boolean", "choice"] = Field(description="通用控件类型")
+    kind: Literal["text", "path", "integer", "boolean", "choice", "secret"] = Field(description="通用控件类型")
     description: str = Field(description="填写说明")
     required: bool = Field(description="是否必填")
     choices: tuple[str, ...] = Field(description="可选文本值，仅用于 choice")

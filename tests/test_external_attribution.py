@@ -8,7 +8,7 @@ from decimal import Decimal as D
 
 import pytest
 
-from app.terminal_api.models import Exchange, ExternalOrderReference, FillEvidence, Security, Side
+from app.plugin_api.terminal import Exchange, ExternalOrderReference, FillEvidence, Security, Side
 from contracts.common import Rejected
 from contracts.ledger import AccountHolding
 from tests.test_workbench_ledger import (

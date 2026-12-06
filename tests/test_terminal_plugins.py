@@ -1,5 +1,5 @@
 """
-通过插件、执行和账本服务验证当前配置恢复、未知委托与预占保留。
+通过插件管理器、执行和账本服务验证当前配置恢复、未知委托与预占保留。
 """
 
 from collections.abc import Generator
@@ -9,12 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from app.terminal_plugins import TerminalPlugins
+from app.plugin_api import ConfigValue, PluginContext
+from app.plugins import PluginManager
+from app.terminal_bridge import TerminalBridge
 from contracts.execution import Batch
 from contracts.ledger import UnitConfig
 from execution_rules import WorkbenchExecution
 from execution_rules.collection import AccountCollection
-from management.workbench_forms import TerminalConfiguration
+from execution_rules.terminal import WorkbenchTerminal
 from portfolio import WorkbenchLedger
 from storage.workbench import WorkbenchDatabase
 from storage.workbench_settings import Settings
@@ -26,13 +28,16 @@ from tests.test_workbench_ledger import RULE, allocate
 @contextmanager
 def _services(
     scene: Scene, control: Control, *, available: bool = True
-) -> Generator[tuple[TerminalPlugins, WorkbenchLedger, WorkbenchExecution, AccountCollection]]:
+) -> Generator[tuple[TerminalBridge, WorkbenchLedger, WorkbenchExecution, AccountCollection]]:
     class Plugin(OfflinePlugin):
-        def __init__(self, config, clock):
-            super().__init__(config, clock, control=control)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=control)
 
     assert isinstance(scene.db, WorkbenchDatabase)
-    plugins = TerminalPlugins(Settings(scene.db), scene.db, scene.clock, plugins=(Plugin,) if available else ())
+    settings = Settings(scene.db)
+    manager = PluginManager(settings, scene.clock, plugins=(Plugin,) if available else ())
+    terminal = WorkbenchTerminal(scene.db, scene.clock)
+    bridge = TerminalBridge(manager, terminal, settings)
     try:
         ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
         execution = WorkbenchExecution(
@@ -40,18 +45,19 @@ def _services(
             scene.gate,
             ledger,
             scene.market,
-            plugins.terminal,
+            terminal,
             scene.clock,
             submission_resources=ledger.account_resources,
             account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
         )
-        collection = AccountCollection(execution, ledger, plugins.terminal)
+        collection = AccountCollection(execution, ledger, terminal)
         ledger.reconcile_account = collection.reconcile
         ledger.require_account_allocation = collection.require_allocation
         execution.recover()
-        yield plugins, ledger, execution, collection
+        yield bridge, ledger, execution, collection
     finally:
-        plugins.terminal.close()
+        terminal.close()
+        manager.close()
 
 
 @pytest.fixture
@@ -62,8 +68,10 @@ def terminal_setup(tmp_path: Path) -> tuple[Scene, Control]:
     scene = Scene(tmp_path / "db", persistent=True)
     assert isinstance(scene.db, WorkbenchDatabase)
     settings = Settings(scene.db)
-    settings.configure_terminal(
-        TerminalConfiguration(plugin_id="xiadan", values={"path": str(tmp_path / "xiadan.exe"), "account_id": "test"})
+    settings.save_plugin_and_single_selection(
+        "terminal",
+        "xiadan",
+        {"path": str(tmp_path / "xiadan.exe"), "account_id": "test"},
     )
     return scene, Control(scene.clock)
 

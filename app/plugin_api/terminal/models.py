@@ -1,13 +1,15 @@
 """
-同一绑定账户的发送、查询与标准化外部证据；回显和受理均不是成交。
+终端能力 v8 使用的外部账户、委托、成交与发送证据模型；保留原始精度，不补造缺失事实。
 """
+
+from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Protocol
+from typing import Literal, Protocol
 
 
 class Exchange(StrEnum):
@@ -37,6 +39,9 @@ class Security:
 
     exchange: Exchange
     code: str
+
+
+type ResourceScope = Literal["cash"] | Security
 
 
 @dataclass(frozen=True)
@@ -167,3 +172,94 @@ class OrderEvidence:
     status: OrderStatus = OrderStatus.UNKNOWN
     cancelled_quantity: int = 0
     resource_rejected: bool = False
+
+
+@dataclass(frozen=True)
+class OrderRequest:
+    """
+    固定限价委托；数量为股、价格为元，不含调用方计划或单元身份。
+    """
+
+    account_id: str
+    order_date: date
+    security: Security
+    side: Side
+    limit_price: Decimal
+    quantity: int
+
+
+@dataclass(frozen=True)
+class OrderFreeze:
+    """
+    终端逐单冻结事实；资金为元，数量为股，尚未关联本地委托。
+    """
+
+    order: OrderEvidence
+    cash: Decimal
+    quantity: int
+
+
+@dataclass(frozen=True)
+class AccountEvidence:
+    """
+    同一已核验账户快照；现金读取失败时两个金额同时为空，持仓或冻结未知时对应字段为空。
+    """
+
+    account_id: str
+    observed_at: datetime
+    available_cash: Decimal | None
+    frozen_cash: Decimal | None
+    positions: tuple[AccountPosition, ...] | None
+    freezes: tuple[OrderFreeze, ...] | None
+
+
+@dataclass(frozen=True)
+class QueryEvidence:
+    """
+    精确外部身份的查询；late_send 是同一不透明请求标识的迟到发送回报。
+
+    :param not_found: 已完整核验原委托日的查询范围且无匹配委托；未查、读取失败或覆盖不明不能置真。
+    """
+
+    order: OrderEvidence | None = None
+    fills: tuple[FillEvidence, ...] = ()
+    late_send: SendEvidence | None = None
+    not_found: bool = False
+
+
+@dataclass(frozen=True)
+class ActivityEvidence:
+    """
+    全账户委托成交及连续覆盖范围（含首尾日期）。只有完整证据可以推进恢复进度。
+
+    :param observed_at: 取得本份活动的带时区时间。
+    :param complete: 请求区间内委托、成交均已证实完整。
+    :param reason: 覆盖无法证实时面向用户的脱敏原因。
+    :param freezes: 当日逐单冻结；空元组表示已核实无冻结，空值表示不可核验。
+    :param current: 历史覆盖失败时可提供独立核验的单日证据，仅供精确匹配当日原单。
+    """
+
+    account_id: str
+    start_date: date
+    end_date: date
+    observed_at: datetime
+    orders: tuple[OrderEvidence, ...]
+    fills: tuple[FillEvidence, ...]
+    complete: bool
+    reason: str | None = None
+    freezes: tuple[OrderFreeze, ...] | None = None
+    current: ActivityEvidence | None = None
+
+
+@dataclass(frozen=True)
+class ReconciliationEvidence:
+    """
+    同一串行调用中的独立活动和资产证据；任一读取失败时保留另一项，身份失配须抛错。
+
+    :param activity_error: 活动读取失败的中文脱敏原因，不含账户、路径、配置值或原始响应；
+        表达可重试的读取失败，区别于覆盖不完整或证据矛盾。
+    """
+
+    activity: ActivityEvidence | None
+    account: AccountEvidence | None
+    activity_error: str | None = None

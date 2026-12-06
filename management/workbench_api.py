@@ -14,7 +14,7 @@ from typing import Any
 from fastapi import FastAPI
 from starlette.routing import BaseRoute
 
-from app.terminal_plugins import TerminalPlugins
+from app.terminal_bridge import TerminalBridge
 from contracts.common import Clock
 from contracts.data import MarketData, Sources
 from contracts.ledger import AccountReconciliation
@@ -74,7 +74,7 @@ def create_app(
     backups: Backups,
     calendar: XshgCalendar,
     clock: Clock,
-    terminal: TerminalPlugins,
+    terminal: TerminalBridge,
     feed: ChangeFeed,
     active_connections: dict[ConnectionId, tuple[str, str]],
     observation: Callable[[ConnectionId], tuple[datetime, bool] | None],
