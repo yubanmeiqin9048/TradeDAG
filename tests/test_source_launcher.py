@@ -93,7 +93,7 @@ print(json.dumps(results, ensure_ascii=False))
 
 def test_source_launcher_checks_existing_venv_and_forwards_data_directory(tmp_path: Path) -> None:
     """
-    同一启动脚本探针共用一次虚拟环境创建，分别使用独立临时数据与配置目录验证缺环境、缺依赖与退出码转发。
+    共用一次虚拟环境创建，使用独立临时目录验证缺环境、缺运行依赖及没有 httpx2 时的退出码转发。
     """
     source = tmp_path / "source checkout"
     source.mkdir()
@@ -135,9 +135,10 @@ def test_source_launcher_checks_existing_venv_and_forwards_data_directory(tmp_pa
     assert not missing_deps_dir.exists()
 
     packages = sysconfig.get_path("purelib")
-    project_dependencies = Path("Lib/site-packages/project-test.pth")
+    site_packages = venv / "Lib" / "site-packages"
     dependency_path = f"import site; site.addsitedir({packages!r})\n"
-    (venv / project_dependencies).write_text(dependency_path, encoding="utf-8")
+    (site_packages / "project-test.pth").write_text(dependency_path, encoding="utf-8")
+    (site_packages / "httpx2.py").write_text('raise ModuleNotFoundError("未安装 httpx2")\n', encoding="utf-8")
 
     for exit_code in (0, 17):
         ready, ready_dir = launch(f"exit-{exit_code}", exit_code=exit_code)

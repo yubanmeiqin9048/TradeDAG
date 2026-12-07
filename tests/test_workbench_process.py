@@ -32,12 +32,12 @@ from threading import Thread
 
 import uvicorn
 
-class WithoutTerminalPackages(importlib.abc.MetaPathFinder):
+class WithoutOptionalPackages(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname.split('.')[0] in {'trading_terminal_api', 'trading_terminal_xiadan', 'pywinauto'}:
-            raise ImportError('未安装可选终端包')
+        if fullname.split('.')[0] in {'httpx2', 'trading_terminal_api', 'trading_terminal_xiadan', 'pywinauto'}:
+            raise ModuleNotFoundError('未安装可选依赖')
 
-sys.meta_path.insert(0, WithoutTerminalPackages())
+sys.meta_path.insert(0, WithoutOptionalPackages())
 from main import main
 run_server = uvicorn.Server.run
 

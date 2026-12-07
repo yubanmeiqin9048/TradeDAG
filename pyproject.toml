@@ -12,13 +12,12 @@ dependencies = [
   "fastapi>=0.115,<1",
   "pydantic>=2.12,<3",
   "uvicorn>=0.34,<1",
-  "httpx2>=2.17,<3",
   "exchange-calendars>=4.13.3,<5",
   "tzdata>=2025.1",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.3", "pytest-xdist>=3.6", "ruff>=0.11", "ty>=0.0.1"]
+dev = ["httpx2>=2.17,<3", "pytest>=8.3", "pytest-xdist>=3.6", "ruff>=0.11", "ty>=0.0.1"]
 
 [tool.setuptools]
 py-modules = []
