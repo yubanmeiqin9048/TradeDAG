@@ -457,3 +457,226 @@ it("能力选择或插件配置改回本次启动状态后，顶部需要重启�
     expect(screen.queryByText(/需要重启工作台后才会生效/)).not.toBeInTheDocument();
   });
 });
+
+it("迟到的旧 GET /plugins 响应不会覆盖已保存的能力选择或后续草稿", async () => {
+  let sourcesCap: CapabilitySummaryView = {
+    capability_id: "sources",
+    name: "选股来源",
+    api_version: 1,
+    selection: "multiple",
+    active_selection: ["combo"],
+    configured_selection: ["combo"],
+    restart_required: false,
+    plugin_state: "available",
+    service_state: "available",
+    checked_at: "2026-12-05T02:10:00Z",
+    reason: null,
+  };
+  let globalRestart = false;
+  let pluginsGetCount = 0;
+  let resolveStalePluginsGet: ((res: Response) => void) | null = null;
+  const staleSnapshot: PluginsOverview = {
+    plugins: [makeComboPlugin(), makeUnselectedPlugin()],
+    capabilities: [{ ...sourcesCap }],
+    restart_required: false,
+    directory_error: null,
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/plugins/capabilities/sources") && options?.method === "PUT") {
+        const body = JSON.parse(String(options.body)) as { plugin_ids: string[] };
+        sourcesCap = {
+          ...sourcesCap,
+          configured_selection: body.plugin_ids,
+          restart_required: true,
+        };
+        globalRestart = true;
+        return Promise.resolve(new Response(JSON.stringify(sourcesCap)));
+      }
+      if (path.endsWith("/plugins/combo/config")) {
+        return Promise.resolve(new Response(JSON.stringify(makeComboConfig())));
+      }
+      if (path.endsWith("/plugins")) {
+        pluginsGetCount += 1;
+        if (pluginsGetCount === 2) {
+          return new Promise<Response>((resolve) => {
+            resolveStalePluginsGet = resolve;
+          });
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              plugins: [makeComboPlugin(), makeUnselectedPlugin()],
+              capabilities: [sourcesCap],
+              restart_required: globalRestart,
+              directory_error: null,
+            } satisfies PluginsOverview),
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify([])));
+    }),
+  );
+
+  renderPluginsPage();
+
+  const sourcesSection = within(await screen.findByRole("region", { name: "选股来源能力选用" }));
+  fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+  await waitFor(() => expect(resolveStalePluginsGet).not.toBeNull());
+
+  fireEvent.click(sourcesSection.getByRole("checkbox", { name: /备用选股插件/ }));
+  fireEvent.click(sourcesSection.getByRole("button", { name: "保存选用" }));
+  await within(screen.getByRole("region", { name: "选股来源能力选用" })).findByText(
+    /全能接入插件.*备用选股插件/,
+  );
+
+  fireEvent.click(sourcesSection.getByRole("button", { name: "清空已选" }));
+  expect(sourcesSection.getByText("当前为空选择（不启用任何插件）")).toBeInTheDocument();
+
+  resolveStalePluginsGet!(new Response(JSON.stringify(staleSnapshot)));
+  await waitFor(() => expect(pluginsGetCount).toBeGreaterThanOrEqual(3));
+
+  const after = within(screen.getByRole("region", { name: "选股来源能力选用" }));
+  expect(after.getByText(/全能接入插件.*备用选股插件/)).toBeInTheDocument();
+  expect(after.getByText("当前为空选择（不启用任何插件）")).toBeInTheDocument();
+  expect(after.getByRole("button", { name: "保存选用" })).toBeEnabled();
+});
+
+it("迟到的旧 GET /plugins/{id}/config 响应不会覆盖已保存配置、已清空凭据或后续输入草稿", async () => {
+  const overview: PluginsOverview = {
+    plugins: [makeComboPlugin()],
+    capabilities: [],
+    restart_required: false,
+    directory_error: null,
+  };
+  let config = makeComboConfig();
+  const staleConfigSnapshot = makeComboConfig();
+  let configGetCount = 0;
+  let resolveStaleConfigGet: ((res: Response) => void) | null = null;
+  let resolveFreshConfigGet: ((res: Response) => void) | null = null;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/plugins/combo/config") && options?.method === "PUT") {
+        const body = JSON.parse(String(options.body));
+        config = {
+          ...config,
+          values: { ...config.values, ...body.values },
+          restart_required: true,
+        };
+        return Promise.resolve(new Response(JSON.stringify(config)));
+      }
+      if (path.endsWith("/plugins/combo/secrets/api_token") && options?.method === "DELETE") {
+        config = { ...config, secrets: { api_token: false }, restart_required: true };
+        return Promise.resolve(new Response(JSON.stringify(config)));
+      }
+      if (path.endsWith("/plugins/combo/config")) {
+        configGetCount += 1;
+        if (configGetCount === 2) {
+          return new Promise<Response>((resolve) => {
+            resolveStaleConfigGet = resolve;
+          });
+        }
+        if (configGetCount === 3) {
+          return new Promise<Response>((resolve) => {
+            resolveFreshConfigGet = resolve;
+          });
+        }
+        return Promise.resolve(new Response(JSON.stringify(config)));
+      }
+      if (path.endsWith("/plugins")) {
+        return Promise.resolve(new Response(JSON.stringify(overview)));
+      }
+      return Promise.resolve(new Response(JSON.stringify([])));
+    }),
+  );
+
+  renderPluginsPage();
+
+  const endpointInput = await screen.findByLabelText("服务地址");
+  fireEvent.change(endpointInput, { target: { value: "https://saved-first.invalid" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  await waitFor(() => expect(resolveStaleConfigGet).not.toBeNull());
+
+  fireEvent.click(screen.getByRole("button", { name: "清空凭据" }));
+  expect(await screen.findByText("清空「访问令牌」凭据？")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "确认清空" }));
+  expect(await screen.findByText("未设置")).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText("服务地址"), { target: { value: "https://draft-after-save.invalid" } });
+
+  resolveStaleConfigGet!(new Response(JSON.stringify(staleConfigSnapshot)));
+  await waitFor(() => expect(resolveFreshConfigGet).not.toBeNull());
+
+  expect(screen.getByLabelText("服务地址")).toHaveValue("https://draft-after-save.invalid");
+  expect(screen.getByText("未设置")).toBeInTheDocument();
+
+  resolveFreshConfigGet!(new Response(JSON.stringify(config)));
+  await waitFor(() => expect(screen.getByLabelText("服务地址")).toHaveValue("https://draft-after-save.invalid"));
+  expect(screen.getByText("未设置")).toBeInTheDocument();
+});
+
+it("零字段插件磁盘配置损坏（invalid_config）时展示修复提示并允许保存空配置", async () => {
+  const zeroPlugin: PluginView = {
+    plugin_id: "zero_plugin",
+    name: "零字段插件",
+    version: "1.0.0",
+    framework_version: 1,
+    state: "invalid_config",
+    reason: "插件配置无效或不完整，请检查配置后重启",
+    dependencies: [],
+    configurable: true,
+    capabilities: [
+      { capability_id: "sources", declared_version: 1, state: "unavailable", selected: true, reason: "插件配置无效" },
+    ],
+  };
+  let overview: PluginsOverview = {
+    plugins: [zeroPlugin],
+    capabilities: [],
+    restart_required: false,
+    directory_error: null,
+  };
+  let zeroConfig: PluginConfigView = {
+    plugin_id: "zero_plugin",
+    name: "零字段插件",
+    fields: [],
+    values: {},
+    secrets: {},
+    restart_required: false,
+  };
+  const savedBodies: unknown[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/plugins/zero_plugin/config") && options?.method === "PUT") {
+        savedBodies.push(JSON.parse(String(options.body)));
+        zeroConfig = { ...zeroConfig, restart_required: true };
+        overview = { ...overview, restart_required: true };
+        return new Response(JSON.stringify(zeroConfig));
+      }
+      if (path.endsWith("/plugins/zero_plugin/config")) {
+        return new Response(JSON.stringify(zeroConfig));
+      }
+      if (path.endsWith("/plugins")) {
+        return new Response(JSON.stringify(overview));
+      }
+      return new Response(JSON.stringify([]));
+    }),
+  );
+
+  renderPluginsPage();
+
+  const saveButton = await screen.findByRole("button", { name: "保存配置" });
+  expect(saveButton).toBeEnabled();
+  fireEvent.click(saveButton);
+
+  await waitFor(() => expect(savedBodies).toEqual([{ values: {} }]));
+  expect(await screen.findByText(/需要重启工作台后才会生效/)).toBeInTheDocument();
+});

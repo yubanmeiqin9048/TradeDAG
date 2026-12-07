@@ -996,29 +996,26 @@ def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(tmp_pa
         def close(self) -> None:
             return None
 
+    entered_clear_store = Event()
+
+    class _ObservedSettings(Settings):
+        def remove_plugin_config_key(self, plugin_id: str, key: str) -> bool:
+            entered_clear_store.set()
+            return super().remove_plugin_config_key(plugin_id, key)
+
     db = WorkbenchDatabase.initialize(tmp_path / "live")
-    settings = Settings(db)
+    settings = _ObservedSettings(db)
     manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(_RacePlugin,))
     try:
         manager.save_plugin_config("race_auth", {"host": "https://a.invalid", "token": "TOP_SECRET"})
         pause_enabled.set()
 
-        clear_started = Event()
-        clear_done = Event()
-
-        def run_clear() -> None:
-            clear_started.set()
-            try:
-                manager.clear_plugin_secret("race_auth", "token")
-            finally:
-                clear_done.set()
-
         with ThreadPoolExecutor(max_workers=2) as pool:
             save_future = pool.submit(manager.save_plugin_config, "race_auth", {"host": "https://b.invalid"})
             assert entered_validate.wait(timeout=5.0)
-            clear_future = pool.submit(run_clear)
-            assert clear_started.wait(timeout=5.0)
-            clear_done.wait(timeout=0.05)
+            clear_future = pool.submit(manager.clear_plugin_secret, "race_auth", "token")
+            assert entered_clear_store.wait(timeout=5.0)
+            assert not clear_future.done()
             proceed_validate.set()
             save_future.result(timeout=5.0)
             clear_future.result(timeout=5.0)
@@ -1157,5 +1154,54 @@ class Plugin(Plugin):
         assert by_id["exit_on_fields"].state == "load_failed"
         assert "CANARY_EXIT_FIELDS" not in (by_id["exit_on_fields"].reason or "")
         assert by_id["good"].state == "unselected"
+    finally:
+        manager.close()
+
+
+@pytest.mark.parametrize(("corrupt_bool", "repaired_bool"), [(1, True), (0, False)])
+def test_repairing_boolean_from_corrupt_int_marks_restart_required(
+    tmp_path: Path, corrupt_bool: int, repaired_bool: bool
+) -> None:
+    class _BoolPlugin(Plugin):
+        plugin_id = "bool_cfg"
+        name = "布尔配置插件"
+        version = "1.0.0"
+        framework_version = FRAMEWORK_VERSION
+        capabilities: ClassVar[dict[str, int]] = {"alpha": 1}
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return (ConfigField("enabled", "启用", "boolean", "布尔开关", default=True),)
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            return None
+
+        def capability(self, capability_id: str) -> object | None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    db = WorkbenchDatabase.initialize(tmp_path / "live")
+    config_path = db.directory / CONFIG_NAME
+    doc = json.loads(config_path.read_text(encoding="utf-8"))
+    doc["capabilities"] = {"alpha": "bool_cfg"}
+    doc["plugins"] = {"bool_cfg": {"enabled": corrupt_bool}}
+    config_path.write_text(json.dumps(doc), encoding="utf-8")
+
+    manager = PluginManager(Settings(db), SystemClock(), capabilities=_registry(), plugins=(_BoolPlugin,))
+    try:
+        record = manager.record("bool_cfg")
+        assert record is not None and record.state == "invalid_config"
+        assert manager.plugin_restart_required("bool_cfg") is False
+        assert manager.capability_restart_required("alpha") is False
+
+        manager.save_plugin_config("bool_cfg", {"enabled": repaired_bool})
+        assert manager.plugin_restart_required("bool_cfg") is True
+        assert manager.capability_restart_required("alpha") is True
     finally:
         manager.close()

@@ -65,7 +65,7 @@ class _DemoTerminal(TerminalCapability):
 
     def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
         """
-        此示例仅用于离线验证。真实驱动通过 context.before_send(dispatch) 同步提交原生命令。
+        此示例仅用于离线验证。真实驱动必须通过 `context.before_send(dispatch, verify_identity=verify)` 同步提交原生命令，在发送窗口身份核验与宿主二次许可复查通过后再执行发送，禁止内部重试。
         """
         return SendEvidence(SendStatus.NOT_SENT, None, "开发示例不发送委托")
 
@@ -77,7 +77,7 @@ class _DemoTerminal(TerminalCapability):
 
     def cancel(self, request: OrderRequest, reference: ExternalOrderReference, context: CommandContext) -> SendEvidence:
         """
-        示例不撤单；真实驱动同样须在发送点申请许可。
+        示例不撤单；真实驱动同样必须通过 `context.before_send(dispatch, verify_identity=verify)` 完成发送窗口身份核验与宿主二次许可复查后再提交原生撤单。
         """
         return SendEvidence(SendStatus.NOT_SENT, reference, "开发示例不发送撤单")
 

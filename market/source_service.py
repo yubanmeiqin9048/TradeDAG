@@ -246,11 +246,20 @@ class SourcePublicationService:
                     self._observation = (now, health)
                 self._active = None
                 future.set_result((state, source_end))
-        except Exception:  # noqa: BLE001 — 后台边界隔离存储与读取异常，脱敏唤醒全部等待方。
+        except (Exception, SystemExit):  # noqa: BLE001 — 后台边界隔离存储、读取异常与 SystemExit，脱敏唤醒全部等待方。
             with self._lock:
                 self._observation = (self.clock.now(), False)
                 self._active = None
-                future.set_exception(Rejected(Problem("read_failed", "来源进度无法读取或保存。")))
+                if not future.done():
+                    future.set_exception(Rejected(Problem("read_failed", "来源进度无法读取或保存。")))
+        finally:
+            if not future.done():
+                with self._lock:
+                    self._observation = (self.clock.now(), False)
+                    if self._active is not None and self._active[1] is future:
+                        self._active = None
+                    if not future.done():
+                        future.set_exception(Rejected(Problem("read_failed", "来源进度无法读取或保存。")))
 
     def _apply(
         self,
