@@ -1,5 +1,7 @@
 {
     "git.scanRepositories": [
-        "plugins/xiadan"
+        "plugins/xiadan",
+        "plugins/gushi",
+        "plugins/eltdx"
     ]
 }

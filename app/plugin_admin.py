@@ -1,5 +1,5 @@
 """
-通用插件管理桥接层：将宿主 `PluginManager` 能力与插件快照转换为管理接口视图，保持管理层不直接依赖插件加载器。
+通用插件管理接口：提供插件配置、能力选择和状态视图。
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any, Literal
 
+from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import CapabilitySpec, PluginManager, PluginRecord
 from contracts.common import Problem, Rejected
 from management.workbench_forms import (
@@ -19,7 +20,6 @@ from management.workbench_forms import (
     PluginConfigView,
     PluginsOverview,
     PluginView,
-    ServiceStatus,
     SingleCapabilitySelection,
 )
 
@@ -33,7 +33,7 @@ class _CapabilityCopy:
 
 
 _CAPABILITY_COPY: dict[str, _CapabilityCopy] = {
-    "terminal": _CapabilityCopy(
+    TERMINAL_CAPABILITY_ID: _CapabilityCopy(
         unselected="未选择终端插件，请在插件页面选择兼容终端插件并重启",
         restart="终端配置已保存，请重启工作台后连接",
         unknown="请人工启动并登录终端，再点击连接",
@@ -196,21 +196,12 @@ class PluginAdmin:
             directory_error=self.manager.directory_error,
         )
 
-    def capability_status(self, service: Literal["sources", "market", "terminal"]) -> ServiceStatus | None:
+    def capability_summary(self, capability_id: str) -> CapabilitySummaryView | None:
         """
-        按能力汇总服务可用性；当该能力尚未注册到插件框架时返回 None，由调用方决定回退。
+        返回指定能力的选择、插件启动状态和外部读取状态；能力未注册时返回 None。
         """
-        spec = self.manager.capabilities.get(service)
-        if spec is None:
-            return None
-        summary = self._capability_summary(spec)
-        return ServiceStatus(
-            service=service,
-            state=summary.service_state,
-            checked_at=summary.checked_at,
-            reason=summary.reason,
-            plugin_state=summary.plugin_state,
-        )
+        spec = self.manager.capabilities.get(capability_id)
+        return self._capability_summary(spec) if spec is not None else None
 
     def config_view(self, plugin_id: str) -> PluginConfigView:
         """

@@ -772,11 +772,12 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
             assert rows[cap_id]["state"] == "unknown"
             assert rows[cap_id]["checked_at"] is None
 
-        assert http.post("terminal/connect").status_code == 200
+        connected = http.post("terminal/connect")
+        assert connected.status_code == 200
         rows = {row["service"]: row for row in http.post("status/refresh").json()}
         assert rows["terminal"]["plugin_state"] == "available"
         assert rows["terminal"]["state"] == "available"
-        assert rows["terminal"]["checked_at"] is not None
+        assert rows["terminal"]["checked_at"] == connected.json()["checked_at"] is not None
 
         fail_terminal_read = True
         assert http.post("terminal/connect").status_code == 503
@@ -784,6 +785,11 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
         assert rows["terminal"]["plugin_state"] == "available"
         assert rows["terminal"]["state"] == "failed"
         assert rows["terminal"]["checked_at"] is not None
+        terminal = http.get("terminal").json()
+        assert terminal["session_ready"] is True
+        assert {key: terminal[key] for key in ("state", "reason", "checked_at")} == {
+            key: rows["terminal"][key] for key in ("state", "reason", "checked_at")
+        }
 
         plugins = {item["plugin_id"]: item for item in http.get("plugins").json()["plugins"]}
         assert plugins["xiadan"]["state"] == "available"

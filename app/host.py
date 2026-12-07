@@ -18,8 +18,8 @@ from app.plugin_admin import PluginAdmin
 from app.plugin_api import Plugin, SystemClock
 from app.plugin_api.market import MARKET_CAPABILITY_ID
 from app.plugin_api.sources import SOURCES_CAPABILITY_ID
+from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import CapabilityRegistry, PluginManager
-from app.terminal_bridge import TerminalBridge
 from app.workbench import assemble
 from contracts.common import Clock, Rejected
 from execution_rules.store import initialize_schema as execution_schema
@@ -136,16 +136,14 @@ def open_workbench(
         else:
             market = MarketService(clock, reader=None, source="")
             stack.callback(market.drain)
-        terminal = WorkbenchTerminal(db, clock)
-        terminal_bridge = TerminalBridge(plugin_manager, terminal)
-        stack.callback(terminal.close)
+        terminal = WorkbenchTerminal(db, clock, plugin_manager.single_capability(TERMINAL_CAPABILITY_ID))
 
         def capability_observation(capability_id: str) -> tuple[datetime, bool] | None:
-            if capability_id == "sources":
+            if capability_id == SOURCES_CAPABILITY_ID:
                 return sources.observation
-            if capability_id == "market":
+            if capability_id == MARKET_CAPABILITY_ID:
                 return market.observation
-            if capability_id == "terminal":
+            if capability_id == TERMINAL_CAPABILITY_ID:
                 return terminal.observation
             return None
 
@@ -270,7 +268,6 @@ def open_workbench(
             backups=Backups(db, settings),
             calendar=market,
             clock=clock,
-            terminal=terminal_bridge,
             plugins=PluginAdmin(plugin_manager, capability_observation),
             feed=feed,
             worker_status=worker_status,

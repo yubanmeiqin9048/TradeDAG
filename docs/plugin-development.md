@@ -85,7 +85,8 @@
 ### 终端接入能力（`terminal` v8）
 
 - 能力标识：`TERMINAL_CAPABILITY_ID = "terminal"`，接口主版本：`8`（单选）。
-- 插件通过 `Plugin.capability("terminal")` 返回 `app.plugin_api.terminal.TerminalCapability` 子类实例；插件容器与终端能力对象分离，资源关闭统一由 `Plugin.close()` 承担，不退出用户的交易终端程序。
+- 插件通过 `Plugin.capability("terminal")` 返回 `app.plugin_api.terminal.TerminalCapability` 子类实例。插件管理器创建并排空受管会话，宿主在构造 `WorkbenchTerminal` 时传入该会话。插件资源由 `Plugin.close()` 释放，用户的交易终端程序继续运行。
+- 插件页面、状态栏和系统页的终端运行区使用同一份终端能力汇总。终端运行区同时显示本次启动生效的插件和会话就绪状态，连接前检查是否有待重启生效的选择或配置。
 - 交易职责与数据保留遵循 [ADR-0001](adr/0001-extract-terminal-access.md)，按需采集策略遵循 [ADR-0010](adr/0010-demand-driven-account-collection.md)。
 
 #### 发送许可时序与事务边界

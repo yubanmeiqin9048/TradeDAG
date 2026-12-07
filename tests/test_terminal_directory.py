@@ -8,9 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.host import open_workbench
+from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import PluginManager
-from app.terminal_bridge import TerminalBridge
-from execution_rules.terminal import WorkbenchTerminal
 from storage.workbench import WorkbenchDatabase
 from storage.workbench_settings import Settings
 from tests.test_workbench_execution import Clock
@@ -104,19 +103,16 @@ def test_broken_source_is_isolated_without_leaking_import_error(tmp_path: Path, 
     directory = source_plugin(tmp_path, change)
     db = WorkbenchDatabase.initialize(tmp_path / "data")
     settings = Settings(db)
+    settings.set_single_selection(TERMINAL_CAPABILITY_ID, "demo")
     clock = Clock()
     manager = PluginManager(settings, clock, directory=directory)
-    terminal = WorkbenchTerminal(db, clock)
-    bridge = TerminalBridge(manager, terminal)
     try:
         record = manager.records()[0]
         assert (
             record.state in ("load_failed", "incompatible") or record.capabilities["terminal"].state == "incompatible"
         )
         assert "private-configuration" not in (record.reason or "")
-        view = bridge.view()
-        assert "private-configuration" not in view.model_dump_json()
-        assert view.state == "limited" and not view.session_ready
+        assert "private-configuration" not in (record.capabilities[TERMINAL_CAPABILITY_ID].reason or "")
+        assert manager.single_capability(TERMINAL_CAPABILITY_ID) is None
     finally:
-        terminal.close()
         manager.close()

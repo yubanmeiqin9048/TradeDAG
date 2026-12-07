@@ -14,7 +14,6 @@ from fastapi import FastAPI
 from starlette.routing import BaseRoute
 
 from app.plugin_admin import PluginAdmin
-from app.terminal_bridge import TerminalBridge
 from contracts.common import Clock
 from contracts.data import MarketData, Sources
 from contracts.ledger import AccountReconciliation
@@ -72,7 +71,6 @@ def create_app(
     backups: Backups,
     calendar: XshgCalendar,
     clock: Clock,
-    terminal: TerminalBridge,
     plugins: PluginAdmin,
     feed: ChangeFeed,
     worker_status: Callable[[], tuple[ServiceStatus, ...]],
@@ -98,7 +96,6 @@ def create_app(
         calendar=calendar,
         clock=clock,
         worker_status=worker_status,
-        terminal=terminal,
         plugins=plugins,
         reconcile=reconcile,
         on_status_change=lambda: feed.publish(("status",)),

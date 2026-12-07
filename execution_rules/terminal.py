@@ -68,7 +68,7 @@ class WorkbenchTerminal:
     同一数据库的终端适配；会话随启动固定，原生调用串行及等待期限由宿主公共会话负责。
     """
 
-    def __init__(self, uow: UnitOfWork, clock: Clock, session: TerminalSession | None = None) -> None:
+    def __init__(self, uow: UnitOfWork, clock: Clock, session: TerminalSession | None) -> None:
         self.uow, self.clock, self.session = uow, clock, session
         self.observation: tuple[datetime, bool] | None = None
         self.submission_permit: Callable[[str, Plan], None] | None = None
@@ -455,10 +455,3 @@ class WorkbenchTerminal:
         if proof.reference != ref or proof.status not in (SendStatus.ACCEPTED, SendStatus.ECHO):
             raise TimeoutError("未确认终端撤单结果")
         return self._e(order.order_id, day, ext, "accepted", "撤单请求回报不代表已撤余量")
-
-    def close(self) -> None:
-        """
-        等待在途调用退出，不关闭用户终端。
-        """
-        if self.session is not None:
-            self.session.close()

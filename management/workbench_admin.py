@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.plugin_admin import PluginAdmin
-from app.terminal_bridge import TerminalBridge
+from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from contracts.common import Clock, Page, Problem, Rejected
 from contracts.ledger import AccountReconciliation
 from management.workbench_forms import (
@@ -41,7 +41,6 @@ class AdminState:
     calendar: XshgCalendar
     clock: Clock
     worker_status: Callable[[], tuple[ServiceStatus, ...]]
-    terminal: TerminalBridge
     plugins: PluginAdmin
     reconcile: Callable[[], AccountReconciliation]
     on_status_change: Callable[[], None] = lambda: None
@@ -55,21 +54,27 @@ type AdminDep = Annotated[AdminState, Depends(_admin)]
 
 router = APIRouter(prefix="/api/workbench", tags=["P08"])
 
+UNREGISTERED_CAPABILITY_REASON = "能力尚未在当前宿主注册"
+
 
 def _capability_service_status(
     admin: AdminState,
     service: Literal["sources", "market", "terminal"],
 ) -> ServiceStatus:
-    status = admin.plugins.capability_status(service)
-    if status is not None:
-        return status
-    if service == "terminal":
-        return admin.terminal.status()
+    summary = admin.plugins.capability_summary(service)
+    if summary is not None:
+        return ServiceStatus(
+            service=service,
+            state=summary.service_state,
+            checked_at=summary.checked_at,
+            reason=summary.reason,
+            plugin_state=summary.plugin_state,
+        )
     return ServiceStatus(
         service=service,
         state="limited",
         checked_at=None,
-        reason="能力尚未在当前宿主注册",
+        reason=UNREGISTERED_CAPABILITY_REASON,
         plugin_state="unselected",
     )
 
@@ -86,7 +91,7 @@ def _collect_status(admin: AdminState) -> tuple[ServiceStatus, ...]:
         _capability_service_status(admin, "sources"),
         _capability_service_status(admin, "market"),
         calendar,
-        _capability_service_status(admin, "terminal"),
+        _capability_service_status(admin, TERMINAL_CAPABILITY_ID),
         *admin.worker_status(),
     )
 
@@ -146,7 +151,30 @@ def get_terminal(admin: AdminDep) -> TerminalRuntimeView:
     """
     读取当前终端运行态会话与核验结果；插件选择与配置在通用插件接口中管理。
     """
-    return admin.terminal.view()
+    summary = admin.plugins.capability_summary(TERMINAL_CAPABILITY_ID)
+    if summary is None:
+        return TerminalRuntimeView(
+            plugin_id=None,
+            plugin_name=None,
+            plugin_version=None,
+            session_ready=False,
+            state="limited",
+            reason=UNREGISTERED_CAPABILITY_REASON,
+            checked_at=None,
+            restart_required=False,
+        )
+    plugin_id = summary.active_selection[0] if summary.active_selection else None
+    record = admin.plugins.manager.record(plugin_id) if plugin_id is not None else None
+    return TerminalRuntimeView(
+        plugin_id=plugin_id,
+        plugin_name=record.name if record is not None else None,
+        plugin_version=record.version if record is not None else None,
+        session_ready=summary.plugin_state == "available",
+        state=summary.service_state,
+        reason=summary.reason,
+        checked_at=summary.checked_at,
+        restart_required=summary.restart_required,
+    )
 
 
 @router.post("/terminal/connect", operation_id="connect_terminal")
@@ -154,14 +182,15 @@ def connect_terminal(admin: AdminDep) -> TerminalRuntimeView:
     """
     使用当前启动会话连接或重连已登录终端，并核验原账户身份。
     """
-    admin.terminal.require_active_configuration()
+    if admin.plugins.manager.capability_restart_required(TERMINAL_CAPABILITY_ID):
+        raise Rejected(Problem("blocked", "终端配置已改变，请重启工作台后连接"))
     result = admin.reconcile()
     admin.on_status_change()
     if result.checks.identity.state != "verified":
         code = "blocked" if result.checks.identity.state == "failed" else "read_failed"
         reason = result.checks.identity.reason if code == "blocked" else result.checks.activity.reason
         raise Rejected(Problem(code, reason or "未能核验终端账户"))
-    return admin.terminal.view()
+    return get_terminal(admin)
 
 
 @router.get("/status", operation_id="get_status")

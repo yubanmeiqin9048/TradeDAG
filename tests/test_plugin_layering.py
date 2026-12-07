@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUSINESS_PACKAGES = ("factors", "execution_rules", "portfolio", "scheduler", "market")
 NON_ASSEMBLY_PACKAGES = (*BUSINESS_PACKAGES, "storage", "management", "contracts")
-FORBIDDEN_BUSINESS_PREFIXES = ("plugins", "examples", "terminals", "app.plugins", "app.host", "app.terminal_bridge")
+FORBIDDEN_BUSINESS_PREFIXES = ("plugins", "examples", "terminals", "app.plugins", "app.host")
 FORBIDDEN_PLUGIN_LOADER_NAMES = frozenset({"PluginManager", "load_plugin", "load_plugin_class", "PluginContext"})
 
 

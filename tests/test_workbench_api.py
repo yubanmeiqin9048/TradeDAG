@@ -106,7 +106,6 @@ def test_create_app_isolates_state_across_instances_while_reusing_routes() -> No
             backups=Mock(),
             calendar=Mock(),
             clock=Mock(),
-            terminal=Mock(),
             plugins=Mock(),
             feed=Mock(),
             worker_status=lambda: (),

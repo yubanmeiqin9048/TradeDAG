@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from app.plugin_api import ConfigValue, PluginContext
+from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import PluginManager
-from app.terminal_bridge import TerminalBridge
 from contracts.execution import Batch
 from contracts.ledger import UnitConfig
 from execution_rules import WorkbenchExecution
@@ -28,7 +28,7 @@ from tests.test_workbench_ledger import RULE, allocate
 @contextmanager
 def _services(
     scene: Scene, control: Control, *, available: bool = True
-) -> Generator[tuple[TerminalBridge, WorkbenchLedger, WorkbenchExecution, AccountCollection]]:
+) -> Generator[tuple[WorkbenchTerminal, WorkbenchLedger, WorkbenchExecution, AccountCollection]]:
     class Plugin(OfflinePlugin):
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=control)
@@ -36,8 +36,7 @@ def _services(
     assert isinstance(scene.db, WorkbenchDatabase)
     settings = Settings(scene.db)
     manager = PluginManager(settings, scene.clock, plugins=(Plugin,) if available else ())
-    terminal = WorkbenchTerminal(scene.db, scene.clock)
-    bridge = TerminalBridge(manager, terminal)
+    terminal = WorkbenchTerminal(scene.db, scene.clock, manager.single_capability(TERMINAL_CAPABILITY_ID))
     try:
         ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
         execution = WorkbenchExecution(
@@ -54,9 +53,8 @@ def _services(
         ledger.reconcile_account = collection.reconcile
         ledger.require_account_allocation = collection.require_allocation
         execution.recover()
-        yield bridge, ledger, execution, collection
+        yield terminal, ledger, execution, collection
     finally:
-        terminal.close()
         manager.close()
 
 
@@ -83,15 +81,14 @@ def test_configuration_reconnects_and_preserves_unit_after_restart(terminal_setu
         allocate(ledger, unit.unit_id, 2005)
         with scene.db.read() as tx:
             before = ledger.get_unit(tx, unit.unit_id)
-    with _services(scene, control) as (plugins, ledger, _, collection):
+    with _services(scene, control) as (terminal, ledger, _, collection):
         assert isinstance(scene.db, WorkbenchDatabase)
-        assert plugins.view().plugin_id == "xiadan"
-        assert plugins.view().session_ready is True
+        assert terminal.session is not None
         control.identity = lambda ctx: (_ for _ in ()).throw(RuntimeError("尚未登录"))
         assert collection.reconnect().checks.identity.state == "unverified"
         control.identity = lambda ctx: "test"
         assert collection.reconnect().complete
-        assert plugins.view().state == "available"
+        assert terminal.observation is not None and terminal.observation[1] is True
         with scene.db.read() as tx:
             assert ledger.get_unit(tx, unit.unit_id) == before
         control.identity = lambda ctx: "other"
@@ -104,7 +101,7 @@ def test_unknown_send_preserves_reservation_through_reconnect_and_missing_plugin
     已发送但无回报的原单在重连、缺插件和再次打开后仍保留占用，不重发。
     """
     scene, control = terminal_setup
-    with _services(scene, control) as (plugins, ledger, execution, collection):
+    with _services(scene, control) as (terminal, ledger, execution, collection):
         unit = ledger.create_unit(UnitConfig("原单元", 2, "equal_batch"))
         ledger.set_fee_rule(RULE)
         allocate(ledger, unit.unit_id, 6000)
@@ -125,14 +122,14 @@ def test_unknown_send_preserves_reservation_through_reconnect_and_missing_plugin
             reserves = ledger.reservations(tx, ())
         assert reserves
         assert collection.reconnect().complete
-        assert plugins.view().state == "available"
+        assert terminal.observation is not None and terminal.observation[1] is True
         assert execution.confirm_plan(plan.plan_id).order_id == order.order_id
         with scene.db.read() as tx:
             assert ledger.reservations(tx, ()) == reserves
     for available in (False, True):
-        with _services(scene, control, available=available) as (plugins, ledger, execution, collection):
+        with _services(scene, control, available=available) as (terminal, ledger, execution, collection):
             assert collection.reconnect().complete == available
-            assert plugins.view().state == ("available" if available else "limited")
+            assert (terminal.session is not None) == available
             with scene.db.read() as tx:
                 assert ledger.reservations(tx, ()) == reserves
             assert execution.get_order(order.order_id).termination == "unknown"
