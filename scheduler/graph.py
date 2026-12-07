@@ -129,7 +129,7 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
             if ins:
                 invalid("起点不能有输入", "edges", k)
             if isinstance(c, SourceNode):
-                if not c.strategy_id.strip():
+                if not c.plugin_id.strip() or not c.strategy_id.strip():
                     invalid("须选择来源策略", "source", k)
             else:
                 context = "position"

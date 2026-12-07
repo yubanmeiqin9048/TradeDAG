@@ -1,12 +1,12 @@
 """
-工作台管理表单及专用视图。业务资源直接使用 contracts，连接秘密只可写不可读。
+工作台管理表单及专用视图。业务资源直接使用 contracts，插件敏感配置只可写不可读。
 """
 
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 from contracts.common import Problem, Security, Subject
 from contracts.data import Stamp
@@ -160,94 +160,166 @@ class Unassigned(Form):
     differences: tuple[str, ...] = Field(description="待核对差异，受影响交易不得继续")
 
 
-class ConnectionSettings(Form):
-    """
-    可返回的非秘密连接设置。地址不得内嵌凭据，更新不隐式清除凭据。
-    """
-
-    endpoint: str = Field(description="不含凭据的 gushi HTTPS 根地址或 eltdx 主机:端口；eltdx 留空使用 SDK 默认主机")
-
-
-class ConnectionView(ConnectionSettings):
-    """
-    连接视图只暴露凭据是否存在。
-    """
-
-    connection_id: Literal["gushi", "eltdx"] = Field(description="连接身份")
-    credential_configured: bool = Field(description="已配置凭据，不代表真实连接通过")
-
-
-class Credential(Form):
-    """
-    仅接收秘密；禁止回显、日志记录或随业务快照传递。
-    """
-
-    secret: SecretStr = Field(description="替换此连接的必要凭据", json_schema_extra={"writeOnly": True})
-
-
 class ServiceStatus(Form):
     """
-    各服务分别展示最近证据，不以系统总门禁代替。
+    各能力或内置服务分别展示最近证据，区分插件启动状态与外部读取状态，不以系统总门禁代替。
     """
 
-    service: Literal["gushi", "eltdx", "terminal", "calendar", "scheduler", "reconciliation"] = Field(
-        description="服务身份"
+    service: Literal["sources", "market", "terminal", "calendar", "scheduler", "reconciliation"] = Field(
+        description="能力或内置服务身份"
     )
     state: Literal["available", "limited", "failed", "unknown", "idle", "open", "closed"] = Field(
-        description="可用性、空闲状态或日历判定"
+        description="外部可用性、空闲状态或日历判定"
     )
     checked_at: datetime | None = Field(description="最近检查时间；未检查为空")
     reason: str | None = Field(description="脱敏后的状态说明")
+    plugin_state: Literal["unselected", "unavailable", "partial", "available"] | None = Field(
+        default=None,
+        description="能力对应的插件加载与启动汇总状态；内置服务或尚未插件化的能力为空",
+    )
 
 
-class TerminalConfiguration(Form):
+class PluginCapabilityView(Form):
     """
-    选择一个已安装插件及其有限类型配置，不包含登录密码。
-    """
-
-    plugin_id: str = Field(description="启用的源码目录插件身份；保存后重启应用")
-    values: dict[str, StrictStr | StrictInt | StrictBool] = Field(description="插件声明的配置字段和值")
-
-
-class TerminalField(Form):
-    """
-    插件声明的通用配置字段。
+    单个插件某项声明或被选能力的兼容与启用状态。
     """
 
-    key: str = Field(description="配置字段身份")
-    label: str = Field(description="显示名称")
-    kind: Literal["text", "path", "integer", "boolean", "choice"] = Field(description="通用控件类型")
-    description: str = Field(description="填写说明")
+    capability_id: str = Field(description="能力类型标识")
+    declared_version: int | None = Field(description="插件声明的能力接口主版本；加载失败或未声明时为空")
+    state: Literal["discovered", "incompatible", "unselected", "unavailable", "available"] = Field(
+        description="该插件此项能力的兼容与启用状态"
+    )
+    selected: bool = Field(description="本次启动时是否被该能力选中")
+    reason: str | None = Field(description="脱敏后的不可用或不兼容说明")
+
+
+class PluginView(Form):
+    """
+    通用插件目录中的单个插件快照；状态仅反映加载与启动结果，不代表外部服务可达。
+    """
+
+    plugin_id: str = Field(description="源码目录声明的插件唯一标识")
+    name: str = Field(description="插件展示名称")
+    version: str | None = Field(description="插件自身版本号；无法加载或未发现时为空")
+    framework_version: int | None = Field(description="插件声明的通用框架主版本；无法加载或未发现时为空")
+    state: Literal[
+        "discovered",
+        "incompatible",
+        "unselected",
+        "load_failed",
+        "invalid_config",
+        "start_failed",
+        "available",
+        "close_failed",
+        "not_found",
+    ] = Field(description="插件加载与启动生命周期状态")
+    reason: str | None = Field(description="脱敏后的状态或失败说明")
+    dependencies: tuple[str, ...] = Field(description="插件声明的第三方依赖列表，仅作安装提示")
+    configurable: bool = Field(description="当前插件是否允许查看与保存配置")
+    capabilities: tuple[PluginCapabilityView, ...] = Field(description="插件声明或被选中的各项能力状态")
+
+
+class CapabilitySummaryView(Form):
+    """
+    宿主已注册能力的汇总状态与选择；区分插件自身启动状态与外部读取观测状态。
+    """
+
+    capability_id: str = Field(description="宿主注册的能力类型标识")
+    name: str = Field(description="能力类型中文名")
+    api_version: int = Field(description="宿主当前要求的能力接口主版本")
+    selection: Literal["single", "multiple"] = Field(description="能力选择策略：单选或多选")
+    active_selection: tuple[str, ...] = Field(description="本次启动时生效的插件标识列表；单选未选时为空列表")
+    configured_selection: tuple[str, ...] = Field(description="已保存的插件标识列表；变更将在重启后生效")
+    restart_required: bool = Field(description="该能力的选择或所选插件配置是否需要重启生效")
+    plugin_state: Literal["unselected", "unavailable", "partial", "available"] = Field(
+        description="所选插件的加载与启动汇总状态"
+    )
+    service_state: Literal["available", "limited", "failed", "unknown"] = Field(
+        description="结合插件状态与最近外部观测的综合可用状态"
+    )
+    checked_at: datetime | None = Field(description="最近外部读取或核验时刻；尚无观测时为空")
+    reason: str | None = Field(description="脱敏后的能力可用性或重启提示")
+
+
+class PluginsOverview(Form):
+    """
+    通用插件管理页的完整快照，包含全部插件、能力汇总与全局重启提示。
+    """
+
+    plugins: tuple[PluginView, ...] = Field(description="已发现或已选用的全部插件状态列表")
+    capabilities: tuple[CapabilitySummaryView, ...] = Field(description="宿主已注册能力的汇总状态与选择")
+    restart_required: bool = Field(description="是否存在需重启工作台后才生效的插件配置或能力选择变更")
+    directory_error: str | None = Field(default=None, description="读取插件目录失败时的脱敏提示；正常时为空")
+
+
+class PluginConfigFieldView(Form):
+    """
+    插件声明的单个配置字段元数据；宿主据此渲染表单控件与必填提示。
+    """
+
+    key: str = Field(description="配置字段键名")
+    label: str = Field(description="配置字段显示名称")
+    kind: Literal["text", "path", "integer", "boolean", "choice", "secret"] = Field(description="配置控件类型")
+    description: str = Field(description="配置字段填写说明")
     required: bool = Field(description="是否必填")
-    choices: tuple[str, ...] = Field(description="可选文本值，仅用于 choice")
-    default: str | int | bool | None = Field(default=None, description="未填写时采用的默认值；空表示没有默认值")
+    choices: tuple[str, ...] = Field(description="可选项列表，仅用于 choice 类型")
+    default: str | int | bool | None = Field(default=None, description="未填写时的默认值；secret 字段固定为空")
 
 
-class TerminalPluginView(Form):
+class PluginConfigView(Form):
     """
-    启动时发现的插件；不可加载的插件不阻止其他工作台功能。
-    """
-
-    plugin_id: str = Field(description="源码目录声明的插件身份")
-    name: str = Field(description="插件名称")
-    version: str | None = Field(description="插件自身版本；无法加载时为空")
-    api_version: int | None = Field(description="插件接口主版本；无法加载时为空")
-    available: bool = Field(description="接口兼容且成功加载")
-    reason: str | None = Field(description="不可用原因，不回显驱动异常")
-    fields: tuple[TerminalField, ...] = Field(description="插件配置字段")
-
-
-class TerminalView(Form):
-    """
-    已保存配置及当前运行会话状态。
+    单个插件的共享配置视图；敏感字段仅暴露是否已设置，绝不回显密文。
     """
 
-    configuration: TerminalConfiguration = Field(description="已保存的插件配置")
-    plugins: tuple[TerminalPluginView, ...] = Field(description="本次启动发现的插件")
+    plugin_id: str = Field(description="插件唯一标识")
+    name: str = Field(description="插件展示名称")
+    fields: tuple[PluginConfigFieldView, ...] = Field(description="插件声明的全部配置字段元数据")
+    values: dict[str, StrictStr | StrictInt | StrictBool] = Field(
+        description="已保存的非敏感字段当前值，已补全声明的默认值；不含 secret 字段"
+    )
+    secrets: dict[str, bool] = Field(description="各 secret 字段是否已设置的布尔状态；绝不回显密文")
+    restart_required: bool = Field(description="该插件配置或选用状态相对启动时是否已变更，需要重启后生效")
+
+
+class PluginConfigUpdate(Form):
+    """
+    更新单个插件的共享配置；未包含或留空的 secret 字段保留原已保存值。
+    """
+
+    values: dict[str, StrictStr | StrictInt | StrictBool] = Field(
+        description="按插件声明字段提交的配置键值；secret 字段留空或省略时保留原值"
+    )
+
+
+class SingleCapabilitySelection(Form):
+    """
+    单选能力的插件选择提交体；传空值表示取消选用。
+    """
+
+    plugin_id: StrictStr | None = Field(description="选用的单个插件标识；空值表示不选用")
+
+
+class MultipleCapabilitySelection(Form):
+    """
+    多选能力的插件选择提交体；传空列表表示不选用任何插件。
+    """
+
+    plugin_ids: list[StrictStr] = Field(description="选用的插件标识列表，按顺序去重保存")
+
+
+class TerminalRuntimeView(Form):
+    """
+    终端运行区所需的精简会话状态；终端插件选择与配置统一由通用插件接口管理。
+    """
+
+    plugin_id: str | None = Field(description="本次启动生效的终端插件标识；未选用时为空")
+    plugin_name: str | None = Field(description="本次启动生效的终端插件展示名称；未选用或未发现时为空")
+    plugin_version: str | None = Field(description="本次启动生效的终端插件版本号；未加载时为空")
+    session_ready: bool = Field(description="本次启动是否已建立可用终端会话，可发起连接或重连")
     state: Literal["available", "limited", "failed", "unknown"] = Field(description="最近连接核验结果")
     reason: str | None = Field(description="受限原因或操作说明")
     checked_at: datetime | None = Field(description="最近账户核验时间")
-    restart_required: bool = Field(description="保存配置与本次加载配置是否不同")
+    restart_required: bool = Field(description="已保存的终端插件选择或配置与本次启动配置是否不同")
 
 
 class Backup(Form):

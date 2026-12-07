@@ -1,0 +1,143 @@
+"""
+行情来源能力 v1 公开契约；插件自行处理分批、分页、涨跌停推算、串行与重试，返回标准数据模型。
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from datetime import datetime
+from typing import Protocol
+
+from contracts.common import Problem, Security
+from contracts.data import History, InputSpec, Quote, SecurityFacts
+
+MARKET_CAPABILITY_ID = "market"
+MARKET_API_VERSION = 1
+
+
+class StopSignal(Protocol):
+    """
+    只读停止信号；行情能力实现在等待、重试或分页前检查宿主是否已停止或本次调用已超时。
+    """
+
+    def is_set(self) -> bool:
+        """
+        返回是否应停止继续读取。
+        """
+        ...
+
+
+class MarketCapability(ABC):
+    """
+    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v1）。
+
+    仅承担原生读取，不包含交易日历、缓存或宿主新鲜度策略；
+    不承担插件级资源关闭，释放由宿主排空宿主行情服务后调用 `Plugin.close()` 完成。
+    """
+
+    @abstractmethod
+    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
+        """
+        读取单只证券的实时报价与盘口，价格单位元、数量单位股，缺失不补零。
+
+        :param security: 目标沪深普通 A 股身份。
+        :param deadline: 本次读取的绝对截止时点。
+        :param stop: 可选协作停止信号。
+        :return: 保留独立报价与盘口采集依据的 Quote。
+        :raises Rejected: 读取超时、证券缺失或上游失败时抛出。
+        """
+        ...
+
+    @abstractmethod
+    def quote_many(
+        self,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        fields: tuple[str, ...],
+        stop: StopSignal | None = None,
+    ) -> dict[Security, Quote | Problem]:
+        """
+        按因子字段批量读取快照，不读取盘口；单个成员缺失逐项返回 Problem，公共失败整体抛 Rejected。
+
+        :param securities: 去重后的证券列表。
+        :param deadline: 本次读取的绝对截止时点。
+        :param fields: 因子依赖的报价字段名集合。
+        :param stop: 可选协作停止信号。
+        :return: 每只请求证券对应的 Quote 或 Problem。
+        :raises Rejected: 公共读取失败或超时时抛出。
+        """
+        ...
+
+    @abstractmethod
+    def facts(
+        self,
+        security: Security,
+        deadline: datetime,
+        *,
+        financial: bool = False,
+        stop: StopSignal | None = None,
+    ) -> SecurityFacts:
+        """
+        读取单只证券的辅助事实，按需附带股本财务事实与独立采集依据。
+
+        :param security: 目标沪深普通 A 股身份。
+        :param deadline: 本次读取的绝对截止时点。
+        :param financial: 为真时附带总股本与流通股本（单位股）。
+        :param stop: 可选协作停止信号。
+        :return: 辅助事实对象，未知字段保持 None。
+        :raises Rejected: 读取超时、证券缺失或上游失败时抛出。
+        """
+        ...
+
+    @abstractmethod
+    def facts_many(
+        self,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        fields: tuple[str, ...],
+        stop: StopSignal | None = None,
+    ) -> dict[Security, SecurityFacts | Problem]:
+        """
+        按所需字段批量读取名称或股本事实；单个成员缺失逐项返回 Problem，公共失败整体抛 Rejected。
+
+        :param securities: 去重后的证券列表。
+        :param deadline: 本次读取的绝对截止时点。
+        :param fields: 依赖的辅助事实字段名集合。
+        :param stop: 可选协作停止信号。
+        :return: 每只请求证券对应的 SecurityFacts 或 Problem。
+        :raises Rejected: 公共读取失败或超时时抛出。
+        """
+        ...
+
+    @abstractmethod
+    def history(
+        self,
+        security: Security,
+        spec: InputSpec,
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> History:
+        """
+        按请求窗口与截止时刻读取实际 K 线，升序返回，缺根数抛 history_short。
+
+        :param security: 目标沪深普通 A 股身份。
+        :param spec: 周期、复权、是否含进行中 K 线及窗口根数。
+        :param as_of: 历史窗口截止时刻。
+        :param deadline: 本次读取的绝对截止时点。
+        :param stop: 可选协作停止信号。
+        :return: 按时间升序排列的 History。
+        :raises Rejected: 根数不足、超时或上游失败时抛出。
+        """
+        ...
+
+
+__all__ = [
+    "MARKET_API_VERSION",
+    "MARKET_CAPABILITY_ID",
+    "MarketCapability",
+    "StopSignal",
+]

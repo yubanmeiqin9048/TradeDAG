@@ -290,7 +290,7 @@ class Round:
             e.deadline = self.source_deadlines.get(s.node.node_id, result_deadline)
             if now >= e.deadline:
                 raise Rejected(Problem("timeout", "已到来源等待截止时间"))
-            data = svc.sources.candidates(c.strategy_id, day, e.deadline)
+            data = svc.sources.candidates(c.plugin_id, c.strategy_id, day, e.deadline)
             e.deadline = min(e.deadline, data.deadline or e.deadline)
             if svc.clock.now() >= e.deadline or data.received_at >= e.deadline:
                 raise Rejected(Problem("timeout", "来源响应晚于本轮等待窗口"))
@@ -300,9 +300,10 @@ class Round:
             assert data.snapshot_id is not None
             # 完整发布已及时取得；来源等待时间只约束获取，下游沿用本轮结果期限。
             e.deadline = result_deadline
-            e.add(Stamp(data.snapshot_id, data.received_at, None, day, c.strategy_id))
+            e.add(Stamp(data.snapshot_id, data.received_at, None, day, data.plugin_id))
+            source_ref = f"{data.plugin_id}/{c.strategy_id}"
             return tuple(
-                Member(sec, (c.strategy_id,), {}, (), None, None, None, None, name=data.names.get(sec))
+                Member(sec, (source_ref,), {}, (), None, None, None, None, name=data.names.get(sec))
                 for sec in sorted(set(data.members), key=order_key)
             )
         if isinstance(c, PositionsNode):

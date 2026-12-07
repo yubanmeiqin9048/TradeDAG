@@ -11,16 +11,17 @@ from threading import Event
 
 import pytest
 
-from app.terminal_api.context import CommandContext
-from app.terminal_api.models import ExternalOrderReference, SendEvidence, SendStatus
-from app.terminal_api.plugin import (
+from app.plugin_api import ConfigValue, PluginContext
+from app.plugin_api.terminal import (
     AccountEvidence,
     ActivityEvidence,
-    Clock,
-    ConfigValue,
+    CommandContext,
+    ExternalOrderReference,
     OrderFreeze,
     OrderRequest,
     ReconciliationEvidence,
+    SendEvidence,
+    SendStatus,
 )
 from contracts.ledger import AccountReconciliation
 from execution_rules import collection
@@ -34,8 +35,8 @@ def test_refresh_persists_resource_basis_and_plain_reads_use_it(tmp_path: Path) 
     terminal_reads = []
 
     class CountingPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def account(self, context: CommandContext) -> AccountEvidence:
             terminal_reads.append(self.clock.now())
@@ -72,8 +73,8 @@ def test_projected_cash_merges_measured_freeze_and_applies_late_fill_and_release
     frozen: tuple[OrderFreeze, ...] = ()
 
     class FrozenPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def account(self, context: CommandContext) -> AccountEvidence:
             return replace(
@@ -175,8 +176,8 @@ def test_projection_limits_cash_and_security_failures_to_their_evidence(tmp_path
     cash_known = True
 
     class PartialPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def account(self, context: CommandContext) -> AccountEvidence:
             evidence = super().account(context)
@@ -214,8 +215,8 @@ def test_full_refresh_crossing_a_committed_fill_preserves_projection_then_rebase
     captured, release = Event(), Event()
 
     class ConcurrentPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
             evidence = super().reconciliation(start_date, end_date, context)
@@ -292,8 +293,8 @@ def test_unknown_sell_keeps_its_reservation_and_identity_in_restored_projection(
     scene.window.holdings = (position_fact("000001", "SZ", 300, 300),)
 
     class UnknownSendPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
             self.control.send(request, context)
@@ -389,8 +390,8 @@ def test_incomplete_activity_keeps_previous_coverage_and_reports_partial_refresh
     class IncompletePlugin(OfflinePlugin):
         complete = True
 
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def activity(self, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
             ranges.append((start_date, end_date))
@@ -609,8 +610,8 @@ def test_rejection_full_reconciliation_syncs_non_deficit_and_blocks_deficit(
     reads: list[str] = []
 
     class RecordingPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
             super().send(request, context)
@@ -652,8 +653,8 @@ def test_default_collection_budget_covers_history_months(tmp_path: Path, months:
     elapsed = 0
 
     class BudgetPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
             budgets.append(context.remaining())
@@ -680,8 +681,8 @@ def test_demand_reconciliation_keeps_fixed_plan_deadline(tmp_path: Path) -> None
     delay = False
 
     class BudgetPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
             if delay:
@@ -723,8 +724,8 @@ def test_concurrent_refreshes_share_one_round_and_page_reads_do_not_collect(
             return super().result(timeout)
 
     class CountingPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
             requests.append((start_date, end_date))

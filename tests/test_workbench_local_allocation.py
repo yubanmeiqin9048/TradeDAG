@@ -11,8 +11,8 @@ from threading import Event
 
 import pytest
 
-from app.terminal_api.context import CommandContext
-from app.terminal_api.plugin import AccountEvidence, ActivityEvidence, Clock, ConfigValue, ReconciliationEvidence
+from app.plugin_api import ConfigValue, PluginContext
+from app.plugin_api.terminal import AccountEvidence, ActivityEvidence, CommandContext, ReconciliationEvidence
 from tests.terminal_fake import OfflinePlugin, fill_fact, position_fact
 from tests.test_workbench_journeys import Scene, source, trade
 
@@ -22,8 +22,8 @@ def _scene(path: Path, *, pause: tuple[Event, Event, Event] | None = None) -> tu
     reads: list[str] = []
 
     class CountingPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def account(self, context: CommandContext) -> AccountEvidence:
             reads.append("account")

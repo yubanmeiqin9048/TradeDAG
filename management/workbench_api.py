@@ -6,7 +6,6 @@ import argparse
 import copy
 import json
 from collections.abc import Callable
-from datetime import datetime
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -14,7 +13,8 @@ from typing import Any
 from fastapi import FastAPI
 from starlette.routing import BaseRoute
 
-from app.terminal_plugins import TerminalPlugins
+from app.plugin_admin import PluginAdmin
+from app.terminal_bridge import TerminalBridge
 from contracts.common import Clock
 from contracts.data import MarketData, Sources
 from contracts.ledger import AccountReconciliation
@@ -36,7 +36,6 @@ from portfolio.ledger import WorkbenchLedger
 from scheduler.api import router as workflow_router
 from scheduler.service import WorkflowService
 from storage.workbench_backups import Backups
-from storage.workbench_settings import ConnectionId, Settings
 
 
 @cache
@@ -70,14 +69,12 @@ def create_app(
     execution: WorkbenchExecution,
     sources: Sources,
     market: MarketData,
-    settings: Settings,
     backups: Backups,
     calendar: XshgCalendar,
     clock: Clock,
-    terminal: TerminalPlugins,
+    terminal: TerminalBridge,
+    plugins: PluginAdmin,
     feed: ChangeFeed,
-    active_connections: dict[ConnectionId, tuple[str, str]],
-    observation: Callable[[ConnectionId], tuple[datetime, bool] | None],
     worker_status: Callable[[], tuple[ServiceStatus, ...]],
     reconcile: Callable[[], AccountReconciliation],
     port: int,
@@ -95,16 +92,15 @@ def create_app(
     app.state.market = market
     app.state.clock = clock
     app.state.feed = feed
+
     app.state.admin = AdminState(
-        settings=settings,
         backups=backups,
         calendar=calendar,
         clock=clock,
-        observation=observation,
         worker_status=worker_status,
         terminal=terminal,
+        plugins=plugins,
         reconcile=reconcile,
-        active_connections=active_connections,
         on_status_change=lambda: feed.publish(("status",)),
     )
     app.router.routes.extend(api_routes)

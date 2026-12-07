@@ -11,7 +11,7 @@ from sqlite3 import Connection, DatabaseError
 from threading import Lock
 from uuid import uuid4
 
-from app.terminal_api.context import BeforeSendError
+from app.plugin_api.terminal import BeforeSendError
 from contracts.common import Clock, Problem, Rejected
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.execution import Batch, Order, OrderEvidence, Plan, PlanCancellationConflict, TradingTerminal

@@ -79,11 +79,12 @@ class TriggerNode:
 @dataclass(frozen=True)
 class SourceNode:
     """
-    选择外部策略；发布、计批及轮询规则由来源模块管理。
+    选择外部策略；发布、计批及轮询规则由选股来源管理。
     """
 
     kind: Literal["source"]
-    strategy_id: str
+    plugin_id: Annotated[str, Field(description="提供该策略的选股来源插件标识")]
+    strategy_id: Annotated[str, Field(description="外部策略标识")]
 
 
 @dataclass(frozen=True)

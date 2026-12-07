@@ -4,18 +4,85 @@
  */
 
 export interface paths {
-    "/api/workbench/connections": {
+    "/api/workbench/plugins": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Connections */
-        get: operations["connections"];
+        /**
+         * List Plugins
+         * @description 列出全部已发现或已选用的插件、能力汇总及是否需要重启生效。
+         */
+        get: operations["list_plugins"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/plugins/capabilities/{capability_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Select Capability Plugins
+         * @description 按能力选择策略保存选用插件；单选使用 plugin_id，多选使用 plugin_ids，重启后生效。
+         */
+        put: operations["select_capability_plugins"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/plugins/{plugin_id}/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Plugin Config
+         * @description 读取指定插件的配置字段定义、非敏感当前值与敏感项是否已设置状态；未选用插件也可读取。
+         */
+        get: operations["get_plugin_config"];
+        /**
+         * Save Plugin Config
+         * @description 立即调用插件校验并保存共享配置；未提交或留空的敏感项保留原值，变更重启后生效。
+         */
+        put: operations["save_plugin_config"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/plugins/{plugin_id}/secrets/{field_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Clear Plugin Secret
+         * @description 显式清空指定插件的一个敏感项字段；非敏感字段将被拒绝，变更重启后生效。
+         */
+        delete: operations["clear_plugin_secret"];
         options?: never;
         head?: never;
         patch?: never;
@@ -28,10 +95,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Terminal */
+        /**
+         * Get Terminal
+         * @description 读取当前终端运行态会话与核验结果；插件选择与配置在通用插件接口中管理。
+         */
         get: operations["get_terminal"];
-        /** Configure Terminal */
-        put: operations["configure_terminal"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -48,44 +117,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Connect Terminal */
+        /**
+         * Connect Terminal
+         * @description 使用当前启动会话连接或重连已登录终端，并核验原账户身份。
+         */
         post: operations["connect_terminal"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workbench/connections/{connection_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Configure */
-        put: operations["configure_connection"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workbench/connections/{connection_id}/credential": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Credential */
-        put: operations["set_credential"];
-        post?: never;
-        /** Clear */
-        delete: operations["clear_credential"];
         options?: never;
         head?: never;
         patch?: never;
@@ -201,7 +238,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Strategies */
+        /**
+         * List Strategies
+         * @description 按已选用的选股来源插件分组返回外部策略目录及插件可用状态。
+         *
+         *     :param sources: 宿主选股来源服务。
+         *     :return: 按插件分组的策略目录元组。
+         */
         get: operations["list_strategies"];
         put?: never;
         post?: never;
@@ -1802,6 +1845,70 @@ export interface components {
             rule: components["schemas"]["TradeRule-Output"];
         };
         /**
+         * CapabilitySummaryView
+         * @description 宿主已注册能力的汇总状态与选择；区分插件自身启动状态与外部读取观测状态。
+         */
+        CapabilitySummaryView: {
+            /**
+             * Capability Id
+             * @description 宿主注册的能力类型标识
+             */
+            capability_id: string;
+            /**
+             * Name
+             * @description 能力类型中文名
+             */
+            name: string;
+            /**
+             * Api Version
+             * @description 宿主当前要求的能力接口主版本
+             */
+            api_version: number;
+            /**
+             * Selection
+             * @description 能力选择策略：单选或多选
+             * @enum {string}
+             */
+            selection: "single" | "multiple";
+            /**
+             * Active Selection
+             * @description 本次启动时生效的插件标识列表；单选未选时为空列表
+             */
+            active_selection: string[];
+            /**
+             * Configured Selection
+             * @description 已保存的插件标识列表；变更将在重启后生效
+             */
+            configured_selection: string[];
+            /**
+             * Restart Required
+             * @description 该能力的选择或所选插件配置是否需要重启生效
+             */
+            restart_required: boolean;
+            /**
+             * Plugin State
+             * @description 所选插件的加载与启动汇总状态
+             * @enum {string}
+             */
+            plugin_state: "unselected" | "unavailable" | "partial" | "available";
+            /**
+             * Service State
+             * @description 结合插件状态与最近外部观测的综合可用状态
+             * @enum {string}
+             */
+            service_state: "available" | "limited" | "failed" | "unknown";
+            /**
+             * Checked At
+             * @description 最近外部读取或核验时刻；尚无观测时为空
+             */
+            checked_at: string | null;
+            /**
+             * Reason
+             * @description 脱敏后的能力可用性或重启提示
+             */
+            reason: string | null;
+        };
+        /**
          * CashSync
          * @description 以终端实测总现金同步未分配现金的核对记录；差额不直接认定为手续费、结息或其他单一原因。
          */
@@ -1862,51 +1969,6 @@ export interface components {
         };
         "Condition-Input": components["schemas"]["FormulaCondition-Input"] | components["schemas"]["ScalarCondition"];
         "Condition-Output": components["schemas"]["FormulaCondition-Output"] | components["schemas"]["ScalarCondition"];
-        /**
-         * ConnectionSettings
-         * @description 可返回的非秘密连接设置。地址不得内嵌凭据，更新不隐式清除凭据。
-         */
-        ConnectionSettings: {
-            /**
-             * Endpoint
-             * @description 不含凭据的 gushi HTTPS 根地址或 eltdx 主机:端口；eltdx 留空使用 SDK 默认主机
-             */
-            endpoint: string;
-        };
-        /**
-         * ConnectionView
-         * @description 连接视图只暴露凭据是否存在。
-         */
-        ConnectionView: {
-            /**
-             * Endpoint
-             * @description 不含凭据的 gushi HTTPS 根地址或 eltdx 主机:端口；eltdx 留空使用 SDK 默认主机
-             */
-            endpoint: string;
-            /**
-             * Connection Id
-             * @description 连接身份
-             * @enum {string}
-             */
-            connection_id: "gushi" | "eltdx";
-            /**
-             * Credential Configured
-             * @description 已配置凭据，不代表真实连接通过
-             */
-            credential_configured: boolean;
-        };
-        /**
-         * Credential
-         * @description 仅接收秘密；禁止回显、日志记录或随业务快照传递。
-         */
-        Credential: {
-            /**
-             * Secret
-             * Format: password
-             * @description 替换此连接的必要凭据
-             */
-            secret: string;
-        };
         /**
          * DailySchedule
          * @description 每个交易日在指定的北京时间整秒启动。
@@ -2539,6 +2601,17 @@ export interface components {
              * @description 证券名称快照；未知时为空
              */
             name?: string | null;
+        };
+        /**
+         * MultipleCapabilitySelection
+         * @description 多选能力的插件选择提交体；传空列表表示不选用任何插件。
+         */
+        MultipleCapabilitySelection: {
+            /**
+             * Plugin Ids
+             * @description 选用的插件标识列表，按顺序去重保存
+             */
+            plugin_ids: string[];
         };
         /**
          * Name
@@ -3372,6 +3445,211 @@ export interface components {
             blocking_order_id: string | null;
         };
         /**
+         * PluginCapabilityView
+         * @description 单个插件某项声明或被选能力的兼容与启用状态。
+         */
+        PluginCapabilityView: {
+            /**
+             * Capability Id
+             * @description 能力类型标识
+             */
+            capability_id: string;
+            /**
+             * Declared Version
+             * @description 插件声明的能力接口主版本；加载失败或未声明时为空
+             */
+            declared_version: number | null;
+            /**
+             * State
+             * @description 该插件此项能力的兼容与启用状态
+             * @enum {string}
+             */
+            state: "discovered" | "incompatible" | "unselected" | "unavailable" | "available";
+            /**
+             * Selected
+             * @description 本次启动时是否被该能力选中
+             */
+            selected: boolean;
+            /**
+             * Reason
+             * @description 脱敏后的不可用或不兼容说明
+             */
+            reason: string | null;
+        };
+        /**
+         * PluginConfigFieldView
+         * @description 插件声明的单个配置字段元数据；宿主据此渲染表单控件与必填提示。
+         */
+        PluginConfigFieldView: {
+            /**
+             * Key
+             * @description 配置字段键名
+             */
+            key: string;
+            /**
+             * Label
+             * @description 配置字段显示名称
+             */
+            label: string;
+            /**
+             * Kind
+             * @description 配置控件类型
+             * @enum {string}
+             */
+            kind: "text" | "path" | "integer" | "boolean" | "choice" | "secret";
+            /**
+             * Description
+             * @description 配置字段填写说明
+             */
+            description: string;
+            /**
+             * Required
+             * @description 是否必填
+             */
+            required: boolean;
+            /**
+             * Choices
+             * @description 可选项列表，仅用于 choice 类型
+             */
+            choices: string[];
+            /**
+             * Default
+             * @description 未填写时的默认值；secret 字段固定为空
+             */
+            default?: string | number | boolean | null;
+        };
+        /**
+         * PluginConfigUpdate
+         * @description 更新单个插件的共享配置；未包含或留空的 secret 字段保留原已保存值。
+         */
+        PluginConfigUpdate: {
+            /**
+             * Values
+             * @description 按插件声明字段提交的配置键值；secret 字段留空或省略时保留原值
+             */
+            values: {
+                [key: string]: string | number | boolean;
+            };
+        };
+        /**
+         * PluginConfigView
+         * @description 单个插件的共享配置视图；敏感字段仅暴露是否已设置，绝不回显密文。
+         */
+        PluginConfigView: {
+            /**
+             * Plugin Id
+             * @description 插件唯一标识
+             */
+            plugin_id: string;
+            /**
+             * Name
+             * @description 插件展示名称
+             */
+            name: string;
+            /**
+             * Fields
+             * @description 插件声明的全部配置字段元数据
+             */
+            fields: components["schemas"]["PluginConfigFieldView"][];
+            /**
+             * Values
+             * @description 已保存的非敏感字段当前值，已补全声明的默认值；不含 secret 字段
+             */
+            values: {
+                [key: string]: string | number | boolean;
+            };
+            /**
+             * Secrets
+             * @description 各 secret 字段是否已设置的布尔状态；绝不回显密文
+             */
+            secrets: {
+                [key: string]: boolean;
+            };
+            /**
+             * Restart Required
+             * @description 该插件配置或选用状态相对启动时是否已变更，需要重启后生效
+             */
+            restart_required: boolean;
+        };
+        /**
+         * PluginView
+         * @description 通用插件目录中的单个插件快照；状态仅反映加载与启动结果，不代表外部服务可达。
+         */
+        PluginView: {
+            /**
+             * Plugin Id
+             * @description 源码目录声明的插件唯一标识
+             */
+            plugin_id: string;
+            /**
+             * Name
+             * @description 插件展示名称
+             */
+            name: string;
+            /**
+             * Version
+             * @description 插件自身版本号；无法加载或未发现时为空
+             */
+            version: string | null;
+            /**
+             * Framework Version
+             * @description 插件声明的通用框架主版本；无法加载或未发现时为空
+             */
+            framework_version: number | null;
+            /**
+             * State
+             * @description 插件加载与启动生命周期状态
+             * @enum {string}
+             */
+            state: "discovered" | "incompatible" | "unselected" | "load_failed" | "invalid_config" | "start_failed" | "available" | "close_failed" | "not_found";
+            /**
+             * Reason
+             * @description 脱敏后的状态或失败说明
+             */
+            reason: string | null;
+            /**
+             * Dependencies
+             * @description 插件声明的第三方依赖列表，仅作安装提示
+             */
+            dependencies: string[];
+            /**
+             * Configurable
+             * @description 当前插件是否允许查看与保存配置
+             */
+            configurable: boolean;
+            /**
+             * Capabilities
+             * @description 插件声明或被选中的各项能力状态
+             */
+            capabilities: components["schemas"]["PluginCapabilityView"][];
+        };
+        /**
+         * PluginsOverview
+         * @description 通用插件管理页的完整快照，包含全部插件、能力汇总与全局重启提示。
+         */
+        PluginsOverview: {
+            /**
+             * Plugins
+             * @description 已发现或已选用的全部插件状态列表
+             */
+            plugins: components["schemas"]["PluginView"][];
+            /**
+             * Capabilities
+             * @description 宿主已注册能力的汇总状态与选择
+             */
+            capabilities: components["schemas"]["CapabilitySummaryView"][];
+            /**
+             * Restart Required
+             * @description 是否存在需重启工作台后才生效的插件配置或能力选择变更
+             */
+            restart_required: boolean;
+            /**
+             * Directory Error
+             * @description 读取插件目录失败时的脱敏提示；正常时为空
+             */
+            directory_error?: string | null;
+        };
+        /**
          * Position
          * @description 一个单元一只证券的汇总份额；可卖量已扣数量预占。
          */
@@ -3907,18 +4185,18 @@ export interface components {
         };
         /**
          * ServiceStatus
-         * @description 各服务分别展示最近证据，不以系统总门禁代替。
+         * @description 各能力或内置服务分别展示最近证据，区分插件启动状态与外部读取状态，不以系统总门禁代替。
          */
         ServiceStatus: {
             /**
              * Service
-             * @description 服务身份
+             * @description 能力或内置服务身份
              * @enum {string}
              */
-            service: "gushi" | "eltdx" | "terminal" | "calendar" | "scheduler" | "reconciliation";
+            service: "sources" | "market" | "terminal" | "calendar" | "scheduler" | "reconciliation";
             /**
              * State
-             * @description 可用性、空闲状态或日历判定
+             * @description 外部可用性、空闲状态或日历判定
              * @enum {string}
              */
             state: "available" | "limited" | "failed" | "unknown" | "idle" | "open" | "closed";
@@ -3932,6 +4210,11 @@ export interface components {
              * @description 脱敏后的状态说明
              */
             reason: string | null;
+            /**
+             * Plugin State
+             * @description 能力对应的插件加载与启动汇总状态；内置服务或尚未插件化的能力为空
+             */
+            plugin_state?: ("unselected" | "unavailable" | "partial" | "available") | null;
         };
         /**
          * SetNode
@@ -3953,6 +4236,17 @@ export interface components {
         };
         /** @enum {string} */
         Side: "buy" | "sell";
+        /**
+         * SingleCapabilitySelection
+         * @description 单选能力的插件选择提交体；传空值表示取消选用。
+         */
+        SingleCapabilitySelection: {
+            /**
+             * Plugin Id
+             * @description 选用的单个插件标识；空值表示不选用
+             */
+            plugin_id: string | null;
+        };
         /**
          * SortNode
          * @description 单项、逐条件或当前完整集合归一化加权。
@@ -4027,7 +4321,15 @@ export interface components {
              * @constant
              */
             kind: "source";
-            /** Strategy Id */
+            /**
+             * Plugin Id
+             * @description 提供该策略的选股来源插件标识
+             */
+            plugin_id: string;
+            /**
+             * Strategy Id
+             * @description 外部策略标识
+             */
             strategy_id: string;
         };
         /**
@@ -4054,13 +4356,56 @@ export interface components {
         };
         /**
          * Strategy
-         * @description gushi 可选择的一个外部策略。
+         * @description 单个选股来源插件提供的一个外部策略。
          */
         Strategy: {
-            /** Strategy Id */
+            /**
+             * Plugin Id
+             * @description 选股来源插件标识
+             */
+            plugin_id: string;
+            /**
+             * Strategy Id
+             * @description 外部策略标识
+             */
             strategy_id: string;
-            /** Name */
+            /**
+             * Name
+             * @description 策略显示名称
+             */
             name: string;
+        };
+        /**
+         * StrategyGroup
+         * @description 按选股来源插件分组的策略目录；不可用插件保留分组及脱敏原因供界面提示。
+         */
+        StrategyGroup: {
+            /**
+             * Plugin Id
+             * @description 选股来源插件标识
+             */
+            plugin_id: string;
+            /**
+             * Plugin Name
+             * @description 选股来源插件显示名称
+             */
+            plugin_name: string;
+            /**
+             * Available
+             * @description 该来源插件当前运行态是否可用
+             */
+            available: boolean;
+            /**
+             * Reason
+             * @description 插件不可用时的脱敏原因
+             */
+            reason?: string | null;
+            /**
+             * Strategies
+             * @description 该插件提供的策略列表
+             * @default []
+             */
+            strategies: components["schemas"]["Strategy"][];
         };
         "Subject-Input": components["schemas"]["Security-Input"] | components["schemas"]["PositionKey-Input"];
         "Subject-Output": components["schemas"]["Security-Output"] | components["schemas"]["PositionKey-Output"];
@@ -4078,118 +4423,30 @@ export interface components {
             count: number;
         };
         /**
-         * TerminalConfiguration
-         * @description 选择一个已安装插件及其有限类型配置，不包含登录密码。
+         * TerminalRuntimeView
+         * @description 终端运行区所需的精简会话状态；终端插件选择与配置统一由通用插件接口管理。
          */
-        TerminalConfiguration: {
+        TerminalRuntimeView: {
             /**
              * Plugin Id
-             * @description 启用的源码目录插件身份；保存后重启应用
+             * @description 本次启动生效的终端插件标识；未选用时为空
              */
-            plugin_id: string;
+            plugin_id: string | null;
             /**
-             * Values
-             * @description 插件声明的配置字段和值
+             * Plugin Name
+             * @description 本次启动生效的终端插件展示名称；未选用或未发现时为空
              */
-            values: {
-                [key: string]: string | number | boolean;
-            };
-        };
-        /**
-         * TerminalField
-         * @description 插件声明的通用配置字段。
-         */
-        TerminalField: {
+            plugin_name: string | null;
             /**
-             * Key
-             * @description 配置字段身份
+             * Plugin Version
+             * @description 本次启动生效的终端插件版本号；未加载时为空
              */
-            key: string;
+            plugin_version: string | null;
             /**
-             * Label
-             * @description 显示名称
+             * Session Ready
+             * @description 本次启动是否已建立可用终端会话，可发起连接或重连
              */
-            label: string;
-            /**
-             * Kind
-             * @description 通用控件类型
-             * @enum {string}
-             */
-            kind: "text" | "path" | "integer" | "boolean" | "choice";
-            /**
-             * Description
-             * @description 填写说明
-             */
-            description: string;
-            /**
-             * Required
-             * @description 是否必填
-             */
-            required: boolean;
-            /**
-             * Choices
-             * @description 可选文本值，仅用于 choice
-             */
-            choices: string[];
-            /**
-             * Default
-             * @description 未填写时采用的默认值；空表示没有默认值
-             */
-            default?: string | number | boolean | null;
-        };
-        /**
-         * TerminalPluginView
-         * @description 启动时发现的插件；不可加载的插件不阻止其他工作台功能。
-         */
-        TerminalPluginView: {
-            /**
-             * Plugin Id
-             * @description 源码目录声明的插件身份
-             */
-            plugin_id: string;
-            /**
-             * Name
-             * @description 插件名称
-             */
-            name: string;
-            /**
-             * Version
-             * @description 插件自身版本；无法加载时为空
-             */
-            version: string | null;
-            /**
-             * Api Version
-             * @description 插件接口主版本；无法加载时为空
-             */
-            api_version: number | null;
-            /**
-             * Available
-             * @description 接口兼容且成功加载
-             */
-            available: boolean;
-            /**
-             * Reason
-             * @description 不可用原因，不回显驱动异常
-             */
-            reason: string | null;
-            /**
-             * Fields
-             * @description 插件配置字段
-             */
-            fields: components["schemas"]["TerminalField"][];
-        };
-        /**
-         * TerminalView
-         * @description 已保存配置及当前运行会话状态。
-         */
-        TerminalView: {
-            /** @description 已保存的插件配置 */
-            configuration: components["schemas"]["TerminalConfiguration"];
-            /**
-             * Plugins
-             * @description 本次启动发现的插件
-             */
-            plugins: components["schemas"]["TerminalPluginView"][];
+            session_ready: boolean;
             /**
              * State
              * @description 最近连接核验结果
@@ -4208,7 +4465,7 @@ export interface components {
             checked_at: string | null;
             /**
              * Restart Required
-             * @description 保存配置与本次加载配置是否不同
+             * @description 已保存的终端插件选择或配置与本次启动配置是否不同
              */
             restart_required: boolean;
         };
@@ -4480,7 +4737,7 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    connections: {
+    list_plugins: {
         parameters: {
             query?: never;
             header?: never;
@@ -4495,7 +4752,356 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConnectionView"][];
+                    "application/json": components["schemas"]["PluginsOverview"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    select_capability_plugins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                capability_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SingleCapabilitySelection"] | components["schemas"]["MultipleCapabilitySelection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilitySummaryView"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_plugin_config: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plugin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginConfigView"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    save_plugin_config: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plugin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginConfigUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginConfigView"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    clear_plugin_secret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plugin_id: string;
+                field_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginConfigView"];
                 };
             };
             /** @description 正文无法解析 */
@@ -4578,94 +5184,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TerminalView"];
-                };
-            };
-            /** @description 正文无法解析 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 仅允许本机同源请求 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 身份不存在 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 请求方法不支持 */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 状态或修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 输入或证据不合法 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 读取失败或提交结果未知 */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    configure_terminal: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TerminalConfiguration"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TerminalView"];
+                    "application/json": components["schemas"]["TerminalRuntimeView"];
                 };
             };
             /** @description 正文无法解析 */
@@ -4748,270 +5267,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TerminalView"];
-                };
-            };
-            /** @description 正文无法解析 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 仅允许本机同源请求 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 身份不存在 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 请求方法不支持 */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 状态或修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 输入或证据不合法 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 读取失败或提交结果未知 */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    configure_connection: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                connection_id: "gushi" | "eltdx";
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConnectionSettings"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConnectionView"];
-                };
-            };
-            /** @description 正文无法解析 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 仅允许本机同源请求 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 身份不存在 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 请求方法不支持 */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 状态或修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 输入或证据不合法 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 读取失败或提交结果未知 */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    set_credential: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                connection_id: "gushi";
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Credential"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConnectionView"];
-                };
-            };
-            /** @description 正文无法解析 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 仅允许本机同源请求 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 身份不存在 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 请求方法不支持 */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 状态或修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 输入或证据不合法 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 读取失败或提交结果未知 */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    clear_credential: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                connection_id: "gushi";
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConnectionView"];
+                    "application/json": components["schemas"]["TerminalRuntimeView"];
                 };
             };
             /** @description 正文无法解析 */
@@ -5686,7 +5942,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Strategy"][];
+                    "application/json": components["schemas"]["StrategyGroup"][];
                 };
             };
             /** @description 正文无法解析 */

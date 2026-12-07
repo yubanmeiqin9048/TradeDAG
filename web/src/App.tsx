@@ -8,6 +8,7 @@ import { ExecutionPage } from "@/pages/execution";
 import { FormulasPage } from "@/pages/formulas";
 import { PendingPage } from "@/pages/pending";
 import { Placeholder } from "@/pages/placeholder";
+import { PluginsPage } from "@/pages/plugins";
 import { SystemPage } from "@/pages/system";
 import { UnitsPage } from "@/pages/units";
 import { WorkflowsPage } from "@/pages/workflows";
@@ -21,6 +22,8 @@ export function App() {
           <Shell route={route}>
             {route === "pending" ? (
               <PendingPage key={planId} planId={planId} />
+            ) : route === "plugins" ? (
+              <PluginsPage />
             ) : route === "system" ? (
               <SystemPage />
             ) : route === "units" ? (

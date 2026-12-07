@@ -1,12 +1,12 @@
 """
-宿主提供的截止时间与发送许可，驱动在实际发送点调用 before_send。
+宿主提供的截止时间与发送许可，终端能力实现须在实际发送点调用 before_send。
 """
 
 from collections.abc import Callable
 from threading import Lock
 
+from ..plugin import Clock
 from .models import TerminalCall
-from .plugin import Clock
 
 
 class BeforeSendError(RuntimeError):
@@ -48,7 +48,7 @@ class CommandContext:
 
     def check(self) -> None:
         """
-        发送前检查截止时间、核心停止信号及终端关闭状态。
+        发送前检查截止时间、核心停止信号及会话关闭状态。
         """
         if self.remaining() <= 0 or (self.call.stop is not None and self.call.stop.is_set()) or not self.guard():
             raise BeforeSendError("截止时间已到或已停止，尚未发送。")
@@ -58,7 +58,7 @@ class CommandContext:
         在宿主只读许可复查和窗口身份核验全部通过后，无锁标记发送点并调用原生发送；回显等待应在本方法返回后进行。
 
         :param dispatch: 只执行实际发送的同步操作，不等待命令回显或券商处理。
-        :param verify_identity: 可选的实际发送窗口核验，在不持有数据库锁的条件下调用，通过后再次复查宿主许可。
+        :param verify_identity: 实际发送窗口身份核验回调；在不持有数据库锁的条件下调用，通过后宿主再次复查发送许可再执行 `dispatch`。
         :raises BeforeSendError: 超时、停止或许可撤销；跨过发送点后仍须独立核对结果。
         """
         with self._lock:

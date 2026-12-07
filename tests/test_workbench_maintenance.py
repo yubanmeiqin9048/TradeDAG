@@ -3,18 +3,19 @@
 """
 
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.host import open_workbench
+from app.plugin_api import FRAMEWORK_VERSION, ConfigField, ConfigValue, Plugin
 
 
-def test_eltdx_uses_default_address_without_credentials(tmp_path: Path) -> None:
+def test_legacy_connections_and_terminal_config_endpoints_are_gone(tmp_path: Path) -> None:
     base = "http://127.0.0.1:9001"
-    path = "connections/eltdx"
     with (
-        open_workbench(tmp_path, port=9001, terminal_plugins=(), synchronous="OFF") as app,
+        open_workbench(tmp_path, port=9001, plugins=(), synchronous="OFF") as app,
         TestClient(
             app,
             base_url=base + "/api/workbench/",
@@ -22,45 +23,67 @@ def test_eltdx_uses_default_address_without_credentials(tmp_path: Path) -> None:
             headers={"Origin": base},
         ) as http,
     ):
-        initial = next(row for row in http.get("connections").json() if row["connection_id"] == "eltdx")
-        assert initial["endpoint"] == "" and initial["credential_configured"] is False
-        status = next(row for row in http.get("status").json() if row["service"] == "eltdx")
-        assert status["state"] == "unknown"
-
-        explicit = http.put(path, json={"endpoint": "quotes.example.invalid:7709"})
-        assert explicit.status_code == 200 and explicit.json()["endpoint"] == "quotes.example.invalid:7709"
-        credential = f"{path}/credential"
-        for result in (http.put(credential, json={"secret": "private-input"}), http.delete(credential)):
-            assert result.status_code == 422 and result.json()["code"] == "invalid"
-
-        restored = http.put(path, json={"endpoint": ""})
-        assert restored.status_code == 200 and restored.json() == initial
-        assert http.put("connections/gushi", json={"endpoint": ""}).status_code == 422
-
-    with (
-        open_workbench(tmp_path, port=9001, terminal_plugins=(), synchronous="OFF") as app,
-        TestClient(app, base_url=base + "/api/workbench/", client=("127.0.0.1", 3214)) as http,
-    ):
-        assert initial in http.get("connections").json()
+        assert http.get("connections").status_code == 404
+        assert http.put("connections/eltdx", json={"endpoint": ""}).status_code in (404, 405)
+        assert http.put("connections/gushi/credential", json={"secret": "private-input"}).status_code in (404, 405)
+        assert http.delete("connections/gushi/credential").status_code in (404, 405)
+        assert http.put("terminal", json={"plugin_id": "xiadan", "values": {}}).status_code == 405
+        status = next(row for row in http.get("status").json() if row["service"] == "market")
+        assert status["state"] == "limited" and status["plugin_state"] == "unselected"
 
 
 def test_rejects_extra_command_fields_redacts_credentials_and_preserves_bad_backup(tmp_path: Path) -> None:
+    class _ValidatingPlugin(Plugin):
+        plugin_id = "demo_check"
+        name = "校验测试插件"
+        version = "1.0.0"
+        framework_version = FRAMEWORK_VERSION
+        capabilities: ClassVar[dict[str, int]] = {"sources": 1}
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return (
+                ConfigField("endpoint", "地址", "text", "HTTPS 地址"),
+                ConfigField("token", "令牌", "secret", "只写凭据"),
+            )
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            endpoint = str(config.get("endpoint", ""))
+            if "@" in endpoint:
+                raise ValueError(f"非法地址: {endpoint}")
+            return dict(config)
+
+        def start(self) -> None:
+            return None
+
+        def capability(self, capability_id: str) -> object | None:
+            return None
+
+        def close(self) -> None:
+            return None
+
     base = "http://127.0.0.1:9001"
     live = tmp_path / "live"
     with (
-        open_workbench(live, port=9001, terminal_plugins=(), synchronous="OFF") as app,
+        open_workbench(live, port=9001, plugins=(_ValidatingPlugin,), synchronous="OFF") as app,
         TestClient(
             app, base_url=base + "/api/workbench/", client=("127.0.0.1", 3214), headers={"Origin": base}
         ) as http,
     ):
         for url, body in [
-            ("connections/gushi", {"endpoint": "https://private-input@example.invalid"}),
-            ("connections/xiadan/credential", {"secret": "private-input", "other": 1}),
+            (
+                "plugins/demo_check/config",
+                {"values": {"endpoint": "https://private-input@example.invalid", "token": "private-input"}},
+            ),
+            (
+                "plugins/demo_check/config",
+                {"values": {"endpoint": "https://ok.invalid", "token": "private-input"}, "other": 1},
+            ),
         ]:
             result = http.put(url, json=body)
             assert result.status_code == 422 and result.json()["code"] == "invalid"
             assert "private-input" not in result.text
-        assert {row["connection_id"] for row in http.get("connections").json()} == {"gushi", "eltdx"}
         assert http.get("backups").json()["total"] == 0
         bid = http.post("backups").json()["backup_id"]
         config = live / "backups" / bid / "workbench.json"

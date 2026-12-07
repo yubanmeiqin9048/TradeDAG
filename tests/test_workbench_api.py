@@ -6,7 +6,7 @@ import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
-from contracts.data import Strategy
+from contracts.data import Strategy, StrategyGroup
 from management.workbench_api import create_app, openapi_contract
 from management.workbench_http import create_http_app
 
@@ -52,10 +52,50 @@ def test_confirmation_returns_an_identifiable_original_order_not_a_fill(api: dic
     } <= properties.keys()
 
 
+def test_legacy_connections_and_terminal_config_routes_are_removed(api: dict[str, Any]) -> None:
+    paths = api["paths"]
+    assert all(not path.startswith("/api/workbench/connections") for path in paths)
+    terminal_path = paths["/api/workbench/terminal"]
+    assert "get" in terminal_path and "put" not in terminal_path
+    assert "post" in paths["/api/workbench/terminal/connect"]
+    models = api["components"]["schemas"]
+    for legacy_schema in (
+        "ConnectionSettings",
+        "ConnectionView",
+        "Credential",
+        "TerminalConfiguration",
+        "TerminalField",
+        "TerminalPluginView",
+        "TerminalView",
+    ):
+        assert legacy_schema not in models
+    runtime_props = set(models["TerminalRuntimeView"]["properties"])
+    assert {
+        "plugin_id",
+        "plugin_name",
+        "plugin_version",
+        "session_ready",
+        "state",
+        "reason",
+        "checked_at",
+        "restart_required",
+    } <= runtime_props
+    assert "configuration" not in runtime_props
+    assert "plugins" not in runtime_props
+
+
 def test_create_app_isolates_state_across_instances_while_reusing_routes() -> None:
     def make_app(strategy_id: str, port: int):
         sources = Mock()
-        sources.strategies.return_value = (Strategy(strategy_id=strategy_id, name=strategy_id),)
+        sources.strategy_groups.return_value = (
+            StrategyGroup(
+                plugin_id="demo_src",
+                plugin_name="示例来源",
+                available=True,
+                reason=None,
+                strategies=(Strategy(plugin_id="demo_src", strategy_id=strategy_id, name=strategy_id),),
+            ),
+        )
         return create_app(
             workflows=Mock(),
             formulas=Mock(),
@@ -63,14 +103,12 @@ def test_create_app_isolates_state_across_instances_while_reusing_routes() -> No
             execution=Mock(),
             sources=sources,
             market=Mock(),
-            settings=Mock(),
             backups=Mock(),
             calendar=Mock(),
             clock=Mock(),
             terminal=Mock(),
+            plugins=Mock(),
             feed=Mock(),
-            active_connections={},
-            observation=lambda _: None,
             worker_status=lambda: (),
             reconcile=Mock(),
             port=port,
@@ -83,8 +121,24 @@ def test_create_app_isolates_state_across_instances_while_reusing_routes() -> No
         TestClient(app_a, base_url="http://127.0.0.1:9011", client=("127.0.0.1", 4001)) as client_a,
         TestClient(app_b, base_url="http://127.0.0.1:9012", client=("127.0.0.1", 4002)) as client_b,
     ):
-        assert client_a.get("/api/workbench/strategies").json() == [{"strategy_id": "alpha", "name": "alpha"}]
-        assert client_b.get("/api/workbench/strategies").json() == [{"strategy_id": "beta", "name": "beta"}]
+        assert client_a.get("/api/workbench/strategies").json() == [
+            {
+                "plugin_id": "demo_src",
+                "plugin_name": "示例来源",
+                "available": True,
+                "reason": None,
+                "strategies": [{"plugin_id": "demo_src", "strategy_id": "alpha", "name": "alpha"}],
+            }
+        ]
+        assert client_b.get("/api/workbench/strategies").json() == [
+            {
+                "plugin_id": "demo_src",
+                "plugin_name": "示例来源",
+                "available": True,
+                "reason": None,
+                "strategies": [{"plugin_id": "demo_src", "strategy_id": "beta", "name": "beta"}],
+            }
+        ]
 
 
 def test_database_error_only_reports_commit_unknown_with_idempotency_key() -> None:

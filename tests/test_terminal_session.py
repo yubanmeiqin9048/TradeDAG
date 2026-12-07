@@ -1,5 +1,5 @@
 """
-公共会话的发送许可、期限和关闭契约；阻塞替身代表不可中断的外部调用。
+公共会话的发送许可、期限和排空关闭契约；阻塞替身代表不可中断的外部调用。
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -8,28 +8,31 @@ from threading import Event
 
 import pytest
 
-from app.terminal_api.context import AccountIdentityError, BeforeSendError
-from app.terminal_api.models import (
+from app.plugin_api import SystemClock
+from app.plugin_api.terminal import (
+    AccountEvidence,
+    AccountIdentityError,
+    BeforeSendError,
+    CommandContext,
     Exchange,
     ExternalOrderReference,
+    ManagedSession,
+    OrderRequest,
     Security,
     SendEvidence,
     SendStatus,
     Side,
     TerminalCall,
 )
-from app.terminal_api.plugin import OrderRequest, SystemClock
-from app.terminal_api.session import ManagedSession
-from tests.terminal_fake import OfflinePlugin
+from tests.terminal_fake import OfflineTerminal
 
 
-class BlockingAdapter(OfflinePlugin):
-    def __init__(self, after_send):
+class BlockingAdapter(OfflineTerminal):
+    def __init__(self, after_send: bool) -> None:
         super().__init__({"account_id": "test"}, SystemClock())
         self.after_send = after_send
         self.entered, self.release, self.finished = Event(), Event(), Event()
         self.sent = 0
-        self.closed = 0
 
     def send(self, request, context):
         if self.after_send:
@@ -46,15 +49,12 @@ class BlockingAdapter(OfflinePlugin):
     def dispatch(self) -> None:
         self.sent += 1
 
-    def close(self):
-        self.closed += 1
 
-
-def request(clock):
+def request(clock: SystemClock) -> OrderRequest:
     return OrderRequest("test", clock.now().date(), Security(Exchange.SH, "600001"), Side.BUY, Decimal(10), 100)
 
 
-def test_timeout_after_send_holds_slot_and_returns_late_reference_once():
+def test_timeout_after_send_holds_slot_and_returns_late_reference_once() -> None:
     clock, adapter = SystemClock(), BlockingAdapter(True)
     session = ManagedSession(adapter, clock)
     proof = session.send(request(clock), TerminalCall(clock.monotonic() + 0.1, request_id="first"))
@@ -70,10 +70,10 @@ def test_timeout_after_send_holds_slot_and_returns_late_reference_once():
     assert late.late_send.reference is not None and late.late_send.reference.contract_number == "0008"
     assert session.query(None, TerminalCall(clock.monotonic() + 1, request_id="first")).late_send is None
     session.close()
-    assert adapter.closed == 1
+    assert adapter.finished.is_set()
 
 
-def test_timeout_before_send_revokes_permission_for_native_call():
+def test_timeout_before_send_revokes_permission_for_native_call() -> None:
     clock, adapter = SystemClock(), BlockingAdapter(False)
     session = ManagedSession(adapter, clock)
     try:
@@ -85,7 +85,7 @@ def test_timeout_before_send_revokes_permission_for_native_call():
     assert adapter.finished.is_set() and adapter.sent == 0
 
 
-def test_repeated_send_permission_cannot_dispatch_twice():
+def test_repeated_send_permission_cannot_dispatch_twice() -> None:
     class RepeatedAdapter(BlockingAdapter):
         def send(self, request, context):
             context.before_send(self.dispatch)
@@ -101,7 +101,7 @@ def test_repeated_send_permission_cannot_dispatch_twice():
         session.close()
 
 
-def test_close_waits_for_native_call_and_revokes_pending_send():
+def test_close_waits_for_native_call_and_revokes_pending_send() -> None:
     clock, adapter = SystemClock(), BlockingAdapter(False)
     session = ManagedSession(adapter, clock)
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -109,7 +109,7 @@ def test_close_waits_for_native_call_and_revokes_pending_send():
         assert adapter.entered.wait(1)
         started = Event()
 
-        def close():
+        def close() -> None:
             started.set()
             session.close()
 
@@ -118,16 +118,16 @@ def test_close_waits_for_native_call_and_revokes_pending_send():
             assert started.wait(1)
             with pytest.raises(TimeoutError):
                 closed.result(timeout=0.03)
-            assert adapter.closed == 0
+            assert not adapter.finished.is_set()
         finally:
             adapter.release.set()
         assert sent.result().status == SendStatus.NOT_SENT
         closed.result(timeout=1)
-    assert adapter.sent == 0 and adapter.closed == 1
+    assert adapter.sent == 0 and adapter.finished.is_set()
     assert session.send(request(clock), TerminalCall(clock.monotonic() + 1)).status == SendStatus.NOT_SENT
 
 
-def test_stop_signal_is_checked_at_send_point():
+def test_stop_signal_is_checked_at_send_point() -> None:
     clock, adapter, stop = SystemClock(), BlockingAdapter(False), Event()
     session = ManagedSession(adapter, clock)
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -143,7 +143,7 @@ def test_stop_signal_is_checked_at_send_point():
 
 
 @pytest.mark.parametrize("after_send", [False, True])
-def test_cancel_timeout_keeps_original_identity_and_never_resends(after_send):
+def test_cancel_timeout_keeps_original_identity_and_never_resends(after_send: bool) -> None:
     class CancelAdapter(BlockingAdapter):
         def cancel(self, request, reference, context):
             return self.send(request, context)
@@ -162,7 +162,7 @@ def test_cancel_timeout_keeps_original_identity_and_never_resends(after_send):
     assert adapter.sent == int(after_send)
 
 
-def test_before_send_skips_identity_when_initial_permit_fails():
+def test_before_send_skips_identity_when_initial_permit_fails() -> None:
     events: list[str] = []
 
     class IdentityAdapter(BlockingAdapter):
@@ -187,7 +187,7 @@ def test_before_send_skips_identity_when_initial_permit_fails():
     assert events == ["permit"]
 
 
-def test_before_send_rechecks_permit_after_identity_and_blocks_dispatch():
+def test_before_send_rechecks_permit_after_identity_and_blocks_dispatch() -> None:
     events: list[str] = []
     checks = 0
 
@@ -216,7 +216,7 @@ def test_before_send_rechecks_permit_after_identity_and_blocks_dispatch():
     assert events == ["permit-1", "verify", "permit-2"]
 
 
-def test_before_send_identity_mismatch_notifies_host_without_dispatch():
+def test_before_send_identity_mismatch_notifies_host_without_dispatch() -> None:
     events: list[str] = []
 
     class IdentityMismatchAdapter(BlockingAdapter):
@@ -243,3 +243,29 @@ def test_before_send_identity_mismatch_notifies_host_without_dispatch():
     finally:
         session.close()
     assert events == ["permit", "verify", "identity_failed"]
+
+
+def test_terminal_adapter_system_exit_does_not_hang_session_or_leak_message() -> None:
+    clock = SystemClock()
+
+    class ExitingAdapter(OfflineTerminal):
+        def __init__(self) -> None:
+            super().__init__({"account_id": "test"}, clock)
+
+        def account(self, context: CommandContext) -> AccountEvidence:
+            raise SystemExit("CANARY_TERMINAL_EXIT")
+
+        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
+            raise SystemExit("CANARY_TERMINAL_SEND_EXIT")
+
+    session = ManagedSession(ExitingAdapter(), clock)
+    try:
+        with pytest.raises(RuntimeError) as acc_err:
+            session.account(TerminalCall(clock.monotonic() + 0.5))
+        assert "CANARY_TERMINAL_EXIT" not in str(acc_err.value)
+
+        proof = session.send(request(clock), TerminalCall(clock.monotonic() + 0.5))
+        assert proof.status == SendStatus.UNKNOWN
+        assert "CANARY_TERMINAL_SEND_EXIT" not in proof.reason
+    finally:
+        session.close()

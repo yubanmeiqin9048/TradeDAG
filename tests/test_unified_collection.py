@@ -9,18 +9,20 @@ from pathlib import Path
 
 import pytest
 
-from app.terminal_api.context import CommandContext
-from app.terminal_api.models import (
+from app.plugin_api.terminal import (
+    AccountEvidence,
+    ActivityEvidence,
+    CommandContext,
     Exchange,
     ExternalOrderReference,
     FillEvidence,
+    ManagedSession,
+    ReconciliationEvidence,
     Security,
     SendEvidence,
     SendStatus,
     Side,
 )
-from app.terminal_api.plugin import AccountEvidence, ActivityEvidence, ReconciliationEvidence
-from app.terminal_api.session import ManagedSession
 from contracts.common import Rejected
 from contracts.execution import Batch
 from contracts.ledger import UnitConfig
@@ -28,12 +30,12 @@ from execution_rules import WorkbenchExecution
 from execution_rules.collection import AccountCollection
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio.ledger import WorkbenchLedger
-from tests.terminal_fake import OfflinePlugin, order_fact, position_fact
+from tests.terminal_fake import OfflineTerminal, order_fact, position_fact
 from tests.test_workbench_execution import Scene
 from tests.test_workbench_ledger import RULE, allocate
 
 
-class ActivityPlugin(OfflinePlugin):
+class ActivityPlugin(OfflineTerminal):
     cash = D(60000)
     complete = True
     cash_available = True

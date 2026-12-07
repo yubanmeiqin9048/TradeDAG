@@ -1,0 +1,141 @@
+# 通用插件安装与开发指南
+
+工作台通过宿主的 [`app.plugin_api`](../app/plugin_api/) 统一加载源码目录插件，当前通用框架主版本为 **1**，首版支持三类宿主注册能力：
+
+| 能力 ID | 中文名称 | 接口主版本 | 选择策略 | 对应子包 |
+| --- | --- | --- | --- | --- |
+| `terminal` | 终端接入 | `8` | 单选 | `app.plugin_api.terminal` |
+| `sources` | 选股来源 | `1` | 多选 | `app.plugin_api.sources` |
+| `market` | 行情来源 | `1` | 单选 | `app.plugin_api.market` |
+
+所有插件都位于主仓库忽略的 `plugins/<plugin_id>/` 目录中，并在各自的独立 Git 仓库维护（例如本机工作区的 `plugins/xiadan/`、`plugins/gushi/`、`plugins/eltdx/`）。主仓库不内置任何外部接入实现；未安装任何插件时工作台仍可启动，对应能力显示为“未选择/不可用”。架构边界见 [ADR-0012](adr/0012-generic-plugin-framework.md)。
+
+## 安装、更新与离线检查
+
+1. 停止工作台。确认受信任的插件源码位于 `plugins/<plugin_id>/`（目录名必须与插件声明的 `plugin_id` 一致）。加载会在工作台同一进程内执行插件代码，备份和其他非插件目录应放在 `plugins/` 之外。
+2. 在工作台源码根目录使用宿主虚拟环境安装插件所需依赖（如有），并运行离线契约检查工具：
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m pip install -e plugins\xiadan
+   .\.venv\Scripts\python.exe -m app.plugin_api check plugins\xiadan
+   # 可选配置文件为扁平 JSON 对象（字段键到值），不带 plugin_id 外层。
+   .\.venv\Scripts\python.exe -m app.plugin_api check plugins\xiadan --config C:\本机配置\xiadan.json
+   ```
+
+   其他插件同理，例如 `plugins\gushi`、`plugins\eltdx`。
+
+3. 启动工作台，在左侧导航打开 **插件** 页面（`#/plugins`）：
+   - 按插件编辑一份跨能力共享的配置表单（保存时立即调用插件校验；`secret` 敏感项保存后仅显示“已设置/未设置”，留空或未提交保留原值，清空须显式操作）；
+   - 按能力选择策略为 `terminal`（单选）、`sources`（多选）、`market`（单选）选用插件。
+4. 插件代码、能力选择或插件配置的变化均在 **重启工作台后生效**（不支持热重载）。交易终端在人工登录后，可在 **系统** 页面的“交易终端运行”区单击 **连接／重新连接**，无需再次重启。
+
+在独立仓库切换或更新版本前先停止工作台并保留回退版本；使用交付目录时，先移出旧目录再放入完整新目录。框架主版本或某项能力接口主版本变化时需同步升级对应插件。
+
+### 离线检查工具说明
+
+`python -m app.plugin_api check <dir> [--config x.json]` 不调用 `start()`，也不连接外部系统或窗口。它会检查：
+
+- `<dir>/__init__.py` 导出的 `Plugin` 是 `app.plugin_api.Plugin` 的非抽象子类；
+- `plugin_id` 为非空字符串且与 `<dir>` 目录名一致；
+- `framework_version` 与宿主框架主版本匹配；
+- `capabilities` 中声明的能力标识与接口主版本是否兼容；
+- `config_fields()` 字段定义是否合法；
+- 提供 `--config` 时，调用宿主基础类型校验与插件的 `validate_config()`。
+
+检查失败时只输出固定的脱敏诊断信息，不在终端输出中回显配置值或敏感凭据。
+
+## 插件容器与生命周期
+
+插件只能从 `app.plugin_api` 及其子包（`app.plugin_api.terminal`、`app.plugin_api.sources`、`app.plugin_api.market`）导入契约与公共数据模型（含重新导出的 `Security`、`Problem`、`Rejected`、`contracts.data` 模型等），不得导入宿主内部业务、存储或管理模块。可从[最小离线示例](../examples/terminal_plugins/demo/__init__.py)起步。
+
+### 零副作用导入与惰性加载
+
+- **模块导入零副作用**：宿主启动发现时会导入 `plugins/` 下的所有插件目录。插件模块顶层严禁连接网络、读写外部状态、拉起窗口或执行耗时初始化。
+- **重型依赖延迟到 `start()` 导入**：诸如 `pywinauto`、`onnxruntime`、`eltdx`、`httpx2` 等重型第三方依赖，必须在 `start()` 内按需导入，避免拖慢宿主发现流程或因未选用插件缺少依赖而产生无关报错。
+- 单个插件导入失败或声明错误只隔离该插件本身，不影响宿主或其他插件；面向用户的失败原因均脱敏处理，并在插件页面展示插件声明的 `dependencies` 作为安装提示。
+
+### 类声明与配置契约
+
+`plugins/<plugin_id>/__init__.py` 导出 `Plugin` 类（继承 `app.plugin_api.Plugin`），声明以下类属性与类方法：
+
+- `plugin_id: ClassVar[str]`：稳定唯一标识，必须与源码目录名完全一致；
+- `name: ClassVar[str]`：界面展示名称；
+- `version: ClassVar[str]`：插件自身版本（仅展示，不参与来源发布进度摘要）；
+- `framework_version: ClassVar[int]`：显式声明已验证兼容的框架主版本（当前为 `1`），不盲目引用变动常量跳过适配；
+- `capabilities: ClassVar[dict[str, int]]`：声明提供的能力及各自接口主版本，例如 `{"terminal": 8}` 或同时声明多种能力；
+- `dependencies: ClassVar[tuple[str, ...]] = ()`：可选，用于向用户提示需自行安装的第三方依赖包；
+- `config_fields(cls) -> tuple[ConfigField, ...]`：声明本插件的全部配置字段。支持 `text`、`path`、`integer`、`boolean`、`choice`、`secret` 六种控件类型；其中 `secret` 字段不得设置非空 `default`；
+- `validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]`：在宿主完成类型、必填、默认值与未知字段校验后，执行插件专属校验并返回归一化后的配置字典。不得连接外部服务，也不得在异常消息中回显配置值或凭据。
+
+保存配置时立即执行校验；被选用的插件在宿主启动时会重新复核配置，不通过则标记为 `invalid_config`。
+
+### 生命周期与资源清理
+
+一个插件只要有任一能力被选中，宿主就只构造 **一个** 实例（即使该插件同时提供多种能力）：
+
+1. **构造 `__init__(self, config: dict[str, ConfigValue], context: PluginContext)`**：仅保存已校验的配置与最小上下文 `context`（仅暴露 `context.clock`，包含带时区的墙钟 `now()` 和单调时钟 `monotonic()`）。严禁在此阶段申请连接、启动线程或连接外部系统。
+2. **启动 `start(self) -> None`**：按需导入重型第三方依赖、申请连接或句柄并准备能力对象。
+3. **提供能力 `capability(self, capability_id: str) -> object | None`**：按宿主请求的能力 ID 返回对应能力对象，交给宿主受管包装接入业务层。声明了某能力却返回 `None` 或不满足能力接口时，该能力被标为不兼容。
+4. **有序关闭**：工作台退出时依次执行：业务层停止接收新工作 → 各类能力受管包装排空全部在途调用 → 对每个已构造插件实例仅调用 **一次** `close()`。
+   - 若第 2 步 `start()` 或第 3 步取能力对象中途失败，宿主仍会调用 `close()` 清理已申请的一半资源；
+   - 同进程插件只能协作停止，关闭失败的实例仍由插件管理器持有并标为 `close_failed`，不会被误当成已释放。
+
+## 能力接口契约
+
+### 终端接入能力（`terminal` v8）
+
+- 能力标识：`TERMINAL_CAPABILITY_ID = "terminal"`，接口主版本：`8`（单选）。
+- 插件通过 `Plugin.capability("terminal")` 返回 `app.plugin_api.terminal.TerminalCapability` 子类实例；插件容器与终端能力对象分离，资源关闭统一由 `Plugin.close()` 承担，不退出用户的交易终端程序。
+- 交易职责与数据保留遵循 [ADR-0001](adr/0001-extract-terminal-access.md)，按需采集策略遵循 [ADR-0010](adr/0010-demand-driven-account-collection.md)。
+
+#### 发送许可时序与事务边界
+
+工作台承担插件发现、声明式配置表单、单槽串行调用、调用期限、迟到回报及关闭排空。插件在 `send` 和 `cancel` 中必须通过 `context.before_send(dispatch, verify_identity=verify)` 同步提交原生下单或撤单命令，且禁止内部重试发送：
+
+1. **前置提交**：下单的原单记录与资金/持仓预占在调用插件前已在数据库事务中提交；准备输入在申请许可前完成。
+2. **只读复核与退事务**：进入 `context.before_send` 后，宿主先在只读数据库事务中复核暂停状态、提交授权及账户阻断，随后 **退出数据库事务**，避免终端窗口卡顿阻塞数据库写入。
+3. **窗口身份核验与二次复核**：退出事务后，宿主调用 `verify_identity` 核验实际持有命令控件的交易窗口身份，再次复核许可后同步执行 `dispatch` 将原生命令送入终端队列。
+4. **并发交错语义**：接受最终发送许可复核通过后至原生发送落入终端队列期间与并发暂停、撤销授权或重连的交错；这些并发操作成功不表示原单未发送或已撤销，已获准发送的原单继续按既有预占与原单身份核对。
+5. **回显、超时与关闭排空**：等待回显在许可返回后进行；发送结果未知时返回 `SendStatus.UNKNOWN`，只核对原单绝不补发。单次调用逻辑超时后，尚未结束的原生调用继续占用执行槽，迟到回报由宿主按 `request_id` 登记，关闭阶段必须排空并等待在途调用结束。宿主串行、期限与迟到回报规则见[会话测试](../tests/test_terminal_session.py)。
+
+#### 事实精度与核对要求
+
+- 原单身份必须包含账户、原委托日与保留前导零的合同号；未知事实使用 `None`，合法空表或零值表示已核实；资金转入只有日期时不补造午夜。
+- 当前宿主按 [ADR-0010](adr/0010-demand-driven-account-collection.md) 统一通过完整 `reconciliation` 执行首次基准、重连、定时、主动刷新、按需资源复核与异常恢复；同一轮核对复用当日委托表，窗口查询与原单冻结使用同一份数据，现金、持仓或冻结部分失败时保留其他已核验事实。账户身份失配时抛出 `AccountIdentityError`。
+- 原单跟踪通过 `activity` 读取委托和成交；仅当证据完整覆盖请求日期区间时才声明完整。连续历史无法证实时，可在 `ActivityEvidence.current` 返回独立核验的当日活动，宿主仅将其用于精确匹配的当日原单；发现外部成交或证据矛盾时宿主直接发起一次完整 `reconciliation`。`resources` 与 `reconciliation_from_activity` 作为接口契约保留。
+
+### 选股来源能力（`sources` v1）
+
+- 能力标识：`SOURCES_CAPABILITY_ID = "sources"`，接口主版本：`1`（多选）。
+- 插件通过 `Plugin.capability("sources")` 返回 `app.plugin_api.sources.SourcesCapability` 子类实例，只需实现两个方法：
+  - `strategies() -> tuple[SourceStrategy, ...]`：返回本插件支持的策略目录（常量/内存目录，不发起网络请求）；宿主统一附加 `plugin_id` 并在工作流与接口中按插件分组展示。
+  - `read(strategy_id, trading_date, deadline, *, observed=(), stop=None) -> SourceObservation`：按策略、交易日与截止时刻执行一次外部观测读取。
+- `SourceObservation.status` 必须明确区分三种情形，严禁把等待或失败合并成空名单：
+  - `"complete"`：本次观测已构成完整发布（允许 `members=()` 表达合法空名单）；
+  - `"pending"`：发布尚未完整，给出建议下次检查时刻 `next_check_at` 与可选来源截止 `cutoff`；
+  - `"failed"`：读取失败，保留脱敏后的 `problem` 并给出建议重试时刻 `next_check_at`。
+- 宿主选股来源服务负责共享在途读取、观测去重合并、快照持久化（按 `plugin_id + 配置摘要 + 交易日 + 策略` 区分，其中 `secret` 只取单向摘要且不包含插件 `version`）、来源截止后迟到响应隔离与 `pending` 不交付部分名单（见 [ADR-0006](adr/0006-shared-source-publications.md)）。插件只需表达外部协议与分批窗口完整性规则，并在网络等待前检查 `stop.is_set()`。
+
+### 行情来源能力（`market` v1）
+
+- 能力标识：`MARKET_CAPABILITY_ID = "market"`，接口主版本：`1`（单选）。
+- 插件通过 `Plugin.capability("market")` 返回 `app.plugin_api.market.MarketCapability` 子类实例，实现五个原生读取方法：`quote`、`quote_many`、`facts`、`facts_many`、`history`。
+- 插件自行决定分批上限、分页、涨跌停推算、内部串行与重试策略，并在等待/分页前检查协作停止信号 `stop.is_set()`。
+- 返回的 `contracts.data` 标准模型必须严格遵守以下业务口径：
+  - 证券身份与请求完全一致；价格单位为 **元**，数量单位为 **股**；
+  - 缺失字段用 `None` 或 `Problem` 表达，绝不补零；
+  - 报价、盘口、K 线与辅助事实各自保留采集依据（接收时点、来源时点、交易日），上游无来源时点时不补造；`Stamp.source` 记录提供数据的 `plugin_id`；
+  - `quote_many` / `facts_many` 批量读取时，单个成员缺失逐项返回 `Problem`，公共读取失败整体抛出 `Rejected`；`history` 根数不足时抛出 `Rejected(Problem("history_short", ...))`。
+- 宿主行情服务统一负责缓存、5 秒报价新鲜度判断、总截止检查、调用方超时后的在途计数与关闭排空，以及 `cached_name`；交易日历（`trading_day`、`held_days`）固定由宿主本地 `XshgCalendar` 提供，不属于 `market` 插件能力。
+
+## 独立插件测试与验证
+
+宿主离线测试全部使用内存替身插件，不依赖真实插件仓库、外部网络或交易窗口。各独立插件仓库在工作台根目录使用宿主虚拟环境运行各自的协议与驱动测试，具体命令以各插件 README 为准，例如：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -c plugins\xiadan\pyproject.toml plugins\xiadan\tests -q
+.\.venv\Scripts\python.exe -m pytest -c plugins\gushi\pyproject.toml plugins\gushi\tests -q
+.\.venv\Scripts\python.exe -m pytest -c plugins\eltdx\pyproject.toml plugins\eltdx\tests -q
+```
+
+离线检查与单元测试通过不等于完成真实外部服务或券商终端现场验收；现场验收结果另行记录。

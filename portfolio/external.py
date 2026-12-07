@@ -12,8 +12,8 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter
 
-from app.terminal_api.models import FillEvidence
-from app.terminal_api.models import Side as TerminalSide
+from app.plugin_api.terminal import FillEvidence
+from app.plugin_api.terminal import Side as TerminalSide
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
 from contracts.ledger import AccountSnapshot, ExternalAllocation, ExternalTrade, FeeRule
 

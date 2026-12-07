@@ -9,21 +9,20 @@ from decimal import Decimal
 from pathlib import Path
 from threading import Event
 
-import httpx2
 import pytest
 
-from app.terminal_api.context import CommandContext
-from app.terminal_api.models import ExternalOrderReference, SendEvidence, SendStatus
-from app.terminal_api.plugin import (
+from app.plugin_api import ConfigValue, PluginContext
+from app.plugin_api.terminal import (
     AccountEvidence,
     ActivityEvidence,
-    Clock,
-    ConfigValue,
+    CommandContext,
+    ExternalOrderReference,
     OrderRequest,
     ReconciliationEvidence,
+    SendEvidence,
+    SendStatus,
 )
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
-from tests.test_workbench_data import payload
 from tests.test_workbench_journeys import Scene, source, trade
 
 
@@ -31,12 +30,6 @@ class DemandScene(Scene):
     def __init__(self, path: Path) -> None:
         super().__init__(path)
         self.auction_codes = ["000001"]
-
-    def source(self, request: httpx2.Request) -> httpx2.Response:
-        strategy = request.url.params["strategy"]
-        result = payload(["000001" if strategy == "auction_long" else "000002"])
-        result["data"]["strategy"]["key"] = strategy
-        return httpx2.Response(200, json=result)
 
     def competing_plans(self, unit_id: str) -> tuple[dict, dict]:
         for key in ("auction_long", "morning_star"):
@@ -50,8 +43,8 @@ def test_old_same_day_basis_supports_consecutive_fixed_plans_without_account_rea
     reads: list[str] = []
 
     class RecordingPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def account(self, context: CommandContext) -> AccountEvidence:
             reads.append("账户资产")
@@ -82,8 +75,8 @@ def test_concurrent_fixed_plans_cannot_double_spend_and_reconcile_on_shortfall(t
     reconciliations: list[tuple[date, date]] = []
 
     class RecordingPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
             reconciliations.append((start_date, end_date))
@@ -116,8 +109,8 @@ def test_workflow_pause_before_native_send_revokes_permission(tmp_path: Path) ->
     preparing, resume = Event(), Event()
 
     class PausedSendPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
             preparing.set()
@@ -149,8 +142,8 @@ def test_live_account_mismatch_blocks_all_new_orders_without_asset_queries(tmp_p
     reads: list[str] = []
 
     class RecordingPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def account(self, context: CommandContext) -> AccountEvidence:
             reads.append("账户资产")
@@ -176,8 +169,8 @@ def test_terminal_resource_rejection_is_saved_and_checked_without_resending(tmp_
     reconciliations: list[tuple[date, date]] = []
 
     class RejectingPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
             super().send(request, context)
@@ -210,8 +203,8 @@ def test_full_reconciliation_cash_failure_backs_off_and_preserves_original_deadl
     cash_fails = False
 
     class IntermittentPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
             result = super().reconciliation(start_date, end_date, context)
@@ -260,8 +253,8 @@ def test_reconnect_cash_failure_waits_for_full_reconciliation_while_same_day_bas
     cash_fails = False
 
     class MissingCashPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def account(self, context: CommandContext) -> AccountEvidence:
             result = super().account(context)
@@ -331,8 +324,8 @@ def test_full_reconciliation_on_shortfall_discovers_external_change_and_keeps_fi
     reads: list[str] = []
 
     class RecordingPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
             reads.append("完整核对")
@@ -390,8 +383,8 @@ def test_pause_during_identity_check_commits_without_blocking_and_aborts_send(tm
     at_verify, allow_verify = Event(), Event()
 
     class SlowIdentityPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
             def verify() -> None:
@@ -432,8 +425,8 @@ def test_slow_native_dispatch_does_not_block_sqlite_writes(tmp_path: Path) -> No
     at_native, allow_native, waiting_echo, allow_echo = (Event() for _ in range(4))
 
     class SlowDispatchPlugin(OfflinePlugin):
-        def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:
-            super().__init__(config, clock, control=scene.window)
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
 
         def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
             def dispatch() -> None:

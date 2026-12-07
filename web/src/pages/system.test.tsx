@@ -3,11 +3,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type {
   Backup,
   BackupEntry,
-  ConnectionView,
   Page,
   Restored,
   ServiceStatus,
-  TerminalView,
+  TerminalRuntimeView,
 } from "@/api/workbench";
 import { toast } from "@/components/ui/toast";
 
@@ -21,55 +20,35 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const EMPTY_TERMINAL: TerminalView = {
-  configuration: { plugin_id: "xiadan", values: {} },
-  plugins: [],
+const EMPTY_TERMINAL: TerminalRuntimeView = {
+  plugin_id: null,
+  plugin_name: null,
+  plugin_version: null,
+  session_ready: false,
   state: "limited",
-  reason: "未找到终端插件",
+  reason: "未选择终端插件，请在插件页面选择兼容终端插件并重启",
   checked_at: null,
   restart_required: false,
 };
 
-it("只为 gushi 显示凭据设置，eltdx 清空地址可恢复 SDK 默认主机", async () => {
-  let eltdxEndpoint = "quotes.example.invalid:7709";
-  const saved: unknown[] = [];
+it("不再展示旧连接卡片，保留交易终端运行区并引导前往插件页配置", async () => {
+  const requestedPaths: string[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: string, options?: RequestInit) => {
+    vi.fn(async (input: string) => {
       const path = new URL(input, "http://localhost").pathname;
-      let data: unknown = [];
-      if (path.endsWith("/connections/eltdx") && options?.method === "PUT") {
-        const body = JSON.parse(String(options.body));
-        saved.push(body);
-        eltdxEndpoint = body.endpoint;
-        data = { connection_id: "eltdx", endpoint: eltdxEndpoint, credential_configured: false } satisfies ConnectionView;
-      } else if (path.endsWith("/connections")) {
-        data = [
-          { connection_id: "gushi", endpoint: "https://source.example.invalid/", credential_configured: false },
-          { connection_id: "eltdx", endpoint: eltdxEndpoint, credential_configured: false },
-        ] satisfies ConnectionView[];
-      } else if (path.endsWith("/terminal")) {
-        data = EMPTY_TERMINAL;
-      }
-      return new Response(JSON.stringify(data));
+      requestedPaths.push(path);
+      if (path.endsWith("/terminal")) return new Response(JSON.stringify(EMPTY_TERMINAL));
+      return new Response(JSON.stringify([]));
     }),
   );
 
   render(<SystemPage />);
-  const marketAddress = await screen.findByRole("textbox", { name: "行情地址" });
-  const sourceAddress = screen.getByRole("textbox", { name: "来源地址" });
-  const [saveSource, saveMarket] = screen.getAllByRole("button", { name: "保存地址" });
-  expect(screen.getAllByLabelText("凭据")).toHaveLength(1);
-  expect(screen.getAllByText("凭据未配置")).toHaveLength(1);
-
-  fireEvent.change(sourceAddress, { target: { value: "" } });
-  expect(saveSource).toBeDisabled();
-  fireEvent.change(marketAddress, { target: { value: "" } });
-  expect(saveMarket).toBeEnabled();
-  await act(async () => fireEvent.click(saveMarket));
-  expect(saved).toEqual([{ endpoint: "" }]);
-  expect(screen.getByRole("textbox", { name: "行情地址" })).toHaveValue("");
-  expect(screen.getAllByRole("button", { name: "保存地址" })[1]).toBeDisabled();
+  expect(await screen.findByText("交易终端运行")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /前往插件页配置/ })).toHaveAttribute("href", "#/plugins");
+  expect(screen.queryByRole("textbox", { name: "行情地址" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "来源地址" })).not.toBeInTheDocument();
+  expect(requestedPaths.some((p) => p.includes("/connections"))).toBe(false);
 });
 
 it("备份只在进入、创建及手动刷新时读取，校验失败覆盖成功且重新进入不保留结果", async () => {
@@ -122,80 +101,6 @@ it("备份只在进入、创建及手动刷新时读取，校验失败覆盖成�
   await act(async () => {});
   expect(screen.getByText("未校验")).toBeInTheDocument();
   expect(reads).toBe(4);
-});
-
-it("gushi 凭据支持显隐切换与只写清空，清除使用非阻塞 ConfirmDialog 且不调用 window.confirm", async () => {
-  let configured = false;
-  const secrets: string[] = [];
-  let cleared = 0;
-  const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
-
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: string, options?: RequestInit) => {
-      const path = new URL(input, "http://localhost").pathname;
-      if (path.endsWith("/connections/gushi/credential") && options?.method === "PUT") {
-        const body = JSON.parse(String(options.body));
-        secrets.push(body.secret);
-        configured = true;
-        return new Response(
-          JSON.stringify({
-            connection_id: "gushi",
-            endpoint: "https://source.example.invalid/",
-            credential_configured: configured,
-          } satisfies ConnectionView),
-        );
-      }
-      if (path.endsWith("/connections/gushi/credential") && options?.method === "DELETE") {
-        cleared += 1;
-        configured = false;
-        return new Response(
-          JSON.stringify({
-            connection_id: "gushi",
-            endpoint: "https://source.example.invalid/",
-            credential_configured: configured,
-          } satisfies ConnectionView),
-        );
-      }
-      if (path.endsWith("/connections")) {
-        return new Response(
-          JSON.stringify([
-            {
-              connection_id: "gushi",
-              endpoint: "https://source.example.invalid/",
-              credential_configured: configured,
-            },
-          ] satisfies ConnectionView[]),
-        );
-      }
-      if (path.endsWith("/terminal")) return new Response(JSON.stringify(EMPTY_TERMINAL));
-      return new Response(JSON.stringify([]));
-    }),
-  );
-
-  render(<SystemPage />);
-  const secretInput = (await screen.findByLabelText("凭据")) as HTMLInputElement;
-  expect(secretInput.type).toBe("password");
-
-  fireEvent.click(screen.getByRole("button", { name: "显示凭据" }));
-  expect(secretInput.type).toBe("text");
-
-  fireEvent.change(secretInput, { target: { value: "token-secret-01" } });
-  fireEvent.click(screen.getByRole("button", { name: "保存" }));
-
-  await waitFor(() => expect(secrets).toEqual(["token-secret-01"]));
-  await screen.findByText("凭据已配置");
-  expect(secretInput).toHaveValue("");
-  expect(secretInput.type).toBe("password");
-
-  fireEvent.click(screen.getByRole("button", { name: "清除" }));
-  expect(confirmSpy).not.toHaveBeenCalled();
-  expect(await screen.findByText("清除 gushi 凭据？")).toBeInTheDocument();
-
-  fireEvent.click(screen.getByRole("button", { name: "确认清除" }));
-  await waitFor(() => expect(cleared).toBe(1));
-  await screen.findByText("凭据未配置");
-  expect(confirmSpy).not.toHaveBeenCalled();
 });
 
 it("隔离恢复通过聚焦弹窗执行，失败时不锁定目标目录且不带幂等键", async () => {
@@ -271,12 +176,30 @@ it("隔离恢复通过聚焦弹窗执行，失败时不锁定目标目录且不�
 it("服务状态卡支持按需关注筛选并与立即检查联动恢复正常视图", async () => {
   let healthy = false;
   const makeStatus = (): ServiceStatus[] => [
-    { service: "gushi", state: healthy ? "available" : "limited", checked_at: "2026-12-05T02:15:00Z", reason: healthy ? null : "凭据未配置" },
-    { service: "eltdx", state: "available", checked_at: "2026-12-05T02:15:00Z", reason: null },
-    { service: "terminal", state: healthy ? "available" : "failed", checked_at: "2026-12-05T02:15:00Z", reason: healthy ? null : "终端未登录" },
-    { service: "calendar", state: "open", checked_at: "2026-12-05T02:15:00Z", reason: null },
-    { service: "scheduler", state: "idle", checked_at: null, reason: null },
-    { service: "reconciliation", state: "available", checked_at: "2026-12-05T02:15:00Z", reason: null },
+    {
+      service: "sources",
+      state: healthy ? "available" : "limited",
+      checked_at: "2026-12-05T02:15:00Z",
+      reason: healthy ? null : "未选择选股来源插件",
+      plugin_state: healthy ? "available" : "unselected",
+    },
+    {
+      service: "market",
+      state: "available",
+      checked_at: "2026-12-05T02:15:00Z",
+      reason: null,
+      plugin_state: "available",
+    },
+    {
+      service: "terminal",
+      state: healthy ? "available" : "failed",
+      checked_at: "2026-12-05T02:15:00Z",
+      reason: healthy ? null : "终端未登录",
+      plugin_state: "available",
+    },
+    { service: "calendar", state: "open", checked_at: "2026-12-05T02:15:00Z", reason: null, plugin_state: null },
+    { service: "scheduler", state: "idle", checked_at: null, reason: null, plugin_state: null },
+    { service: "reconciliation", state: "available", checked_at: "2026-12-05T02:15:00Z", reason: null, plugin_state: null },
   ];
 
   vi.stubGlobal(

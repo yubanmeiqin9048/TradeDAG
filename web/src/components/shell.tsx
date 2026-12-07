@@ -7,6 +7,7 @@ import {
   Inbox,
   Layers,
   ListChecks,
+  Puzzle,
   RefreshCw,
   ShieldCheck,
   Sigma,
@@ -33,7 +34,8 @@ import type { Route } from "@/hooks/use-route";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { useTheme } from "@/hooks/use-theme";
 import { beijingDateTime, beijingSeconds, beijingTime } from "@/lib/format";
-import { SERVICE, SERVICE_STATE, session, type Tone } from "@/lib/labels";
+import { SERVICE, session, type Tone } from "@/lib/labels";
+import { describeCapabilityService } from "@/lib/plugins";
 import { cn } from "@/lib/utils";
 
 export const NAV: { id: Route; label: string; icon: LucideIcon }[] = [
@@ -42,6 +44,7 @@ export const NAV: { id: Route; label: string; icon: LucideIcon }[] = [
   { id: "formulas", label: "公式库", icon: Sigma },
   { id: "units", label: "交易单元", icon: Layers },
   { id: "execution", label: "执行与核对", icon: ListChecks },
+  { id: "plugins", label: "插件", icon: Puzzle },
   { id: "system", label: "系统", icon: SlidersHorizontal },
 ];
 
@@ -281,8 +284,12 @@ function ServiceStatusPopoverItem({
   route: Route;
 }) {
   const [open, setOpen] = useState(false);
-  const [label, tone] = SERVICE_STATE[s.state];
+  const { isPluginCapability, pluginBadge, externalBadge } = describeCapabilityService(s);
+  const [label, tone] = externalBadge;
   const displayName = SERVICE[s.service];
+  const targetRoute: Route = isPluginCapability ? "plugins" : "system";
+  const targetLabel = isPluginCapability ? "前往插件管理" : "前往系统设置";
+  const currentRouteLabel = isPluginCapability ? "当前位于插件页" : "当前位于系统页";
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -329,8 +336,19 @@ function ServiceStatusPopoverItem({
           </header>
 
           <div className="flex flex-col gap-2.5 px-3.5 py-3">
+            {pluginBadge && (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-border-soft bg-inset/50 px-2.5 py-1.5 text-2xs">
+                <span className="text-faint">插件状态</span>
+                <Badge tone={pluginBadge[1]} dot>
+                  {pluginBadge[0]}
+                </Badge>
+              </div>
+            )}
+
             <div className="flex flex-col gap-1">
-              <span className="text-2xs font-medium text-faint">状态说明</span>
+              <span className="text-2xs font-medium text-faint">
+                {pluginBadge ? "外部可达与状态说明" : "状态说明"}
+              </span>
               <p
                 className={cn(
                   "text-xs leading-relaxed break-words",
@@ -360,17 +378,17 @@ function ServiceStatusPopoverItem({
               <RefreshCw className={refreshStatus.pending ? "animate-spin" : undefined} />
               {refreshStatus.pending ? "检查中…" : refreshStatus.error ? "重试" : "立即检查"}
             </Button>
-            {route !== "system" ? (
+            {route !== targetRoute ? (
               <a
-                href="#/system"
+                href={`#/${targetRoute}`}
                 onClick={() => setOpen(false)}
                 className="inline-flex items-center gap-1 text-2xs font-medium text-info hover:underline"
               >
-                前往系统设置
+                {targetLabel}
                 <ArrowUpRight className="size-3" />
               </a>
             ) : (
-              <span className="text-2xs text-faint">当前位于系统页</span>
+              <span className="text-2xs text-faint">{currentRouteLabel}</span>
             )}
           </footer>
         </section>

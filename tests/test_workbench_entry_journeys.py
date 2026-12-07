@@ -8,9 +8,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic, sleep
 
-import httpx2
 import pytest
 
+from app.plugin_api import Problem
+from app.plugin_api.sources import SourceObservation
 from tests.terminal_fake import position_fact
 from tests.test_workbench_journeys import Scene, source, trade
 
@@ -561,8 +562,12 @@ def test_short_round_ends_source_wait_at_its_own_deadline(tmp_path: Path, monkey
     scene = Scene(tmp_path / "live")
     scene.clock.at = scene.clock.at.replace(hour=9, minute=29)
 
-    def unavailable(_):
-        raise httpx2.ReadError("离线测试暂时无法读取来源")
+    def unavailable(*_args, **_kwargs) -> SourceObservation:
+        return SourceObservation(
+            "failed",
+            problem=Problem("read_failed", "离线测试暂时无法读取来源"),
+            next_check_at=scene.clock.now() + timedelta(seconds=10),
+        )
 
     monkeypatch.setattr(scene, "source", unavailable)
     with scene.open() as s:

@@ -2,7 +2,7 @@
  * 工作台资源的类型化读取与命令。类型全部来自 OpenAPI 合同生成的 schema.ts。
  */
 import { command, get, write } from "./client";
-import type { components, operations } from "./schema";
+import type { components } from "./schema";
 
 type S = components["schemas"];
 
@@ -16,10 +16,18 @@ export type Workflow = S["Workflow"];
 export type Batch = S["Batch"];
 export type PlanningSkip = S["PlanningSkip"];
 export type Pricing = S["Pricing-Output"];
-export type ConnectionView = S["ConnectionView"];
-export type ConnectionId = ConnectionView["connection_id"];
-export type TerminalView = S["TerminalView"];
-export type TerminalConfiguration = S["TerminalConfiguration"];
+export type TerminalRuntimeView = S["TerminalRuntimeView"];
+export type PluginsOverview = S["PluginsOverview"];
+export type PluginView = S["PluginView"];
+export type PluginCapabilityView = S["PluginCapabilityView"];
+export type CapabilitySummaryView = S["CapabilitySummaryView"];
+export type PluginConfigView = S["PluginConfigView"];
+export type PluginConfigFieldView = S["PluginConfigFieldView"];
+export type PluginConfigUpdate = S["PluginConfigUpdate"];
+export type SingleCapabilitySelection = S["SingleCapabilitySelection"];
+export type MultipleCapabilitySelection = S["MultipleCapabilitySelection"];
+export type CapabilitySelectionBody = SingleCapabilitySelection | MultipleCapabilitySelection;
+export type PluginConfigValue = PluginConfigUpdate["values"][string];
 export type AccountReconciliation = S["AccountReconciliation"];
 export type AccountResources = S["AccountResources"];
 export type AccountSnapshot = S["AccountSnapshot"];
@@ -44,6 +52,7 @@ export type Trial = S["Trial"];
 export type TrialValue = S["TrialValue"];
 export type InputSpec = S["InputSpec-Input"];
 export type Strategy = S["Strategy"];
+export type StrategyGroup = S["StrategyGroup"];
 export type Entry = S["Entry"];
 export type EntryImpact = S["EntryImpact"];
 export type EntryOverview = S["EntryOverview"];
@@ -69,9 +78,17 @@ type Paging = { offset?: number; limit?: number };
 const seg = encodeURIComponent;
 
 export const api = {
-  terminal: (signal?: AbortSignal) => get<TerminalView>("/terminal", undefined, signal),
-  saveTerminal: (body: TerminalConfiguration) => write<TerminalView>("PUT", "/terminal", body),
-  connectTerminal: () => write<TerminalView>("POST", "/terminal/connect"),
+  terminal: (signal?: AbortSignal) => get<TerminalRuntimeView>("/terminal", undefined, signal),
+  connectTerminal: () => write<TerminalRuntimeView>("POST", "/terminal/connect"),
+  listPlugins: (signal?: AbortSignal) => get<PluginsOverview>("/plugins", undefined, signal),
+  getPluginConfig: (pluginId: string, signal?: AbortSignal) =>
+    get<PluginConfigView>(`/plugins/${seg(pluginId)}/config`, undefined, signal),
+  savePluginConfig: (pluginId: string, values: PluginConfigUpdate["values"]) =>
+    write<PluginConfigView>("PUT", `/plugins/${seg(pluginId)}/config`, { values }),
+  clearPluginSecret: (pluginId: string, fieldKey: string) =>
+    write<PluginConfigView>("DELETE", `/plugins/${seg(pluginId)}/secrets/${seg(fieldKey)}`),
+  selectCapabilityPlugins: (capabilityId: string, body: CapabilitySelectionBody) =>
+    write<CapabilitySummaryView>("PUT", `/plugins/capabilities/${seg(capabilityId)}`, body),
   status: (signal?: AbortSignal) => get<ServiceStatus[]>("/status", undefined, signal),
   pending: (signal?: AbortSignal) => get<PendingOverview>("/pending", undefined, signal),
   plans: (
@@ -104,13 +121,6 @@ export const api = {
   addEvidence: (key: string, id: string, body: EvidenceInput) =>
     command<Order>("POST", `/orders/${seg(id)}/evidence`, key, body),
 
-  connections: (signal?: AbortSignal) => get<ConnectionView[]>("/connections", undefined, signal),
-  saveConnection: (id: ConnectionId, endpoint: string) =>
-    write<ConnectionView>("PUT", `/connections/${seg(id)}`, { endpoint }),
-  setCredential: (id: operations["set_credential"]["parameters"]["path"]["connection_id"], secret: string) =>
-    write<ConnectionView>("PUT", `/connections/${seg(id)}/credential`, { secret }),
-  clearCredential: (id: operations["clear_credential"]["parameters"]["path"]["connection_id"]) =>
-    write<ConnectionView>("DELETE", `/connections/${seg(id)}/credential`),
   refreshStatus: () => write<ServiceStatus[]>("POST", "/status/refresh"),
 
   account: (signal?: AbortSignal) => get<AccountSnapshot>("/account", undefined, signal),
@@ -138,7 +148,7 @@ export const api = {
     write<Preset>("DELETE", `/formulas/${seg(formulaId)}/presets/${seg(presetId)}`),
 
   nodeTypes: (signal?: AbortSignal) => get<NodeType[]>("/node-types", undefined, signal),
-  strategies: (signal?: AbortSignal) => get<Strategy[]>("/strategies", undefined, signal),
+  strategies: (signal?: AbortSignal) => get<StrategyGroup[]>("/strategies", undefined, signal),
   createWorkflow: (name: string) => write<Workflow>("POST", "/workflows", { name }),
   renameWorkflow: (id: string, name: string) =>
     write<Workflow>("PATCH", `/workflows/${seg(id)}`, { name }),
