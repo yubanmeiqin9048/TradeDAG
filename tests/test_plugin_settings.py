@@ -4,6 +4,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -58,7 +59,6 @@ def test_settings_rejects_legacy_top_level_keys(tmp_path: Path, legacy_key: str,
     "patch",
     [
         {"plugins": ["not-a-dict"]},
-        {"plugins": {"demo": {"bad": 1.5}}},
         {"capabilities": ["not-a-dict"]},
         {"capabilities": {"terminal": 123}},
         {"capabilities": {"sources": ["ok", ""]}},
@@ -72,3 +72,31 @@ def test_settings_rejects_corrupt_plugin_or_capability_documents(tmp_path: Path,
     config_path.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(FormatError):
         Settings(db)
+
+
+@pytest.mark.parametrize(
+    "corrupt_entry",
+    [
+        "bad",
+        ["not", "a", "dict"],
+        {"path": []},
+        {"bad": 1.5},
+        {"nested": {"a": 1}},
+        {"empty": None},
+    ],
+)
+def test_settings_preserves_corrupt_single_plugin_entry_for_isolation_while_validating_writes(
+    tmp_path: Path, corrupt_entry: object
+) -> None:
+    db = WorkbenchDatabase.initialize(tmp_path / "live")
+    config_path = db.directory / CONFIG_NAME
+    doc = json.loads(config_path.read_text(encoding="utf-8"))
+    doc["plugins"] = {"broken": corrupt_entry, "good": {"host": "https://ok.invalid"}}
+    config_path.write_text(json.dumps(doc), encoding="utf-8")
+
+    settings = Settings(db)
+    assert settings.plugin_config("broken") == corrupt_entry
+    assert settings.plugin_config("good") == {"host": "https://ok.invalid"}
+    bad_values: Any = {"path": []}
+    with pytest.raises(FormatError):
+        settings.save_plugin_config("broken", bad_values)

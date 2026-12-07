@@ -83,7 +83,7 @@ class TerminalCapability(ABC):
     @abstractmethod
     def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
         """
-        单次下单；必须通过 `context.before_send(dispatch)` 同步提交原生命令，禁止内部重试。
+        单次下单；必须通过 `context.before_send(dispatch, verify_identity=verify)` 同步提交原生命令，在发送窗口身份核验与宿主二次许可复查通过后再执行发送，禁止内部重试。
         """
         ...
 
@@ -97,7 +97,7 @@ class TerminalCapability(ABC):
     @abstractmethod
     def cancel(self, request: OrderRequest, reference: ExternalOrderReference, context: CommandContext) -> SendEvidence:
         """
-        核对原单后单次撤单；必须通过 `context.before_send(dispatch)` 同步提交原生命令。
+        核对原单后单次撤单；必须通过 `context.before_send(dispatch, verify_identity=verify)` 同步提交原生命令，在发送窗口身份核验与宿主二次许可复查通过后再执行撤单。
         """
         ...
 

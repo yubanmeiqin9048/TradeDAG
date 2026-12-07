@@ -77,6 +77,7 @@ class SourcePublicationService:
         self._default_retry_seconds = default_retry_seconds
         self._lock = Lock()
         self._active: tuple[PublicationKey, Future[tuple[Publication, datetime]]] | None = None
+        self._waiting_callers = 0
         self._closed = False
         self._observation: tuple[datetime, bool] | None = None
 
@@ -165,26 +166,31 @@ class SourcePublicationService:
                     args=(key, trading_date, strategy_id, read_deadline, day_end, prior_members, future),
                     daemon=True,
                 ).start()
-        wait_end = self.clock.monotonic() + (cutoff - self.clock.now()).total_seconds()
-        left = wait_end - self.clock.monotonic()
-        if left <= 0:
-            raise Rejected(Problem("timeout", "数据读取已截止。"))
+            self._waiting_callers += 1
         try:
-            state, source_end = future.result(timeout=min(self._wait_seconds, left))
-        except TimeoutError:
-            if wait_end - self.clock.monotonic() <= 0 or self.clock.now() >= cutoff:
-                raise Rejected(Problem("timeout", "数据读取已截止。")) from None
-            now = self.clock.now()
-            return SourceResult(
-                self.plugin_id,
-                strategy_id,
-                trading_date,
-                "pending",
-                (),
-                started_at,
-                cutoff,
-                min(now + timedelta(seconds=_BUSY_RETRY_SECONDS), cutoff),
-            )
+            wait_end = self.clock.monotonic() + (cutoff - self.clock.now()).total_seconds()
+            left = wait_end - self.clock.monotonic()
+            if left <= 0:
+                raise Rejected(Problem("timeout", "数据读取已截止。"))
+            try:
+                state, source_end = future.result(timeout=min(self._wait_seconds, left))
+            except TimeoutError:
+                if wait_end - self.clock.monotonic() <= 0 or self.clock.now() >= cutoff:
+                    raise Rejected(Problem("timeout", "数据读取已截止。")) from None
+                now = self.clock.now()
+                return SourceResult(
+                    self.plugin_id,
+                    strategy_id,
+                    trading_date,
+                    "pending",
+                    (),
+                    started_at,
+                    cutoff,
+                    min(now + timedelta(seconds=_BUSY_RETRY_SECONDS), cutoff),
+                )
+        finally:
+            with self._lock:
+                self._waiting_callers -= 1
         effective_cutoff = min(cutoff, source_end)
         return self._result(strategy_id, trading_date, effective_cutoff, state)
 
@@ -352,6 +358,14 @@ class SourcePublicationService:
                 active[1].result()
 
     @property
+    def waiting_callers(self) -> int:
+        """
+        返回当前正在共享等待在途来源读取的调用方数量。
+        """
+        with self._lock:
+            return self._waiting_callers
+
+    @property
     def observation(self) -> tuple[datetime, bool] | None:
         """
         返回最近一次实际外部观测的完成时刻与结果，尚未发生外部读取时为 None。
@@ -497,6 +511,13 @@ class MultiSourceService:
         for service in self._services.values():
             with suppress(Exception):
                 service.close()
+
+    @property
+    def waiting_callers(self) -> int:
+        """
+        返回全部可用来源中当前共享等待在途读取的调用方总数。
+        """
+        return sum(service.waiting_callers for service in self._services.values())
 
     @property
     def observation(self) -> tuple[datetime, bool] | None:

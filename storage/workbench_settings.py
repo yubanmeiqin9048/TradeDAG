@@ -2,9 +2,10 @@
 本机工作台配置存储；插件配置与能力选择整份原子替换写入，并与备份共用进程锁。
 """
 
+import copy
 import json
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from threading import RLock
 from typing import Any
 from uuid import uuid4
@@ -19,20 +20,21 @@ def _is_config_value(value: Any) -> bool:
     return type(value) in (str, int, bool)
 
 
-def _validate_plugins(raw: Any) -> dict[str, dict[str, ConfigValue]]:
+def _validate_plugin_entry(plugin_id: str, values: Any) -> dict[str, ConfigValue]:
+    if not isinstance(plugin_id, str) or not plugin_id.strip() or not isinstance(values, dict):
+        raise FormatError("插件配置项格式无效")
+    entry: dict[str, ConfigValue] = {}
+    for key, value in values.items():
+        if not isinstance(key, str) or not key.strip() or not _is_config_value(value):
+            raise FormatError("插件配置值类型无效")
+        entry[key] = value
+    return entry
+
+
+def _load_plugins(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise FormatError("插件配置格式无效")
-    parsed: dict[str, dict[str, ConfigValue]] = {}
-    for plugin_id, values in raw.items():
-        if not isinstance(plugin_id, str) or not plugin_id.strip() or not isinstance(values, dict):
-            raise FormatError("插件配置项格式无效")
-        entry: dict[str, ConfigValue] = {}
-        for key, value in values.items():
-            if not isinstance(key, str) or not key.strip() or not _is_config_value(value):
-                raise FormatError("插件配置值类型无效")
-            entry[key] = value
-        parsed[plugin_id] = entry
-    return parsed
+    return copy.deepcopy(raw)
 
 
 def _validate_capabilities(raw: Any) -> dict[str, str | None | list[str]]:
@@ -79,7 +81,7 @@ class Settings:
             raise FormatError("工作台配置包含已移除的旧配置键，请先离线迁移")
         if "plugins" not in self.document or "capabilities" not in self.document:
             raise FormatError("插件配置或能力选择结构缺失")
-        self._plugins = _validate_plugins(self.document["plugins"])
+        self._plugins = _load_plugins(self.document["plugins"])
         self._capabilities = _validate_capabilities(self.document["capabilities"])
 
     def _save(self, updated: dict[str, Any]) -> None:
@@ -91,24 +93,28 @@ class Settings:
         tmp.replace(self.path)
         self.document = updated
 
-    def plugin_config(self, plugin_id: str) -> dict[str, ConfigValue]:
+    def plugin_config(self, plugin_id: str) -> Any:
         """
-        返回指定插件当前保存的配置副本；未保存过时返回空字典。
+        返回指定插件当前保存的原始配置副本；未保存过时返回空字典。
+
+        单个插件配置项在文件中损坏时原样返回，交由插件管理器按该插件隔离为配置无效。
 
         :param plugin_id: 插件标识。
-        :return: 插件配置字典副本。
+        :return: 插件配置副本。
         """
         with self.lock:
-            return dict(self._plugins.get(plugin_id, {}))
+            if plugin_id not in self._plugins:
+                return {}
+            return copy.deepcopy(self._plugins[plugin_id])
 
-    def all_plugin_configs(self) -> dict[str, dict[str, ConfigValue]]:
+    def all_plugin_configs(self) -> dict[str, Any]:
         """
         返回全部已保存插件配置的副本映射。
 
-        :return: 以插件标识为键的配置字典副本。
+        :return: 以插件标识为键的配置副本映射。
         """
         with self.lock:
-            return {plugin_id: dict(values) for plugin_id, values in self._plugins.items()}
+            return copy.deepcopy(self._plugins)
 
     def save_plugin_config(self, plugin_id: str, values: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
         """
@@ -118,13 +124,49 @@ class Settings:
         :param values: 归一化后的插件配置值字典。
         :return: 保存后的配置字典副本。
         """
-        cleaned = _validate_plugins({plugin_id: dict(values)})[plugin_id]
+        return self.update_plugin_config(plugin_id, lambda _current: dict(values))
+
+    def update_plugin_config(
+        self,
+        plugin_id: str,
+        updater: Callable[[Any], dict[str, ConfigValue]],
+    ) -> dict[str, ConfigValue]:
+        """
+        在同一进程锁内原子读取当前原始配置、执行合并与校验回调并写回单一插件配置。
+
+        :param plugin_id: 插件标识。
+        :param updater: 接收当前原始配置副本并返回待持久化配置字典的回调。
+        :return: 保存后的配置字典副本。
+        """
         with self.lock:
-            updated = json.loads(json.dumps(self.document))
+            current = copy.deepcopy(self._plugins[plugin_id]) if plugin_id in self._plugins else {}
+            values = updater(current)
+            cleaned = _validate_plugin_entry(plugin_id, dict(values))
+            updated = copy.deepcopy(self.document)
             updated["plugins"][plugin_id] = dict(cleaned)
             self._save(updated)
             self._plugins[plugin_id] = dict(cleaned)
             return dict(cleaned)
+
+    def remove_plugin_config_key(self, plugin_id: str, key: str) -> bool:
+        """
+        在同一进程锁内原子移除指定插件配置中的单个键，避免与并发保存交错。
+
+        :param plugin_id: 插件标识。
+        :param key: 待移除的字段键名。
+        :return: 原配置为字典且包含该键并成功移除时返回 True，否则返回 False。
+        """
+        with self.lock:
+            current = self._plugins.get(plugin_id)
+            if not isinstance(current, dict) or key not in current:
+                return False
+            updated = copy.deepcopy(self.document)
+            updated_entry = dict(current)
+            updated_entry.pop(key, None)
+            updated["plugins"][plugin_id] = updated_entry
+            self._save(updated)
+            self._plugins[plugin_id] = updated_entry
+            return True
 
     def single_selection(self, capability_id: str) -> str | None:
         """

@@ -46,16 +46,40 @@ class _MemorySettings:
         singles: dict[str, str | None] | None = None,
         multiples: dict[str, tuple[str, ...]] | None = None,
     ) -> None:
+        from threading import RLock
+
+        self._lock = RLock()
         self._configs: dict[str, dict[str, ConfigValue]] = {k: dict(v) for k, v in (configs or {}).items()}
         self._singles: dict[str, str | None] = dict(singles or {})
         self._multiples: dict[str, tuple[str, ...]] = dict(multiples or {})
 
-    def plugin_config(self, plugin_id: str) -> dict[str, ConfigValue]:
-        return dict(self._configs.get(plugin_id, {}))
+    def plugin_config(self, plugin_id: str) -> Any:
+        with self._lock:
+            return dict(self._configs.get(plugin_id, {}))
 
     def save_plugin_config(self, plugin_id: str, values: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
-        self._configs[plugin_id] = dict(values)
-        return dict(values)
+        with self._lock:
+            self._configs[plugin_id] = dict(values)
+            return dict(values)
+
+    def update_plugin_config(
+        self,
+        plugin_id: str,
+        updater: Any,
+    ) -> dict[str, ConfigValue]:
+        with self._lock:
+            current = dict(self._configs.get(plugin_id, {}))
+            updated = dict(updater(current))
+            self._configs[plugin_id] = updated
+            return dict(updated)
+
+    def remove_plugin_config_key(self, plugin_id: str, key: str) -> bool:
+        with self._lock:
+            current = self._configs.get(plugin_id)
+            if not isinstance(current, dict) or key not in current:
+                return False
+            current.pop(key, None)
+            return True
 
     def single_selection(self, capability_id: str) -> str | None:
         return self._singles.get(capability_id)
@@ -829,5 +853,309 @@ def test_multiple_capabilities_preserves_configured_selection_order() -> None:
     try:
         attached = manager.multiple_capabilities(SOURCES_CAPABILITY_ID)
         assert list(attached.keys()) == ["z_src", "a_src"]
+    finally:
+        manager.close()
+
+
+@pytest.mark.parametrize(
+    "corrupt_entry",
+    [
+        {"path": [], "token": "TOP_SECRET_KEEP"},
+        "bad-not-a-dict",
+        {"path": "ok.exe", "retries": 1.5},
+    ],
+)
+def test_corrupt_single_plugin_config_isolated_as_invalid_config_without_blocking_others(
+    tmp_path: Path, corrupt_entry: object
+) -> None:
+    class _SingleCapImpl(FakeSingleCap):
+        def ping(self) -> str:
+            return "pong"
+
+    class _MultiCapImpl(FakeMultiCap):
+        def tag(self) -> str:
+            return "healthy"
+
+    class _CorruptTarget(Plugin):
+        plugin_id = "corrupt_target"
+        name = "配置损坏插件"
+        version = "1.0.0"
+        framework_version = FRAMEWORK_VERSION
+        capabilities: ClassVar[dict[str, int]] = {"alpha": 1}
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return (
+                ConfigField("path", "路径", "path", "执行路径", default="default.exe"),
+                ConfigField("retries", "重试", "integer", "重试次数", default=2),
+                ConfigField("token", "令牌", "secret", "访问令牌", required=False),
+            )
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            return None
+
+        def capability(self, capability_id: str) -> object | None:
+            return _SingleCapImpl() if capability_id == "alpha" else None
+
+        def close(self) -> None:
+            return None
+
+    class _HealthyPlugin(Plugin):
+        plugin_id = "healthy"
+        name = "健康插件"
+        version = "1.0.0"
+        framework_version = FRAMEWORK_VERSION
+        capabilities: ClassVar[dict[str, int]] = {"beta": 2}
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            return None
+
+        def capability(self, capability_id: str) -> object | None:
+            return _MultiCapImpl() if capability_id == "beta" else None
+
+        def close(self) -> None:
+            return None
+
+    db = WorkbenchDatabase.initialize(tmp_path / "live")
+    config_path = db.directory / CONFIG_NAME
+    doc = json.loads(config_path.read_text(encoding="utf-8"))
+    doc["capabilities"] = {"alpha": "corrupt_target", "beta": ["healthy"]}
+    doc["plugins"] = {"corrupt_target": corrupt_entry, "healthy": {}}
+    config_path.write_text(json.dumps(doc), encoding="utf-8")
+
+    settings = Settings(db)
+    manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(_CorruptTarget, _HealthyPlugin))
+    try:
+        corrupt_rec = manager.record("corrupt_target")
+        healthy_rec = manager.record("healthy")
+        assert corrupt_rec is not None and corrupt_rec.state == "invalid_config"
+        assert corrupt_rec.reason is not None and "TOP_SECRET_KEEP" not in corrupt_rec.reason
+        assert healthy_rec is not None and healthy_rec.state == "available"
+        assert manager.single_capability("alpha") is None
+        assert "healthy" in manager.multiple_capabilities("beta")
+
+        public_values, secrets = manager.plugin_config_view("corrupt_target")
+        assert isinstance(public_values.get("path"), str)
+        assert isinstance(public_values.get("retries"), int) and not isinstance(public_values.get("retries"), bool)
+        assert isinstance(secrets.get("token"), bool)
+        assert manager.plugin_restart_required("corrupt_target") is False
+
+        manager.save_plugin_config("corrupt_target", {"path": "repaired.exe", "retries": 3})
+        assert manager.plugin_restart_required("corrupt_target") is True
+    finally:
+        manager.close()
+
+
+def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    entered_validate = Event()
+    proceed_validate = Event()
+    pause_enabled = Event()
+
+    class _RacePlugin(Plugin):
+        plugin_id = "race_auth"
+        name = "并发凭据测试插件"
+        version = "1.0.0"
+        framework_version = FRAMEWORK_VERSION
+        capabilities: ClassVar[dict[str, int]] = {"alpha": 1}
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return (
+                ConfigField("host", "地址", "text", "服务地址", default="https://a.invalid"),
+                ConfigField("token", "令牌", "secret", "访问令牌", required=False),
+            )
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            if pause_enabled.is_set():
+                entered_validate.set()
+                assert proceed_validate.wait(timeout=5.0)
+            return dict(config)
+
+        def start(self) -> None:
+            return None
+
+        def capability(self, capability_id: str) -> object | None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    db = WorkbenchDatabase.initialize(tmp_path / "live")
+    settings = Settings(db)
+    manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(_RacePlugin,))
+    try:
+        manager.save_plugin_config("race_auth", {"host": "https://a.invalid", "token": "TOP_SECRET"})
+        pause_enabled.set()
+
+        clear_started = Event()
+        clear_done = Event()
+
+        def run_clear() -> None:
+            clear_started.set()
+            try:
+                manager.clear_plugin_secret("race_auth", "token")
+            finally:
+                clear_done.set()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            save_future = pool.submit(manager.save_plugin_config, "race_auth", {"host": "https://b.invalid"})
+            assert entered_validate.wait(timeout=5.0)
+            clear_future = pool.submit(run_clear)
+            assert clear_started.wait(timeout=5.0)
+            clear_done.wait(timeout=0.05)
+            proceed_validate.set()
+            save_future.result(timeout=5.0)
+            clear_future.result(timeout=5.0)
+
+        assert "token" not in settings.plugin_config("race_auth")
+        reopened = Settings(WorkbenchDatabase.open(db.directory))
+        assert "token" not in reopened.plugin_config("race_auth")
+        _, secrets = manager.plugin_config_view("race_auth")
+        assert secrets == {"token": False}
+    finally:
+        manager.close()
+
+
+@pytest.mark.parametrize("fail_stage", ["start", "capability"])
+def test_startup_failure_followed_by_close_failure_reports_close_failed_state(fail_stage: str) -> None:
+    class _BrokenCleanupPlugin(Plugin):
+        plugin_id = "broken_cleanup"
+        name = "清理失败插件"
+        version = "1.0.0"
+        framework_version = FRAMEWORK_VERSION
+        capabilities: ClassVar[dict[str, int]] = {"alpha": 1}
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            if fail_stage == "start":
+                raise RuntimeError("START_SECRET_CANARY")
+
+        def capability(self, capability_id: str) -> object | None:
+            if fail_stage == "capability":
+                raise RuntimeError("CAP_SECRET_CANARY")
+            return None
+
+        def close(self) -> None:
+            raise RuntimeError("CLOSE_SECRET_CANARY")
+
+    settings = _MemorySettings(singles={"alpha": "broken_cleanup"})
+    manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(_BrokenCleanupPlugin,))
+    try:
+        record = manager.record("broken_cleanup")
+        assert record is not None
+        assert record.state == "close_failed"
+        assert record.reason is not None
+        assert "START_SECRET_CANARY" not in record.reason
+        assert "CAP_SECRET_CANARY" not in record.reason
+        assert "CLOSE_SECRET_CANARY" not in record.reason
+        assert manager.held_close_failed_ids() == ("broken_cleanup",)
+    finally:
+        manager.close()
+
+
+def test_discovery_isolates_system_exit_during_import_and_config_fields(tmp_path: Path) -> None:
+    plugins_dir = tmp_path / "plugins"
+    (plugins_dir / "exit_on_import").mkdir(parents=True)
+    (plugins_dir / "exit_on_import" / "__init__.py").write_text(
+        'import sys\nsys.exit("CANARY_EXIT_IMPORT")\n', encoding="utf-8"
+    )
+    (plugins_dir / "exit_on_fields").mkdir(parents=True)
+    (plugins_dir / "exit_on_fields" / "__init__.py").write_text(
+        """import sys
+from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+
+class Plugin(Plugin):
+    plugin_id = "exit_on_fields"
+    name = "字段退出插件"
+    version = "1.0.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {"alpha": 1}
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        sys.exit("CANARY_EXIT_FIELDS")
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+        encoding="utf-8",
+    )
+    (plugins_dir / "good").mkdir(parents=True)
+    (plugins_dir / "good" / "__init__.py").write_text(
+        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+
+class Plugin(Plugin):
+    plugin_id = "good"
+    name = "健康插件"
+    version = "1.0.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {"alpha": 1}
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return ()
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+        encoding="utf-8",
+    )
+
+    manager = PluginManager(
+        _MemorySettings(),
+        SystemClock(),
+        capabilities=_registry(),
+        directory=plugins_dir,
+    )
+    try:
+        by_id = {rec.plugin_id: rec for rec in manager.records()}
+        assert by_id["exit_on_import"].state == "load_failed"
+        assert "CANARY_EXIT_IMPORT" not in (by_id["exit_on_import"].reason or "")
+        assert by_id["exit_on_fields"].state == "load_failed"
+        assert "CANARY_EXIT_FIELDS" not in (by_id["exit_on_fields"].reason or "")
+        assert by_id["good"].state == "unselected"
     finally:
         manager.close()

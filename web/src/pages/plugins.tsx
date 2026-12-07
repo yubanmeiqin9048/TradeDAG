@@ -17,7 +17,7 @@ import {
   Settings2,
   Trash2,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   api,
@@ -284,7 +284,7 @@ function CapabilitiesCard({
         <div className="divide-y divide-border-soft">
           {overview.capabilities.map((cap) => (
             <CapabilitySelectionRow
-              key={`${cap.capability_id}:${cap.configured_selection.join(",")}`}
+              key={cap.capability_id}
               capability={cap}
               plugins={overview.plugins}
               pluginNames={pluginNames}
@@ -308,8 +308,19 @@ function CapabilitySelectionRow({
   pluginNames: ReadonlyMap<string, string>;
   onSaved: () => void;
 }) {
+  const configuredKey = cap.configured_selection.join(",");
+  const lastConfiguredKeyRef = useRef(configuredKey);
+  const [syncedSelection, setSyncedSelection] = useState<readonly string[]>(() => cap.configured_selection);
   const [draft, setDraft] = useState<string[]>(() => [...cap.configured_selection]);
   const save = useAction(api.selectCapabilityPlugins);
+
+  useEffect(() => {
+    if (configuredKey !== lastConfiguredKeyRef.current) {
+      lastConfiguredKeyRef.current = configuredKey;
+      setSyncedSelection(cap.configured_selection);
+      setDraft([...cap.configured_selection]);
+    }
+  }, [configuredKey, cap.configured_selection]);
 
   const selectable = useMemo(
     () => selectablePluginsForCapability(plugins, cap.capability_id),
@@ -317,7 +328,7 @@ function CapabilitySelectionRow({
   );
   const selectableIds = useMemo(() => new Set(selectable.map((p) => p.plugin_id)), [selectable]);
   const unavailableSelected = draft.filter((id) => !selectableIds.has(id));
-  const dirty = isCapabilitySelectionDirty(cap.configured_selection, draft, cap.selection);
+  const dirty = isCapabilitySelectionDirty(syncedSelection, draft, cap.selection);
 
   const [pluginLabel, pluginTone] = CAPABILITY_PLUGIN_STATE[cap.plugin_state];
   const [serviceLabel, serviceTone] = SERVICE_STATE[cap.service_state];
@@ -326,6 +337,9 @@ function CapabilitySelectionRow({
     const body = buildCapabilitySelectionBody(cap.selection, draft);
     const updated = await save.run(cap.capability_id, body);
     if (updated) {
+      lastConfiguredKeyRef.current = updated.configured_selection.join(",");
+      setSyncedSelection(updated.configured_selection);
+      setDraft([...updated.configured_selection]);
       toast.success(
         `已保存${cap.name}选用`,
         updated.restart_required ? "变更将在重启工作台后生效" : "已与当前运行配置一致",
@@ -522,7 +536,7 @@ function CapabilitySelectionRow({
               variant="ghost"
               onClick={() => {
                 save.reset();
-                setDraft([...cap.configured_selection]);
+                setDraft([...syncedSelection]);
               }}
             >
               <RotateCcw />
@@ -817,7 +831,7 @@ function PluginConfigPanel({
 
   return (
     <PluginConfigForm
-      key={`${view.plugin_id}:${JSON.stringify(view.values)}:${JSON.stringify(view.secrets)}`}
+      key={view.plugin_id}
       plugin={plugin}
       view={view}
       onUpdated={() => {
@@ -837,15 +851,26 @@ function PluginConfigForm({
   view: PluginConfigView;
   onUpdated: (next: PluginConfigView) => void;
 }) {
+  const serverKey = `${JSON.stringify(view.values)}:${JSON.stringify(view.secrets)}`;
+  const lastServerKeyRef = useRef(serverKey);
+  const [syncedView, setSyncedView] = useState<PluginConfigView>(view);
   const [draft, setDraft] = useState<PluginConfigDraft>(() => createPluginConfigDraft(view));
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, boolean>>({});
   const [clearTarget, setClearTarget] = useState<PluginConfigFieldView | null>(null);
   const [lastCmd, setLastCmd] = useState<"save" | "clear">("save");
 
+  useEffect(() => {
+    if (serverKey !== lastServerKeyRef.current) {
+      lastServerKeyRef.current = serverKey;
+      setSyncedView(view);
+      setDraft(createPluginConfigDraft(view));
+    }
+  }, [serverKey, view]);
+
   const save = useAction(api.savePluginConfig);
   const clearSecret = useAction(api.clearPluginSecret);
 
-  const dirty = isPluginConfigDirty(view, draft);
+  const dirty = isPluginConfigDirty(syncedView, draft);
   const canSave = (dirty || plugin.state === "invalid_config") && !save.pending && !clearSecret.pending;
   const locked = save.pending || clearSecret.pending;
   const activeError = lastCmd === "save" ? (save.error ?? clearSecret.error) : (clearSecret.error ?? save.error);
@@ -882,9 +907,11 @@ function PluginConfigForm({
         onSubmit={async (event) => {
           event.preventDefault();
           setLastCmd("save");
-          const payload = buildPluginConfigUpdate(view.fields, draft);
+          const payload = buildPluginConfigUpdate(syncedView.fields, draft);
           const updated = await save.run(plugin.plugin_id, payload.values);
           if (updated) {
+            lastServerKeyRef.current = `${JSON.stringify(updated.values)}:${JSON.stringify(updated.secrets)}`;
+            setSyncedView(updated);
             setDraft(createPluginConfigDraft(updated));
             setRevealedSecrets({});
             toast.success(
@@ -908,7 +935,7 @@ function PluginConfigForm({
             const inputId = `plugin-${plugin.plugin_id}-${field.key}`;
 
             if (field.kind === "secret") {
-              const configured = Boolean(view.secrets[field.key]);
+              const configured = Boolean(syncedView.secrets[field.key]);
               const typed = draft.secrets[field.key] ?? "";
               const revealed = Boolean(revealedSecrets[field.key]);
               return (
@@ -1092,7 +1119,7 @@ function PluginConfigForm({
               onClick={() => {
                 save.reset();
                 clearSecret.reset();
-                setDraft(createPluginConfigDraft(view));
+                setDraft(createPluginConfigDraft(syncedView));
                 setRevealedSecrets({});
               }}
             >
@@ -1144,7 +1171,9 @@ function PluginConfigForm({
           setLastCmd("clear");
           const updated = await clearSecret.run(plugin.plugin_id, field.key);
           if (updated) {
+            lastServerKeyRef.current = `${JSON.stringify(updated.values)}:${JSON.stringify(updated.secrets)}`;
             setClearTarget(null);
+            setSyncedView(updated);
             setDraft(createPluginConfigDraft(updated));
             toast.success(`已清空 ${field.label}`, "变更将在重启工作台后生效");
             onUpdated(updated);

@@ -211,7 +211,7 @@ def validate_plugin(plugin: type[Plugin], identity: str) -> None:
         raise PluginIncompatibleError("插件框架主版本不兼容")
     try:
         raw_fields = plugin.config_fields()
-    except Exception as exc:
+    except (Exception, SystemExit) as exc:
         raise PluginLoadError("读取插件配置字段声明失败") from exc
     validate_config_fields(raw_fields)
 
@@ -232,7 +232,7 @@ def normalize_config(plugin: type[Plugin], values: Mapping[str, Any]) -> dict[st
         raise PluginConfigError("配置须为键值映射")
     try:
         raw_fields = plugin.config_fields()
-    except Exception as exc:
+    except (Exception, SystemExit) as exc:
         raise PluginLoadError("读取插件配置字段声明失败") from exc
     fields = validate_config_fields(raw_fields)
     field_map = {field.key: field for field in fields}
@@ -250,7 +250,7 @@ def normalize_config(plugin: type[Plugin], values: Mapping[str, Any]) -> dict[st
             raise PluginConfigError("缺少必要配置")
     try:
         normalized = plugin.validate_config(dict(prepared))
-    except Exception as exc:
+    except (Exception, SystemExit) as exc:
         raise PluginConfigError("插件专属配置校验未通过") from exc
     if not isinstance(normalized, dict):
         raise PluginConfigError("插件校验返回值须为字典")
@@ -296,7 +296,7 @@ def load_plugin_class(directory: Path) -> type[Plugin]:
     try:
         try:
             spec.loader.exec_module(module)
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:
             raise PluginLoadError("导入插件模块失败") from exc
         plugin = getattr(module, "Plugin", None)
         if not isinstance(plugin, type) or not issubclass(plugin, Plugin):
@@ -308,7 +308,7 @@ def load_plugin_class(directory: Path) -> type[Plugin]:
         raise
     except BaseException as exc:
         _cleanup_modules(module_name)
-        if isinstance(exc, Exception):
+        if isinstance(exc, (Exception, SystemExit)):
             raise PluginLoadError("导入插件模块失败") from exc
         raise
 
@@ -369,13 +369,13 @@ def check_plugin(
             return False, _LOAD_DIAGNOSTICS.get(
                 str(exc), "检查失败：请检查 Plugin 导出、目录身份、能力声明与配置字段定义。"
             )
-        except Exception:  # noqa: BLE001 — 离线检查不得暴露导入异常或环境细节。
+        except (Exception, SystemExit):  # noqa: BLE001 — 离线检查不得暴露导入异常、sys.exit 或环境细节。
             return False, "检查失败：请检查 Plugin 导出、目录身份、能力声明与配置字段定义。"
 
         expected_capabilities = KNOWN_CAPABILITY_VERSIONS if capability_versions is None else capability_versions
         try:
             declared = dict(plugin.capabilities)
-        except Exception:  # noqa: BLE001 — 禁止暴露插件自定义映射异常。
+        except (Exception, SystemExit):  # noqa: BLE001 — 禁止暴露插件自定义映射异常或 sys.exit。
             return False, "检查失败：插件能力声明格式无效。"
         if any(cap_id not in expected_capabilities for cap_id in declared):
             return False, "检查失败：存在宿主未注册的能力声明。"
@@ -399,7 +399,7 @@ def check_plugin(
                 return False, _LOAD_DIAGNOSTICS.get(str(exc), "检查失败：插件配置字段声明无效。")
             except PluginConfigError as exc:
                 return False, _CONFIG_DIAGNOSTICS.get(str(exc), "检查失败：配置文件未通过插件配置校验。")
-            except Exception:  # noqa: BLE001 — 配置校验失败禁止回显配置值或敏感凭据。
+            except (Exception, SystemExit):  # noqa: BLE001 — 配置校验失败禁止回显配置值或敏感凭据。
                 return False, "检查失败：配置文件未通过插件配置校验。"
 
         caps_summary = ", ".join(f"{cap_id}:v{ver}" for cap_id, ver in sorted(declared.items()))
