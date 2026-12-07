@@ -618,3 +618,89 @@ class Plugin(Plugin):
     assert "未声明的字段" in msg_ret
     assert "CANARY_EXTRA" not in msg_ret
     assert "CANARY_RET_SECRET" not in msg_ret
+
+
+def test_check_plugin_isolates_system_exit_during_import_fields_and_validate_config(tmp_path: Path) -> None:
+    exit_import_dir = _write_plugin(
+        tmp_path,
+        "exit_import",
+        'import sys\nsys.exit("CANARY_SYS_EXIT_IMPORT")\n',
+    )
+    ok_imp, msg_imp = check_plugin(exit_import_dir)
+    assert ok_imp is False
+    assert "导入插件模块失败" in msg_imp
+    assert "CANARY_SYS_EXIT_IMPORT" not in msg_imp
+
+    exit_fields_dir = _write_plugin(
+        tmp_path,
+        "exit_fields",
+        """import sys
+from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+
+class Plugin(Plugin):
+    plugin_id = "exit_fields"
+    name = "退出字段插件"
+    version = "1.0.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {"sources": 1}
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        sys.exit("CANARY_SYS_EXIT_FIELDS")
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+    )
+    ok_f, msg_f = check_plugin(exit_fields_dir)
+    assert ok_f is False
+    assert "配置字段" in msg_f
+    assert "CANARY_SYS_EXIT_FIELDS" not in msg_f
+
+    exit_validate_dir = _write_plugin(
+        tmp_path,
+        "exit_validate",
+        """import sys
+from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+
+class Plugin(Plugin):
+    plugin_id = "exit_validate"
+    name = "退出校验插件"
+    version = "1.0.0"
+    framework_version = FRAMEWORK_VERSION
+    capabilities = {"sources": 1}
+
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return (ConfigField("token", "令牌", "secret", "令牌", required=False),)
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        sys.exit("CANARY_SYS_EXIT_VALIDATE")
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+    )
+    cfg = tmp_path / "exit_validate.json"
+    cfg.write_text('{"token": "ok"}', encoding="utf-8")
+    ok_v, msg_v = check_plugin(exit_validate_dir, config_path=cfg)
+    assert ok_v is False
+    assert "插件专属校验" in msg_v
+    assert "CANARY_SYS_EXIT_VALIDATE" not in msg_v

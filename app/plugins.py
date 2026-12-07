@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import ast
+import copy
 import hashlib
 import json
 from collections.abc import Callable, Mapping, Sequence
@@ -128,8 +129,14 @@ class PluginSettingsStore(Protocol):
     插件管理器依赖的配置持久化边界，由宿主 `Settings` 实现。
     """
 
-    def plugin_config(self, plugin_id: str) -> dict[str, ConfigValue]: ...
+    def plugin_config(self, plugin_id: str) -> Any: ...
     def save_plugin_config(self, plugin_id: str, values: dict[str, ConfigValue]) -> dict[str, ConfigValue]: ...
+    def update_plugin_config(
+        self,
+        plugin_id: str,
+        updater: Callable[[Any], dict[str, ConfigValue]],
+    ) -> dict[str, ConfigValue]: ...
+    def remove_plugin_config_key(self, plugin_id: str, key: str) -> bool: ...
     def single_selection(self, capability_id: str) -> str | None: ...
     def multiple_selection(self, capability_id: str) -> tuple[str, ...]: ...
     def set_single_selection(self, capability_id: str, plugin_id: str | None) -> str | None: ...
@@ -300,6 +307,16 @@ def _extract_declared_dependencies(directory: Path) -> tuple[str, ...]:
     return ()
 
 
+def _is_valid_public_field_value(field: ConfigField, value: Any) -> bool:
+    if field.kind == "boolean":
+        return type(value) is bool
+    if field.kind == "integer":
+        return type(value) is int
+    if field.kind == "choice":
+        return type(value) is str and value in field.choices
+    return type(value) is str
+
+
 def _config_digest(fields: tuple[ConfigField, ...], config: Mapping[str, ConfigValue]) -> str:
     payload: list[list[Any]] = []
     for field in sorted(fields, key=lambda item: item.key):
@@ -340,7 +357,7 @@ class PluginManager:
         self._records: dict[str, PluginRecord] = {}
         self._classes: dict[str, type[Plugin]] = {}
         self._active_selections: dict[str, str | None | tuple[str, ...]] = {}
-        self._active_configs: dict[str, dict[str, ConfigValue]] = {}
+        self._active_configs: dict[str, Any] = {}
         self._normalized_configs: dict[str, dict[str, ConfigValue]] = {}
         self._instances: dict[str, Plugin] = {}
         self._closed_ids: set[str] = set()
@@ -378,7 +395,7 @@ class PluginManager:
                     continue
                 try:
                     plugin_cls = load_plugin_class(path)
-                except Exception:  # noqa: BLE001 — 导入或导出异常可能含凭据与环境细节，仅返回脱敏原因。
+                except (Exception, SystemExit):  # noqa: BLE001 — 导入、导出异常或 sys.exit 可能含凭据细节，仅返回脱敏原因。
                     self._records[path.name] = PluginRecord(
                         plugin_id=path.name,
                         name=path.name,
@@ -430,7 +447,7 @@ class PluginManager:
             return
         try:
             fields = validate_config_fields(plugin_cls.config_fields())
-        except Exception:  # noqa: BLE001 — 字段声明错误隔离到该插件，不回显原始异常。
+        except (Exception, SystemExit):  # noqa: BLE001 — 字段声明错误或 sys.exit 隔离到该插件，不回显原始异常。
             self._records[identity] = PluginRecord(
                 plugin_id=identity,
                 name=plugin_cls.name,
@@ -602,10 +619,10 @@ class PluginManager:
 
         plugin_cls = self._classes[plugin_id]
         saved = self.settings.plugin_config(plugin_id)
-        self._active_configs[plugin_id] = dict(saved)
+        self._active_configs[plugin_id] = copy.deepcopy(saved)
         try:
             normalized = normalize_config(plugin_cls, saved)
-        except Exception:  # noqa: BLE001 — 启动复核配置失败不得回显配置值或密钥。
+        except (Exception, SystemExit):  # noqa: BLE001 — 启动复核配置失败不得回显配置值或密钥。
             for cap_id in eligible:
                 cap_statuses[cap_id] = replace(
                     cap_statuses[cap_id],
@@ -625,7 +642,7 @@ class PluginManager:
 
         try:
             instance = plugin_cls(dict(normalized), PluginContext(clock=self.clock))
-        except Exception:  # noqa: BLE001 — 插件构造异常隔离为启动失败且不泄露细节。
+        except (Exception, SystemExit):  # noqa: BLE001 — 插件构造异常隔离为启动失败且不泄露细节。
             for cap_id in eligible:
                 cap_statuses[cap_id] = replace(
                     cap_statuses[cap_id],
@@ -643,19 +660,24 @@ class PluginManager:
 
         try:
             instance.start()
-        except Exception:  # noqa: BLE001 — start() 失败须清理已构造实例并隔离异常。
-            self._close_instance(plugin_id, instance)
+        except (Exception, SystemExit):  # noqa: BLE001 — start() 失败须清理已构造实例并隔离异常。
+            closed_ok = self._close_instance(plugin_id, instance)
+            cap_reason = "插件启动失败" if closed_ok else "插件启动失败且清理关闭失败"
             for cap_id in eligible:
                 cap_statuses[cap_id] = replace(
                     cap_statuses[cap_id],
                     state="unavailable",
                     selected=True,
-                    reason="插件启动失败",
+                    reason=cap_reason,
                 )
             self._records[plugin_id] = replace(
                 record,
-                state="start_failed",
-                reason="插件启动失败，请检查依赖和配置后重启",
+                state="start_failed" if closed_ok else "close_failed",
+                reason=(
+                    "插件启动失败，请检查依赖和配置后重启"
+                    if closed_ok
+                    else "插件启动失败且清理关闭失败，部分外部资源可能尚未释放"
+                ),
                 capabilities=cap_statuses,
             )
             return
@@ -667,7 +689,7 @@ class PluginManager:
             assert spec is not None
             try:
                 cap_obj = instance.capability(cap_id)
-            except Exception:  # noqa: BLE001 — 获取能力对象失败须排空并关闭插件实例。
+            except (Exception, SystemExit):  # noqa: BLE001 — 获取能力对象失败须排空并关闭插件实例。
                 fatal = True
                 break
             if cap_obj is None or not isinstance(cap_obj, spec.interface):
@@ -680,7 +702,7 @@ class PluginManager:
                 continue
             try:
                 wrapped = spec.wrap(plugin_id, cap_obj, self.clock)
-            except Exception:  # noqa: BLE001 — 包装初始化失败按启动失败处理并清理实例。
+            except (Exception, SystemExit):  # noqa: BLE001 — 包装初始化失败按启动失败处理并清理实例。
                 fatal = True
                 break
             created.append((cap_id, wrapped))
@@ -694,28 +716,37 @@ class PluginManager:
         if fatal:
             for _, wrapper in created:
                 self._drain_wrapper(wrapper)
-            self._close_instance(plugin_id, instance)
+            closed_ok = self._close_instance(plugin_id, instance)
+            cap_reason = "插件获取能力对象失败" if closed_ok else "插件获取能力对象失败且清理关闭失败"
             for cap_id in eligible:
                 cap_statuses[cap_id] = replace(
                     cap_statuses[cap_id],
                     state="unavailable",
                     selected=True,
-                    reason="插件获取能力对象失败",
+                    reason=cap_reason,
                 )
             self._records[plugin_id] = replace(
                 record,
-                state="start_failed",
-                reason="插件启动或获取能力对象失败，请检查依赖和配置后重启",
+                state="start_failed" if closed_ok else "close_failed",
+                reason=(
+                    "插件启动或获取能力对象失败，请检查依赖和配置后重启"
+                    if closed_ok
+                    else "插件启动或获取能力对象失败且清理关闭失败，部分外部资源可能尚未释放"
+                ),
                 capabilities=cap_statuses,
             )
             return
 
         if not created:
-            self._close_instance(plugin_id, instance)
+            closed_ok = self._close_instance(plugin_id, instance)
             self._records[plugin_id] = replace(
                 record,
-                state="incompatible",
-                reason="插件未提供所选能力的兼容对象",
+                state="incompatible" if closed_ok else "close_failed",
+                reason=(
+                    "插件未提供所选能力的兼容对象"
+                    if closed_ok
+                    else "插件未提供所选能力的兼容对象且清理关闭失败，部分外部资源可能尚未释放"
+                ),
                 capabilities=cap_statuses,
             )
             return
@@ -747,7 +778,7 @@ class PluginManager:
         self._closed_ids.add(plugin_id)
         try:
             instance.close()
-        except Exception:  # noqa: BLE001 — 关闭失败的实例必须继续由管理器持有。
+        except (Exception, SystemExit):  # noqa: BLE001 — 关闭失败的实例必须继续由管理器持有。
             self._held_close_failed[plugin_id] = instance
             return False
         return True
@@ -898,13 +929,15 @@ class PluginManager:
         saved = self.settings.plugin_config(plugin_id)
         if record is None:
             return {}, {}
+        saved_map = saved if isinstance(saved, Mapping) else {}
         public_values: dict[str, ConfigValue] = {}
         secret_configured: dict[str, bool] = {}
         for field in record.fields:
             if field.kind == "secret":
-                secret_configured[field.key] = bool(saved.get(field.key))
-            elif field.key in saved:
-                public_values[field.key] = saved[field.key]
+                raw_secret = saved_map.get(field.key)
+                secret_configured[field.key] = type(raw_secret) is str and bool(raw_secret)
+            elif field.key in saved_map and _is_valid_public_field_value(field, saved_map[field.key]):
+                public_values[field.key] = saved_map[field.key]
             elif field.default is not None:
                 public_values[field.key] = field.default
         return public_values, secret_configured
@@ -924,23 +957,26 @@ class PluginManager:
             raise Rejected(Problem("not_found", "未找到指定插件"))
         if plugin_cls is None:
             raise Rejected(Problem("invalid", "插件加载失败或框架版本不兼容，无法保存配置"))
-        existing = self.settings.plugin_config(plugin_id)
-        merged: dict[str, Any] = dict(values)
-        for field in record.fields:
-            if field.kind != "secret":
-                continue
-            incoming = merged.get(field.key)
-            if field.key not in merged or incoming == "":
-                previous = existing.get(field.key)
-                if isinstance(previous, str) and previous:
-                    merged[field.key] = previous
-                elif field.key in merged and incoming == "":
-                    merged.pop(field.key, None)
-        try:
-            normalized = normalize_config(plugin_cls, merged)
-        except Exception as exc:
-            raise Rejected(Problem("invalid", "插件配置无效，请按插件字段说明填写")) from exc
-        return self.settings.save_plugin_config(plugin_id, normalized)
+
+        def merge_and_validate(existing: Any) -> dict[str, ConfigValue]:
+            existing_map = existing if isinstance(existing, Mapping) else {}
+            merged: dict[str, Any] = dict(values)
+            for field in record.fields:
+                if field.kind != "secret":
+                    continue
+                incoming = merged.get(field.key)
+                if field.key not in merged or incoming == "":
+                    previous = existing_map.get(field.key)
+                    if type(previous) is str and previous:
+                        merged[field.key] = previous
+                    elif field.key in merged and incoming == "":
+                        merged.pop(field.key, None)
+            try:
+                return normalize_config(plugin_cls, merged)
+            except (Exception, SystemExit) as exc:
+                raise Rejected(Problem("invalid", "插件配置无效，请按插件字段说明填写")) from exc
+
+        return self.settings.update_plugin_config(plugin_id, merge_and_validate)
 
     def clear_plugin_secret(self, plugin_id: str, field_key: str) -> None:
         """
@@ -958,10 +994,7 @@ class PluginManager:
         field = next((item for item in record.fields if item.key == field_key), None)
         if field is None or field.kind != "secret":
             raise Rejected(Problem("invalid", "指定字段不是可清空的敏感项"))
-        current = self.settings.plugin_config(plugin_id)
-        if field_key in current:
-            current.pop(field_key, None)
-            self.settings.save_plugin_config(plugin_id, current)
+        self.settings.remove_plugin_config_key(plugin_id, field_key)
 
     def set_capability_selection(
         self, capability_id: str, selection: str | None | Sequence[str]
@@ -985,7 +1018,9 @@ class PluginManager:
             raise Rejected(Problem("invalid", "多选能力须提供插件标识列表"))
         return self.settings.set_multiple_selection(capability_id, selection)
 
-    def _effective_config(self, plugin_id: str, raw: Mapping[str, ConfigValue]) -> dict[str, ConfigValue]:
+    def _effective_config(self, plugin_id: str, raw: Any) -> Any:
+        if not isinstance(raw, Mapping):
+            return raw
         record = self._records.get(plugin_id)
         if record is None:
             return dict(raw)

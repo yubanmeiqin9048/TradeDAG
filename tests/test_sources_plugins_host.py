@@ -317,7 +317,10 @@ def test_two_workflows_share_inflight_read_and_completed_snapshot_across_host(tm
         r1 = _call(http, "POST", f"workflows/{w1}/entries/entry/runs", {"revision_id": rev1})["run_id"]
         assert entered.wait(timeout=5.0)
         r2 = _call(http, "POST", f"workflows/{w2}/entries/entry/runs", {"revision_id": rev2})["run_id"]
-        sleep(0.05)
+        wait_deadline = monotonic() + 5.0
+        while app.state.sources.waiting_callers < 2 and monotonic() < wait_deadline:
+            sleep(0.005)
+        assert app.state.sources.waiting_callers == 2
         release.set()
 
         _wait_run(http, r1, "succeeded")

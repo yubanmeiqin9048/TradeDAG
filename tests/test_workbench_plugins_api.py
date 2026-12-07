@@ -879,3 +879,145 @@ class CustomPlugin(Plugin):
         assert props, f"{model_name} 应包含字段定义"
         for prop_name, prop_schema in props.items():
             assert prop_schema.get("description"), f"{model_name}.{prop_name} 缺少中文 description"
+
+
+@pytest.mark.parametrize(
+    "corrupt_entry",
+    [
+        {"endpoint": [], "token": "TOP_SECRET_CANARY"},
+        "not-a-dict",
+    ],
+)
+def test_open_workbench_isolates_corrupt_single_plugin_config_and_allows_api_repair(
+    tmp_path: Path, corrupt_entry: object
+) -> None:
+    import json
+
+    from storage.workbench import CONFIG_NAME
+
+    class HealthySource(Plugin):
+        plugin_id = "healthy_src"
+        name = "健康来源"
+        version = "1.0.0"
+        framework_version = FRAMEWORK_VERSION
+        capabilities: ClassVar[dict[str, int]] = {"sources": 1}
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            return None
+
+        def capability(self, capability_id: str) -> object | None:
+            if capability_id == "sources":
+
+                class _Src(FakeSourcesCap):
+                    def tag(self) -> str:
+                        return "ok"
+
+                return _Src()
+            return None
+
+        def close(self) -> None:
+            return None
+
+    data_dir = tmp_path / "data"
+    db = WorkbenchDatabase.initialize(data_dir, _schema)
+    config_path = db.directory / CONFIG_NAME
+    doc = json.loads(config_path.read_text(encoding="utf-8"))
+    doc["capabilities"] = {"market": "dual", "sources": ["healthy_src"]}
+    doc["plugins"] = {"dual": corrupt_entry, "healthy_src": {}}
+    config_path.write_text(json.dumps(doc), encoding="utf-8")
+
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugins=(_DualCapabilityPlugin, HealthySource),
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        overview = http.get("plugins").json()
+        by_id = {item["plugin_id"]: item for item in overview["plugins"]}
+        assert by_id["dual"]["state"] == "invalid_config"
+        assert "TOP_SECRET_CANARY" not in (by_id["dual"]["reason"] or "")
+        assert by_id["healthy_src"]["state"] == "available"
+
+        cfg_reply = http.get("plugins/dual/config")
+        assert cfg_reply.status_code == 200
+        cfg_body = cfg_reply.json()
+        assert cfg_body["values"]["endpoint"] == "https://default.invalid"
+        assert cfg_body["values"]["timeout"] == 5
+        assert cfg_body["restart_required"] is False
+
+        put_reply = http.put(
+            "plugins/dual/config",
+            json={
+                "values": {
+                    "endpoint": "https://repaired.invalid",
+                    "timeout": 10,
+                    "use_gzip": True,
+                    "mode": "fast",
+                    "token": "NEW_TOKEN",
+                }
+            },
+        )
+        assert put_reply.status_code == 200
+        repaired = put_reply.json()
+        assert repaired["values"]["endpoint"] == "https://repaired.invalid"
+        assert repaired["secrets"]["token"] is True
+        assert repaired["restart_required"] is True
+
+
+def test_plugins_api_reports_close_failed_when_startup_cleanup_close_fails(tmp_path: Path) -> None:
+    class _StartAndCloseFail(Plugin):
+        plugin_id = "broken_close"
+        name = "启动清理失败插件"
+        version = "1.0.0"
+        framework_version = FRAMEWORK_VERSION
+        capabilities: ClassVar[dict[str, int]] = {"market": 1}
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            raise RuntimeError("RAW_START_FAIL")
+
+        def capability(self, capability_id: str) -> object | None:
+            return None
+
+        def close(self) -> None:
+            raise RuntimeError("RAW_CLOSE_FAIL")
+
+    data_dir = tmp_path / "data"
+    db = WorkbenchDatabase.initialize(data_dir, _schema)
+    Settings(db).set_single_selection("market", "broken_close")
+
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugins=(_StartAndCloseFail,),
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        plugins = {item["plugin_id"]: item for item in http.get("plugins").json()["plugins"]}
+        assert plugins["broken_close"]["state"] == "close_failed"
+        assert "RAW_START_FAIL" not in (plugins["broken_close"]["reason"] or "")
+        assert "RAW_CLOSE_FAIL" not in (plugins["broken_close"]["reason"] or "")

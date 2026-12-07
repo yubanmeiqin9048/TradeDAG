@@ -595,6 +595,135 @@ def test_caller_timeout_keeps_in_flight_counted_and_close_drains_it() -> None:
     assert reader.closed is False
 
 
+def test_quote_many_and_facts_many_cache_checks_field_coverage() -> None:
+    clock = Clock()
+    reader = FakeReader(clock)
+    service = MarketService(clock, reader)
+
+    def partial_quotes(
+        secs: tuple[Security, ...], dl: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None
+    ) -> dict[Security, Quote | Problem]:
+        wanted = set(fields)
+        return {
+            sec: Quote(
+                security=sec,
+                stamp=_stamp(clock),
+                last=Decimal("8.4") if "last" in wanted else None,
+                open=Decimal("8.08") if "open" in wanted else None,
+                previous_close=Decimal("8.0") if "previous_close" in wanted else None,
+                change_pct=Decimal(5) if "change_pct" in wanted else None,
+                upper_limit=Decimal("8.80") if "upper_limit" in wanted else None,
+                lower_limit=Decimal("7.20") if "lower_limit" in wanted else None,
+                bids=(),
+                asks=(),
+                book_stamp=None,
+                high=Decimal("8.6") if "high" in wanted else None,
+                volume_shares=Decimal(200000) if "volume_shares" in wanted else None,
+                amount=Decimal(1680000) if "amount" in wanted else None,
+                low=Decimal("8.0") if "low" in wanted else None,
+                problems=(),
+            )
+            for sec in secs
+        }
+
+    reader.quote_many_fn = partial_quotes
+    first_q = service.quote_many((STOCK,), END, fields=("last",))[STOCK]
+    assert isinstance(first_q, Quote) and first_q.last == Decimal("8.4")
+
+    second_q = service.quote_many((STOCK,), END, fields=("high",))[STOCK]
+    assert isinstance(second_q, Quote) and second_q.high == Decimal("8.6")
+    assert len(reader.calls) == 2
+
+    both_q = service.quote_many((STOCK,), END, fields=("last", "high"))[STOCK]
+    assert isinstance(both_q, Quote)
+    assert both_q.last == Decimal("8.4") and both_q.high == Decimal("8.6")
+    assert len(reader.calls) == 2
+
+    def partial_facts(
+        secs: tuple[Security, ...], dl: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None
+    ) -> dict[Security, SecurityFacts | Problem]:
+        wanted = set(fields)
+        fin_stamp = _stamp(clock) if wanted & {"circulating_shares", "total_shares"} else None
+        return {
+            sec: SecurityFacts(
+                security=sec,
+                stamp=_stamp(clock),
+                name="普通股" if "name" in wanted else None,
+                ordinary_a_share=True if "name" in wanted else None,
+                st=None,
+                suspended=None,
+                circulating_shares=Decimal(120000) if "circulating_shares" in wanted else None,
+                total_shares=Decimal(200000) if "total_shares" in wanted else None,
+                finance_stamp=fin_stamp,
+            )
+            for sec in secs
+        }
+
+    reader.facts_many_fn = partial_facts
+    first_f = service.facts_many((STOCK,), END, fields=("circulating_shares",))[STOCK]
+    assert isinstance(first_f, SecurityFacts) and first_f.circulating_shares == Decimal(120000)
+
+    second_f = service.facts_many((STOCK,), END, fields=("total_shares",))[STOCK]
+    assert isinstance(second_f, SecurityFacts) and second_f.total_shares == Decimal(200000)
+    assert len(reader.calls) == 4
+
+    both_f = service.facts_many((STOCK,), END, fields=("circulating_shares", "total_shares"))[STOCK]
+    assert isinstance(both_f, SecurityFacts)
+    assert both_f.circulating_shares == Decimal(120000) and both_f.total_shares == Decimal(200000)
+    assert len(reader.calls) == 4
+
+
+def test_fixed_previous_close_recomputes_change_pct_and_dynainfo_14() -> None:
+    from factors.api import trial_formula
+    from factors.engine import evaluate
+    from management.workbench_forms import Trial
+    from tests.test_workbench_formula_engine import expression
+
+    clock = Clock()
+    reader = FakeReader(clock)
+    service = MarketService(clock, reader)
+
+    first = service.quote(STOCK, END)
+    assert first.previous_close == Decimal(8)
+
+    clock.at += timedelta(seconds=6)
+    reader.quote_fn = lambda sec, dl, *, stop=None: replace(
+        _quote(clock, sec, last=Decimal("8.4"), previous_close=Decimal(7)),
+        change_pct=Decimal(20),
+    )
+    second = service.quote(STOCK, END)
+    assert second.previous_close == Decimal(8)
+    assert second.change_pct == Decimal(5)
+
+    snapshot, _ = expression("结果:DYNAINFO(14);")
+    pct_val = trial_formula(
+        Mock(evaluate=evaluate),
+        service,
+        Mock(),
+        clock,
+        Trial(definition=snapshot.definition, use=snapshot.use, subject=STOCK),
+    ).outputs["结果"]
+    assert pct_val == 0.05
+
+
+def test_facts_does_not_backfill_previous_trading_day_finance_when_today_missing() -> None:
+    clock = Clock()
+    reader = FakeReader(clock)
+    service = MarketService(clock, reader)
+
+    day1 = service.facts(STOCK, END, financial=True)
+    assert day1.circulating_shares == Decimal(120000)
+    assert day1.total_shares == Decimal(200000)
+    assert day1.finance_stamp is not None
+
+    clock.at += timedelta(days=1)
+    reader.facts_fn = lambda sec, dl, *, financial=False, stop=None: _facts(clock, sec, financial=False)
+    day2 = service.facts(STOCK, clock.at + timedelta(minutes=1), financial=True)
+    assert day2.circulating_shares is None
+    assert day2.total_shares is None
+    assert day2.finance_stamp is None
+
+
 def test_host_market_modules_do_not_import_eltdx() -> None:
     root = Path(__file__).resolve().parents[1] / "market"
     for filename in ("service.py", "reader.py", "history.py", "calendar.py", "values.py"):

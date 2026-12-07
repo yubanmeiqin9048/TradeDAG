@@ -4,7 +4,7 @@
 
 from collections.abc import Callable
 from concurrent.futures import Future
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time
 from decimal import Decimal
 from threading import TIMEOUT_MAX, Condition, Event, Lock, Thread
@@ -20,8 +20,84 @@ from .values import Cache, fresh, stamp, symbol
 
 type Prices = tuple[Decimal | None, Decimal | None]
 
-_FINANCE_FIELDS = {"circulating_shares", "total_shares"}
-_LIMIT_FIELDS = {"upper_limit", "lower_limit"}
+_FINANCE_FIELDS = frozenset({"circulating_shares", "total_shares"})
+
+
+@dataclass(frozen=True)
+class _CachedQuote:
+    quote: Quote
+    fields: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _CachedFacts:
+    facts: SecurityFacts
+    fields: frozenset[str]
+
+
+def _pick_quote_field(
+    name: str,
+    existing: _CachedQuote,
+    incoming: Quote,
+    incoming_fields: frozenset[str],
+) -> Decimal | None:
+    if name in incoming_fields:
+        return getattr(incoming, name)
+    if name in existing.fields:
+        return getattr(existing.quote, name)
+    inc_val: Decimal | None = getattr(incoming, name)
+    return inc_val if inc_val is not None else getattr(existing.quote, name)
+
+
+def _merge_cached_quote(existing: _CachedQuote, incoming: Quote, incoming_fields: frozenset[str]) -> _CachedQuote:
+    carried = existing.fields - incoming_fields
+    if not carried:
+        return _CachedQuote(incoming, incoming_fields)
+    kept_problems = tuple(p for p in existing.quote.problems if p.field not in incoming_fields)
+    merged_problems = tuple(dict.fromkeys(kept_problems + incoming.problems))
+    older_stamp = (
+        existing.quote.stamp if existing.quote.stamp.received_at < incoming.stamp.received_at else incoming.stamp
+    )
+    merged = replace(
+        incoming,
+        stamp=older_stamp,
+        last=_pick_quote_field("last", existing, incoming, incoming_fields),
+        open=_pick_quote_field("open", existing, incoming, incoming_fields),
+        previous_close=_pick_quote_field("previous_close", existing, incoming, incoming_fields),
+        change_pct=_pick_quote_field("change_pct", existing, incoming, incoming_fields),
+        upper_limit=_pick_quote_field("upper_limit", existing, incoming, incoming_fields),
+        lower_limit=_pick_quote_field("lower_limit", existing, incoming, incoming_fields),
+        high=_pick_quote_field("high", existing, incoming, incoming_fields),
+        low=_pick_quote_field("low", existing, incoming, incoming_fields),
+        volume_shares=_pick_quote_field("volume_shares", existing, incoming, incoming_fields),
+        amount=_pick_quote_field("amount", existing, incoming, incoming_fields),
+        problems=merged_problems,
+    )
+    return _CachedQuote(merged, existing.fields | incoming_fields)
+
+
+def _merge_cached_facts(
+    existing: _CachedFacts, incoming: SecurityFacts, incoming_fields: frozenset[str]
+) -> _CachedFacts:
+    carried = existing.fields - incoming_fields
+    if not carried:
+        return _CachedFacts(incoming, incoming_fields)
+    circulating = (
+        incoming.circulating_shares
+        if "circulating_shares" in incoming_fields
+        else (
+            existing.facts.circulating_shares
+            if "circulating_shares" in existing.fields
+            else incoming.circulating_shares
+        )
+    )
+    total = (
+        incoming.total_shares
+        if "total_shares" in incoming_fields
+        else (existing.facts.total_shares if "total_shares" in existing.fields else incoming.total_shares)
+    )
+    merged = replace(incoming, circulating_shares=circulating, total_shares=total)
+    return _CachedFacts(merged, existing.fields | incoming_fields)
 
 
 class _CallStop:
@@ -55,9 +131,9 @@ class MarketService(XshgCalendar):
         self._source = source
         self._history = HistoryCache(clock, cache_bytes=cache_bytes)
         self._facts = Cache[Security, SecurityFacts]()
-        self._financial_facts = Cache[Security, SecurityFacts](2048)
+        self._financial_facts = Cache[Security, _CachedFacts](2048)
         self._quotes = Cache[Security, Quote]()
-        self._factor_quotes = Cache[tuple[Security, bool], Quote](2048)
+        self._factor_quotes = Cache[Security, _CachedQuote](2048)
         self._named_facts = Cache[Security, SecurityFacts](2048)
         self._fixed = Cache[tuple[Security, date], Prices]()
         self._condition = Condition()
@@ -136,9 +212,17 @@ class MarketService(XshgCalendar):
         fixed_open, fixed_prev = self._fixed.get(key) or (None, None)
         opening = (fixed_open or raw.open) if evidence.received_at.astimezone(BEIJING).time() >= time(9, 25) else None
         previous = fixed_prev or raw.previous_close
-        change_pct = raw.change_pct
-        if change_pct is None and previous and raw.last is not None:
-            change_pct = (raw.last / previous - 1) * 100
+        prev_changed = previous != raw.previous_close
+        if prev_changed and (raw.last is not None or raw.previous_close is not None):
+            change_pct = (
+                (raw.last / previous - 1) * 100
+                if raw.last is not None and previous is not None and previous > 0
+                else None
+            )
+        else:
+            change_pct = raw.change_pct
+            if change_pct is None and raw.last is not None and previous is not None and previous > 0:
+                change_pct = (raw.last / previous - 1) * 100
         return replace(
             raw,
             stamp=evidence,
@@ -156,16 +240,18 @@ class MarketService(XshgCalendar):
         return replace(raw, stamp=evidence, finance_stamp=finance_stamp)
 
     def _cached_quotes(
-        self, securities: tuple[Security, ...], limits: bool
+        self, securities: tuple[Security, ...], requested_fields: frozenset[str]
     ) -> tuple[dict[Security, Quote | Problem], list[Security]]:
         result: dict[Security, Quote | Problem] = {}
         needed: list[Security] = []
         for security in securities:
-            cached = self._quotes.get(security)
-            if cached is None or not fresh(self.clock, cached.stamp):
-                cached = self._factor_quotes.get((security, limits))
-            if cached is not None and fresh(self.clock, cached.stamp):
-                result[security] = cached
+            full = self._quotes.get(security)
+            if full is not None and fresh(self.clock, full.stamp):
+                result[security] = full
+                continue
+            cached = self._factor_quotes.get(security)
+            if cached is not None and fresh(self.clock, cached.quote.stamp) and requested_fields <= cached.fields:
+                result[security] = cached.quote
             else:
                 needed.append(security)
         return result, needed
@@ -206,8 +292,8 @@ class MarketService(XshgCalendar):
         if not securities:
             return {}
         self._remaining(deadline)
-        limits = bool(set(fields) & _LIMIT_FIELDS)
-        result, needed = self._cached_quotes(securities, limits)
+        requested_fields = frozenset(fields)
+        result, needed = self._cached_quotes(securities, requested_fields)
         if not needed:
             return result
 
@@ -232,8 +318,17 @@ class MarketService(XshgCalendar):
             if isinstance(entry, Quote):
                 self._fixed.put((security, entry.stamp.trading_date), (entry.open, entry.previous_close))
                 if fresh(self.clock, entry.stamp):
-                    self._factor_quotes.put((security, limits), entry)
-            result[security] = entry
+                    existing = self._factor_quotes.get(security)
+                    if existing is not None and fresh(self.clock, existing.quote.stamp):
+                        cached_entry = _merge_cached_quote(existing, entry, requested_fields)
+                    else:
+                        cached_entry = _CachedQuote(entry, requested_fields)
+                    self._factor_quotes.put(security, cached_entry)
+                    result[security] = cached_entry.quote
+                else:
+                    result[security] = entry
+            else:
+                result[security] = entry
         for security, entry in list(result.items()):
             if isinstance(entry, Quote) and not fresh(self.clock, entry.stamp):
                 result[security] = Problem("expired", "批量读取完成时该证券报价已过期。", subject=security)
@@ -254,7 +349,10 @@ class MarketService(XshgCalendar):
                 return cached
         prior = self._financial_facts.get(security) if financial else None
         has_today_finance = (
-            prior is not None and prior.finance_stamp is not None and prior.finance_stamp.trading_date == day
+            prior is not None
+            and prior.facts.finance_stamp is not None
+            and prior.facts.finance_stamp.trading_date == day
+            and prior.fields >= _FINANCE_FIELDS
         )
         fetch_financial = financial and not has_today_finance
 
@@ -264,13 +362,13 @@ class MarketService(XshgCalendar):
 
         result = self._call(deadline, read)
         if fetch_financial and result.finance_stamp is not None:
-            self._financial_facts.put(security, result)
-        elif financial and prior is not None:
+            self._financial_facts.put(security, _CachedFacts(result, _FINANCE_FIELDS))
+        elif has_today_finance and prior is not None:
             result = replace(
                 result,
-                circulating_shares=prior.circulating_shares,
-                total_shares=prior.total_shares,
-                finance_stamp=prior.finance_stamp,
+                circulating_shares=prior.facts.circulating_shares,
+                total_shares=prior.facts.total_shares,
+                finance_stamp=prior.facts.finance_stamp,
             )
         self._facts.put(security, result)
         return result
@@ -287,7 +385,8 @@ class MarketService(XshgCalendar):
         if not securities:
             return {}
         self._remaining(deadline)
-        financial = bool(set(fields) & _FINANCE_FIELDS)
+        requested_fin = frozenset(f for f in fields if f in _FINANCE_FIELDS)
+        financial = bool(requested_fin)
         need_name = "name" in fields
         day = self.clock.now().astimezone(BEIJING).date()
 
@@ -297,8 +396,13 @@ class MarketService(XshgCalendar):
         for security in securities:
             if financial:
                 prior = self._financial_facts.get(security)
-                if prior is not None and prior.finance_stamp is not None and prior.finance_stamp.trading_date == day:
-                    result[security] = prior
+                if (
+                    prior is not None
+                    and prior.facts.finance_stamp is not None
+                    and prior.facts.finance_stamp.trading_date == day
+                    and requested_fin <= prior.fields
+                ):
+                    result[security] = prior.facts
                 else:
                     need_finance.append(security)
             else:
@@ -349,22 +453,36 @@ class MarketService(XshgCalendar):
 
             return self._call(deadline, read)
 
+        def store_finance(security: Security, entry: SecurityFacts) -> SecurityFacts:
+            if entry.finance_stamp is None:
+                return entry
+            existing = self._financial_facts.get(security)
+            if (
+                existing is not None
+                and existing.facts.finance_stamp is not None
+                and existing.facts.finance_stamp.trading_date == entry.finance_stamp.trading_date
+            ):
+                cached_entry = _merge_cached_facts(existing, entry, requested_fin)
+            else:
+                cached_entry = _CachedFacts(entry, requested_fin)
+            self._financial_facts.put(security, cached_entry)
+            return cached_entry.facts
+
         if need_finance and need_names and need_finance == need_names:
             fetched = fetch_batch(tuple(need_finance), fields)
             for security, entry in fetched.items():
                 if isinstance(entry, SecurityFacts):
-                    if entry.finance_stamp is not None:
-                        self._financial_facts.put(security, entry)
                     named_only = SecurityFacts(security, entry.stamp, entry.name, entry.ordinary_a_share, None, None)
                     self._named_facts.put(security, named_only)
+                    entry = store_finance(security, entry)
                 result[security] = entry
         else:
             if need_finance:
                 fin_fields = tuple(f for f in fields if f in _FINANCE_FIELDS)
                 fetched_fin = fetch_batch(tuple(need_finance), fin_fields)
                 for security, entry in fetched_fin.items():
-                    if isinstance(entry, SecurityFacts) and entry.finance_stamp is not None:
-                        self._financial_facts.put(security, entry)
+                    if isinstance(entry, SecurityFacts):
+                        entry = store_finance(security, entry)
                     result[security] = entry
             if need_names:
                 valid_name_targets = tuple(s for s in need_names if isinstance(result.get(s), SecurityFacts))

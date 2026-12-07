@@ -322,10 +322,9 @@ it("支持单选替换与显式清空为 null，以及多选增删与显式清�
     }),
   );
 
-  await waitFor(() => {
-    const refreshedSources = within(screen.getByRole("region", { name: "选股来源能力选用" }));
-    expect(refreshedSources.getByRole("button", { name: "清空已选" })).toBeEnabled();
-  });
+  await within(screen.getByRole("region", { name: "选股来源能力选用" })).findByText(
+    /全能接入插件.*备用选股插件/,
+  );
   const updatedSources = within(screen.getByRole("region", { name: "选股来源能力选用" }));
   fireEvent.click(updatedSources.getByRole("button", { name: "清空已选" }));
   fireEvent.click(updatedSources.getByRole("button", { name: "保存选用" }));
@@ -446,11 +445,10 @@ it("能力选择或插件配置改回本次启动状态后，顶部需要重启�
   fireEvent.click(sourcesSection.getByRole("checkbox", { name: /备用选股插件/ }));
   fireEvent.click(sourcesSection.getByRole("button", { name: "保存选用" }));
   expect(await screen.findByText(/需要重启工作台后才会生效/)).toBeInTheDocument();
+  await within(screen.getByRole("region", { name: "选股来源能力选用" })).findByText(
+    /全能接入插件.*备用选股插件/,
+  );
 
-  await waitFor(() => {
-    const refreshed = within(screen.getByRole("region", { name: "选股来源能力选用" }));
-    expect(refreshed.getByRole("checkbox", { name: /备用选股插件/ })).toBeChecked();
-  });
   const updatedSection = within(screen.getByRole("region", { name: "选股来源能力选用" }));
   fireEvent.click(updatedSection.getByRole("checkbox", { name: /备用选股插件/ }));
   fireEvent.click(updatedSection.getByRole("button", { name: "保存选用" }));
