@@ -74,6 +74,25 @@ describe("来源策略目录映射与插件缺失状态", () => {
     expect(formatSourceRefLabel({ plugin_id: "beta_src", strategy_id: "top10" }, GROUPS)).toBe("来源乙 · 精选十股");
   });
 
+  it("复合键和目录匹配保留两个标识的原始空格", () => {
+    const ref = { plugin_id: " alpha_src ", strategy_id: " nested/a " };
+    const groups: StrategyGroup[] = [{
+      plugin_id: ref.plugin_id,
+      plugin_name: "保留空格的来源",
+      available: true,
+      reason: null,
+      strategies: [{ ...ref, name: "保留空格的策略" }],
+    }];
+    const encoded = encodeSourceRef(ref.plugin_id, ref.strategy_id);
+    expect(encoded).toBe(" alpha_src / nested/a ");
+    expect(parseSourceRef(encoded)).toEqual(ref);
+    expect(resolveSourceRef(ref, groups)).toMatchObject({ state: "available", ...ref });
+    expect(sourceSelectorGroups(groups)[0].options[0].value).toBe(encoded);
+    expect(encodeSourceRef(" ", ref.strategy_id)).toBe("");
+    expect(parseSourceRef(`${ref.plugin_id}/  `)).toBeNull();
+    expect(resolveSourceRef({ ...ref, strategy_id: " " }, groups)).toEqual({ state: "unset" });
+  });
+
   it("区分插件缺失、插件不可用、策略未提供与未选策略四种状态", () => {
     expect(resolveSourceRef({ plugin_id: "", strategy_id: "" }, GROUPS)).toEqual({ state: "unset" });
     expect(formatSourceRefLabel({ plugin_id: "", strategy_id: "" }, GROUPS)).toBe("未选策略");

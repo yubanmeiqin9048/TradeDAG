@@ -10,8 +10,10 @@ import pytest
 
 from app.plugin_api import SystemClock
 from app.plugin_api.terminal import (
+    AccountEvidence,
     AccountIdentityError,
     BeforeSendError,
+    CommandContext,
     Exchange,
     ExternalOrderReference,
     ManagedSession,
@@ -250,10 +252,10 @@ def test_terminal_adapter_system_exit_does_not_hang_session_or_leak_message() ->
         def __init__(self) -> None:
             super().__init__({"account_id": "test"}, clock)
 
-        def account(self, context):
+        def account(self, context: CommandContext) -> AccountEvidence:
             raise SystemExit("CANARY_TERMINAL_EXIT")
 
-        def send(self, request, context):
+        def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
             raise SystemExit("CANARY_TERMINAL_SEND_EXIT")
 
     session = ManagedSession(ExitingAdapter(), clock)

@@ -289,15 +289,16 @@ def _trial_payload(expression: str, subject: dict[str, Any], *, output_name: str
     }
 
 
-def _wait_run(http: TestClient, clock: FakeClock, run_id: str, *, expected_status: str = "succeeded") -> dict[str, Any]:
+def _wait_run(http: TestClient, clock: FakeClock, scheduler_wake: Event, run_id: str) -> dict[str, Any]:
     previous = monotonic()
     end = previous + 15
     while (run := _call(http, "GET", f"runs/{run_id}"))["status"] == "running" and monotonic() < end:
         sleep(0.005)
         current = monotonic()
         clock.at += timedelta(seconds=current - previous)
+        scheduler_wake.set()
         previous = current
-    assert run["status"] == expected_status, (run, _call(http, "GET", f"runs/{run_id}/results"))
+    assert run["status"] == "succeeded", (run, _call(http, "GET", f"runs/{run_id}/results"))
     return run
 
 
@@ -424,6 +425,7 @@ def _create_workflow(http: TestClient, unit_id: str, *, with_sort: bool = True) 
 def test_missing_or_failed_market_plugin_starts_workbench_and_rejects_reads_without_zero_fill(tmp_path: Path) -> None:
     live = tmp_path / "live"
     clock = FakeClock()
+    scheduler_wake = Event()
     control = Control(clock)
     control.holdings = (position_fact("000001", "SZ", "200", "200"),)
 
@@ -443,6 +445,7 @@ def test_missing_or_failed_market_plugin_starts_workbench_and_rejects_reads_with
             clock=clock,
             plugins=(TermPlugin, _make_source_plugin(["000002"])),
             synchronous="OFF",
+            scheduler_wake=scheduler_wake,
         ) as app,
         _http_client(app) as http,
     ):
@@ -464,7 +467,7 @@ def test_missing_or_failed_market_plugin_starts_workbench_and_rejects_reads_with
 
         wid, rev = _create_workflow(http, unit_id, with_sort=False)
         rid = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
-        _wait_run(http, clock, rid, expected_status="succeeded")
+        _wait_run(http, clock, scheduler_wake, rid)
         plans = _call(http, "GET", "plans")["items"]
         assert plans == []
         batches = _call(http, "GET", f"batches?run_id={rid}")["items"]
@@ -498,6 +501,7 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
 ) -> None:
     live = tmp_path / "live"
     clock = FakeClock()
+    scheduler_wake = Event()
     control = Control(clock)
     control.holdings = (position_fact("000001", "SZ", "200", "200"),)
 
@@ -522,6 +526,7 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
             clock=clock,
             plugins=(TermPlugin, _make_source_plugin(["000002"]), alpha_cls, beta_cls),
             synchronous="OFF",
+            scheduler_wake=scheduler_wake,
         ) as app,
         _http_client(app) as http,
     ):
@@ -541,7 +546,7 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
 
         wid, rev = _create_workflow(http, unit_id, with_sort=True)
         run_alpha = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
-        _wait_run(http, clock, run_alpha)
+        _wait_run(http, clock, scheduler_wake, run_alpha)
 
         alpha_results = {row["node_id"]: row for row in _call(http, "GET", f"runs/{run_alpha}/results")["items"]}
         alpha_sort_sources = [stamp["source"] for stamp in alpha_results["sort"]["inputs"]]
@@ -566,6 +571,7 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
             clock=clock,
             plugins=(TermPlugin, _make_source_plugin(["000002"]), alpha_cls, beta_cls),
             synchronous="OFF",
+            scheduler_wake=scheduler_wake,
         ) as app,
         _http_client(app) as http,
     ):
@@ -581,7 +587,7 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
         assert [stamp["source"] for stamp in trial_beta["inputs"]] == ["market_beta"]
 
         run_beta = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
-        _wait_run(http, clock, run_beta)
+        _wait_run(http, clock, scheduler_wake, run_beta)
         beta_results = {row["node_id"]: row for row in _call(http, "GET", f"runs/{run_beta}/results")["items"]}
         assert "market_beta" in [stamp["source"] for stamp in beta_results["sort"]["inputs"]]
         after_beta_old = {row["node_id"]: row for row in _call(http, "GET", f"runs/{run_alpha}/results")["items"]}

@@ -599,6 +599,7 @@ def test_quote_many_and_facts_many_cache_checks_field_coverage() -> None:
     clock = Clock()
     reader = FakeReader(clock)
     service = MarketService(clock, reader)
+    other = Security("SZ", "000002")
     quote_step = [0]
 
     def partial_quotes(
@@ -606,6 +607,8 @@ def test_quote_many_and_facts_many_cache_checks_field_coverage() -> None:
     ) -> dict[Security, Quote | Problem]:
         quote_step[0] += 1
         wanted = set(fields)
+        if other in secs and "last" in wanted:
+            raise Rejected(Problem("read_failed", "该证券不支持读取现价。"))
         last_price = Decimal("8.4") if quote_step[0] == 1 else Decimal("8.5")
         return {
             sec: Quote(
@@ -637,18 +640,23 @@ def test_quote_many_and_facts_many_cache_checks_field_coverage() -> None:
 
     clock.at += timedelta(seconds=2)
     t2 = clock.now()
-    second_q = service.quote_many((STOCK,), END, fields=("high",))[STOCK]
+    second_batch = service.quote_many((STOCK, other), END, fields=("high",))
+    assert isinstance(high_other := second_batch[other], Quote) and high_other.high == Decimal("8.6")
+    second_q = second_batch[STOCK]
     assert isinstance(second_q, Quote) and second_q.high == Decimal("8.6")
     assert second_q.stamp != first_q.stamp
     assert second_q.stamp.received_at == t2
-    assert second_q.last == Decimal("8.5")
-    assert len(reader.calls) == 2
+    assert second_q.last is None
+    assert reader.calls[-1] == ("quote_many", ((STOCK, other), ("high",)))
 
+    clock.at += timedelta(seconds=1)
     both_q = service.quote_many((STOCK,), END, fields=("last", "high"))[STOCK]
     assert isinstance(both_q, Quote)
     assert both_q.last == Decimal("8.5") and both_q.high == Decimal("8.6")
-    assert both_q.stamp == second_q.stamp
-    assert len(reader.calls) == 2
+    assert both_q.stamp.received_at == clock.now()
+    assert reader.calls[-1] == ("quote_many", ((STOCK,), ("last", "high")))
+    assert service.quote_many((STOCK,), END, fields=("high",))[STOCK] is both_q
+    assert len(reader.calls) == 3
 
     facts_step = [0]
 
@@ -657,6 +665,8 @@ def test_quote_many_and_facts_many_cache_checks_field_coverage() -> None:
     ) -> dict[Security, SecurityFacts | Problem]:
         facts_step[0] += 1
         wanted = set(fields)
+        if other in secs and "circulating_shares" in wanted:
+            raise Rejected(Problem("read_failed", "该证券不支持读取流通股本。"))
         fin_stamp = _stamp(clock) if wanted & {"circulating_shares", "total_shares"} else None
         circ = Decimal(120000) if facts_step[0] == 1 else Decimal(125000)
         return {
@@ -682,23 +692,26 @@ def test_quote_many_and_facts_many_cache_checks_field_coverage() -> None:
 
     clock.at += timedelta(seconds=2)
     t4 = clock.now()
-    second_f = service.facts_many((STOCK,), END, fields=("total_shares",))[STOCK]
+    facts_batch = service.facts_many((STOCK, other), END, fields=("total_shares",))
+    assert isinstance(total_other := facts_batch[other], SecurityFacts) and total_other.total_shares == Decimal(200000)
+    second_f = facts_batch[STOCK]
     assert isinstance(second_f, SecurityFacts) and second_f.total_shares == Decimal(200000)
     assert second_f.finance_stamp is not None and second_f.finance_stamp.received_at == t4
-    assert second_f.circulating_shares == Decimal(125000)
-    assert len(reader.calls) == 4
+    assert second_f.circulating_shares is None
+    assert reader.calls[-1] == ("facts_many", ((STOCK, other), ("total_shares",)))
 
-    re_read_circ = service.facts_many((STOCK,), END, fields=("circulating_shares",))[STOCK]
-    assert isinstance(re_read_circ, SecurityFacts)
-    assert re_read_circ.finance_stamp == second_f.finance_stamp
-    assert re_read_circ.circulating_shares == Decimal(125000)
-    assert len(reader.calls) == 4
+    single_f = service.facts(other, END, financial=True)
+    assert single_f.circulating_shares == Decimal(120000) and single_f.total_shares == Decimal(200000)
+    assert reader.calls[-1] == ("facts", (other, True))
 
+    clock.at += timedelta(seconds=1)
     both_f = service.facts_many((STOCK,), END, fields=("circulating_shares", "total_shares"))[STOCK]
     assert isinstance(both_f, SecurityFacts)
     assert both_f.circulating_shares == Decimal(125000) and both_f.total_shares == Decimal(200000)
-    assert both_f.finance_stamp == second_f.finance_stamp
-    assert len(reader.calls) == 4
+    assert both_f.finance_stamp is not None and both_f.finance_stamp.received_at == clock.now()
+    assert reader.calls[-1] == ("facts_many", ((STOCK,), ("circulating_shares", "total_shares")))
+    assert service.facts_many((STOCK,), END, fields=("circulating_shares",))[STOCK] is both_f
+    assert len(reader.calls) == 7
 
 
 def test_fixed_previous_close_recomputes_change_pct_and_dynainfo_14() -> None:
@@ -765,8 +778,8 @@ def test_market_reader_system_exit_returns_sanitized_read_failed_and_does_not_ha
         service.quote(STOCK, clock.now() + timedelta(seconds=1))
     assert exc.value.problem.code == "read_failed"
     assert "CANARY_MARKET_SYSTEM_EXIT" not in exc.value.problem.message
+    service.drain()
     assert service.in_flight == 0
-    service.close()
 
 
 def test_host_market_modules_do_not_import_eltdx() -> None:

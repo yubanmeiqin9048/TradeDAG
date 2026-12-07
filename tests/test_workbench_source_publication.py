@@ -6,15 +6,16 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
-from threading import Event
+from threading import Event, Thread
+from typing import cast
 
 import pytest
 
 from contracts.common import Problem, Rejected, Security
-from contracts.data import Strategy
+from contracts.data import Strategy, StrategyGroup
 from market import source_store
 from market.source_reader import ObservedMember, SourceObservation, SourceStrategy
-from market.source_service import SourcePublicationService
+from market.source_service import MultiSourceService, SourcePluginEntry, SourcePublicationService
 from storage.workbench import WorkbenchDatabase
 from tests.memory_uow import MemoryUnitOfWork
 from tests.test_workbench_data import END, START, Clock
@@ -530,21 +531,81 @@ def test_multi_source_service_separates_identical_strategies_records_plugin_id_a
         db.close()
 
 
-def test_source_reader_system_exit_completes_future_and_allows_prompt_close(setup) -> None:
-    from concurrent.futures import ThreadPoolExecutor
+@pytest.mark.parametrize("failure", [RuntimeError, SystemExit, (None, "策略"), ("alpha", 17), ("  ", "策略")])
+def test_strategy_catalog_failure_isolated_and_candidates_rejected(
+    failure: type[BaseException] | tuple[object, object],
+) -> None:
+    class BrokenCatalog(FakeSourceReader):
+        def strategies(self) -> tuple[SourceStrategy, ...]:
+            if not isinstance(failure, tuple):
+                raise failure("CANARY_CATALOG_FAILURE")
+            strategy_id, name = failure
+            return (SourceStrategy(cast(str, strategy_id), cast(str, name)),)
 
-    clock, create = setup
+    def unexpected_read(
+        _strategy: str, _day: date, _deadline: datetime, _observed: tuple[ObservedMember, ...]
+    ) -> SourceObservation:
+        pytest.fail("目录读取失败后不应读取候选")
+
+    clock = Clock()
+    db = MemoryUnitOfWork(source_store.create_tables, include_account_state=False)
+    multi = MultiSourceService(
+        clock,
+        db,
+        (
+            SourcePluginEntry("broken", "故障来源", BrokenCatalog(unexpected_read), "broken"),
+            SourcePluginEntry(
+                "valid",
+                "正常来源",
+                FakeSourceReader(unexpected_read, catalog=(SourceStrategy(" alpha ", ""),)),
+                "valid",
+            ),
+        ),
+    )
+    try:
+        assert multi.strategy_groups() == (
+            StrategyGroup("broken", "故障来源", False, "读取插件策略目录失败", ()),
+            StrategyGroup(
+                "valid",
+                "正常来源",
+                True,
+                None,
+                (Strategy("valid", " alpha ", ""),),
+            ),
+        )
+        with pytest.raises(Rejected) as exc:
+            multi.candidates("broken", "alpha", START.date(), END)
+        assert exc.value.problem == Problem("read_failed", "读取插件策略目录失败")
+    finally:
+        multi.close()
+        db.close()
+
+
+def test_source_reader_system_exit_completes_future_and_allows_prompt_close() -> None:
+    clock = Clock()
     clock.at = END
 
-    def exiting_read(_strategy, _day, _deadline, _observed):
+    def exiting_read(
+        _strategy: str, _day: date, _deadline: datetime, _observed: tuple[ObservedMember, ...]
+    ) -> SourceObservation:
         raise SystemExit("CANARY_SOURCE_SYSTEM_EXIT")
 
-    source = create(exiting_read)
-    with pytest.raises(Rejected) as exc:
-        source.candidates(PLUGIN_ID, "alpha", START.date(), END + timedelta(seconds=0.3))
-    assert exc.value.problem.code == "read_failed"
-    assert "CANARY_SOURCE_SYSTEM_EXIT" not in exc.value.problem.message
+    db = MemoryUnitOfWork(source_store.create_tables, include_account_state=False)
+    source = SourcePublicationService(clock, db, FakeSourceReader(exiting_read), plugin_id=PLUGIN_ID, context="test")
+    closed = Event()
 
-    with ThreadPoolExecutor(1) as pool:
-        close_future = pool.submit(source.close)
-        close_future.result(timeout=2.0)
+    def close() -> None:
+        source.close()
+        closed.set()
+
+    try:
+        with pytest.raises(Rejected) as exc:
+            source.candidates(PLUGIN_ID, "alpha", START.date(), END + timedelta(seconds=0.3))
+        assert exc.value.problem.code == "read_failed"
+        assert "CANARY_SOURCE_SYSTEM_EXIT" not in exc.value.problem.message
+    finally:
+        closer = Thread(target=close, daemon=True)
+        closer.start()
+        closer.join(timeout=2)
+        db.close()
+    assert closed.is_set()

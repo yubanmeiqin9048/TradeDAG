@@ -273,10 +273,5 @@ class PluginAdmin:
         else:
             if not isinstance(body, MultipleCapabilitySelection):
                 raise Rejected(Problem("invalid", "多选能力须提交 plugin_ids 字段"))
-            for plugin_id in body.plugin_ids:
-                if not plugin_id.strip():
-                    raise Rejected(Problem("invalid", "插件标识不能为空"))
-                if not self.manager.is_selectable(plugin_id, capability_id):
-                    raise Rejected(Problem("invalid", "所选插件不存在或未提供兼容的该项能力"))
             self.manager.set_capability_selection(capability_id, body.plugin_ids)
         return self._capability_summary(spec)

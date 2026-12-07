@@ -120,9 +120,8 @@ export function buildClearSecretAction(
 function uniqueIds(ids: readonly string[]): string[] {
   const result: string[] = [];
   const seen = new Set<string>();
-  for (const raw of ids) {
-    const id = raw.trim();
-    if (!id || seen.has(id)) continue;
+  for (const id of ids) {
+    if (!id.trim() || seen.has(id)) continue;
     seen.add(id);
     result.push(id);
   }
@@ -133,8 +132,7 @@ function uniqueIds(ids: readonly string[]): string[] {
  * 单选能力切换选择：传入空值或空白时表示显式清空选择。
  */
 export function selectSingleCapability(nextPluginId: string | null): string[] {
-  const trimmed = nextPluginId?.trim() ?? "";
-  return trimmed ? [trimmed] : [];
+  return nextPluginId?.trim() ? [nextPluginId] : [];
 }
 
 /**
@@ -146,12 +144,11 @@ export function toggleMultipleCapability(
   selected: boolean,
 ): string[] {
   const clean = uniqueIds(current);
-  const id = pluginId.trim();
-  if (!id) return clean;
+  if (!pluginId.trim()) return clean;
   if (selected) {
-    return clean.includes(id) ? clean : [...clean, id];
+    return clean.includes(pluginId) ? clean : [...clean, pluginId];
   }
-  return clean.filter((item) => item !== id);
+  return clean.filter((item) => item !== pluginId);
 }
 
 /**

@@ -92,6 +92,28 @@ it("连接不可用时以统一 5 秒间隔兜底，页面隐藏时暂停且回�
   expect(load).toHaveBeenCalledTimes(3);
 });
 
+it("废弃在途请求后重新安排断线兜底，旧请求迟到时不会覆盖补读结果", async () => {
+  vi.useFakeTimers();
+  const pending: Array<(value: number) => void> = [];
+  const load = vi.fn()
+    .mockReturnValueOnce(new Promise<number>((resolve) => pending.push(resolve)))
+    .mockResolvedValue(2);
+  const { result } = renderHook(() => usePoll(load, [], { topics: ["plans"] }), { wrapper });
+
+  act(() => result.current.invalidate());
+  await act(async () => vi.advanceTimersByTime(FALLBACK_POLL_MS - 1));
+  expect(load).toHaveBeenCalledTimes(1);
+
+  await act(async () => vi.advanceTimersByTime(1));
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(result.current.data).toBe(2);
+
+  await act(async () => pending[0](1));
+  expect(result.current.data).toBe(2);
+  await act(async () => vi.advanceTimersByTime(FALLBACK_POLL_MS));
+  expect(load).toHaveBeenCalledTimes(3);
+});
+
 it("首查失败后 SSE 首次连上时立即补读恢复", async () => {
   vi.useFakeTimers();
   const load = vi.fn().mockRejectedValueOnce(new Error("启动中")).mockResolvedValue(42);

@@ -175,6 +175,15 @@ describe("能力插件选择状态与提交组装", () => {
     expect(hasPendingRestart({ ...overviewClean, capabilities: [{ ...capClean, restart_required: true }] })).toBe(true);
   });
 
+  it("仅忽略全空白 ID，保留带前导空格的已选插件", () => {
+    const pluginId = " gushi";
+    expect(buildCapabilitySelectionBody("single", selectSingleCapability(pluginId))).toEqual({ plugin_id: pluginId });
+    const selected = toggleMultipleCapability(["gushi"], pluginId, true);
+    expect(buildCapabilitySelectionBody("multiple", [...selected, " ", pluginId])).toEqual({ plugin_ids: ["gushi", pluginId] });
+    expect(isCapabilitySelectionDirty(["gushi"], [pluginId], "multiple")).toBe(true);
+    expect(toggleMultipleCapability(selected, "gushi", false)).toEqual([pluginId]);
+  });
+
   it("按能力筛出可选插件时排除框架不兼容、加载失败与单项能力不兼容插件", () => {
     const plugins: PluginView[] = [
       {

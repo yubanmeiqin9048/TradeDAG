@@ -140,7 +140,9 @@ class PluginSettingsStore(Protocol):
     def single_selection(self, capability_id: str) -> str | None: ...
     def multiple_selection(self, capability_id: str) -> tuple[str, ...]: ...
     def set_single_selection(self, capability_id: str, plugin_id: str | None) -> str | None: ...
-    def set_multiple_selection(self, capability_id: str, plugin_ids: Sequence[str]) -> tuple[str, ...]: ...
+    def update_multiple_selection(
+        self, capability_id: str, updater: Callable[[tuple[str, ...]], Sequence[str]]
+    ) -> tuple[str, ...]: ...
 
 
 class CapabilityRegistry:
@@ -1012,12 +1014,12 @@ class PluginManager:
         self, capability_id: str, selection: str | None | Sequence[str]
     ) -> str | None | tuple[str, ...]:
         """
-        保存指定能力的插件选择；单选接受 `str | None`，多选接受 `Sequence[str]`，重启后生效。
+        保存指定能力的插件选择；多选仅校验新加入的插件，已有不可用插件可保留，重启后生效。
 
         :param capability_id: 已注册的能力标识。
         :param selection: 新的插件选择。
         :return: 持久化后的选择值。
-        :raises Rejected: 能力未注册或选择类型与策略不符时抛出。
+        :raises Rejected: 能力未注册、选择类型不符或新增的多选插件不可用时抛出。
         """
         spec = self.capabilities.get(capability_id)
         if spec is None:
@@ -1028,7 +1030,17 @@ class PluginManager:
             return self.settings.set_single_selection(capability_id, selection)
         if isinstance(selection, (str, bytes)) or selection is None:
             raise Rejected(Problem("invalid", "多选能力须提供插件标识列表"))
-        return self.settings.set_multiple_selection(capability_id, selection)
+        requested = tuple(selection)
+
+        def validate_selection(current: tuple[str, ...]) -> tuple[str, ...]:
+            for plugin_id in requested:
+                if not isinstance(plugin_id, str) or not plugin_id.strip():
+                    raise Rejected(Problem("invalid", "插件标识不能为空"))
+                if plugin_id not in current and not self.is_selectable(plugin_id, capability_id):
+                    raise Rejected(Problem("invalid", "所选插件不存在或未提供兼容的该项能力"))
+            return requested
+
+        return self.settings.update_multiple_selection(capability_id, validate_selection)
 
     def _effective_config(self, plugin_id: str, raw: Any) -> Any:
         if not isinstance(raw, Mapping):

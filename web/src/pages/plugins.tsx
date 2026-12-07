@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import type { ApiError } from "@/api/client";
 import {
   api,
   type CapabilitySummaryView,
@@ -42,7 +43,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
-import { useAction } from "@/hooks/use-command";
+import { isUncertain, useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { beijingDateTime, beijingTime } from "@/lib/format";
@@ -80,8 +81,16 @@ function capabilityDisplayName(
   return capabilityId;
 }
 
+type ConfigWriteState = "writing" | "checking";
+type SetConfigWriteState = (next: ConfigWriteState | undefined, expected?: ConfigWriteState) => void;
+
 export function PluginsPage() {
-  const overview = usePoll((signal) => api.listPlugins(signal), [], { topics: ["status"] });
+  const [checkingCapabilities, setCheckingCapabilities] = useState<ReadonlySet<string>>();
+  const [configWrites, setConfigWrites] = useState<ReadonlyMap<string, ConfigWriteState>>(() => new Map());
+  const overview = usePoll((signal) => api.listPlugins(signal), [], {
+    topics: ["status"],
+    onRead: () => setCheckingCapabilities(undefined),
+  });
   const status = useWorkbenchStatus();
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null);
 
@@ -128,7 +137,7 @@ export function PluginsPage() {
       return {
         ...prev,
         capabilities: nextCapabilities,
-        restart_required: nextCapabilities.some((cap) => cap.restart_required) || prev.restart_required,
+        restart_required: nextCapabilities.some((cap) => cap.restart_required),
       };
     });
     overview.refresh();
@@ -189,8 +198,17 @@ export function PluginsPage() {
             <CapabilitiesCard
               overview={data}
               pluginNames={pluginNames}
+              checkingCapabilities={checkingCapabilities}
+              readError={overview.error}
               onRefresh={overview.refresh}
-              onMutateStart={overview.invalidate}
+              onMutateStart={() => {
+                overview.invalidate();
+                if (checkingCapabilities?.size) overview.refresh();
+              }}
+              onUncertain={(id) => {
+                setCheckingCapabilities((current) => new Set([...(current ?? []), id]));
+                handleChanged();
+              }}
               onSaved={handleCapabilitySaved}
             />
             <PluginsDirectoryCard
@@ -202,14 +220,29 @@ export function PluginsPage() {
           </div>
 
           <div className="col-span-7 flex min-h-0 flex-col overflow-y-auto pr-1 pb-1">
-            {activePlugin ? (
-              <PluginDetailCard
-                key={activePlugin.plugin_id}
-                plugin={activePlugin}
-                capabilityNames={capabilityNames}
-                onChanged={handleChanged}
-              />
-            ) : (
+            {plugins.filter((plugin) => plugin === activePlugin || configWrites.has(plugin.plugin_id)).map((plugin) => {
+              const visible = plugin === activePlugin;
+              const id = plugin.plugin_id;
+              return (
+                <div key={id} className={visible ? "contents" : undefined} hidden={!visible}>
+                  <PluginDetailCard
+                    plugin={plugin}
+                    visible={visible}
+                    capabilityNames={capabilityNames}
+                    writeState={configWrites.get(id)}
+                    setWriteState={(next, expected) => setConfigWrites((current) => {
+                      if (current.get(id) === next || (expected && current.get(id) !== expected)) return current;
+                      const updated = new Map(current);
+                      if (next) updated.set(id, next);
+                      else updated.delete(id);
+                      return updated;
+                    })}
+                    onChanged={handleChanged}
+                  />
+                </div>
+              );
+            })}
+            {!activePlugin && (
               <Card className="flex min-h-[280px] flex-1 items-center justify-center">
                 <EmptyState
                   icon={Puzzle}
@@ -260,14 +293,20 @@ function PluginsSkeleton() {
 function CapabilitiesCard({
   overview,
   pluginNames,
+  checkingCapabilities,
+  readError,
   onRefresh,
   onMutateStart,
+  onUncertain,
   onSaved,
 }: {
   overview: PluginsOverview;
   pluginNames: ReadonlyMap<string, string>;
+  checkingCapabilities: ReadonlySet<string> | undefined;
+  readError: ApiError | undefined;
   onRefresh: () => void;
   onMutateStart: () => void;
+  onUncertain: (id: string) => void;
   onSaved: (updated: CapabilitySummaryView) => void;
 }) {
   const anyRestart = overview.capabilities.some((c) => c.restart_required);
@@ -308,7 +347,11 @@ function CapabilitiesCard({
               capability={cap}
               plugins={overview.plugins}
               pluginNames={pluginNames}
+              checking={checkingCapabilities?.has(cap.capability_id) ?? false}
+              readError={readError}
+              onRefresh={onRefresh}
               onMutateStart={onMutateStart}
+              onUncertain={() => onUncertain(cap.capability_id)}
               onSaved={onSaved}
             />
           ))}
@@ -322,28 +365,38 @@ function CapabilitySelectionRow({
   capability: cap,
   plugins,
   pluginNames,
+  checking,
+  readError,
+  onRefresh,
   onMutateStart,
+  onUncertain,
   onSaved,
 }: {
   capability: CapabilitySummaryView;
   plugins: readonly PluginView[];
   pluginNames: ReadonlyMap<string, string>;
+  checking: boolean;
+  readError: ApiError | undefined;
+  onRefresh: () => void;
   onMutateStart: () => void;
+  onUncertain: () => void;
   onSaved: (updated: CapabilitySummaryView) => void;
 }) {
-  const configuredKey = cap.configured_selection.join(",");
+  const configuredKey = JSON.stringify(cap.configured_selection);
   const lastConfiguredKeyRef = useRef(configuredKey);
   const [syncedSelection, setSyncedSelection] = useState<readonly string[]>(() => cap.configured_selection);
   const [draft, setDraft] = useState<string[]>(() => [...cap.configured_selection]);
-  const save = useAction(api.selectCapabilityPlugins);
+  const save = useAction(api.selectCapabilityPlugins, onUncertain);
+  const dirty = isCapabilitySelectionDirty(syncedSelection, draft, cap.selection);
+  const locked = save.pending || checking;
 
   useEffect(() => {
     if (configuredKey !== lastConfiguredKeyRef.current) {
       lastConfiguredKeyRef.current = configuredKey;
       setSyncedSelection(cap.configured_selection);
-      setDraft([...cap.configured_selection]);
+      if (!dirty) setDraft([...cap.configured_selection]);
     }
-  }, [configuredKey, cap.configured_selection]);
+  }, [configuredKey, cap.configured_selection, dirty]);
 
   const selectable = useMemo(
     () => selectablePluginsForCapability(plugins, cap.capability_id),
@@ -351,17 +404,17 @@ function CapabilitySelectionRow({
   );
   const selectableIds = useMemo(() => new Set(selectable.map((p) => p.plugin_id)), [selectable]);
   const unavailableSelected = draft.filter((id) => !selectableIds.has(id));
-  const dirty = isCapabilitySelectionDirty(syncedSelection, draft, cap.selection);
 
   const [pluginLabel, pluginTone] = CAPABILITY_PLUGIN_STATE[cap.plugin_state];
   const [serviceLabel, serviceTone] = SERVICE_STATE[cap.service_state];
 
   const handleSave = async () => {
+    if (!dirty || locked) return;
     const body = buildCapabilitySelectionBody(cap.selection, draft);
     onMutateStart();
     const updated = await save.run(cap.capability_id, body);
     if (updated) {
-      lastConfiguredKeyRef.current = updated.configured_selection.join(",");
+      lastConfiguredKeyRef.current = JSON.stringify(updated.configured_selection);
       setSyncedSelection(updated.configured_selection);
       setDraft([...updated.configured_selection]);
       toast.success(
@@ -432,7 +485,7 @@ function CapabilitySelectionRow({
         <div className="flex items-center gap-2">
           <Select
             value={draft[0] ?? EMPTY_SELECTION}
-            disabled={save.pending}
+            disabled={locked}
             onValueChange={(next) => {
               save.reset();
               setDraft(selectSingleCapability(next === EMPTY_SELECTION ? null : next));
@@ -477,7 +530,7 @@ function CapabilitySelectionRow({
                       id={checkboxId}
                       aria-label={plugin.name}
                       checked={checked}
-                      disabled={save.pending}
+                      disabled={locked}
                       onCheckedChange={(next) => {
                         save.reset();
                         setDraft((prev) => toggleMultipleCapability(prev, plugin.plugin_id, next === true));
@@ -502,7 +555,7 @@ function CapabilitySelectionRow({
                       id={checkboxId}
                       aria-label={pluginNames.get(id) ?? id}
                       checked
-                      disabled={save.pending}
+                      disabled={locked}
                       onCheckedChange={(next) => {
                         save.reset();
                         setDraft((prev) => toggleMultipleCapability(prev, id, next === true));
@@ -519,7 +572,7 @@ function CapabilitySelectionRow({
             <span>
               {draft.length === 0 ? "当前为空选择（不启用任何插件）" : `已勾选 ${draft.length} 个插件`}
             </span>
-            {draft.length > 0 && !save.pending && (
+            {draft.length > 0 && !locked && (
               <Button
                 type="button"
                 size="sm"
@@ -536,7 +589,11 @@ function CapabilitySelectionRow({
         </div>
       )}
 
-      <ErrorBanner error={save.error} />
+      {checking ? (
+        <WriteVerification error={readError} onRefresh={onRefresh} />
+      ) : (
+        <ErrorBanner error={save.error && !isUncertain(save.error) ? save.error : undefined} />
+      )}
 
       <div className="flex items-center justify-between gap-2">
         {cap.capability_id === "terminal" ? (
@@ -553,7 +610,7 @@ function CapabilitySelectionRow({
           </span>
         )}
         <div className="flex items-center gap-1.5">
-          {dirty && !save.pending && (
+          {dirty && !locked && (
             <Button
               type="button"
               size="sm"
@@ -571,7 +628,7 @@ function CapabilitySelectionRow({
             type="button"
             size="sm"
             variant={dirty ? "primary" : "secondary"}
-            disabled={!dirty || save.pending}
+            disabled={!dirty || locked}
             onClick={handleSave}
           >
             <Save />
@@ -676,11 +733,17 @@ function PluginsDirectoryCard({
 /** 右栏：选中插件的元信息、能力状态、依赖提示与跨能力共享配置表单。 */
 function PluginDetailCard({
   plugin,
+  visible,
   capabilityNames,
+  writeState,
+  setWriteState,
   onChanged,
 }: {
   plugin: PluginView;
+  visible: boolean;
   capabilityNames: ReadonlyMap<string, string>;
+  writeState: ConfigWriteState | undefined;
+  setWriteState: SetConfigWriteState;
   onChanged: () => void;
 }) {
   const [stateLabel, stateTone] = PLUGIN_STATE[plugin.state];
@@ -796,7 +859,13 @@ function PluginDetailCard({
       </div>
 
       {plugin.configurable ? (
-        <PluginConfigPanel plugin={plugin} onChanged={onChanged} />
+        <PluginConfigPanel
+          plugin={plugin}
+          visible={visible}
+          writeState={writeState}
+          setWriteState={setWriteState}
+          onChanged={onChanged}
+        />
       ) : (
         <EmptyState
           compact
@@ -816,13 +885,20 @@ function PluginDetailCard({
 
 function PluginConfigPanel({
   plugin,
+  visible,
+  writeState,
+  setWriteState,
   onChanged,
 }: {
   plugin: PluginView;
+  visible: boolean;
+  writeState: ConfigWriteState | undefined;
+  setWriteState: SetConfigWriteState;
   onChanged: () => void;
 }) {
   const poll = usePoll((signal) => api.getPluginConfig(plugin.plugin_id, signal), [plugin.plugin_id], {
     topics: ["status"],
+    onRead: () => setWriteState(undefined, "checking"),
   });
   const view = poll.data;
 
@@ -858,7 +934,21 @@ function PluginConfigPanel({
       key={view.plugin_id}
       plugin={plugin}
       view={view}
-      onMutateStart={poll.invalidate}
+      visible={visible}
+      writeState={writeState}
+      onWriteSettled={() => setWriteState(undefined, "writing")}
+      readError={poll.error}
+      onRefresh={poll.refresh}
+      onMutateStart={() => {
+        setWriteState("writing");
+        poll.invalidate();
+      }}
+      onUncertain={() => {
+        setWriteState("checking", "writing");
+        poll.invalidate();
+        poll.refresh();
+        onChanged();
+      }}
       onUpdated={(updated) => {
         poll.commit(updated);
         poll.refresh();
@@ -871,12 +961,24 @@ function PluginConfigPanel({
 function PluginConfigForm({
   plugin,
   view,
+  visible,
+  writeState,
+  onWriteSettled,
+  readError,
+  onRefresh,
   onMutateStart,
+  onUncertain,
   onUpdated,
 }: {
   plugin: PluginView;
   view: PluginConfigView;
+  visible: boolean;
+  writeState: ConfigWriteState | undefined;
+  onWriteSettled: () => void;
+  readError: ApiError | undefined;
+  onRefresh: () => void;
   onMutateStart: () => void;
+  onUncertain: () => void;
   onUpdated: (next: PluginConfigView) => void;
 }) {
   const serverKey = `${JSON.stringify(view.values)}:${JSON.stringify(view.secrets)}`;
@@ -886,22 +988,35 @@ function PluginConfigForm({
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, boolean>>({});
   const [clearTarget, setClearTarget] = useState<PluginConfigFieldView | null>(null);
   const [lastCmd, setLastCmd] = useState<"save" | "clear">("save");
+  const save = useAction(api.savePluginConfig, onUncertain);
+  const clearSecret = useAction(api.clearPluginSecret, onUncertain);
+  const lastError = lastCmd === "save" ? save.error : clearSecret.error;
+  const activeError = lastError && !isUncertain(lastError) ? lastError : undefined;
 
   useEffect(() => {
     if (serverKey !== lastServerKeyRef.current) {
       lastServerKeyRef.current = serverKey;
+      const baseline = createPluginConfigDraft(syncedView);
       setSyncedView(view);
-      setDraft(createPluginConfigDraft(view));
+      setDraft((current) => {
+        const next = createPluginConfigDraft(view);
+        for (const field of view.fields) {
+          const key = field.key;
+          if (field.kind === "secret") {
+            next.secrets[key] = current.secrets[key] ?? "";
+          } else if (current.values[key] !== baseline.values[key]) {
+            next.values[key] = current.values[key];
+          }
+        }
+        return next;
+      });
     }
-  }, [serverKey, view]);
-
-  const save = useAction(api.savePluginConfig);
-  const clearSecret = useAction(api.clearPluginSecret);
+  }, [serverKey, syncedView, view]);
 
   const dirty = isPluginConfigDirty(syncedView, draft);
-  const canSave = (dirty || plugin.state === "invalid_config") && !save.pending && !clearSecret.pending;
-  const locked = save.pending || clearSecret.pending;
-  const activeError = lastCmd === "save" ? (save.error ?? clearSecret.error) : (clearSecret.error ?? save.error);
+  const checking = writeState === "checking";
+  const locked = Boolean(writeState) || save.pending || clearSecret.pending;
+  const canSave = (dirty || plugin.state === "invalid_config") && !locked;
 
   const updateValue = (key: string, next: PluginConfigValue | undefined) => {
     setDraft((prev) => {
@@ -934,10 +1049,12 @@ function PluginConfigForm({
         className="flex flex-col gap-3 px-4 py-4"
         onSubmit={async (event) => {
           event.preventDefault();
+          if (!visible || !canSave) return;
           setLastCmd("save");
           onMutateStart();
           const payload = buildPluginConfigUpdate(syncedView.fields, draft);
           const updated = await save.run(plugin.plugin_id, payload.values);
+          onWriteSettled();
           if (updated) {
             lastServerKeyRef.current = `${JSON.stringify(updated.values)}:${JSON.stringify(updated.secrets)}`;
             setSyncedView(updated);
@@ -954,7 +1071,7 @@ function PluginConfigForm({
         <div className="flex items-center justify-between pb-1">
           <div className="flex items-center gap-2">
             <span className="text-2xs font-semibold text-muted-foreground">共享配置参数</span>
-            {syncedView.restart_required && <Badge tone="warn">需要重启生效</Badge>}
+            {view.restart_required && <Badge tone="warn">需要重启生效</Badge>}
           </div>
           <span className="font-mono text-2xs text-faint">{syncedView.fields.length} 项</span>
         </div>
@@ -1127,10 +1244,10 @@ function PluginConfigForm({
         </div>
       </form>
 
-      {(activeError || syncedView.restart_required) && (
+      {(checking || activeError || view.restart_required) && (
         <div className="flex flex-col gap-2 border-t border-border-soft px-4 py-3">
-          <ErrorBanner error={activeError} />
-          {syncedView.restart_required && (
+          {checking ? <WriteVerification error={readError} onRefresh={onRefresh} /> : <ErrorBanner error={activeError} />}
+          {view.restart_required && (
             <Banner tone="warn" variant="inline">
               该插件配置或选用状态已变更，需要重启工作台后生效。
             </Banner>
@@ -1174,7 +1291,7 @@ function PluginConfigForm({
       </div>
 
       <ConfirmDialog
-        open={clearTarget !== null}
+        open={visible && clearTarget !== null && Boolean(view.secrets[clearTarget.key])}
         onOpenChange={(open) => {
           if (!open) setClearTarget(null);
         }}
@@ -1198,13 +1315,14 @@ function PluginConfigForm({
           )
         }
         confirmLabel="确认清空"
-        pending={clearSecret.pending}
+        pending={locked}
         onConfirm={async () => {
-          if (!clearTarget) return;
+          if (!visible || locked || !clearTarget || !view.secrets[clearTarget.key]) return;
           const field = clearTarget;
           setLastCmd("clear");
           onMutateStart();
           const updated = await clearSecret.run(plugin.plugin_id, field.key);
+          onWriteSettled();
           if (updated) {
             lastServerKeyRef.current = `${JSON.stringify(updated.values)}:${JSON.stringify(updated.secrets)}`;
             setClearTarget(null);
@@ -1216,5 +1334,23 @@ function PluginConfigForm({
         }}
       />
     </div>
+  );
+}
+
+function WriteVerification({ error, onRefresh }: { error: ApiError | undefined; onRefresh: () => void }) {
+  return (
+    <Banner
+      tone="warn"
+      variant="inline"
+      role="status"
+      action={error && (
+        <Button type="button" size="sm" variant="secondary" onClick={onRefresh}>
+          <RefreshCw />
+          重试核对
+        </Button>
+      )}
+    >
+      {error ? "暂时无法核对写入结果，请重试读取。" : "正在读取已保存状态，核对写入结果。"}
+    </Banner>
   );
 }

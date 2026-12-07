@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import replace
 from pathlib import Path
 from typing import ClassVar
 
@@ -614,6 +615,34 @@ def test_capability_selection_single_and_multiple_restart_and_single_instance(tm
 
     assert events.count("close:dual") == 1
     assert events.count("close:src_only") == 1
+
+
+def test_multiple_capability_selection_keeps_configured_missing_plugin(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    settings = Settings(replace(WorkbenchDatabase.initialize(data_dir, _schema), synchronous="OFF"))
+    settings.set_multiple_selection("sources", ("missing",))
+
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugins=(_DualCapabilityPlugin,),
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        path = "plugins/capabilities/sources"
+        response = http.put(path, json={"plugin_ids": ["missing", "dual"]})
+        assert response.status_code == 200
+        assert response.json()["configured_selection"] == ["missing", "dual"]
+        assert http.put(path, json={"plugin_ids": ["missing", "dual", "unknown"]}).status_code == 422
+        overview = http.get("plugins").json()
+        sources = next(cap for cap in overview["capabilities"] if cap["capability_id"] == "sources")
+        assert sources["configured_selection"] == ["missing", "dual"]
+        assert http.put(path, json={"plugin_ids": ["dual"]}).status_code == 200
+        assert http.put(path, json={"plugin_ids": ["missing", "dual"]}).status_code == 422
 
 
 def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_external_read(

@@ -225,15 +225,27 @@ class Settings:
         :param plugin_ids: 选中的插件标识序列。
         :return: 保存后的去重插件标识元组。
         """
-        deduped: list[str] = []
-        for plugin_id in plugin_ids:
-            if not isinstance(plugin_id, str) or not plugin_id.strip():
-                raise Rejected(Problem("invalid", "插件标识不能为空"))
-            if plugin_id not in deduped:
-                deduped.append(plugin_id)
+        return self.update_multiple_selection(capability_id, lambda _current: plugin_ids)
+
+    def update_multiple_selection(
+        self, capability_id: str, updater: Callable[[tuple[str, ...]], Sequence[str]]
+    ) -> tuple[str, ...]:
+        """
+        在同一进程锁内读取多选能力、校验新选择并写回；回调抛出异常时保留原配置。
+
+        :param capability_id: 能力标识。
+        :param updater: 接收当前有序选择并提供新选择的回调。
+        :return: 保存后的去重插件标识元组。
+        """
         with self.lock:
+            deduped: list[str] = []
+            for plugin_id in updater(self.multiple_selection(capability_id)):
+                if not isinstance(plugin_id, str) or not plugin_id.strip():
+                    raise Rejected(Problem("invalid", "插件标识不能为空"))
+                if plugin_id not in deduped:
+                    deduped.append(plugin_id)
             updated = json.loads(json.dumps(self.document))
-            updated["capabilities"][capability_id] = list(deduped)
+            updated["capabilities"][capability_id] = deduped
             self._save(updated)
-            self._capabilities[capability_id] = list(deduped)
+            self._capabilities[capability_id] = deduped
             return tuple(deduped)

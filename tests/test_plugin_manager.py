@@ -7,8 +7,10 @@ from __future__ import annotations
 import json
 import weakref
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
+from types import TracebackType
 from typing import Any, ClassVar
 
 import pytest
@@ -85,16 +87,20 @@ class _MemorySettings:
         return self._singles.get(capability_id)
 
     def multiple_selection(self, capability_id: str) -> tuple[str, ...]:
-        return self._multiples.get(capability_id, ())
+        with self._lock:
+            return self._multiples.get(capability_id, ())
 
     def set_single_selection(self, capability_id: str, plugin_id: str | None) -> str | None:
         self._singles[capability_id] = plugin_id
         return plugin_id
 
-    def set_multiple_selection(self, capability_id: str, plugin_ids: Sequence[str]) -> tuple[str, ...]:
-        deduped = tuple(dict.fromkeys(plugin_ids))
-        self._multiples[capability_id] = deduped
-        return deduped
+    def update_multiple_selection(
+        self, capability_id: str, updater: Callable[[tuple[str, ...]], Sequence[str]]
+    ) -> tuple[str, ...]:
+        with self._lock:
+            deduped = tuple(dict.fromkeys(updater(self.multiple_selection(capability_id))))
+            self._multiples[capability_id] = deduped
+            return deduped
 
 
 def _registry(events: list[str] | None = None) -> CapabilityRegistry:
@@ -928,7 +934,7 @@ def test_corrupt_single_plugin_config_isolated_as_invalid_config_without_blockin
         def close(self) -> None:
             return None
 
-    db = WorkbenchDatabase.initialize(tmp_path / "live")
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "live"), synchronous="OFF")
     config_path = db.directory / CONFIG_NAME
     doc = json.loads(config_path.read_text(encoding="utf-8"))
     doc["capabilities"] = {"alpha": "corrupt_target", "beta": ["healthy"]}
@@ -958,7 +964,9 @@ def test_corrupt_single_plugin_config_isolated_as_invalid_config_without_blockin
         manager.close()
 
 
-def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(tmp_path: Path) -> None:
+def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
@@ -996,15 +1004,23 @@ def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(tmp_pa
         def close(self) -> None:
             return None
 
-    entered_clear_store = Event()
+    clear_blocked_on_lock = Event()
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "live"), synchronous="OFF")
+    settings = Settings(db)
+    lock = settings.lock
 
-    class _ObservedSettings(Settings):
-        def remove_plugin_config_key(self, plugin_id: str, key: str) -> bool:
-            entered_clear_store.set()
-            return super().remove_plugin_config_key(plugin_id, key)
+    class _ObservedLock:
+        def __enter__(self) -> None:
+            if not lock.acquire(blocking=False):
+                clear_blocked_on_lock.set()
+                lock.acquire()
 
-    db = WorkbenchDatabase.initialize(tmp_path / "live")
-    settings = _ObservedSettings(db)
+        def __exit__(
+            self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: TracebackType | None
+        ) -> None:
+            lock.release()
+
+    monkeypatch.setattr(settings, "lock", _ObservedLock())
     manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(_RacePlugin,))
     try:
         manager.save_plugin_config("race_auth", {"host": "https://a.invalid", "token": "TOP_SECRET"})
@@ -1012,16 +1028,18 @@ def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(tmp_pa
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             save_future = pool.submit(manager.save_plugin_config, "race_auth", {"host": "https://b.invalid"})
-            assert entered_validate.wait(timeout=5.0)
-            clear_future = pool.submit(manager.clear_plugin_secret, "race_auth", "token")
-            assert entered_clear_store.wait(timeout=5.0)
-            assert not clear_future.done()
-            proceed_validate.set()
+            try:
+                assert entered_validate.wait(timeout=5.0)
+                clear_future = pool.submit(manager.clear_plugin_secret, "race_auth", "token")
+                assert clear_blocked_on_lock.wait(timeout=5.0)
+                assert not clear_future.done()
+            finally:
+                proceed_validate.set()
             save_future.result(timeout=5.0)
             clear_future.result(timeout=5.0)
 
         assert "token" not in settings.plugin_config("race_auth")
-        reopened = Settings(WorkbenchDatabase.open(db.directory))
+        reopened = Settings(replace(WorkbenchDatabase.open(db.directory), synchronous="OFF"))
         assert "token" not in reopened.plugin_config("race_auth")
         _, secrets = manager.plugin_config_view("race_auth")
         assert secrets == {"token": False}
@@ -1186,7 +1204,7 @@ def test_repairing_boolean_from_corrupt_int_marks_restart_required(
         def close(self) -> None:
             return None
 
-    db = WorkbenchDatabase.initialize(tmp_path / "live")
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "live"), synchronous="OFF")
     config_path = db.directory / CONFIG_NAME
     doc = json.loads(config_path.read_text(encoding="utf-8"))
     doc["capabilities"] = {"alpha": "bool_cfg"}

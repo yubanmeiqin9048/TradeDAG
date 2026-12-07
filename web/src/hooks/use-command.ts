@@ -29,7 +29,10 @@ function toApiError(e: unknown): ApiError {
 }
 
 /** 执行不带命令身份的写请求，记录进行中与失败状态；失败时 run 返回 undefined。 */
-export function useAction<A extends unknown[], T>(action: (...args: A) => Promise<T>): Action<A, T> {
+export function useAction<A extends unknown[], T>(
+  action: (...args: A) => Promise<T>,
+  onUncertain?: () => void,
+): Action<A, T> {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ApiError>();
 
@@ -40,13 +43,15 @@ export function useAction<A extends unknown[], T>(action: (...args: A) => Promis
       try {
         return await action(...args);
       } catch (e) {
-        setError(toApiError(e));
+        const error = toApiError(e);
+        setError(error);
+        if (isUncertain(error)) onUncertain?.();
         return undefined;
       } finally {
         setPending(false);
       }
     },
-    [action],
+    [action, onUncertain],
   );
 
   const reset = useCallback(() => setError(undefined), []);

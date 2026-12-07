@@ -15,6 +15,8 @@ import { useLive } from "./use-live";
 export const FALLBACK_POLL_MS = 5000;
 
 export interface PollOptions {
+  /** 当前 GET 成功并被接受时调用。 */
+  onRead?: () => void;
   /**
    * 是否允许定时兜底轮询。未显式设置时：声明了 topics 的查询在断线/失败时启用兜底，未声明 topics 的静态查询默认关闭。
    */
@@ -64,6 +66,8 @@ export function usePoll<T>(
   const [loading, setLoading] = useState(true);
   const loader = useRef(load);
   loader.current = load;
+  const onRead = useRef(options?.onRead);
+  onRead.current = options?.onRead;
 
   const live = useLive();
   const subscribe = live.subscribe;
@@ -124,6 +128,7 @@ export function usePoll<T>(
         failed = false;
         setData(value);
         setError(undefined);
+        onRead.current?.();
       } catch (e) {
         if (stopped || token !== epoch) return;
         failed = true;
@@ -152,7 +157,7 @@ export function usePoll<T>(
         epoch += 1;
         running = false;
         queued = false;
-        clearTimer();
+        schedule();
       },
       commit: (next) => {
         epoch += 1;

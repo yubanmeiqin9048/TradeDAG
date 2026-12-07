@@ -86,8 +86,18 @@ class SourcePublicationService:
         返回当前来源插件支持的外部策略目录，每条策略附带已校验的 `plugin_id`。
 
         :return: 外部策略目录元组。
+        :raises Rejected: 插件无法提供目录时抛出脱敏的读取失败。
         """
-        return tuple(Strategy(self.plugin_id, item.strategy_id, item.name) for item in self._reader.strategies())
+        try:
+            strategies: list[Strategy] = []
+            for item in self._reader.strategies():
+                strategy_id, name = item.strategy_id, item.name
+                if not isinstance(strategy_id, str) or not strategy_id.strip() or not isinstance(name, str):
+                    raise ValueError("插件策略标识或名称格式无效。")
+                strategies.append(Strategy(self.plugin_id, strategy_id, name))
+            return tuple(strategies)
+        except (Exception, SystemExit):  # noqa: BLE001 — 读取插件目录的边界隔离任意插件异常及退出信号并隐藏原始错误。
+            raise Rejected(Problem("read_failed", "读取插件策略目录失败")) from None
 
     def strategy_groups(self) -> tuple[StrategyGroup, ...]:
         """
@@ -119,7 +129,7 @@ class SourcePublicationService:
         if plugin_id != self.plugin_id:
             raise Rejected(Problem("read_failed", f"未找到已启用的选股来源插件 {plugin_id}。"))
         if (
-            strategy_id not in {s.strategy_id for s in self._reader.strategies()}
+            strategy_id not in {s.strategy_id for s in self.strategies()}
             or trading_date != self.clock.now().astimezone(BEIJING).date()
         ):
             raise Rejected(Problem("invalid", "策略或交易日期无效。"))
@@ -460,13 +470,13 @@ class MultiSourceService:
                 continue
             try:
                 catalog = service.strategies()
-            except Exception:  # noqa: BLE001 — 单个插件目录读取异常不得拖垮其余来源目录。
+            except Rejected as exc:
                 groups.append(
                     StrategyGroup(
                         plugin_id=entry.plugin_id,
                         plugin_name=entry.plugin_name,
                         available=False,
-                        reason="读取插件策略目录失败",
+                        reason=exc.problem.message,
                         strategies=(),
                     )
                 )

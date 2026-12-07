@@ -53,10 +53,8 @@ export interface SourceSelectorGroup {
  * `plugin_id` 为源码目录名，不含 `/`，因此首斜杠切分无歧义。
  */
 export function encodeSourceRef(pluginId: string, strategyId: string): string {
-  const pid = pluginId.trim();
-  const sid = strategyId.trim();
-  if (!pid || !sid) return "";
-  return `${pid}/${sid}`;
+  if (!pluginId.trim() || !strategyId.trim()) return "";
+  return `${pluginId}/${strategyId}`;
 }
 
 /**
@@ -65,9 +63,9 @@ export function encodeSourceRef(pluginId: string, strategyId: string): string {
 export function parseSourceRef(raw: string): SourceRef | null {
   const idx = raw.indexOf("/");
   if (idx <= 0 || idx === raw.length - 1) return null;
-  const plugin_id = raw.slice(0, idx).trim();
-  const strategy_id = raw.slice(idx + 1).trim();
-  if (!plugin_id || !strategy_id) return null;
+  const plugin_id = raw.slice(0, idx);
+  const strategy_id = raw.slice(idx + 1);
+  if (!plugin_id.trim() || !strategy_id.trim()) return null;
   return { plugin_id, strategy_id };
 }
 
@@ -75,9 +73,8 @@ export function parseSourceRef(raw: string): SourceRef | null {
  * 按插件分组策略目录解析来源引用，明确区分可用、插件不可用、插件缺失与策略未提供。
  */
 export function resolveSourceRef(ref: SourceRef, groups: StrategyGroup[]): SourceRefStatus {
-  const plugin_id = ref.plugin_id.trim();
-  const strategy_id = ref.strategy_id.trim();
-  if (!plugin_id || !strategy_id) return { state: "unset" };
+  const { plugin_id, strategy_id } = ref;
+  if (!plugin_id.trim() || !strategy_id.trim()) return { state: "unset" };
   const group = groups.find((g) => g.plugin_id === plugin_id);
   if (!group) return { state: "plugin_missing", plugin_id, strategy_id };
   if (!group.available) {

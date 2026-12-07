@@ -235,13 +235,7 @@ class MarketService(XshgCalendar):
         if not needed:
             return result
 
-        extra_fields: set[str] = set()
-        for security in needed:
-            existing = self._factor_quotes.get(security)
-            if existing is not None and fresh(self.clock, existing.quote.stamp):
-                extra_fields.update(existing.fields)
-        fetch_fields = tuple(dict.fromkeys((*fields, *sorted(extra_fields))))
-        fetched_field_set = frozenset(fetch_fields)
+        fetch_fields = tuple(dict.fromkeys(fields))
 
         def read(reader: MarketReader, stop: StopSignal) -> dict[Security, Quote | Problem]:
             raw_map = reader.quote_many(tuple(needed), deadline, fields=fetch_fields, stop=stop)
@@ -264,7 +258,7 @@ class MarketService(XshgCalendar):
             if isinstance(entry, Quote):
                 self._fixed.put((security, entry.stamp.trading_date), (entry.open, entry.previous_close))
                 if fresh(self.clock, entry.stamp):
-                    self._factor_quotes.put(security, _CachedQuote(entry, fetched_field_set))
+                    self._factor_quotes.put(security, _CachedQuote(entry, requested_fields))
             result[security] = entry
         for security, entry in list(result.items()):
             if isinstance(entry, Quote) and not fresh(self.clock, entry.stamp):
@@ -390,28 +384,15 @@ class MarketService(XshgCalendar):
 
             return self._call(deadline, read)
 
-        extra_fin_fields: set[str] = set()
-        for security in need_finance:
-            prior = self._financial_facts.get(security)
-            if (
-                prior is not None
-                and prior.facts.finance_stamp is not None
-                and prior.facts.finance_stamp.trading_date == day
-            ):
-                extra_fin_fields.update(prior.fields)
-        fetch_fin_fields = tuple(
-            dict.fromkeys((*(f for f in fields if f in _FINANCE_FIELDS), *sorted(extra_fin_fields)))
-        )
-        fetched_fin_set = frozenset(fetch_fin_fields)
+        fetch_fin_fields = tuple(dict.fromkeys(f for f in fields if f in _FINANCE_FIELDS))
 
         def store_finance(security: Security, entry: SecurityFacts) -> SecurityFacts:
             if entry.finance_stamp is not None:
-                self._financial_facts.put(security, _CachedFacts(entry, fetched_fin_set))
+                self._financial_facts.put(security, _CachedFacts(entry, requested_fin))
             return entry
 
         if need_finance and need_names and need_finance == need_names:
-            combined_fields = tuple(dict.fromkeys((*fields, *fetch_fin_fields)))
-            fetched = fetch_batch(tuple(need_finance), combined_fields)
+            fetched = fetch_batch(tuple(need_finance), tuple(dict.fromkeys(fields)))
             for security, entry in fetched.items():
                 if isinstance(entry, SecurityFacts):
                     named_only = SecurityFacts(security, entry.stamp, entry.name, entry.ordinary_a_share, None, None)

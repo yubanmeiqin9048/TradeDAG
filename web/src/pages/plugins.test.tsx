@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, cleanup, configure, fireEvent, getConfig, render, screen, waitFor, within } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
 import type {
   CapabilitySummaryView,
@@ -9,13 +9,19 @@ import type {
 } from "@/api/workbench";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { FALLBACK_POLL_MS } from "@/hooks/use-poll";
 import { selectRadixOption } from "@/test/radix";
 
 import { PluginsPage } from "./plugins";
 
+const { asyncUtilTimeout } = getConfig();
+beforeAll(() => configure({ asyncUtilTimeout: 5000 }));
+afterAll(() => configure({ asyncUtilTimeout }));
+
 afterEach(() => {
   cleanup();
   toast.clear();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -338,13 +344,16 @@ it("支持单选替换与显式清空为 null，以及多选增删与显式清�
 });
 
 it("未选用插件可预编辑并清晰展示后端脱敏校验错误，加载失败插件展示依赖列表", async () => {
+  vi.useFakeTimers();
+  let configGetCount = 0;
+  let loseWriteResponse = false;
   const overview: PluginsOverview = {
     plugins: [makeUnselectedPlugin(), makeBrokenPlugin()],
     capabilities: [],
     restart_required: false,
     directory_error: null,
   };
-  const unselectedConfig: PluginConfigView = {
+  let unselectedConfig: PluginConfigView = {
     plugin_id: "alt_source",
     name: "备用选股插件",
     fields: [
@@ -360,12 +369,18 @@ it("未选用插件可预编辑并清晰展示后端脱敏校验错误，加载�
     vi.fn(async (input: string, options?: RequestInit) => {
       const path = new URL(input, "http://localhost").pathname;
       if (path.endsWith("/plugins/alt_source/config") && options?.method === "PUT") {
+        if (loseWriteResponse) {
+          const body = JSON.parse(String(options.body)) as { values: PluginConfigView["values"] };
+          unselectedConfig = { ...unselectedConfig, values: body.values };
+          throw new Error("写入后连接断开");
+        }
         return new Response(
           JSON.stringify({ code: "invalid", message: "插件配置无效，请按插件字段说明填写" }),
           { status: 422 },
         );
       }
       if (path.endsWith("/plugins/alt_source/config")) {
+        configGetCount += 1;
         return new Response(JSON.stringify(unselectedConfig));
       }
       if (path.endsWith("/plugins")) {
@@ -376,20 +391,43 @@ it("未选用插件可预编辑并清晰展示后端脱敏校验错误，加载�
   );
 
   renderPluginsPage();
+  await act(async () => {});
 
-  const endpoint = await screen.findByLabelText("接口地址");
+  const endpoint = screen.getByLabelText("接口地址");
   fireEvent.change(endpoint, { target: { value: "not-a-url" } });
-  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
-  expect(await screen.findByText("插件配置无效，请按插件字段说明填写")).toBeInTheDocument();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "保存配置" })));
+  expect(screen.getByText("插件配置无效，请按插件字段说明填写")).toBeInTheDocument();
   expect(endpoint).toHaveValue("not-a-url");
+  expect(configGetCount).toBe(1);
+
+  unselectedConfig = { ...unselectedConfig, restart_required: true };
+  await act(async () => vi.advanceTimersByTime(FALLBACK_POLL_MS));
+  expect(screen.getByText("需要重启生效")).toBeInTheDocument();
+  expect(screen.getByText("该插件配置或选用状态已变更，需要重启工作台后生效。")).toBeInTheDocument();
+  expect(endpoint).toHaveValue("not-a-url");
+  expect(configGetCount).toBe(2);
+
+  unselectedConfig = { ...unselectedConfig, values: { endpoint: "https://other-tab.example.invalid" }, restart_required: false };
+  await act(async () => vi.advanceTimersByTime(FALLBACK_POLL_MS));
+  expect(configGetCount).toBe(3);
+  expect(endpoint).toHaveValue("not-a-url");
+  expect(screen.queryByText("需要重启生效")).not.toBeInTheDocument();
+  expect(screen.queryByText("该插件配置或选用状态已变更，需要重启工作台后生效。")).not.toBeInTheDocument();
+
+  loseWriteResponse = true;
+  fireEvent.change(endpoint, { target: { value: "https://saved.example.invalid" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "保存配置" })));
+  expect(configGetCount).toBe(4);
+  expect(endpoint).toHaveValue("https://saved.example.invalid");
+  expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
 
   fireEvent.click(screen.getByRole("button", { name: /故障行情插件/ }));
-  expect(await screen.findByText("当前插件不可编辑配置")).toBeInTheDocument();
+  expect(screen.getByText("当前插件不可编辑配置")).toBeInTheDocument();
   expect(screen.getByText("pytdx>=1.7")).toBeInTheDocument();
   expect(screen.getByText("numpy>=2.0")).toBeInTheDocument();
 });
 
-it("能力选择或插件配置改回本次启动状态后，顶部需要重启提示应自动清除", async () => {
+it("能力选用撤回最后一次变更后，即使总览读取失败也清除顶部重启提示", async () => {
   let sourcesCap: CapabilitySummaryView = {
     capability_id: "sources",
     name: "选股来源",
@@ -404,6 +442,7 @@ it("能力选择或插件配置改回本次启动状态后，顶部需要重启�
     reason: null,
   };
   let globalRestart = false;
+  let failOverview = false;
 
   vi.stubGlobal(
     "fetch",
@@ -426,6 +465,9 @@ it("能力选择或插件配置改回本次启动状态后，顶部需要重启�
         return new Response(JSON.stringify(makeComboConfig({ restart_required: globalRestart })));
       }
       if (path.endsWith("/plugins")) {
+        if (failOverview) {
+          return new Response(JSON.stringify({ code: "read_failed", message: "暂时无法读取总览" }), { status: 503 });
+        }
         return new Response(
           JSON.stringify({
             plugins: [makeComboPlugin(), makeUnselectedPlugin()],
@@ -450,12 +492,181 @@ it("能力选择或插件配置改回本次启动状态后，顶部需要重启�
   );
 
   const updatedSection = within(screen.getByRole("region", { name: "选股来源能力选用" }));
+  failOverview = true;
   fireEvent.click(updatedSection.getByRole("checkbox", { name: /备用选股插件/ }));
   fireEvent.click(updatedSection.getByRole("button", { name: "保存选用" }));
 
-  await waitFor(() => {
-    expect(screen.queryByText(/需要重启工作台后才会生效/)).not.toBeInTheDocument();
-  });
+  expect(await screen.findByText("暂时无法读取总览")).toBeInTheDocument();
+  expect(screen.queryByText(/需要重启工作台后才会生效/)).not.toBeInTheDocument();
+});
+
+it("配置写入结果未知时禁止重发，核对失败可重读，读到不同值会保留草稿", async () => {
+  const overview: PluginsOverview = {
+    plugins: [makeComboPlugin()],
+    capabilities: [],
+    restart_required: false,
+    directory_error: null,
+  };
+  const config = makeComboConfig();
+  const pendingReads: Array<(response: Response) => void> = [];
+  let needsVerification = false;
+  let writes = 0;
+
+  vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
+    const path = new URL(input, "http://localhost").pathname;
+    if (path.endsWith("/plugins/combo/config")) {
+      if (options?.method === "PUT") {
+        writes += 1;
+        needsVerification = true;
+        throw new Error("连接断开");
+      }
+      if (needsVerification) return new Promise<Response>((resolve) => pendingReads.push(resolve));
+      return new Response(JSON.stringify(config));
+    }
+    return new Response(JSON.stringify(path.endsWith("/plugins") ? overview : []));
+  }));
+
+  renderPluginsPage();
+  const endpoint = await screen.findByLabelText("服务地址");
+  const save = screen.getByRole("button", { name: "保存配置" });
+  const clear = screen.getByRole("button", { name: "清空凭据" });
+  fireEvent.change(endpoint, { target: { value: "https://draft.invalid" } });
+  await act(async () => fireEvent.click(save));
+  expect(pendingReads).toHaveLength(1);
+  expect(save).toBeDisabled();
+  expect(clear).toBeDisabled();
+  fireEvent.submit(endpoint.closest("form")!);
+  expect(writes).toBe(1);
+
+  await act(async () => pendingReads[0](new Response(null, { status: 503 })));
+  expect(save).toBeDisabled();
+  expect(clear).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "重试核对" }));
+  expect(pendingReads).toHaveLength(2);
+  expect(save).toBeDisabled();
+
+  const latest = { ...config, values: { ...config.values, endpoint: "https://server.invalid", retries: 4 } };
+  await act(async () => pendingReads[1](new Response(JSON.stringify(latest))));
+  expect(endpoint).toHaveValue("https://draft.invalid");
+  expect(screen.getByLabelText("重试次数")).toHaveValue(4);
+  expect(save).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "还原" }));
+  expect(endpoint).toHaveValue("https://server.invalid");
+  expect(save).toBeDisabled();
+});
+
+it("清空凭据结果未知时，核对到凭据已清空后禁止再次确认", async () => {
+  const overview: PluginsOverview = {
+    plugins: [makeComboPlugin()],
+    capabilities: [],
+    restart_required: false,
+    directory_error: null,
+  };
+  const config = makeComboConfig();
+  const pendingReads: Array<(response: Response) => void> = [];
+  let deletes = 0;
+
+  vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
+    const path = new URL(input, "http://localhost").pathname;
+    if (path.endsWith("/plugins/combo/secrets/api_token") && options?.method === "DELETE") {
+      deletes += 1;
+      throw new Error("连接断开");
+    }
+    if (path.endsWith("/plugins/combo/config")) {
+      if (deletes) return new Promise<Response>((resolve) => pendingReads.push(resolve));
+      return new Response(JSON.stringify(config));
+    }
+    return new Response(JSON.stringify(path.endsWith("/plugins") ? overview : []));
+  }));
+
+  renderPluginsPage();
+  const endpoint = await screen.findByLabelText("服务地址");
+  fireEvent.change(endpoint, { target: { value: "https://draft.invalid" } });
+  const clear = screen.getByRole("button", { name: "清空凭据" });
+  fireEvent.click(clear);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "确认清空" })));
+  expect(pendingReads).toHaveLength(1);
+  expect(clear).toBeDisabled();
+  expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
+
+  await act(async () => pendingReads[0](new Response(JSON.stringify({ ...config, secrets: { api_token: false } }))));
+  expect(screen.queryByRole("button", { name: "确认清空" })).not.toBeInTheDocument();
+  expect(screen.getByText("未设置")).toBeInTheDocument();
+  expect(clear).toBeDisabled();
+  expect(endpoint).toHaveValue("https://draft.invalid");
+  expect(screen.getByRole("button", { name: "保存配置" })).toBeEnabled();
+  expect(deletes).toBe(1);
+});
+
+it.each([true, false])("切换插件后仍按原插件核对结果未知的写入（失败前切回：%s）", async (returnBeforeFailure) => {
+  vi.useFakeTimers();
+  const overview: PluginsOverview = {
+    plugins: [makeComboPlugin(), makeUnselectedPlugin()],
+    capabilities: [],
+    restart_required: false,
+    directory_error: null,
+  };
+  const config = makeComboConfig();
+  const otherConfig = {
+    ...config,
+    plugin_id: "alt_source",
+    fields: config.fields.filter((field) => field.key === "endpoint").map((field) => ({ ...field, label: "备用地址" })),
+  };
+  const writes: Array<(error: Error) => void> = [];
+  const reads: Array<(response: Response) => void> = [];
+  let writeFailed = false;
+  let otherReads = 0;
+
+  vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
+    const path = new URL(input, "http://localhost").pathname;
+    if (path.endsWith("/plugins/combo/config")) {
+      if (options?.method === "PUT") return new Promise<Response>((_, reject) => writes.push(reject));
+      if (writeFailed) return new Promise<Response>((resolve) => reads.push(resolve));
+      return new Response(JSON.stringify(config));
+    }
+    if (path.endsWith("/plugins/alt_source/config")) {
+      otherReads += 1;
+      return new Response(JSON.stringify(otherConfig));
+    }
+    return new Response(JSON.stringify(path.endsWith("/plugins") ? overview : []));
+  }));
+
+  renderPluginsPage();
+  await act(async () => {});
+  const endpoint = screen.getByLabelText("服务地址");
+  fireEvent.change(endpoint, { target: { value: "https://draft.invalid" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  expect(writes).toHaveLength(1);
+
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /备用选股插件/ })));
+  const otherEndpoint = screen.getByLabelText("备用地址");
+  fireEvent.change(otherEndpoint, { target: { value: "https://other-draft.invalid" } });
+  expect(screen.getByRole("button", { name: "保存配置" })).toBeEnabled();
+
+  const returnToOriginal = () => fireEvent.click(screen.getByRole("button", { name: /全能接入插件/ }));
+  if (returnBeforeFailure) {
+    returnToOriginal();
+    expect(screen.getByRole("button", { name: "保存中…" })).toBeDisabled();
+  }
+
+  writeFailed = true;
+  await act(async () => writes[0](new Error("连接断开")));
+  expect(reads).toHaveLength(1);
+  if (!returnBeforeFailure) {
+    expect(otherReads).toBe(1);
+    expect(otherEndpoint).toHaveValue("https://other-draft.invalid");
+    expect(screen.getByRole("button", { name: "保存配置" })).toBeEnabled();
+    returnToOriginal();
+  }
+  expect(screen.getByRole("button", { name: "保存配置" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "清空凭据" })).toBeDisabled();
+  fireEvent.submit(endpoint.closest("form")!);
+  expect(writes).toHaveLength(1);
+
+  const latest = { ...config, values: { ...config.values, endpoint: "https://server.invalid" } };
+  await act(async () => reads[0](new Response(JSON.stringify(latest))));
+  expect(endpoint).toHaveValue("https://draft.invalid");
+  expect(screen.getByRole("button", { name: "保存配置" })).toBeEnabled();
 });
 
 it("迟到的旧 GET /plugins 响应不会覆盖已保存的能力选择或后续草稿", async () => {
@@ -536,8 +747,8 @@ it("迟到的旧 GET /plugins 响应不会覆盖已保存的能力选择或后�
   fireEvent.click(sourcesSection.getByRole("button", { name: "清空已选" }));
   expect(sourcesSection.getByText("当前为空选择（不启用任何插件）")).toBeInTheDocument();
 
-  resolveStalePluginsGet!(new Response(JSON.stringify(staleSnapshot)));
-  await waitFor(() => expect(pluginsGetCount).toBeGreaterThanOrEqual(3));
+  await act(async () => resolveStalePluginsGet!(new Response(JSON.stringify(staleSnapshot))));
+  expect(pluginsGetCount).toBeGreaterThanOrEqual(3);
 
   const after = within(screen.getByRole("region", { name: "选股来源能力选用" }));
   expect(after.getByText(/全能接入插件.*备用选股插件/)).toBeInTheDocument();
@@ -610,14 +821,14 @@ it("迟到的旧 GET /plugins/{id}/config 响应不会覆盖已保存配置、�
 
   fireEvent.change(screen.getByLabelText("服务地址"), { target: { value: "https://draft-after-save.invalid" } });
 
-  resolveStaleConfigGet!(new Response(JSON.stringify(staleConfigSnapshot)));
+  await act(async () => resolveStaleConfigGet!(new Response(JSON.stringify(staleConfigSnapshot))));
   await waitFor(() => expect(resolveFreshConfigGet).not.toBeNull());
 
   expect(screen.getByLabelText("服务地址")).toHaveValue("https://draft-after-save.invalid");
   expect(screen.getByText("未设置")).toBeInTheDocument();
 
-  resolveFreshConfigGet!(new Response(JSON.stringify(config)));
-  await waitFor(() => expect(screen.getByLabelText("服务地址")).toHaveValue("https://draft-after-save.invalid"));
+  await act(async () => resolveFreshConfigGet!(new Response(JSON.stringify(config))));
+  expect(screen.getByLabelText("服务地址")).toHaveValue("https://draft-after-save.invalid");
   expect(screen.getByText("未设置")).toBeInTheDocument();
 });
 
