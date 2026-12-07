@@ -31,8 +31,8 @@ from execution_rules.collection import AccountCollection
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio.ledger import WorkbenchLedger
 from tests.terminal_fake import OfflineTerminal, order_fact, position_fact
-from tests.test_workbench_execution import Scene
-from tests.test_workbench_ledger import RULE, allocate
+from tests.test_execution import Scene
+from tests.test_ledger import RULE, allocate
 
 
 class ActivityPlugin(OfflineTerminal):

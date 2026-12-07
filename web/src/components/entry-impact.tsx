@@ -1,7 +1,7 @@
 import { AlertTriangle, CheckCircle2, ChevronDown, Info, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import type { EntryImpact } from "@/api/workbench";
+import type { EntryImpact } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";

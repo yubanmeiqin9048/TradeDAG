@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import type { Definition, StrategyGroup, Unit } from "@/api/workbench";
+import type { Definition, StrategyGroup, Unit } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";

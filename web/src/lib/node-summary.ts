@@ -3,7 +3,7 @@
  * 保证「运行」与「编辑图」两种模式下同一节点显示相同的文字。
  * 目录未读到时回退为插件/策略身份与缺失提示；未选择时如实写「未选…」，不把空值当成名称。
  */
-import type { GraphNode, StrategyGroup, Unit } from "@/api/workbench";
+import type { GraphNode, StrategyGroup, Unit } from "@/api/resources";
 import { shortId } from "@/lib/format";
 import type { NodeConfig } from "@/lib/graph";
 import { formatSourceIdLabel, formatSourceRefLabel, type SourceRef } from "@/lib/source-catalog";

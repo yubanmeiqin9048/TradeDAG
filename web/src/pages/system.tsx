@@ -25,7 +25,7 @@ import {
   type Page,
   type Restored,
   type ServiceStatus,
-} from "@/api/workbench";
+} from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";

@@ -1,7 +1,7 @@
 /**
  * 枚举到界面文案与状态色的映射。状态色：live 进行中、warn 需关注、fail 失败、ok 完成、mute 中性。
  */
-import type { NodeResult, Order, Plan, Pricing, Run, ServiceStatus } from "@/api/workbench";
+import type { NodeResult, Order, Plan, Pricing, Run, ServiceStatus } from "@/api/resources";
 import type { NodeKind, TradeRule } from "@/lib/graph";
 
 export type Tone = "live" | "warn" | "fail" | "ok" | "mute";

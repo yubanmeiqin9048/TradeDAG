@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import type { StrategyGroup } from "@/api/workbench";
+import type { StrategyGroup } from "@/api/resources";
 import {
   encodeSourceRef,
   formatSourceIdLabel,

@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 
-import { api, type Order, type Plan, type Run, type ServiceStatus, type Unit, type Workflow } from "@/api/workbench";
+import { api, type Order, type Plan, type Run, type ServiceStatus, type Unit, type Workflow } from "@/api/resources";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";

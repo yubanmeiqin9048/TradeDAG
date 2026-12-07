@@ -7,7 +7,7 @@ import type {
   PluginsOverview,
   PluginView,
   ServiceStatus,
-} from "@/api/workbench";
+} from "@/api/resources";
 import {
   buildCapabilitySelectionBody,
   buildClearSecretAction,

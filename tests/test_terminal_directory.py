@@ -10,9 +10,9 @@ from fastapi.testclient import TestClient
 from app.host import open_workbench
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import PluginManager
-from storage.workbench import WorkbenchDatabase
-from storage.workbench_settings import Settings
-from tests.test_workbench_execution import Clock
+from storage.database import WorkbenchDatabase
+from storage.settings import Settings
+from tests.test_execution import Clock
 
 
 def test_empty_plugin_directory_keeps_workbench_available(tmp_path: Path) -> None:

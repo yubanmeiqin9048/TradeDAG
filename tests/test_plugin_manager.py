@@ -26,8 +26,8 @@ from app.plugin_api import (
     SystemClock,
 )
 from app.plugins import CapabilityRegistry, CapabilitySpec, ManagedCapability, PluginManager
-from storage.workbench import CONFIG_NAME, WorkbenchDatabase
-from storage.workbench_settings import Settings
+from storage.database import CONFIG_NAME, WorkbenchDatabase
+from storage.settings import Settings
 
 
 class FakeSingleCap(ABC):
@@ -633,8 +633,8 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
     from market.service import MarketService
     from market.source_service import BEIJING
     from tests.terminal_fake import OfflineTerminal
-    from tests.test_workbench_data import END, START, STOCK
-    from tests.test_workbench_data import Clock as MarketClock
+    from tests.test_strategy_catalog import END, START, STOCK
+    from tests.test_strategy_catalog import Clock as MarketClock
 
     registry = default_capability_registry()
     market_spec = registry.get(MARKET_CAPABILITY_ID)

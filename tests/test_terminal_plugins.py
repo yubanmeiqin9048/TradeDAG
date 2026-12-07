@@ -18,11 +18,11 @@ from execution_rules import WorkbenchExecution
 from execution_rules.collection import AccountCollection
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio import WorkbenchLedger
-from storage.workbench import WorkbenchDatabase
-from storage.workbench_settings import Settings
+from storage.database import WorkbenchDatabase
+from storage.settings import Settings
 from tests.terminal_fake import Control, OfflinePlugin
-from tests.test_workbench_execution import Scene
-from tests.test_workbench_ledger import RULE, allocate
+from tests.test_execution import Scene
+from tests.test_ledger import RULE, allocate
 
 
 @contextmanager

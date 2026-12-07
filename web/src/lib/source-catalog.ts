@@ -1,7 +1,7 @@
 /**
  * 选股来源节点 `(plugin_id, strategy_id)` 与按插件分组策略目录之间的纯逻辑映射与状态展示。
  */
-import type { StrategyGroup } from "@/api/workbench";
+import type { StrategyGroup } from "@/api/resources";
 
 export interface SourceRef {
   plugin_id: string;

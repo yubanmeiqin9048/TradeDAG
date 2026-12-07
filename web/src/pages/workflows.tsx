@@ -62,7 +62,7 @@ import {
   type Run,
   type ScheduleSkip,
   type Workflow,
-} from "@/api/workbench";
+} from "@/api/resources";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";

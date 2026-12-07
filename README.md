@@ -37,7 +37,7 @@ py -3 -m venv .venv
 
 ## API 与开发
 
-正式路径前缀 `/api/workbench`。接入步骤和决策索引见[接口使用说明](docs/workbench-contract.md)；`python -m management.workbench_api` 输出当前 OpenAPI 合同。通用插件管理接口为 `GET /plugins`、`PUT /plugins/capabilities/{capability_id}`、`GET/PUT /plugins/{plugin_id}/config`、`DELETE /plugins/{plugin_id}/secrets/{field_key}`；终端运行状态与重连接口为 `GET /terminal`、`POST /terminal/connect`。写操作需同源 `Origin`；交易命令（确认/取消计划、查询/撤销原单、补录证据）和手动触发另需非空 `Idempotency-Key`，失败直接返回 `Problem`。
+正式路径前缀 `/api/workbench`。接入步骤和决策索引见[接口使用说明](docs/api-contract.md)；`python -m management.api` 输出当前 OpenAPI 合同。通用插件管理接口为 `GET /plugins`、`PUT /plugins/capabilities/{capability_id}`、`GET/PUT /plugins/{plugin_id}/config`、`DELETE /plugins/{plugin_id}/secrets/{field_key}`；终端运行状态与重连接口为 `GET /terminal`、`POST /terminal/connect`。写操作需同源 `Origin`；交易命令（确认/取消计划、查询/撤销原单、补录证据）和手动触发另需非空 `Idempotency-Key`，失败直接返回 `Problem`。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e '.[dev]'
@@ -54,7 +54,7 @@ npm --prefix web run build
 
 外部插件在各自独立仓库中另行运行协议/驱动测试、Ruff 和类型检查，参见对应插件 README。工作台的离线测试只使用内存替身插件，CI 无需检出任何外部插件或安装外部驱动。
 
-[三条离线主线](tests/test_workbench_journeys.py)通过 API 驱动真实业务和 SQLite，只替换时钟与内存替身插件。[Windows 进程测试](tests/test_workbench_process.py)使用真实套接字和静态文件。离线验证不等于证明真实券商的窗口布局、历史查询、预提交或跨日撤单能力。
+[三条离线主线](tests/test_trading_journeys.py)通过 API 驱动真实业务和 SQLite，只替换时钟与内存替身插件。[Windows 进程测试](tests/test_windows_process.py)使用真实套接字和静态文件。离线验证不等于证明真实券商的窗口布局、历史查询、预提交或跨日撤单能力。
 
 ## 账户采集与并行人工交易
 

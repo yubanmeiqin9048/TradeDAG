@@ -13,6 +13,7 @@ from typing import Literal
 
 from fastapi import FastAPI
 
+from app.assembly import assemble
 from app.data_directory import DataDirectory
 from app.plugin_admin import PluginAdmin
 from app.plugin_api import Plugin, SystemClock
@@ -20,24 +21,23 @@ from app.plugin_api.market import MARKET_CAPABILITY_ID
 from app.plugin_api.sources import SOURCES_CAPABILITY_ID
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import CapabilityRegistry, PluginManager
-from app.workbench import assemble
 from contracts.common import Clock, Rejected
 from execution_rules.store import initialize_schema as execution_schema
 from execution_rules.terminal import WorkbenchTerminal
 from factors.service import initialize_tables
+from management.api import create_app
+from management.events import ChangeFeed
+from management.forms import ServiceStatus
 from management.web import mount_web
-from management.workbench_api import create_app
-from management.workbench_events import ChangeFeed
-from management.workbench_forms import ServiceStatus
 from market import source_store
 from market.service import MarketService
 from market.source_service import MultiSourceService, SourcePluginEntry
 from portfolio.storage import initialize_schema as ledger_schema
 from scheduler.store import create_tables
-from storage.workbench import FormatError, WorkbenchDatabase
-from storage.workbench_backups import Backups
-from storage.workbench_revisions import install_change_tracking
-from storage.workbench_settings import Settings
+from storage.backups import Backups
+from storage.change_tracking import install_change_tracking
+from storage.database import FormatError, WorkbenchDatabase
+from storage.settings import Settings
 
 
 def _schema(tx: Connection) -> None:

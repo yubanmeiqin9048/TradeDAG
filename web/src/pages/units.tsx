@@ -37,7 +37,7 @@ import {
   type FeeRule,
   type Unit,
   type UnitConfig,
-} from "@/api/workbench";
+} from "@/api/resources";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";

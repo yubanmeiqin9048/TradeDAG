@@ -4,7 +4,7 @@
  */
 import { createContext, useContext, type ReactNode } from "react";
 
-import { api, type ServiceStatus } from "@/api/workbench";
+import { api, type ServiceStatus } from "@/api/resources";
 
 import { usePoll, type Poll } from "./use-poll";
 

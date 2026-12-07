@@ -33,8 +33,8 @@ from app.plugin_api.sources import (
     SourceStrategy,
     StopSignal,
 )
-from storage.workbench import WorkbenchDatabase
-from storage.workbench_settings import Settings
+from storage.database import WorkbenchDatabase
+from storage.settings import Settings
 
 BASE = "http://127.0.0.1:9001"
 BJ = timezone(timedelta(hours=8))

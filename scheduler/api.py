@@ -19,8 +19,8 @@ from contracts.workflows import (
     ScheduleSkip,
     Workflow,
 )
-from management.workbench_forms import Name, NodeType, Permission, SaveGraph, Trigger, Validation
-from management.workbench_http import Key
+from management.forms import Name, NodeType, Permission, SaveGraph, Trigger, Validation
+from management.http import Key
 from scheduler.service import WorkflowService
 
 type Offset = Annotated[int, Query(ge=0)]

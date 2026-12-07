@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import type { TerminalRuntimeView } from "@/api/workbench";
+import type { TerminalRuntimeView } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 
 import { TerminalRuntimeCard } from "./terminal-runtime";

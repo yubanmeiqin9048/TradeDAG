@@ -25,7 +25,7 @@ import {
   type NodeType,
   type Revision,
   type Workflow,
-} from "@/api/workbench";
+} from "@/api/resources";
 import { EntryImpactPopover, summarizeEntryImpact } from "@/components/entry-impact";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";

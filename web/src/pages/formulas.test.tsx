@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
-import { api, type Definition, type EntryImpact, type Preset, type TrialValue } from "@/api/workbench";
+import { api, type Definition, type EntryImpact, type Preset, type TrialValue } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { activateRadixTab } from "@/test/radix";
 

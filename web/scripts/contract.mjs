@@ -8,7 +8,7 @@ const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const root = path.dirname(web);
 const python = process.env.WORKBENCH_PYTHON ?? path.join(root, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
 if (!existsSync(python)) throw new Error("请先创建项目虚拟环境，或通过 WORKBENCH_PYTHON 指定 Python。");
-const result = spawnSync(python, ["-m", "management.workbench_api"], {
+const result = spawnSync(python, ["-m", "management.api"], {
   cwd: root, encoding: "utf8", env: { ...process.env, PYTHONUTF8: "1" }, maxBuffer: 10 * 1024 * 1024,
 });
 if (result.error) throw result.error;

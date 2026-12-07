@@ -28,7 +28,7 @@ import {
   type PluginConfigView,
   type PluginsOverview,
   type PluginView,
-} from "@/api/workbench";
+} from "@/api/resources";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";

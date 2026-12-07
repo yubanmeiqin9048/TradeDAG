@@ -1,0 +1,342 @@
+"""
+通过新库、可控时钟和外部合同替身验证同批计划与原单；不连接真实账户。
+"""
+
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal as D
+from pathlib import Path
+from sqlite3 import Connection
+from typing import Literal
+
+import pytest
+
+from contracts.common import PositionKey, Problem, Rejected, Security, Side
+from contracts.data import BookLevel, MarketData, Quote, SecurityFacts, Stamp
+from contracts.execution import Batch, Fill, Intent, Order, OrderEvidence, Plan, PlanResources
+from contracts.ledger import (
+    AccountResources,
+    AccountSnapshot,
+    FeeRule,
+    Ledger,
+    Position,
+    ProjectedAccountHolding,
+    Reservation,
+    Unit,
+    UnitConfig,
+)
+from contracts.runtime import UnitOfWork
+from contracts.workflows import Pricing, TradeRule
+from execution_rules import WorkbenchExecution, initialize_schema
+from portfolio import initialize_schema as ledger_schema
+from storage.account_state import resource_revision
+from storage.database import WorkbenchDatabase
+from tests.memory_uow import MemoryUnitOfWork
+
+
+class Clock:
+    at = datetime(2026, 11, 20, 10, 0, tzinfo=timezone(timedelta(hours=8)))
+
+    def now(self) -> datetime:
+        return self.at
+
+    def monotonic(self) -> float:
+        return self.at.timestamp()
+
+
+class Market(MarketData):
+    def __init__(self, clock: Clock):
+        self.clock = clock
+
+    def history(self, *args, **kwargs):
+        raise AssertionError("规划不应读取历史行情")
+
+    def held_days(self, bought: date, as_of: date) -> int:
+        raise AssertionError("持有日数由账本负责")
+
+    def stamp(self, kind: str) -> Stamp:
+        return Stamp(kind, self.clock.at, None, self.clock.at.date(), "行情替身")
+
+    def trading_day(self, day: date) -> Literal["open"]:
+        return "open"
+
+    def cached_name(self, security: Security) -> str | None:
+        return None
+
+    def quote(self, security: Security, deadline: datetime) -> Quote:
+        levels = tuple(BookLevel(i, D(9 + i), D(200)) for i in range(1, 6))
+        return Quote(
+            security,
+            self.stamp("报价"),
+            D(10),
+            None,
+            D(10),
+            None,
+            D(15),
+            D(8),
+            levels,
+            levels,
+            self.stamp("盘口"),
+            None,
+            None,
+            None,
+            None,
+            (),
+        )
+
+    def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
+        return SecurityFacts(security, self.stamp("状态"), "股票", True, False, False)
+
+    def quote_many(
+        self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
+    ) -> dict[Security, Quote | Problem]:
+        """
+        提供与单证券相同的固定报价。
+        """
+        return {security: self.quote(security, deadline) for security in securities}
+
+    def facts_many(
+        self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
+    ) -> dict[Security, SecurityFacts | Problem]:
+        """
+        提供与单证券相同的辅助事实。
+        """
+        return {security: self.facts(security, deadline) for security in securities}
+
+
+class Books(Ledger):
+    config = UnitConfig("甲", 3, "equal_batch")
+    holdings: tuple[Position, ...] = ()
+    cash = D(60000)
+    fail_fill = False
+
+    def units(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
+        return (Unit("u", self.config, False, self.cash, D(0), len(self.holdings), ()),)
+
+    def positions(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Position, ...]:
+        return self.holdings
+
+    def plan_resources(self, tx: Connection, plan: Plan) -> PlanResources:
+        """
+        本替身只验证规划和发送；展示接口由真实账本的 HTTP 旅程覆盖。
+        """
+        raise AssertionError("执行计划不应读取页面资源视图")
+
+    def context(self, *args, **kwargs):
+        raise AssertionError("规划不应计算公式上下文")
+
+    def reservations(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Reservation, ...]:
+        return ()
+
+    def fee_rule(self, tx: Connection) -> FeeRule:
+        return FeeRule(D(".001"), D(5), D(0), D(0))
+
+    def cumulative_fee(self, rule: FeeRule, side: Side, amount: D) -> D:
+        return max(D(5), (amount * D(".001")).quantize(D(".01"))) if amount else D(0)
+
+    def reserve(self, tx: Connection, order_id: str, plan: Plan, account: AccountResources) -> Reservation:
+        if plan.side == "buy" and account.available_cash is None:
+            raise Rejected(Problem("read_failed", "现金证据不可用"))
+        if plan.side == "buy" and plan.limit_price * plan.shares + plan.estimated_fee > min(
+            self.cash, account.available_cash or D(0)
+        ):
+            raise Rejected(Problem("insufficient_assets", "账本替身拒绝资金不足的预占"))
+        tx.execute("INSERT INTO ledger_events VALUES (?,?)", (order_id, "预占"))
+        return Reservation(order_id, order_id, plan.position, plan.limit_price * plan.shares, 0, "active")
+
+    def apply_fill(self, tx: Connection, plan: Plan, fill: Fill, previous_shares: int, previous_amount: D) -> None:
+        tx.execute("INSERT INTO ledger_events VALUES (?,?)", (fill.fill_id, "成交"))
+        if self.fail_fill:
+            raise RuntimeError("模拟记账中断")
+
+    def check_reserved_submission(self, tx: Connection, order_id: str, plan: Plan) -> AccountResources:
+        return AccountResources(None, self.cash, (), ())
+
+    def release_remainder(self, tx: Connection, order_id: str) -> None:
+        tx.execute("INSERT INTO ledger_events VALUES (?,?)", (order_id, "释放"))
+
+
+class Gate:
+    authorized = True
+
+    def require_submission(self, tx: Connection, workflow_id: str, run_id: str, now: datetime) -> None:
+        if not self.authorized:
+            raise Rejected(Problem("unauthorized", "本轮未获授权"))
+
+
+class Terminal:
+    def __init__(self, clock: Clock, db: UnitOfWork) -> None:
+        self.clock = clock
+        self.db = db
+        self.sent: list[str] = []
+        self.snapshot = AccountSnapshot("账户", clock.now(), D(60000), (), D(0), 0)
+
+    def account(self, deadline: datetime) -> AccountSnapshot:
+        with self.db.read() as tx:
+            revision = resource_revision(tx)
+        return replace(
+            self.snapshot,
+            received_at=self.clock.at,
+            resource_revision=revision,
+            account_snapshot_id=f"{self.snapshot.account_snapshot_id}:revision={revision}",
+        )
+
+    def send(self, order_id: str, plan: Plan, deadline: datetime) -> OrderEvidence:
+        self.sent.append(order_id)
+        raise TimeoutError
+
+    def query(self, order: Order, deadline: datetime) -> OrderEvidence:
+        raise TimeoutError
+
+    def cancel(self, order: Order, deadline: datetime) -> OrderEvidence:
+        raise TimeoutError
+
+
+def _execution_schema(tx: Connection) -> None:
+    ledger_schema(tx)
+    initialize_schema(tx)
+    tx.execute("CREATE TABLE ledger_events(id TEXT, kind TEXT, PRIMARY KEY(id,kind))")
+
+
+class Scene:
+    def __init__(self, directory: Path | None = None, *, persistent: bool = False):
+        if persistent:
+            assert directory is not None
+            self.db: UnitOfWork = replace(WorkbenchDatabase.initialize(directory, _execution_schema), synchronous="OFF")
+        else:
+            self.db = MemoryUnitOfWork(_execution_schema)
+        self.clock, self.books, self.gate = Clock(), Books(), Gate()
+        self.terminal, self.market = Terminal(self.clock, self.db), Market(self.clock)
+        # 此场景专注执行规则，账户已完成统一核对；完整采集行为由统一采集和宿主旅程覆盖。
+        self.execution = WorkbenchExecution(
+            self.db,
+            self.gate,
+            self.books,
+            self.market,
+            self.terminal,
+            self.clock,
+            submission_resources=self.submission_resources,
+            account_submission_check=lambda tx, plan: None,
+        )
+
+    def submission_resources(self, tx: Connection) -> AccountResources:
+        snapshot = self.terminal.snapshot
+        return AccountResources(
+            None,
+            snapshot.available_cash,
+            tuple(ProjectedAccountHolding(h.security, h.shares, h.sellable_shares) for h in snapshot.holdings),
+            (),
+        )
+
+    def intent(self, code: str, node: str, priority: int, rule: TradeRule | None = None, side: Side = "buy") -> Intent:
+        return Intent(
+            node + code,
+            "r" + node,
+            node,
+            0,
+            PositionKey("u", Security("SH", code)),
+            side,
+            rule or TradeRule(priority, Pricing("ask", 1)),
+            self.clock.at + timedelta(minutes=3),
+        )
+
+
+@pytest.fixture
+def scene() -> Scene:
+    return Scene()
+
+
+@pytest.mark.parametrize(("allocation", "shares"), [("equal_batch", 2900), ("remaining_holding_quota", 1900)])
+def test_batch_selects_main_manual_and_allocates_including_fees(scene, allocation, shares):
+    scene.books.config = replace(scene.books.config, allocation=allocation)
+    first = scene.intent("600001", "main", 1)
+    lower = scene.intent("600001", "other", 2, TradeRule(2, Pricing("fixed", price=D(9)), "auto"))
+    second = scene.intent("600002", "next", 1)
+    batch = Batch("batch", "graph", "run", (lower, second, first))
+    a, b = scene.execution.plan_batch(batch)
+    assert (a.main_node_id, a.intent_ids, a.limit_price, a.status) == (
+        "main",
+        (first.intent_id, lower.intent_id),
+        D(10),
+        "pending",
+    )
+    assert a.shares == b.shares == shares
+    assert scene.terminal.sent == []
+
+
+def test_confirm_persists_possible_send_and_never_replays_after_restart(tmp_path: Path):
+    scene = Scene(tmp_path / "db", persistent=True)
+    assert isinstance(scene.db, WorkbenchDatabase)
+    (p,) = scene.execution.plan_batch(Batch("batch", "graph", "run", (scene.intent("600001", "main", 1),)))
+    order = scene.execution.confirm_plan(p.plan_id)
+    assert (order.send_state, order.reconciliation) == ("possibly_sent", "needs_evidence")
+    reopened = WorkbenchExecution(
+        replace(WorkbenchDatabase.open(scene.db.directory), synchronous="OFF"),
+        scene.gate,
+        scene.books,
+        scene.market,
+        scene.terminal,
+        scene.clock,
+        submission_resources=scene.submission_resources,
+        account_submission_check=lambda tx, plan: None,
+    )
+    reopened.recover()
+    assert reopened.confirm_plan(p.plan_id).order_id == order.order_id
+    assert scene.terminal.sent == [order.order_id]
+
+
+@pytest.mark.parametrize("change", ["cash", "authorization", "time", "unit"])
+def test_confirmation_invalidates_without_adjusting_plan(scene, change):
+    (p,) = scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
+    if change == "cash":
+        scene.terminal.snapshot = replace(scene.terminal.snapshot, available_cash=D(1))
+    elif change == "authorization":
+        scene.gate.authorized = False
+    elif change == "time":
+        scene.clock.at = p.deadline
+    else:
+        scene.books.cash = D(1)
+    with pytest.raises(Rejected):
+        scene.execution.confirm_plan(p.plan_id)
+    assert scene.execution.get_plan(p.plan_id).status == "invalid"
+    assert not scene.terminal.sent
+
+
+def test_atomic_late_fills_after_cancel_total_and_replay(scene):
+    (p,) = scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 0),)))
+    o = scene.execution.confirm_plan(p.plan_id)
+    now = scene.clock.at
+    a = Fill("a", o.order_id, "007", now.date(), 100, D(990))
+    b = replace(a, fill_id="b", amount=D(1000))
+    cancelled = OrderEvidence(
+        "e1", o.order_id, "007", now, now.date(), "柜台成交和撤余凭证", "remainder_cancelled", 200, p.shares - 200, (a,)
+    )
+    scene.books.fail_fill = True
+    with pytest.raises(RuntimeError):
+        scene.execution.reconcile_order(o.order_id, cancelled)
+    assert scene.execution.get_order(o.order_id).filled_shares == 0
+    scene.books.fail_fill = False
+    partial = scene.execution.reconcile_order(o.order_id, cancelled)
+    assert (partial.filled_shares, partial.reconciliation) == (100, "needs_evidence")
+    later = replace(cancelled, evidence_id="e2", fact="accepted", cancelled_shares=None, fills=(a, b))
+    final = scene.execution.reconcile_order(o.order_id, later)
+    assert (
+        final.termination,
+        final.cancel_state,
+        final.reconciliation,
+        final.filled_shares,
+        final.filled_amount,
+        final.calculated_fee,
+    ) == ("remainder_cancelled", "confirmed", "reconciled", 200, D(1990), D(5))
+    assert scene.execution.reconcile_order(o.order_id, later) == final
+    with pytest.raises(Rejected):
+        scene.execution.reconcile_order(
+            o.order_id, replace(later, evidence_id="wrong", fills=(replace(a, amount=D(100)),))
+        )
+    with scene.db.read() as tx:
+        assert tx.execute("SELECT kind FROM ledger_events ORDER BY rowid").fetchall() == [
+            ("预占",),
+            ("成交",),
+            ("成交",),
+            ("释放",),
+        ]

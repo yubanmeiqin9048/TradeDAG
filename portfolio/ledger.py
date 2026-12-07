@@ -34,7 +34,7 @@ from contracts.ledger import (
     submission_blockers,
 )
 from contracts.runtime import UnitOfWork
-from management.workbench_forms import Allocation, AllocationView, Unassigned
+from management.forms import Allocation, AllocationView, Unassigned
 from storage.account_state import resource_revision
 
 from .book import BEIJING, ZERO

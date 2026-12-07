@@ -19,7 +19,7 @@ from contracts.runtime import UnitOfWork
 from market import source_store
 from scheduler.service import WorkflowService
 from scheduler.store import create_tables
-from storage.workbench import WorkbenchDatabase
+from storage.database import WorkbenchDatabase
 from tests.market_fake import configure_batches
 from tests.memory_uow import MemoryUnitOfWork
 

@@ -12,7 +12,7 @@ import type {
   PluginsOverview,
   PluginView,
   ServiceStatus,
-} from "@/api/workbench";
+} from "@/api/resources";
 import { SERVICE_STATE, type Tone } from "@/lib/labels";
 
 export interface PluginConfigDraft {

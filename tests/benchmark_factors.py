@@ -9,7 +9,7 @@ from statistics import median
 from time import perf_counter
 
 from factors.engine import evaluate
-from tests.test_workbench_formula_engine import CATALOG, fixture
+from tests.test_formula_engine import CATALOG, fixture
 
 
 def main() -> None:

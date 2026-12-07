@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
-import { api, type ServiceStatus } from "@/api/workbench";
+import { api, type ServiceStatus } from "@/api/resources";
 import { Shell } from "@/components/shell";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";

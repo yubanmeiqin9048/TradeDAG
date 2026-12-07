@@ -27,7 +27,7 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { newCommandKey } from "@/api/client";
-import { api, type BookedFill, type Evidence, type EvidenceInput, type Order, type Plan, type Unit } from "@/api/workbench";
+import { api, type BookedFill, type Evidence, type EvidenceInput, type Order, type Plan, type Unit } from "@/api/resources";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";

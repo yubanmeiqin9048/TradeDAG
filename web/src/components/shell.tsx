@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { api, type ServiceStatus } from "@/api/workbench";
+import { api, type ServiceStatus } from "@/api/resources";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { Badge } from "@/components/ui/badge";
 import { ErrorBanner } from "@/components/ui/banner";

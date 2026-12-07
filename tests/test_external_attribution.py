@@ -11,7 +11,7 @@ import pytest
 from app.plugin_api.terminal import Exchange, ExternalOrderReference, FillEvidence, Security, Side
 from contracts.common import Rejected
 from contracts.ledger import AccountHolding
-from tests.test_workbench_ledger import (
+from tests.test_ledger import (
     CONFIG,
     NOW,
     RULE,
@@ -20,7 +20,7 @@ from tests.test_workbench_ledger import (
     lot,
     plan,
 )
-from tests.test_workbench_ledger import desk as ledger_desk
+from tests.test_ledger import desk as ledger_desk
 
 desk = ledger_desk
 

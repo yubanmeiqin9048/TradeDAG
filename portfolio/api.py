@@ -19,7 +19,7 @@ from contracts.ledger import (
     Unit,
     UnitConfig,
 )
-from management.workbench_forms import Allocation, AllocationView, ReturnCash, Unassigned
+from management.forms import Allocation, AllocationView, ReturnCash, Unassigned
 
 from .ledger import WorkbenchLedger
 

@@ -18,7 +18,7 @@ from contracts.common import Problem, Rejected, Security
 from contracts.data import Bar, BookLevel, History, InputSpec, Quote, SecurityFacts, Stamp
 from market.service import MarketService
 from market.source_service import BEIJING
-from tests.test_workbench_data import END, START, STOCK, Clock
+from tests.test_strategy_catalog import END, START, STOCK, Clock
 
 
 def _stamp(clock: Clock, *, source: str = "raw", source_time: datetime | None = None) -> Stamp:
@@ -313,8 +313,8 @@ def test_quote_rejects_expired_stamp_or_book_stamp_from_slow_reader() -> None:
 def test_dynainfo_trial_preserves_quote_failures_after_cache_reuse(failure: str) -> None:
     from factors.api import trial_formula
     from factors.engine import evaluate
-    from management.workbench_forms import Trial
-    from tests.test_workbench_formula_engine import expression
+    from management.forms import Trial
+    from tests.test_formula_engine import expression
 
     clock = Clock()
     reader = FakeReader(clock)
@@ -717,8 +717,8 @@ def test_quote_many_and_facts_many_cache_checks_field_coverage() -> None:
 def test_fixed_previous_close_recomputes_change_pct_and_dynainfo_14() -> None:
     from factors.api import trial_formula
     from factors.engine import evaluate
-    from management.workbench_forms import Trial
-    from tests.test_workbench_formula_engine import expression
+    from management.forms import Trial
+    from tests.test_formula_engine import expression
 
     clock = Clock()
     reader = FakeReader(clock)

@@ -39,7 +39,7 @@ import {
   type Preset,
   type Reference,
   type TrialValue,
-} from "@/api/workbench";
+} from "@/api/resources";
 import { EntryImpactPreview, EntryImpactSummary } from "@/components/entry-impact";
 import { FormulaEditor } from "@/components/formula-editor";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";

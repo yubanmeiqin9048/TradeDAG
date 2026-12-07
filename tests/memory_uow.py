@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from threading import RLock
 
 from storage.account_state import initialize_account_state
-from storage.workbench_revisions import ChangeTopic, track_changes
+from storage.change_tracking import ChangeTopic, track_changes
 
 
 class MemoryUnitOfWork:

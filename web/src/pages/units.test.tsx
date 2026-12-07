@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import type { AccountSnapshot, AllocationView, FeeRule, Unassigned, Unit, UnitConfig } from "@/api/workbench";
+import type { AccountSnapshot, AllocationView, FeeRule, Unassigned, Unit, UnitConfig } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 
 import { UnitsPage } from "./units";

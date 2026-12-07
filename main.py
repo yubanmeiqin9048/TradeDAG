@@ -12,7 +12,7 @@ from socket import socket
 from typing import NoReturn
 
 from contracts.errors import StorageUnavailable
-from storage.workbench import FormatError
+from storage.database import FormatError
 
 
 class _Parser(argparse.ArgumentParser):
@@ -38,7 +38,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     import uvicorn
 
     from app.host import open_workbench
-    from management.workbench_events import ChangeFeed
+    from management.events import ChangeFeed
 
     feed = ChangeFeed()
 

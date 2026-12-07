@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from storage.workbench import CONFIG_FORMAT, CONFIG_NAME, FormatError, WorkbenchDatabase
-from storage.workbench_settings import Settings
+from storage.database import CONFIG_FORMAT, CONFIG_NAME, FormatError, WorkbenchDatabase
+from storage.settings import Settings
 
 
 def test_initialize_creates_plugin_settings_and_persists_selections(tmp_path: Path) -> None:

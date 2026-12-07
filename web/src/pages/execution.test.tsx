@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { App } from "@/App";
 import { ApiError } from "@/api/client";
-import { api, type BookedFill, type Evidence, type EvidenceInput, type Order, type Plan, type Unit } from "@/api/workbench";
+import { api, type BookedFill, type Evidence, type EvidenceInput, type Order, type Plan, type Unit } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { activateRadixTab } from "@/test/radix";
 

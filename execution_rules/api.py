@@ -17,7 +17,7 @@ from contracts.execution import (
     PlanningSkip,
     PlanResources,
 )
-from management.workbench_http import Key
+from management.http import Key
 
 from .planning import EXPIRED_REASON, PLANNED_REASON
 from .service import WorkbenchExecution

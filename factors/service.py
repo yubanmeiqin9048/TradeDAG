@@ -20,7 +20,7 @@ from contracts.formulas import (
     SavedFormula,
 )
 from contracts.runtime import UnitOfWork
-from management.workbench_forms import Preset
+from management.forms import Preset
 
 from .engine import evaluate
 from .samples import SAMPLES

@@ -6,7 +6,7 @@ import type {
   PluginConfigView,
   PluginsOverview,
   PluginView,
-} from "@/api/workbench";
+} from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { FALLBACK_POLL_MS } from "@/hooks/use-poll";

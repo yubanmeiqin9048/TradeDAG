@@ -12,7 +12,7 @@ import {
   type Plan,
   type Revision,
   type Run,
-} from "@/api/workbench";
+} from "@/api/resources";
 import { LiveProvider } from "@/hooks/use-live";
 import { toast } from "@/components/ui/toast";
 import { fakeEventSource, FakeEventSource } from "@/test/event-source";

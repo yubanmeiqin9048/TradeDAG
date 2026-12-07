@@ -7,7 +7,7 @@ import type {
   Restored,
   ServiceStatus,
   TerminalRuntimeView,
-} from "@/api/workbench";
+} from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 
 import { SystemPage } from "./system";

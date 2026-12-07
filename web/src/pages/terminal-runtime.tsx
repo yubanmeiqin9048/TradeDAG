@@ -4,7 +4,7 @@
  */
 import { ArrowUpRight, CheckCircle2, Plug, RefreshCw, Terminal } from "lucide-react";
 
-import { api, type TerminalRuntimeView } from "@/api/workbench";
+import { api, type TerminalRuntimeView } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";

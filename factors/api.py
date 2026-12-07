@@ -13,7 +13,7 @@ from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rej
 from contracts.data import MarketData
 from contracts.formulas import Definition, FormulaInputs, FormulaSnapshot, Reference, SavedFormula
 from contracts.ledger import Ledger
-from management.workbench_forms import Preset, Trial, TrialValue, Validation
+from management.forms import Preset, Trial, TrialValue, Validation
 
 from .service import FormulaService
 from .validation import dependencies, select, validate_definition
