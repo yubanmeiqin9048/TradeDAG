@@ -241,3 +241,29 @@ def test_before_send_identity_mismatch_notifies_host_without_dispatch() -> None:
     finally:
         session.close()
     assert events == ["permit", "verify", "identity_failed"]
+
+
+def test_terminal_adapter_system_exit_does_not_hang_session_or_leak_message() -> None:
+    clock = SystemClock()
+
+    class ExitingAdapter(OfflineTerminal):
+        def __init__(self) -> None:
+            super().__init__({"account_id": "test"}, clock)
+
+        def account(self, context):
+            raise SystemExit("CANARY_TERMINAL_EXIT")
+
+        def send(self, request, context):
+            raise SystemExit("CANARY_TERMINAL_SEND_EXIT")
+
+    session = ManagedSession(ExitingAdapter(), clock)
+    try:
+        with pytest.raises(RuntimeError) as acc_err:
+            session.account(TerminalCall(clock.monotonic() + 0.5))
+        assert "CANARY_TERMINAL_EXIT" not in str(acc_err.value)
+
+        proof = session.send(request(clock), TerminalCall(clock.monotonic() + 0.5))
+        assert proof.status == SendStatus.UNKNOWN
+        assert "CANARY_TERMINAL_SEND_EXIT" not in proof.reason
+    finally:
+        session.close()

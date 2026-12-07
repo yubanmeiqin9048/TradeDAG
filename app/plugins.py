@@ -317,6 +317,18 @@ def _is_valid_public_field_value(field: ConfigField, value: Any) -> bool:
     return type(value) is str
 
 
+def _strict_json_equal(left: Any, right: Any) -> bool:
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return len(left) == len(right) and all(
+            key in right and _strict_json_equal(value, right[key]) for key, value in left.items()
+        )
+    if isinstance(left, list):
+        return len(left) == len(right) and all(_strict_json_equal(a, b) for a, b in zip(left, right, strict=True))
+    return bool(left == right)
+
+
 def _config_digest(fields: tuple[ConfigField, ...], config: Mapping[str, ConfigValue]) -> str:
     payload: list[list[Any]] = []
     for field in sorted(fields, key=lambda item: item.key):
@@ -1041,7 +1053,7 @@ class PluginManager:
     def _config_changed(self, plugin_id: str) -> bool:
         saved = self._effective_config(plugin_id, self.settings.plugin_config(plugin_id))
         active_cfg = self._effective_config(plugin_id, self._active_configs.get(plugin_id, {}))
-        return saved != active_cfg
+        return not _strict_json_equal(saved, active_cfg)
 
     def plugin_restart_required(self, plugin_id: str) -> bool:
         """

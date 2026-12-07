@@ -56,13 +56,17 @@ class ManagedSession:
                 try:
                     if isinstance(exc, AccountIdentityError) and call.identity_failed is not None:
                         call.identity_failed()
-                except Exception as failure:  # noqa: BLE001 — 将核验失败的保存错误交回宿主。
-                    result.set_exception(failure)
+                except (Exception, SystemExit) as failure:  # noqa: BLE001 — 将核验失败的保存错误交回宿主。
+                    result.set_exception(
+                        RuntimeError("终端核验失败记录异常退出") if isinstance(failure, SystemExit) else failure
+                    )
                 else:
                     result.set_exception(TimeoutError("跨过发送点后不能证明未发") if ctx.dispatched else exc)
-            except Exception as exc:  # noqa: BLE001 — 驱动异常须交回调用者，不能丢失发送点认知。
-                result.set_exception(exc)
+            except (Exception, SystemExit) as exc:  # noqa: BLE001 — 驱动异常或 SystemExit 须交回调用者，不能丢失发送点认知或令等待方挂死。
+                result.set_exception(RuntimeError("终端驱动异常退出") if isinstance(exc, SystemExit) else exc)
             finally:
+                if not result.done():
+                    result.set_exception(RuntimeError("终端驱动未返回结果"))
                 self._slot.release()
 
         Thread(target=run, name="terminal-call", daemon=True).start()

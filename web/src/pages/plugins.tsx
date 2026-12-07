@@ -114,6 +114,23 @@ export function PluginsPage() {
   const initialLoading = overview.loading && !data;
 
   const handleChanged = () => {
+    overview.invalidate();
+    overview.refresh();
+    status.refresh();
+  };
+
+  const handleCapabilitySaved = (updated: CapabilitySummaryView) => {
+    overview.commit((prev) => {
+      if (!prev) return prev;
+      const nextCapabilities = prev.capabilities.map((cap) =>
+        cap.capability_id === updated.capability_id ? updated : cap,
+      );
+      return {
+        ...prev,
+        capabilities: nextCapabilities,
+        restart_required: nextCapabilities.some((cap) => cap.restart_required) || prev.restart_required,
+      };
+    });
     overview.refresh();
     status.refresh();
   };
@@ -173,7 +190,8 @@ export function PluginsPage() {
               overview={data}
               pluginNames={pluginNames}
               onRefresh={overview.refresh}
-              onChanged={handleChanged}
+              onMutateStart={overview.invalidate}
+              onSaved={handleCapabilitySaved}
             />
             <PluginsDirectoryCard
               plugins={plugins}
@@ -243,12 +261,14 @@ function CapabilitiesCard({
   overview,
   pluginNames,
   onRefresh,
-  onChanged,
+  onMutateStart,
+  onSaved,
 }: {
   overview: PluginsOverview;
   pluginNames: ReadonlyMap<string, string>;
   onRefresh: () => void;
-  onChanged: () => void;
+  onMutateStart: () => void;
+  onSaved: (updated: CapabilitySummaryView) => void;
 }) {
   const anyRestart = overview.capabilities.some((c) => c.restart_required);
   const anyIssue = overview.capabilities.some(
@@ -288,7 +308,8 @@ function CapabilitiesCard({
               capability={cap}
               plugins={overview.plugins}
               pluginNames={pluginNames}
-              onSaved={onChanged}
+              onMutateStart={onMutateStart}
+              onSaved={onSaved}
             />
           ))}
         </div>
@@ -301,12 +322,14 @@ function CapabilitySelectionRow({
   capability: cap,
   plugins,
   pluginNames,
+  onMutateStart,
   onSaved,
 }: {
   capability: CapabilitySummaryView;
   plugins: readonly PluginView[];
   pluginNames: ReadonlyMap<string, string>;
-  onSaved: () => void;
+  onMutateStart: () => void;
+  onSaved: (updated: CapabilitySummaryView) => void;
 }) {
   const configuredKey = cap.configured_selection.join(",");
   const lastConfiguredKeyRef = useRef(configuredKey);
@@ -335,6 +358,7 @@ function CapabilitySelectionRow({
 
   const handleSave = async () => {
     const body = buildCapabilitySelectionBody(cap.selection, draft);
+    onMutateStart();
     const updated = await save.run(cap.capability_id, body);
     if (updated) {
       lastConfiguredKeyRef.current = updated.configured_selection.join(",");
@@ -344,7 +368,7 @@ function CapabilitySelectionRow({
         `已保存${cap.name}选用`,
         updated.restart_required ? "变更将在重启工作台后生效" : "已与当前运行配置一致",
       );
-      onSaved();
+      onSaved(updated);
     }
   };
 
@@ -834,7 +858,9 @@ function PluginConfigPanel({
       key={view.plugin_id}
       plugin={plugin}
       view={view}
-      onUpdated={() => {
+      onMutateStart={poll.invalidate}
+      onUpdated={(updated) => {
+        poll.commit(updated);
         poll.refresh();
         onChanged();
       }}
@@ -845,10 +871,12 @@ function PluginConfigPanel({
 function PluginConfigForm({
   plugin,
   view,
+  onMutateStart,
   onUpdated,
 }: {
   plugin: PluginView;
   view: PluginConfigView;
+  onMutateStart: () => void;
   onUpdated: (next: PluginConfigView) => void;
 }) {
   const serverKey = `${JSON.stringify(view.values)}:${JSON.stringify(view.secrets)}`;
@@ -891,7 +919,7 @@ function PluginConfigForm({
     }));
   };
 
-  if (view.fields.length === 0) {
+  if (syncedView.fields.length === 0 && plugin.state !== "invalid_config") {
     return (
       <div className="px-4 py-5 text-xs text-faint">
         该插件未声明需要填写的配置项；如需启用，直接在左侧为对应能力选用该插件并重启工作台即可。
@@ -907,6 +935,7 @@ function PluginConfigForm({
         onSubmit={async (event) => {
           event.preventDefault();
           setLastCmd("save");
+          onMutateStart();
           const payload = buildPluginConfigUpdate(syncedView.fields, draft);
           const updated = await save.run(plugin.plugin_id, payload.values);
           if (updated) {
@@ -925,13 +954,18 @@ function PluginConfigForm({
         <div className="flex items-center justify-between pb-1">
           <div className="flex items-center gap-2">
             <span className="text-2xs font-semibold text-muted-foreground">共享配置参数</span>
-            {view.restart_required && <Badge tone="warn">需要重启生效</Badge>}
+            {syncedView.restart_required && <Badge tone="warn">需要重启生效</Badge>}
           </div>
-          <span className="font-mono text-2xs text-faint">{view.fields.length} 项</span>
+          <span className="font-mono text-2xs text-faint">{syncedView.fields.length} 项</span>
         </div>
 
         <div className="flex flex-col gap-3">
-          {view.fields.map((field) => {
+          {syncedView.fields.length === 0 && (
+            <Banner tone="warn" variant="inline">
+              该插件未声明需要填写的配置项，但本机保存的配置格式已损坏；请点击“保存配置”重置为空配置，重启工作台后生效。
+            </Banner>
+          )}
+          {syncedView.fields.map((field) => {
             const inputId = `plugin-${plugin.plugin_id}-${field.key}`;
 
             if (field.kind === "secret") {
@@ -1093,10 +1127,10 @@ function PluginConfigForm({
         </div>
       </form>
 
-      {(activeError || view.restart_required) && (
+      {(activeError || syncedView.restart_required) && (
         <div className="flex flex-col gap-2 border-t border-border-soft px-4 py-3">
           <ErrorBanner error={activeError} />
-          {view.restart_required && (
+          {syncedView.restart_required && (
             <Banner tone="warn" variant="inline">
               该插件配置或选用状态已变更，需要重启工作台后生效。
             </Banner>
@@ -1169,6 +1203,7 @@ function PluginConfigForm({
           if (!clearTarget) return;
           const field = clearTarget;
           setLastCmd("clear");
+          onMutateStart();
           const updated = await clearSecret.run(plugin.plugin_id, field.key);
           if (updated) {
             lastServerKeyRef.current = `${JSON.stringify(updated.values)}:${JSON.stringify(updated.secrets)}`;

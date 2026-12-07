@@ -31,11 +31,19 @@ export interface Poll<T> {
   error: ApiError | undefined;
   loading: boolean;
   refresh: () => void;
+  /** 推进请求纪元，使此前尚未返回的旧 GET 在到达时被丢弃。 */
+  invalidate: () => void;
+  /** 推进请求纪元并立即写入最新响应，避免迟到的旧 GET 覆盖已提交变更。 */
+  commit: (next: T | ((prev: T | undefined) => T | undefined)) => void;
 }
 
-interface PollControl {
+interface PollControl<T> {
   /** 立即重读；请求在途时合并为一次补读，不中断当前请求。 */
   wake: () => void;
+  /** 推进请求纪元并解除旧在途请求的排队阻挡。 */
+  invalidate: () => void;
+  /** 推进请求纪元并写入最新权威状态。 */
+  commit: (next: T | ((prev: T | undefined) => T | undefined)) => void;
   /** SSE 变为可用：上次失败则立即补读，否则取消已排期的兜底定时器。 */
   onConnected: () => void;
   /** 页面可见性变化：隐藏时暂停兜底定时器，回到可见且离线/失败时立即补读。 */
@@ -70,9 +78,14 @@ export function usePoll<T>(
   const polling = useRef(options?.polling ?? subscribed);
   polling.current = options?.polling ?? subscribed;
 
-  const control = useRef<PollControl | undefined>(undefined);
+  const control = useRef<PollControl<T> | undefined>(undefined);
 
   const refresh = useCallback(() => control.current?.wake(), []);
+  const invalidate = useCallback(() => control.current?.invalidate(), []);
+  const commit = useCallback(
+    (next: T | ((prev: T | undefined) => T | undefined)) => control.current?.commit(next),
+    [],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -80,6 +93,7 @@ export function usePoll<T>(
     let running = false;
     let queued = false;
     let failed = false;
+    let epoch = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     function clearTimer() {
@@ -102,28 +116,31 @@ export function usePoll<T>(
         queued = true;
         return;
       }
+      const token = ++epoch;
       running = true;
       try {
         const value = await loader.current(controller.signal);
+        if (stopped || token !== epoch) return;
         failed = false;
-        if (!stopped) {
-          setData(value);
-          setError(undefined);
-        }
+        setData(value);
+        setError(undefined);
       } catch (e) {
+        if (stopped || token !== epoch) return;
         failed = true;
-        if (!stopped && !controller.signal.aborted) {
+        if (!controller.signal.aborted) {
           setError(e instanceof ApiError ? e : new ApiError(0, { code: "read_failed", message: "读取失败" }));
         }
       } finally {
-        running = false;
-        if (!stopped) {
-          setLoading(false);
-          if (queued) {
-            queued = false;
-            void request();
-          } else {
-            schedule();
+        if (token === epoch) {
+          running = false;
+          if (!stopped) {
+            setLoading(false);
+            if (queued) {
+              queued = false;
+              void request();
+            } else {
+              schedule();
+            }
           }
         }
       }
@@ -131,6 +148,24 @@ export function usePoll<T>(
 
     control.current = {
       wake: () => void request(),
+      invalidate: () => {
+        epoch += 1;
+        running = false;
+        queued = false;
+        clearTimer();
+      },
+      commit: (next) => {
+        epoch += 1;
+        running = false;
+        queued = false;
+        failed = false;
+        clearTimer();
+        if (!stopped) {
+          setData(next);
+          setError(undefined);
+          setLoading(false);
+        }
+      },
       onConnected: () => {
         if (failed) {
           void request();
@@ -189,5 +224,5 @@ export function usePoll<T>(
     wasConnected.current = live.connected;
   }, [live.connected, subscribed]);
 
-  return { data, error, loading, refresh };
+  return { data, error, loading, refresh, invalidate, commit };
 }

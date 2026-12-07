@@ -1021,3 +1021,99 @@ def test_plugins_api_reports_close_failed_when_startup_cleanup_close_fails(tmp_p
         assert plugins["broken_close"]["state"] == "close_failed"
         assert "RAW_START_FAIL" not in (plugins["broken_close"]["reason"] or "")
         assert "RAW_CLOSE_FAIL" not in (plugins["broken_close"]["reason"] or "")
+
+
+def test_plugins_api_repairing_corrupt_int_bool_and_null_zero_field_config_marks_restart_required(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from storage.workbench import CONFIG_NAME
+
+    class _ZeroFieldSource(Plugin):
+        plugin_id = "zero_field_src"
+        name = "零字段来源插件"
+        version = "1.0.0"
+        framework_version = FRAMEWORK_VERSION
+        capabilities: ClassVar[dict[str, int]] = {"sources": 1}
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            return None
+
+        def capability(self, capability_id: str) -> object | None:
+            if capability_id == "sources":
+
+                class _Src(FakeSourcesCap):
+                    def tag(self) -> str:
+                        return "zero"
+
+                return _Src()
+            return None
+
+        def close(self) -> None:
+            return None
+
+    data_dir = tmp_path / "data"
+    db = WorkbenchDatabase.initialize(data_dir, _schema)
+    config_path = db.directory / CONFIG_NAME
+    doc = json.loads(config_path.read_text(encoding="utf-8"))
+    doc["capabilities"] = {"market": "dual", "sources": ["zero_field_src"]}
+    doc["plugins"] = {
+        "dual": {
+            "endpoint": "https://default.invalid",
+            "timeout": 5,
+            "use_gzip": 1,
+            "mode": "fast",
+            "token": "KEEP_SECRET",
+        },
+        "zero_field_src": None,
+    }
+    config_path.write_text(json.dumps(doc), encoding="utf-8")
+
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugins=(_DualCapabilityPlugin, _ZeroFieldSource),
+            capabilities=_test_registry(),
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        overview = http.get("plugins").json()
+        by_id = {item["plugin_id"]: item for item in overview["plugins"]}
+        assert by_id["dual"]["state"] == "invalid_config"
+        assert by_id["zero_field_src"]["state"] == "invalid_config"
+
+        dual_put = http.put(
+            "plugins/dual/config",
+            json={
+                "values": {
+                    "endpoint": "https://default.invalid",
+                    "timeout": 5,
+                    "use_gzip": True,
+                    "mode": "fast",
+                }
+            },
+        )
+        assert dual_put.status_code == 200
+        assert dual_put.json()["restart_required"] is True
+
+        zero_get = http.get("plugins/zero_field_src/config")
+        assert zero_get.status_code == 200
+        assert zero_get.json()["fields"] == []
+        assert zero_get.json()["values"] == {}
+        assert zero_get.json()["restart_required"] is False
+
+        zero_put = http.put("plugins/zero_field_src/config", json={"values": {}})
+        assert zero_put.status_code == 200
+        assert zero_put.json()["restart_required"] is True

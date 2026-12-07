@@ -528,3 +528,23 @@ def test_multi_source_service_separates_identical_strategies_records_plugin_id_a
             multi.close()
     finally:
         db.close()
+
+
+def test_source_reader_system_exit_completes_future_and_allows_prompt_close(setup) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    clock, create = setup
+    clock.at = END
+
+    def exiting_read(_strategy, _day, _deadline, _observed):
+        raise SystemExit("CANARY_SOURCE_SYSTEM_EXIT")
+
+    source = create(exiting_read)
+    with pytest.raises(Rejected) as exc:
+        source.candidates(PLUGIN_ID, "alpha", START.date(), END + timedelta(seconds=0.3))
+    assert exc.value.problem.code == "read_failed"
+    assert "CANARY_SOURCE_SYSTEM_EXIT" not in exc.value.problem.message
+
+    with ThreadPoolExecutor(1) as pool:
+        close_future = pool.submit(source.close)
+        close_future.result(timeout=2.0)
