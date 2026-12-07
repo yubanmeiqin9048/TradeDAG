@@ -8,7 +8,7 @@
 | `sources` | 选股来源 | `1` | 多选 | `app.plugin_api.sources` |
 | `market` | 行情来源 | `1` | 单选 | `app.plugin_api.market` |
 
-所有插件都位于主仓库忽略的 `plugins/<plugin_id>/` 目录中，并在各自的独立 Git 仓库维护（例如本机工作区的 `plugins/xiadan/`、`plugins/gushi/`、`plugins/eltdx/`）。主仓库不内置任何外部接入实现；未安装任何插件时工作台仍可启动，对应能力显示为“未选择/不可用”。架构边界见 [ADR-0012](adr/0012-generic-plugin-framework.md)。
+外部插件均作为独立仓库维护，安装时放入工作台忽略的 `plugins/<plugin_id>/` 目录中。本仓库不内置也不绑定任何外部接入实现；未安装任何插件时工作台仍可启动，对应能力显示为“未选择/不可用”。架构边界见 [ADR-0012](adr/0012-generic-plugin-framework.md)。
 
 ## 安装、更新与离线检查
 
@@ -16,13 +16,11 @@
 2. 在工作台源码根目录使用宿主虚拟环境安装插件所需依赖（如有），并运行离线契约检查工具：
 
    ```powershell
-   .\.venv\Scripts\python.exe -m pip install -e plugins\xiadan
-   .\.venv\Scripts\python.exe -m app.plugin_api check plugins\xiadan
+   .\.venv\Scripts\python.exe -m pip install plugins\<plugin_id>
+   .\.venv\Scripts\python.exe -m app.plugin_api check plugins\<plugin_id>
    # 可选配置文件为扁平 JSON 对象（字段键到值），不带 plugin_id 外层。
-   .\.venv\Scripts\python.exe -m app.plugin_api check plugins\xiadan --config C:\本机配置\xiadan.json
+   .\.venv\Scripts\python.exe -m app.plugin_api check plugins\<plugin_id> --config C:\本机配置\<plugin_id>.json
    ```
-
-   其他插件同理，例如 `plugins\gushi`、`plugins\eltdx`。
 
 3. 启动工作台，在左侧导航打开 **插件** 页面（`#/plugins`）：
    - 按插件编辑一份跨能力共享的配置表单（保存时立即调用插件校验；`secret` 敏感项保存后仅显示“已设置/未设置”，留空或未提交保留原值，清空须显式操作）；
@@ -51,7 +49,7 @@
 ### 零副作用导入与惰性加载
 
 - **模块导入零副作用**：宿主启动发现时会导入 `plugins/` 下的所有插件目录。插件模块顶层严禁连接网络、读写外部状态、拉起窗口或执行耗时初始化。
-- **重型依赖延迟到 `start()` 导入**：诸如 `pywinauto`、`onnxruntime`、`eltdx`、`httpx2` 等重型第三方依赖，必须在 `start()` 内按需导入，避免拖慢宿主发现流程或因未选用插件缺少依赖而产生无关报错。
+- **重型依赖延迟到 `start()` 导入**：GUI 自动化驱动、推理引擎、外部行情 SDK 或网络客户端等重型第三方依赖，必须在 `start()` 内按需导入，避免拖慢宿主发现流程或因未选用插件缺少依赖而产生无关报错。
 - 单个插件导入失败或声明错误只隔离该插件本身，不影响宿主或其他插件；面向用户的失败原因均脱敏处理，并在插件页面展示插件声明的 `dependencies` 作为安装提示。
 
 ### 类声明与配置契约
@@ -134,9 +132,7 @@
 宿主离线测试全部使用内存替身插件，不依赖真实插件仓库、外部网络或交易窗口。各独立插件仓库在工作台根目录使用宿主虚拟环境运行各自的协议与驱动测试，具体命令以各插件 README 为准，例如：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -c plugins\xiadan\pyproject.toml plugins\xiadan\tests -q
-.\.venv\Scripts\python.exe -m pytest -c plugins\gushi\pyproject.toml plugins\gushi\tests -q
-.\.venv\Scripts\python.exe -m pytest -c plugins\eltdx\pyproject.toml plugins\eltdx\tests -q
+.\.venv\Scripts\python.exe -m pytest -c plugins\<plugin_id>\pyproject.toml plugins\<plugin_id>\tests -q
 ```
 
 离线检查与单元测试通过不等于完成真实外部服务或券商终端现场验收；现场验收结果另行记录。

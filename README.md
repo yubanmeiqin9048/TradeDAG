@@ -31,7 +31,7 @@ py -3 -m venv .venv
 
 ## 外部插件
 
-终端接入（`xiadan`）、选股来源（`gushi`）和行情来源（`eltdx`）全部采用统一源码目录插件机制，分别在 `plugins/xiadan/`、`plugins/gushi/`、`plugins/eltdx/` 独立 Git 仓库中维护，工作台启动时直接从 `plugins/` 发现并校验。主仓库忽略 `/plugins/` 且不内置任何外部实现；仅检出主仓库也能启动工作台，对应能力显示为“未选择/不可用”。安装、离线检查（`python -m app.plugin_api check`）与开发规范见[通用插件安装与开发指南](docs/plugin-development.md)和 [ADR-0012](docs/adr/0012-generic-plugin-framework.md)。
+终端接入（`terminal`）、选股来源（`sources`）和行情来源（`market`）全部采用统一源码目录插件机制：各外部插件作为独立仓库维护，安装时放入工作台根目录的 `plugins/<plugin_id>/`，工作台启动时统一发现并校验。本仓库忽略 `/plugins/` 且不内置任何外部实现；未安装任何插件时也能正常启动，对应能力显示为“未选择/不可用”。安装、离线检查（`python -m app.plugin_api check`）与开发规范见[通用插件安装与开发指南](docs/plugin-development.md)和 [ADR-0012](docs/adr/0012-generic-plugin-framework.md)。
 
 插件与工作台在同一进程运行；每个被选中的插件只构造一次实例、启动一次并在排空全部能力包装后关闭一次。单个插件导入或启动失败只影响其自身能力，不阻塞工作台或其他插件；终端插件缺失或失败时仅限制终端功能，保留未决委托和预占。各插件的外部协议细节、依赖和现场限制以对应 `plugins/<plugin_id>/README.md` 为准。
 
@@ -52,7 +52,7 @@ npm --prefix web test
 npm --prefix web run build
 ```
 
-独立插件仓库（`plugins/xiadan/`、`plugins/gushi/`、`plugins/eltdx/`）另行运行协议/驱动测试、Ruff 和类型检查，参见各仓库 README。工作台的离线测试只使用内存替身插件，CI 无需检出插件仓库或安装外部驱动。
+外部插件在各自独立仓库中另行运行协议/驱动测试、Ruff 和类型检查，参见对应插件 README。工作台的离线测试只使用内存替身插件，CI 无需检出任何外部插件或安装外部驱动。
 
 [三条离线主线](tests/test_workbench_journeys.py)通过 API 驱动真实业务和 SQLite，只替换时钟与内存替身插件。[Windows 进程测试](tests/test_workbench_process.py)使用真实套接字和静态文件。离线验证不等于证明真实券商的窗口布局、历史查询、预提交或跨日撤单能力。
 
@@ -62,4 +62,4 @@ npm --prefix web run build
 
 发单或撤单后约 2 秒开始核对原单，后续每轮结束后间隔 2 秒。账户内多笔原单共享委托和成交读取。人工交易请使用手机或另一个客户端，确认的人工成交按归属规则入账，可在未分配资产页查看分摊和规则计算费用。[按交易需求采集账户事实](docs/adr/0010-demand-driven-account-collection.md) · [外部人工成交归属](docs/adr/0003-external-manual-trade-attribution.md)
 
-宿主在账户活动证据完整覆盖中断区间且核对成功后恢复相关新委托。`xiadan` 已完成真实券商终端的历史委托、历史成交和资金明细只读验收（原验收记录基于当时版本，当前宿主与插件配套使用通用框架 v1 与终端能力 v8）。验收范围及实测耗时见[账户取证与适配验收](docs/validation/2026-12-05-xiadan-account-evidence.md)。
+宿主在账户活动证据完整覆盖中断区间且核对成功后恢复相关新委托。历史真实券商终端只读核对验收记录见[账户取证与适配验收](docs/validation/2026-12-05-xiadan-account-evidence.md)。
