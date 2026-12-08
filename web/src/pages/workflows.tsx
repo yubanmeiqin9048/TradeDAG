@@ -89,12 +89,12 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Progress } from "@/components/ui/progress";
 import { RefreshButton } from "@/components/ui/refresh-button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
@@ -586,6 +586,7 @@ function WorkflowStudio({
   const [confirmState, setConfirmState] = useState<"archive" | "authorize-all" | EntryOverview>();
   const [entryFilter, setEntryFilter] = useState<string>();
   const [entriesOpen, setEntriesOpen] = useState(true);
+  const [entriesExpanded, setEntriesExpanded] = useState(false);
   const [railOpen, setRailOpen] = useState(true);
   const kindName = (kind: string) =>
     nodeTypes.data?.find((t) => t.kind === kind)?.name ?? kind;
@@ -624,6 +625,9 @@ function WorkflowStudio({
   // 轮次列表用入口名称代替内部身份；已从当前修订删除的入口回退显示原身份。
   const entryNames = new Map(entries.data?.items.map((e) => [e.entry_id, e.name]));
   const shownRuns = entryFilter ? runList.filter((r) => r.entry_id === entryFilter) : runList;
+  const entriesFullHeight = entriesOpen && entriesExpanded && entryList.length > 2;
+  const hasEntryFilter = (entries.data?.total ?? 0) > 1 || Boolean(entryFilter);
+  const orphanFilter = entryFilter && !entryList.some((e) => e.entry_id === entryFilter) ? entryFilter : undefined;
 
   const runAction = async (a: "archive" | "restore" | "pause" | "resume") => {
     if (await action.run(id, a)) {
@@ -915,7 +919,12 @@ function WorkflowStudio({
                 entries={entries}
                 entryList={entryList}
                 open={entriesOpen}
-                onOpenChange={setEntriesOpen}
+                expanded={entriesFullHeight}
+                onOpenChange={(next) => {
+                  setEntriesOpen(next);
+                  if (!next) setEntriesExpanded(false);
+                }}
+                onExpandedChange={setEntriesExpanded}
                 canChangeSubmission={canChangeSubmission}
                 onSubmissionChange={(entry, next) => {
                   if (next) setConfirmState(entry);
@@ -928,72 +937,99 @@ function WorkflowStudio({
                 }}
               />
 
-              <section aria-label="轮次时间轴" className="flex min-h-0 flex-1 flex-col border-t border-border">
+              <section
+                aria-label="轮次时间轴"
+                className={cn("flex flex-col border-t border-border", entriesFullHeight ? "flex-none" : "min-h-0 flex-1")}
+              >
                 <PanelHeader
                   title="轮次记录"
                   count={runs.data && (runs.data.total > runList.length ? `${runList.length}/${runs.data.total}` : runList.length)}
+                  collapsed={entriesFullHeight}
+                  onExpand={entriesFullHeight ? () => setEntriesExpanded(false) : undefined}
                   aside={
-                    <RefreshButton
-                      tip="刷新轮次记录"
-                      aria-label="刷新轮次时间轴"
-                      refreshing={runs.refreshing}
-                      onRefresh={() => runs.reload()}
-                    />
+                    !entriesFullHeight ? (
+                      <>
+                        {hasEntryFilter && (
+                          <Select
+                            value={entryFilter ?? "__all__"}
+                            onValueChange={(next) => setEntryFilter(next === "__all__" ? undefined : next)}
+                          >
+                            <SelectTrigger
+                              size="sm"
+                              aria-label="按入口筛选轮次"
+                              className={cn(
+                                "h-6 w-auto max-w-[128px] gap-1 px-2 text-2xs shadow-none",
+                                entryFilter
+                                  ? "border-info/45 bg-info/[.07] font-medium text-foreground"
+                                  : "border-border-soft bg-card text-body",
+                              )}
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent align="end" className="min-w-[180px] max-w-[260px]">
+                              <SelectItem value="__all__">全部入口</SelectItem>
+                              {entryList.map((e) => (
+                                <SelectItem key={e.entry_id} value={e.entry_id}>
+                                  <span className="flex min-w-0 items-center gap-1.5">
+                                    <StatusDot tone={e.paused ? "warn" : "ok"} />
+                                    <span className="truncate">{e.name}</span>
+                                  </span>
+                                </SelectItem>
+                              ))}
+                              {orphanFilter && (
+                                <SelectItem value={orphanFilter}>
+                                  <span className="font-mono">{orphanFilter}</span>
+                                </SelectItem>
+                              )}
+                            </SelectContent>
+                          </Select>
+                        )}
+                        <RefreshButton
+                          tip="刷新轮次记录"
+                          aria-label="刷新轮次时间轴"
+                          refreshing={runs.refreshing}
+                          onRefresh={() => runs.reload()}
+                        />
+                      </>
+                    ) : entryFilter ? (
+                      <span className="max-w-[140px] truncate text-2xs text-info-fg">
+                        已筛选：{entryNames.get(entryFilter) ?? entryFilter}
+                      </span>
+                    ) : undefined
                   }
                 />
-                {(entries.data?.total ?? 0) > 1 && (
-                  <div className="flex-none border-b border-border-soft bg-background px-3 py-2">
-                    <ToggleGroup
-                      type="single"
-                      aria-label="按入口筛选轮次"
-                      value={entryFilter ?? "__all__"}
-                      onValueChange={(next) => {
-                        if (next) setEntryFilter(next === "__all__" ? undefined : next);
-                      }}
-                      className="flex w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                    >
-                      {[{ entry_id: undefined, name: "全部" }, ...entryList].map((e) => (
-                        <ToggleGroupItem
-                          key={e.entry_id ?? "all"}
-                          value={e.entry_id ?? "__all__"}
-                          className="h-6 flex-1 px-2 whitespace-nowrap"
-                        >
-                          {e.name}
-                        </ToggleGroupItem>
-                      ))}
-                    </ToggleGroup>
-                  </div>
-                )}
-                {runs.loading && !runs.data ? (
-                  <div className="space-y-2 px-3.5 py-3">
-                    <Skeleton className="h-5 w-16" />
-                    <Skeleton className="h-11 w-full rounded-lg" />
-                    <Skeleton className="h-11 w-full rounded-lg" />
-                    <Skeleton className="h-11 w-full rounded-lg" />
-                  </div>
-                ) : (
-                  <>
-                    <RunList
-                      runs={shownRuns}
-                      currentId={currentRun?.run_id}
-                      revisionId={wf.revision_id}
-                      entryNames={entryNames}
-                      onSelect={(r) => go(id, r)}
-                    />
-                    <PollStatus
-                      poll={runs}
-                      compact
-                      empty={entryFilter && runList.length ? "该入口暂无记录" : "尚无轮次"}
-                      emptyHint={
-                        entryFilter && runList.length
-                          ? "当前筛选入口在最近轮次中没有执行记录"
-                          : wf.paused || wf.archived
-                            ? undefined
-                            : "在上方触发入口点「立即运行」发起第一轮"
-                      }
-                      count={shownRuns.length}
-                    />
-                  </>
+                {!entriesFullHeight && (
+                  runs.loading && !runs.data ? (
+                    <div className="space-y-2 px-3.5 py-3">
+                      <Skeleton className="h-5 w-16" />
+                      <Skeleton className="h-11 w-full rounded-lg" />
+                      <Skeleton className="h-11 w-full rounded-lg" />
+                      <Skeleton className="h-11 w-full rounded-lg" />
+                    </div>
+                  ) : (
+                    <>
+                      <RunList
+                        runs={shownRuns}
+                        currentId={currentRun?.run_id}
+                        revisionId={wf.revision_id}
+                        entryNames={entryNames}
+                        onSelect={(r) => go(id, r)}
+                      />
+                      <PollStatus
+                        poll={runs}
+                        compact
+                        empty={entryFilter && runList.length ? "该入口暂无记录" : "尚无轮次"}
+                        emptyHint={
+                          entryFilter && runList.length
+                            ? "当前筛选入口在最近轮次中没有执行记录"
+                            : wf.paused || wf.archived
+                              ? undefined
+                              : "在上方触发入口点「立即运行」发起第一轮"
+                        }
+                        count={shownRuns.length}
+                      />
+                    </>
+                  )
                 )}
               </section>
             </aside>
@@ -1005,16 +1041,49 @@ function WorkflowStudio({
   );
 }
 
-function PanelHeader({ title, count, aside }: { title: string; count?: ReactNode; aside?: ReactNode }) {
-  return (
-    <header className="flex h-9 flex-none items-center gap-2 border-b border-border-soft bg-inset px-3.5">
-      <h2 className="text-xs font-semibold text-body">{title}</h2>
+function PanelHeader({
+  title,
+  count,
+  aside,
+  collapsed,
+  onExpand,
+}: {
+  title: string;
+  count?: ReactNode;
+  aside?: ReactNode;
+  collapsed?: boolean;
+  onExpand?: () => void;
+}) {
+  const heading = (
+    <>
+      {collapsed && <ChevronRight aria-hidden className="size-3.5 flex-none text-faint" />}
+      <h2 className="flex-none text-xs font-semibold text-body">{title}</h2>
       {count !== undefined && count !== 0 && (
         typeof count === "number" || typeof count === "string"
           ? <CountBadge value={count} />
           : <span className="font-mono text-2xs text-faint">{count}</span>
       )}
-      {aside && <span className="ml-auto truncate text-2xs text-faint">{aside}</span>}
+    </>
+  );
+  return (
+    <header
+      className={cn(
+        "flex h-9 flex-none items-center gap-2 bg-inset px-3",
+        !collapsed && "border-b border-border-soft",
+      )}
+    >
+      {onExpand ? (
+        <button
+          type="button"
+          onClick={onExpand}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left transition-colors hover:text-foreground"
+        >
+          {heading}
+        </button>
+      ) : (
+        <div className="flex min-w-0 items-center gap-2">{heading}</div>
+      )}
+      {aside && <div className="ml-auto flex flex-none items-center gap-1 text-2xs text-faint">{aside}</div>}
     </header>
   );
 }
@@ -1092,15 +1161,17 @@ function SkipHistory({
 }
 
 /**
- * 右栏顶部的触发入口面板：垂直发丝分隔列表，避免在画布上方堆叠横条与多色按钮；
- * 超过 3 个入口自动纵向滚动，并支持折叠把整栏留给轮次记录。
+ * 右栏顶部的触发入口面板：采用紧凑发丝分隔列表替代卡片堆叠，按右栏高度比例自适应（默认不挤占下方轮次记录）；
+ * 多入口（>2）支持一键铺满右栏集中管理，6 个以上自动出现名称筛选，并支持折叠把整栏留给轮次记录。
  */
 function EntryPanel({
   wf,
   entries,
   entryList,
   open,
+  expanded,
   onOpenChange,
+  onExpandedChange,
   canChangeSubmission,
   onSubmissionChange,
   onOpenEdit,
@@ -1110,51 +1181,131 @@ function EntryPanel({
   entries: ReturnType<typeof usePoll<Page<EntryOverview>>>;
   entryList: EntryOverview[];
   open: boolean;
+  expanded: boolean;
   onOpenChange: (open: boolean) => void;
+  onExpandedChange: (expanded: boolean) => void;
   canChangeSubmission: boolean;
   onSubmissionChange: (entry: EntryOverview, next: boolean) => void;
   onOpenEdit: () => void;
   onRun: (run: Run) => void;
 }) {
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const showSearch = entryList.length >= 6;
+  const shown = showSearch && needle
+    ? entryList.filter((e) => e.name.toLowerCase().includes(needle))
+    : entryList;
+
+  const runningCount = entryList.filter((e) => e.current_run_id).length;
+  const allowedCount = entryList.filter((e) => e.authorized).length;
+  const pausedCount = entryList.filter((e) => e.paused).length;
+  const summaryParts: string[] = [];
+  if (runningCount > 0) summaryParts.push(`${runningCount} 运行中`);
+  else if (!open || entryList.length > 2) {
+    if (allowedCount > 0) summaryParts.push(`${allowedCount} 允许`);
+    if (pausedCount > 0) summaryParts.push(`${pausedCount} 暂停`);
+  }
+
   return (
-    <section aria-label="触发入口" className="flex flex-none flex-col">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => onOpenChange(!open)}
-        className="flex h-9 flex-none items-center gap-1.5 bg-inset px-3.5 text-left transition-colors hover:bg-accent/60"
-      >
-        <ChevronRight
-          aria-hidden
-          className={cn("size-3.5 flex-none text-faint transition-transform", open && "rotate-90")}
-        />
-        <span className="text-xs font-semibold text-body">触发入口</span>
-        {entries.data && <CountBadge value={entries.data.total} />}
-      </button>
+    <section
+      aria-label="触发入口"
+      className={cn(
+        "flex flex-col overflow-hidden",
+        expanded ? "min-h-0 flex-1" : "flex-none",
+        open && !expanded && "max-h-[260px] md:max-h-[45%]",
+      )}
+    >
+      <div className="flex h-9 flex-none items-center gap-1 bg-inset pr-2 pl-3">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => onOpenChange(!open)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left transition-colors hover:text-foreground"
+        >
+          <ChevronRight
+            aria-hidden
+            className={cn("size-3.5 flex-none text-faint transition-transform", open && "rotate-90")}
+          />
+          <span className="flex-none text-xs font-semibold text-body">触发入口</span>
+          {entries.data && <CountBadge value={entries.data.total} />}
+          {summaryParts.length > 0 && (
+            <span
+              className={cn(
+                "ml-1 truncate text-2xs font-normal",
+                runningCount > 0 ? "text-info-fg" : "text-faint",
+              )}
+            >
+              {summaryParts.join(" · ")}
+            </span>
+          )}
+        </button>
+        {open && entryList.length > 2 && (
+          <Tip content={expanded ? "恢复分栏视图" : "铺满右栏查看全部入口"}>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={expanded ? "恢复分栏视图" : "展开全部入口"}
+              aria-pressed={expanded}
+              onClick={() => onExpandedChange(!expanded)}
+              className="size-6 flex-none text-faint hover:text-foreground"
+            >
+              {expanded ? <Minimize2 className="size-3" /> : <Maximize2 className="size-3" />}
+            </Button>
+          </Tip>
+        )}
+      </div>
 
       {open && (
-        <div className="border-t border-border-soft bg-inset/35">
+        <div className="flex min-h-0 flex-1 flex-col border-t border-border-soft bg-card">
           {entries.loading && !entries.data ? (
-            <div className="space-y-2 p-2.5">
-              <Skeleton className="h-20 w-full rounded-lg" />
-              <Skeleton className="h-20 w-full rounded-lg" />
+            <div className="space-y-2 p-3">
+              <Skeleton className="h-16 w-full rounded-md" />
+              <Skeleton className="h-16 w-full rounded-md" />
             </div>
           ) : entryList.length > 0 ? (
-            <div className="max-h-[304px] space-y-2 overflow-y-auto p-2.5">
-              {entryList.map((entry) => (
-                <EntryRow
-                  key={entry.entry_id}
-                  wf={wf}
-                  entry={entry}
-                  refresh={entries.refresh}
-                  canChangeSubmission={canChangeSubmission}
-                  onSubmissionChange={(next) => onSubmissionChange(entry, next)}
-                  onRun={onRun}
-                />
-              ))}
-            </div>
+            <>
+              {showSearch && (
+                <div className="relative flex-none border-b border-border-soft bg-background px-2.5 py-1.5">
+                  <Search aria-hidden className="pointer-events-none absolute top-1/2 left-4.5 size-3 -translate-y-1/2 text-faint" />
+                  <Input
+                    aria-label="筛选触发入口"
+                    placeholder="按名称筛选入口…"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    className="h-6.5 pr-6 pl-6.5 text-2xs shadow-none"
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      aria-label="清空入口筛选"
+                      onClick={() => setQuery("")}
+                      className="absolute top-1/2 right-4 grid size-4 -translate-y-1/2 place-items-center rounded text-faint hover:text-foreground"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  )}
+                </div>
+              )}
+              {shown.length > 0 ? (
+                <div className="min-h-0 flex-1 divide-y divide-border-soft overflow-y-auto">
+                  {shown.map((entry) => (
+                    <EntryRow
+                      key={entry.entry_id}
+                      wf={wf}
+                      entry={entry}
+                      refresh={entries.refresh}
+                      canChangeSubmission={canChangeSubmission}
+                      onSubmissionChange={(next) => onSubmissionChange(entry, next)}
+                      onRun={onRun}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <p className="px-3 py-4 text-center text-2xs text-faint">没有匹配的触发入口</p>
+              )}
+            </>
           ) : (
-            <div className="flex flex-col gap-2 px-3.5 py-3">
+            <div className="flex flex-col gap-2 px-3 py-3">
               <span className="text-2xs leading-relaxed text-muted-foreground">
                 {entries.error ? entries.error.problem.message : "尚无触发入口 · 进入「编辑图」添加触发入口并连线"}
               </span>
@@ -1172,7 +1323,7 @@ function EntryPanel({
   );
 }
 
-/** 单个触发入口行：状态点 + 名称 + 立即运行居首行，调度信息次行，提交许可开关与暂停/恢复独立列于末行。 */
+/** 单个触发入口行：紧凑发丝分隔排布，状态点 + 名称 + 立即运行居首行，调度信息次行，提交许可与暂停/恢复收口末行。 */
 function EntryRow({
   wf,
   entry,
@@ -1218,23 +1369,26 @@ function EntryRow({
   const [skipDrawerOpen, setSkipDrawerOpen] = useState(false);
 
   const canRun = !trigger.pending && (!!original || (!wf.archived && !wf.paused && !entry.paused));
+  const scheduleLabel = scheduleText(entry.schedule);
 
   return (
     <section
       aria-label={entry.name}
-      className="rounded-lg border border-border-soft bg-card p-3 shadow-control transition-colors hover:border-border"
+      className="px-3 py-2 transition-colors hover:bg-inset/45"
     >
       <Collapsible open={expanded} onOpenChange={setExpanded}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
             <StatusDot tone={entry.paused ? "warn" : "ok"} />
-            <strong className="min-w-0 truncate text-xs font-semibold text-foreground">{entry.name}</strong>
+            <Tip content={entry.name}>
+              <strong className="min-w-0 truncate text-xs font-semibold text-foreground">{entry.name}</strong>
+            </Tip>
             {entry.paused && <span className="flex-none text-2xs text-warn-fg">已暂停</span>}
           </div>
           <Button
             size="sm"
             variant="secondary"
-            className="h-6.5 flex-none px-2"
+            className="h-6 flex-none px-2 text-2xs"
             disabled={!canRun}
             onClick={async () => {
               const run = await trigger.run();
@@ -1249,8 +1403,10 @@ function EntryRow({
           </Button>
         </div>
 
-        <div className="mt-1.5 space-y-0.5 pl-3 text-2xs text-muted-foreground">
-          <div className="truncate">{scheduleText(entry.schedule)}</div>
+        <div className="mt-1 space-y-0.5 pl-3 text-2xs leading-snug text-muted-foreground">
+          <Tip content={scheduleLabel}>
+            <div className="truncate">{scheduleLabel}</div>
+          </Tip>
           {entry.schedule.mode !== "manual" && (
             <div className="flex items-center gap-1 font-mono text-faint tabular-nums">
               <Clock aria-hidden className="size-3 flex-none" />
@@ -1295,7 +1451,7 @@ function EntryRow({
           )}
         </div>
 
-        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border-soft pt-2 pl-3">
+        <div className="mt-1.5 flex items-center justify-between gap-2 pl-3">
           <div className="flex items-center gap-1.5">
             <Switch
               size="sm"

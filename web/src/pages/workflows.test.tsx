@@ -1070,6 +1070,73 @@ it("多个触发入口统一收纳在右侧停靠面板内，支持纵向浏览�
   expect(panel.queryByRole("region", { name: "入口1" })).not.toBeInTheDocument();
   fireEvent.click(toggle);
   expect(panel.getByRole("region", { name: "入口3" })).toBeInTheDocument();
+
+  // 超过 2 个入口时支持铺满右栏集中查看，点轮次记录标题可一键恢复分栏
+  fireEvent.click(panel.getByRole("button", { name: "展开全部入口" }));
+  expect(panel.getByRole("button", { name: "恢复分栏视图" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /轮次记录/ }));
+  expect(panel.getByRole("button", { name: "展开全部入口" })).toBeInTheDocument();
+});
+
+it("多入口场景下支持按名称筛选入口，并在轮次标题栏通过下拉选择器按入口筛选轮次", async () => {
+  const wf = {
+    workflow_id: "w-many",
+    name: "多入口策略",
+    revision_id: "r1",
+    paused: false,
+    authorized: false,
+    archived: false,
+  };
+  const entriesList: EntryOverview[] = Array.from({ length: 6 }, (_, idx) => ({
+    entry_id: `e-${idx + 1}`,
+    name: idx === 0 ? "早盘竞价买入" : idx === 5 ? "尾盘止盈卖出" : `盘中检查${idx + 1}`,
+    paused: idx === 2,
+    authorized: idx === 0,
+    schedule: { mode: "manual" },
+    next_scheduled_at: null,
+    schedule_problem: null,
+    current_run_id: null,
+    skip_count: 0,
+    latest_skip: null,
+  }));
+  const runsList: Run[] = [
+    { ...RUN, run_id: "run-a", workflow_id: wf.workflow_id, revision_id: "r1", entry_id: "e-1", node_ids: [] },
+    { ...RUN, run_id: "run-b", workflow_id: wf.workflow_id, revision_id: "r1", entry_id: "e-6", node_ids: [] },
+  ];
+  const empty = { items: [], total: 0, refreshed_at: NOW };
+  vi.spyOn(api, "workflows").mockResolvedValue({ items: [wf], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "nodeTypes").mockResolvedValue([]);
+  vi.spyOn(api, "units").mockResolvedValue(empty);
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
+  vi.spyOn(api, "formulas").mockResolvedValue(empty);
+  vi.spyOn(api, "workflowRuns").mockResolvedValue({ items: runsList, total: runsList.length, refreshed_at: NOW });
+  vi.spyOn(api, "runResults").mockResolvedValue(empty);
+  vi.spyOn(api, "entries").mockResolvedValue({ items: entriesList, total: entriesList.length, refreshed_at: NOW });
+  vi.spyOn(api, "revision").mockResolvedValue({
+    workflow_id: wf.workflow_id,
+    revision_id: "r1",
+    graph: { nodes: [], edges: [] },
+  });
+
+  render(<WorkflowsPage />);
+  const entryPanel = within(await screen.findByRole("region", { name: "触发入口" }));
+  expect(entryPanel.getByText(/1 允许 · 1 暂停/)).toBeInTheDocument();
+
+  // 6 个及以上入口时展示名称筛选输入框
+  const searchInput = entryPanel.getByRole("textbox", { name: "筛选触发入口" });
+  fireEvent.change(searchInput, { target: { value: "尾盘" } });
+  expect(entryPanel.getByRole("region", { name: "尾盘止盈卖出" })).toBeInTheDocument();
+  expect(entryPanel.queryByRole("region", { name: "早盘竞价买入" })).not.toBeInTheDocument();
+  fireEvent.click(entryPanel.getByRole("button", { name: "清空入口筛选" }));
+  expect(entryPanel.getByRole("region", { name: "早盘竞价买入" })).toBeInTheDocument();
+
+  // 轮次记录使用下拉选择器按入口筛选，避免多入口横向溢出
+  const runsPanel = within(screen.getByRole("region", { name: "轮次时间轴" }));
+  expect(runsPanel.getByRole("button", { name: /早盘竞价买入/ })).toBeInTheDocument();
+  expect(runsPanel.getByRole("button", { name: /尾盘止盈卖出/ })).toBeInTheDocument();
+  selectRadixOption(runsPanel.getByRole("combobox", { name: "按入口筛选轮次" }), "尾盘止盈卖出");
+  expect(runsPanel.getByRole("button", { name: /尾盘止盈卖出/ })).toBeInTheDocument();
+  expect(runsPanel.queryByRole("button", { name: /早盘竞价买入/ })).not.toBeInTheDocument();
 });
 
 it("旧修订轮次上下文条采用可换行自适应布局，避免期限说明遮挡修订标签与返回按钮", async () => {
