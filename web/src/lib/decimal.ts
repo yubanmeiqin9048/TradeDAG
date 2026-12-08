@@ -1,0 +1,183 @@
+/**
+ * 十进制金额、股数均价与 A 股费用精确运算（基于 BigInt，杜绝 IEEE-754 浮点舍入误差）。
+ */
+import type { FeeRule } from "@/api/resources";
+import { yuan } from "@/lib/format";
+
+export const DEC = /^\d+(\.\d+)?$/;
+export const CENT_DEC = /^\d+(?:\.\d{1,2})?$/;
+export const INT = /^\d+$/;
+export const LARGE_CASH_SYNC_THRESHOLD = "100.00";
+
+export interface SignedDecimalParts {
+  sign: bigint;
+  int: string;
+  frac: string;
+}
+
+export function parseSignedDecimal(value: string | null | undefined): SignedDecimalParts | null {
+  if (!value) return null;
+  const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(value.trim());
+  if (!m) return null;
+  return { sign: m[1] === "-" ? -1n : 1n, int: m[2], frac: m[3] ?? "" };
+}
+
+/** 将多个十进制金额字符串按 BigInt 精确累加。 */
+export function sumDecimal(values: readonly (string | null | undefined)[], minPlaces = 2): string {
+  const parsed: SignedDecimalParts[] = [];
+  let maxFrac = minPlaces;
+  for (const raw of values) {
+    const p = parseSignedDecimal(raw);
+    if (!p) continue;
+    if (p.frac.length > maxFrac) maxFrac = p.frac.length;
+    parsed.push(p);
+  }
+  let total = 0n;
+  for (const p of parsed) {
+    const digits = p.int + p.frac.padEnd(maxFrac, "0");
+    total += p.sign * BigInt(digits);
+  }
+  const neg = total < 0n;
+  const abs = (neg ? -total : total).toString().padStart(maxFrac + 1, "0");
+  const intPart = abs.slice(0, abs.length - maxFrac);
+  const fracPart = maxFrac > 0 ? abs.slice(abs.length - maxFrac) : "";
+  return `${neg ? "-" : ""}${intPart}${fracPart ? `.${fracPart}` : ""}`;
+}
+
+export function compareDecimal(a: string, b: string): number {
+  const pa = parseSignedDecimal(a);
+  const pb = parseSignedDecimal(b);
+  if (!pa || !pb) return 0;
+  const scale = Math.max(pa.frac.length, pb.frac.length);
+  const va = pa.sign * BigInt(pa.int + pa.frac.padEnd(scale, "0"));
+  const vb = pb.sign * BigInt(pb.int + pb.frac.padEnd(scale, "0"));
+  return va < vb ? -1 : va > vb ? 1 : 0;
+}
+
+export function subtractDecimal(a: string, b: string): string {
+  const pb = parseSignedDecimal(b);
+  if (!pb) return a;
+  const negated = `${pb.sign < 0n ? "" : "-"}${pb.int}${pb.frac ? `.${pb.frac}` : ""}`;
+  return sumDecimal([a, negated]);
+}
+
+/** 判断十进制字符串是否严格大于零。 */
+export function isPositiveDecimal(value: string | null | undefined): boolean {
+  const p = parseSignedDecimal(value);
+  if (!p || p.sign < 0n) return false;
+  return BigInt(p.int + p.frac) > 0n;
+}
+
+export function isNonZeroDecimal(value: string | null | undefined): boolean {
+  const p = parseSignedDecimal(value);
+  if (!p) return false;
+  return BigInt(p.int + p.frac) !== 0n;
+}
+
+export function isLargeCashSyncDelta(value: string | null | undefined): boolean {
+  const p = parseSignedDecimal(value);
+  if (!p) return false;
+  const abs = `${p.int}${p.frac ? `.${p.frac}` : ""}`;
+  return compareDecimal(abs, LARGE_CASH_SYNC_THRESHOLD) >= 0;
+}
+
+export function signedYuan(value: string): string {
+  const formatted = yuan(value);
+  return isPositiveDecimal(value) ? `+${formatted}` : formatted;
+}
+
+/** 用 BigInt 精确计算成交均价（保留 2~3 位小数，不经过浮点转换）。 */
+export function avgFillPrice(amount: string | null | undefined, filledShares: number): string | null {
+  if (!amount || filledShares <= 0) return null;
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(amount.trim());
+  if (!m) return null;
+  const scale = (m[2] ?? "").length;
+  const scaled = BigInt(m[1] + (m[2] ?? ""));
+  const targetScale = 3;
+  const numerator = scaled * 10n ** BigInt(targetScale);
+  const denom = BigInt(filledShares) * 10n ** BigInt(scale);
+  const rounded = (numerator + denom / 2n) / denom;
+  const s = rounded.toString().padStart(targetScale + 1, "0");
+  const intPart = s.slice(0, -targetScale);
+  let fracPart = s.slice(-targetScale);
+  if (fracPart.endsWith("0")) fracPart = fracPart.slice(0, 2);
+  return `${intPart}.${fracPart}`;
+}
+
+/** 将小数费率转为可读口语换算（纯十进制字符串移位，无浮点误差）。 */
+export function formatRateHint(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!DEC.test(trimmed)) return null;
+  const [intRaw, fracRaw = ""] = trimmed.split(".");
+  if (BigInt(intRaw + fracRaw) === 0n) return "免收（0%）";
+
+  const shift = (places: number): string => {
+    const paddedFrac = fracRaw.padEnd(places, "0");
+    const head = (intRaw + paddedFrac.slice(0, places)).replace(/^0+(?=\d)/, "");
+    const tail = paddedFrac.slice(places).replace(/0+$/, "");
+    return tail ? `${head}.${tail}` : head;
+  };
+
+  const pct = shift(2);
+  const wan = shift(4);
+  const qian = shift(3);
+  if (Number(wan) < 10) return `约 万分之 ${wan}（${pct}%）`;
+  if (Number(qian) < 10) return `约 千分之 ${qian}（${pct}%）`;
+  return `约 ${pct}%`;
+}
+
+export interface FeeEstimate {
+  buyCommission: string;
+  buyMinApplied: boolean;
+  transferFee: string;
+  stampTax: string;
+  buyTotal: string;
+  sellTotal: string;
+}
+
+/** 按 A 股口径（各项分别四舍五入到分，佣金保底）以精确 BigInt 试算参考费用。 */
+export function estimateFee(amountYuan: number, rule: FeeRule): FeeEstimate | null {
+  const keys: (keyof FeeRule)[] = ["commission_rate", "minimum_commission", "transfer_fee_rate", "stamp_tax_rate"];
+  if (!keys.every((k) => DEC.test(rule[k].trim()))) return null;
+
+  const toScaled = (raw: string): { num: bigint; scale: number } => {
+    const [i, f = ""] = raw.trim().split(".");
+    return { num: BigInt(i + f), scale: f.length };
+  };
+
+  const mulToCents = (yuanVal: number, rateRaw: string): bigint => {
+    const { num, scale } = toScaled(rateRaw);
+    const amountCents = BigInt(yuanVal) * 100n;
+    const denom = 10n ** BigInt(scale);
+    const prod = amountCents * num;
+    return (prod + denom / 2n) / denom;
+  };
+
+  const minToCents = (minRaw: string): bigint => {
+    const { num, scale } = toScaled(minRaw);
+    if (scale <= 2) return num * 10n ** BigInt(2 - scale);
+    const denom = 10n ** BigInt(scale - 2);
+    return (num + denom / 2n) / denom;
+  };
+
+  const centsToStr = (c: bigint): string => {
+    const s = c.toString().padStart(3, "0");
+    return `${s.slice(0, -2)}.${s.slice(-2)}`;
+  };
+
+  const rawComm = mulToCents(amountYuan, rule.commission_rate);
+  const minComm = minToCents(rule.minimum_commission);
+  const buyMinApplied = minComm > rawComm;
+  const comm = buyMinApplied ? minComm : rawComm;
+  const transfer = mulToCents(amountYuan, rule.transfer_fee_rate);
+  const stamp = mulToCents(amountYuan, rule.stamp_tax_rate);
+
+  return {
+    buyCommission: centsToStr(comm),
+    buyMinApplied,
+    transferFee: centsToStr(transfer),
+    stampTax: centsToStr(stamp),
+    buyTotal: centsToStr(comm + transfer),
+    sellTotal: centsToStr(comm + transfer + stamp),
+  };
+}

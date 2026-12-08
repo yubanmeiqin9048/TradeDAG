@@ -1,11 +1,14 @@
 /**
- * 通用插件管理页：按能力选择单选/多选插件，按插件查看生命周期状态、脱敏原因与依赖，
- * 并为同一插件编辑一份跨能力共享的配置表单（敏感项支持留空保留原值与显式清空）。
+ * 插件与系统管理页：
+ * - 「插件与接入」切页：一站式完成能力选用、共享配置编辑（敏感项留空保留原值/显式清空）与终端运行会话连接核验；
+ *   右侧插件详情内也可直接一键启用/移出该插件所声明的能力，无需跨卡片跨页面折返跑。
+ * - 「数据备份」切页：本机快照创建、完整性校验与隔离恢复（兼容 `#/system` 与 `#/plugins/backups` 深链）。
  */
 import {
   AlertTriangle,
-  ArrowUpRight,
   Blocks,
+  Check,
+  DatabaseBackup,
   Eye,
   EyeOff,
   KeyRound,
@@ -38,13 +41,16 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { RefreshButton } from "@/components/ui/refresh-button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
+import { navigateHash, type PluginsTab } from "@/hooks/use-route";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { beijingDateTime, beijingTime } from "@/lib/format";
 import { SERVICE, SERVICE_STATE } from "@/lib/labels";
@@ -66,6 +72,9 @@ import {
 } from "@/lib/plugins";
 import { cn } from "@/lib/utils";
 
+import { BackupsPanel } from "./plugins/backups-panel";
+import { TerminalSessionBar } from "./plugins/terminal-session";
+
 /** Radix Select 不接受空字符串选项值，用哨兵值表示未选择或清空可选下拉项。 */
 const EMPTY_SELECTION = "__empty__";
 
@@ -84,7 +93,18 @@ function capabilityDisplayName(
 type ConfigWriteState = "writing" | "checking";
 type SetConfigWriteState = (next: ConfigWriteState | undefined, expected?: ConfigWriteState) => void;
 
-export function PluginsPage() {
+export function PluginsPage({
+  tab = "plugins",
+  pluginId,
+}: {
+  tab?: PluginsTab;
+  pluginId?: string;
+} = {}) {
+  const [activeTab, setActiveTab] = useState<PluginsTab>(tab);
+  useEffect(() => {
+    setActiveTab(tab);
+  }, [tab]);
+
   const [checkingCapabilities, setCheckingCapabilities] = useState<ReadonlySet<string>>();
   const [configWrites, setConfigWrites] = useState<ReadonlyMap<string, ConfigWriteState>>(() => new Map());
   const overview = usePoll((signal) => api.listPlugins(signal), [], {
@@ -92,7 +112,11 @@ export function PluginsPage() {
     onRead: () => setCheckingCapabilities(undefined),
   });
   const status = useWorkbenchStatus();
-  const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null);
+  const [selectedPluginId, setSelectedPluginId] = useState<string | null>(pluginId ?? null);
+
+  useEffect(() => {
+    if (pluginId) setSelectedPluginId(pluginId);
+  }, [pluginId]);
 
   const data = overview.data;
   const plugins = data?.plugins ?? [];
@@ -110,6 +134,12 @@ export function PluginsPage() {
     return map;
   }, [capabilities]);
 
+  const capabilityById = useMemo(() => {
+    const map = new Map<string, CapabilitySummaryView>();
+    for (const c of capabilities) map.set(c.capability_id, c);
+    return map;
+  }, [capabilities]);
+
   const activePlugin = useMemo(() => {
     if (plugins.length === 0) return null;
     if (selectedPluginId) {
@@ -124,8 +154,8 @@ export function PluginsPage() {
 
   const handleChanged = () => {
     overview.invalidate();
-    overview.refresh();
-    status.refresh();
+    void overview.refresh();
+    void status.refresh();
   };
 
   const handleCapabilitySaved = (updated: CapabilitySummaryView) => {
@@ -140,119 +170,187 @@ export function PluginsPage() {
         restart_required: nextCapabilities.some((cap) => cap.restart_required),
       };
     });
-    overview.refresh();
-    status.refresh();
+    void overview.refresh();
+    void status.refresh();
+  };
+
+  const switchTab = (next: PluginsTab) => {
+    setActiveTab(next);
+    navigateHash(next === "backups" ? "#/plugins/backups" : "#/plugins");
+  };
+
+  const selectPlugin = (nextPluginId: string) => {
+    setSelectedPluginId(nextPluginId);
   };
 
   return (
-    <div className="flex h-full min-h-[600px] flex-col gap-3 overflow-hidden px-6 py-5">
-      {(restartRequired || data?.directory_error || (overview.error && data)) && (
-        <div className="flex flex-none flex-col gap-2">
-          {restartRequired && (
-            <Banner tone="warn" variant="inline" role="status">
-              存在已保存的插件配置或能力选择变更，需要重启工作台后才会生效；重启前仍沿用本次启动时的插件与配置。
-            </Banner>
-          )}
-          {data?.directory_error && (
-            <Banner tone="fail" variant="inline" role="alert">
-              插件目录读取受限：{data.directory_error}
-            </Banner>
-          )}
-          {overview.error && data && (
-            <Banner
-              tone="warn"
-              variant="inline"
-              role="alert"
-              action={
-                <Button size="sm" variant="secondary" onClick={overview.refresh}>
-                  <RefreshCw />
-                  重试读取
-                </Button>
-              }
-            >
-              {overview.error.problem.message}
-            </Banner>
-          )}
-        </div>
-      )}
+    <div className="flex h-full min-h-[560px] flex-col gap-3 overflow-hidden px-5 py-4">
+      <div className="flex flex-none flex-wrap items-center justify-between gap-3">
+        <Tabs value={activeTab} onValueChange={(v) => switchTab(v as PluginsTab)}>
+          <TabsList aria-label="插件与系统管理切页">
+            <TabsTrigger value="plugins" className="gap-1.5 px-3">
+              <Puzzle className="size-3.5" />
+              <span>插件与接入</span>
+              {plugins.length > 0 && (
+                <span className="rounded bg-overlay/[.06] px-1.5 py-px font-mono text-2xs text-muted-foreground">
+                  {plugins.length}
+                </span>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="backups" className="gap-1.5 px-3">
+              <DatabaseBackup className="size-3.5" />
+              <span>数据备份</span>
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
 
-      {initialLoading ? (
-        <PluginsSkeleton />
-      ) : !data ? (
-        <Card className="flex flex-1 items-center justify-center">
-          <EmptyState
-            tone="warn"
-            title="读取插件目录失败"
-            description={overview.error?.problem.message ?? "未能获取插件列表与能力状态，请重试"}
-            action={
-              <Button size="sm" variant="secondary" onClick={overview.refresh}>
-                <RefreshCw />
-                重试读取
-              </Button>
-            }
+        {activeTab === "plugins" && (
+          <RefreshButton
+            label="刷新"
+            tip="重新读取插件列表、能力状态与终端连接核验结果"
+            refreshing={overview.refreshing}
+            onRefresh={() => Promise.all([overview.reload(), status.reload()]).then(([ok]) => ok)}
           />
-        </Card>
-      ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-12 gap-4 overflow-hidden">
-          <div className="col-span-5 flex min-h-0 flex-col gap-4 overflow-y-auto pr-1 pb-1">
-            <CapabilitiesCard
-              overview={data}
-              pluginNames={pluginNames}
-              checkingCapabilities={checkingCapabilities}
-              readError={overview.error}
-              onRefresh={overview.refresh}
-              onMutateStart={() => {
-                overview.invalidate();
-                if (checkingCapabilities?.size) overview.refresh();
-              }}
-              onUncertain={(id) => {
-                setCheckingCapabilities((current) => new Set([...(current ?? []), id]));
-                handleChanged();
-              }}
-              onSaved={handleCapabilitySaved}
-            />
-            <PluginsDirectoryCard
-              plugins={plugins}
-              selectedId={activePlugin?.plugin_id ?? null}
-              capabilityNames={capabilityNames}
-              onSelect={setSelectedPluginId}
-            />
-          </div>
+        )}
+      </div>
 
-          <div className="col-span-7 flex min-h-0 flex-col overflow-y-auto pr-1 pb-1">
-            {plugins.filter((plugin) => plugin === activePlugin || configWrites.has(plugin.plugin_id)).map((plugin) => {
-              const visible = plugin === activePlugin;
-              const id = plugin.plugin_id;
-              return (
-                <div key={id} className={visible ? "contents" : undefined} hidden={!visible}>
-                  <PluginDetailCard
-                    plugin={plugin}
-                    visible={visible}
-                    capabilityNames={capabilityNames}
-                    writeState={configWrites.get(id)}
-                    setWriteState={(next, expected) => setConfigWrites((current) => {
-                      if (current.get(id) === next || (expected && current.get(id) !== expected)) return current;
-                      const updated = new Map(current);
-                      if (next) updated.set(id, next);
-                      else updated.delete(id);
-                      return updated;
-                    })}
-                    onChanged={handleChanged}
-                  />
-                </div>
-              );
-            })}
-            {!activePlugin && (
-              <Card className="flex min-h-[280px] flex-1 items-center justify-center">
-                <EmptyState
-                  icon={Puzzle}
-                  title="尚未发现任何插件"
-                  description="可将兼容插件源码目录放入 plugins/<plugin_id>/ 后重启工作台；未安装插件时仍可维护工作流、公式与账本。"
-                />
-              </Card>
-            )}
-          </div>
+      {activeTab === "backups" ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <BackupsPanel />
         </div>
+      ) : (
+        <>
+          {(restartRequired || data?.directory_error || (overview.error && data)) && (
+            <div className="flex flex-none flex-col gap-2">
+              {restartRequired && (
+                <Banner tone="warn" variant="inline" role="status">
+                  存在已保存的插件配置或能力选择变更，需要重启工作台后才会生效；重启前仍沿用本次启动时的插件与配置。
+                </Banner>
+              )}
+              {data?.directory_error && (
+                <Banner tone="fail" variant="inline" role="alert">
+                  插件目录读取受限：{data.directory_error}
+                </Banner>
+              )}
+              {overview.error && data && (
+                <Banner
+                  tone="warn"
+                  variant="inline"
+                  role="alert"
+                  action={
+                    <Button size="sm" variant="secondary" onClick={() => void overview.refresh()}>
+                      <RefreshCw />
+                      重试读取
+                    </Button>
+                  }
+                >
+                  {overview.error.problem.message}
+                </Banner>
+              )}
+            </div>
+          )}
+
+          {initialLoading ? (
+            <PluginsSkeleton />
+          ) : !data ? (
+            <Card className="flex flex-1 items-center justify-center">
+              <EmptyState
+                tone="warn"
+                title="读取插件目录失败"
+                description={overview.error?.problem.message ?? "未能获取插件列表与能力状态，请重试"}
+                action={
+                  <Button size="sm" variant="secondary" onClick={() => void overview.refresh()}>
+                    <RefreshCw />
+                    重试读取
+                  </Button>
+                }
+              />
+            </Card>
+          ) : (
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto lg:grid-cols-12 lg:overflow-hidden">
+              <div className="flex min-h-0 flex-col gap-4 lg:col-span-5 lg:overflow-y-auto lg:pr-1 lg:pb-1">
+                <CapabilitiesCard
+                  overview={data}
+                  pluginNames={pluginNames}
+                  checkingCapabilities={checkingCapabilities}
+                  readError={overview.error}
+                  onRefresh={() => void overview.refresh()}
+                  onFocusPlugin={selectPlugin}
+                  onTerminalConnected={() => {
+                    void overview.refresh();
+                    void status.refresh();
+                  }}
+                  onMutateStart={() => {
+                    overview.invalidate();
+                    if (checkingCapabilities?.size) void overview.refresh();
+                  }}
+                  onUncertain={(id) => {
+                    setCheckingCapabilities((current) => new Set([...(current ?? []), id]));
+                    handleChanged();
+                  }}
+                  onSaved={handleCapabilitySaved}
+                />
+                <PluginsDirectoryCard
+                  plugins={plugins}
+                  selectedId={activePlugin?.plugin_id ?? null}
+                  capabilityNames={capabilityNames}
+                  onSelect={selectPlugin}
+                />
+              </div>
+
+              <div className="flex min-h-0 flex-col lg:col-span-7 lg:overflow-y-auto lg:pr-1 lg:pb-1">
+                {plugins
+                  .filter((plugin) => plugin === activePlugin || configWrites.has(plugin.plugin_id))
+                  .map((plugin) => {
+                    const visible = plugin === activePlugin;
+                    const id = plugin.plugin_id;
+                    return (
+                      <div key={id} className={visible ? "contents" : undefined} hidden={!visible}>
+                        <PluginDetailCard
+                          plugin={plugin}
+                          visible={visible}
+                          capabilityNames={capabilityNames}
+                          capabilityById={capabilityById}
+                          checkingCapabilities={checkingCapabilities}
+                          writeState={configWrites.get(id)}
+                          setWriteState={(next, expected) =>
+                            setConfigWrites((current) => {
+                              if (current.get(id) === next || (expected && current.get(id) !== expected)) {
+                                return current;
+                              }
+                              const updated = new Map(current);
+                              if (next) updated.set(id, next);
+                              else updated.delete(id);
+                              return updated;
+                            })
+                          }
+                          onCapabilityMutateStart={() => {
+                            overview.invalidate();
+                            if (checkingCapabilities?.size) void overview.refresh();
+                          }}
+                          onCapabilityUncertain={(capId) => {
+                            setCheckingCapabilities((current) => new Set([...(current ?? []), capId]));
+                            handleChanged();
+                          }}
+                          onCapabilitySaved={handleCapabilitySaved}
+                          onChanged={handleChanged}
+                        />
+                      </div>
+                    );
+                  })}
+                {!activePlugin && (
+                  <Card className="flex min-h-[280px] flex-1 items-center justify-center">
+                    <EmptyState
+                      icon={Puzzle}
+                      title="尚未发现任何插件"
+                      description="可将兼容插件源码目录放入 plugins/<plugin_id>/ 后重启工作台；未安装插件时仍可维护工作流、公式与账本。"
+                    />
+                  </Card>
+                )}
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -260,8 +358,8 @@ export function PluginsPage() {
 
 function PluginsSkeleton() {
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-12 gap-4">
-      <div className="col-span-5 flex flex-col gap-4">
+    <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="flex flex-col gap-4 lg:col-span-5">
         <Card className="p-4">
           <Skeleton className="h-5 w-28" />
           <div className="mt-3 flex flex-col gap-3">
@@ -277,7 +375,7 @@ function PluginsSkeleton() {
           </div>
         </Card>
       </div>
-      <Card className="col-span-7 p-4">
+      <Card className="p-4 lg:col-span-7">
         <Skeleton className="h-6 w-40" />
         <div className="mt-4 flex flex-col gap-3">
           <Skeleton className="h-9 w-full" />
@@ -289,13 +387,15 @@ function PluginsSkeleton() {
   );
 }
 
-/** 左上卡：宿主已注册能力的插件选用（单选 / 多选）与双层状态展示。 */
+/** 左上卡：宿主已注册能力的插件选用（单选 / 多选）与终端就地连接核验。 */
 function CapabilitiesCard({
   overview,
   pluginNames,
   checkingCapabilities,
   readError,
   onRefresh,
+  onFocusPlugin,
+  onTerminalConnected,
   onMutateStart,
   onUncertain,
   onSaved,
@@ -305,6 +405,8 @@ function CapabilitiesCard({
   checkingCapabilities: ReadonlySet<string> | undefined;
   readError: ApiError | undefined;
   onRefresh: () => void;
+  onFocusPlugin: (pluginId: string) => void;
+  onTerminalConnected: () => void;
   onMutateStart: () => void;
   onUncertain: (id: string) => void;
   onSaved: (updated: CapabilitySummaryView) => void;
@@ -322,19 +424,13 @@ function CapabilitiesCard({
         title={
           <>
             <Blocks aria-hidden className="size-3.5 text-muted-foreground" />
-            <span>能力选用</span>
+            <span>能力选用与接入</span>
             <span className="rounded bg-overlay/[.06] px-1.5 py-0.5 font-mono text-2xs font-medium text-muted-foreground tabular-nums">
               {overview.capabilities.length}
             </span>
           </>
         }
-        hint="按能力选择单选或多选插件；更改后重启工作台生效"
-        aside={
-          <Button size="sm" variant="ghost" onClick={onRefresh}>
-            <RefreshCw />
-            刷新
-          </Button>
-        }
+        hint="选用变更重启后生效；终端接入直接在此连接并核验原账户"
       />
 
       {overview.capabilities.length === 0 ? (
@@ -350,6 +446,8 @@ function CapabilitiesCard({
               checking={checkingCapabilities?.has(cap.capability_id) ?? false}
               readError={readError}
               onRefresh={onRefresh}
+              onFocusPlugin={onFocusPlugin}
+              onTerminalConnected={onTerminalConnected}
               onMutateStart={onMutateStart}
               onUncertain={() => onUncertain(cap.capability_id)}
               onSaved={onSaved}
@@ -368,6 +466,8 @@ function CapabilitySelectionRow({
   checking,
   readError,
   onRefresh,
+  onFocusPlugin,
+  onTerminalConnected,
   onMutateStart,
   onUncertain,
   onSaved,
@@ -378,6 +478,8 @@ function CapabilitySelectionRow({
   checking: boolean;
   readError: ApiError | undefined;
   onRefresh: () => void;
+  onFocusPlugin: (pluginId: string) => void;
+  onTerminalConnected: () => void;
   onMutateStart: () => void;
   onUncertain: () => void;
   onSaved: (updated: CapabilitySummaryView) => void;
@@ -441,8 +543,8 @@ function CapabilitySelectionRow({
           <Tip
             content={
               cap.checked_at
-                ? `外部可达状态 · 最近检查：${beijingDateTime(cap.checked_at)}`
-                : "外部可达状态 · 尚未检查"
+                ? `外部可达状态 · 最近观测：${beijingDateTime(cap.checked_at)}`
+                : "外部可达状态 · 尚未产生外部读取"
             }
           >
             <Badge tone={serviceTone} dot>
@@ -455,9 +557,19 @@ function CapabilitySelectionRow({
       <div className="grid grid-cols-2 gap-2 rounded-md border border-border-soft bg-inset/45 px-2.5 py-2 text-2xs">
         <div className="min-w-0">
           <span className="block text-faint">本次启动生效</span>
-          <span className="mt-0.5 block truncate font-medium text-body">
-            {formatSelectionSummary(cap.active_selection, pluginNames)}
-          </span>
+          {cap.active_selection.length === 1 && pluginNames.has(cap.active_selection[0]) ? (
+            <button
+              type="button"
+              onClick={() => onFocusPlugin(cap.active_selection[0])}
+              className="mt-0.5 block max-w-full truncate font-medium text-info hover:underline"
+            >
+              {formatSelectionSummary(cap.active_selection, pluginNames)}
+            </button>
+          ) : (
+            <span className="mt-0.5 block truncate font-medium text-body">
+              {formatSelectionSummary(cap.active_selection, pluginNames)}
+            </span>
+          )}
         </div>
         <div className="min-w-0">
           <span className="block text-faint">已保存选用</span>
@@ -481,6 +593,10 @@ function CapabilitySelectionRow({
         </p>
       )}
 
+      {cap.capability_id === "terminal" && (
+        <TerminalSessionBar capability={cap} onConnected={onTerminalConnected} />
+      )}
+
       {cap.selection === "single" ? (
         <div className="flex items-center gap-2">
           <Select
@@ -488,7 +604,9 @@ function CapabilitySelectionRow({
             disabled={locked}
             onValueChange={(next) => {
               save.reset();
-              setDraft(selectSingleCapability(next === EMPTY_SELECTION ? null : next));
+              const chosen = next === EMPTY_SELECTION ? null : next;
+              setDraft(selectSingleCapability(chosen));
+              if (chosen) onFocusPlugin(chosen);
             }}
           >
             <SelectTrigger aria-label={`${cap.name}选用插件`} className="flex-1">
@@ -596,19 +714,9 @@ function CapabilitySelectionRow({
       )}
 
       <div className="flex items-center justify-between gap-2">
-        {cap.capability_id === "terminal" ? (
-          <a
-            href="#/system"
-            className="inline-flex items-center gap-1 text-2xs font-medium text-info hover:underline"
-          >
-            前往系统页终端运行区连接
-            <ArrowUpRight className="size-3" />
-          </a>
-        ) : (
-          <span className="text-2xs text-faint">
-            {dirty ? "有未保存的选择修改" : "与已保存选择一致"}
-          </span>
-        )}
+        <span className="text-2xs text-faint">
+          {dirty ? "有未保存的选择修改" : "与已保存选择一致"}
+        </span>
         <div className="flex items-center gap-1.5">
           {dirty && !locked && (
             <Button
@@ -629,10 +737,12 @@ function CapabilitySelectionRow({
             size="sm"
             variant={dirty ? "primary" : "secondary"}
             disabled={!dirty || locked}
-            onClick={handleSave}
+            pending={save.pending}
+            pendingText="保存中…"
+            onClick={() => void handleSave()}
           >
-            <Save />
-            {save.pending ? "保存中…" : "保存选用"}
+            {!save.pending && <Save />}
+            保存选用
           </Button>
         </div>
       </div>
@@ -664,7 +774,7 @@ function PluginsDirectoryCard({
             </span>
           </>
         }
-        hint="点击插件查看详情、依赖与共享配置（未选用插件也可预先配置）"
+        hint="点击插件查看详情、就地启用能力或编辑共享配置"
       />
 
       {plugins.length === 0 ? (
@@ -730,23 +840,41 @@ function PluginsDirectoryCard({
   );
 }
 
-/** 右栏：选中插件的元信息、能力状态、依赖提示与跨能力共享配置表单。 */
+/** 右栏：选中插件的元信息、能力就地启用控制、依赖提示与跨能力共享配置表单。 */
 function PluginDetailCard({
   plugin,
   visible,
   capabilityNames,
+  capabilityById,
+  checkingCapabilities,
   writeState,
   setWriteState,
+  onCapabilityMutateStart,
+  onCapabilityUncertain,
+  onCapabilitySaved,
   onChanged,
 }: {
   plugin: PluginView;
   visible: boolean;
   capabilityNames: ReadonlyMap<string, string>;
+  capabilityById: ReadonlyMap<string, CapabilitySummaryView>;
+  checkingCapabilities: ReadonlySet<string> | undefined;
   writeState: ConfigWriteState | undefined;
   setWriteState: SetConfigWriteState;
+  onCapabilityMutateStart: () => void;
+  onCapabilityUncertain: (capabilityId: string) => void;
+  onCapabilitySaved: (updated: CapabilitySummaryView) => void;
   onChanged: () => void;
 }) {
   const [stateLabel, stateTone] = PLUGIN_STATE[plugin.state];
+  const [togglingCapId, setTogglingCapId] = useState<string | null>(null);
+  const quickSelect = useAction(
+    api.selectCapabilityPlugins,
+    () => {
+      if (togglingCapId) onCapabilityUncertain(togglingCapId);
+    },
+  );
+
   const accentClass =
     stateTone === "fail"
       ? "bg-destructive"
@@ -755,6 +883,25 @@ function PluginDetailCard({
         : stateTone === "ok"
           ? "bg-ok"
           : "bg-border";
+
+  const handleQuickToggle = async (summary: CapabilitySummaryView, enable: boolean) => {
+    setTogglingCapId(summary.capability_id);
+    const nextIds =
+      summary.selection === "single"
+        ? selectSingleCapability(enable ? plugin.plugin_id : null)
+        : toggleMultipleCapability(summary.configured_selection, plugin.plugin_id, enable);
+    const body = buildCapabilitySelectionBody(summary.selection, nextIds);
+    onCapabilityMutateStart();
+    const updated = await quickSelect.run(summary.capability_id, body);
+    setTogglingCapId(null);
+    if (updated) {
+      toast.success(
+        enable ? `已为「${summary.name}」启用 ${plugin.name}` : `已从「${summary.name}」移出 ${plugin.name}`,
+        updated.restart_required ? "变更将在重启工作台后生效" : "已与当前运行配置一致",
+      );
+      onCapabilitySaved(updated);
+    }
+  };
 
   return (
     <Card className="flex min-w-0 flex-none flex-col overflow-hidden">
@@ -767,7 +914,7 @@ function PluginDetailCard({
             <span className="font-mono text-2xs font-normal text-faint">{plugin.plugin_id}</span>
           </>
         }
-        hint="同一插件仅维护一份共享配置，适用于其提供的全部能力；配置变更需重启工作台后生效"
+        hint="同一插件仅维护一份共享配置，适用于其提供的全部能力；配置变更重启后生效"
         aside={
           <Badge tone={stateTone} dot>
             {stateLabel}
@@ -831,29 +978,71 @@ function PluginDetailCard({
 
         {plugin.capabilities.length > 0 && (
           <div className="flex flex-col gap-1.5">
-            <span className="text-2xs font-medium text-faint">声明的能力与兼容状态</span>
+            <span className="text-2xs font-medium text-faint">声明的能力与就地启用</span>
             <div className="flex flex-col gap-1.5">
               {plugin.capabilities.map((cap) => {
                 const [capLabel, capTone] = PLUGIN_CAPABILITY_STATE[cap.state];
+                const summary = capabilityById.get(cap.capability_id);
+                const capName = capabilityDisplayName(cap.capability_id, capabilityNames);
+                const configuredSelected = summary?.configured_selection.includes(plugin.plugin_id) ?? cap.selected;
+                const canQuickToggle =
+                  Boolean(summary) &&
+                  plugin.configurable &&
+                  cap.state !== "incompatible" &&
+                  !(checkingCapabilities?.has(cap.capability_id) ?? false);
+                const rowPending = quickSelect.pending && togglingCapId === cap.capability_id;
+
                 return (
                   <div
                     key={cap.capability_id}
                     className="flex flex-wrap items-center gap-2 rounded-md border border-border-soft bg-card/60 px-2.5 py-1.5 text-2xs"
                   >
-                    <span className="font-medium text-foreground">
-                      {capabilityDisplayName(cap.capability_id, capabilityNames)}
-                    </span>
+                    <span className="font-medium text-foreground">{capName}</span>
                     <span className="font-mono text-faint">
                       {cap.capability_id}
                       {cap.declared_version !== null ? ` v${cap.declared_version}` : ""}
                     </span>
-                    {cap.selected && <Badge tone="live">已选用</Badge>}
+                    {cap.selected && <Badge tone="live">运行中已选</Badge>}
                     <Badge tone={capTone}>{capLabel}</Badge>
                     {cap.reason && <span className="min-w-0 flex-1 text-muted-foreground">{cap.reason}</span>}
+
+                    {summary && canQuickToggle && (
+                      <div className="ml-auto flex items-center gap-1.5">
+                        {configuredSelected ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 px-2"
+                            disabled={quickSelect.pending}
+                            pending={rowPending}
+                            pendingText="保存中…"
+                            onClick={() => void handleQuickToggle(summary, false)}
+                          >
+                            {!rowPending && <Check className="text-ok-fg" />}
+                            已保存选用（点击停用）
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            className="h-6 px-2"
+                            disabled={quickSelect.pending}
+                            pending={rowPending}
+                            pendingText="保存中…"
+                            onClick={() => void handleQuickToggle(summary, true)}
+                          >
+                            {summary.selection === "single" ? `设为当前${capName}` : `加入${capName}`}
+                          </Button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
+            <ErrorBanner
+              error={quickSelect.error && !isUncertain(quickSelect.error) ? quickSelect.error : undefined}
+            />
           </div>
         )}
       </div>
@@ -875,7 +1064,7 @@ function PluginDetailCard({
           description={
             plugin.state === "not_found"
               ? "未在 plugins/ 目录中发现该插件源码目录；若已移除，请在左侧能力选用中取消勾选并重启。"
-              : plugin.reason ?? "该插件加载失败或框架版本不兼容，修复后重启工作台方可编辑配置。"
+              : (plugin.reason ?? "该插件加载失败或框架版本不兼容，修复后重启工作台方可编辑配置。")
           }
         />
       )}
@@ -920,7 +1109,7 @@ function PluginConfigPanel({
         title="读取插件配置失败"
         description={poll.error?.problem.message ?? "未能获取插件配置字段定义"}
         action={
-          <Button size="sm" variant="secondary" onClick={poll.refresh}>
+          <Button size="sm" variant="secondary" onClick={() => void poll.refresh()}>
             <RefreshCw />
             重试读取
           </Button>
@@ -938,7 +1127,7 @@ function PluginConfigPanel({
       writeState={writeState}
       onWriteSettled={() => setWriteState(undefined, "writing")}
       readError={poll.error}
-      onRefresh={poll.refresh}
+      onRefresh={() => void poll.refresh()}
       onMutateStart={() => {
         setWriteState("writing");
         poll.invalidate();
@@ -946,12 +1135,12 @@ function PluginConfigPanel({
       onUncertain={() => {
         setWriteState("checking", "writing");
         poll.invalidate();
-        poll.refresh();
+        void poll.refresh();
         onChanged();
       }}
       onUpdated={(updated) => {
         poll.commit(updated);
-        poll.refresh();
+        void poll.refresh();
         onChanged();
       }}
     />
@@ -1037,7 +1226,7 @@ function PluginConfigForm({
   if (syncedView.fields.length === 0 && plugin.state !== "invalid_config") {
     return (
       <div className="px-4 py-5 text-xs text-faint">
-        该插件未声明需要填写的配置项；如需启用，直接在左侧为对应能力选用该插件并重启工作台即可。
+        该插件未声明需要填写的配置项；启用对应能力并重启工作台即可生效。
       </div>
     );
   }
@@ -1283,9 +1472,11 @@ function PluginConfigForm({
             form={`plugin-config-form-${plugin.plugin_id}`}
             variant={canSave ? "primary" : "secondary"}
             disabled={!canSave}
+            pending={save.pending}
+            pendingText="保存中…"
           >
-            <Save />
-            {save.pending ? "保存中…" : "保存配置"}
+            {!save.pending && <Save />}
+            保存配置
           </Button>
         </div>
       </div>
@@ -1343,12 +1534,14 @@ function WriteVerification({ error, onRefresh }: { error: ApiError | undefined; 
       tone="warn"
       variant="inline"
       role="status"
-      action={error && (
-        <Button type="button" size="sm" variant="secondary" onClick={onRefresh}>
-          <RefreshCw />
-          重试核对
-        </Button>
-      )}
+      action={
+        error && (
+          <Button type="button" size="sm" variant="secondary" onClick={onRefresh}>
+            <RefreshCw />
+            重试核对
+          </Button>
+        )
+      }
     >
       {error ? "暂时无法核对写入结果，请重试读取。" : "正在读取已保存状态，核对写入结果。"}
     </Banner>

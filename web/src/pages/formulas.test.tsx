@@ -353,3 +353,55 @@ it("展示语法速查浮层、带行列定位的校验错误，并在保存失�
   expect(saveBodies[1].formula_id).toBe(saveBodies[0].formula_id);
   expect(await screen.findByRole("region", { name: "已保存的入口影响" })).toBeInTheDocument();
 });
+
+it("语法速查支持点击直接插入编辑器光标，且支持 Ctrl+S 保存与 Ctrl+Enter 试算快捷键", async () => {
+  const def: Definition = {
+    formula_id: "f-short",
+    name: "快捷工坊",
+    text: "均线:",
+    parameters: [],
+    outputs: [{ name: "均线", kind: "number" }],
+    archived: false,
+  };
+  vi.spyOn(api, "formulas").mockResolvedValue(page([def]));
+  vi.spyOn(api, "formulaImpact").mockResolvedValue([]);
+  vi.spyOn(api, "presets").mockResolvedValue(page([]));
+  vi.spyOn(api, "references").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  const saveSpy = vi.spyOn(api, "saveFormula").mockImplementation(async (draft) => ({
+    definition: draft,
+    affected_entries: [],
+  }));
+  const trialSpy = vi.spyOn(api, "trialFormula").mockResolvedValue({
+    use: {
+      formula_id: "f-short",
+      outputs: ["均线"],
+      parameters: {},
+      inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+    },
+    inputs: [],
+    outputs: { 均线: 12.34 },
+  } satisfies TrialValue);
+
+  render(<FormulasPage />);
+  const editor = (await screen.findByRole("textbox", { name: "公式文本" })) as HTMLTextAreaElement;
+  editor.setSelectionRange(editor.value.length, editor.value.length);
+
+  // 打开语法速查并点击 MA 函数直接插入到光标末尾
+  fireEvent.click(screen.getByRole("button", { name: "语法速查" }));
+  fireEvent.change(await screen.findByLabelText("搜索语法速查"), { target: { value: "MA" } });
+  fireEvent.click(screen.getByRole("button", { name: "插入 MA" }));
+  expect(editor.value).toBe("均线:MA()");
+
+  // 补齐表达式后按 Ctrl+S 触发保存
+  fireEvent.change(editor, { target: { value: "均线:MA(C,5);" } });
+  fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+
+  // 填写证券代码后按 Ctrl+Enter 触发试算
+  fireEvent.change(screen.getByLabelText("试算证券代码"), { target: { value: "600000" } });
+  fireEvent.keyDown(window, { key: "Enter", ctrlKey: true });
+  await waitFor(() => expect(trialSpy).toHaveBeenCalledTimes(1));
+  expect(await screen.findByText("12.34")).toBeInTheDocument();
+});
+

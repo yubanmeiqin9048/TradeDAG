@@ -1304,6 +1304,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/orders/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Order Summary
+         * @description 统计各核对状态及发送结果未知的原单计数，供执行与核对页单次读取筛选标签角标。
+         */
+        get: operations["order_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/orders/{order_id}": {
         parameters: {
             query?: never;
@@ -2857,6 +2877,43 @@ export interface components {
             resource_rejected: boolean;
         };
         /**
+         * OrderSummary
+         * @description 原单按核对状态与发送结果未知项聚合的计数摘要，避免前端为渲染标签角标并发发起多次分页查询。
+         */
+        OrderSummary: {
+            /**
+             * Total
+             * @description 全部原单总数
+             */
+            total: number;
+            /**
+             * Tracking
+             * @description 跟踪中原单数量
+             */
+            tracking: number;
+            /**
+             * Needs Evidence
+             * @description 需补证据原单数量
+             */
+            needs_evidence: number;
+            /**
+             * Reconciled
+             * @description 已核对原单数量
+             */
+            reconciled: number;
+            /**
+             * Possibly Sent
+             * @description 跟踪中且发送结果未知的原单数量
+             */
+            possibly_sent: number;
+            /**
+             * Refreshed At
+             * Format: date-time
+             * @description 摘要统计时间
+             */
+            refreshed_at: string;
+        };
+        /**
          * Output
          * @description 多输出按名称选择，信号仅允许 0 或 1。
          */
@@ -4313,7 +4370,7 @@ export interface components {
         };
         /**
          * SourceNode
-         * @description 选择外部策略；发布、计批及轮询规则由来源模块管理。
+         * @description 选择外部策略；发布、计批及轮询规则由选股来源管理。
          */
         SourceNode: {
             /**
@@ -11835,6 +11892,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_Order_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    order_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderSummary"];
                 };
             };
             /** @description 正文无法解析 */

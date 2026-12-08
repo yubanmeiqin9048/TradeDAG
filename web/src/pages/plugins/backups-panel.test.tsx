@@ -1,0 +1,161 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { App } from "@/App";
+import type { Backup, BackupEntry, Page, Restored } from "@/api/resources";
+import { toast } from "@/components/ui/toast";
+import { TooltipProvider } from "@/components/ui/tooltip";
+
+import { BackupsPanel } from "./backups-panel";
+
+afterEach(() => {
+  cleanup();
+  toast.clear();
+  window.location.hash = "";
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("备份只在进入、创建及手动刷新时读取，校验失败覆盖成功且重新挂载不保留结果", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-03T02:30:00Z"));
+  let reads = 0;
+  let verifies = 0;
+  const backup = { backup_id: "a".repeat(32), store_id: "store", format: "trading.workbench.backup/1" } satisfies Backup;
+  const entry = { ...backup, problem: null } satisfies BackupEntry;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      let data: unknown = [];
+      let status = 200;
+      if (path.endsWith("/backups")) {
+        if (options?.method === "POST") data = backup;
+        else {
+          reads += 1;
+          data = { items: [entry], total: 1, refreshed_at: new Date().toISOString() } satisfies Page<BackupEntry>;
+        }
+      } else if (path.endsWith("/verify")) {
+        verifies += 1;
+        status = verifies === 1 ? 200 : 422;
+        data = verifies === 1 ? backup : { code: "format_mismatch", message: "备份内容不完整" };
+      }
+      return new Response(JSON.stringify(data), { status });
+    }),
+  );
+
+  const panel = render(
+    <TooltipProvider>
+      <BackupsPanel />
+    </TooltipProvider>,
+  );
+  await act(async () => {});
+  expect(screen.getByText("未校验")).toBeInTheDocument();
+  expect(reads).toBe(1);
+
+  await act(async () => vi.advanceTimersByTime(30000));
+  expect(reads).toBe(1);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "刷新列表" }));
+    vi.advanceTimersByTime(1100);
+  });
+  expect(reads).toBe(2);
+
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "创建备份" })));
+  expect(reads).toBe(3);
+
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "校验" })));
+  expect(screen.getByText(/校验通过 ·/)).toBeInTheDocument();
+
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "校验" })));
+  expect(screen.getByText(/校验失败 ·/)).toBeInTheDocument();
+
+  panel.unmount();
+  render(
+    <TooltipProvider>
+      <BackupsPanel />
+    </TooltipProvider>,
+  );
+  await act(async () => {});
+  expect(screen.getByText("未校验")).toBeInTheDocument();
+  expect(reads).toBe(4);
+});
+
+it("隔离恢复通过弹窗执行，失败时不带幂等键，且旧链接 #/system 直接落到数据备份切页", async () => {
+  const backup: BackupEntry = {
+    backup_id: "b".repeat(32),
+    store_id: "store-99887766",
+    format: "trading.workbench.backup/1",
+    problem: null,
+  };
+  const restoreKeys: string[] = [];
+  const restoreDirs: string[] = [];
+  let restoreAttempts = 0;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/backups")) {
+        return new Response(
+          JSON.stringify({
+            items: [backup],
+            total: 1,
+            refreshed_at: "2026-12-05T02:00:00Z",
+          } satisfies Page<BackupEntry>),
+        );
+      }
+      if (path.endsWith("/restore") && options?.method === "POST") {
+        restoreAttempts += 1;
+        const headers = new Headers(options.headers);
+        restoreKeys.push(headers.get("Idempotency-Key") ?? "");
+        const body = JSON.parse(String(options.body));
+        restoreDirs.push(body.directory);
+        if (restoreAttempts === 1) {
+          return new Response(JSON.stringify({ code: "read_failed", message: "本机文件操作未完成" }), { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({
+            backup_id: backup.backup_id,
+            store_id: "store-99887766",
+            directory: body.directory,
+          } satisfies Restored),
+        );
+      }
+      if (path.endsWith("/plugins")) {
+        return new Response(
+          JSON.stringify({ plugins: [], capabilities: [], restart_required: false, directory_error: null }),
+        );
+      }
+      if (path.endsWith("/plans")) {
+        return new Response(JSON.stringify({ items: [], total: 0, refreshed_at: "2026-12-05T02:00:00Z" }));
+      }
+      return new Response(JSON.stringify([]));
+    }),
+  );
+
+  window.location.hash = "#/system";
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "隔离恢复" }));
+  expect(await screen.findByText("隔离恢复备份")).toBeInTheDocument();
+
+  const submitBtn = screen.getByRole("button", { name: "开始隔离恢复" });
+  expect(submitBtn).toBeDisabled();
+
+  const dirInput = screen.getByLabelText("目标空目录");
+  fireEvent.change(dirInput, { target: { value: "D:\\恢复\\2026-12-05" } });
+  expect(submitBtn).toBeEnabled();
+
+  fireEvent.click(submitBtn);
+  expect(await screen.findByText("本机文件操作未完成")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "开始隔离恢复" }));
+  await waitFor(() => expect(restoreAttempts).toBe(2));
+  expect(restoreKeys).toEqual(["", ""]);
+  expect(restoreDirs).toEqual(["D:\\恢复\\2026-12-05", "D:\\恢复\\2026-12-05"]);
+  expect((await screen.findAllByText("D:\\恢复\\2026-12-05")).length).toBeGreaterThanOrEqual(1);
+});

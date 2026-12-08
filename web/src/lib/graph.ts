@@ -475,3 +475,125 @@ export function validate(g: Graph): Issue[] {
   }
   return out;
 }
+
+const LAYOUT_X0 = 248;
+const LAYOUT_Y0 = 48;
+const LAYOUT_COL_GAP = 224;
+const LAYOUT_ROW_GAP = 88;
+const LAYOUT_GRID = 8;
+
+function snapGrid(value: number): number {
+  return Math.round(value / LAYOUT_GRID) * LAYOUT_GRID;
+}
+
+function baseStageColumn(kind: NodeKind): number {
+  if (kind === "trigger") return 0;
+  if (isStart(kind)) return 1;
+  if (isTerminal(kind)) return 3;
+  return 2;
+}
+
+/**
+ * DAG 拓扑分层一键自动排版：
+ * - 按 `trigger (0)` → `source / positions (1)` → 中间处理链路 `(2..k)` → `buy / sell (末列)` 从左到右分层；
+ * - 同列节点按上游父节点纵向重心排序，减少连线交叉，并统一对齐 8px 画布网格。
+ */
+export function autoLayoutGraph(g: Graph): Graph {
+  if (g.nodes.length === 0) return g;
+
+  const byId = new Map(g.nodes.map((n) => [n.node_id, n]));
+  const incoming = new Map<string, string[]>(g.nodes.map((n) => [n.node_id, []]));
+  const outgoing = new Map<string, string[]>(g.nodes.map((n) => [n.node_id, []]));
+
+  for (const e of g.edges) {
+    if (!byId.has(e.source_node_id) || !byId.has(e.target_node_id) || e.source_node_id === e.target_node_id) {
+      continue;
+    }
+    incoming.get(e.target_node_id)!.push(e.source_node_id);
+    outgoing.get(e.source_node_id)!.push(e.target_node_id);
+  }
+
+  const indeg = new Map([...incoming].map(([id, parents]) => [id, parents.length]));
+  const queue = g.nodes.filter((n) => (indeg.get(n.node_id) ?? 0) === 0).map((n) => n.node_id);
+  const depth = new Map<string, number>();
+
+  for (const n of g.nodes) {
+    depth.set(n.node_id, baseStageColumn(n.config.kind));
+  }
+
+  const visited = new Set<string>();
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    visited.add(id);
+    const d = depth.get(id) ?? 0;
+    for (const childId of outgoing.get(id) ?? []) {
+      const child = byId.get(childId)!;
+      const nextDepth = Math.max(depth.get(childId) ?? 0, d + 1, baseStageColumn(child.config.kind));
+      depth.set(childId, nextDepth);
+      const nextIndeg = (indeg.get(childId) ?? 1) - 1;
+      indeg.set(childId, nextIndeg);
+      if (nextIndeg === 0) queue.push(childId);
+    }
+  }
+
+  // 若草稿中暂时存在环，未入队节点按语义基础列兜底
+  for (const n of g.nodes) {
+    if (!visited.has(n.node_id) && !depth.has(n.node_id)) {
+      depth.set(n.node_id, baseStageColumn(n.config.kind));
+    }
+  }
+
+  // 将所有终点（buy/sell）统一对齐到最右侧或各自上游 + 1 的整洁收尾列
+  const maxNonTerminal = Math.max(
+    1,
+    ...g.nodes.filter((n) => !isTerminal(n.config.kind)).map((n) => depth.get(n.node_id) ?? 0),
+  );
+  for (const n of g.nodes) {
+    if (isTerminal(n.config.kind)) {
+      const parents = incoming.get(n.node_id) ?? [];
+      const parentMax = parents.length > 0 ? Math.max(...parents.map((p) => depth.get(p) ?? 1)) : maxNonTerminal;
+      depth.set(n.node_id, Math.max(parentMax + 1, maxNonTerminal + 1));
+    }
+  }
+
+  // 压缩空列编号为连续 0..C-1
+  const uniqueCols = [...new Set(depth.values())].sort((a, b) => a - b);
+  const colIndex = new Map(uniqueCols.map((c, idx) => [c, idx]));
+
+  const columns = new Map<number, DraftNode[]>();
+  for (const n of g.nodes) {
+    const col = colIndex.get(depth.get(n.node_id) ?? 0) ?? 0;
+    const list = columns.get(col) ?? [];
+    list.push(n);
+    columns.set(col, list);
+  }
+
+  const assignedY = new Map<string, number>();
+  const assignedX = new Map<string, number>();
+
+  for (const col of [...columns.keys()].sort((a, b) => a - b)) {
+    const bucket = columns.get(col)!;
+    bucket.sort((a, b) => {
+      const pa = (incoming.get(a.node_id) ?? []).map((id) => assignedY.get(id)).filter((v): v is number => v !== undefined);
+      const pb = (incoming.get(b.node_id) ?? []).map((id) => assignedY.get(id)).filter((v): v is number => v !== undefined);
+      const baryA = pa.length > 0 ? pa.reduce((s, v) => s + v, 0) / pa.length : a.y;
+      const baryB = pb.length > 0 ? pb.reduce((s, v) => s + v, 0) / pb.length : b.y;
+      if (baryA !== baryB) return baryA - baryB;
+      return a.y - b.y || a.x - b.x;
+    });
+
+    bucket.forEach((n, row) => {
+      assignedX.set(n.node_id, snapGrid(LAYOUT_X0 + col * LAYOUT_COL_GAP));
+      assignedY.set(n.node_id, snapGrid(LAYOUT_Y0 + row * LAYOUT_ROW_GAP));
+    });
+  }
+
+  return {
+    ...g,
+    nodes: g.nodes.map((n) => ({
+      ...n,
+      x: assignedX.get(n.node_id) ?? n.x,
+      y: assignedY.get(n.node_id) ?? n.y,
+    })),
+  };
+}

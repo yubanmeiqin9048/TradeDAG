@@ -1,0 +1,457 @@
+/**
+ * 公式库辅助模块：参数预设卡片、新增预设弹窗、工作流引用卡片与结构化报错横幅。
+ */
+import { ArrowUpRight, GitBranch, Plus, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+
+import { newCommandKey, type ApiError } from "@/api/client";
+import { api, type Definition, type InputSpec, type Preset, type Reference } from "@/api/resources";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Banner, ErrorBanner } from "@/components/ui/banner";
+import { Button } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
+import { Label as FormLabel } from "@/components/ui/label";
+import { NumberInput } from "@/components/ui/number-input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
+import { Tip } from "@/components/ui/tooltip";
+import { useAction } from "@/hooks/use-command";
+import { usePoll, type Poll } from "@/hooks/use-poll";
+import { shortId } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+export const PERIOD: Record<InputSpec["period"], string> = {
+  day: "日线",
+  "1m": "1 分钟",
+  "5m": "5 分钟",
+  "15m": "15 分钟",
+  "30m": "30 分钟",
+  "60m": "60 分钟",
+};
+
+export const ADJUST: Record<InputSpec["adjustment"], string> = {
+  none: "不复权",
+  forward: "前复权",
+  backward: "后复权",
+};
+
+export function Count({ n }: { n: number }) {
+  return (
+    <span className="inline-grid h-[17px] min-w-[18px] place-items-center rounded-[5px] border bg-overlay/5 px-1.5 font-mono text-2xs font-medium text-muted-foreground">
+      {n}
+    </span>
+  );
+}
+
+export function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
+  return (
+    <FormLabel className="flex min-w-0 flex-col gap-1 font-normal">
+      <span className="text-2xs text-faint">{label}</span>
+      {children}
+    </FormLabel>
+  );
+}
+
+export function FormulaErrorBanner({ error, className }: { error: ApiError | undefined; className?: string }) {
+  if (!error) return null;
+  if (error.problem.code === "commit_unknown") {
+    return <ErrorBanner error={error} className={className} />;
+  }
+  const where = [
+    error.problem.line && `第 ${error.problem.line} 行`,
+    error.problem.column && `第 ${error.problem.column} 列`,
+  ]
+    .filter(Boolean)
+    .join("");
+  return (
+    <Banner tone="fail" variant="inline" role="alert" className={className}>
+      {where ? `${where}：` : ""}
+      {error.problem.message}
+    </Banner>
+  );
+}
+
+export function PresetsCard({
+  def,
+  readOnly,
+  presets,
+  onApplyPreset,
+}: {
+  def: Definition;
+  readOnly: boolean;
+  presets: Poll<{ items: Preset[]; total: number; refreshed_at: string } | undefined>;
+  onApplyPreset: (preset: Preset) => void;
+}) {
+  const remove = useAction(api.deletePreset);
+  const [addOpen, setAddOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Preset | null>(null);
+  const list = presets.data?.items ?? [];
+  const canAdd = !readOnly && def.parameters.length > 0;
+
+  return (
+    <Card className="flex flex-col overflow-hidden">
+      <CardHeader
+        title={
+          <>
+            参数预设
+            <Count n={list.length} />
+          </>
+        }
+        hint="节点引用时可直接选用，也可一键填入试算"
+        aside={
+          canAdd && (
+            <Button size="sm" variant="secondary" onClick={() => setAddOpen(true)}>
+              <Plus />
+              新增预设
+            </Button>
+          )
+        }
+      />
+
+      <div className="flex-1">
+        {presets.loading && !presets.data ? (
+          <div className="space-y-2 p-4">
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-full" />
+          </div>
+        ) : presets.error && list.length === 0 ? (
+          <EmptyState
+            compact
+            tone="warn"
+            title="参数预设读取失败"
+            description={presets.error.problem.message}
+            action={
+              <Button size="sm" variant="secondary" onClick={() => void presets.refresh()}>
+                <RefreshCw />
+                重试
+              </Button>
+            }
+          />
+        ) : list.length > 0 ? (
+          <ul>
+            {list.map((p) => {
+              const entries = Object.entries(p.parameters as Record<string, unknown>);
+              return (
+                <li
+                  key={p.preset_id}
+                  className="flex items-center gap-2 border-b border-border-soft px-4 py-2.5 last:border-b-0"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-semibold text-foreground">{p.name}</div>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {entries.map(([k, v]) => (
+                        <span
+                          key={k}
+                          className="rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-muted-foreground"
+                        >
+                          <span className="text-syntax-parameter">{k}</span>={String(v)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-none items-center gap-1">
+                    <Tip content="将此预设参数填入上方试算区">
+                      <Button size="sm" variant="ghost" onClick={() => onApplyPreset(p)}>
+                        填入试算
+                      </Button>
+                    </Tip>
+                    {!readOnly && (
+                      <Tip content={`删除预设「${p.name}」`}>
+                        <button
+                          type="button"
+                          aria-label={`删除预设 ${p.name}`}
+                          disabled={remove.pending}
+                          onClick={() => setDeleteTarget(p)}
+                          className="grid size-7 place-items-center rounded-md text-faint transition-colors hover:bg-destructive/10 hover:text-fail-fg disabled:opacity-45"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </Tip>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <EmptyState
+            compact
+            icon={SlidersHorizontal}
+            title="尚无参数预设"
+            description={
+              readOnly
+                ? "已归档公式不可新增预设"
+                : !def.parameters.length
+                  ? "当前公式未定义外部参数，无需配置预设"
+                  : "把常用参数组合保存为预设，在工作流节点与试算中一键复用"
+            }
+            action={
+              canAdd && (
+                <Button size="sm" variant="secondary" onClick={() => setAddOpen(true)}>
+                  <Plus />
+                  新增预设
+                </Button>
+              )
+            }
+          />
+        )}
+      </div>
+
+      {remove.error && <ErrorBanner error={remove.error} className="mx-4 mb-3" />}
+
+      <AddPresetDialog
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        def={def}
+        onCreated={() => void presets.refresh()}
+      />
+
+      <ConfirmDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        tone="danger"
+        title={deleteTarget ? `删除参数预设「${deleteTarget.name}」？` : "删除参数预设"}
+        description="删除后节点仍保留已复制的参数值，但下拉列表中不再提供该预设。"
+        details={
+          deleteTarget && (
+            <div className="flex flex-wrap gap-1.5 font-mono">
+              {Object.entries(deleteTarget.parameters as Record<string, unknown>).map(([k, v]) => (
+                <span key={k} className="rounded bg-card px-1.5 py-0.5 text-foreground">
+                  {k}={String(v)}
+                </span>
+              ))}
+            </div>
+          )
+        }
+        confirmLabel="确认删除"
+        pending={remove.pending}
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          if (await remove.run(def.formula_id, deleteTarget.preset_id)) {
+            toast.success("已删除参数预设", deleteTarget.name);
+            void presets.refresh();
+          }
+        }}
+      />
+    </Card>
+  );
+}
+
+function AddPresetDialog({
+  open,
+  onOpenChange,
+  def,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  def: Definition;
+  onCreated: () => void;
+}) {
+  const save = useAction(api.savePreset);
+  const [presetId, setPresetId] = useState(() => newCommandKey());
+  const [name, setName] = useState("");
+  const [values, setValues] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    if (open) {
+      setPresetId(newCommandKey());
+      setName("");
+      setValues({});
+      save.reset();
+    }
+  }, [open, save.reset]);
+
+  const invalidParam = def.parameters.find((p) => {
+    const v = values[p.name] ?? p.default;
+    return v < p.minimum || v > p.maximum;
+  });
+  const disabledReason = !name.trim()
+    ? "请填写预设名称"
+    : invalidParam
+      ? `参数「${invalidParam.name}」需在 ${invalidParam.minimum}–${invalidParam.maximum} 范围内`
+      : null;
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !save.pending && onOpenChange(next)}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>新增参数预设</DialogTitle>
+          <DialogDescription>为「{def.name}」保存一组命名参数组合，供工作流节点与试算快捷选用。</DialogDescription>
+        </DialogHeader>
+
+        <form
+          className="space-y-4"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (disabledReason) return;
+            const parameters = Object.fromEntries(def.parameters.map((p) => [p.name, values[p.name] ?? p.default]));
+            const saved = await save.run({
+              preset_id: presetId,
+              formula_id: def.formula_id,
+              name: name.trim(),
+              parameters,
+            });
+            if (saved) {
+              toast.success("已新增参数预设", saved.name);
+              onCreated();
+              onOpenChange(false);
+            }
+          }}
+        >
+          <Field label="预设名称">
+            <Input
+              aria-label="预设名称"
+              placeholder="如 短线灵敏、中线稳健"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              autoFocus
+            />
+          </Field>
+
+          <div className="space-y-2">
+            <span className="text-2xs font-medium text-muted-foreground">参数取值</span>
+            <div className="grid grid-cols-2 gap-3 rounded-lg border border-border-soft bg-inset/40 p-3">
+              {def.parameters.map((p) => {
+                const v = values[p.name] ?? p.default;
+                const bad = v < p.minimum || v > p.maximum;
+                return (
+                  <Field
+                    key={p.name}
+                    label={
+                      <span className="flex items-center justify-between gap-1">
+                        <span className="font-mono font-medium text-syntax-parameter">{p.name}</span>
+                        <span className={cn("font-mono", bad ? "text-warn-fg" : "text-faint")}>
+                          {p.minimum}–{p.maximum}
+                        </span>
+                      </span>
+                    }
+                  >
+                    <NumberInput
+                      aria-label={`预设参数 ${p.name}`}
+                      integer={p.kind === "integer"}
+                      value={v}
+                      onChange={(nextVal) => setValues((prev) => ({ ...prev, [p.name]: nextVal }))}
+                    />
+                  </Field>
+                );
+              })}
+            </div>
+          </div>
+
+          {save.error && <ErrorBanner error={save.error} />}
+
+          <DialogFooter className="items-center justify-between gap-2">
+            <span className="min-w-0 truncate text-2xs text-warn-fg">{disabledReason ?? ""}</span>
+            <div className="flex flex-none items-center gap-2">
+              <Button variant="ghost" disabled={save.pending} onClick={() => onOpenChange(false)}>
+                取消
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={!!disabledReason}
+                pending={save.pending}
+                pendingText="保存中…"
+              >
+                {save.error ? "重试" : "保存预设"}
+              </Button>
+            </div>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function ReferencesCard({ formulaId }: { formulaId: string }) {
+  const refs = usePoll((s) => api.references(formulaId, { limit: 100 }, s), [formulaId], {
+    topics: ["formulas", "workflows"],
+  });
+  const workflows = usePoll((s) => api.workflows({ limit: 200 }, s), [], { topics: ["workflows"] });
+  const list: Reference[] = refs.data?.items ?? [];
+  const wfName = (id: string) => workflows.data?.items.find((w) => w.workflow_id === id)?.name ?? shortId(id, "W-");
+
+  return (
+    <Card className="flex flex-col overflow-hidden">
+      <CardHeader
+        title={
+          <>
+            工作流引用
+            <Count n={list.length} />
+          </>
+        }
+        hint="哪些工作流修订的节点正在使用此公式"
+      />
+      <div className="flex-1">
+        {refs.loading && !refs.data ? (
+          <div className="space-y-2 p-4">
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-full" />
+          </div>
+        ) : refs.error && list.length === 0 ? (
+          <EmptyState
+            compact
+            tone="warn"
+            title="引用列表读取失败"
+            description={refs.error.problem.message}
+            action={
+              <Button size="sm" variant="secondary" onClick={() => void refs.refresh()}>
+                <RefreshCw />
+                重试
+              </Button>
+            }
+          />
+        ) : list.length > 0 ? (
+          <ul>
+            {list.map((r, i) => (
+              <li
+                key={`${r.workflow_id}-${r.revision_id}-${r.node_id}-${i}`}
+                className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border-soft px-4 py-2.5 text-xs last:border-b-0"
+              >
+                <a
+                  href={`#/workflows/${r.workflow_id}`}
+                  className="inline-flex items-center gap-0.5 font-medium text-info hover:underline"
+                >
+                  {wfName(r.workflow_id)}
+                  <ArrowUpRight className="size-3" />
+                </a>
+                <Tip content={`修订 ${r.revision_id} · 节点 ${r.node_id}`}>
+                  <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-faint">
+                    {shortId(r.revision_id, "r-")} · {r.node_id}
+                  </span>
+                </Tip>
+                <div className="ml-auto flex items-center gap-1.5 text-2xs text-muted-foreground">
+                  <Badge tone={r.context === "candidate" ? "live" : "mute"}>
+                    {r.context === "candidate" ? "候选" : "持仓"}
+                  </Badge>
+                  <span className="font-mono">
+                    {r.use.outputs.join("、")} · {PERIOD[r.use.inputs.period]}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <EmptyState
+            compact
+            icon={GitBranch}
+            title="暂无工作流引用"
+            description="在工作流图编辑器的筛选或排序节点中选择此公式后，引用关系会显示在这里"
+          />
+        )}
+      </div>
+    </Card>
+  );
+}

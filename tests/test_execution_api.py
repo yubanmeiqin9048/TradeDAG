@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from contracts.execution import Batch, Fill, OrderEvidence
 from execution_rules.api import router
-from execution_rules.store import EVIDENCE
+from execution_rules.store import EVIDENCE, ORDERS
 from tests.test_execution import Scene
 
 
@@ -228,3 +228,67 @@ def test_pruning_ex_command_preserves_manual_evidence_protection(tmp_path: Path)
         rows = EVIDENCE.select(tx, order_id=order.order_id)
     assert rows == (manual, auto)
     assert scene.execution.reconcile_order(order.order_id, manual, key="k-manual").reconciliation == "reconciled"
+
+
+def test_order_summary_counts_by_reconciliation_and_possibly_sent(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "db")
+    p1, p2, p3 = scene.execution.plan_batch(
+        Batch(
+            "b-sum",
+            "w",
+            "r-sum",
+            (scene.intent("600001", "m1", 1), scene.intent("600002", "m2", 2), scene.intent("600003", "m3", 3)),
+        )
+    )
+    app = FastAPI()
+    app.state.execution = scene.execution
+    app.include_router(router)
+    with TestClient(app, base_url="http://test/api/workbench/") as client:
+        empty = client.get("orders/summary").json()
+        assert (
+            empty["total"],
+            empty["tracking"],
+            empty["needs_evidence"],
+            empty["reconciled"],
+            empty["possibly_sent"],
+        ) == (0, 0, 0, 0, 0)
+
+        o1 = scene.execution.confirm_plan(p1.plan_id)
+        o2 = scene.execution.confirm_plan(p2.plan_id)
+        o3 = scene.execution.confirm_plan(p3.plan_id)
+        now = scene.clock.now()
+        amount = p1.shares * p1.limit_price
+        scene.execution.reconcile_order(
+            o1.order_id,
+            OrderEvidence(
+                "ev-sum-1",
+                o1.order_id,
+                "ext-1",
+                now,
+                now.date(),
+                "交割单",
+                "filled",
+                p1.shares,
+                None,
+                (Fill("F1", o1.order_id, "ext-1", now.date(), p1.shares, amount),),
+                cumulative_amount=amount,
+            ),
+            key="k-sum-1",
+        )
+        scene.execution.reconcile_order(
+            o2.order_id,
+            OrderEvidence("ev-sum-2", o2.order_id, "ext-2", now, now.date(), "终端回执", "accepted", 0, None, ()),
+            key="k-sum-2",
+        )
+        with scene.db.write() as tx:
+            ORDERS.put(tx, o2.order_id, replace(ORDERS.get(tx, o2.order_id), send_state="possibly_sent"))
+        assert o3.reconciliation == "needs_evidence"
+
+        summary = client.get("orders/summary").json()
+        assert (
+            summary["total"],
+            summary["tracking"],
+            summary["needs_evidence"],
+            summary["reconciled"],
+            summary["possibly_sent"],
+        ) == (3, 1, 1, 1, 1)

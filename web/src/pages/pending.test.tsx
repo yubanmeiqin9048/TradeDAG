@@ -5,6 +5,8 @@ import { App } from "@/App";
 import { ApiError } from "@/api/client";
 import { api, type Order, type Plan, type Run, type ServiceStatus } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
+import { TooltipProvider } from "@/components/ui/tooltip";
+
 import { ExecutionPage } from "./execution";
 import { PendingPage } from "./pending";
 
@@ -45,55 +47,50 @@ const EXPIRED: Plan = {
 const page = <T,>(items: T[]) => ({ items, total: items.length, refreshed_at: EXPIRED.deadline });
 
 const BASIS = {
-  account_snapshot_id: "snapshot", snapshot_received_at: EXPIRED.deadline, checked_at: "2020-11-30T02:00:02+00:00",
-  activity_observed_at: EXPIRED.deadline, covered_from: "2020-11-29", covered_through: "2020-11-30", resource_revision: 1,
+  account_snapshot_id: "snapshot",
+  snapshot_received_at: EXPIRED.deadline,
+  checked_at: "2020-11-30T02:00:02+00:00",
+  activity_observed_at: EXPIRED.deadline,
+  covered_from: "2020-11-29",
+  covered_through: "2020-11-30",
+  resource_revision: 1,
 };
 
 const ORIGINAL: Order = {
-  order_id: "original-order", plan_id: WAITING.plan_id, external_order_id: "0082",
-  send_state: "terminal_received", acceptance: "accepted", termination: "open", cancel_state: "requested",
-  filled_shares: 0, filled_amount: "0", calculated_fee: "0", reconciliation: "tracking",
+  order_id: "original-order",
+  plan_id: WAITING.plan_id,
+  external_order_id: "0082",
+  send_state: "terminal_received",
+  acceptance: "accepted",
+  termination: "open",
+  cancel_state: "requested",
+  filled_shares: 0,
+  filled_amount: "0",
+  calculated_fee: "0",
+  reconciliation: "tracking",
 };
 
 const UNKNOWN_ORDER: Order = {
-  order_id: "unknown-order", plan_id: "plan-unknown", external_order_id: null,
-  send_state: "possibly_sent", acceptance: "unknown", termination: "open", cancel_state: "none",
-  filled_shares: 0, filled_amount: "0", calculated_fee: "0", reconciliation: "tracking",
+  order_id: "unknown-order",
+  plan_id: "plan-unknown",
+  external_order_id: null,
+  send_state: "possibly_sent",
+  acceptance: "unknown",
+  termination: "open",
+  cancel_state: "none",
+  filled_shares: 0,
+  filled_amount: "0",
+  calculated_fee: "0",
+  reconciliation: "tracking",
 };
 
-afterEach(() => {
-  cleanup();
-  toast.clear();
-  vi.restoreAllMocks();
-});
-
-it("从阻挡链接直接查看已离开队列的固定计划与可用资金", async () => {
-  window.location.hash = "#/pending/plans/expired-plan";
-  mockQueue([]);
-  vi.mocked(api.plan).mockResolvedValue(EXPIRED);
-  vi.spyOn(api, "planResources").mockResolvedValue({
-    plan_amount: "1000", account_available_cash: "100000", unit_available_cash: "60060", remaining_holding_quota: 2,
-    unit_sellable_shares: 0, account_sellable_shares: 0, account_baseline: BASIS, account_resource_issues: [],
-  });
-  render(<App />);
-  expect(await screen.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
-  for (const [label, value] of [["计划金额", "1,000.00"], ["账户推算可用现金", "100,000.00"], ["单元可用现金", "60,060.00"]]) {
-    expect((await screen.findByText(label)).parentElement).toHaveTextContent(value);
-  }
-});
-
-it("计划显示推算基准时间与现金证据的影响范围", async () => {
-  mockQueue([WAITING]);
-  vi.spyOn(api, "planResources").mockResolvedValue({
-    plan_amount: "1000", unit_available_cash: "60060", remaining_holding_quota: 2, unit_sellable_shares: 0,
-    account_available_cash: null, account_sellable_shares: 0, account_baseline: BASIS,
-    account_resource_issues: [{ scope: "cash", security: null, reason: "现金证据不可用" }],
-  });
-  render(<PendingPage />);
-  expect(await screen.findByText(/现金证据不可用/)).toBeInTheDocument();
-  expect(screen.getByText(/基准实测/)).toBeInTheDocument();
-  expect(screen.getByText(/活动覆盖.*2020-11-29.*2020-11-30/)).toBeInTheDocument();
-});
+function renderPending(planId?: string) {
+  return render(
+    <TooltipProvider>
+      <PendingPage planId={planId} />
+    </TooltipProvider>,
+  );
+}
 
 function mockQueue(
   plans: Plan[],
@@ -127,84 +124,152 @@ function mockQueue(
     if (q.plan_id) return page(all.filter((o) => o.plan_id === q.plan_id));
     return page(all);
   });
+  vi.spyOn(api, "orderSummary").mockImplementation(async () => {
+    const all = options?.orders ?? [];
+    return {
+      total: all.length,
+      tracking: all.filter((o) => o.reconciliation === "tracking").length,
+      needs_evidence: all.filter((o) => o.reconciliation === "needs_evidence").length,
+      reconciled: all.filter((o) => o.reconciliation === "reconciled").length,
+      possibly_sent: all.filter((o) => o.reconciliation === "tracking" && o.send_state === "possibly_sent").length,
+      refreshed_at: EXPIRED.deadline,
+    };
+  });
   vi.spyOn(api, "units").mockResolvedValue(page([]));
   vi.spyOn(api, "status").mockResolvedValue(options?.status ?? []);
-  vi.spyOn(api, "batch").mockResolvedValue({ batch_id: "batch", workflow_id: "wf", run_id: "run", intents: [], plan_seconds: 60 });
+  vi.spyOn(api, "batch").mockResolvedValue({
+    batch_id: "batch",
+    workflow_id: "wf",
+    run_id: "run",
+    intents: [],
+    plan_seconds: 60,
+  });
   vi.spyOn(api, "plan").mockImplementation(async (id) => plans.find((plan) => plan.plan_id === id)!);
 }
 
-it("等待账户证据和最近过期的计划均可查阅，但不能确认", async () => {
+afterEach(() => {
+  cleanup();
+  toast.clear();
+  window.location.hash = "";
+  vi.restoreAllMocks();
+});
+
+it("从阻挡链接直接查看已离开队列的固定计划与可用资金", async () => {
+  window.location.hash = "#/pending/plans/expired-plan";
+  mockQueue([]);
+  vi.mocked(api.plan).mockResolvedValue(EXPIRED);
+  vi.spyOn(api, "planResources").mockResolvedValue({
+    plan_amount: "1000",
+    account_available_cash: "100000",
+    unit_available_cash: "60060",
+    remaining_holding_quota: 2,
+    unit_sellable_shares: 0,
+    account_sellable_shares: 0,
+    account_baseline: BASIS,
+    account_resource_issues: [],
+  });
+  render(<App />);
+  expect(await screen.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
+  for (const [label, value] of [
+    ["计划金额", "1,000.00"],
+    ["账户推算可用现金", "100,000.00"],
+    ["单元可用现金", "60,060.00"],
+  ]) {
+    expect((await screen.findByText(label)).parentElement).toHaveTextContent(value);
+  }
+});
+
+it("计划显示推算基准时间与现金证据的影响范围", async () => {
+  mockQueue([WAITING]);
+  vi.spyOn(api, "planResources").mockResolvedValue({
+    plan_amount: "1000",
+    unit_available_cash: "60060",
+    remaining_holding_quota: 2,
+    unit_sellable_shares: 0,
+    account_available_cash: null,
+    account_sellable_shares: 0,
+    account_baseline: BASIS,
+    account_resource_issues: [{ scope: "cash", security: null, reason: "现金证据不可用" }],
+  });
+  renderPending();
+  expect(await screen.findByText(/现金证据不可用/)).toBeInTheDocument();
+  expect(screen.getByText(/基准实测/)).toBeInTheDocument();
+  expect(screen.getByText(/活动覆盖.*2020-11-29.*2020-11-30/)).toBeInTheDocument();
+});
+
+it("等待账户证据和最近失效计划均可从紧凑筛选条切换查阅，但不能确认", async () => {
   mockQueue([WAITING, EXPIRED]);
 
-  render(<PendingPage />);
+  renderPending();
 
-  const detail = within(screen.getByRole("complementary"));
+  const detail = within(await screen.findByRole("complementary"));
   expect(await detail.findByText(/等待有效账户证据，不能重复确认/)).toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
-  expect(closedList().queryByRole("row")).not.toBeInTheDocument();
-  fireEvent.click(closedList().getByRole("button", { name: "展开失效计划" }));
-  fireEvent.click(await closedList().findByRole("row", { name: /固定计划已过期/ }));
+
+  // 切换到「最近失效」筛选胶囊查阅失效计划
+  fireEvent.click(screen.getByRole("button", { name: /最近失效/ }));
+  fireEvent.click(await screen.findByRole("row", { name: /固定计划已过期/ }));
   expect(await detail.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
-  fireEvent.click(detail.getByRole("button", { name: "关闭详情" }));
-  expect(await detail.findByText(/等待有效账户证据，不能重复确认/)).toBeInTheDocument();
 });
 
-it("失效计划不计入待处理队列，队列为空时右栏显示运行条件", async () => {
+it("失效计划不计入待处理队列，空队列不再用重复运行条件表占用右侧栏位", async () => {
   mockQueue([EXPIRED]);
 
-  render(<PendingPage />);
+  renderPending();
 
-  expect(closedList().queryByRole("row")).not.toBeInTheDocument();
-  fireEvent.click(closedList().getByRole("button", { name: "展开失效计划" }));
-  expect(await closedList().findByRole("row", { name: /固定计划已过期/ })).toBeInTheDocument();
-  expect(screen.getByText("现在没有需要处理的事项")).toBeInTheDocument();
-  expect(within(screen.getByRole("complementary")).getByText("运行条件")).toBeInTheDocument();
+  expect(await screen.findByText("现在没有需要处理的事项")).toBeInTheDocument();
+  expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+  expect(screen.queryByText("运行条件")).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: /最近失效/ }));
+  expect(await screen.findByRole("row", { name: /固定计划已过期/ })).toBeInTheDocument();
 });
 
-function closedList() {
-  return within(screen.getByRole("region", { name: "最近失效计划" }));
-}
+it.each(["pending", "authorized"] as const)(
+  "取消 %s 计划经非阻塞确认弹窗后在最近失效视图与详情中保留原因",
+  async (status) => {
+    const plans: Plan[] = [{ ...WAITING, status }];
+    mockQueue(plans);
+    const cancel = vi.spyOn(api, "cancelPlan").mockImplementation(async () => {
+      plans[0] = { ...plans[0], status: "invalid", reason: "用户已取消计划" };
+      return plans[0];
+    });
+    const queue = renderPending();
+    const detail = within(await screen.findByRole("complementary"));
+    fireEvent.click(await detail.findByRole("button", { name: "取消计划" }));
 
-it.each(["pending", "authorized"] as const)("取消 %s 计划经非阻塞确认弹窗后列表和详情保留原因", async (status) => {
-  const plans: Plan[] = [{ ...WAITING, status }];
-  mockQueue(plans);
-  const cancel = vi.spyOn(api, "cancelPlan").mockImplementation(async () => {
-    plans[0] = { ...plans[0], status: "invalid", reason: "用户已取消计划" };
-    return plans[0];
-  });
-  const queue = render(<PendingPage />);
-  const detail = within(screen.getByRole("complementary"));
-  fireEvent.click(await detail.findByRole("button", { name: "取消计划" }));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    expect(dialog.getByText(WAITING.plan_id)).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: "保留计划" }));
+    expect(cancel).not.toHaveBeenCalled();
 
-  const dialog = within(await screen.findByRole("alertdialog"));
-  expect(dialog.getByText(WAITING.plan_id)).toBeInTheDocument();
-  fireEvent.click(dialog.getByRole("button", { name: "保留计划" }));
-  expect(cancel).not.toHaveBeenCalled();
+    fireEvent.click(detail.getByRole("button", { name: "取消计划" }));
+    const secondDialog = within(await screen.findByRole("alertdialog"));
+    fireEvent.click(secondDialog.getByRole("button", { name: "确认取消计划" }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith(WAITING.plan_id));
+    expect(await detail.findByText("失效原因：用户已取消计划")).toBeInTheDocument();
+    expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
+    expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
 
-  fireEvent.click(detail.getByRole("button", { name: "取消计划" }));
-  const secondDialog = within(await screen.findByRole("alertdialog"));
-  fireEvent.click(secondDialog.getByRole("button", { name: "确认取消计划" }));
-  await waitFor(() => expect(cancel).toHaveBeenCalledWith(WAITING.plan_id));
-  expect(await detail.findByText("失效原因：用户已取消计划")).toBeInTheDocument();
-  fireEvent.click(closedList().getByRole("button", { name: "展开失效计划" }));
-  expect(await closedList().findByRole("row", { name: /用户已取消计划/ })).toBeInTheDocument();
-  expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
-  expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
-  queue.unmount();
-  render(<PendingPage />);
-  fireEvent.click(closedList().getByRole("button", { name: "展开失效计划" }));
-  expect(await closedList().findByRole("row", { name: /用户已取消计划/ })).toBeInTheDocument();
-});
+    fireEvent.click(screen.getByRole("button", { name: /最近失效/ }));
+    expect(await screen.findByRole("row", { name: /用户已取消计划/ })).toBeInTheDocument();
+    queue.unmount();
+
+    renderPending();
+    fireEvent.click(await screen.findByRole("button", { name: /最近失效/ }));
+    expect(await screen.findByRole("row", { name: /用户已取消计划/ })).toBeInTheDocument();
+  },
+);
 
 it("发送胜出时显示原单状态并定位到对应委托，即使它不在列表当前页", async () => {
   mockQueue([WAITING]);
   vi.spyOn(api, "cancelPlan").mockRejectedValue(
     new ApiError(409, { code: "blocked", message: "已生成原单，请继续核对或申请撤单", order: ORIGINAL }),
   );
-  const queue = render(<PendingPage />);
-  const detail = within(screen.getByRole("complementary"));
+  const queue = renderPending();
+  const detail = within(await screen.findByRole("complementary"));
   fireEvent.click(await detail.findByRole("button", { name: "取消计划" }));
   const dialog = within(await screen.findByRole("alertdialog"));
   fireEvent.click(dialog.getByRole("button", { name: "确认取消计划" }));
@@ -218,18 +283,18 @@ it("发送胜出时显示原单状态并定位到对应委托，即使它不在�
   vi.spyOn(api, "fills").mockResolvedValue(page([]));
   vi.spyOn(api, "evidence").mockResolvedValue(page([]));
   window.location.hash = link.getAttribute("href")!;
-  try {
-    render(<ExecutionPage />);
-    expect(await screen.findByText(/券商编号 0082/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "按原身份查询" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "撤单" })).toBeDisabled();
-    expect(screen.getByText("已请求")).toBeInTheDocument();
-  } finally {
-    window.location.hash = "";
-  }
+  render(
+    <TooltipProvider>
+      <ExecutionPage />
+    </TooltipProvider>,
+  );
+  expect(await screen.findByText(/券商编号 0082/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "按原身份查询" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "撤单" })).toBeDisabled();
+  expect(screen.getByText("已请求")).toBeInTheDocument();
 });
 
-it("KPI 卡联动队列筛选，并支持按原身份查询结果未知原单", async () => {
+it("筛选胶囊联动队列、支持键盘上下键切换选中项，并支持按原身份查询结果未知原单", async () => {
   const pendingPlan: Plan = { ...WAITING, plan_id: "pending-plan", status: "pending", reason: null };
   mockQueue([pendingPlan], {
     orders: [UNKNOWN_ORDER],
@@ -241,51 +306,23 @@ it("KPI 卡联动队列筛选，并支持按原身份查询结果未知原单", 
     external_order_id: "9901",
   });
 
-  render(<PendingPage />);
+  renderPending();
 
-  // 有待办且终端受限时顶部提示受限服务横幅
   expect(await screen.findByText(/1 项运行条件受限/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /插件与接入/ })).toHaveAttribute("href", "#/plugins");
 
-  // 点击“结果未知”KPI 卡片筛选队列，右栏自动切换至结果未知原单
-  fireEvent.click(screen.getByRole("button", { name: /结果未知/ }));
-  const detail = within(screen.getByRole("complementary"));
+  // 键盘 ArrowDown 切换到第二行（结果未知原单）
+  fireEvent.keyDown(window, { key: "ArrowDown" });
+  const detail = within(await screen.findByRole("complementary"));
   expect(await detail.findByText(/原单可能已发送/)).toBeInTheDocument();
 
   fireEvent.click(detail.getByRole("button", { name: "按原身份查询" }));
   await waitFor(() => expect(queryOrder).toHaveBeenCalledWith(expect.any(String), UNKNOWN_ORDER.order_id));
   expect(await detail.findByText(/最新查询结果：已收到终端回报 · 券商编号 9901/)).toBeInTheDocument();
 
-  // 再次点击同一 KPI 取消筛选，恢复完整队列
-  fireEvent.click(screen.getByRole("button", { name: /结果未知/ }));
+  // 点击筛选胶囊再点击可取消筛选
+  const toolbar = within(screen.getByRole("toolbar", { name: "队列分类筛选" }));
+  fireEvent.click(toolbar.getByRole("button", { name: /结果未知/ }));
+  fireEvent.click(toolbar.getByRole("button", { name: /结果未知/ }));
   expect(await screen.findByRole("row", { name: /600000/ })).toBeInTheDocument();
-});
-
-it("空队列右栏支持就地重新检测运行条件", async () => {
-  const status: ServiceStatus[] = [
-    { service: "terminal", state: "available", reason: null, checked_at: EXPIRED.deadline },
-  ];
-  mockQueue([], { status });
-  const refresh = vi.spyOn(api, "refreshStatus").mockResolvedValue(status);
-
-  render(<PendingPage />);
-  const detail = within(screen.getByRole("complementary"));
-  fireEvent.click(await detail.findByRole("button", { name: "重新检测" }));
-  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-});
-
-it("空队列点击 KPI 筛选前后待处理队列卡片布局类保持不变", async () => {
-  mockQueue([]);
-  render(<PendingPage />);
-
-  const queue = await screen.findByRole("region", { name: "待处理队列" });
-  const beforeClass = queue.className;
-  expect(beforeClass).toContain("flex-1");
-  expect(beforeClass).toContain("min-h-[280px]");
-
-  fireEvent.click(screen.getByRole("button", { name: /待确认/ }));
-  expect(screen.getByRole("button", { name: "显示全部" })).toBeInTheDocument();
-  expect(queue.className).toBe(beforeClass);
-
-  fireEvent.click(screen.getByRole("button", { name: "显示全部" }));
-  expect(queue.className).toBe(beforeClass);
 });

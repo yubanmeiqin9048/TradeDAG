@@ -123,6 +123,20 @@ class Order:
 
 
 @dataclass(frozen=True)
+class OrderSummary:
+    """
+    原单按核对状态与发送结果未知项聚合的计数摘要，避免前端为渲染标签角标并发发起多次分页查询。
+    """
+
+    total: Annotated[int, Field(description="全部原单总数")]
+    tracking: Annotated[int, Field(description="跟踪中原单数量")]
+    needs_evidence: Annotated[int, Field(description="需补证据原单数量")]
+    reconciled: Annotated[int, Field(description="已核对原单数量")]
+    possibly_sent: Annotated[int, Field(description="跟踪中且发送结果未知的原单数量")]
+    refreshed_at: Annotated[datetime, Field(description="摘要统计时间")]
+
+
+@dataclass(frozen=True)
 class PlanCancellationConflict(Problem):
     """
     拒绝取消计划时的状态。已有原单时附上事务内读到的原单，以便按原身份继续核对。

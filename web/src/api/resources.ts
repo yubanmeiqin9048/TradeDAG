@@ -10,6 +10,7 @@ export type ServiceStatus = S["ServiceStatus"];
 export type PendingOverview = S["PendingOverview"];
 export type Plan = S["Plan"];
 export type Order = S["Order"];
+export type OrderSummary = S["OrderSummary"];
 export type Run = S["Run"];
 export type Unit = S["Unit"];
 export type Workflow = S["Workflow"];
@@ -99,6 +100,7 @@ export const api = {
     q: Paging & { plan_id?: string; unit_id?: string; reconciliation?: Order["reconciliation"] },
     signal?: AbortSignal,
   ) => get<Page<Order>>("/orders", q, signal),
+  orderSummary: (signal?: AbortSignal) => get<OrderSummary>("/orders/summary", undefined, signal),
   runs: (q: Paging & { status?: Run["status"] }, signal?: AbortSignal) => get<Page<Run>>("/runs", q, signal),
   workflows: (q: Paging, signal?: AbortSignal) => get<Page<Workflow>>("/workflows", q, signal),
   units: (q: Paging, signal?: AbortSignal) => get<Page<Unit>>("/units", q, signal),

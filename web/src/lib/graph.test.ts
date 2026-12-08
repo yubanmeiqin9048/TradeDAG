@@ -1,5 +1,6 @@
 // @vitest-environment node
 import {
+  autoLayoutGraph,
   blankGraph,
   defaultConfig,
   emptyUse,
@@ -234,3 +235,38 @@ it("来源节点必须同时具备 plugin_id 与 strategy_id", () => {
     node_id: "src",
   });
 });
+
+it("autoLayoutGraph 按拓扑数据流分层排列节点并对齐 8px 网格", () => {
+  const messy: Graph = {
+    nodes: [
+      { ...node("buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig), x: 10, y: 300 },
+      { ...node("flt", defaultConfig("filter")), x: 500, y: 15 },
+      { ...node("src1", { kind: "source", plugin_id: "g", strategy_id: "s1" }), x: 400, y: 200 },
+      { ...node("src2", { kind: "source", plugin_id: "g", strategy_id: "s2" }), x: 400, y: 50 },
+      { ...node("join", defaultConfig("set")), x: 120, y: 100 },
+      { ...node("trg", defaultConfig("trigger")), x: 800, y: 400 },
+    ],
+    edges: [
+      edge("trg", "src1", "start"),
+      edge("trg", "src2", "start"),
+      edge("src1", "join"),
+      edge("src2", "join"),
+      edge("join", "flt"),
+      edge("flt", "buy"),
+    ],
+  };
+
+  const laid = autoLayoutGraph(messy);
+  const byId = new Map(laid.nodes.map((n) => [n.node_id, n]));
+  expect(byId.get("trg")!.x).toBeLessThan(byId.get("src1")!.x);
+  expect(byId.get("src1")!.x).toBe(byId.get("src2")!.x);
+  expect(byId.get("src1")!.y).not.toBe(byId.get("src2")!.y);
+  expect(byId.get("src1")!.x).toBeLessThan(byId.get("join")!.x);
+  expect(byId.get("join")!.x).toBeLessThan(byId.get("flt")!.x);
+  expect(byId.get("flt")!.x).toBeLessThan(byId.get("buy")!.x);
+  for (const n of laid.nodes) {
+    expect(n.x % 8).toBe(0);
+    expect(n.y % 8).toBe(0);
+  }
+});
+

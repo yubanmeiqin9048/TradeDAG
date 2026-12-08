@@ -891,3 +891,113 @@ it("零字段插件磁盘配置损坏（invalid_config）时展示修复提示�
   await waitFor(() => expect(savedBodies).toEqual([{ values: {} }]));
   expect(await screen.findByText(/需要重启工作台后才会生效/)).toBeInTheDocument();
 });
+
+it("在插件页内一站式完成终端会话连接核验与插件详情就地能力启用，无需跳往其他页面", async () => {
+  let terminalCap: CapabilitySummaryView = {
+    capability_id: "terminal",
+    name: "终端接入",
+    api_version: 8,
+    selection: "single",
+    active_selection: ["xiadan"],
+    configured_selection: ["xiadan"],
+    restart_required: false,
+    plugin_state: "available",
+    service_state: "unknown",
+    checked_at: null,
+    reason: "请人工启动并登录终端，再点击连接",
+  };
+  let sourcesCap: CapabilitySummaryView = {
+    capability_id: "sources",
+    name: "选股来源",
+    api_version: 1,
+    selection: "multiple",
+    active_selection: [],
+    configured_selection: [],
+    restart_required: false,
+    plugin_state: "unselected",
+    service_state: "limited",
+    checked_at: null,
+    reason: "未选择选股来源插件",
+  };
+  let connects = 0;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/terminal/connect") && options?.method === "POST") {
+        connects += 1;
+        if (connects === 1) {
+          return new Response(JSON.stringify({ code: "read_failed", message: "未检测到已登录终端窗口" }), {
+            status: 503,
+          });
+        }
+        terminalCap = {
+          ...terminalCap,
+          service_state: "available",
+          checked_at: "2026-12-05T02:20:00Z",
+          reason: null,
+        };
+        return new Response(
+          JSON.stringify({
+            plugin_id: "xiadan",
+            plugin_name: "同花顺终端",
+            plugin_version: "8.0.0",
+            session_ready: true,
+            state: "available",
+            reason: "已连接",
+            checked_at: "2026-12-05T02:20:00Z",
+            restart_required: false,
+          }),
+        );
+      }
+      if (path.endsWith("/plugins/capabilities/sources") && options?.method === "PUT") {
+        const body = JSON.parse(String(options.body)) as { plugin_ids: string[] };
+        sourcesCap = { ...sourcesCap, configured_selection: body.plugin_ids, restart_required: true };
+        return new Response(JSON.stringify(sourcesCap));
+      }
+      if (path.endsWith("/plugins/xiadan/config") || path.endsWith("/plugins/alt_source/config")) {
+        return new Response(
+          JSON.stringify({
+            plugin_id: path.includes("xiadan") ? "xiadan" : "alt_source",
+            name: "测试配置",
+            fields: [],
+            values: {},
+            secrets: {},
+            restart_required: false,
+          } satisfies PluginConfigView),
+        );
+      }
+      if (path.endsWith("/plugins")) {
+        return new Response(
+          JSON.stringify({
+            plugins: [makeTerminalPlugin(), makeUnselectedPlugin()],
+            capabilities: [terminalCap, sourcesCap],
+            restart_required: sourcesCap.restart_required,
+            directory_error: null,
+          } satisfies PluginsOverview),
+        );
+      }
+      return new Response(JSON.stringify([]));
+    }),
+  );
+
+  renderPluginsPage();
+
+  const termSection = within(await screen.findByRole("region", { name: "终端接入能力选用" }));
+  expect(termSection.getByText("会话就绪")).toBeInTheDocument();
+
+  const connectBtn = termSection.getByRole("button", { name: "连接／重新连接" });
+  fireEvent.click(connectBtn);
+  expect(await termSection.findByText("未检测到已登录终端窗口")).toBeInTheDocument();
+
+  fireEvent.click(connectBtn);
+  await waitFor(() => expect(connects).toBe(2));
+  expect(await termSection.findByText("核验于 10:20:00")).toBeInTheDocument();
+
+  // 点击未选用插件并在右侧插件详情内直接一键启用该能力
+  fireEvent.click(screen.getByRole("button", { name: /备用选股插件/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "加入选股来源" }));
+  expect(await screen.findByRole("button", { name: "已保存选用（点击停用）" })).toBeInTheDocument();
+});
+

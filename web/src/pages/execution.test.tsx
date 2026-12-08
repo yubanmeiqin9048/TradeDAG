@@ -366,3 +366,25 @@ it("在右侧 Sheet 抽屉中补录券商证据，并在 commit_unknown 后沿�
   expect(submitted[1].body.fills[0].fill_id).toBe("000101");
   expect(submitted[1].body.cumulative_amount).toBe("30000.35");
 });
+
+it("首屏挂载仅发起 1 次 /orders 分页查询与 1 次 /orders/summary 计数查询", async () => {
+  const ordersSpy = vi.spyOn(api, "orders").mockResolvedValue(EMPTY_PAGE);
+  const summarySpy = vi.spyOn(api, "orderSummary").mockResolvedValue({
+    total: 5,
+    tracking: 2,
+    needs_evidence: 1,
+    reconciled: 2,
+    possibly_sent: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "units").mockResolvedValue(EMPTY_PAGE);
+
+  render(<ExecutionPage />);
+
+  expect(await screen.findByRole("tab", { name: /5\s*全部/ })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: /1\s*需补证据/ })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: /2\s*跟踪中/ })).toBeInTheDocument();
+  expect(ordersSpy).toHaveBeenCalledTimes(1);
+  expect(summarySpy).toHaveBeenCalledTimes(1);
+});
+

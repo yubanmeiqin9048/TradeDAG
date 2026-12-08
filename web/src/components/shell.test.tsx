@@ -3,9 +3,11 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
 import { api, type ServiceStatus } from "@/api/resources";
-import { Shell } from "@/components/shell";
+import { NAV, Shell } from "@/components/shell";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { LiveProvider } from "@/hooks/use-live";
+import { FakeEventSource, fakeEventSource } from "@/test/event-source";
 
 const CHECKED_AT = "2026-12-05T01:30:05+00:00";
 
@@ -55,86 +57,79 @@ afterEach(() => {
   cleanup();
   toast.clear();
   localStorage.clear();
+  FakeEventSource.instances.length = 0;
   document.documentElement.className = "";
   document.documentElement.style.colorScheme = "";
   vi.restoreAllMocks();
 });
 
-it("顶栏服务状态通过交互浮层展示完整原因、检查时刻，并支持就地检查与失败后重试", async () => {
-  mockShellApis({ status: DEGRADED_STATUS });
-  const refresh = vi
-    .spyOn(api, "refreshStatus")
-    .mockRejectedValueOnce(new ApiError(503, { code: "read_failed", message: "无法连接本机工作台，请检查后重试" }))
-    .mockResolvedValueOnce(HEALTHY_STATUS);
+it("导航收敛为 6 项，顶栏以单一聚合胶囊呈现 SSE 实时连接态与受限服务诊断，不再重复日历项", async () => {
+  mockShellApis({ status: DEGRADED_STATUS, pendingTotal: 3 });
 
   render(
     <TooltipProvider>
-      <Shell route="units">
-        <div>页面正文</div>
-      </Shell>
+      <LiveProvider source={fakeEventSource}>
+        <Shell route="units">
+          <div>页面正文</div>
+        </Shell>
+      </LiveProvider>
     </TooltipProvider>,
   );
 
-  const terminalBtn = await screen.findByRole("button", { name: "终端：受限" });
-  expect(terminalBtn).not.toHaveAttribute("title");
+  expect(NAV).toHaveLength(6);
+  const pulseBtn = await screen.findByRole("button", { name: "系统运行状态：3 项运行异常" });
+  fireEvent.click(pulseBtn);
 
-  fireEvent.click(terminalBtn);
-  const popover = within(await screen.findByRole("region", { name: "终端服务状态详情" }));
-  expect(popover.getByText("插件状态")).toBeInTheDocument();
-  expect(popover.getByText("插件已启动")).toBeInTheDocument();
-  expect(popover.getByText("终端未连接，无法提交新委托")).toBeInTheDocument();
-  expect(popover.getByText("12/05 09:30:05")).toBeInTheDocument();
-  expect(popover.getByRole("link", { name: /前往插件管理/ })).toHaveAttribute("href", "#/plugins");
+  const diag = within(await screen.findByRole("region", { name: "运行状态与实时连接诊断" }));
+  expect(diag.getByText(/事件流未建连/)).toBeInTheDocument();
+  expect(diag.getByText("终端未连接，无法提交新委托")).toBeInTheDocument();
+  expect(diag.getByText("插件已启动，但最近外部读取失败")).toBeInTheDocument();
+  expect(diag.queryByText("日历")).not.toBeInTheDocument();
+  expect(diag.getAllByRole("link", { name: /前往插件与接入/ })[0]).toHaveAttribute("href", "#/plugins");
+  // 当前已在交易单元页，不重复展示前往账户核对链接
+  expect(diag.queryByRole("link", { name: /前往账户核对/ })).not.toBeInTheDocument();
 
-  // 首次检查失败：浮层内联保留错误提示，按钮切换为「重试」
-  fireEvent.click(popover.getByRole("button", { name: "立即检查" }));
-  expect(await popover.findByText("无法连接本机工作台，请检查后重试")).toBeInTheDocument();
-  const retryBtn = popover.getByRole("button", { name: "重试" });
-
+  // SSE 连上且服务恢复正常后，顶栏切换为安静的「实时 · 运行正常」
   vi.mocked(api.status).mockResolvedValue(HEALTHY_STATUS);
-  fireEvent.click(retryBtn);
-  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
-  await waitFor(() => expect(screen.getByRole("button", { name: "终端：可用" })).toBeInTheDocument());
+  FakeEventSource.instances[0]?.emit("open");
+  fireEvent.click(diag.getByRole("button", { name: "重读" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "系统运行状态：实时 · 运行正常" })).toBeInTheDocument(),
+  );
 });
 
-it("插件页打开能力服务浮层时区分插件状态与外部状态且不重复展示插件管理链接", async () => {
-  mockShellApis({ status: DEGRADED_STATUS });
+it("侧栏支持手动折叠为纯图标轨并持久化到 localStorage，适配半屏盯盘", async () => {
+  mockShellApis({ pendingTotal: 2 });
 
-  render(
+  const { unmount } = render(
     <TooltipProvider>
-      <Shell route="plugins">
-        <div>插件页</div>
+      <Shell route="pending">
+        <div>待处理正文</div>
       </Shell>
     </TooltipProvider>,
   );
 
-  fireEvent.click(await screen.findByRole("button", { name: "行情：失败" }));
-  const detail = within(await screen.findByRole("region", { name: "行情服务状态详情" }));
-  expect(detail.getByText("插件已启动")).toBeInTheDocument();
-  expect(detail.getByText("插件已启动，但最近外部读取失败")).toBeInTheDocument();
-  expect(detail.getByText("当前位于插件页")).toBeInTheDocument();
-  expect(detail.queryByRole("link", { name: /前往插件管理/ })).not.toBeInTheDocument();
-});
+  const sidebar = await screen.findByRole("complementary", { name: "主导航侧栏" });
+  expect(sidebar).not.toHaveAttribute("data-collapsed");
 
-it("系统页打开内置服务浮层时不重复展示系统设置跳转链接", async () => {
-  mockShellApis({ status: DEGRADED_STATUS });
+  fireEvent.click(screen.getByRole("button", { name: "收起导航侧栏" }));
+  expect(sidebar).toHaveAttribute("data-collapsed", "true");
+  expect(localStorage.getItem("workbench.sidebar.collapsed")).toBe("1");
+  unmount();
 
   render(
     <TooltipProvider>
-      <Shell route="system">
-        <div>系统页</div>
+      <Shell route="pending">
+        <div>重新挂载</div>
       </Shell>
     </TooltipProvider>,
   );
-
-  fireEvent.click(await screen.findByRole("button", { name: "核对：失败" }));
-  const detail = within(await screen.findByRole("region", { name: "核对服务状态详情" }));
-  expect(detail.getByText("最近核对读取失败")).toBeInTheDocument();
-  expect(detail.getByText("当前位于系统页")).toBeInTheDocument();
-  expect(detail.queryByRole("link", { name: /前往系统设置/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("complementary", { name: "主导航侧栏" })).toHaveAttribute("data-collapsed", "true");
+  fireEvent.click(screen.getByRole("button", { name: "展开导航侧栏" }));
+  expect(screen.getByRole("complementary", { name: "主导航侧栏" })).not.toHaveAttribute("data-collapsed");
 });
 
-it("服务状态初次读取失败时通过浮层展示错误并支持重试恢复", async () => {
+it("服务状态初次读取失败时在统一诊断浮层内展示错误并支持重试恢复", async () => {
   const statusSpy = vi
     .spyOn(api, "status")
     .mockRejectedValueOnce(new ApiError(503, { code: "read_failed", message: "后端状态接口暂不可用" }))
@@ -149,11 +144,11 @@ it("服务状态初次读取失败时通过浮层展示错误并支持重试恢�
     </TooltipProvider>,
   );
 
-  fireEvent.click(await screen.findByRole("button", { name: "服务状态读取失败" }));
-  const panel = within(await screen.findByRole("region", { name: "服务状态读取失败" }));
+  fireEvent.click(await screen.findByRole("button", { name: "系统运行状态：状态读取失败" }));
+  const panel = within(await screen.findByRole("region", { name: "运行状态与实时连接诊断" }));
   expect(panel.getByText("后端状态接口暂不可用")).toBeInTheDocument();
 
   fireEvent.click(panel.getByRole("button", { name: "重试读取" }));
   await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(2));
-  expect(await screen.findByRole("button", { name: "选股来源：可用" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /系统运行状态：运行正常/ })).toBeInTheDocument();
 });

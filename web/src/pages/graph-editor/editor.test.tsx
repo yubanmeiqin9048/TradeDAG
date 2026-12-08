@@ -1,0 +1,107 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { api, type NodeType, type Revision, type Workflow } from "@/api/resources";
+import { toast } from "@/components/ui/toast";
+import { TooltipProvider } from "@/components/ui/tooltip";
+
+import { GraphEditor } from "./index";
+
+const NOW = "2026-12-05T01:00:00Z";
+
+const NODE_TYPES: NodeType[] = [
+  { kind: "trigger", name: "触发入口", input_types: [] },
+  { kind: "source", name: "选股来源", input_types: ["start"] },
+  { kind: "buy", name: "买入", input_types: ["candidate"] },
+];
+
+const WF: Workflow = {
+  workflow_id: "wf-1",
+  name: "早盘策略",
+  revision_id: "rev-1",
+  paused: true,
+  archived: false,
+  authorized: false,
+};
+
+const REV: Revision = {
+  workflow_id: "wf-1",
+  revision_id: "rev-1",
+  graph: {
+    nodes: [
+      {
+        node_id: "n-trg",
+        x: 600,
+        y: 300,
+        enabled: true,
+        config: {
+          kind: "trigger",
+          name: "手动入口",
+          schedule: { mode: "manual" },
+          run_seconds: 300,
+          result_seconds: 60,
+          plan_seconds: 60,
+        },
+      },
+      {
+        node_id: "n-src",
+        x: 80,
+        y: 80,
+        enabled: true,
+        config: { kind: "source", plugin_id: "gushi", strategy_id: "s1" },
+      },
+    ],
+    edges: [{ kind: "start", edge_id: "e-1", source_node_id: "n-trg", target_node_id: "n-src" }],
+  },
+};
+
+afterEach(() => {
+  cleanup();
+  toast.clear();
+  vi.restoreAllMocks();
+});
+
+it("支持自动排版、撤销/重做（Ctrl+Z/Ctrl+Y）与 Ctrl+S 快捷保存修订", async () => {
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "formulas").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "revisionImpact").mockResolvedValue([]);
+  const saveSpy = vi.spyOn(api, "saveRevision").mockImplementation(async (wid, body) => ({
+    workflow_id: wid,
+    revision_id: "rev-2",
+    graph: body.graph as unknown as Revision["graph"],
+    affected_entries: [],
+  }));
+
+  render(
+    <TooltipProvider>
+      <GraphEditor wf={WF} revision={REV} nodeTypes={NODE_TYPES} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+
+  expect(screen.getByRole("button", { name: "撤销" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "重做" })).toBeDisabled();
+
+  // 一键自动排版后进入未保存态且可撤销
+  fireEvent.click(screen.getByRole("button", { name: "自动排版" }));
+  expect(screen.getByText("未保存")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "撤销" })).toBeEnabled();
+
+  // Ctrl+Z 撤销自动排版，恢复为未修改底稿
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  expect(screen.queryByText("未保存")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "重做" })).toBeEnabled();
+
+  // Ctrl+Y 重做自动排版
+  fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+  expect(screen.getByText("未保存")).toBeInTheDocument();
+
+  // Ctrl+S 保存为新修订：提交排版后的合法图并清空撤销栈
+  fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+  const savedNodes = saveSpy.mock.calls[0][1].graph.nodes;
+  const trg = savedNodes.find((n) => n.node_id === "n-trg")!;
+  const src = savedNodes.find((n) => n.node_id === "n-src")!;
+  expect(trg.x).toBeLessThan(src.x);
+  expect(screen.getByRole("button", { name: "撤销" })).toBeDisabled();
+});

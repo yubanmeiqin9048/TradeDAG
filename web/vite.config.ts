@@ -19,6 +19,26 @@ export default defineConfig({
     outDir: "static",
     emptyOutDir: true,
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("node_modules")) {
+            if (id.includes("lucide-react")) return "icons";
+            if (id.includes("radix-ui") || id.includes("@radix-ui")) return "radix";
+            if (id.includes("react-dom") || id.includes("/react/") || id.includes("\\react\\")) return "react";
+          }
+          if (id.includes("/src/pages/workflows") || id.includes("\\src\\pages\\workflows") || id.includes("graph-editor")) {
+            return "workflows";
+          }
+          if (id.includes("/src/pages/formulas") || id.includes("\\src\\pages\\formulas")) {
+            return "formulas";
+          }
+          if (id.includes("/src/pages/units") || id.includes("\\src\\pages\\units")) {
+            return "units";
+          }
+        },
+      },
+    },
   },
   server: {
     port: 5173,

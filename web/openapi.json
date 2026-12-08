@@ -9192,6 +9192,98 @@
         }
       }
     },
+    "/api/workbench/orders/summary": {
+      "get": {
+        "tags": [
+          "P06"
+        ],
+        "summary": "Order Summary",
+        "description": "统计各核对状态及发送结果未知的原单计数，供执行与核对页单次读取筛选标签角标。",
+        "operationId": "order_summary",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/orders/{order_id}": {
       "get": {
         "tags": [
@@ -12866,6 +12958,52 @@
         "title": "OrderEvidence",
         "description": "一次可追查的原单证据。只有已证实的状态/成交可用于释放或记账，不接受费用补证。"
       },
+      "OrderSummary": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "全部原单总数"
+          },
+          "tracking": {
+            "type": "integer",
+            "title": "Tracking",
+            "description": "跟踪中原单数量"
+          },
+          "needs_evidence": {
+            "type": "integer",
+            "title": "Needs Evidence",
+            "description": "需补证据原单数量"
+          },
+          "reconciled": {
+            "type": "integer",
+            "title": "Reconciled",
+            "description": "已核对原单数量"
+          },
+          "possibly_sent": {
+            "type": "integer",
+            "title": "Possibly Sent",
+            "description": "跟踪中且发送结果未知的原单数量"
+          },
+          "refreshed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Refreshed At",
+            "description": "摘要统计时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "tracking",
+          "needs_evidence",
+          "reconciled",
+          "possibly_sent",
+          "refreshed_at"
+        ],
+        "title": "OrderSummary",
+        "description": "原单按核对状态与发送结果未知项聚合的计数摘要，避免前端为渲染标签角标并发发起多次分页查询。"
+      },
       "Output": {
         "properties": {
           "name": {
@@ -15917,7 +16055,7 @@
           "strategy_id"
         ],
         "title": "SourceNode",
-        "description": "选择外部策略；发布、计批及轮询规则由来源模块管理。"
+        "description": "选择外部策略；发布、计批及轮询规则由选股来源管理。"
       },
       "Stamp": {
         "properties": {

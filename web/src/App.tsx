@@ -9,12 +9,24 @@ import { FormulasPage } from "@/pages/formulas";
 import { PendingPage } from "@/pages/pending";
 import { Placeholder } from "@/pages/placeholder";
 import { PluginsPage } from "@/pages/plugins";
-import { SystemPage } from "@/pages/system";
 import { UnitsPage } from "@/pages/units";
 import { WorkflowsPage } from "@/pages/workflows";
 
 export function App() {
-  const { route, planId } = useRoute();
+  const {
+    route,
+    planId,
+    workflowId,
+    runId,
+    workflowEdit,
+    formulaId,
+    unitsTab,
+    unitId,
+    orderId,
+    pluginsTab,
+    pluginId,
+  } = useRoute();
+
   return (
     <TooltipProvider>
       <LiveProvider>
@@ -23,17 +35,15 @@ export function App() {
             {route === "pending" ? (
               <PendingPage key={planId} planId={planId} />
             ) : route === "plugins" ? (
-              <PluginsPage />
-            ) : route === "system" ? (
-              <SystemPage />
+              <PluginsPage tab={pluginsTab} pluginId={pluginId} />
             ) : route === "units" ? (
-              <UnitsPage />
+              <UnitsPage tab={unitsTab} unitId={unitId} />
             ) : route === "execution" ? (
-              <ExecutionPage />
+              <ExecutionPage orderId={orderId} />
             ) : route === "workflows" ? (
-              <WorkflowsPage />
+              <WorkflowsPage workflowId={workflowId} runId={runId} editing={workflowEdit} />
             ) : route === "formulas" ? (
-              <FormulasPage />
+              <FormulasPage formulaId={formulaId} />
             ) : (
               <Placeholder title={NAV.find((n) => n.id === route)?.label ?? ""} />
             )}

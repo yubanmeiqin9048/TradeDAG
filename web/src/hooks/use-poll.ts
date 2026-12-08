@@ -2,6 +2,7 @@
  * 数据读取与 SSE 实时刷新 Hook。
  * - 声明 topics 的查询由 SSE 变更事件驱动重读，连接可用时不轮询；连接不可用或上次读取失败时以统一 5 秒间隔低频兜底，且标签页隐藏时暂停计时。
  * - 未声明 topics 的静态/不可变查询默认不轮询（仅挂载、依赖变化或手动 refresh 时读取），除非显式传入 polling: true。
+ * - 区分首次挂载 `loading` 与后续重读 `refreshing`，且 `refresh()` 返回布尔 Promise 以驱动按钮手感反馈。
  * 读取失败保留上次数据并给出错误，不把失败显示为空集。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -32,7 +33,12 @@ export interface Poll<T> {
   data: T | undefined;
   error: ApiError | undefined;
   loading: boolean;
+  /** 首次加载完成后，后台或手动重读在途时为 true。 */
+  refreshing: boolean;
+  /** 立即触发一次重读（同步无返回值，可直接用作事件回调）。 */
   refresh: () => void;
+  /** 立即触发一次重读并返回本次（或合并后的补读）是否读取成功。 */
+  reload: () => Promise<boolean>;
   /** 推进请求纪元，使此前尚未返回的旧 GET 在到达时被丢弃。 */
   invalidate: () => void;
   /** 推进请求纪元并立即写入最新响应，避免迟到的旧 GET 覆盖已提交变更。 */
@@ -41,7 +47,7 @@ export interface Poll<T> {
 
 interface PollControl<T> {
   /** 立即重读；请求在途时合并为一次补读，不中断当前请求。 */
-  wake: () => void;
+  wake: () => Promise<boolean>;
   /** 推进请求纪元并解除旧在途请求的排队阻挡。 */
   invalidate: () => void;
   /** 推进请求纪元并写入最新权威状态。 */
@@ -64,6 +70,7 @@ export function usePoll<T>(
   const [data, setData] = useState<T>();
   const [error, setError] = useState<ApiError>();
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const loader = useRef(load);
   loader.current = load;
   const onRead = useRef(options?.onRead);
@@ -84,7 +91,10 @@ export function usePoll<T>(
 
   const control = useRef<PollControl<T> | undefined>(undefined);
 
-  const refresh = useCallback(() => control.current?.wake(), []);
+  const reload = useCallback(() => control.current?.wake() ?? Promise.resolve(false), []);
+  const refresh = useCallback(() => {
+    void control.current?.wake();
+  }, []);
   const invalidate = useCallback(() => control.current?.invalidate(), []);
   const commit = useCallback(
     (next: T | ((prev: T | undefined) => T | undefined)) => control.current?.commit(next),
@@ -94,11 +104,18 @@ export function usePoll<T>(
   useEffect(() => {
     const controller = new AbortController();
     let stopped = false;
+    let initial = true;
     let running = false;
     let queued = false;
     let failed = false;
     let epoch = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let activeWaiters: ((ok: boolean) => void)[] = [];
+    let queuedWaiters: ((ok: boolean) => void)[] = [];
+
+    function flushWaiters(list: ((ok: boolean) => void)[], ok: boolean) {
+      for (const resolve of list) resolve(ok);
+    }
 
     function clearTimer() {
       clearTimeout(timer);
@@ -110,53 +127,79 @@ export function usePoll<T>(
       if (stopped || !polling.current || isHidden()) return;
       // SSE 只通知变化，不重发上次通知；重读失败时仍需兜底重试，避免旧数据一直留在页面。
       if (!failed && subscribedRef.current && live.isConnected()) return;
-      timer = setTimeout(request, FALLBACK_POLL_MS);
+      timer = setTimeout(() => void request(), FALLBACK_POLL_MS);
     }
 
-    async function request() {
-      if (stopped) return;
+    async function request(): Promise<boolean> {
+      if (stopped) return false;
       clearTimer();
       if (running) {
         queued = true;
-        return;
+        return new Promise<boolean>((resolve) => {
+          queuedWaiters.push(resolve);
+        });
       }
       const token = ++epoch;
       running = true;
+      if (!initial) setRefreshing(true);
+      const waiters = queuedWaiters;
+      queuedWaiters = [];
+      activeWaiters = waiters;
+
+      let ok = false;
       try {
         const value = await loader.current(controller.signal);
-        if (stopped || token !== epoch) return;
+        if (stopped || token !== epoch) {
+          flushWaiters(waiters, false);
+          return false;
+        }
         failed = false;
+        ok = true;
         setData(value);
         setError(undefined);
         onRead.current?.();
       } catch (e) {
-        if (stopped || token !== epoch) return;
+        if (stopped || token !== epoch) {
+          flushWaiters(waiters, false);
+          return false;
+        }
         failed = true;
+        ok = false;
         if (!controller.signal.aborted) {
           setError(e instanceof ApiError ? e : new ApiError(0, { code: "read_failed", message: "读取失败" }));
         }
       } finally {
         if (token === epoch) {
           running = false;
+          initial = false;
+          flushWaiters(waiters, ok);
+          activeWaiters = [];
           if (!stopped) {
             setLoading(false);
             if (queued) {
               queued = false;
               void request();
             } else {
+              setRefreshing(false);
               schedule();
             }
           }
         }
       }
+      return ok;
     }
 
     control.current = {
-      wake: () => void request(),
+      wake: () => request(),
       invalidate: () => {
         epoch += 1;
         running = false;
         queued = false;
+        flushWaiters(activeWaiters, false);
+        flushWaiters(queuedWaiters, false);
+        activeWaiters = [];
+        queuedWaiters = [];
+        if (!stopped) setRefreshing(false);
         schedule();
       },
       commit: (next) => {
@@ -164,11 +207,17 @@ export function usePoll<T>(
         running = false;
         queued = false;
         failed = false;
+        initial = false;
+        flushWaiters(activeWaiters, true);
+        flushWaiters(queuedWaiters, true);
+        activeWaiters = [];
+        queuedWaiters = [];
         clearTimer();
         if (!stopped) {
           setData(next);
           setError(undefined);
           setLoading(false);
+          setRefreshing(false);
         }
       },
       onConnected: () => {
@@ -197,6 +246,10 @@ export function usePoll<T>(
       stopped = true;
       controller.abort();
       clearTimer();
+      flushWaiters(activeWaiters, false);
+      flushWaiters(queuedWaiters, false);
+      activeWaiters = [];
+      queuedWaiters = [];
       control.current = undefined;
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleVisibility);
@@ -211,7 +264,7 @@ export function usePoll<T>(
     if (!subscribed) return;
     const requested = topicsRef.current;
     if (!requested?.length) return;
-    return subscribe(requested, () => control.current?.wake());
+    return subscribe(requested, () => void control.current?.wake());
   }, [subscribe, subscribed, topicsKey]);
 
   // 连接状态只影响兜底轮询调度：可用时停表（失败态则立即补读），断开时补读一次并恢复 5 秒兜底。
@@ -224,10 +277,10 @@ export function usePoll<T>(
     if (live.connected) {
       control.current?.onConnected();
     } else if (wasConnected.current !== live.connected) {
-      control.current?.wake();
+      void control.current?.wake();
     }
     wasConnected.current = live.connected;
   }, [live.connected, subscribed]);
 
-  return { data, error, loading, refresh, invalidate, commit };
+  return { data, error, loading, refreshing, refresh, reload, invalidate, commit };
 }

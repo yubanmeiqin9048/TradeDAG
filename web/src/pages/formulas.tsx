@@ -1,90 +1,62 @@
 /**
- * 公式库：视口锁定双栏工作区；
- * 左栏独立滚动公式列表（带图标的分类切页导航、关键字检索、手动刷新与未保存切换保护），
- * 右栏独立滚动详情（公式文本编辑器与语法速查、参数与输出结构化配置、多输出试算工坊、参数预设与工作流引用），
- * 底部吸底保存操作坞（实时校验提示、跨工作流入口影响预览/回执与结果未知后重试）；
- * 归档、删除预设与放弃未保存修改均采用非阻塞 ConfirmDialog，新增预设使用 Dialog。
+ * 公式库工作区：
+ * - 左栏公式分类与搜索列表（带驻留反馈的 `RefreshButton` 与未保存切换保护）；
+ * - 右栏公式文本编辑器（支持从「语法速查」点击直接插入光标）、参数与输出识别、多输出试算、预设与引用；
+ * - 支持 `Ctrl+S` 快捷保存、`Ctrl+Enter` 快捷运行试算。
  */
 import {
   Archive,
-  ArrowUpRight,
   BookOpen,
   CheckCircle2,
   Code2,
   Copy,
   FileCode2,
-  FlaskConical,
-  GitBranch,
   Info,
   MoreHorizontal,
-  Play,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
-  SlidersHorizontal,
   Sparkles,
-  Trash2,
   X,
   type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { newCommandKey, type ApiError } from "@/api/client";
-import {
-  api,
-  type Definition,
-  type EntryImpact,
-  type InputSpec,
-  type Preset,
-  type Reference,
-  type TrialValue,
-} from "@/api/resources";
+import { newCommandKey } from "@/api/client";
+import { api, type Definition, type EntryImpact, type Preset } from "@/api/resources";
 import { EntryImpactPreview, EntryImpactSummary } from "@/components/entry-impact";
-import { FormulaEditor } from "@/components/formula-editor";
+import { FormulaEditor, type FormulaEditorHandle } from "@/components/formula-editor";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { CopyableId } from "@/components/ui/copy-button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
-import { Label as FormLabel } from "@/components/ui/label";
 import { NumberInput } from "@/components/ui/number-input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { RefreshButton } from "@/components/ui/refresh-button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
-import { usePoll, type Poll } from "@/hooks/use-poll";
-import { beijingTime, shortId } from "@/lib/format";
-import {
-  FIELD_GROUP_LABELS,
-  FIELDS,
-  FUNCTIONS,
-  KEYWORDS,
-  analyzeFormula,
-} from "@/lib/formula-language";
+import { usePoll } from "@/hooks/use-poll";
+import { shortId } from "@/lib/format";
+import { analyzeFormula } from "@/lib/formula-language";
 import { cn } from "@/lib/utils";
+
+import { Count, FormulaErrorBanner, PresetsCard, ReferencesCard } from "./formulas/presets-and-refs";
+import { SyntaxReferencePopover } from "./formulas/syntax-popover";
+import { TrialCard, type TrialCardHandle } from "./formulas/trial-card";
 
 type Param = Definition["parameters"][number];
 type Out = Definition["outputs"][number];
@@ -92,32 +64,13 @@ type FilterKey = "active" | "custom" | "builtin" | "archived";
 
 const FILTERS: FilterKey[] = ["active", "custom", "builtin", "archived"];
 
-const FILTER_META: Record<
-  FilterKey,
-  { label: string; icon: LucideIcon; accent: string; hint: string }
-> = {
+const FILTER_META: Record<FilterKey, { label: string; icon: LucideIcon; accent: string; hint: string }> = {
   active: { label: "可用", icon: Code2, accent: "text-info", hint: "全部可用公式（自定义与内置模板）" },
   custom: { label: "自定义", icon: Sparkles, accent: "text-ok-fg", hint: "可编辑文本、参数与预设" },
   builtin: { label: "内置", icon: BookOpen, accent: "text-muted-foreground", hint: "只读模板 · 可复制后改写" },
   archived: { label: "已归档", icon: Archive, accent: "text-faint", hint: "新修订不可再引用" },
 };
 
-const PERIOD: Record<InputSpec["period"], string> = {
-  day: "日线",
-  "1m": "1 分钟",
-  "5m": "5 分钟",
-  "15m": "15 分钟",
-  "30m": "30 分钟",
-  "60m": "60 分钟",
-};
-
-const ADJUST: Record<InputSpec["adjustment"], string> = {
-  none: "不复权",
-  forward: "前复权",
-  backward: "后复权",
-};
-
-/** 输出类型说明：在类型徽标与下拉框上以气泡提示呈现。 */
 const KIND_HINT: Record<Out["kind"], string> = {
   signal: "信号只取 0 或 1，可用于筛选节点判断条件",
   number: "数值可用于排序节点，也可用于比较阈值",
@@ -130,7 +83,6 @@ const KIND_USAGE: Record<Out["kind"], string> = {
 
 const isBuiltin = (d: Definition) => d.formula_id.startsWith("builtin-");
 
-/** 新建公式的示例：示范输出、参数、引用前文输出与信号输出，可直接改写。 */
 const SAMPLE = "{示例：均线金叉，可直接改写}\n快线:MA(C,FAST);\n慢线:MA(C,SLOW);\n金叉:CROSS(快线,慢线);";
 
 function blank(): Definition {
@@ -152,15 +104,8 @@ function blank(): Definition {
 }
 
 const NEW_PARAM: Omit<Param, "name"> = { kind: "integer", default: 1, minimum: 1, maximum: 10000 };
-/** 单表达式公式（末尾未命名表达式）在没有可沿用的输出名时使用的名称 */
 const BARE_OUTPUT = "结果";
 
-/**
- * 参数表跟随文本：仍被引用的保留设置，不再引用的移除，新出现的取曾用设置或默认整数参数。
- *
- * :param remembered: 按大写名索引的曾用设置，输入中途名称暂时消失后再出现时据此恢复
- * :return: 按文本首次出现顺序排列的参数表
- */
 export function syncParameters(text: string, current: readonly Param[], remembered: Map<string, Param>): Param[] {
   for (const p of current) if (p.name.trim()) remembered.set(p.name.trim().toUpperCase(), p);
   return analyzeFormula(text).parameters.map((name) => {
@@ -169,13 +114,6 @@ export function syncParameters(text: string, current: readonly Param[], remember
   });
 }
 
-/**
- * 输出表跟随文本中的 `名称:` 声明：已有输出保留类型，新声明默认为数值。
- * 文本只有末尾未命名表达式时按单表达式公式处理：沿用唯一的已有输出名，否则命名为「结果」。
- *
- * :param remembered: 按大写名索引的曾用设置
- * :return: 按声明顺序排列的输出表
- */
 export function syncOutputs(text: string, current: readonly Out[], remembered: Map<string, Out>): Out[] {
   for (const o of current) if (o.name.trim()) remembered.set(o.name.trim().toUpperCase(), o);
   const { outputs, bareExpression } = analyzeFormula(text);
@@ -187,16 +125,6 @@ export function syncOutputs(text: string, current: readonly Out[], remembered: M
   });
 }
 
-async function copyText(label: string, text: string) {
-  try {
-    await navigator.clipboard?.writeText(text);
-    toast.info(`已复制${label}`, text);
-  } catch {
-    toast.warn(`无法复制${label}`);
-  }
-}
-
-/** 返回公式定义缺少必填项或越界时的明确中文原因，用于底栏直出展示。 */
 function validationReason(d: Definition): string | null {
   if (!d.name.trim()) return "请先填写公式名称";
   if (!d.text.trim()) return "请先填写公式文本";
@@ -224,15 +152,19 @@ type PendingLeaveAction =
   | { kind: "new"; from?: Definition }
   | { kind: "cancel-new" };
 
-export function FormulasPage() {
+export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
   const formulas = usePoll((s) => api.formulas({ limit: 500 }, s), [], { topics: ["formulas"] });
   const [filter, setFilter] = useState<FilterKey>("active");
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string | undefined>(formulaId);
   const [draft, setDraft] = useState<Definition>();
   const [lastSaved, setLastSaved] = useState<Definition>();
   const [query, setQuery] = useState("");
   const [detailDirty, setDetailDirty] = useState(false);
   const [pendingLeave, setPendingLeave] = useState<PendingLeaveAction | null>(null);
+
+  useEffect(() => {
+    if (formulaId) setSelected(formulaId);
+  }, [formulaId]);
 
   const all = formulas.data?.items ?? [];
   const counts = useMemo(() => {
@@ -314,14 +246,14 @@ export function FormulasPage() {
   const initialLoading = formulas.loading && !formulas.data;
 
   return (
-    <div className="flex h-full min-h-[600px] flex-col gap-3 overflow-hidden px-6 py-5">
+    <div className="flex h-full min-h-[560px] flex-col gap-3 overflow-hidden px-5 py-4">
       {formulas.error && (
         <Banner
           tone="warn"
           variant="inline"
           role="alert"
           action={
-            <Button size="sm" variant="secondary" onClick={formulas.refresh}>
+            <Button size="sm" variant="secondary" onClick={() => void formulas.refresh()}>
               <RefreshCw />
               重试读取
             </Button>
@@ -331,9 +263,8 @@ export function FormulasPage() {
         </Banner>
       )}
 
-      {/* 视口锁定双栏：左栏独立滚动公式列表（顶部带图标分类导航），右栏独立滚动详情 + 吸底保存坞 */}
-      <div className="grid min-h-0 flex-1 grid-cols-[336px_minmax(0,1fr)] gap-4 overflow-hidden">
-        <Card className="flex h-full min-h-0 flex-col overflow-hidden">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto lg:grid-cols-[324px_minmax(0,1fr)] lg:overflow-hidden">
+        <Card className="flex min-h-[260px] flex-col overflow-hidden lg:h-full lg:min-h-0">
           <CardHeader
             title={
               <>
@@ -344,21 +275,12 @@ export function FormulasPage() {
             hint="筛选与排序节点按输出引用"
             aside={
               <div className="flex items-center gap-1.5">
-                {formulas.data && (
-                  <span className="font-mono text-2xs text-faint">
-                    读取于 {beijingTime(formulas.data.refreshed_at)}
-                  </span>
-                )}
-                <Tip content="刷新公式列表">
-                  <button
-                    type="button"
-                    aria-label="刷新公式列表"
-                    onClick={formulas.refresh}
-                    className="grid size-6 place-items-center rounded-md text-faint transition-colors hover:bg-overlay/5 hover:text-foreground"
-                  >
-                    <RefreshCw className="size-3.5" />
-                  </button>
-                </Tip>
+                <RefreshButton
+                  tip="刷新公式列表"
+                  aria-label="刷新公式列表"
+                  refreshing={formulas.refreshing}
+                  onRefresh={() => formulas.reload()}
+                />
                 <Button size="sm" variant="primary" onClick={() => guardLeave({ kind: "new" })}>
                   <Plus />
                   新建
@@ -369,16 +291,17 @@ export function FormulasPage() {
 
           <div className="flex-none border-b border-border-soft p-2">
             <Tabs value={filter} onValueChange={(next) => selectFilter(next as FilterKey)}>
-              <TabsList aria-label="公式分类筛选" className="grid w-full grid-cols-4 gap-1.5 rounded-none bg-transparent p-0">
+              <TabsList
+                aria-label="公式分类筛选"
+                className="grid w-full grid-cols-4 gap-1.5 rounded-none bg-transparent p-0"
+              >
                 {FILTERS.map((key) => {
                   const active = filter === key;
                   const count = counts[key];
                   const meta = FILTER_META[key];
                   const Icon = meta.icon;
                   const tipText =
-                    key === "active"
-                      ? `自定义 ${counts.custom} · 内置 ${counts.builtin}`
-                      : meta.hint;
+                    key === "active" ? `自定义 ${counts.custom} · 内置 ${counts.builtin}` : meta.hint;
                   return (
                     <Tip key={key} content={tipText}>
                       <TabsTrigger
@@ -395,7 +318,12 @@ export function FormulasPage() {
                             </span>
                           )}
                         </span>
-                        <span className={cn("text-[11px] leading-none", active ? "font-medium text-foreground" : "text-muted-foreground")}>
+                        <span
+                          className={cn(
+                            "text-[11px] leading-none",
+                            active ? "font-medium text-foreground" : "text-muted-foreground",
+                          )}
+                        >
                           {meta.label}
                         </span>
                       </TabsTrigger>
@@ -502,15 +430,16 @@ export function FormulasPage() {
                   })}
                 </ul>
 
-                {!draft && list.length === 0 && (
-                  formulas.error ? (
+                {!draft &&
+                  list.length === 0 &&
+                  (formulas.error ? (
                     <EmptyState
                       compact
                       tone="warn"
                       title="公式列表读取失败"
                       description={formulas.error.problem.message}
                       action={
-                        <Button size="sm" variant="secondary" onClick={formulas.refresh}>
+                        <Button size="sm" variant="secondary" onClick={() => void formulas.refresh()}>
                           <RefreshCw />
                           重试
                         </Button>
@@ -566,8 +495,7 @@ export function FormulasPage() {
                         </Button>
                       }
                     />
-                  )
-                )}
+                  ))}
               </>
             )}
           </div>
@@ -588,12 +516,12 @@ export function FormulasPage() {
               setLastSaved(d);
               setDraft(undefined);
               setSelected(d.formula_id);
-              formulas.refresh();
+              void formulas.refresh();
             }}
             onArchived={() => {
               setDetailDirty(false);
               setSelected(undefined);
-              formulas.refresh();
+              void formulas.refresh();
             }}
           />
         ) : (
@@ -614,7 +542,6 @@ export function FormulasPage() {
         )}
       </div>
 
-      {/* 切换公式或放弃新建时的未保存保护弹窗 */}
       <ConfirmDialog
         open={!!pendingLeave}
         onOpenChange={(open) => !open && setPendingLeave(null)}
@@ -667,6 +594,9 @@ function FormulaDetail({
   const [trialPresetFill, setTrialPresetFill] = useState<{ seq: number; values: Record<string, number> }>();
   const [lastCommand, setLastCommand] = useState<"validate" | "save">("save");
 
+  const editorRef = useRef<FormulaEditorHandle | null>(null);
+  const trialRef = useRef<TrialCardHandle | null>(null);
+
   const preview = useCallback(() => api.formulaImpact(def.formula_id), [def.formula_id]);
   const presets = usePoll(
     (s) => (isNew ? Promise.resolve(undefined) : api.presets(def.formula_id, { limit: 100 }, s)),
@@ -678,7 +608,6 @@ function FormulaDetail({
   const validate = useAction(api.validateFormula);
   const archive = useAction(api.archiveFormula);
 
-  // 只有指向公式文本的问题才在编辑器中定位；参数或字段问题的行列恒为 1:1，定位会误导。
   const commandError = lastCommand === "validate" ? (validate.error ?? save.error) : (save.error ?? validate.error);
   const problem = commandError?.problem;
   const textProblem = problem && !problem.parameter && !problem.field ? problem : null;
@@ -706,6 +635,34 @@ function FormulaDetail({
   const setOut = (i: number, patch: Partial<Out>) =>
     set({ outputs: d.outputs.map((o, j) => (j === i ? { ...o, ...patch } : o)) });
 
+  const executeSave = async () => {
+    if (readOnly || !complete || !dirty || save.pending) return;
+    validate.reset();
+    setLastCommand("save");
+    const saved = await save.run(d);
+    if (saved) {
+      setReceipt({ draft: snapshot, entries: saved.affected_entries });
+      toast.success("已保存公式", saved.definition.name);
+      onSaved(saved.definition);
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
+      const mod = event.ctrlKey || event.metaKey;
+      if (mod && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        void executeSave();
+      } else if (mod && event.key === "Enter") {
+        event.preventDefault();
+        trialRef.current?.runTrialIfValid();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
   const accentBar =
     isNew || dirty
       ? "bg-warn"
@@ -729,15 +686,13 @@ function FormulaDetail({
   };
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden">
-      {/* 独立滚动内容区 */}
-      <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+    <div className="flex min-h-0 min-w-0 flex-col gap-3 lg:h-full lg:overflow-hidden">
+      <div className="min-h-0 flex-1 lg:overflow-y-auto lg:pr-0.5">
         <div className="flex flex-col gap-4 pb-1">
-          {/* 主定义卡：标题、编号、公式文本、参数表与输出表 */}
           <Card className="overflow-hidden">
             <div aria-hidden className={cn("h-1 w-full", accentBar)} />
 
-            <div className="flex items-start gap-4 px-5 pt-4 pb-3.5">
+            <div className="flex flex-wrap items-start gap-4 px-5 pt-4 pb-3.5">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   {readOnly ? (
@@ -785,16 +740,11 @@ function FormulaDetail({
                 </div>
 
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-2xs text-faint">
-                  <Tip content={`完整编号：${d.formula_id}（点击复制）`}>
-                    <button
-                      type="button"
-                      onClick={() => copyText("公式编号", d.formula_id)}
-                      className="inline-flex items-center gap-1 rounded bg-inset px-1.5 py-0.5 font-mono text-muted-foreground transition-colors hover:bg-overlay/[.06] hover:text-foreground"
-                    >
-                      <span>{isBuiltin(d) ? d.formula_id : shortId(d.formula_id, "F-")}</span>
-                      <Copy className="size-3" />
-                    </button>
-                  </Tip>
+                  <CopyableId
+                    value={d.formula_id}
+                    label="公式编号"
+                    display={isBuiltin(d) ? d.formula_id : shortId(d.formula_id, "F-")}
+                  />
                   <span>·</span>
                   <span className="font-mono">{d.parameters.length} 个参数</span>
                   <span>·</span>
@@ -812,7 +762,10 @@ function FormulaDetail({
               </div>
 
               <div className="flex flex-none items-center gap-1.5">
-                <SyntaxReferencePopover />
+                <SyntaxReferencePopover
+                  readOnly={readOnly}
+                  onInsert={(snippet, caretDelta) => editorRef.current?.insertSnippet(snippet, caretDelta)}
+                />
                 {!isNew && (
                   <Button size="sm" variant="secondary" onClick={onCopy}>
                     <Copy />
@@ -822,21 +775,12 @@ function FormulaDetail({
                 {!isNew && !readOnly && (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button size="sm" variant="ghost" aria-label="更多操作" className="px-2">
+                      <Button size="icon" variant="ghost" aria-label="更多操作">
                         <MoreHorizontal />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => copyText("公式编号", d.formula_id)}>
-                        <Copy />
-                        复制完整编号
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        danger
-                        disabled={archive.pending}
-                        onSelect={() => setArchiveConfirmOpen(true)}
-                      >
+                      <DropdownMenuItem danger disabled={archive.pending} onSelect={() => setArchiveConfirmOpen(true)}>
                         <Archive />
                         归档公式
                       </DropdownMenuItem>
@@ -848,14 +792,11 @@ function FormulaDetail({
 
             {archive.error && <ErrorBanner error={archive.error} className="mx-5 mb-3" />}
 
-            {/* 公式文本编辑器 */}
             <div className="border-t px-5 py-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Label>公式文本</Label>
-                  <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-faint">
-                    {lineCount} 行
-                  </span>
+                  <SectionLabel>公式文本</SectionLabel>
+                  <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-faint">{lineCount} 行</span>
                   {analysis.diagnostics.length > 0 && (
                     <Badge tone="warn">{analysis.diagnostics.length} 处前端提示</Badge>
                   )}
@@ -863,12 +804,12 @@ function FormulaDetail({
                 {!readOnly && (
                   <span className="text-2xs text-faint">
                     <code className="font-mono text-syntax-output">名称:</code> 输出 ·{" "}
-                    <code className="font-mono text-syntax-variable">名称:=</code> 中间变量 ·{" "}
-                    <code className="font-mono">{"{…}"}</code> 注释 · 未声明标识符自动成为参数
+                    <code className="font-mono text-syntax-variable">名称:=</code> 中间变量 · 未声明标识符自动成为参数
                   </span>
                 )}
               </div>
               <FormulaEditor
+                editorRef={editorRef}
                 value={d.text}
                 onChange={(text) =>
                   set({
@@ -883,13 +824,11 @@ function FormulaDetail({
               />
             </div>
 
-            {/* 参数与输出配置区 */}
             <div className="grid grid-cols-1 gap-5 border-t px-5 py-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-              {/* 参数定义 */}
               <div className="min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <Label>参数</Label>
+                    <SectionLabel>参数</SectionLabel>
                     <Count n={d.parameters.length} />
                   </div>
                   <span className="text-2xs text-faint">由文本自动识别</span>
@@ -932,11 +871,10 @@ function FormulaDetail({
                 )}
               </div>
 
-              {/* 输出定义 */}
               <div className="min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <Label>输出</Label>
+                    <SectionLabel>输出</SectionLabel>
                     <Count n={d.outputs.length} />
                   </div>
                   <span className="text-2xs text-faint">由文本自动识别</span>
@@ -968,10 +906,8 @@ function FormulaDetail({
             </div>
           </Card>
 
-          {/* 试算工坊：支持多输出同时试算与一键套用预设 */}
-          <TrialCard def={d} presets={presetsList} presetFill={trialPresetFill} />
+          <TrialCard def={d} presets={presetsList} presetFill={trialPresetFill} trialRef={trialRef} />
 
-          {/* 参数预设与工作流引用：宽屏并排，紧凑浏览 */}
           {!isNew && (
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
               <PresetsCard
@@ -986,7 +922,6 @@ function FormulaDetail({
         </div>
       </div>
 
-      {/* 吸底保存坞：始终停留在视口底部，无需滚动找保存按钮 */}
       {(!readOnly || (savedDraft && receipt)) && (
         <Card className="flex-none overflow-hidden">
           {savedDraft && receipt && <EntryImpactSummary entries={receipt.entries} saved />}
@@ -1008,7 +943,7 @@ function FormulaDetail({
                   <span className="text-2xs font-medium text-warn-fg">{invalidReason}</span>
                 ) : dirty ? (
                   <span className="text-2xs text-muted-foreground">
-                    {isNew ? "新建公式草稿，校验或直接保存生效" : "公式已修改，保存后下一轮生效"}
+                    {isNew ? "新建公式草稿，校验或直接保存生效（Ctrl+S）" : "公式已修改，保存后下一轮生效（Ctrl+S）"}
                   </span>
                 ) : (
                   <span className="text-2xs text-faint">当前内容已与服务端一致</span>
@@ -1037,7 +972,9 @@ function FormulaDetail({
                 )}
                 <Button
                   variant="secondary"
-                  disabled={!complete || validate.pending}
+                  disabled={!complete}
+                  pending={validate.pending}
+                  pendingText="校验中…"
                   onClick={async () => {
                     setLastCommand("validate");
                     const r = await validate.run(d);
@@ -1047,31 +984,25 @@ function FormulaDetail({
                     }
                   }}
                 >
-                  {validate.pending ? "校验中…" : "校验"}
+                  校验
                 </Button>
-                <Button
-                  variant="primary"
-                  disabled={!complete || !dirty || save.pending}
-                  onClick={async () => {
-                    validate.reset();
-                    setLastCommand("save");
-                    const saved = await save.run(d);
-                    if (saved) {
-                      setReceipt({ draft: snapshot, entries: saved.affected_entries });
-                      toast.success("已保存公式", saved.definition.name);
-                      onSaved(saved.definition);
-                    }
-                  }}
-                >
-                  {save.pending ? "保存中…" : save.error ? "重试" : "保存公式"}
-                </Button>
+                <Tip content="保存公式（Ctrl+S）">
+                  <Button
+                    variant="primary"
+                    disabled={!complete || !dirty}
+                    pending={save.pending}
+                    pendingText="保存中…"
+                    onClick={() => void executeSave()}
+                  >
+                    {save.error ? "重试" : "保存公式"}
+                  </Button>
+                </Tip>
               </div>
             </div>
           )}
         </Card>
       )}
 
-      {/* 归档确认弹窗：替代原生 window.confirm */}
       <ConfirmDialog
         open={archiveConfirmOpen}
         onOpenChange={setArchiveConfirmOpen}
@@ -1086,9 +1017,7 @@ function FormulaDetail({
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-faint">包含输出</span>
-              <span className="font-mono text-foreground">
-                {def.outputs.map((o) => o.name).join("、") || "—"}
-              </span>
+              <span className="font-mono text-foreground">{def.outputs.map((o) => o.name).join("、") || "—"}</span>
             </div>
           </div>
         }
@@ -1105,149 +1034,6 @@ function FormulaDetail({
   );
 }
 
-/** 语法速查浮层：直接从 formula-language 词表展示全部函数、字段与逻辑关键字。 */
-function SyntaxReferencePopover() {
-  const [tab, setTab] = useState<"functions" | "fields" | "syntax">("functions");
-  const [search, setSearch] = useState("");
-  const kw = search.trim().toLowerCase();
-
-  const filteredFunctions = useMemo(
-    () =>
-      FUNCTIONS.filter(
-        (fn) => !kw || fn.name.toLowerCase().includes(kw) || fn.summary.toLowerCase().includes(kw),
-      ),
-    [kw],
-  );
-  const filteredFields = useMemo(
-    () =>
-      FIELDS.filter(
-        (f) => !kw || f.name.toLowerCase().includes(kw) || f.summary.toLowerCase().includes(kw),
-      ),
-    [kw],
-  );
-
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button size="sm" variant="ghost">
-          <BookOpen />
-          语法速查
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="flex max-h-[420px] w-[420px] flex-col">
-        <div className="flex items-center justify-between gap-2 border-b border-border-soft px-3.5 py-2.5">
-          <span className="text-xs font-semibold text-foreground">通达信公式子集速查</span>
-          <Tabs value={tab} onValueChange={(next) => setTab(next as typeof tab)}>
-            <TabsList aria-label="语法速查分类" className="gap-1 bg-transparent p-0">
-              {(
-                [
-                  ["functions", `函数 ${FUNCTIONS.length}`],
-                  ["fields", `字段 ${FIELDS.length}`],
-                  ["syntax", "语法"],
-                ] as const
-              ).map(([k, label]) => (
-                <TabsTrigger
-                  key={k}
-                  value={k}
-                  className="rounded px-2 py-0.5 text-2xs data-[state=active]:bg-secondary data-[state=active]:ring-input"
-                >
-                  {label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-        </div>
-
-        {tab !== "syntax" && (
-          <div className="border-b border-border-soft p-2">
-            <div className="relative">
-              <Search
-                aria-hidden
-                className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
-              />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={tab === "functions" ? "搜索函数名或用途" : "搜索行情/持仓字段"}
-                aria-label="搜索语法速查"
-                className="h-7 bg-inset/60 pl-8 text-2xs"
-              />
-            </div>
-          </div>
-        )}
-
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
-          {tab === "functions" ? (
-            filteredFunctions.length ? (
-              <ul className="space-y-1">
-                {filteredFunctions.map((fn) => (
-                  <li key={fn.name} className="rounded-md px-2.5 py-1.5 hover:bg-overlay/[.03]">
-                    <div className="font-mono text-xs">
-                      <span className="font-semibold text-syntax-function">{fn.name}</span>
-                      <span className="text-muted-foreground">({fn.params.join(", ")})</span>
-                    </div>
-                    <p className="mt-0.5 text-xs text-faint">{fn.summary}</p>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="py-6 text-center text-2xs text-faint">没有匹配的函数</p>
-            )
-          ) : tab === "fields" ? (
-            filteredFields.length ? (
-              <ul className="space-y-1">
-                {filteredFields.map((f) => (
-                  <li key={f.name} className="flex items-start justify-between gap-2 rounded-md px-2.5 py-1.5 hover:bg-overlay/[.03]">
-                    <div className="min-w-0">
-                      <span className="font-mono text-xs font-semibold text-syntax-field">{f.name}</span>
-                      <p className="mt-0.5 text-xs text-faint">{f.summary}</p>
-                    </div>
-                    <Badge className="flex-none">{FIELD_GROUP_LABELS[f.group]}</Badge>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="py-6 text-center text-2xs text-faint">没有匹配的字段</p>
-            )
-          ) : (
-            <div className="space-y-3 p-1.5 text-2xs leading-relaxed text-body">
-              <div>
-                <p className="font-semibold text-foreground">语句声明</p>
-                <ul className="mt-1 space-y-1 text-muted-foreground">
-                  <li>
-                    <code className="font-mono text-syntax-output">名称:表达式;</code> — 声明输出，可在节点中引用。
-                  </li>
-                  <li>
-                    <code className="font-mono text-syntax-variable">名称:=表达式;</code> — 声明中间变量，不作为输出暴露。
-                  </li>
-                  <li>
-                    <code className="font-mono">{"{注释内容}"}</code> — 花括号包裹注释，忽略执行。
-                  </li>
-                  <li>末尾单行未命名表达式视为单输出公式。</li>
-                </ul>
-              </div>
-              <div>
-                <p className="font-semibold text-foreground">逻辑与比较</p>
-                <div className="mt-1 flex flex-wrap gap-1.5">
-                  {KEYWORDS.map((k) => (
-                    <span key={k.name} className="rounded bg-inset px-2 py-0.5 font-mono">
-                      <span className="font-semibold text-syntax-keyword">{k.name}</span> {k.summary}
-                    </span>
-                  ))}
-                  <span className="rounded bg-inset px-2 py-0.5 font-mono text-muted-foreground">
-                    {"> < = <> >= <="}
-                  </span>
-                </div>
-              </div>
-              <p className="text-faint">提示：编辑器内按 Ctrl+空格 可触发完整补全，悬停或输入函数括号时底部显示签名提示。</p>
-            </div>
-          )}
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 function ParamRow({
   p,
   readOnly,
@@ -1257,7 +1043,6 @@ function ParamRow({
   readOnly: boolean;
   onChange: (patch: Partial<Param>) => void;
 }) {
-  // 只读时显示纯文本：禁用态输入框透明度过低，读不清。
   if (readOnly)
     return (
       <>
@@ -1359,727 +1144,6 @@ function OutRow({
   );
 }
 
-/** 交互式试算工坊：支持单选或多选输出、快速套用已存预设，结果区按输出分卡片直观呈现。 */
-function TrialCard({
-  def,
-  presets,
-  presetFill,
-}: {
-  def: Definition;
-  presets: Preset[];
-  presetFill?: { seq: number; values: Record<string, number> };
-}) {
-  const [selectedOutputs, setSelectedOutputs] = useState<string[]>(() => def.outputs.map((o) => o.name));
-  const [market, setMarket] = useState<"SH" | "SZ">("SH");
-  const [code, setCode] = useState("");
-  const [inputs, setInputs] = useState<InputSpec>({
-    period: "day",
-    adjustment: "none",
-    include_in_progress: false,
-    window: 120,
-  });
-  const [params, setParams] = useState<Record<string, number>>({});
-  const [result, setResult] = useState<{
-    subject: string;
-    period: InputSpec["period"];
-    adjustment: InputSpec["adjustment"];
-    window: number;
-    value: TrialValue;
-  }>();
-  const trial = useAction(api.trialFormula);
-
-  useEffect(() => {
-    if (presetFill) setParams(presetFill.values);
-  }, [presetFill]);
-
-  const allOutputNames = def.outputs.map((o) => o.name).filter((n) => n.trim() !== "");
-  const activeOutputs = useMemo(() => {
-    const validSet = new Set(allOutputNames);
-    const kept = selectedOutputs.filter((n) => validSet.has(n));
-    return kept.length > 0 ? kept : allOutputNames;
-  }, [allOutputNames, selectedOutputs]);
-
-  const hasCustomParams = Object.keys(params).length > 0;
-  const trialDisabledReason = !/^\d{6}$/.test(code)
-    ? "填写 6 位证券代码后试算"
-    : activeOutputs.length === 0
-      ? "公式至少需要一个输出才可试算"
-      : inputs.window < 1
-        ? "窗口根数需不少于 1"
-        : null;
-  const valid = trialDisabledReason === null;
-
-  return (
-    <Card className="overflow-hidden">
-      <CardHeader
-        title={
-          <span className="inline-flex items-center gap-1.5">
-            <FlaskConical aria-hidden className="size-3.5 text-info" />
-            试算
-          </span>
-        }
-        hint="用当前编辑内容（未保存也可）对一只证券试算，不影响任何工作流"
-      />
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const parameters = Object.fromEntries(def.parameters.map((p) => [p.name, params[p.name] ?? p.default]));
-          const r = await trial.run({
-            definition: def,
-            use: { formula_id: def.formula_id, outputs: activeOutputs, parameters, inputs },
-            subject: { market, code },
-          });
-          if (r) {
-            setResult({
-              subject: `${market}${code}`,
-              period: inputs.period,
-              adjustment: inputs.adjustment,
-              window: inputs.window,
-              value: r,
-            });
-          }
-        }}
-      >
-        <div className="flex flex-col gap-3.5 px-5 py-3.5">
-          {/* 证券与行情口径 */}
-          <div className="flex flex-wrap items-end gap-x-3 gap-y-2.5">
-            <Field label="证券">
-              <span className="flex w-44">
-                <Select value={market} onValueChange={(next) => setMarket(next as "SH" | "SZ")}>
-                  <SelectTrigger aria-label="交易所" className="w-[62px] flex-none rounded-r-none border-r-0 px-2">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem value="SH">SH</SelectItem>
-                      <SelectItem value="SZ">SZ</SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <Input
-                  aria-label="试算证券代码"
-                  className="min-w-0 flex-1 rounded-l-none font-mono"
-                  placeholder="600519"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value.trim())}
-                />
-              </span>
-            </Field>
-            <Field label="周期">
-              <Select
-                value={inputs.period}
-                onValueChange={(next) => setInputs({ ...inputs, period: next as InputSpec["period"] })}
-              >
-                <SelectTrigger aria-label="试算周期" className="w-24">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {(Object.keys(PERIOD) as InputSpec["period"][]).map((k) => (
-                      <SelectItem key={k} value={k}>
-                        {PERIOD[k]}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field label="复权">
-              <Select
-                value={inputs.adjustment}
-                onValueChange={(next) => setInputs({ ...inputs, adjustment: next as InputSpec["adjustment"] })}
-              >
-                <SelectTrigger aria-label="试算复权" className="w-24">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {(Object.keys(ADJUST) as InputSpec["adjustment"][]).map((k) => (
-                      <SelectItem key={k} value={k}>
-                        {ADJUST[k]}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field label="窗口（根）">
-              <span className="w-20">
-                <NumberInput
-                  aria-label="试算窗口"
-                  integer
-                  value={inputs.window}
-                  onChange={(v) => setInputs({ ...inputs, window: v })}
-                />
-              </span>
-            </Field>
-            <FormLabel className="flex h-8 cursor-pointer items-center gap-2 text-2xs font-normal text-muted-foreground">
-              <Checkbox
-                className="size-3.5"
-                checked={inputs.include_in_progress}
-                onCheckedChange={(v) => setInputs({ ...inputs, include_in_progress: v === true })}
-              />
-              含未完成的当前 K 线
-            </FormLabel>
-          </div>
-
-          {/* 输出勾选芯片 */}
-          {allOutputNames.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-border-soft pt-3">
-              <span className="mr-1 text-2xs text-faint">试算输出</span>
-              <ToggleGroup
-                type="multiple"
-                aria-label="试算输出选择"
-                value={activeOutputs}
-                onValueChange={(next) => {
-                  if (next.length > 0) {
-                    setSelectedOutputs(allOutputNames.filter((n) => next.includes(n)));
-                  }
-                }}
-                className="flex flex-wrap items-center gap-1.5 rounded-none bg-transparent p-0"
-              >
-                {def.outputs.map((o) => {
-                  if (!o.name.trim()) return null;
-                  return (
-                    <ToggleGroupItem
-                      key={o.name}
-                      value={o.name}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-soft bg-inset/50 px-2.5 text-2xs data-[state=on]:border-primary/45 data-[state=on]:bg-primary/10 data-[state=on]:font-medium data-[state=on]:text-foreground data-[state=on]:ring-0"
-                    >
-                      <span className="font-mono">{o.name}</span>
-                      <span className={cn("text-2xs", o.kind === "signal" ? "text-info" : "text-faint")}>
-                        {o.kind === "signal" ? "信号" : "数值"}
-                      </span>
-                    </ToggleGroupItem>
-                  );
-                })}
-              </ToggleGroup>
-              {allOutputNames.length > 1 && activeOutputs.length < allOutputNames.length && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedOutputs(allOutputNames)}
-                  className="ml-1 text-2xs text-info hover:underline"
-                >
-                  全选
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* 试算参数与快捷预设套用 */}
-          {def.parameters.length > 0 && (
-            <div className="flex flex-col gap-2.5 border-t border-border-soft pt-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-2xs text-faint">试算参数</span>
-                  {presets.length > 0 && (
-                    <>
-                      <span className="text-2xs text-faint">· 套用预设：</span>
-                      {presets.map((p) => (
-                        <button
-                          key={p.preset_id}
-                          type="button"
-                          onClick={() => {
-                            const next: Record<string, number> = {};
-                            for (const [k, v] of Object.entries(p.parameters as Record<string, unknown>)) {
-                              if (typeof v === "number") next[k] = v;
-                            }
-                            setParams(next);
-                          }}
-                          className="rounded-md border border-border-soft bg-inset px-2 py-0.5 text-2xs text-body transition-colors hover:border-primary/40 hover:bg-primary/8"
-                        >
-                          {p.name}
-                        </button>
-                      ))}
-                    </>
-                  )}
-                </div>
-                {hasCustomParams && (
-                  <button
-                    type="button"
-                    onClick={() => setParams({})}
-                    className="text-2xs text-muted-foreground hover:text-foreground"
-                  >
-                    重置为默认值
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-wrap items-end gap-x-3 gap-y-2.5">
-                {def.parameters.map((p) => (
-                  <Field
-                    key={p.name}
-                    label={
-                      <>
-                        <span className="font-mono text-syntax-parameter">{p.name || "?"}</span>
-                        <span className="ml-1.5 text-faint">
-                          {p.minimum}–{p.maximum}
-                        </span>
-                      </>
-                    }
-                  >
-                    <span className="w-24">
-                      <NumberInput
-                        aria-label={`试算参数 ${p.name}`}
-                        integer={p.kind === "integer"}
-                        value={params[p.name] ?? p.default}
-                        onChange={(v) => setParams({ ...params, [p.name]: v })}
-                      />
-                    </span>
-                  </Field>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* 试算结果与触发底栏 */}
-        <div className="flex flex-wrap items-center gap-3 border-t border-border-soft bg-inset/35 px-5 py-3">
-          <div className="min-w-0 flex-1">
-            {trial.error ? (
-              <FormulaErrorBanner error={trial.error} />
-            ) : !result ? (
-              <span className="text-2xs text-faint">{trialDisabledReason ?? "点击右侧按钮立即试算"}</span>
-            ) : (
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2 text-2xs text-faint">
-                  <span className="font-mono font-semibold text-foreground">{result.subject}</span>
-                  <span>
-                    {PERIOD[result.period]} · {ADJUST[result.adjustment]} · {result.window} 根
-                  </span>
-                  {result.value.inputs.length > 0 && (
-                    <span className="truncate font-mono">
-                      来源 {result.value.inputs.map((s) => `${s.source} ${s.trading_date}`).join("；")}
-                    </span>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {result.value.use.outputs.map((outName) => {
-                    const outKind = def.outputs.find((o) => o.name === outName)?.kind;
-                    const rawVal = result.value.outputs[outName];
-                    const triggered = outKind === "signal" && Boolean(rawVal);
-                    return (
-                      <div
-                        key={outName}
-                        className={cn(
-                          "flex items-center gap-2 rounded-md border bg-card px-3 py-1.5",
-                          outKind === "signal" && triggered && "border-ok/35 bg-ok/[.06]",
-                        )}
-                      >
-                        <span className="font-mono text-2xs text-muted-foreground">{outName}</span>
-                        {outKind === "signal" ? (
-                          <Badge tone={triggered ? "ok" : "mute"} dot={triggered}>
-                            {triggered ? "1 · 触发" : "0 · 未触发"}
-                          </Badge>
-                        ) : (
-                          <b className="font-mono text-sm font-semibold text-foreground tabular-nums">{rawVal}</b>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <Button type="submit" variant="primary" className="flex-none" disabled={!valid || trial.pending}>
-            <Play />
-            {trial.pending ? "试算中…" : trial.error ? "重试" : "试算"}
-          </Button>
-        </div>
-      </form>
-    </Card>
-  );
-}
-
-function PresetsCard({
-  def,
-  readOnly,
-  presets,
-  onApplyPreset,
-}: {
-  def: Definition;
-  readOnly: boolean;
-  presets: Poll<{ items: Preset[]; total: number; refreshed_at: string } | undefined>;
-  onApplyPreset: (preset: Preset) => void;
-}) {
-  const remove = useAction(api.deletePreset);
-  const [addOpen, setAddOpen] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<Preset | null>(null);
-  const list = presets.data?.items ?? [];
-  const canAdd = !readOnly && def.parameters.length > 0;
-
-  return (
-    <Card className="flex flex-col overflow-hidden">
-      <CardHeader
-        title={
-          <>
-            参数预设
-            <Count n={list.length} />
-          </>
-        }
-        hint="节点引用时可直接选用，也可一键填入试算"
-        aside={
-          canAdd && (
-            <Button size="sm" variant="secondary" onClick={() => setAddOpen(true)}>
-              <Plus />
-              新增预设
-            </Button>
-          )
-        }
-      />
-
-      <div className="flex-1">
-        {presets.loading && !presets.data ? (
-          <div className="space-y-2 p-4">
-            <Skeleton className="h-9 w-full" />
-            <Skeleton className="h-9 w-full" />
-          </div>
-        ) : presets.error && list.length === 0 ? (
-          <EmptyState
-            compact
-            tone="warn"
-            title="参数预设读取失败"
-            description={presets.error.problem.message}
-            action={
-              <Button size="sm" variant="secondary" onClick={presets.refresh}>
-                <RefreshCw />
-                重试
-              </Button>
-            }
-          />
-        ) : list.length > 0 ? (
-          <ul>
-            {list.map((p) => {
-              const entries = Object.entries(p.parameters as Record<string, unknown>);
-              return (
-                <li
-                  key={p.preset_id}
-                  className="flex items-center gap-2 border-b border-border-soft px-4 py-2.5 last:border-b-0"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-semibold text-foreground">{p.name}</div>
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {entries.map(([k, v]) => (
-                        <span
-                          key={k}
-                          className="rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-muted-foreground"
-                        >
-                          <span className="text-syntax-parameter">{k}</span>={String(v)}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="flex flex-none items-center gap-1">
-                    <Tip content="将此预设参数填入上方试算区">
-                      <Button size="sm" variant="ghost" onClick={() => onApplyPreset(p)}>
-                        填入试算
-                      </Button>
-                    </Tip>
-                    {!readOnly && (
-                      <Tip content={`删除预设「${p.name}」`}>
-                        <button
-                          type="button"
-                          aria-label={`删除预设 ${p.name}`}
-                          disabled={remove.pending}
-                          onClick={() => setDeleteTarget(p)}
-                          className="grid size-7 place-items-center rounded-md text-faint transition-colors hover:bg-destructive/10 hover:text-fail-fg disabled:opacity-45"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
-                      </Tip>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <EmptyState
-            compact
-            icon={SlidersHorizontal}
-            title="尚无参数预设"
-            description={
-              readOnly
-                ? "已归档公式不可新增预设"
-                : !def.parameters.length
-                  ? "当前公式未定义外部参数，无需配置预设"
-                  : "把常用参数组合保存为预设，在工作流节点与试算中一键复用"
-            }
-            action={
-              canAdd && (
-                <Button size="sm" variant="secondary" onClick={() => setAddOpen(true)}>
-                  <Plus />
-                  新增预设
-                </Button>
-              )
-            }
-          />
-        )}
-      </div>
-
-      {remove.error && <ErrorBanner error={remove.error} className="mx-4 mb-3" />}
-
-      {/* 新增参数预设模态弹窗 */}
-      <AddPresetDialog
-        open={addOpen}
-        onOpenChange={setAddOpen}
-        def={def}
-        onCreated={() => presets.refresh()}
-      />
-
-      {/* 删除参数预设确认弹窗 */}
-      <ConfirmDialog
-        open={!!deleteTarget}
-        onOpenChange={(open) => !open && setDeleteTarget(null)}
-        tone="danger"
-        title={deleteTarget ? `删除参数预设「${deleteTarget.name}」？` : "删除参数预设"}
-        description="删除后节点仍保留已复制的参数值，但下拉列表中不再提供该预设。"
-        details={
-          deleteTarget && (
-            <div className="flex flex-wrap gap-1.5 font-mono">
-              {Object.entries(deleteTarget.parameters as Record<string, unknown>).map(([k, v]) => (
-                <span key={k} className="rounded bg-card px-1.5 py-0.5 text-foreground">
-                  {k}={String(v)}
-                </span>
-              ))}
-            </div>
-          )
-        }
-        confirmLabel="确认删除"
-        pending={remove.pending}
-        onConfirm={async () => {
-          if (!deleteTarget) return;
-          if (await remove.run(def.formula_id, deleteTarget.preset_id)) {
-            toast.success("已删除参数预设", deleteTarget.name);
-            presets.refresh();
-          }
-        }}
-      />
-    </Card>
-  );
-}
-
-function AddPresetDialog({
-  open,
-  onOpenChange,
-  def,
-  onCreated,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  def: Definition;
-  onCreated: () => void;
-}) {
-  const save = useAction(api.savePreset);
-  const [presetId, setPresetId] = useState(() => newCommandKey());
-  const [name, setName] = useState("");
-  const [values, setValues] = useState<Record<string, number>>({});
-
-  useEffect(() => {
-    if (open) {
-      setPresetId(newCommandKey());
-      setName("");
-      setValues({});
-      save.reset();
-    }
-  }, [open, save.reset]);
-
-  const invalidParam = def.parameters.find((p) => {
-    const v = values[p.name] ?? p.default;
-    return v < p.minimum || v > p.maximum;
-  });
-  const disabledReason = !name.trim()
-    ? "请填写预设名称"
-    : invalidParam
-      ? `参数「${invalidParam.name}」需在 ${invalidParam.minimum}–${invalidParam.maximum} 范围内`
-      : null;
-
-  return (
-    <Dialog open={open} onOpenChange={(next) => !save.pending && onOpenChange(next)}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>新增参数预设</DialogTitle>
-          <DialogDescription>为「{def.name}」保存一组命名参数组合，供工作流节点与试算快捷选用。</DialogDescription>
-        </DialogHeader>
-
-        <form
-          className="space-y-4"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (disabledReason) return;
-            const parameters = Object.fromEntries(def.parameters.map((p) => [p.name, values[p.name] ?? p.default]));
-            const saved = await save.run({
-              preset_id: presetId,
-              formula_id: def.formula_id,
-              name: name.trim(),
-              parameters,
-            });
-            if (saved) {
-              toast.success("已新增参数预设", saved.name);
-              onCreated();
-              onOpenChange(false);
-            }
-          }}
-        >
-          <Field label="预设名称">
-            <Input
-              aria-label="预设名称"
-              placeholder="如 短线灵敏、中线稳健"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              autoFocus
-            />
-          </Field>
-
-          <div className="space-y-2">
-            <span className="text-2xs font-medium text-muted-foreground">参数取值</span>
-            <div className="grid grid-cols-2 gap-3 rounded-lg border border-border-soft bg-inset/40 p-3">
-              {def.parameters.map((p) => {
-                const v = values[p.name] ?? p.default;
-                const bad = v < p.minimum || v > p.maximum;
-                return (
-                  <Field
-                    key={p.name}
-                    label={
-                      <span className="flex items-center justify-between gap-1">
-                        <span className="font-mono font-medium text-syntax-parameter">{p.name}</span>
-                        <span className={cn("font-mono", bad ? "text-warn-fg" : "text-faint")}>
-                          {p.minimum}–{p.maximum}
-                        </span>
-                      </span>
-                    }
-                  >
-                    <NumberInput
-                      aria-label={`预设参数 ${p.name}`}
-                      integer={p.kind === "integer"}
-                      value={v}
-                      onChange={(nextVal) => setValues((prev) => ({ ...prev, [p.name]: nextVal }))}
-                    />
-                  </Field>
-                );
-              })}
-            </div>
-          </div>
-
-          {save.error && <ErrorBanner error={save.error} />}
-
-          <DialogFooter className="items-center justify-between gap-2">
-            <span className="min-w-0 truncate text-2xs text-warn-fg">{disabledReason ?? ""}</span>
-            <div className="flex flex-none items-center gap-2">
-              <Button variant="ghost" disabled={save.pending} onClick={() => onOpenChange(false)}>
-                取消
-              </Button>
-              <Button type="submit" variant="primary" disabled={!!disabledReason || save.pending}>
-                {save.pending ? "保存中…" : save.error ? "重试" : "保存预设"}
-              </Button>
-            </div>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function ReferencesCard({ formulaId }: { formulaId: string }) {
-  const refs = usePoll((s) => api.references(formulaId, { limit: 100 }, s), [formulaId], {
-    topics: ["formulas", "workflows"],
-  });
-  const workflows = usePoll((s) => api.workflows({ limit: 200 }, s), [], { topics: ["workflows"] });
-  const list: Reference[] = refs.data?.items ?? [];
-  const wfName = (id: string) => workflows.data?.items.find((w) => w.workflow_id === id)?.name ?? shortId(id, "W-");
-
-  return (
-    <Card className="flex flex-col overflow-hidden">
-      <CardHeader
-        title={
-          <>
-            工作流引用
-            <Count n={list.length} />
-          </>
-        }
-        hint="哪些工作流修订的节点正在使用此公式"
-      />
-      <div className="flex-1">
-        {refs.loading && !refs.data ? (
-          <div className="space-y-2 p-4">
-            <Skeleton className="h-9 w-full" />
-            <Skeleton className="h-9 w-full" />
-          </div>
-        ) : refs.error && list.length === 0 ? (
-          <EmptyState
-            compact
-            tone="warn"
-            title="引用列表读取失败"
-            description={refs.error.problem.message}
-            action={
-              <Button size="sm" variant="secondary" onClick={refs.refresh}>
-                <RefreshCw />
-                重试
-              </Button>
-            }
-          />
-        ) : list.length > 0 ? (
-          <ul>
-            {list.map((r, i) => (
-              <li
-                key={`${r.workflow_id}-${r.revision_id}-${r.node_id}-${i}`}
-                className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border-soft px-4 py-2.5 text-xs last:border-b-0"
-              >
-                <a
-                  href={`#/workflows/${r.workflow_id}`}
-                  className="inline-flex items-center gap-0.5 font-medium text-info hover:underline"
-                >
-                  {wfName(r.workflow_id)}
-                  <ArrowUpRight className="size-3" />
-                </a>
-                <Tip content={`修订 ${r.revision_id} · 节点 ${r.node_id}`}>
-                  <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-faint">
-                    {shortId(r.revision_id, "r-")} · {r.node_id}
-                  </span>
-                </Tip>
-                <div className="ml-auto flex items-center gap-1.5 text-2xs text-muted-foreground">
-                  <Badge tone={r.context === "candidate" ? "live" : "mute"}>
-                    {r.context === "candidate" ? "候选" : "持仓"}
-                  </Badge>
-                  <span className="font-mono">
-                    {r.use.outputs.join("、")} · {PERIOD[r.use.inputs.period]}
-                  </span>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <EmptyState
-            compact
-            icon={GitBranch}
-            title="暂无工作流引用"
-            description="在工作流图编辑器的筛选或排序节点中选择此公式后，引用关系会显示在这里"
-          />
-        )}
-      </div>
-    </Card>
-  );
-}
-
-function FormulaErrorBanner({ error, className }: { error: ApiError | undefined; className?: string }) {
-  if (!error) return null;
-  if (error.problem.code === "commit_unknown") {
-    return <ErrorBanner error={error} className={className} />;
-  }
-  const where = [
-    error.problem.line && `第 ${error.problem.line} 行`,
-    error.problem.column && `第 ${error.problem.column} 列`,
-  ]
-    .filter(Boolean)
-    .join("");
-  return (
-    <Banner tone="fail" variant="inline" role="alert" className={className}>
-      {where ? `${where}：` : ""}
-      {error.problem.message}
-    </Banner>
-  );
-}
-
 function FormulaListSkeleton() {
   return (
     <div className="divide-y divide-border-soft">
@@ -2118,23 +1182,6 @@ function FormulaDetailSkeleton() {
   );
 }
 
-function Count({ n }: { n: number }) {
-  return (
-    <span className="inline-grid h-[17px] min-w-[18px] place-items-center rounded-[5px] border bg-overlay/5 px-1.5 font-mono text-2xs font-medium text-muted-foreground">
-      {n}
-    </span>
-  );
-}
-
-function Label({ children }: { children: ReactNode }) {
+function SectionLabel({ children }: { children: ReactNode }) {
   return <span className="text-xs font-semibold text-body">{children}</span>;
-}
-
-function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
-  return (
-    <FormLabel className="flex min-w-0 flex-col gap-1 font-normal">
-      <span className="text-2xs text-faint">{label}</span>
-      {children}
-    </FormLabel>
-  );
 }

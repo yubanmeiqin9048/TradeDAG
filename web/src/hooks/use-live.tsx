@@ -17,12 +17,15 @@ export interface LiveContextValue {
   isConnected: () => boolean;
   /** 注册主题变更回调，返回取消函数。 */
   subscribe: (topics: readonly ChangeTopic[], listener: LiveListener) => () => void;
+  /** 用户主动请求立即重连事件流并触发订阅重读。 */
+  reconnect: () => void;
 }
 
 const OFFLINE: LiveContextValue = {
   connected: false,
   isConnected: () => false,
   subscribe: () => () => {},
+  reconnect: () => {},
 };
 
 const LiveContext = createContext<LiveContextValue>(OFFLINE);
@@ -62,6 +65,7 @@ interface Registration {
 
 type LiveMessage =
   | { type: "hello" }
+  | { type: "retry" }
   | { type: "state"; connected: boolean }
   | { type: "reconnect" }
   | { type: "change"; topics: ChangeTopic[] };
@@ -75,7 +79,7 @@ const RETRY_MS = 5000;
 function isLiveMessage(data: unknown): data is LiveMessage {
   if (!data || typeof data !== "object") return false;
   const type = (data as { type?: unknown }).type;
-  return type === "hello" || type === "state" || type === "reconnect" || type === "change";
+  return type === "hello" || type === "retry" || type === "state" || type === "reconnect" || type === "change";
 }
 
 function defaultChannelFactory(): LiveChannelFactory | undefined {
@@ -102,6 +106,7 @@ export function LiveProvider({
   const [connected, setConnected] = useState(false);
   const connectedRef = useRef(false);
   const registrations = useRef(new Set<Registration>());
+  const reconnectRef = useRef<() => void>(() => {});
   const create = source ?? defaultSource;
 
   const updateConnected = useCallback((next: boolean) => {
@@ -127,6 +132,8 @@ export function LiveProvider({
       }
     }
   }, []);
+
+  const reconnect = useCallback(() => reconnectRef.current(), []);
 
   useEffect(() => {
     let disposed = false;
@@ -192,6 +199,8 @@ export function LiveProvider({
 
     function connect() {
       if (disposed || !isLeader) return;
+      clearTimeout(retry);
+      retry = undefined;
       try {
         events = create(EVENTS_PATH);
       } catch {
@@ -203,12 +212,36 @@ export function LiveProvider({
       events.addEventListener("error", onError);
     }
 
+    function retryNow() {
+      if (disposed) return;
+      notify("all");
+      if (isLeader) {
+        if (!connectedRef.current) {
+          events?.close();
+          events = undefined;
+          connect();
+        }
+      } else {
+        broadcast({ type: "retry" });
+      }
+    }
+
+    reconnectRef.current = retryNow;
+
     if (bus && lockManager) {
       bus.onmessage = (event) => {
         if (disposed || !isLiveMessage(event.data)) return;
         const msg = event.data;
         if (msg.type === "hello") {
           if (isLeader) broadcast({ type: "state", connected: connectedRef.current });
+          return;
+        }
+        if (msg.type === "retry") {
+          if (isLeader && !connectedRef.current) {
+            events?.close();
+            events = undefined;
+            connect();
+          }
           return;
         }
         if (isLeader) return;
@@ -252,6 +285,7 @@ export function LiveProvider({
     return () => {
       disposed = true;
       isLeader = false;
+      reconnectRef.current = () => {};
       clearTimeout(retry);
       events?.close();
       events = undefined;
@@ -262,8 +296,8 @@ export function LiveProvider({
   }, [channel, create, locks, notify, source, updateConnected]);
 
   const value = useMemo<LiveContextValue>(
-    () => ({ connected, isConnected, subscribe }),
-    [connected, isConnected, subscribe],
+    () => ({ connected, isConnected, subscribe, reconnect }),
+    [connected, isConnected, subscribe, reconnect],
   );
 
   return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;

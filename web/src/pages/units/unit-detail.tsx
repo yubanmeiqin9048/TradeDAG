@@ -1,0 +1,835 @@
+/**
+ * 交易单元详情、单元新建/修改配置弹窗与未预占现金转回弹窗。
+ */
+import {
+  Archive,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Check,
+  Edit3,
+  MoreHorizontal,
+  PackageOpen,
+  RefreshCw,
+  Search,
+  X,
+} from "lucide-react";
+import { useMemo, useState } from "react";
+
+import { api, type Unit, type UnitConfig } from "@/api/resources";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Banner, ErrorBanner } from "@/components/ui/banner";
+import { Button } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
+import { CopyableId } from "@/components/ui/copy-button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { toast } from "@/components/ui/toast";
+import { Tip } from "@/components/ui/tooltip";
+import { useAction } from "@/hooks/use-command";
+import { usePoll } from "@/hooks/use-poll";
+import { CENT_DEC, compareDecimal, isPositiveDecimal, subtractDecimal, sumDecimal } from "@/lib/decimal";
+import { decimal, shares, yuan } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+import {
+  ACCOUNT_CHANGES,
+  ALLOCATION_META,
+  Count,
+  Field,
+  Figure,
+  Sec,
+  Table,
+  TableSkeleton,
+  type BasicPoll,
+  type Unassigned,
+} from "./shared";
+
+const RESERVATION: Record<"active" | "released" | "consumed", [string, "live" | "mute" | "ok"]> = {
+  active: ["占用中", "live"],
+  released: ["已释放", "mute"],
+  consumed: ["已消耗", "ok"],
+};
+
+export function UnitConfigDialog({
+  open,
+  onOpenChange,
+  initial,
+  title,
+  description,
+  submitLabel,
+  action,
+  onDone,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  initial?: UnitConfig;
+  title: string;
+  description: string;
+  submitLabel: string;
+  action: (config: UnitConfig) => Promise<Unit>;
+  onDone: (unit: Unit) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        {open && (
+          <ConfigForm
+            initial={initial}
+            submitLabel={submitLabel}
+            action={action}
+            onCancel={() => onOpenChange(false)}
+            onDone={(unit) => {
+              onOpenChange(false);
+              onDone(unit);
+            }}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ConfigForm({
+  initial,
+  submitLabel,
+  action,
+  onDone,
+  onCancel,
+}: {
+  initial?: UnitConfig;
+  submitLabel: string;
+  action: (config: UnitConfig) => Promise<Unit>;
+  onDone: (unit: Unit) => void;
+  onCancel?: () => void;
+}) {
+  const [name, setName] = useState(initial?.name ?? "");
+  const [max, setMax] = useState(String(initial?.max_holdings ?? 5));
+  const [allocation, setAllocation] = useState<UnitConfig["allocation"]>(initial?.allocation ?? "equal_batch");
+  const save = useAction(action);
+  const maxN = Number(max);
+  const valid = name.trim() !== "" && Number.isInteger(maxN) && maxN >= 1;
+  const dirty =
+    !initial || name.trim() !== initial.name || maxN !== initial.max_holdings || allocation !== initial.allocation;
+
+  return (
+    <form
+      className="flex flex-col gap-3.5"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const unit = await save.run({ name: name.trim(), max_holdings: maxN, allocation });
+        if (unit) onDone(unit);
+      }}
+    >
+      <div className="grid grid-cols-[1fr_112px] gap-3">
+        <Field label="单元名称">
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="如 动量波段 A"
+            autoFocus={!initial}
+          />
+        </Field>
+        <Field label="持股名额上限">
+          <Input
+            inputMode="numeric"
+            value={max}
+            onChange={(e) => setMax(e.target.value)}
+            className="font-mono"
+            placeholder="5"
+          />
+        </Field>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-2xs font-medium text-muted-foreground">资金分配方式</span>
+        <RadioGroup
+          aria-label="资金分配方式"
+          value={allocation}
+          onValueChange={(next) => setAllocation(next as UnitConfig["allocation"])}
+          className="grid grid-cols-2 gap-2.5"
+        >
+          {(Object.keys(ALLOCATION_META) as UnitConfig["allocation"][]).map((k) => {
+            const active = allocation === k;
+            const meta = ALLOCATION_META[k];
+            return (
+              <RadioGroupItem
+                key={k}
+                value={k}
+                className="flex flex-col items-start gap-1 rounded-lg border border-border bg-inset/50 p-3 text-left transition-colors hover:border-input hover:bg-overlay/[.03] data-[state=checked]:border-primary/50 data-[state=checked]:bg-primary/8 data-[state=checked]:shadow-[inset_0_0_0_1px_var(--primary)]"
+              >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <span className={cn("text-xs font-semibold", active ? "text-info" : "text-foreground")}>
+                    {meta.label}
+                  </span>
+                  {active && <Check aria-hidden className="size-3.5 text-info" />}
+                </div>
+                <span className="text-2xs leading-relaxed text-faint">{meta.desc}</span>
+              </RadioGroupItem>
+            );
+          })}
+        </RadioGroup>
+      </div>
+
+      {!valid && (name !== "" || max !== "") && (
+        <p className="text-2xs text-warn-fg">单元名称不能为空，持股名额上限需为大于等于 1 的整数。</p>
+      )}
+
+      <ErrorBanner error={save.error} />
+
+      <DialogFooter>
+        {onCancel && (
+          <Button variant="ghost" onClick={onCancel} disabled={save.pending}>
+            取消
+          </Button>
+        )}
+        <Button type="submit" variant="primary" disabled={!valid || !dirty} pending={save.pending} pendingText="保存中…">
+          {submitLabel}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+export function UnitDetail({
+  unit,
+  unassigned,
+  onChanged,
+  onOpenAllocate,
+}: {
+  unit: Unit;
+  unassigned: BasicPoll<Unassigned>;
+  onChanged: () => void;
+  onOpenAllocate: () => void;
+}) {
+  const id = unit.unit_id;
+  const positions = usePoll((s) => api.positions({ unit_id: id, limit: 200 }, s), [id], ACCOUNT_CHANGES);
+  const lots = usePoll((s) => api.lots({ unit_id: id, limit: 200 }, s), [id], ACCOUNT_CHANGES);
+  const reservations = usePoll((s) => api.reservations({ unit_id: id, limit: 200 }, s), [id], ACCOUNT_CHANGES);
+  const archive = useAction(api.archiveUnit);
+
+  const [editOpen, setEditOpen] = useState(false);
+  const [returnOpen, setReturnOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [posSearch, setPosSearch] = useState("");
+  const [onlyActiveRes, setOnlyActiveRes] = useState(false);
+
+  const update = (config: UnitConfig) => api.updateUnit(id, config);
+  const max = unit.config.max_holdings;
+  const freeSlots = Math.max(0, max - unit.occupied_holding_quota);
+  const slotPct = max > 0 ? Math.min(100, Math.round((unit.occupied_holding_quota / max) * 100)) : 0;
+
+  const ua = unassigned.data;
+  const hasUnassigned = isPositiveDecimal(ua?.cash) || (ua?.holdings.length ?? 0) > 0;
+  const hasReservedCash = isPositiveDecimal(unit.reserved_cash);
+  const unreservedRaw = subtractDecimal(unit.cash, unit.reserved_cash);
+  const unreservedCash = isPositiveDecimal(unreservedRaw) ? unreservedRaw : "0.00";
+  const hasUnreservedCash = isPositiveDecimal(unreservedCash);
+
+  const posItems = positions.data?.items ?? [];
+  const filteredPos = useMemo(() => {
+    const q = posSearch.trim().toLowerCase();
+    if (!q) return posItems;
+    return posItems.filter((p) =>
+      `${p.position.security.market}${p.position.security.code}`.toLowerCase().includes(q),
+    );
+  }, [posItems, posSearch]);
+
+  const lotItems = lots.data?.items ?? [];
+  const totalLotAmount = useMemo(() => sumDecimal(lotItems.map((l) => l.remaining_amount)), [lotItems]);
+
+  const resItems = reservations.data?.items ?? [];
+  const activeResCount = resItems.filter((r) => r.status === "active").length;
+  const shownRes = onlyActiveRes ? resItems.filter((r) => r.status === "active") : resItems;
+
+  const refreshUnitTables = () =>
+    Promise.all([positions.reload(), lots.reload(), reservations.reload()]).then(([ok]) => ok);
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <Card className="overflow-hidden">
+        <div
+          aria-hidden
+          className={cn(
+            "h-1 w-full",
+            unit.archived ? "bg-border" : unit.blockers.length ? "bg-warn" : "bg-primary/80",
+          )}
+        />
+        <div className="flex flex-wrap items-start gap-3 px-[18px] pt-3.5 pb-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="truncate text-lg font-semibold">{unit.config.name}</h2>
+              <CopyableId value={id} prefix="U-" label="单元编号" />
+              {unit.archived && <Badge>已归档</Badge>}
+              {!!unit.blockers.length && <Badge tone="warn">受阻</Badge>}
+            </div>
+            <p className="mt-1 flex flex-wrap items-center gap-1.5 text-2xs text-faint">
+              <Tip content={ALLOCATION_META[unit.config.allocation].desc}>
+                <span className="cursor-default rounded bg-overlay/[.04] px-1.5 py-0.5 font-medium text-muted-foreground">
+                  {ALLOCATION_META[unit.config.allocation].label}
+                </span>
+              </Tip>
+              <span>· 最多持有 {max} 只</span>
+              <span>· 剩余 {freeSlots} 个名额</span>
+            </p>
+          </div>
+
+          {!unit.archived && (
+            <div className="flex flex-none flex-wrap items-center gap-2">
+              <Button size="sm" variant="primary" onClick={onOpenAllocate}>
+                <ArrowDownToLine />
+                归属未分配资产
+                {hasUnassigned && <span aria-hidden className="ml-0.5 size-1.5 rounded-full bg-primary-foreground/90" />}
+              </Button>
+              <Button size="sm" variant="secondary" disabled={!hasUnreservedCash} onClick={() => setReturnOpen(true)}>
+                <ArrowUpFromLine />
+                转回未分配
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => setEditOpen(true)}>
+                <Edit3 />
+                修改配置
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="icon" variant="ghost" aria-label="更多单元操作">
+                    <MoreHorizontal className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => void refreshUnitTables()}>
+                    <RefreshCw />
+                    刷新持仓与批次
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem danger disabled={archive.pending} onSelect={() => setArchiveOpen(true)}>
+                    <Archive />
+                    归档交易单元
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 border-t border-border-soft sm:grid-cols-4 [&>div]:px-[18px] [&>div]:py-3 [&>div+div]:border-l [&>div+div]:border-border-soft">
+          <Figure label="单元现金" value={yuan(unit.cash)} unit="元" />
+          <Figure
+            label="预占现金"
+            value={yuan(unit.reserved_cash)}
+            unit="元"
+            emphasis={hasReservedCash ? "info" : undefined}
+          />
+          <Figure label="已用名额" value={`${unit.occupied_holding_quota}/${max}`} unit={`剩余 ${freeSlots}`} />
+          <div className="min-w-0">
+            <div className="flex items-center justify-between text-2xs text-faint">
+              <span>名额占用</span>
+              <span className="font-mono text-muted-foreground">{slotPct}%</span>
+            </div>
+            {max <= 20 ? (
+              <div
+                className="mt-2.5 grid gap-[3px]"
+                style={{ gridTemplateColumns: `repeat(${Math.max(max, 1)}, 1fr)` }}
+              >
+                {Array.from({ length: max }, (_, i) => (
+                  <i
+                    key={i}
+                    className={cn(
+                      "h-[6px] rounded-[2px] bg-slot transition-colors",
+                      i < unit.occupied_holding_quota && (unit.blockers.length ? "bg-warn" : "bg-primary"),
+                    )}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="mt-2.5 h-[6px] w-full overflow-hidden rounded-full bg-slot">
+                <div
+                  className={cn("h-full rounded-full", unit.blockers.length ? "bg-warn" : "bg-primary")}
+                  style={{ width: `${slotPct}%` }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {!!unit.blockers.length && (
+          <Banner tone="warn" variant="strip" className="border-t border-b-0 border-warn/25 px-[18px] py-2">
+            <span className="font-semibold">单元受阻：</span>
+            <span className="text-body">{unit.blockers.map((b) => b.message).join("；")}</span>
+          </Banner>
+        )}
+
+        {archive.error && <ErrorBanner error={archive.error} className="mx-[18px] mb-3" />}
+      </Card>
+
+      <Card className="overflow-hidden">
+        <CardHeader
+          title={
+            <>
+              持仓
+              <Count value={posItems.length} />
+            </>
+          }
+          hint="当前单元持仓数量、T+1 可卖股数、在途预占与含费单位成本"
+          aside={
+            <RefreshButton
+              tip="刷新持仓、批次与预占"
+              aria-label="刷新单元持仓"
+              refreshing={positions.refreshing || lots.refreshing || reservations.refreshing}
+              onRefresh={refreshUnitTables}
+            />
+          }
+        />
+
+        {(posItems.length > 5 || posSearch !== "") && (
+          <div className="flex items-center justify-between gap-2 border-b border-border-soft bg-inset/50 px-4 py-2">
+            <span className="text-2xs text-faint">
+              显示 <b className="font-mono font-medium text-body">{filteredPos.length}</b> / {posItems.length} 只持仓
+            </span>
+            <div className="relative w-48">
+              <Search
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
+              />
+              <Input
+                value={posSearch}
+                onChange={(e) => setPosSearch(e.target.value)}
+                placeholder="筛选证券代码"
+                aria-label="筛选持仓证券"
+                className="h-7 bg-card pr-7 pl-8 text-2xs"
+              />
+              {posSearch && (
+                <button
+                  type="button"
+                  aria-label="清空持仓筛选"
+                  onClick={() => setPosSearch("")}
+                  className="absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded text-faint hover:bg-overlay/5 hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {positions.loading && !positions.data ? (
+          <TableSkeleton rows={3} />
+        ) : positions.error && !positions.data ? (
+          <EmptyState
+            compact
+            tone="warn"
+            title="持仓读取失败"
+            description={positions.error.problem.message}
+            action={
+              <Button size="sm" variant="secondary" onClick={() => void positions.refresh()}>
+                <RefreshCw />
+                重试
+              </Button>
+            }
+          />
+        ) : filteredPos.length > 0 ? (
+          <Table
+            maxHeight="max-h-[340px]"
+            head={["证券", "持仓（股）", "可卖（股）", "预占（股）", "成本价（元）"]}
+            rows={filteredPos.map((p) => {
+              const locked = Math.max(0, p.shares - p.sellable_shares);
+              return [
+                <Sec key="s" m={p.position.security.market} c={p.position.security.code} />,
+                <span key="sh" className="font-mono font-medium text-foreground">
+                  {shares(p.shares)}
+                </span>,
+                locked > 0 ? (
+                  <Tip key="se" content={`含 ${shares(locked)} 股 T+1 冻结不可卖`}>
+                    <span className="inline-flex cursor-default items-center gap-1 font-mono text-body">
+                      {shares(p.sellable_shares)}
+                      <span className="rounded bg-overlay/[.05] px-1 text-2xs text-faint">T+1</span>
+                    </span>
+                  </Tip>
+                ) : (
+                  <span key="se" className="font-mono text-body">
+                    {shares(p.sellable_shares)}
+                  </span>
+                ),
+                <span
+                  key="rs"
+                  className={cn("font-mono", p.reserved_shares > 0 ? "font-semibold text-info" : "text-faint")}
+                >
+                  {shares(p.reserved_shares)}
+                </span>,
+                <span key="cp" className="font-mono text-body">
+                  {decimal(p.cost_price, 3)}
+                </span>,
+              ];
+            })}
+          />
+        ) : posSearch ? (
+          <EmptyState
+            compact
+            icon={Search}
+            title="未找到匹配的持仓证券"
+            action={
+              <Button size="sm" variant="secondary" onClick={() => setPosSearch("")}>
+                清空筛选
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            compact
+            icon={PackageOpen}
+            title="该单元暂无持仓"
+            description={
+              unit.archived
+                ? "该单元已归档，当前无剩余证券持仓"
+                : "可通过工作流自动买入，或从账户未分配资产中归属已有持仓"
+            }
+            action={
+              !unit.archived ? (
+                <Button size="sm" variant="secondary" onClick={onOpenAllocate}>
+                  <ArrowDownToLine />
+                  归属未分配资产
+                </Button>
+              ) : undefined
+            }
+          />
+        )}
+      </Card>
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <Card className="overflow-hidden">
+          <CardHeader
+            title={
+              <>
+                持仓批次
+                <Count value={lotItems.length} />
+              </>
+            }
+            hint="按买入成交日分批，决定可卖与成本"
+            aside={
+              lotItems.length > 0 && (
+                <span>
+                  剩余合计 <b className="font-mono font-medium text-body">{yuan(totalLotAmount)}</b> 元
+                </span>
+              )
+            }
+          />
+          {lots.loading && !lots.data ? (
+            <TableSkeleton rows={3} />
+          ) : lots.error && !lots.data ? (
+            <EmptyState
+              compact
+              tone="warn"
+              title="持仓批次读取失败"
+              description={lots.error.problem.message}
+              action={
+                <Button size="sm" variant="secondary" onClick={() => void lots.refresh()}>
+                  重试
+                </Button>
+              }
+            />
+          ) : lotItems.length > 0 ? (
+            <Table
+              maxHeight="max-h-[300px]"
+              head={["证券", "买入日", "剩余（股）", "剩余金额"]}
+              rows={lotItems.map((l) => [
+                <Sec key="s" m={l.position.security.market} c={l.position.security.code} />,
+                <span key="d" className="font-mono text-muted-foreground">
+                  {l.trading_date}
+                </span>,
+                <span key="r" className="font-mono text-body">
+                  {shares(l.remaining_shares)}
+                </span>,
+                <span key="a" className="font-mono font-medium text-foreground">
+                  {yuan(l.remaining_amount)}
+                </span>,
+              ])}
+            />
+          ) : (
+            <EmptyState compact title="暂无持仓批次" description="买入成交入账或归属持仓后按买入日逐批展示" />
+          )}
+        </Card>
+
+        <Card className="overflow-hidden">
+          <CardHeader
+            title={
+              <>
+                在途预占
+                <Count value={activeResCount} tone={activeResCount > 0 ? "live" : undefined} />
+              </>
+            }
+            hint="在途原单占用的现金与股份"
+            aside={
+              resItems.length > activeResCount && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyActiveRes((v) => !v)}
+                  className={cn(
+                    "inline-flex h-6 items-center rounded-md border px-2 text-2xs font-medium transition-colors",
+                    onlyActiveRes
+                      ? "border-primary/35 bg-primary/12 text-info"
+                      : "border-border bg-transparent text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {onlyActiveRes ? `仅看占用中（${activeResCount}）` : `全部（${resItems.length}）`}
+                </button>
+              )
+            }
+          />
+          {reservations.loading && !reservations.data ? (
+            <TableSkeleton rows={3} />
+          ) : reservations.error && !reservations.data ? (
+            <EmptyState
+              compact
+              tone="warn"
+              title="预占记录读取失败"
+              description={reservations.error.problem.message}
+              action={
+                <Button size="sm" variant="secondary" onClick={() => void reservations.refresh()}>
+                  重试
+                </Button>
+              }
+            />
+          ) : shownRes.length > 0 ? (
+            <Table
+              maxHeight="max-h-[300px]"
+              head={["原单", "证券", "现金", "股份", "状态"]}
+              rows={shownRes.map((r) => {
+                const [label, tone] = RESERVATION[r.status];
+                return [
+                  <CopyableId key="o" value={r.order_id} prefix="O-" label="原单编号" />,
+                  <Sec key="s" m={r.position.security.market} c={r.position.security.code} />,
+                  <span key="c" className="font-mono text-body">
+                    {yuan(r.cash)}
+                  </span>,
+                  <span key="sh" className="font-mono text-body">
+                    {shares(r.shares)}
+                  </span>,
+                  <Badge key="b" tone={tone} dot={tone === "live"}>
+                    {label}
+                  </Badge>,
+                ];
+              })}
+            />
+          ) : (
+            <EmptyState
+              compact
+              title={onlyActiveRes ? "当前没有占用中的预占" : "暂无预占记录"}
+              description={
+                onlyActiveRes
+                  ? "可切换为「全部」查看已释放或已消耗的历史预占"
+                  : "提交交易计划后，原单在途资金与股份会在此登记"
+              }
+              action={
+                onlyActiveRes ? (
+                  <Button size="sm" variant="secondary" onClick={() => setOnlyActiveRes(false)}>
+                    查看全部（{resItems.length}）
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
+        </Card>
+      </div>
+
+      <UnitConfigDialog
+        open={editOpen}
+        onOpenChange={setEditOpen}
+        initial={unit.config}
+        title={`修改配置 · ${unit.config.name}`}
+        description="调整单元名称、持股名额上限或资金分配方式；变更对后续生成的交易计划生效。"
+        submitLabel="保存配置"
+        action={update}
+        onDone={(saved) => {
+          onChanged();
+          toast.success("单元配置已保存", saved.config.name);
+        }}
+      />
+
+      <ReturnCashDialog
+        open={returnOpen}
+        onOpenChange={setReturnOpen}
+        unit={unit}
+        unreservedCash={unreservedCash}
+        onDone={(saved, returnedAmount) => {
+          onChanged();
+          toast.success("已转回未分配现金", `${saved.config.name} 转回 ${yuan(returnedAmount)} 元`);
+        }}
+      />
+
+      <ConfirmDialog
+        open={archiveOpen}
+        onOpenChange={setArchiveOpen}
+        tone="danger"
+        title={`归档交易单元「${unit.config.name}」？`}
+        description="归档后该单元将停止生成新计划，既有持仓与历史记录仍可勾选「显示已归档单元」后查阅。"
+        details={
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-1">
+            <div className="flex justify-between gap-2">
+              <dt className="text-faint">单元编号</dt>
+              <dd className="font-mono text-body">{id}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-faint">已用名额</dt>
+              <dd className="font-mono text-body">
+                {unit.occupied_holding_quota}/{max}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-faint">当前现金</dt>
+              <dd className="font-mono text-body">{yuan(unit.cash)} 元</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-faint">预占现金</dt>
+              <dd className="font-mono text-body">{yuan(unit.reserved_cash)} 元</dd>
+            </div>
+          </dl>
+        }
+        confirmLabel="确认归档"
+        cancelLabel="取消"
+        pending={archive.pending}
+        onConfirm={async () => {
+          if (await archive.run(id)) {
+            onChanged();
+            toast.success("交易单元已归档", unit.config.name);
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+function ReturnCashDialog({
+  open,
+  onOpenChange,
+  unit,
+  unreservedCash,
+  onDone,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  unit: Unit;
+  unreservedCash: string;
+  onDone: (saved: Unit, returnedAmount: string) => void;
+}) {
+  const [amount, setAmount] = useState("");
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const submit = useAction((value: string) => api.returnUnitCash(unit.unit_id, value));
+
+  const handleOpenChange = (next: boolean) => {
+    if (next) {
+      setAmount("");
+      setValidationError(null);
+      submit.reset();
+    }
+    onOpenChange(next);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = amount.trim();
+    if (!CENT_DEC.test(trimmed) || !isPositiveDecimal(trimmed)) {
+      setValidationError("请输入大于零且精确到分的金额");
+      return;
+    }
+    if (compareDecimal(trimmed, unreservedCash) > 0) {
+      setValidationError(`转回金额不能超过单元未预占现金（${yuan(unreservedCash)} 元）`);
+      return;
+    }
+    setValidationError(null);
+    const saved = await submit.run(trimmed);
+    if (saved) {
+      onDone(saved, trimmed);
+      onOpenChange(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>转回未分配现金 · {unit.config.name}</DialogTitle>
+          <DialogDescription>
+            将单元内未预占现金转回未分配现金，无需等待完整现金核对通过。若当前存在现金亏空，转回对应差额后点击“刷新账户”即可核对恢复。
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
+          <dl className="grid grid-cols-3 gap-2 rounded-md border border-border-soft bg-inset px-3 py-2.5 text-2xs">
+            <div>
+              <dt className="text-faint">单元现金</dt>
+              <dd className="mt-0.5 font-mono text-xs font-medium text-foreground">{yuan(unit.cash)} 元</dd>
+            </div>
+            <div>
+              <dt className="text-faint">在途预占</dt>
+              <dd className="mt-0.5 font-mono text-xs font-medium text-body">{yuan(unit.reserved_cash)} 元</dd>
+            </div>
+            <div>
+              <dt className="text-faint">可转回未预占</dt>
+              <dd className="mt-0.5 font-mono text-xs font-medium text-info">{yuan(unreservedCash)} 元</dd>
+            </div>
+          </dl>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="return-cash-amount">转回金额（元）</Label>
+              <button
+                type="button"
+                className="text-2xs font-medium text-info hover:underline"
+                onClick={() => {
+                  setAmount(unreservedCash);
+                  setValidationError(null);
+                }}
+              >
+                填入全部可转回
+              </button>
+            </div>
+            <Input
+              id="return-cash-amount"
+              inputMode="decimal"
+              placeholder="例如 1000.00"
+              value={amount}
+              onChange={(e) => {
+                setAmount(e.target.value);
+                setValidationError(null);
+              }}
+              autoFocus
+            />
+          </div>
+          {validationError && (
+            <Banner tone="fail" variant="inline">
+              {validationError}
+            </Banner>
+          )}
+          {submit.error && <ErrorBanner error={submit.error} />}
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button type="submit" variant="primary" pending={submit.pending} pendingText="转回中…">
+              确认转回
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

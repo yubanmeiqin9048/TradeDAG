@@ -12,6 +12,7 @@ from contracts.execution import (
     BookedFill,
     Order,
     OrderEvidence,
+    OrderSummary,
     Plan,
     PlanCancellationConflict,
     PlanningSkip,
@@ -137,6 +138,33 @@ def list_orders(
             plan_ids = {p.plan_id for p in PLANS.select(tx, **{"position.unit_id": unit_id})}
             orders = tuple(o for o in orders if o.plan_id in plan_ids)
         return _page(execution, orders, offset, limit)
+
+
+@router.get("/orders/summary", operation_id="order_summary")
+def order_summary(execution: ExecutionDep) -> OrderSummary:
+    """
+    统计各核对状态及发送结果未知的原单计数，供执行与核对页单次读取筛选标签角标。
+    """
+    with execution.uow.read() as tx:
+        row = tx.execute(
+            "SELECT "
+            "COUNT(*),"
+            "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='tracking' THEN 1 ELSE 0 END), 0),"
+            "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='needs_evidence' THEN 1 ELSE 0 END), 0),"
+            "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='reconciled' THEN 1 ELSE 0 END), 0),"
+            "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='tracking' "
+            "AND json_extract(body,'$.send_state')='possibly_sent' THEN 1 ELSE 0 END), 0) "
+            "FROM ex_order"
+        ).fetchone()
+        total, tracking, needs_evidence, reconciled, possibly_sent = row if row is not None else (0, 0, 0, 0, 0)
+        return OrderSummary(
+            total=int(total),
+            tracking=int(tracking),
+            needs_evidence=int(needs_evidence),
+            reconciled=int(reconciled),
+            possibly_sent=int(possibly_sent),
+            refreshed_at=execution.clock.now(),
+        )
 
 
 @router.get("/orders/{order_id}", operation_id="get_order")

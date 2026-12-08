@@ -69,6 +69,7 @@ import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { CopyableId } from "@/components/ui/copy-button";
 import {
   Dialog,
   DialogContent,
@@ -89,6 +90,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Progress } from "@/components/ui/progress";
+import { RefreshButton } from "@/components/ui/refresh-button";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -97,6 +99,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
+import { navigateHash, parseRoute } from "@/hooks/use-route";
 import { beijingDateTime, beijingTime, shares, shortId } from "@/lib/format";
 import { reachableNodes, type Comparison, type FormulaUse } from "@/lib/graph";
 import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, type SummaryCatalog } from "@/lib/node-summary";
@@ -138,30 +141,35 @@ function skipReason(skip: ScheduleSkip) {
   }
 }
 
-function parseHash(): { workflow?: string; run?: string; edit: boolean } {
-  const [, wf, kind, run] = window.location.hash
-    .replace(/^#\/?/, "")
-    .split("/");
+function parseWorkflowHash() {
+  const r = parseRoute(window.location.hash);
   return {
-    workflow: wf || undefined,
-    run: kind === "runs" ? run : undefined,
-    edit: !!wf && kind === "edit",
+    workflow: r.route === "workflows" ? r.workflowId : undefined,
+    run: r.route === "workflows" ? r.runId : undefined,
+    edit: r.route === "workflows" ? r.workflowEdit : false,
   };
 }
 
-function useDeepLink() {
-  const [link, setLink] = useState(parseHash);
+function useDeepLink(props?: { workflowId?: string; runId?: string; editing?: boolean }) {
+  const [link, setLink] = useState(parseWorkflowHash);
   useEffect(() => {
-    const on = () => setLink(parseHash());
+    const on = () => setLink(parseWorkflowHash());
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
+  if (props && (props.workflowId !== undefined || props.runId !== undefined || props.editing !== undefined)) {
+    return {
+      workflow: props.workflowId,
+      run: props.runId,
+      edit: Boolean(props.editing),
+    };
+  }
   return link;
 }
 
 function go(workflow?: string, run?: string, edit = false) {
   const tail = edit ? "/edit" : run ? `/runs/${run}` : "";
-  window.location.hash = `#/workflows${workflow ? `/${workflow}${tail}` : ""}`;
+  navigateHash(`#/workflows${workflow ? `/${workflow}${tail}` : ""}`);
 }
 
 /** 调度状态与提交授权分开表达（PRODUCT 原则 4）。 */
@@ -176,19 +184,9 @@ function submissionState(entries: EntryOverview[]): [string, Tone] {
   return allowed === entries.length ? ["全允许", "ok"] : ["部分允许", "warn"];
 }
 
-/** 复制标识到剪贴板并弹出轻提示。 */
-async function copyText(label: string, text: string) {
-  try {
-    await navigator.clipboard?.writeText(text);
-    toast.info(`已复制${label}`, text);
-  } catch {
-    toast.warn(`无法复制${label}`);
-  }
-}
-
-export function WorkflowsPage() {
+export function WorkflowsPage(props?: { workflowId?: string; runId?: string; editing?: boolean }) {
   const workflows = usePoll((s) => api.workflows({ limit: 200 }, s), [], { topics: ["workflows"] });
-  const link = useDeepLink();
+  const link = useDeepLink(props);
   const [showArchived, setShowArchived] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   // 编辑模式下由图编辑器登记，切换工作流前若有未保存修改则通过 AlertDialog 确认。
@@ -721,16 +719,17 @@ function WorkflowStudio({
         {switcher}
         <Badge tone={schedTone} dot>{sched}</Badge>
         {!wf.archived && <Badge tone={submissionTone}>{`提交：${submission}`}</Badge>}
-        <Tip content={`点击复制当前修订编号：${wf.revision_id}（工作流 ${id}）`}>
-          <button
-            type="button"
-            onClick={() => copyText("修订编号", wf.revision_id)}
-            className="hidden items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-2xs text-faint transition-colors hover:bg-overlay/[.05] hover:text-body 2xl:inline-flex"
-          >
-            <GitBranch aria-hidden className="size-3" />
-            {shortId(id, "W-")} · {shortId(wf.revision_id, "r-")}
-          </button>
-        </Tip>
+        <CopyableId
+          value={wf.revision_id}
+          label="修订编号"
+          display={
+            <span className="inline-flex items-center gap-1">
+              <GitBranch aria-hidden className="size-3" />
+              {shortId(id, "W-")} · {shortId(wf.revision_id, "r-")}
+            </span>
+          }
+          className="hidden 2xl:inline-flex"
+        />
       </div>
       <div className="ml-auto flex flex-none items-center gap-1.5">
         <ModeSwitch
@@ -1010,7 +1009,14 @@ function WorkflowStudio({
               <PanelHeader
                 title="轮次时间轴"
                 count={runs.data && (runs.data.total > runList.length ? `${runList.length}/${runs.data.total}` : runList.length)}
-                aside={runs.data && `读取于 ${beijingTime(runs.data.refreshed_at)}`}
+                aside={
+                  <RefreshButton
+                    tip="刷新轮次时间轴"
+                    aria-label="刷新轮次时间轴"
+                    refreshing={runs.refreshing}
+                    onRefresh={() => runs.reload()}
+                  />
+                }
               />
               {(entries.data?.total ?? 0) > 1 && (
                 <ToggleGroup
@@ -2114,15 +2120,12 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
             </button>
           </span>
         ) : (
-          <Tip content={`点击复制原修订编号：${run.revision_id}`}>
-            <button
-              type="button"
-              onClick={() => copyText("原修订编号", run.revision_id)}
-              className="ml-auto flex-none rounded px-1.5 py-0.5 font-mono text-2xs text-faint whitespace-nowrap transition-colors hover:bg-overlay/[.05] hover:text-body @6xl:order-3"
-            >
-              原修订 {shortId(run.revision_id, "r-")}
-            </button>
-          </Tip>
+          <CopyableId
+            value={run.revision_id}
+            label="原修订编号"
+            display={`原修订 ${shortId(run.revision_id, "r-")}`}
+            className="ml-auto flex-none whitespace-nowrap @6xl:order-3"
+          />
         )}
         <p className="flex basis-full flex-wrap items-center gap-x-2.5 gap-y-0.5 text-2xs text-muted-foreground @6xl:order-2 @6xl:basis-auto [&>span]:whitespace-nowrap [&>span+span]:border-l [&>span+span]:border-border [&>span+span]:pl-2.5">
           <span className="font-mono tabular-nums">{beijingTime(run.started_at)} 开始</span>

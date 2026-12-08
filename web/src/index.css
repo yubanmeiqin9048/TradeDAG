@@ -229,6 +229,10 @@
     @apply bg-background text-foreground font-sans text-[0.8125rem] leading-normal antialiased;
     font-variant-numeric: tabular-nums;
   }
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-ring;
   }
@@ -257,5 +261,25 @@
     [class*="transition-transform"] {
       transition-duration: 0.01ms !important;
     }
+    .animate-shake {
+      animation: none !important;
+    }
   }
+}
+
+@keyframes shake-x {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-2.5px);
+  }
+  75% {
+    transform: translateX(2.5px);
+  }
+}
+
+.animate-shake {
+  animation: shake-x 0.24s ease-in-out 1;
 }

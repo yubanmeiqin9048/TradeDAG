@@ -232,3 +232,36 @@ it("依赖变化中止在途请求并立即重读", () => {
   expect(signals).toHaveLength(2);
   expect(signals[1].aborted).toBe(false);
 });
+
+it("区分首次 loading 与后续 refreshing，且 reload 返回布尔结果", async () => {
+  const resolvers: Array<(v: number) => void> = [];
+  const load = vi.fn(() => new Promise<number>((resolve) => resolvers.push(resolve)));
+  const { result } = renderHook(() => usePoll(load, []), { wrapper });
+
+  expect(result.current.loading).toBe(true);
+  expect(result.current.refreshing).toBe(false);
+
+  await act(async () => {
+    resolvers[0](10);
+    await Promise.resolve();
+  });
+  expect(result.current.loading).toBe(false);
+  expect(result.current.refreshing).toBe(false);
+  expect(result.current.data).toBe(10);
+
+  let outcome: Promise<boolean> | undefined;
+  act(() => {
+    outcome = result.current.reload();
+  });
+  expect(result.current.loading).toBe(false);
+  expect(result.current.refreshing).toBe(true);
+
+  await act(async () => {
+    resolvers[1](20);
+    await Promise.resolve();
+  });
+  expect(await outcome).toBe(true);
+  expect(result.current.refreshing).toBe(false);
+  expect(result.current.data).toBe(20);
+});
+

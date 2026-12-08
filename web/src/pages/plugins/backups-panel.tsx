@@ -1,0 +1,397 @@
+/**
+ * 数据备份与隔离恢复面板（收归「插件与系统」页的「数据备份」切页，兼容 `#/system` 与 `#/plugins/backups`）。
+ */
+import {
+  AlertTriangle,
+  CheckCircle2,
+  DatabaseBackup,
+  FolderOutput,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import { useState } from "react";
+
+import { api, type BackupEntry, type Restored } from "@/api/resources";
+import { Badge } from "@/components/ui/badge";
+import { Banner, ErrorBanner } from "@/components/ui/banner";
+import { Button } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
+import { CopyableId } from "@/components/ui/copy-button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
+import { useAction } from "@/hooks/use-command";
+import { usePoll } from "@/hooks/use-poll";
+import { beijingTime, shortId } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+type VerifiedMap = Record<string, { ok: boolean; at: string }>;
+
+export function BackupsPanel() {
+  const poll = usePoll((s) => api.backups({ limit: 20 }, s), [], { polling: false });
+  const [verified, setVerified] = useState<VerifiedMap>({});
+  const create = useAction(api.createBackup);
+  const verify = useAction(api.verifyBackup);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<BackupEntry | null>(null);
+  const [restored, setRestored] = useState<Restored>();
+  const [lastCmd, setLastCmd] = useState<"create" | "verify">("create");
+
+  const items = poll.data?.items ?? [];
+  const initialLoading = poll.loading && !poll.data;
+  const activeError = lastCmd === "create" ? (create.error ?? verify.error) : (verify.error ?? create.error);
+
+  const handleCreate = async () => {
+    setLastCmd("create");
+    const created = await create.run();
+    if (created) {
+      toast.success("备份已创建", shortId(created.backup_id, "BK-"));
+      void poll.refresh();
+    }
+  };
+
+  return (
+    <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <CardHeader
+        title={
+          <>
+            <DatabaseBackup aria-hidden className="size-3.5 text-muted-foreground" />
+            <span>本机数据备份</span>
+            {poll.data && (
+              <span className="rounded bg-overlay/[.06] px-1.5 py-0.5 font-mono text-2xs font-medium text-muted-foreground tabular-nums">
+                {poll.data.total}
+              </span>
+            )}
+          </>
+        }
+        hint="恢复只写入指定的未用空目录，绝不覆盖当前正在运行的工作台数据"
+        aside={
+          <div className="flex items-center gap-1.5">
+            <RefreshButton
+              label="刷新列表"
+              tip="重新读取本机备份目录清单"
+              refreshing={poll.refreshing}
+              onRefresh={() => poll.reload()}
+            />
+            <Button
+              size="sm"
+              variant="primary"
+              pending={create.pending}
+              pendingText="创建中…"
+              onClick={() => void handleCreate()}
+            >
+              {!create.pending && <Plus />}
+              创建备份
+            </Button>
+          </div>
+        }
+      />
+
+      <div className="flex flex-none flex-col gap-2 px-4 pt-3 empty:hidden">
+        <ErrorBanner error={activeError} />
+        {poll.error && poll.data && (
+          <Banner
+            tone="warn"
+            variant="inline"
+            role="alert"
+            action={
+              <Button size="sm" variant="secondary" onClick={() => void poll.refresh()}>
+                <RefreshCw />
+                重试读取
+              </Button>
+            }
+          >
+            {poll.error.problem.message}
+          </Banner>
+        )}
+        {restored && (
+          <Banner
+            tone="ok"
+            variant="inline"
+            action={
+              <div className="flex items-center gap-1">
+                <CopyableId value={restored.directory} label="恢复目录路径" display="复制路径" />
+                <button
+                  type="button"
+                  aria-label="关闭恢复提示"
+                  onClick={() => setRestored(undefined)}
+                  className="grid size-6 place-items-center rounded text-ok-fg/80 transition-colors hover:bg-overlay/5 hover:text-ok-fg"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+            }
+          >
+            已恢复备份 <span className="font-mono font-medium">{shortId(restored.backup_id, "BK-")}</span> 到{" "}
+            <span className="font-mono">{restored.directory}</span>
+          </Banner>
+        )}
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-1">
+        {initialLoading ? (
+          <div className="flex flex-col gap-3 py-3">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="flex flex-col gap-1.5 border-b border-border-soft pb-3 last:border-b-0">
+                <div className="flex items-center justify-between gap-2">
+                  <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-5 w-16" />
+                </div>
+                <Skeleton className="h-3 w-48" />
+              </div>
+            ))}
+          </div>
+        ) : items.length > 0 ? (
+          <ul className="divide-y divide-border-soft">
+            {items.map((b) => {
+              const v = verified[b.backup_id];
+              const isVerifying = verifyingId === b.backup_id && verify.pending;
+              return (
+                <li key={b.backup_id} className="flex flex-col gap-1.5 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <CopyableId
+                      value={b.backup_id}
+                      prefix="BK-"
+                      label="备份编号"
+                      className="text-xs font-medium text-foreground"
+                    />
+                    {v ? (
+                      <Badge tone={v.ok ? "ok" : "warn"}>
+                        {v.ok ? "校验通过" : "校验失败"} · {beijingTime(v.at)}
+                      </Badge>
+                    ) : (
+                      <Badge>未校验</Badge>
+                    )}
+                    <div className="ml-auto flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={verify.pending && !isVerifying}
+                        pending={isVerifying}
+                        pendingText="校验中…"
+                        onClick={async () => {
+                          setLastCmd("verify");
+                          setVerifyingId(b.backup_id);
+                          const result = await verify.run(b.backup_id);
+                          setVerifyingId(null);
+                          setVerified((prev) => ({
+                            ...prev,
+                            [b.backup_id]: { ok: !!result, at: new Date().toISOString() },
+                          }));
+                          if (result) {
+                            toast.success("备份校验通过", shortId(b.backup_id, "BK-"));
+                          }
+                        }}
+                      >
+                        {!isVerifying && <ShieldCheck />}
+                        校验
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setRestoreTarget(b)}>
+                        <FolderOutput />
+                        隔离恢复
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-faint">
+                    <span className={cn(!b.format && "text-warn-fg")}>{b.format ?? "清单异常"}</span>
+                    <span aria-hidden>·</span>
+                    {b.store_id ? (
+                      <CopyableId
+                        value={b.store_id}
+                        label="配对库编号"
+                        display={`库 ${shortId(b.store_id)}`}
+                        className="px-1 py-0 text-faint"
+                      />
+                    ) : (
+                      <span>库 未知</span>
+                    )}
+                  </div>
+
+                  {b.problem && (
+                    <Banner tone="warn" variant="inline" className="mt-1">
+                      {b.problem.message}
+                    </Banner>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : poll.error && poll.error.problem.code !== "not_found" ? (
+          <EmptyState
+            compact
+            tone="warn"
+            title="读取备份列表失败"
+            description={poll.error.problem.message}
+            action={
+              <Button size="sm" variant="secondary" onClick={() => void poll.refresh()}>
+                <RefreshCw />
+                重试读取
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            compact
+            icon={DatabaseBackup}
+            title="尚无备份"
+            description="随时创建本机数据库的隔离快照，用于完整性校验或独立目录恢复"
+            action={
+              <Button
+                size="sm"
+                variant="primary"
+                pending={create.pending}
+                pendingText="创建中…"
+                onClick={() => void handleCreate()}
+              >
+                {!create.pending && <Plus />}
+                立即创建备份
+              </Button>
+            }
+          />
+        )}
+      </div>
+
+      {poll.data && (
+        <div className="flex flex-none items-center justify-between border-t border-border-soft bg-inset/40 px-4 py-2 text-2xs text-faint">
+          <span className="font-mono tabular-nums">读取于 {beijingTime(poll.data.refreshed_at)}</span>
+          <span>校验结论仅在当前页面会话内保留</span>
+        </div>
+      )}
+
+      {restoreTarget && (
+        <RestoreBackupDialog
+          key={restoreTarget.backup_id}
+          backup={restoreTarget}
+          verification={verified[restoreTarget.backup_id]}
+          onClose={() => setRestoreTarget(null)}
+          onRestored={(result) => {
+            setRestored(result);
+            setRestoreTarget(null);
+            toast.success("备份隔离恢复完成", result.directory);
+          }}
+        />
+      )}
+    </Card>
+  );
+}
+
+function RestoreBackupDialog({
+  backup,
+  verification,
+  onClose,
+  onRestored,
+}: {
+  backup: BackupEntry;
+  verification: { ok: boolean; at: string } | undefined;
+  onClose: () => void;
+  onRestored: (result: Restored) => void;
+}) {
+  const [dir, setDir] = useState("");
+  const restore = useAction(api.restoreBackup);
+  const trimmed = dir.trim();
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !restore.pending && onClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>隔离恢复备份</DialogTitle>
+          <DialogDescription>
+            备份内容将恢复到指定的空目录，绝不覆盖或改动当前正在运行的工作台数据。
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex flex-col gap-1.5 rounded-lg border bg-inset px-3.5 py-2.5 text-2xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-faint">源备份编号</span>
+            <CopyableId value={backup.backup_id} prefix="BK-" label="备份编号" />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-faint">格式与原配对库</span>
+            <span className="font-mono text-body">
+              {backup.format ?? "清单异常"} · {backup.store_id ? shortId(backup.store_id) : "未知"}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-faint">本会话校验状态</span>
+            {verification ? (
+              <Badge tone={verification.ok ? "ok" : "warn"}>
+                {verification.ok ? <CheckCircle2 className="size-3" /> : <AlertTriangle className="size-3" />}
+                {verification.ok ? "校验通过" : "校验失败"} · {beijingTime(verification.at)}
+              </Badge>
+            ) : (
+              <Badge>尚未校验</Badge>
+            )}
+          </div>
+        </div>
+
+        {!verification?.ok && (
+          <Banner tone="warn" variant="inline">
+            {verification
+              ? "该备份在当前会话中校验未通过，恢复可能会被后端拒绝。"
+              : "建议恢复前先点击「校验」确认备份文件完整；也可直接尝试恢复由后端核验。"}
+          </Banner>
+        )}
+
+        <form
+          id="restore-backup-form"
+          className="flex flex-col gap-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!trimmed || restore.pending) return;
+            const result = await restore.run(backup.backup_id, trimmed);
+            if (result) onRestored(result);
+          }}
+        >
+          <Label htmlFor="restore-target-dir" className="text-body">
+            目标空目录
+          </Label>
+          <Input
+            id="restore-target-dir"
+            autoFocus
+            className="font-mono"
+            placeholder="目标空目录，如 D:\恢复\2026-12-05"
+            value={dir}
+            disabled={restore.pending}
+            onChange={(e) => setDir(e.target.value)}
+          />
+          {!trimmed && (
+            <p className="text-2xs text-faint">请输入本机尚未使用的空目录路径后再执行恢复。</p>
+          )}
+        </form>
+
+        <ErrorBanner error={restore.error} />
+
+        <DialogFooter>
+          <Button variant="ghost" disabled={restore.pending} onClick={onClose}>
+            取消
+          </Button>
+          <Button
+            type="submit"
+            form="restore-backup-form"
+            variant="primary"
+            disabled={!trimmed}
+            pending={restore.pending}
+            pendingText="恢复中…"
+          >
+            {!restore.pending && <FolderOutput />}
+            开始隔离恢复
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

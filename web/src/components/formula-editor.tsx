@@ -6,6 +6,7 @@
 import {
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -13,6 +14,7 @@ import {
   type ChangeEvent,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -35,6 +37,12 @@ export interface FormulaProblem {
   message: string;
   line?: number | null;
   column?: number | null;
+}
+
+export interface FormulaEditorHandle {
+  /** 在当前光标（或选区）处插入片段并聚焦编辑器；caretDelta 可将光标回移（如 -1 进入函数括号内）。 */
+  insertSnippet: (snippet: string, caretDelta?: number) => void;
+  focus: () => void;
 }
 
 // 行高与 leading-5 一致；高度按行数伸缩，超过上限后在框内滚动。
@@ -126,6 +134,7 @@ export function FormulaEditor({
   placeholder,
   problem,
   ariaLabel = "公式文本",
+  editorRef,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -133,6 +142,7 @@ export function FormulaEditor({
   placeholder?: string;
   problem?: FormulaProblem | null;
   ariaLabel?: string;
+  editorRef?: Ref<FormulaEditorHandle>;
 }) {
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
@@ -243,6 +253,30 @@ export function FormulaEditor({
   }, [problem]);
 
   const readCaret = () => setCaret(areaRef.current?.selectionStart ?? 0);
+
+  useImperativeHandle(
+    editorRef,
+    () => ({
+      focus: () => areaRef.current?.focus(),
+      insertSnippet: (snippet: string, caretDelta = 0) => {
+        if (readOnly) return;
+        const el = areaRef.current;
+        const start = el ? el.selectionStart : value.length;
+        const end = el ? el.selectionEnd : value.length;
+        const next = value.slice(0, start) + snippet + value.slice(end);
+        const target = Math.max(0, Math.min(next.length, start + snippet.length + caretDelta));
+        setPopup(null);
+        pendingCaret.current = target;
+        setCaret(target);
+        onChange(next);
+        requestAnimationFrame(() => {
+          el?.focus();
+          el?.setSelectionRange(target, target);
+        });
+      },
+    }),
+    [onChange, readOnly, value],
+  );
 
   const handleChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
     const el = event.currentTarget;
