@@ -14,7 +14,7 @@ export function Switch({
   return (
     <SwitchPrimitive.Root
       className={cn(
-        "peer inline-flex shrink-0 cursor-pointer items-center rounded-full border border-transparent bg-input transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-45 data-[state=checked]:bg-primary",
+        "peer inline-flex shrink-0 cursor-pointer items-center rounded-full border border-transparent bg-input transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-45 data-[state=checked]:bg-info",
         size === "sm" ? "h-4 w-7" : "h-5 w-9",
         className,
       )}
@@ -22,7 +22,7 @@ export function Switch({
     >
       <SwitchPrimitive.Thumb
         className={cn(
-          "pointer-events-none block rounded-full bg-background shadow-control ring-0 transition-transform",
+          "pointer-events-none block rounded-full bg-info-foreground shadow-control ring-0 transition-transform",
           size === "sm"
             ? "size-3 translate-x-0.5 data-[state=checked]:translate-x-3.5"
             : "size-4 translate-x-0.5 data-[state=checked]:translate-x-4.5",

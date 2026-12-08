@@ -387,7 +387,7 @@ export function GraphEditor({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-[48px] flex-none items-center gap-x-2 overflow-x-auto border-b border-border-soft bg-background px-4 whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <header className="flex h-[48px] flex-none items-center gap-x-2 overflow-x-auto border-b border-border bg-card px-4 whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <Button size="sm" variant="ghost" onClick={close} className="-ml-1.5 text-foreground">
           <ArrowLeft />
           返回运行
@@ -522,8 +522,8 @@ export function GraphEditor({
             aria-label="节点面板"
             className="flex w-[204px] flex-none flex-col overflow-hidden border-r border-border-soft bg-background"
           >
-            <div className="flex h-10 flex-none items-center justify-between border-b border-border-soft px-3">
-              <span className="text-xs font-semibold text-foreground">节点面板</span>
+            <div className="flex h-9 flex-none items-center justify-between border-b border-border-soft bg-inset px-3">
+              <span className="text-xs font-semibold text-body">节点面板</span>
               <Tip content="收起节点面板">
                 <button
                   type="button"
@@ -600,7 +600,7 @@ export function GraphEditor({
           >
             {node ? (
               <>
-                <div className="flex min-w-0 flex-none items-center gap-2.5 border-b border-border-soft bg-inset/50 px-4 py-3">
+                <div className="flex min-w-0 flex-none items-center gap-2.5 border-b border-border-soft bg-inset px-4 py-3">
                   <KindIcon kind={node.config.kind} className="size-8 rounded-lg" />
                   <div className="min-w-0 flex-1">
                     <h3 className="text-sm font-semibold whitespace-nowrap">{kindName(node.config.kind)}</h3>
@@ -691,7 +691,7 @@ export function GraphEditor({
               </>
             ) : edge ? (
               <>
-                <div className="flex flex-none items-center gap-2 border-b border-border-soft bg-inset/50 px-4 py-3">
+                <div className="flex flex-none items-center gap-2 border-b border-border-soft bg-inset px-4 py-3">
                   <Spline aria-hidden className="size-4 text-muted-foreground" />
                   <h3 className="text-sm font-semibold">{edge.kind === "start" ? "启动连线" : "数据连线"}</h3>
                   <button

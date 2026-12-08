@@ -108,7 +108,7 @@ export function TrialCard({
       <CardHeader
         title={
           <span className="inline-flex items-center gap-1.5">
-            <FlaskConical aria-hidden className="size-3.5 text-info" />
+            <FlaskConical aria-hidden className="size-3.5 text-muted-foreground" />
             试算
           </span>
         }
@@ -222,10 +222,10 @@ export function TrialCard({
                     <ToggleGroupItem
                       key={o.name}
                       value={o.name}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-soft bg-inset/50 px-2.5 text-2xs data-[state=on]:border-primary/45 data-[state=on]:bg-primary/10 data-[state=on]:font-medium data-[state=on]:text-foreground data-[state=on]:ring-0"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-soft bg-inset/50 px-2.5 text-2xs data-[state=on]:border-info/45 data-[state=on]:bg-info/8 data-[state=on]:font-medium data-[state=on]:text-foreground data-[state=on]:ring-0"
                     >
                       <span className="font-mono">{o.name}</span>
-                      <span className={cn("text-2xs", o.kind === "signal" ? "text-info" : "text-faint")}>
+                      <span className="text-2xs text-faint">
                         {o.kind === "signal" ? "信号" : "数值"}
                       </span>
                     </ToggleGroupItem>
@@ -236,7 +236,7 @@ export function TrialCard({
                 <button
                   type="button"
                   onClick={() => setSelectedOutputs(allOutputNames)}
-                  className="ml-1 text-2xs text-info hover:underline"
+                  className="ml-1 text-2xs font-medium text-info-fg hover:underline"
                 >
                   全选
                 </button>

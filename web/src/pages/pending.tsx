@@ -381,7 +381,7 @@ export function PendingPage({ planId }: { planId?: string }) {
           <div className="px-4 py-3 sm:px-5">
             <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
               <span>策略调度与入口</span>
-              <a href="#/workflows" className="text-2xs text-faint transition-colors hover:text-foreground">
+              <a href="#/workflows" className="text-2xs font-medium text-muted-foreground transition-colors hover:text-info-fg">
                 管理
               </a>
             </div>
@@ -402,7 +402,7 @@ export function PendingPage({ planId }: { planId?: string }) {
           <div className="border-l border-border-soft px-4 py-3 sm:border-l-0 sm:px-5">
             <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
               <span>活跃单元现金</span>
-              <a href="#/units" className="text-2xs text-faint transition-colors hover:text-foreground">
+              <a href="#/units" className="text-2xs font-medium text-muted-foreground transition-colors hover:text-info-fg">
                 账本
               </a>
             </div>
@@ -417,7 +417,7 @@ export function PendingPage({ planId }: { planId?: string }) {
           </div>
         </div>
 
-        {(readErrors > 0 || blockedServices.length > 0) && (
+        {(readErrors > 0 || (blockedServices.length > 0 && (items.length > 0 || filter === "invalid"))) && (
           <div className="flex flex-none flex-col gap-2 border-b border-border-soft px-4 py-2.5 sm:px-5">
             {readErrors > 0 && (
               <Banner
@@ -435,7 +435,7 @@ export function PendingPage({ planId }: { planId?: string }) {
               </Banner>
             )}
 
-            {blockedServices.length > 0 && (
+            {blockedServices.length > 0 && (items.length > 0 || filter === "invalid") && (
               <Banner
                 tone="warn"
                 variant="inline"

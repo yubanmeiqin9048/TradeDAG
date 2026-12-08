@@ -67,6 +67,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { CopyableId } from "@/components/ui/copy-button";
+import { CountBadge } from "@/components/ui/count-badge";
 import {
   Dialog,
   DialogContent,
@@ -346,10 +347,10 @@ function WorkflowSwitcher({
         <button
           type="button"
           aria-label="切换工作流"
-          className="-ml-1.5 flex min-w-0 items-center gap-2 rounded-lg py-1 pr-2 pl-1.5 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className="flex min-w-0 items-center gap-2 rounded-lg border border-border-soft bg-inset/75 py-1 pr-2 pl-2 transition-colors hover:border-border hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
           <WorkflowIcon aria-hidden className="size-3.5 flex-none text-muted-foreground" />
-          <span className="max-w-[200px] truncate text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
+          <span className="max-w-[200px] truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">
             {current?.name ?? "工作流"}
           </span>
           <ChevronDown aria-hidden className={cn("size-3.5 flex-none text-faint transition-transform", open && "rotate-180")} />
@@ -358,9 +359,7 @@ function WorkflowSwitcher({
       <PopoverContent align="start" className="w-80 p-0">
         <div className="flex h-10 items-center gap-2 border-b px-3">
           <span className="text-xs font-semibold">工作流</span>
-          <span className="inline-grid h-[17px] min-w-[18px] place-items-center rounded-[5px] border bg-overlay/5 px-1.5 font-mono text-2xs text-muted-foreground">
-            {list.length}
-          </span>
+          <CountBadge value={list.length} />
           <Button
             size="sm"
             variant="ghost"
@@ -551,30 +550,6 @@ function MoreMenu({
 }
 
 /** 工作流运行态的单层顶栏：左侧身份与独立状态摘要，右侧运行控制、编辑图入口与侧栏开关。 */
-function StatusChip({
-  label,
-  tone,
-  dot,
-}: {
-  label: string;
-  tone: Tone;
-  dot?: boolean;
-}) {
-  if (tone === "warn" || tone === "fail" || tone === "live") {
-    return (
-      <Badge tone={tone} dot={dot}>
-        {label}
-      </Badge>
-    );
-  }
-  return (
-    <span className="inline-flex h-5 items-center gap-1.5 rounded-md border border-border-soft bg-inset px-1.5 text-2xs font-medium whitespace-nowrap text-body">
-      {dot && <StatusDot tone={tone} />}
-      {label}
-    </span>
-  );
-}
-
 function WorkflowStudio({
   wf,
   runId,
@@ -677,16 +652,16 @@ function WorkflowStudio({
   const isEditing = editing && !wf.archived;
 
   const topBar = (
-    <header className="flex h-[48px] flex-none items-center gap-2 border-b border-border-soft bg-background px-4">
+    <header className="flex h-[48px] flex-none items-center gap-2 border-b border-border bg-card px-4">
       <div className="flex min-w-0 items-center gap-2">
         {switcher}
-        <StatusChip label={sched} tone={schedTone} dot={schedTone !== "mute"} />
+        <Badge tone={schedTone} dot={schedTone !== "mute"}>
+          {sched}
+        </Badge>
         {!wf.archived && (
-          <StatusChip
-            label={`提交：${submission}`}
-            tone={submissionTone}
-            dot={submissionTone === "ok"}
-          />
+          <Badge tone={submissionTone} dot={submissionTone === "ok"}>
+            提交：{submission}
+          </Badge>
         )}
         <CopyableId
           value={wf.revision_id}
@@ -779,7 +754,7 @@ function WorkflowStudio({
         />
         <span className="mx-0.5 h-4 w-px bg-border-soft" aria-hidden />
         {!wf.archived && (
-          <Button size="sm" variant="secondary" onClick={() => go(id, undefined, true)}>
+          <Button size="sm" variant="primary" onClick={() => go(id, undefined, true)}>
             <Pencil />
             编辑图
           </Button>
@@ -934,7 +909,7 @@ function WorkflowStudio({
           </div>
 
           {railOpen && (
-            <aside aria-label="运行控制与轮次" className="flex min-h-0 flex-col border-t border-border-soft bg-background md:border-t-0 md:border-l">
+            <aside aria-label="运行控制与轮次" className="flex min-h-0 flex-col border-t border-border bg-background md:border-t-0 md:border-l">
               <EntryPanel
                 wf={wf}
                 entries={entries}
@@ -953,7 +928,7 @@ function WorkflowStudio({
                 }}
               />
 
-              <section aria-label="轮次时间轴" className="flex min-h-0 flex-1 flex-col border-t border-border-soft">
+              <section aria-label="轮次时间轴" className="flex min-h-0 flex-1 flex-col border-t border-border">
                 <PanelHeader
                   title="轮次记录"
                   count={runs.data && (runs.data.total > runList.length ? `${runList.length}/${runs.data.total}` : runList.length)}
@@ -967,7 +942,7 @@ function WorkflowStudio({
                   }
                 />
                 {(entries.data?.total ?? 0) > 1 && (
-                  <div className="flex-none px-3.5 pb-2.5">
+                  <div className="flex-none border-b border-border-soft bg-background px-3 py-2">
                     <ToggleGroup
                       type="single"
                       aria-label="按入口筛选轮次"
@@ -1032,9 +1007,13 @@ function WorkflowStudio({
 
 function PanelHeader({ title, count, aside }: { title: string; count?: ReactNode; aside?: ReactNode }) {
   return (
-    <header className="flex h-9 flex-none items-center gap-2 px-3.5">
-      <h2 className="text-xs font-semibold text-foreground">{title}</h2>
-      {count !== undefined && count !== 0 && <span className="font-mono text-2xs text-faint">{count}</span>}
+    <header className="flex h-9 flex-none items-center gap-2 border-b border-border-soft bg-inset px-3.5">
+      <h2 className="text-xs font-semibold text-body">{title}</h2>
+      {count !== undefined && count !== 0 && (
+        typeof count === "number" || typeof count === "string"
+          ? <CountBadge value={count} />
+          : <span className="font-mono text-2xs text-faint">{count}</span>
+      )}
       {aside && <span className="ml-auto truncate text-2xs text-faint">{aside}</span>}
     </header>
   );
@@ -1143,27 +1122,25 @@ function EntryPanel({
         type="button"
         aria-expanded={open}
         onClick={() => onOpenChange(!open)}
-        className="flex h-9 flex-none items-center gap-1.5 px-3.5 text-left transition-colors hover:bg-accent/50"
+        className="flex h-9 flex-none items-center gap-1.5 bg-inset px-3.5 text-left transition-colors hover:bg-accent/60"
       >
         <ChevronRight
           aria-hidden
           className={cn("size-3.5 flex-none text-faint transition-transform", open && "rotate-90")}
         />
-        <span className="text-xs font-semibold text-foreground">触发入口</span>
-        {entries.data && (
-          <span className="font-mono text-2xs text-faint">{entries.data.total}</span>
-        )}
+        <span className="text-xs font-semibold text-body">触发入口</span>
+        {entries.data && <CountBadge value={entries.data.total} />}
       </button>
 
       {open && (
-        <div className="border-t border-border-soft bg-card">
+        <div className="border-t border-border-soft bg-inset/35">
           {entries.loading && !entries.data ? (
-            <div className="space-y-2 p-3">
-              <Skeleton className="h-16 w-full rounded-lg" />
-              <Skeleton className="h-16 w-full rounded-lg" />
+            <div className="space-y-2 p-2.5">
+              <Skeleton className="h-20 w-full rounded-lg" />
+              <Skeleton className="h-20 w-full rounded-lg" />
             </div>
           ) : entryList.length > 0 ? (
-            <div className="max-h-[280px] divide-y divide-border-soft overflow-y-auto">
+            <div className="max-h-[304px] space-y-2 overflow-y-auto p-2.5">
               {entryList.map((entry) => (
                 <EntryRow
                   key={entry.entry_id}
@@ -1243,7 +1220,10 @@ function EntryRow({
   const canRun = !trigger.pending && (!!original || (!wf.archived && !wf.paused && !entry.paused));
 
   return (
-    <section aria-label={entry.name} className="px-3.5 py-2.5 transition-colors hover:bg-inset/40">
+    <section
+      aria-label={entry.name}
+      className="rounded-lg border border-border-soft bg-card p-3 shadow-control transition-colors hover:border-border"
+    >
       <Collapsible open={expanded} onOpenChange={setExpanded}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
@@ -1264,17 +1244,17 @@ function EntryRow({
               }
             }}
           >
-            <Play />
+            <Play className={cn(canRun && "text-info-fg")} />
             {trigger.pending ? "请求中…" : original ? "按原身份重试" : "立即运行"}
           </Button>
         </div>
 
-        <div className="mt-1 space-y-0.5 pl-3 text-2xs text-muted-foreground">
+        <div className="mt-1.5 space-y-0.5 pl-3 text-2xs text-muted-foreground">
           <div className="truncate">{scheduleText(entry.schedule)}</div>
           {entry.schedule.mode !== "manual" && (
             <div className="flex items-center gap-1 font-mono text-faint tabular-nums">
               <Clock aria-hidden className="size-3 flex-none" />
-              <span className="truncate">
+              <span className={cn("truncate", entry.next_scheduled_at && "font-medium text-body")}>
                 下次预定（北京）{" "}
                 {entry.next_scheduled_at
                   ? beijingDateTime(entry.next_scheduled_at)
@@ -1315,7 +1295,7 @@ function EntryRow({
           )}
         </div>
 
-        <div className="mt-2 flex items-center justify-between gap-2 pl-3">
+        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border-soft pt-2 pl-3">
           <div className="flex items-center gap-1.5">
             <Switch
               size="sm"
@@ -1376,10 +1356,10 @@ function EntryRow({
   );
 }
 
-/** 画布上方的上下文条：轻薄单层底色贴合画布顶边，不压挡任何节点；空间不足时自动换行而非重叠或截断。 */
+/** 画布上方的上下文条：柔和井位底色与顶栏和画布形成清晰层级，不压挡任何节点；空间不足时自动换行。 */
 function ContextStrip({ children }: { children: ReactNode }) {
   return (
-    <div className="@container flex min-h-9 flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-soft bg-background px-4 py-1.5">
+    <div className="@container flex min-h-9 flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-soft bg-inset px-4 py-1.5">
       {children}
     </div>
   );
@@ -1483,16 +1463,19 @@ function CurrentGraph({ wf, editing, nodeTypes, kindName, catalog, onSaved, leav
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ContextStrip>
-        <span className="flex flex-none items-center gap-1.5 text-2xs font-medium text-foreground">
+        <span className="flex flex-none items-center gap-1.5 text-2xs font-semibold text-body">
           <GitBranch aria-hidden className="size-3.5 text-muted-foreground" />
-          当前修订 <span className="font-mono">{shortId(wf.revision_id, "r-")}</span>
+          <span>当前修订</span>
+          <span className="rounded border border-border-soft bg-card px-1.5 py-0.5 font-mono font-medium text-foreground">
+            {shortId(wf.revision_id, "r-")}
+          </span>
         </span>
-        <span className="h-3 w-px flex-none bg-border-soft" aria-hidden />
+        <span className="h-3 w-px flex-none bg-border" aria-hidden />
         <span className="flex-none text-2xs text-muted-foreground">{graph.nodes.length} 个节点 · {graph.edges.length} 条连线</span>
         {staleLatest ? (
           <span className="ml-auto flex flex-none items-center gap-2 text-2xs text-faint">
             当前修订尚无轮次 · 最近一轮使用旧修订 {shortId(staleLatest.revision_id, "r-")}
-            <button type="button" className="font-medium text-foreground underline decoration-border underline-offset-3 hover:decoration-foreground" onClick={() => go(wf.workflow_id, staleLatest.run_id)}>
+            <button type="button" className="font-medium text-info-fg hover:underline" onClick={() => go(wf.workflow_id, staleLatest.run_id)}>
               查看轮次 {shortId(staleLatest.run_id, "#")}
             </button>
           </span>
@@ -1741,7 +1724,7 @@ function RunList({
     <div className="min-h-0 flex-1 overflow-y-auto">
       {groups.map((g) => (
         <section key={g.day}>
-          <h3 className="sticky top-0 z-10 flex items-center justify-between border-y border-border-soft bg-inset px-3.5 py-1 text-2xs font-medium text-faint">
+          <h3 className="sticky top-0 z-10 flex items-center justify-between border-b border-border-soft bg-background/95 px-3.5 py-1 text-2xs font-medium text-faint backdrop-blur-[2px]">
             {g.day}
             <span className="font-mono font-normal">{g.runs.length}</span>
           </h3>
@@ -2015,20 +1998,18 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
           <span className="truncate">
             入口 {entry?.kind === "trigger" ? entry.name : run.entry_id} · 轮次 <span className="font-mono">{shortId(run.run_id, "#")}</span>
           </span>
-          <StatusChip
-            label={hasTrades && (run.status === "succeeded" || run.status === "partial") ? `计算${label}` : label}
-            tone={tone}
-            dot={tone === "live" || tone === "ok"}
-          />
+          <Badge tone={tone} dot={tone === "live" || tone === "ok"}>
+            {hasTrades && (run.status === "succeeded" || run.status === "partial") ? `计算${label}` : label}
+          </Badge>
         </h2>
         {stale ? (
           <span className="ml-auto flex flex-none items-center gap-2 text-2xs whitespace-nowrap @6xl:order-3 @6xl:pl-2">
             <Tip content={`本轮执行时的修订 ${run.revision_id}；编辑图使用当前修订 ${currentRevisionId}`}>
-              <span className="cursor-help rounded-[5px] border border-border-soft bg-inset px-1.5 py-0.5 font-mono text-muted-foreground">
+              <span className="cursor-help rounded-[5px] border border-border-soft bg-card px-1.5 py-0.5 font-mono text-muted-foreground">
                 旧修订 {shortId(run.revision_id, "r-")}
               </span>
             </Tip>
-            <button type="button" className="font-medium text-foreground underline decoration-border underline-offset-3 hover:decoration-foreground" onClick={() => go(run.workflow_id)}>
+            <button type="button" className="font-medium text-info-fg hover:underline" onClick={() => go(run.workflow_id)}>
               回到当前修订
             </button>
           </span>

@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { CountBadge } from "@/components/ui/count-badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -234,9 +235,7 @@ export function UnitsPage({
               title={
                 <>
                   <span>单元列表</span>
-                  <span className="inline-grid h-[17px] min-w-[18px] place-items-center rounded-[5px] border bg-overlay/5 px-1.5 font-mono text-2xs font-medium text-muted-foreground">
-                    {visible.length}
-                  </span>
+                  <CountBadge value={visible.length} />
                 </>
               }
               hint="独立核算现金、持仓与持股名额"
@@ -350,7 +349,7 @@ export function UnitsPage({
                               <b
                                 className={cn(
                                   "font-mono font-medium",
-                                  hasReserved ? "font-semibold text-info" : "text-muted-foreground",
+                                  hasReserved ? "font-semibold text-info-fg" : "text-muted-foreground",
                                 )}
                               >
                                 {yuan(u.reserved_cash)}

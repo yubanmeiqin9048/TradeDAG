@@ -8,16 +8,24 @@ const badge = cva(
   {
     variants: {
       tone: {
-        live: "border-info/20 bg-info/8 text-info",
-        warn: "border-warn/20 bg-warn/10 text-warn-fg",
-        fail: "border-destructive/20 bg-destructive/10 text-fail-fg",
-        ok: "border-ok/20 bg-ok/10 text-ok-fg",
+        live: "border-info/20 bg-info/8 text-info-fg",
+        warn: "border-warn/25 bg-warn/10 text-warn-fg",
+        fail: "border-destructive/25 bg-destructive/10 text-fail-fg",
+        ok: "border-border-soft bg-inset text-body",
         mute: "border-border-soft bg-muted text-muted-foreground",
       },
     },
     defaultVariants: { tone: "mute" },
   },
 );
+
+const DOT_TONE: Record<NonNullable<VariantProps<typeof badge>["tone"]>, string> = {
+  live: "bg-info",
+  warn: "bg-warn",
+  fail: "bg-destructive",
+  ok: "bg-ok",
+  mute: "bg-faint",
+};
 
 export function Badge({
   tone,
@@ -26,9 +34,10 @@ export function Badge({
   children,
   ...props
 }: ComponentProps<"span"> & VariantProps<typeof badge> & { dot?: boolean }) {
+  const resolved = tone ?? "mute";
   return (
-    <span {...props} className={cn(badge({ tone }), className)}>
-      {dot && <i aria-hidden className="size-[5px] rounded-full bg-current" />}
+    <span {...props} className={cn(badge({ tone: resolved }), className)}>
+      {dot && <i aria-hidden className={cn("size-[5px] flex-none rounded-full", DOT_TONE[resolved])} />}
       {children}
     </span>
   );

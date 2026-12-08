@@ -19,6 +19,7 @@ import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { CopyableId } from "@/components/ui/copy-button";
+import { CountBadge } from "@/components/ui/count-badge";
 import {
   Dialog,
   DialogContent,
@@ -70,11 +71,7 @@ export function BackupsPanel() {
           <>
             <DatabaseBackup aria-hidden className="size-3.5 text-muted-foreground" />
             <span>本机数据备份</span>
-            {poll.data && (
-              <span className="rounded bg-overlay/[.06] px-1.5 py-0.5 font-mono text-2xs font-medium text-muted-foreground tabular-nums">
-                {poll.data.total}
-              </span>
-            )}
+            {poll.data && <CountBadge value={poll.data.total} />}
           </>
         }
         hint="恢复只写入指定的未用空目录，绝不覆盖当前正在运行的工作台数据"
@@ -169,7 +166,7 @@ export function BackupsPanel() {
                       className="text-xs font-medium text-foreground"
                     />
                     {v ? (
-                      <Badge tone={v.ok ? "ok" : "warn"}>
+                      <Badge tone={v.ok ? "ok" : "warn"} dot>
                         {v.ok ? "校验通过" : "校验失败"} · {beijingTime(v.at)}
                       </Badge>
                     ) : (

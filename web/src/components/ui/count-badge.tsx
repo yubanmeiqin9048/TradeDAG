@@ -20,7 +20,7 @@ export function CountBadge({
         isPositiveWarn
           ? "bg-warn/12 text-warn-fg font-semibold"
           : tone === "live"
-            ? "bg-info/10 text-info font-semibold"
+            ? "bg-info/10 text-info-fg font-semibold"
             : "bg-muted text-muted-foreground",
         className,
       )}

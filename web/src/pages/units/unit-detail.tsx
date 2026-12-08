@@ -178,13 +178,13 @@ function ConfigForm({
               <RadioGroupItem
                 key={k}
                 value={k}
-                className="flex flex-col items-start gap-1 rounded-lg border border-border bg-inset/50 p-3 text-left transition-colors hover:border-input hover:bg-overlay/[.03] data-[state=checked]:border-primary/50 data-[state=checked]:bg-primary/8 data-[state=checked]:shadow-[inset_0_0_0_1px_var(--primary)]"
+                className="flex flex-col items-start gap-1 rounded-lg border border-border bg-inset/50 p-3 text-left transition-colors hover:border-input hover:bg-overlay/[.03] data-[state=checked]:border-info/50 data-[state=checked]:bg-info/6 data-[state=checked]:shadow-[inset_0_0_0_1px_var(--info)]"
               >
                 <div className="flex w-full items-center justify-between gap-2">
-                  <span className={cn("text-xs font-semibold", active ? "text-info" : "text-foreground")}>
+                  <span className={cn("text-xs font-semibold", active ? "text-info-fg" : "text-foreground")}>
                     {meta.label}
                   </span>
-                  {active && <Check aria-hidden className="size-3.5 text-info" />}
+                  {active && <Check aria-hidden className="size-3.5 text-info-fg" />}
                 </div>
                 <span className="text-2xs leading-relaxed text-faint">{meta.desc}</span>
               </RadioGroupItem>
@@ -270,14 +270,7 @@ export function UnitDetail({
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <Card className="overflow-hidden">
-        <div
-          aria-hidden
-          className={cn(
-            "h-1 w-full",
-            unit.archived ? "bg-border" : unit.blockers.length ? "bg-warn" : "bg-primary/80",
-          )}
-        />
-        <div className="flex flex-wrap items-start gap-3 px-[18px] pt-3.5 pb-3.5">
+        <div className="flex flex-wrap items-start gap-3 px-[18px] pt-4 pb-3.5">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-lg font-semibold">{unit.config.name}</h2>
@@ -473,7 +466,7 @@ export function UnitDetail({
                 ),
                 <span
                   key="rs"
-                  className={cn("font-mono", p.reserved_shares > 0 ? "font-semibold text-info" : "text-faint")}
+                  className={cn("font-mono", p.reserved_shares > 0 ? "font-semibold text-info-fg" : "text-faint")}
                 >
                   {shares(p.reserved_shares)}
                 </span>,
@@ -587,7 +580,7 @@ export function UnitDetail({
                   className={cn(
                     "inline-flex h-6 items-center rounded-md border px-2 text-2xs font-medium transition-colors",
                     onlyActiveRes
-                      ? "border-primary/35 bg-primary/12 text-info"
+                      ? "border-info/35 bg-info/10 text-info-fg"
                       : "border-border bg-transparent text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -785,7 +778,7 @@ function ReturnCashDialog({
             </div>
             <div>
               <dt className="text-faint">可转回未预占</dt>
-              <dd className="mt-0.5 font-mono text-xs font-medium text-info">{yuan(unreservedCash)} 元</dd>
+              <dd className="mt-0.5 font-mono text-xs font-medium text-info-fg">{yuan(unreservedCash)} 元</dd>
             </div>
           </dl>
           <div className="flex flex-col gap-1.5">
@@ -793,7 +786,7 @@ function ReturnCashDialog({
               <Label htmlFor="return-cash-amount">转回金额（元）</Label>
               <button
                 type="button"
-                className="text-2xs font-medium text-info hover:underline"
+                className="text-2xs font-medium text-info-fg hover:underline"
                 onClick={() => {
                   setAmount(unreservedCash);
                   setValidationError(null);

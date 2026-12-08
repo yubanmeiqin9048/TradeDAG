@@ -44,6 +44,7 @@ import { Label } from "@/components/ui/label";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
@@ -548,7 +549,7 @@ function CapabilitySelectionRow({
             <button
               type="button"
               onClick={() => onFocusPlugin(cap.active_selection[0])}
-              className="truncate font-medium text-info hover:underline"
+              className="truncate font-medium text-foreground underline decoration-border underline-offset-3 transition-colors hover:text-info-fg hover:decoration-info-fg"
             >
               {formatSelectionSummary(cap.active_selection, pluginNames)}
             </button>
@@ -842,9 +843,19 @@ function PluginsConfigCard({
                     >
                       <div className="flex items-center gap-2">
                         <span className="truncate text-xs font-semibold text-foreground">{plugin.name}</span>
-                        <Badge tone={stateTone} dot className="ml-auto flex-none">
+                        <span
+                          className={cn(
+                            "ml-auto inline-flex flex-none items-center gap-1.5 text-2xs font-medium",
+                            stateTone === "fail"
+                              ? "text-fail-fg"
+                              : stateTone === "warn"
+                                ? "text-warn-fg"
+                                : "text-muted-foreground",
+                          )}
+                        >
+                          <StatusDot tone={stateTone} />
                           {stateLabel}
-                        </Badge>
+                        </span>
                       </div>
                       <div className="flex items-center gap-1.5 truncate font-mono text-2xs text-faint">
                         <span className="truncate">{plugin.plugin_id}</span>
@@ -1028,8 +1039,19 @@ function PluginDetailBody({
                       {cap.capability_id}
                       {cap.declared_version !== null ? ` v${cap.declared_version}` : ""}
                     </span>
-                    {cap.selected && <Badge tone="live">运行中已选</Badge>}
-                    <Badge tone={capTone}>{capLabel}</Badge>
+                    {cap.selected && (
+                      <Badge tone="mute" className="border-border bg-inset text-foreground">
+                        运行中已选
+                      </Badge>
+                    )}
+                    {capTone === "warn" || capTone === "fail" ? (
+                      <Badge tone={capTone}>{capLabel}</Badge>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
+                        <StatusDot tone={capTone} />
+                        {capLabel}
+                      </span>
+                    )}
                     {cap.reason && <span className="min-w-0 flex-1 text-muted-foreground">{cap.reason}</span>}
 
                     {summary && canQuickToggle && (
@@ -1044,7 +1066,7 @@ function PluginDetailBody({
                             pendingText="保存中…"
                             onClick={() => void handleQuickToggle(summary, false)}
                           >
-                            {!rowPending && <Check className="text-ok-fg" />}
+                            {!rowPending && <Check className="text-muted-foreground" />}
                             已保存选用（点击停用）
                           </Button>
                         ) : (
@@ -1350,7 +1372,7 @@ function PluginConfigForm({
                         </button>
                       </div>
                       <div className="flex flex-none items-center justify-between gap-2 @[580px]:justify-start">
-                        <Badge tone={configured ? "ok" : field.required ? "warn" : "mute"} className="flex-none">
+                        <Badge tone={configured ? "ok" : field.required ? "warn" : "mute"} dot={configured} className="flex-none">
                           <KeyRound className="size-3" />
                           {configured ? "已设置" : "未设置"}
                         </Badge>

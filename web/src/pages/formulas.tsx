@@ -67,11 +67,11 @@ type FilterKey = "active" | "custom" | "builtin" | "archived";
 
 const FILTERS: FilterKey[] = ["active", "custom", "builtin", "archived"];
 
-const FILTER_META: Record<FilterKey, { label: string; icon: LucideIcon; accent: string; hint: string }> = {
-  active: { label: "可用", icon: Code2, accent: "text-info", hint: "全部可用公式（自定义与内置模板）" },
-  custom: { label: "自定义", icon: Sparkles, accent: "text-ok-fg", hint: "可编辑文本、参数与预设" },
-  builtin: { label: "内置", icon: BookOpen, accent: "text-muted-foreground", hint: "只读模板 · 可复制后改写" },
-  archived: { label: "已归档", icon: Archive, accent: "text-faint", hint: "新修订不可再引用" },
+const FILTER_META: Record<FilterKey, { label: string; icon: LucideIcon; hint: string }> = {
+  active: { label: "可用", icon: Code2, hint: "全部可用公式（自定义与内置模板）" },
+  custom: { label: "自定义", icon: Sparkles, hint: "可编辑文本、参数与预设" },
+  builtin: { label: "内置", icon: BookOpen, hint: "只读模板 · 可复制后改写" },
+  archived: { label: "已归档", icon: Archive, hint: "新修订不可再引用" },
 };
 
 const KIND_HINT: Record<Out["kind"], string> = {
@@ -324,7 +324,7 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
                         className="flex flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-muted-foreground hover:text-foreground data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-control"
                       >
                         <span className="flex items-center gap-1">
-                          <Icon aria-hidden className={cn("size-3.5", active ? "text-foreground" : meta.accent)} />
+                          <Icon aria-hidden className={cn("size-3.5", active ? "text-foreground" : "text-muted-foreground")} />
                           {initialLoading ? (
                             <Skeleton className="h-3.5 w-4" />
                           ) : (
@@ -684,15 +684,6 @@ function FormulaDetail({
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
-  const accentBar =
-    isNew || dirty
-      ? "bg-warn"
-      : def.archived
-        ? "bg-faint/45"
-        : builtin
-          ? "bg-info/70"
-          : "bg-primary";
-
   const signalCount = d.outputs.filter((o) => o.kind === "signal").length;
   const numberCount = d.outputs.length - signalCount;
   const presetsList = presets.data?.items ?? [];
@@ -711,8 +702,6 @@ function FormulaDetail({
       <div className="min-h-0 flex-1 lg:overflow-y-auto lg:pr-0.5">
         <div className="flex flex-col gap-4 pb-1">
           <Card className="overflow-hidden">
-            <div aria-hidden className={cn("h-1 w-full", accentBar)} />
-
             <div className="flex flex-wrap items-start gap-4 px-5 pt-4 pb-3.5">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1132,7 +1121,9 @@ function OutRow({
         <span className="flex h-8 items-center">
           <Tip content={KIND_HINT[o.kind]}>
             <span>
-              <Badge tone={o.kind === "signal" ? "live" : "mute"}>{o.kind === "signal" ? "信号" : "数值"}</Badge>
+              <Badge tone="mute" className={cn(o.kind === "signal" && "border-border bg-inset text-foreground")}>
+                {o.kind === "signal" ? "信号" : "数值"}
+              </Badge>
             </span>
           </Tip>
         </span>

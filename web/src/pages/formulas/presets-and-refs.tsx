@@ -416,7 +416,7 @@ export function ReferencesCard({ formulaId }: { formulaId: string }) {
               >
                 <a
                   href={`#/workflows/${r.workflow_id}`}
-                  className="inline-flex items-center gap-0.5 font-medium text-info hover:underline"
+                  className="inline-flex items-center gap-0.5 font-medium text-info-fg hover:underline"
                 >
                   {wfName(r.workflow_id)}
                   <ArrowUpRight className="size-3" />
@@ -427,7 +427,7 @@ export function ReferencesCard({ formulaId }: { formulaId: string }) {
                   </span>
                 </Tip>
                 <div className="ml-auto flex items-center gap-1.5 text-2xs text-muted-foreground">
-                  <Badge tone={r.context === "candidate" ? "live" : "mute"}>
+                  <Badge>
                     {r.context === "candidate" ? "候选" : "持仓"}
                   </Badge>
                   <span className="font-mono">

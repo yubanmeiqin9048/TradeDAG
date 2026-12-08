@@ -173,11 +173,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                     ? "text-foreground"
                     : hasWarn
                       ? "text-warn-fg"
-                      : f === "tracking" && (c ?? 0) > 0
-                        ? "text-info"
-                        : f === "reconciled"
-                          ? "text-ok-fg"
-                          : "text-faint";
+                      : "text-muted-foreground";
                   const tipText =
                     f === "tracking" && possiblySentCount > 0
                       ? `${meta.hint} · 其中 ${possiblySentCount} 笔发送结果未知`
@@ -279,7 +275,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                               #{o.external_order_id}
                             </span>
                           )}
-                          <Badge tone={tone} dot={o.reconciliation !== "reconciled"} className="ml-auto">
+                          <Badge tone={tone} dot className="ml-auto">
                             {label}
                           </Badge>
                         </div>

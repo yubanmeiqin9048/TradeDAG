@@ -115,17 +115,6 @@ export function OrderDetail({
   const remainingShares = plannedShares > 0 ? Math.max(0, plannedShares - order.filled_shares) : null;
   const avgPrice = avgFillPrice(order.filled_amount, order.filled_shares);
 
-  const accentBarClass =
-    order.reconciliation === "needs_evidence" || order.send_state === "possibly_sent"
-      ? "bg-warn"
-      : p?.side === "buy"
-        ? "bg-buy"
-        : p?.side === "sell"
-          ? "bg-sell"
-          : order.reconciliation === "reconciled"
-            ? "bg-ok"
-            : "bg-primary";
-
   const needsActionPrimary = order.reconciliation === "needs_evidence" || order.send_state === "possibly_sent";
 
   return (
@@ -145,8 +134,6 @@ export function OrderDetail({
       )}
 
       <Card className="flex-none overflow-hidden">
-        <div aria-hidden className={cn("h-[3px] w-full", accentBarClass)} />
-
         <div className="flex flex-wrap items-start justify-between gap-4 px-[18px] pt-4 pb-3.5">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -183,7 +170,7 @@ export function OrderDetail({
               <Tip content={`完整计划编号：${order.plan_id}`}>
                 <a
                   href={`#/pending/plans/${encodeURIComponent(order.plan_id)}`}
-                  className="inline-flex items-center gap-0.5 font-mono text-muted-foreground transition-colors hover:text-info"
+                  className="inline-flex items-center gap-0.5 font-mono text-muted-foreground transition-colors hover:text-info-fg"
                 >
                   计划 {shortId(order.plan_id, "P-")}
                   <ArrowUpRight className="size-3" />
@@ -252,6 +239,7 @@ export function OrderDetail({
             label="终态"
             value={TERMINATION[order.termination]}
             tone={terminationTone(order.termination, order.send_state)}
+            calm={order.reconciliation === "reconciled" && order.termination === "remainder_cancelled"}
           />
           <StageCell step="4" label="撤单" value={CANCEL[order.cancel_state]} tone={cancelTone(order.cancel_state)} />
         </div>
@@ -385,7 +373,19 @@ export function OrderDetail({
   );
 }
 
-function StageCell({ step, label, value, tone }: { step: string; label: string; value: string; tone: Tone }) {
+function StageCell({
+  step,
+  label,
+  value,
+  tone,
+  calm = false,
+}: {
+  step: string;
+  label: string;
+  value: string;
+  tone: Tone;
+  calm?: boolean;
+}) {
   return (
     <div className="min-w-0">
       <div className="flex items-center gap-1.5 text-2xs text-faint">
@@ -397,11 +397,15 @@ function StageCell({ step, label, value, tone }: { step: string; label: string; 
         <b
           className={cn(
             "truncate text-xs font-semibold",
-            tone === "warn" && "text-warn-fg",
-            tone === "fail" && "text-fail-fg",
-            tone === "ok" && "text-ok-fg",
-            tone === "live" && "text-info",
-            tone === "mute" && "text-body",
+            tone === "fail"
+              ? "text-fail-fg"
+              : tone === "warn" && !calm
+                ? "text-warn-fg"
+                : tone === "live"
+                  ? "text-info-fg"
+                  : tone === "mute"
+                    ? "text-body"
+                    : "text-foreground",
           )}
         >
           {value}
@@ -593,11 +597,20 @@ function EvidenceLine({ e }: { e: Evidence }) {
   const meta = FACT_META[e.fact];
   return (
     <li className="px-4 py-3 transition-colors hover:bg-overlay/[.015]">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <Badge tone={meta.tone}>{meta.label}</Badge>
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+        {e.fact === "rejected" ? (
+          <Badge tone="fail" dot>
+            {meta.label}
+          </Badge>
+        ) : (
+          <span className="inline-flex h-5 items-center gap-1.5 rounded-md border border-border-soft bg-inset px-1.5 text-2xs font-medium whitespace-nowrap text-body">
+            <StatusDot tone={meta.tone} />
+            {meta.label}
+          </span>
+        )}
         <span className="font-mono text-2xs text-muted-foreground">{e.trading_date}</span>
         <CopyableId value={e.evidence_id} prefix="E-" label="证据编号" />
-        <span className="ml-auto font-mono text-2xs text-faint">观察于 {beijingDateTime(e.observed_at)}</span>
+        <span className="ml-auto font-mono text-2xs whitespace-nowrap text-faint">观察于 {beijingDateTime(e.observed_at)}</span>
       </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-body">

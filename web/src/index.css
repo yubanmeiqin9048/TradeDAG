@@ -86,7 +86,7 @@
   --border: #e2e2e5;
   --border-soft: #ededef;
   --input: #d6d6da;
-  --ring: #222226;
+  --ring: #5e6ad2;
 
   --body: #3c3c42;
   --hint: #55555c;
@@ -95,7 +95,9 @@
   --sell: #18864b;
   --warn: #c86d0c;
   --ok: #18864b;
-  --info: #4f5bd5;
+  --info: #5e6ad2;
+  --info-fg: #4b56c0;
+  --info-foreground: #ffffff;
   /* 状态文字：比状态底色更深，确保浅色微底上满足 AA 对比度 */
   --buy-fg: #b42329;
   --sell-fg: #146c3d;
@@ -114,7 +116,7 @@
   --syntax-number: #0d7490;
 
   --scrollbar: #c8c8ce;
-  --selection: rgb(79 91 213 / 0.16);
+  --selection: rgb(94 106 210 / 0.16);
 }
 
 .dark {
@@ -159,7 +161,7 @@
   --border: #2e303e;
   --border-soft: #252632;
   --input: #383a4a;
-  --ring: #c9cad8;
+  --ring: #7b83eb;
 
   --body: #d6d7de;
   --hint: #a4a5b2;
@@ -168,7 +170,9 @@
   --sell: #30a46c;
   --warn: #e59326;
   --ok: #30a46c;
-  --info: #7b83eb;
+  --info: #6e79e8;
+  --info-fg: #939cf7;
+  --info-foreground: #ffffff;
   --buy-fg: #ff8b8e;
   --sell-fg: #5cd69a;
   --warn-fg: #f5b855;
@@ -186,7 +190,7 @@
   --syntax-number: #6bd6e0;
 
   --scrollbar: #434556;
-  --selection: rgb(123 131 235 / 0.28);
+  --selection: rgb(110 121 232 / 0.28);
 }
 
 @theme inline {
@@ -230,6 +234,8 @@
   --color-warn: var(--warn);
   --color-ok: var(--ok);
   --color-info: var(--info);
+  --color-info-fg: var(--info-fg);
+  --color-info-foreground: var(--info-foreground);
   --color-buy-fg: var(--buy-fg);
   --color-sell-fg: var(--sell-fg);
   --color-warn-fg: var(--warn-fg);

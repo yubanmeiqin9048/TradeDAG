@@ -129,21 +129,13 @@ export function UnassignedDetail({
           ) : (
             <EmptyState
               compact
-              tone="ok"
+              tone="mute"
               icon={CheckCircle2}
               title="没有未分配持仓"
               description={
                 isPositiveDecimal(u?.cash)
-                  ? `当前仍有未分配现金 ${yuan(u?.cash)} 元，可归属至任意活跃交易单元`
+                  ? `当前仍有未分配现金 ${yuan(u?.cash)} 元，可点击右上角「归属到单元」分配至活跃交易单元`
                   : "账户内全部持仓已明确归属到交易单元"
-              }
-              action={
-                canAllocate && isPositiveDecimal(u?.cash) ? (
-                  <Button size="sm" variant="secondary" onClick={onAllocateAll}>
-                    <ArrowDownToLine />
-                    归属未分配现金
-                  </Button>
-                ) : undefined
               }
             />
           )}
@@ -354,7 +346,7 @@ export function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved:
           aside={
             <div className="flex items-center gap-1.5">
               {!rule && <Badge tone="warn">未配置</Badge>}
-              {dirty && <Badge tone="live">未保存</Badge>}
+              {dirty && <Badge tone="warn" dot>未保存</Badge>}
             </div>
           }
         />
@@ -401,7 +393,7 @@ export function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved:
                       <span className="text-fail-fg">请输入非负十进制数</span>
                     ) : readable ? (
                       <span className="inline-flex items-center gap-1 text-muted-foreground">
-                        <Sparkles aria-hidden className="size-3 text-info" />
+                        <Sparkles aria-hidden className="size-3 text-muted-foreground" />
                         {readable}
                       </span>
                     ) : isRate ? (
@@ -424,7 +416,7 @@ export function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved:
             </Button>
             <Button
               type="submit"
-              variant="primary"
+              variant={dirty && valid ? "primary" : "secondary"}
               disabled={!dirty || !valid}
               pending={save.pending}
               pendingText="保存中…"
@@ -439,7 +431,7 @@ export function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved:
         <CardHeader
           title={
             <>
-              <Calculator aria-hidden className="size-3.5 text-info" />
+              <Calculator aria-hidden className="size-3.5 text-muted-foreground" />
               费用试算参考
             </>
           }
@@ -452,13 +444,12 @@ export function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved:
               onValueChange={(next) => {
                 if (next) setSampleYuan(Number(next));
               }}
-              className="gap-1 rounded-md border bg-inset p-0.5"
             >
               {SAMPLE_AMOUNTS.map((amt) => (
                 <ToggleGroupItem
                   key={amt}
                   value={String(amt)}
-                  className="h-6 rounded px-2 font-mono text-2xs data-[state=on]:font-semibold data-[state=on]:shadow-xs data-[state=on]:ring-0"
+                  className="h-6 px-2 font-mono text-2xs"
                 >
                   {amt / 10000} 万元
                 </ToggleGroupItem>

@@ -2,11 +2,12 @@
  * 终端接入会话内嵌条：直接嵌在插件页「终端接入」能力与当前终端插件内，
  * 彻底终结原先「去插件页配参数 → 去插件页选能力 → 去系统页点连接」的多处折返跑。
  */
-import { CheckCircle2, Plug } from "lucide-react";
+import { Plug } from "lucide-react";
 
 import { api, type CapabilitySummaryView } from "@/api/resources";
 import { ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
+import { StatusDot } from "@/components/ui/status-dot";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
@@ -38,8 +39,8 @@ export function TerminalSessionBar({
           <div className="flex flex-wrap items-center gap-2 text-2xs">
             <span className="font-semibold text-foreground">终端运行会话</span>
             {sessionReady && (
-              <span className="inline-flex items-center gap-1 font-medium text-ok-fg">
-                <CheckCircle2 aria-hidden className="size-3" />
+              <span className="inline-flex items-center gap-1.5 font-medium text-muted-foreground">
+                <StatusDot tone="ok" />
                 会话就绪
               </span>
             )}

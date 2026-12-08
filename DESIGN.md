@@ -17,7 +17,8 @@ colors:
   destructive: "#d13438"
   destructive-foreground: "#ffffff"
   fail-fg: "#b02227"
-  info: "#4f5bd5"
+  info: "#5e6ad2"
+  info-fg: "#4b56c0"
   background: "#f9f9fa"
   sidebar: "#efeff0"
   sidebar-inset: "#e1e1e2"
@@ -153,15 +154,15 @@ components:
 全站调色板全部由 `web/src/index.css` 中的语义 CSS 变量驱动，成对维护浅色（Linear Light）与深色（Linear Magic Blue）两套高对比护眼色阶。
 
 ### Primary
-- **墨黑主控 / 夜间纯白主控** (`--primary` / `--primary-hover` / `--primary-foreground`): 用于主确认按钮、开关激活轨、复选框选中态与品牌徽标，零装饰性蓝底铺色。
-- **信息蓝** (`--info`): 仅用于实时运行中（`live`）徽标、跳转链接与数据起点节点图标，不占据常规主按钮与导航选中底色。
+- **墨黑主控 / 夜间纯白主控** (`--primary` / `--primary-hover` / `--primary-foreground`): 用于主确认按钮与品牌徽标，零装饰性大面积品牌铺色。
+- **克制靛蓝强调色** (`--info` / `--info-fg` / `--ring`，对标 Linear `#5e6ad2` / 深色 `#6e79e8`): 作为全站唯一克制的交互强调色，专用于激活态开关（`Switch`）、复选框（`Checkbox`）、键盘聚焦环、实时运行中（`live`）徽标、关键可操作数值（如未分配余额）与页面内动作跳转链接，不侵入导航底色或静态装饰图标。
 
 ### Secondary
 - **A 股买红** (`--buy` / `--buy-fg`): 专用于买入方向标识与买入执行节点视觉标记。
 - **A 股卖绿** (`--sell` / `--sell-fg`): 专用于卖出方向标识与卖出执行节点视觉标记。
 
 ### Tertiary
-- **正常绿** (`--ok` / `--ok-fg`): 用于服务可用、实时连接正常与已核对状态。
+- **正常绿** (`--ok` / `--ok-fg`): 仅以细腻状态圆点（`StatusDot`）表达服务可用、实时连接正常与已核对状态；健康/完成态徽标一律采用中性静谧底色搭配绿色圆点，杜绝满屏绿色胶囊干扰视线。
 - **警示琥珀** (`--warn` / `--warn-fg`): 用于 `commit_unknown` 结果未知、服务受限、待补证据与常规倒计时提醒。
 - **危险红** (`--destructive` / `--destructive-foreground` / `--fail-fg`): 用于撤单、取消计划、归档等二次确认高危按钮与紧迫倒计时（≤15s）。
 - **公式语法色** (`--syntax-*`): 仅用于公式文本编辑器的词法高亮，不参与页面常规 UI 装饰。
@@ -174,7 +175,7 @@ components:
 - **发丝边框阶梯** (`--border` / `--border-soft` / `--input`): 浅色采用细腻冷灰线（`#e2e2e5` / `#ededef` / `#d6d6da`），深色采用沉稳靛灰线（`#2e303e` / `#252632` / `#383a4a`），层次清晰不喧宾夺主。
 
 ### Named Rules
-**The Achromatic Chrome Rule.** 导航、主按钮、分段切换与普通选中态一律使用中性黑白灰阶，把高饱和色彩严格留给 A 股买卖方向与风险/未知状态。
+**The Achromatic Chrome Rule.** 导航、主按钮、分段切换与普通选中态一律使用中性黑白灰阶，交互激活态（开关、复选框、聚焦环）与关键可操作数值采用单一克制靛蓝强调色；健康/完成状态以中性底色 + 细腻圆点克制呈现，把高饱和色彩严格留给 A 股买卖方向与真正的警示/失败状态。
 
 **The Semantic Token Only Rule.** 组件层只引用语义令牌，严禁硬编码十六进制色值或 `white/`、`black/` 透明叠加。
 
