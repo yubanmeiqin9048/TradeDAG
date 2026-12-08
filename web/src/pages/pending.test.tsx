@@ -208,6 +208,11 @@ it("等待账户证据和最近失效计划均可从紧凑筛选条切换查阅�
 
   // 切换到「最近失效」筛选胶囊查阅失效计划
   fireEvent.click(screen.getByRole("button", { name: /最近失效/ }));
+  const toolbar = screen.getByRole("toolbar", { name: "队列分类筛选" });
+  expect(toolbar.className).toContain("flex-wrap");
+  expect(toolbar.parentElement?.className).toContain("flex-wrap");
+  expect(toolbar.parentElement?.className).not.toContain("overflow-x-auto");
+  expect(screen.getByRole("button", { name: "显示全部" })).toBeInTheDocument();
   fireEvent.click(await screen.findByRole("row", { name: /固定计划已过期/ }));
   expect(await detail.findByText("失效原因：固定计划已过期")).toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();

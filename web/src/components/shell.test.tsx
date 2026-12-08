@@ -82,6 +82,9 @@ it("导航收敛为 3 个任务工作区与底部设置，顶栏以单一聚合�
   fireEvent.click(pulseBtn);
 
   const diag = within(await screen.findByRole("region", { name: "运行状态与实时连接诊断" }));
+  // 打开诊断浮层时不自动聚焦「重读」按钮，避免其 Tooltip 气泡直接弹出
+  expect(diag.getByRole("button", { name: "重读" })).not.toHaveFocus();
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   expect(diag.getByText(/事件流未建连/)).toBeInTheDocument();
   expect(diag.getByText("终端未连接，无法提交新委托")).toBeInTheDocument();
   expect(diag.getByText("插件已启动，但最近外部读取失败")).toBeInTheDocument();

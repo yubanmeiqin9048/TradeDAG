@@ -458,66 +458,64 @@ export function PendingPage({ planId }: { planId?: string }) {
           </div>
         )}
 
-        {/* 单行横向可滚筛选条 + 右侧固定搜索与刷新 */}
-        <div className="flex flex-none items-center gap-2 border-b border-border-soft px-4 py-2 sm:px-5">
-          <div className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <div
-              role="toolbar"
-              aria-label="队列分类筛选"
-              className="inline-flex flex-nowrap items-center gap-0.5 rounded-lg bg-muted p-0.5 whitespace-nowrap"
+        {/* 自适应筛选条：空间充裕时单行并排，右侧详情展开或窄屏时自动折行，避免截断或遮挡筛选按钮 */}
+        <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft px-4 py-2 sm:px-5">
+          <div
+            role="toolbar"
+            aria-label="队列分类筛选"
+            className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={filter === "all"}
+              onClick={() => {
+                setFilter("all");
+                setSelection(undefined);
+              }}
+              className={cn(
+                "inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap transition-[color,background-color,box-shadow] duration-150",
+                filter === "all"
+                  ? "bg-card font-medium text-foreground shadow-control"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
             >
-              <button
-                type="button"
-                aria-pressed={filter === "all"}
-                onClick={() => {
-                  setFilter("all");
-                  setSelection(undefined);
-                }}
-                className={cn(
-                  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs transition-[color,background-color,box-shadow] duration-150",
-                  filter === "all"
-                    ? "bg-card font-medium text-foreground shadow-control"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <span>全部待办</span>
-                <span className="font-mono text-2xs font-semibold text-muted-foreground">
-                  {data ? items.length : "—"}
-                </span>
-              </button>
+              <span>全部待办</span>
+              <span className="font-mono text-2xs font-semibold text-muted-foreground">
+                {data ? items.length : "—"}
+              </span>
+            </button>
 
-              {filterChips.map((chip) => {
-                const Icon = chip.icon;
-                const active = filter === chip.id;
-                const hasItems = chip.count > 0 && chip.id !== "invalid";
-                return (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => toggleFilter(chip.id)}
-                    className={cn(
-                      "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs transition-[color,background-color,box-shadow] duration-150",
-                      active
-                        ? "bg-card font-medium text-foreground shadow-control"
-                        : hasItems && chip.tone === "fail"
-                          ? "text-fail-fg hover:bg-card/60"
-                          : hasItems && chip.tone === "warn"
-                            ? "text-warn-fg hover:bg-card/60"
-                            : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {Icon && <Icon aria-hidden className="size-3.5" />}
-                    <span>{chip.label}</span>
-                    <span className="font-mono text-2xs font-semibold">{data ? chip.count : "—"}</span>
-                    {chip.extra}
-                  </button>
-                );
-              })}
-            </div>
+            {filterChips.map((chip) => {
+              const Icon = chip.icon;
+              const active = filter === chip.id;
+              const hasItems = chip.count > 0 && chip.id !== "invalid";
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => toggleFilter(chip.id)}
+                  className={cn(
+                    "inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap transition-[color,background-color,box-shadow] duration-150",
+                    active
+                      ? "bg-card font-medium text-foreground shadow-control"
+                      : hasItems && chip.tone === "fail"
+                        ? "text-fail-fg hover:bg-card/60"
+                        : hasItems && chip.tone === "warn"
+                          ? "text-warn-fg hover:bg-card/60"
+                          : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {Icon && <Icon aria-hidden className="size-3.5" />}
+                  <span>{chip.label}</span>
+                  <span className="font-mono text-2xs font-semibold">{data ? chip.count : "—"}</span>
+                  {chip.extra}
+                </button>
+              );
+            })}
           </div>
 
-          <div className="flex flex-none items-center gap-1.5 sm:gap-2">
+          <div className="ml-auto flex flex-none items-center gap-1.5 sm:gap-2">
             {isFiltered && (
               <button
                 type="button"
@@ -526,7 +524,7 @@ export function PendingPage({ planId }: { planId?: string }) {
                   setSearch("");
                   setSelection(undefined);
                 }}
-                className="rounded-md px-2 py-1 text-2xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                className="shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-2xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
                 显示全部
               </button>
