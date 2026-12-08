@@ -29,6 +29,7 @@ import { useState, type ReactNode } from "react";
 import { api, type ServiceStatus } from "@/api/resources";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { Badge } from "@/components/ui/badge";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { RefreshButton } from "@/components/ui/refresh-button";
@@ -42,7 +43,7 @@ import type { Route } from "@/hooks/use-route";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { useTheme } from "@/hooks/use-theme";
 import { beijingDateTime, beijingSeconds, beijingTime } from "@/lib/format";
-import { SERVICE, TONE_RING_DOT, session, type Tone } from "@/lib/labels";
+import { SERVICE, session, type Tone } from "@/lib/labels";
 import { describeCapabilityService } from "@/lib/plugins";
 import type { ThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -324,7 +325,7 @@ function SystemPulse({ status, route }: { status: Poll<ServiceStatus[]>; route: 
             pillTone === "mute" && "border-border bg-inset/60 text-muted-foreground hover:bg-overlay/[.04]",
           )}
         >
-          <i aria-hidden className={cn("size-1.5 flex-none rounded-full", TONE_RING_DOT[pillTone])} />
+          <StatusDot tone={pillTone} ring />
           <span>{pillLabel}</span>
           {status.error && status.data && <AlertTriangle aria-hidden className="size-3 text-warn-fg" />}
         </button>
@@ -396,7 +397,7 @@ function SystemPulse({ status, route }: { status: Poll<ServiceStatus[]>; route: 
                 return (
                   <li key={s.service} className="flex flex-col gap-1 py-2.5">
                     <div className="flex items-center gap-2">
-                      <i aria-hidden className={cn("size-1.5 flex-none rounded-full", TONE_RING_DOT[tone])} />
+                      <StatusDot tone={tone} ring />
                       <span className="text-xs font-medium text-foreground">{SERVICE[s.service]}</span>
                       <div className="ml-auto flex items-center gap-1">
                         {pluginBadge && <Badge tone={pluginBadge[1]}>{pluginBadge[0]}</Badge>}

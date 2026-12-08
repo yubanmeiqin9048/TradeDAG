@@ -6,22 +6,6 @@ import type { NodeKind, TradeRule } from "@/lib/graph";
 
 export type Tone = "live" | "warn" | "fail" | "ok" | "mute";
 
-export const TONE_DOT: Record<Tone, string> = {
-  live: "bg-info",
-  ok: "bg-ok",
-  warn: "bg-warn",
-  fail: "bg-destructive",
-  mute: "bg-faint",
-};
-
-export const TONE_RING_DOT: Record<Tone, string> = {
-  live: "bg-info ring-3 ring-info/15",
-  ok: "bg-ok ring-3 ring-ok/15",
-  warn: "bg-warn ring-3 ring-warn/15",
-  fail: "bg-destructive ring-3 ring-destructive/20",
-  mute: "bg-faint",
-};
-
 export const SIDE: Record<Plan["side"], string> = { buy: "买入", sell: "卖出" };
 
 export const SERVICE: Record<ServiceStatus["service"], string> = {

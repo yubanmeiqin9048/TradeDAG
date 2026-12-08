@@ -15,6 +15,8 @@ import {
 import { useMemo, useState } from "react";
 
 import { api, type BookedFill, type Evidence, type Order, type Unit } from "@/api/resources";
+import { StatusDot } from "@/components/ui/status-dot";
+import { CountBadge } from "@/components/ui/count-badge";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
@@ -30,7 +32,7 @@ import { useCommand } from "@/hooks/use-command";
 import { usePoll, type Poll } from "@/hooks/use-poll";
 import { avgFillPrice, sumDecimal } from "@/lib/decimal";
 import { UNKNOWN, beijingDateTime, decimal, shares, shortId, yuan } from "@/lib/format";
-import { ACCEPTANCE, SEND_STATE, SIDE, TONE_DOT, type Tone } from "@/lib/labels";
+import { ACCEPTANCE, SEND_STATE, SIDE, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 import { EvidenceSheet } from "./evidence-sheet";
@@ -38,7 +40,6 @@ import {
   acceptanceTone,
   CANCEL,
   cancelTone,
-  Count,
   FACT_META,
   nonCancellableReason,
   ORDER_CHANGES,
@@ -392,7 +393,7 @@ function StageCell({ step, label, value, tone }: { step: string; label: string; 
         <span>{label}</span>
       </div>
       <div className="mt-1 flex items-center gap-1.5">
-        <i aria-hidden className={cn("size-1.5 flex-none rounded-full", TONE_DOT[tone])} />
+        <StatusDot tone={tone} />
         <b
           className={cn(
             "truncate text-xs font-semibold",
@@ -426,7 +427,7 @@ function BookedFillsCard({
         title={
           <>
             已入账成交
-            <Count n={fills.data?.total ?? 0} />
+            <CountBadge value={fills.data?.total ?? 0} />
           </>
         }
         hint="核对后计入单元持仓与资金"
@@ -530,7 +531,7 @@ function EvidenceCard({
         title={
           <>
             券商证据
-            <Count n={evidence.data?.total ?? 0} />
+            <CountBadge value={evidence.data?.total ?? 0} />
           </>
         }
         hint="券商回报、交割单与终端截图等观察记录"

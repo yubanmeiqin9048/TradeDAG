@@ -14,6 +14,7 @@ import {
 import { useMemo, useState } from "react";
 
 import { api, type FeeRule, type Unit } from "@/api/resources";
+import { CountBadge } from "@/components/ui/count-badge";
 import { Badge } from "@/components/ui/badge";
 import { ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -27,13 +28,13 @@ import { toast } from "@/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { DEC, estimateFee, formatRateHint, isPositiveDecimal } from "@/lib/decimal";
 import { beijingDateTime, shares, yuan } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 import {
   ACCOUNT_CHANGES,
-  Count,
   Sec,
   Table,
   TableSkeleton,
@@ -67,7 +68,7 @@ export function UnassignedDetail({
             title={
               <>
                 未分配资产
-                <Count value={u?.holdings.length ?? 0} tone={(u?.holdings.length ?? 0) > 0 ? "live" : undefined} />
+                <CountBadge value={u?.holdings.length ?? 0} tone={(u?.holdings.length ?? 0) > 0 ? "live" : undefined} />
               </>
             }
             hint="尚未归属到任何交易单元的现金与持仓"
@@ -153,7 +154,7 @@ export function UnassignedDetail({
             title={
               <>
                 账户持仓
-                <Count value={a?.holdings.length ?? 0} />
+                <CountBadge value={a?.holdings.length ?? 0} />
               </>
             }
             hint="下单终端最近一次账户快照"
@@ -217,7 +218,7 @@ export function ExternalTrades({ units }: { units: Unit[] }) {
         title={
           <>
             人工成交归属
-            <Count value={total} />
+            <CountBadge value={total} />
           </>
         }
         hint="费用按账户 A 股交易费用规则累计计算，非券商实际收费；每笔分摊入账后固定"
@@ -340,6 +341,7 @@ export function FeeCard({ rule, onSaved }: { rule: FeeRule | undefined; onSaved:
   const save = useAction(api.saveFeeRule);
 
   const dirty = FEE_FIELDS.some(([k]) => draft[k].trim() !== base[k]);
+  useUnsavedGuard(dirty, "A 股交易费用", () => setDraft(base));
   const valid = FEE_FIELDS.every(([k]) => DEC.test(draft[k].trim()));
   const estimate = useMemo(() => estimateFee(sampleYuan, draft), [sampleYuan, draft]);
 

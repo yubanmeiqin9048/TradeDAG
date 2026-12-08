@@ -388,3 +388,28 @@ it("首屏挂载仅发起 1 次 /orders 分页查询与 1 次 /orders/summary �
   expect(summarySpy).toHaveBeenCalledTimes(1);
 });
 
+it("汇总失败不会把分页结果推算成分类总数，刷新失败也不提示成功", async () => {
+  vi.spyOn(api, "orders").mockResolvedValue({ ...EMPTY_PAGE, total: 350 });
+  const summary = vi.spyOn(api, "orderSummary").mockRejectedValue(new ApiError(503, {
+    code: "read_failed", message: "统计暂不可用",
+  }));
+  vi.spyOn(api, "units").mockResolvedValue(EMPTY_PAGE);
+  render(<ExecutionPage />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("分类数量暂不可用");
+  expect(screen.getByRole("tab", { name: /—\s*需补证据/ })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: /—\s*跟踪中/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "刷新原单列表" }));
+  await waitFor(() => expect(summary).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.getByRole("button", { name: "刷新原单列表" })).not.toBeDisabled());
+  expect(screen.getByRole("button", { name: "刷新原单列表" }).className).not.toContain("text-ok-fg");
+  summary.mockResolvedValue({ total: 350, tracking: 250, needs_evidence: 50, reconciled: 50,
+    possibly_sent: 25, refreshed_at: NOW });
+  fireEvent.click(screen.getByRole("button", { name: "重试统计" }));
+  expect(await screen.findByRole("tab", { name: /250\s*跟踪中/ })).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  summary.mockRejectedValue(new ApiError(503, { code: "read_failed", message: "统计再次失败" }));
+  fireEvent.click(screen.getByRole("button", { name: "刷新原单列表" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("分类数量保留上次成功结果，可能已过时");
+  expect(screen.getByRole("tab", { name: /250\s*跟踪中/ })).toBeInTheDocument();
+});
+

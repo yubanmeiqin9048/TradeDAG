@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { CopyableId } from "@/components/ui/copy-button";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { toast } from "@/components/ui/toast";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -39,12 +40,14 @@ it("RefreshButton 对瞬时返回的本机查询保持最小旋转驻留并切�
 
   expect(onRefresh).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button", { name: "刷新中…" })).toHaveAttribute("aria-busy", "true");
+  expect(btn).toBeDisabled();
 
   await act(async () => {
     vi.advanceTimersByTime(360);
     await Promise.resolve();
   });
   expect(screen.getByRole("button", { name: "已刷新" })).toBeInTheDocument();
+  expect(btn).not.toBeDisabled();
 
   await act(async () => {
     vi.advanceTimersByTime(700);
@@ -75,3 +78,16 @@ it("CopyableId 点击后原位写入剪贴板并切换为已复制高亮态", as
   act(() => vi.advanceTimersByTime(1300));
   expect(btn.className).not.toContain("text-ok-fg");
 });
+
+it.each([undefined, { writeText: () => Promise.reject(new Error("denied")) }])(
+  "剪贴板不可用或拒绝写入时提示失败，不显示复制成功",
+  async (clipboard) => {
+    Object.assign(navigator, { clipboard });
+    const warn = vi.spyOn(toast, "warn");
+    render(<TooltipProvider><CopyableId value="order-1" label="原单编号" /></TooltipProvider>);
+    const button = screen.getByRole("button", { name: "复制原单编号" });
+    await act(async () => { fireEvent.click(button); });
+    expect(warn).toHaveBeenCalledWith("无法复制原单编号");
+    expect(button.className).not.toContain("text-ok-fg");
+  },
+);

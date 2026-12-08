@@ -119,13 +119,6 @@ export function Field({ label, className, children }: { label: string; className
   );
 }
 
-export function Count({ n }: { n: number }) {
-  return (
-    <span className="inline-grid h-[17px] min-w-[18px] place-items-center rounded-[5px] border bg-overlay/5 px-1.5 font-mono text-2xs font-medium text-muted-foreground">
-      {n}
-    </span>
-  );
-}
 
 export function OrderListSkeleton() {
   return (

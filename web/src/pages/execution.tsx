@@ -7,6 +7,7 @@ import { ArrowUpRight, CheckCircle2, ClipboardCheck, RefreshCw, Search, X } from
 import { useEffect, useMemo, useState } from "react";
 
 import { api, type Unit } from "@/api/resources";
+import { CountBadge } from "@/components/ui/count-badge";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -18,14 +19,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tip } from "@/components/ui/tooltip";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, parseRoute } from "@/hooks/use-route";
+import { navigateHash, useRoute } from "@/hooks/use-route";
 import { shares, shortId, yuan } from "@/lib/format";
 import { SEND_STATE } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 import {
   CANCEL,
-  Count,
   FILTER_META,
   FILTERS,
   ORDER_CHANGES,
@@ -38,19 +38,15 @@ import {
 import { OrderDetail } from "./execution/order-detail";
 
 export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
+  const route = useRoute();
+  const routedId = orderId ?? route.orderId;
   const [selected, setSelected] = useState<string | undefined>(
-    () => orderId ?? parseRoute(window.location.hash).orderId,
+    routedId,
   );
 
   useEffect(() => {
-    if (orderId !== undefined) {
-      setSelected(orderId);
-      return;
-    }
-    const onChange = () => setSelected(parseRoute(window.location.hash).orderId);
-    window.addEventListener("hashchange", onChange);
-    return () => window.removeEventListener("hashchange", onChange);
-  }, [orderId]);
+    setSelected(routedId);
+  }, [routedId]);
 
   const [filter, setFilter] = useState<FilterKey>("all");
   const [search, setSearch] = useState("");
@@ -91,31 +87,17 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
 
   const offList = !!selected && !!current && !list.some((o) => o.order_id === current.order_id);
 
-  // 优先使用 /orders/summary 单次聚合计数；单测仅打桩 api.orders 时从当前全量页回退推导。
-  const derivedCounts = useMemo(() => {
-    if (filter !== "all" || !orders.data) return null;
-    const allItems = orders.data.items;
-    return {
-      all: orders.data.total,
-      needs_evidence: allItems.filter((o) => o.reconciliation === "needs_evidence").length,
-      tracking: allItems.filter((o) => o.reconciliation === "tracking").length,
-      reconciled: allItems.filter((o) => o.reconciliation === "reconciled").length,
-      possibly_sent: allItems.filter((o) => o.reconciliation === "tracking" && o.send_state === "possibly_sent").length,
-    };
-  }, [filter, orders.data]);
-
   const sum = summary.data;
   const counts: Record<FilterKey, number | undefined> = {
-    needs_evidence:
-      sum?.needs_evidence ?? (filter === "needs_evidence" ? orders.data?.total : derivedCounts?.needs_evidence),
-    tracking: sum?.tracking ?? (filter === "tracking" ? orders.data?.total : derivedCounts?.tracking),
-    reconciled: sum?.reconciled ?? (filter === "reconciled" ? orders.data?.total : derivedCounts?.reconciled),
-    all: sum?.total ?? (filter === "all" ? orders.data?.total : undefined),
+    needs_evidence: sum?.needs_evidence,
+    tracking: sum?.tracking,
+    reconciled: sum?.reconciled,
+    all: sum?.total,
   };
-  const possiblySentCount = sum?.possibly_sent ?? derivedCounts?.possibly_sent ?? 0;
+  const possiblySentCount = sum?.possibly_sent ?? 0;
 
   const refreshAll = () =>
-    Promise.all([orders.reload(), summary.reload(), detail.reload()]).then(([ok]) => ok);
+    Promise.all([orders.reload(), summary.reload(), detail.reload()]).then((results) => results.every(Boolean));
 
   const selectFilter = (next: FilterKey) => {
     setFilter(next);
@@ -132,6 +114,12 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
 
   return (
     <div className="flex h-full min-h-[560px] flex-col gap-3 overflow-hidden px-5 py-4">
+      {summary.error && (
+        <Banner tone="warn" variant="inline" role="alert"
+          action={<Button size="sm" variant="secondary" onClick={() => void summary.reload()}>重试统计</Button>}>
+          原单统计读取失败（{summary.error.problem.message}），{sum ? "分类数量保留上次成功结果，可能已过时" : "分类数量暂不可用"}。
+        </Banner>
+      )}
       {orders.error && (
         <Banner
           tone="warn"
@@ -154,7 +142,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
             title={
               <>
                 原单
-                <Count n={orders.data?.total ?? 0} />
+                <CountBadge value={orders.data?.total ?? 0} />
               </>
             }
             hint="结果未知不重发，只按原身份查询"
@@ -194,7 +182,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                     f === "tracking" && possiblySentCount > 0
                       ? `${meta.hint} · 其中 ${possiblySentCount} 笔发送结果未知`
                       : meta.hint;
-                  const countLoading = summary.loading && !sum && orders.loading && !orders.data && c === undefined;
+                  const countLoading = summary.loading && !sum;
 
                   return (
                     <Tip key={f} content={tipText}>

@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { toast } from "@/components/ui/toast";
+import { copyText } from "@/lib/clipboard";
 import { FIELD_GROUP_LABELS, FIELDS, FUNCTIONS, KEYWORDS } from "@/lib/formula-language";
 
 export function SyntaxReferencePopover({
@@ -47,12 +47,7 @@ export function SyntaxReferencePopover({
       setOpen(false);
       return;
     }
-    try {
-      await navigator.clipboard?.writeText(snippet);
-      toast.info("已复制语法片段", snippet);
-    } catch {
-      // 忽略剪贴板受限
-    }
+    await copyText("语法片段", snippet);
   };
 
   return (

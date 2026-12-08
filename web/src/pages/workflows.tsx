@@ -63,6 +63,7 @@ import {
   type ScheduleSkip,
   type Workflow,
 } from "@/api/resources";
+import { StatusDot } from "@/components/ui/status-dot";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
@@ -99,7 +100,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, parseRoute } from "@/hooks/use-route";
+import { navigateHash, useRoute } from "@/hooks/use-route";
 import { beijingDateTime, beijingTime, shares, shortId } from "@/lib/format";
 import { reachableNodes, type Comparison, type FormulaUse } from "@/lib/graph";
 import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, type SummaryCatalog } from "@/lib/node-summary";
@@ -117,14 +118,6 @@ import { cn } from "@/lib/utils";
 import { GraphEditor, type LeaveGuard } from "./graph-editor";
 import { Canvas, KindIcon, type Overlay } from "./graph-editor/canvas";
 
-const TONE_DOT: Record<Tone, string> = {
-  live: "bg-info",
-  ok: "bg-ok",
-  warn: "bg-warn",
-  fail: "bg-destructive",
-  mute: "bg-faint",
-};
-
 function scheduleText(schedule: EntryOverview["schedule"]) {
   switch (schedule.mode) {
     case "manual": return "仅手动";
@@ -141,22 +134,8 @@ function skipReason(skip: ScheduleSkip) {
   }
 }
 
-function parseWorkflowHash() {
-  const r = parseRoute(window.location.hash);
-  return {
-    workflow: r.route === "workflows" ? r.workflowId : undefined,
-    run: r.route === "workflows" ? r.runId : undefined,
-    edit: r.route === "workflows" ? r.workflowEdit : false,
-  };
-}
-
 function useDeepLink(props?: { workflowId?: string; runId?: string; editing?: boolean }) {
-  const [link, setLink] = useState(parseWorkflowHash);
-  useEffect(() => {
-    const on = () => setLink(parseWorkflowHash());
-    window.addEventListener("hashchange", on);
-    return () => window.removeEventListener("hashchange", on);
-  }, []);
+  const route = useRoute();
   if (props && (props.workflowId !== undefined || props.runId !== undefined || props.editing !== undefined)) {
     return {
       workflow: props.workflowId,
@@ -164,7 +143,7 @@ function useDeepLink(props?: { workflowId?: string; runId?: string; editing?: bo
       edit: Boolean(props.editing),
     };
   }
-  return link;
+  return { workflow: route.workflowId, run: route.runId, edit: route.workflowEdit };
 }
 
 function go(workflow?: string, run?: string, edit = false) {
@@ -435,7 +414,7 @@ function WorkflowSwitcher({
                     w.archived && "opacity-60",
                   )}
                 >
-                  <i aria-hidden className={cn("size-1.5 flex-none rounded-full", TONE_DOT[schedTone])} />
+                  <StatusDot tone={schedTone} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-xs font-medium">{w.name}</span>
                     <span className="block text-2xs text-faint">{sched}</span>
@@ -1866,14 +1845,8 @@ function RunList({
                         on && "bg-primary/10 ring-1 ring-primary/25 ring-inset",
                       )}
                     >
-                      <i
-                        aria-hidden
-                        className={cn(
-                          "absolute top-1/2 left-[8px] size-[7px] -translate-y-1/2 rounded-full ring-2 ring-card",
-                          TONE_DOT[tone],
-                          tone === "live" && "animate-pulse",
-                        )}
-                      />
+                      <StatusDot tone={tone} pulse={tone === "live"}
+                        className="absolute top-1/2 left-[8px] -translate-y-1/2 ring-2 ring-card" />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-baseline gap-1.5">
                           <span className="font-mono text-xs font-medium text-foreground tabular-nums">
@@ -2218,7 +2191,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                               : "border-border-soft bg-card text-muted-foreground hover:border-input hover:text-foreground",
                         )}
                       >
-                        <i aria-hidden className={cn("size-1.5 rounded-full", TONE_DOT[dotTone])} />
+                        <StatusDot tone={dotTone} />
                         <span>{pipelineStepLabel(meta.kind, meta.known, kindOf(r.node_id))}</span>
                         <span className="font-mono text-[11px] font-semibold tabular-nums">
                           {meta.known ? r.total : "—"}
@@ -2497,7 +2470,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                                     : "border-border-soft bg-card text-muted-foreground hover:border-input hover:text-foreground",
                                 )}
                               >
-                                <i aria-hidden className={cn("size-1.5 rounded-full", TONE_DOT[dotTone])} />
+                                <StatusDot tone={dotTone} />
                                 <span>{pipelineStepLabel(itemMeta.kind, itemMeta.known, kindOf(r.node_id))}</span>
                                 <span className="font-mono text-2xs font-semibold tabular-nums">
                                   {itemMeta.known ? r.total : "—"}

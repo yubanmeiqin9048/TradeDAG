@@ -95,20 +95,6 @@ export function SidePill({ side, muted }: { side: Plan["side"]; muted?: boolean 
   );
 }
 
-export function CountPill({ value, tone }: { value: number; tone?: "warn" }) {
-  return (
-    <span
-      className={cn(
-        "inline-grid h-[18px] min-w-[20px] place-items-center rounded-[5px] border px-1.5 font-mono text-2xs font-semibold",
-        tone === "warn" && value > 0
-          ? "border-warn/25 bg-warn/10 text-warn-fg"
-          : "bg-overlay/5 text-muted-foreground",
-      )}
-    >
-      {value}
-    </span>
-  );
-}
 
 export function SectionTitle({ children }: { children: ReactNode }) {
   return (

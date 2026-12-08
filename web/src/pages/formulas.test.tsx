@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
 import { api, type Definition, type EntryImpact, type Preset, type TrialValue } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
+import { UnsavedGuardProvider } from "@/hooks/use-unsaved-guard";
 import { activateRadixTab } from "@/test/radix";
 
 import { FormulasPage } from "./formulas";
@@ -15,6 +16,38 @@ afterEach(() => {
   cleanup();
   toast.clear();
   vi.restoreAllMocks();
+  window.history.replaceState(null, "", "#/formulas");
+});
+
+it("公式选择同步深链，浏览器返回与前进均保留未确认放弃的草稿", async () => {
+  const first: Definition = { formula_id: "first", name: "公式一", text: "值:1;", parameters: [],
+    outputs: [{ name: "值", kind: "number" }], archived: false };
+  const second = { ...first, formula_id: "second", name: "公式二" };
+  vi.spyOn(api, "formulas").mockResolvedValue(page([first, second]));
+  vi.spyOn(api, "presets").mockResolvedValue(page([]));
+  vi.spyOn(api, "references").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  window.history.replaceState(null, "", "#/formulas/first");
+  render(<UnsavedGuardProvider><FormulasPage /></UnsavedGuardProvider>);
+  await screen.findByDisplayValue("公式一");
+  fireEvent.click(screen.getByRole("button", { name: /公式二/ }));
+  expect(window.location.hash).toBe("#/formulas/second");
+  fireEvent.change(screen.getByRole("textbox", { name: "公式名称" }), { target: { value: "第二份草稿" } });
+  act(() => window.history.back());
+  await screen.findByRole("alertdialog");
+  fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
+  expect(screen.getByDisplayValue("第二份草稿")).toBeInTheDocument();
+  await waitFor(() => expect(window.location.hash).toBe("#/formulas/second"));
+  act(() => window.history.back());
+  await screen.findByRole("alertdialog");
+  fireEvent.click(screen.getByRole("button", { name: "放弃并离开" }));
+  await screen.findByDisplayValue("公式一");
+  fireEvent.change(screen.getByRole("textbox", { name: "公式名称" }), { target: { value: "第一份草稿" } });
+  act(() => window.history.forward());
+  await screen.findByRole("alertdialog");
+  fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
+  expect(screen.getByDisplayValue("第一份草稿")).toBeInTheDocument();
+  await waitFor(() => expect(window.location.hash).toBe("#/formulas/first"));
 });
 
 it("保存共享公式时展示跨工作流的入口预览和本次保存的实际范围", async () => {

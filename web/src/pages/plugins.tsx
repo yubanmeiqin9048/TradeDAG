@@ -51,6 +51,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { navigateHash, type PluginsTab } from "@/hooks/use-route";
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { beijingDateTime, beijingTime } from "@/lib/format";
 import { SERVICE, SERVICE_STATE } from "@/lib/labels";
@@ -175,12 +176,11 @@ export function PluginsPage({
   };
 
   const switchTab = (next: PluginsTab) => {
-    setActiveTab(next);
-    navigateHash(next === "backups" ? "#/plugins/backups" : "#/plugins");
+    navigateHash(next === "backups" ? "#/plugins/backups" : "#/plugins", () => setActiveTab(next));
   };
 
   const selectPlugin = (nextPluginId: string) => {
-    setSelectedPluginId(nextPluginId);
+    navigateHash(`#/plugins/items/${encodeURIComponent(nextPluginId)}`, () => setSelectedPluginId(nextPluginId));
   };
 
   return (
@@ -490,6 +490,7 @@ function CapabilitySelectionRow({
   const [draft, setDraft] = useState<string[]>(() => [...cap.configured_selection]);
   const save = useAction(api.selectCapabilityPlugins, onUncertain);
   const dirty = isCapabilitySelectionDirty(syncedSelection, draft, cap.selection);
+  useUnsavedGuard(dirty, `${cap.name}选用`, () => setDraft([...syncedSelection]));
   const locked = save.pending || checking;
 
   useEffect(() => {
@@ -1203,6 +1204,7 @@ function PluginConfigForm({
   }, [serverKey, syncedView, view]);
 
   const dirty = isPluginConfigDirty(syncedView, draft);
+  useUnsavedGuard(dirty, `${plugin.name}配置`, () => setDraft(createPluginConfigDraft(syncedView)));
   const checking = writeState === "checking";
   const locked = Boolean(writeState) || save.pending || clearSecret.pending;
   const canSave = (dirty || plugin.state === "invalid_config") && !locked;

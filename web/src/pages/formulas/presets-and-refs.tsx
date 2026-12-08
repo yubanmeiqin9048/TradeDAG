@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { newCommandKey, type ApiError } from "@/api/client";
 import { api, type Definition, type InputSpec, type Preset, type Reference } from "@/api/resources";
+import { CountBadge } from "@/components/ui/count-badge";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
@@ -46,13 +47,6 @@ export const ADJUST: Record<InputSpec["adjustment"], string> = {
   backward: "后复权",
 };
 
-export function Count({ n }: { n: number }) {
-  return (
-    <span className="inline-grid h-[17px] min-w-[18px] place-items-center rounded-[5px] border bg-overlay/5 px-1.5 font-mono text-2xs font-medium text-muted-foreground">
-      {n}
-    </span>
-  );
-}
 
 export function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
@@ -105,7 +99,7 @@ export function PresetsCard({
         title={
           <>
             参数预设
-            <Count n={list.length} />
+            <CountBadge value={list.length} />
           </>
         }
         hint="节点引用时可直接选用，也可一键填入试算"
@@ -389,7 +383,7 @@ export function ReferencesCard({ formulaId }: { formulaId: string }) {
         title={
           <>
             工作流引用
-            <Count n={list.length} />
+            <CountBadge value={list.length} />
           </>
         }
         hint="哪些工作流修订的节点正在使用此公式"

@@ -16,6 +16,7 @@ import {
 import { useMemo, useState } from "react";
 
 import { api, type Unit, type UnitConfig } from "@/api/resources";
+import { CountBadge } from "@/components/ui/count-badge";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
@@ -53,7 +54,6 @@ import { cn } from "@/lib/utils";
 import {
   ACCOUNT_CHANGES,
   ALLOCATION_META,
-  Count,
   Field,
   Figure,
   Sec,
@@ -388,7 +388,7 @@ export function UnitDetail({
           title={
             <>
               持仓
-              <Count value={posItems.length} />
+              <CountBadge value={posItems.length} />
             </>
           }
           hint="当前单元持仓数量、T+1 可卖股数、在途预占与含费单位成本"
@@ -522,7 +522,7 @@ export function UnitDetail({
             title={
               <>
                 持仓批次
-                <Count value={lotItems.length} />
+                <CountBadge value={lotItems.length} />
               </>
             }
             hint="按买入成交日分批，决定可卖与成本"
@@ -575,7 +575,7 @@ export function UnitDetail({
             title={
               <>
                 在途预占
-                <Count value={activeResCount} tone={activeResCount > 0 ? "live" : undefined} />
+                <CountBadge value={activeResCount} tone={activeResCount > 0 ? "live" : undefined} />
               </>
             }
             hint="在途原单占用的现金与股份"

@@ -88,7 +88,7 @@ export function RefreshButton({
     <Button
       size={effectiveSize}
       variant={variant}
-      disabled={disabled}
+      disabled={disabled || isSpinning}
       aria-label={label ? ariaLabel : resolvedAriaLabel}
       aria-busy={isSpinning || undefined}
       onClick={() => void handleClick()}

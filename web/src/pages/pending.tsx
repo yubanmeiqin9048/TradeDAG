@@ -22,6 +22,7 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { api, type Plan, type Unit, type Workflow } from "@/api/resources";
+import { CountBadge } from "@/components/ui/count-badge";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -44,7 +45,6 @@ import { OtherDetail, PlanDetail, PlanDetailSkeleton } from "./pending/detail-pa
 import {
   beijingDay,
   countdown,
-  CountPill,
   deadlineText,
   isServiceBlocked,
   PLAN_ORDER,
@@ -357,7 +357,7 @@ export function PendingPage({ planId }: { planId?: string }) {
             title={
               <>
                 <span>{filter === "invalid" ? "最近失效计划" : "待处理队列"}</span>
-                <CountPill
+                <CountBadge
                   value={filter === "invalid" ? closed.length : items.length}
                   tone={filter !== "invalid" && counts.pending > 0 ? "warn" : undefined}
                 />

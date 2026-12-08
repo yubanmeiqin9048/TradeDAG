@@ -5,7 +5,7 @@
 import { Check, Copy } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
-import { toast } from "@/components/ui/toast";
+import { copyText } from "@/lib/clipboard";
 import { Tip } from "@/components/ui/tooltip";
 import { shortId } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -39,13 +39,10 @@ export function CopyableId({
 
   const handleCopy = async (event: MouseEvent<HTMLButtonElement>) => {
     if (stopPropagation) event.stopPropagation();
-    try {
-      await navigator.clipboard?.writeText(value);
+    if (await copyText(label, value, false)) {
       clearTimeout(timerRef.current);
       setCopied(true);
       timerRef.current = setTimeout(() => setCopied(false), 1200);
-    } catch {
-      toast.warn(`无法复制${label}`);
     }
   };
 

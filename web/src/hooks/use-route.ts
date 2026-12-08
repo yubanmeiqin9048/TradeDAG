@@ -4,7 +4,10 @@
  * - 完整解析各页面的二级切页与资源深链，消除页面私有 hashchange 监听与解析漂移
  * - 兼容旧版 `#/system` 书签与深链，自动落到「插件与系统」的数据备份切页
  */
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
+
+import { navigationSnapshot, subscribeNavigation } from "@/lib/navigation";
+export { navigateHash } from "@/lib/navigation";
 
 export const ROUTES = ["pending", "workflows", "formulas", "units", "execution", "plugins"] as const;
 export type Route = (typeof ROUTES)[number];
@@ -112,20 +115,7 @@ export function parseRoute(hash: string): ParsedRoute {
   }
 }
 
-export function navigateHash(nextHash: string) {
-  const normalized = nextHash.startsWith("#") ? nextHash : `#/${nextHash.replace(/^\/+/, "")}`;
-  if (window.location.hash !== normalized) {
-    window.location.hash = normalized;
-  }
-}
-
 /** 基于 hash 的响应式路由：静态托管无需服务端回退，刷新后精确恢复子视图与深链资源。 */
 export function useRoute(): ParsedRoute {
-  const [parsed, setParsed] = useState<ParsedRoute>(() => parseRoute(window.location.hash));
-  useEffect(() => {
-    const onChange = () => setParsed(parseRoute(window.location.hash));
-    window.addEventListener("hashchange", onChange);
-    return () => window.removeEventListener("hashchange", onChange);
-  }, []);
-  return parsed;
+  return parseRoute(useSyncExternalStore(subscribeNavigation, navigationSnapshot));
 }

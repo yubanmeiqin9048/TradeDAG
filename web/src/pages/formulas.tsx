@@ -25,6 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 
 import { newCommandKey } from "@/api/client";
 import { api, type Definition, type EntryImpact, type Preset } from "@/api/resources";
+import { CountBadge } from "@/components/ui/count-badge";
 import { EntryImpactPreview, EntryImpactSummary } from "@/components/entry-impact";
 import { FormulaEditor, type FormulaEditorHandle } from "@/components/formula-editor";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -50,11 +51,13 @@ import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
+import { navigateHash, useRoute } from "@/hooks/use-route";
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { shortId } from "@/lib/format";
 import { analyzeFormula } from "@/lib/formula-language";
 import { cn } from "@/lib/utils";
 
-import { Count, FormulaErrorBanner, PresetsCard, ReferencesCard } from "./formulas/presets-and-refs";
+import { FormulaErrorBanner, PresetsCard, ReferencesCard } from "./formulas/presets-and-refs";
 import { SyntaxReferencePopover } from "./formulas/syntax-popover";
 import { TrialCard, type TrialCardHandle } from "./formulas/trial-card";
 
@@ -153,18 +156,26 @@ type PendingLeaveAction =
   | { kind: "cancel-new" };
 
 export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
+  const route = useRoute();
+  const routedId = formulaId ?? route.formulaId;
   const formulas = usePoll((s) => api.formulas({ limit: 500 }, s), [], { topics: ["formulas"] });
   const [filter, setFilter] = useState<FilterKey>("active");
-  const [selected, setSelected] = useState<string | undefined>(formulaId);
+  const [selected, setSelected] = useState<string | undefined>(routedId);
   const [draft, setDraft] = useState<Definition>();
   const [lastSaved, setLastSaved] = useState<Definition>();
   const [query, setQuery] = useState("");
   const [detailDirty, setDetailDirty] = useState(false);
   const [pendingLeave, setPendingLeave] = useState<PendingLeaveAction | null>(null);
+  const [detailEpoch, setDetailEpoch] = useState(0);
+  const releaseGuard = useUnsavedGuard(detailDirty, "公式库", () => {
+    setDetailDirty(false);
+    setDraft(undefined);
+    setDetailEpoch((value) => value + 1);
+  });
 
   useEffect(() => {
-    if (formulaId) setSelected(formulaId);
-  }, [formulaId]);
+    setSelected(routedId);
+  }, [routedId]);
 
   const all = formulas.data?.items ?? [];
   const counts = useMemo(() => {
@@ -210,10 +221,12 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
     list[0];
 
   const executeLeave = (action: PendingLeaveAction) => {
+    releaseGuard();
     setDetailDirty(false);
     if (action.kind === "open") {
       setDraft(undefined);
       setSelected(action.def.formula_id);
+      navigateHash(`#/formulas/${encodeURIComponent(action.def.formula_id)}`);
     } else if (action.kind === "new") {
       const from = action.from;
       setDraft(
@@ -269,7 +282,7 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
             title={
               <>
                 公式库
-                <Count n={list.length} />
+                <CountBadge value={list.length} />
               </>
             }
             hint="筛选与排序节点按输出引用"
@@ -505,22 +518,26 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
           <FormulaDetailSkeleton />
         ) : current ? (
           <FormulaDetail
-            key={current.formula_id}
+            key={`${current.formula_id}:${detailEpoch}`}
             def={current}
             isNew={!!draft}
             onDirtyChange={setDetailDirty}
             onCopy={() => guardLeave({ kind: "new", from: current })}
             onCancelNew={() => guardLeave({ kind: "cancel-new" })}
             onSaved={(d) => {
+              releaseGuard();
               setDetailDirty(false);
               setLastSaved(d);
               setDraft(undefined);
               setSelected(d.formula_id);
+              navigateHash(`#/formulas/${encodeURIComponent(d.formula_id)}`);
               void formulas.refresh();
             }}
             onArchived={() => {
+              releaseGuard();
               setDetailDirty(false);
               setSelected(undefined);
+              navigateHash("#/formulas");
               void formulas.refresh();
             }}
           />
@@ -829,7 +846,7 @@ function FormulaDetail({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <SectionLabel>参数</SectionLabel>
-                    <Count n={d.parameters.length} />
+                    <CountBadge value={d.parameters.length} />
                   </div>
                   <span className="text-2xs text-faint">由文本自动识别</span>
                 </div>
@@ -875,7 +892,7 @@ function FormulaDetail({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <SectionLabel>输出</SectionLabel>
-                    <Count n={d.outputs.length} />
+                    <CountBadge value={d.outputs.length} />
                   </div>
                   <span className="text-2xs text-faint">由文本自动识别</span>
                 </div>

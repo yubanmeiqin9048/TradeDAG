@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 
 import { newCommandKey } from "@/api/client";
 import { api, type EvidenceInput, type Order, type Plan } from "@/api/resources";
+import { StatusDot } from "@/components/ui/status-dot";
 import { ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { CopyableId } from "@/components/ui/copy-button";
@@ -16,7 +17,7 @@ import { toast } from "@/components/ui/toast";
 import { useCommand } from "@/hooks/use-command";
 import { DEC, INT, sumDecimal } from "@/lib/decimal";
 import { UNKNOWN, decimal, shares, shortId, yuan } from "@/lib/format";
-import { SIDE, TONE_DOT } from "@/lib/labels";
+import { SIDE } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 import { FACT_META, FACT_ORDER, Field, RECON, SOURCE_PRESETS } from "./helpers";
@@ -177,7 +178,7 @@ export function EvidenceSheet({
                       className="flex flex-col rounded-md border border-border-soft bg-inset/40 px-3 py-2 text-left transition-colors hover:border-input hover:bg-overlay/[.02] data-[state=checked]:border-primary data-[state=checked]:bg-primary/8 data-[state=checked]:ring-1 data-[state=checked]:ring-primary/20 data-[state=checked]:ring-inset"
                     >
                       <div className="flex w-full items-center gap-1.5">
-                        <i aria-hidden className={cn("size-1.5 rounded-full", TONE_DOT[meta.tone])} />
+                        <StatusDot tone={meta.tone} />
                         <span className={cn("text-xs font-medium", active ? "text-foreground" : "text-body")}>
                           {meta.label}
                         </span>

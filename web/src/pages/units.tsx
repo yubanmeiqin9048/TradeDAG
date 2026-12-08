@@ -88,10 +88,8 @@ export function UnitsPage({
   const totalUnitCash = sumDecimal(visible.map((u) => u.cash));
 
   const switchTab = (next: UnitsTab) => {
-    setActiveTab(next);
-    if (next === "unassigned") navigateHash("#/units/unassigned");
-    else if (next === "fee-rule") navigateHash("#/units/fee-rule");
-    else navigateHash("#/units");
+    const hash = next === "units" ? "#/units" : `#/units/${next}`;
+    navigateHash(hash, () => setActiveTab(next));
   };
 
   const openAllocate = (preset: AllocationPreset) => {

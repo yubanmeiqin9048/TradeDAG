@@ -5,6 +5,7 @@
 import { ArrowUpRight, ChevronDown, Info, RefreshCw } from "lucide-react";
 
 import { api } from "@/api/resources";
+import { CountBadge } from "@/components/ui/count-badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -20,7 +21,6 @@ import { cn } from "@/lib/utils";
 
 import {
   ACCOUNT_CHANGES,
-  Count,
   Figure,
   reconciliationIssues,
   reportReconciliation,
@@ -127,7 +127,7 @@ export function AccountStrip({
                   <div className="flex items-center justify-between gap-2 pb-2">
                     <div className="flex items-center gap-1.5">
                       <span className="text-xs font-semibold text-foreground">账户推算持仓</span>
-                      {!projectedHoldingsUnknown && <Count value={projected.holdings.length} />}
+                      {!projectedHoldingsUnknown && <CountBadge value={projected.holdings.length} />}
                     </div>
                     <span className="text-2xs text-faint">本地费用规则</span>
                   </div>

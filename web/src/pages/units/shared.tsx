@@ -131,22 +131,6 @@ export function Sec({ m, c }: { m: string; c: string }) {
   );
 }
 
-export function Count({ value, tone }: { value: number; tone?: "live" | "warn" }) {
-  return (
-    <span
-      className={cn(
-        "inline-grid h-[17px] min-w-[18px] place-items-center rounded-[5px] border px-1.5 font-mono text-2xs font-medium",
-        tone === "live"
-          ? "border-info/30 bg-info/10 text-info"
-          : tone === "warn"
-            ? "border-warn/30 bg-warn/12 text-warn-fg"
-            : "border-border bg-overlay/5 text-muted-foreground",
-      )}
-    >
-      {value}
-    </span>
-  );
-}
 
 export function Field({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
   return (

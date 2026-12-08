@@ -40,6 +40,7 @@ import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { shortId } from "@/lib/format";
 import {
   autoLayoutGraph,
@@ -175,6 +176,7 @@ export function GraphEditor({
   );
   const json = JSON.stringify(graph);
   const dirty = json !== baseline;
+  const releaseGuard = useUnsavedGuard(dirty, `工作流「${wf.name}」节点图`);
   const structuralDirty = structure !== baseStructure;
   const conflict = problem?.code === "revision_conflict";
   const canSave = !save.pending && dirty && issues.length === 0 && !conflict;
@@ -767,6 +769,7 @@ export function GraphEditor({
         onConfirm={() => {
           const proceed = pendingLeave;
           setPendingLeave(null);
+          releaseGuard();
           proceed?.();
         }}
       />
