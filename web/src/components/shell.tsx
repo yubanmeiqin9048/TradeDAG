@@ -190,7 +190,7 @@ export function Shell({
           "relative flex h-9 items-center rounded-lg text-[13px] transition-[color,background-color,box-shadow,transform] duration-150 active:scale-[0.985]",
           isCollapsed ? "size-9 justify-center px-0" : "gap-2.5 px-2.5",
           on
-            ? "bg-card font-medium text-foreground shadow-control ring-1 ring-border/70"
+            ? "bg-accent font-medium text-foreground"
             : "text-sidebar-foreground hover:bg-overlay/[.045] hover:text-foreground",
         )}
       >

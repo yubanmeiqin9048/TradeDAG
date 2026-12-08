@@ -2,9 +2,9 @@
 @import "tw-animate-css";
 
 /*
- * 主题：瑞士清算白纸（Swiss Clearing Sheet），浅色与深色双套全语义令牌；深色由 <html class="dark"> 启用。
+ * 主题：Linear Light（浅色）与 Linear Magic Blue（深色）双套全语义令牌；深色由 <html class="dark"> 启用。
  * 字体采用本地打包的可变 WOFF2（Geist + JetBrains Mono）配中文无衬线回退，零外网请求。
- * 方向色按 A 股习惯：买入红、卖出绿；主操作采用高对比墨黑/纯白反色，让语义信号成为唯一高饱和色彩。
+ * 方向色按 A 股习惯：买入红、卖出绿；主操作采用克制高对比墨黑/柔白反色，让语义信号清晰浮现。
  */
 
 @font-face {
@@ -46,145 +46,147 @@
   color-scheme: light;
   --radius: 0.625rem;
 
-  /* 层次（护眼暖白纸）：静谧暖石外框 < 柔和未漂白清算主画布 < 温润抬升票据卡 */
-  --background: #f5f4ef;
-  --foreground: #1e1d1a;
-  --sidebar: #e9e7e0;
-  --sidebar-foreground: #4d4a42;
-  --sidebar-inset: #dddad0;
-  --card: #fbfaf6;
-  --card-foreground: #1e1d1a;
-  --popover: #fbfaf6;
-  --popover-foreground: #1e1d1a;
-  --inset: #eeece5;
+  /* 层次（Linear Light）：清润铂灰外框 #efeff0 < 柔雪主画布 #f9f9fa < 纯白微浮卡片 #ffffff */
+  --background: #f9f9fa;
+  --foreground: #222226;
+  --sidebar: #efeff0;
+  --sidebar-foreground: #595960;
+  --sidebar-inset: #e1e1e2;
+  --card: #ffffff;
+  --card-foreground: #222226;
+  --popover: #ffffff;
+  --popover-foreground: #222226;
+  --inset: #f3f3f5;
 
-  --surface-shadow: 0 1px 2px rgb(28 27 24 / 0.05), 0 2px 6px rgb(28 27 24 / 0.04);
-  --control-shadow: 0 1px 2px rgb(28 27 24 / 0.06);
-  --popover-shadow: 0 4px 12px rgb(28 27 24 / 0.09), 0 14px 34px rgb(28 27 24 / 0.1);
-  --node-shadow: 0 1px 2px rgb(28 27 24 / 0.06), 0 3px 10px rgb(28 27 24 / 0.06);
-  --node-shadow-hover: 0 4px 14px rgb(28 27 24 / 0.11);
-  --panel-up-shadow: 0 -2px 12px rgb(28 27 24 / 0.05);
-  --danger-panel-shadow: 0 -2px 12px rgb(192 41 41 / 0.08);
-  --scrim: rgb(28 27 24 / 0.36);
+  --surface-shadow: 0 1px 2px rgb(24 24 28 / 0.04), 0 1px 4px rgb(24 24 28 / 0.03);
+  --control-shadow: 0 1px 2px rgb(24 24 28 / 0.05);
+  --popover-shadow: 0 4px 12px rgb(24 24 28 / 0.08), 0 12px 32px rgb(24 24 28 / 0.08);
+  --node-shadow: 0 1px 2px rgb(24 24 28 / 0.05), 0 3px 10px rgb(24 24 28 / 0.05);
+  --node-shadow-hover: 0 4px 14px rgb(24 24 28 / 0.09);
+  --panel-up-shadow: 0 -2px 12px rgb(24 24 28 / 0.04);
+  --danger-panel-shadow: 0 -2px 12px rgb(209 52 56 / 0.07);
+  --scrim: rgb(24 24 28 / 0.34);
 
-  /* 主控采用温润石墨墨黑反色，避开纯黑刺眼炫光，让红买绿卖与未知警示清晰浮现 */
-  --primary: #242320;
-  --primary-foreground: #faf9f5;
-  --primary-edge: #171614;
-  --primary-hover: #35332f;
-  --secondary: #eae7df;
-  --secondary-foreground: #242320;
-  --muted: #eae7df;
-  --muted-foreground: #57544c;
-  --faint: #646057;
-  --accent: #e4e0d6;
-  --accent-foreground: #1e1d1a;
-  --destructive: #c02929;
-  --destructive-foreground: #fbfaf6;
-  --overlay: #1e1d1a;
+  /* 主控采用克制墨黑反色，让 A 股红买绿卖与未知警示清晰浮现 */
+  --primary: #222226;
+  --primary-foreground: #ffffff;
+  --primary-edge: #17171a;
+  --primary-hover: #34343a;
+  --secondary: #eeeeef;
+  --secondary-foreground: #222226;
+  --muted: #eeeeef;
+  --muted-foreground: #606068;
+  --faint: #6a6a72;
+  --accent: #e2e2e4;
+  --accent-foreground: #222226;
+  --destructive: #d13438;
+  --destructive-foreground: #ffffff;
+  --overlay: #222226;
 
-  --border: #d5d1c7;
-  --border-soft: #e3dfd6;
-  --input: #cac5ba;
-  --ring: #242320;
+  --border: #e2e2e5;
+  --border-soft: #ededef;
+  --input: #d6d6da;
+  --ring: #222226;
 
-  --body: #33312c;
-  --hint: #49463f;
-  --slot: #dad6cd;
-  --buy: #c42b2b;
-  --sell: #197a3e;
-  --warn: #b55d0a;
-  --ok: #197a3e;
-  --info: #1d56b8;
-  /* 状态文字：比状态底色更沉稳深邃，确保暖纸微底上轻松超越 AA 对比度且不刺眼 */
-  --buy-fg: #a31e1e;
-  --sell-fg: #146633;
-  --warn-fg: #8c4209;
-  --fail-fg: #9e1c1c;
-  --ok-fg: #146633;
+  --body: #3c3c42;
+  --hint: #55555c;
+  --slot: #e2e2e5;
+  --buy: #d63638;
+  --sell: #18864b;
+  --warn: #c86d0c;
+  --ok: #18864b;
+  --info: #4f5bd5;
+  /* 状态文字：比状态底色更深，确保浅色微底上满足 AA 对比度 */
+  --buy-fg: #b42329;
+  --sell-fg: #146c3d;
+  --warn-fg: #9a4d09;
+  --fail-fg: #b02227;
+  --ok-fg: #146c3d;
 
-  --syntax-function: #0c5a8a;
-  --syntax-field: #0d694a;
-  --syntax-parameter: #96460a;
-  --syntax-keyword: #5d24b2;
-  --syntax-output: #8b1996;
-  --syntax-variable: #3730a3;
-  --syntax-string: #3d630c;
-  --syntax-number: #a33508;
+  /* Linear Light 词法高亮色 */
+  --syntax-function: #3b5bdb;
+  --syntax-field: #0f766e;
+  --syntax-parameter: #b45309;
+  --syntax-keyword: #a61e8b;
+  --syntax-output: #7e22ce;
+  --syntax-variable: #1d4ed8;
+  --syntax-string: #2f7a3e;
+  --syntax-number: #0d7490;
 
-  --scrollbar: #c4bfb4;
-  --selection: rgb(36 35 32 / 0.14);
+  --scrollbar: #c8c8ce;
+  --selection: rgb(79 91 213 / 0.16);
 }
 
 .dark {
   color-scheme: dark;
 
-  /* 层次：深黑外轨 < 微抬升内嵌暗面 < 炭黑卡片与浮层 */
-  --background: #111113;
-  --foreground: #fafafa;
-  --sidebar: #09090b;
-  --sidebar-foreground: #a1a1aa;
-  --sidebar-inset: #18181b;
-  --card: #18181b;
-  --card-foreground: #fafafa;
-  --popover: #1c1c20;
-  --popover-foreground: #fafafa;
-  --inset: #141417;
+  /* 层次（Linear Magic Blue）：深靛外轨 #13131c < 暮蓝主画布 #191a23 < 浮层卡片 #21222c / #262733 */
+  --background: #191a23;
+  --foreground: #f1f1f4;
+  --sidebar: #13131c;
+  --sidebar-foreground: #8f909e;
+  --sidebar-inset: #1d1e28;
+  --card: #21222c;
+  --card-foreground: #f1f1f4;
+  --popover: #262733;
+  --popover-foreground: #f1f1f4;
+  --inset: #161720;
 
-  --surface-shadow: 0 1px 2px rgb(0 0 0 / 0.38), 0 0 0 1px rgb(255 255 255 / 0.04);
-  --control-shadow: 0 1px 2px rgb(0 0 0 / 0.28);
-  --popover-shadow: 0 8px 28px rgb(0 0 0 / 0.55);
-  --node-shadow: 0 2px 6px rgb(0 0 0 / 0.45), 0 6px 18px rgb(0 0 0 / 0.3);
-  --node-shadow-hover: 0 6px 22px rgb(0 0 0 / 0.48);
-  --panel-up-shadow: 0 -4px 20px rgb(0 0 0 / 0.32);
-  --danger-panel-shadow: 0 -4px 18px rgb(0 0 0 / 0.36);
-  --scrim: rgb(0 0 0 / 0.62);
+  --surface-shadow: 0 1px 2px rgb(6 7 14 / 0.42), 0 0 0 1px rgb(255 255 255 / 0.04);
+  --control-shadow: 0 1px 2px rgb(6 7 14 / 0.34);
+  --popover-shadow: 0 8px 28px rgb(6 7 14 / 0.58);
+  --node-shadow: 0 2px 6px rgb(6 7 14 / 0.46), 0 6px 18px rgb(6 7 14 / 0.32);
+  --node-shadow-hover: 0 6px 22px rgb(6 7 14 / 0.52);
+  --panel-up-shadow: 0 -4px 20px rgb(6 7 14 / 0.36);
+  --danger-panel-shadow: 0 -4px 18px rgb(6 7 14 / 0.4);
+  --scrim: rgb(6 7 14 / 0.64);
 
-  --primary: #fafafa;
-  --primary-foreground: #09090b;
-  --primary-edge: #e4e4e7;
-  --primary-hover: #e4e4e7;
-  --secondary: #27272a;
-  --secondary-foreground: #fafafa;
-  --muted: #222226;
-  --muted-foreground: #a1a1aa;
-  --faint: #8e8e98;
-  --accent: #27272a;
-  --accent-foreground: #fafafa;
-  --destructive: #dc2626;
+  --primary: #ededf2;
+  --primary-foreground: #13131c;
+  --primary-edge: #c9cad4;
+  --primary-hover: #dcdde5;
+  --secondary: #2a2b36;
+  --secondary-foreground: #f1f1f4;
+  --muted: #242530;
+  --muted-foreground: #9596a3;
+  --faint: #8c8d9b;
+  --accent: #2c2d38;
+  --accent-foreground: #f1f1f4;
+  --destructive: #cf353a;
   --destructive-foreground: #ffffff;
   --overlay: #ffffff;
 
-  --border: #27272a;
-  --border-soft: #1f1f23;
-  --input: #323238;
-  --ring: #d4d4d8;
+  --border: #2e303e;
+  --border-soft: #252632;
+  --input: #383a4a;
+  --ring: #c9cad8;
 
-  --body: #e4e4e7;
-  --hint: #a1a1aa;
-  --slot: #27272a;
-  --buy: #ef4444;
-  --sell: #22c55e;
-  --warn: #f59e0b;
-  --ok: #22c55e;
-  --info: #60a5fa;
-  --buy-fg: #f87171;
-  --sell-fg: #4ade80;
-  --warn-fg: #fbbf24;
-  --fail-fg: #fca5a5;
-  --ok-fg: #4ade80;
+  --body: #d6d7de;
+  --hint: #a4a5b2;
+  --slot: #2e303e;
+  --buy: #e5484d;
+  --sell: #30a46c;
+  --warn: #e59326;
+  --ok: #30a46c;
+  --info: #7b83eb;
+  --buy-fg: #ff8b8e;
+  --sell-fg: #5cd69a;
+  --warn-fg: #f5b855;
+  --fail-fg: #ff8b8e;
+  --ok-fg: #5cd69a;
 
-  --syntax-function: #38bdf8;
-  --syntax-field: #34d399;
-  --syntax-parameter: #fcd34d;
-  --syntax-keyword: #a78bfa;
-  --syntax-output: #f0abfc;
-  --syntax-variable: #a5b4fc;
-  --syntax-string: #bef264;
-  --syntax-number: #fdba74;
+  /* Linear Dark 词法高亮色 */
+  --syntax-function: #79b8ff;
+  --syntax-field: #5cd69a;
+  --syntax-parameter: #e5b567;
+  --syntax-keyword: #b392f0;
+  --syntax-output: #f094d8;
+  --syntax-variable: #9ecbff;
+  --syntax-string: #a8d98c;
+  --syntax-number: #6bd6e0;
 
-  --scrollbar: #3f3f46;
-  --selection: rgb(250 250 250 / 0.22);
+  --scrollbar: #434556;
+  --selection: rgb(123 131 235 / 0.28);
 }
 
 @theme inline {

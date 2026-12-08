@@ -2,48 +2,48 @@
 name: 本机交易工作台
 description: 面向个人 A 股单账户操作者的瑞士清算白纸桌面执行台（Swiss Clearing Sheet）
 colors:
-  primary: "#242320"
-  primary-hover: "#35332f"
-  primary-edge: "#171614"
-  primary-foreground: "#faf9f5"
-  buy: "#c42b2b"
-  buy-fg: "#a31e1e"
-  sell: "#197a3e"
-  sell-fg: "#146633"
-  ok: "#197a3e"
-  ok-fg: "#146633"
-  warn: "#b55d0a"
-  warn-fg: "#8c4209"
-  destructive: "#c02929"
-  destructive-foreground: "#fbfaf6"
-  fail-fg: "#9e1c1c"
-  info: "#1d56b8"
-  background: "#f5f4ef"
-  sidebar: "#e9e7e0"
-  sidebar-inset: "#dddad0"
-  sidebar-foreground: "#4d4a42"
-  card: "#fbfaf6"
-  popover: "#fbfaf6"
-  inset: "#eeece5"
-  secondary: "#eae7df"
-  accent: "#e4e0d6"
-  foreground: "#1e1d1a"
-  body: "#33312c"
-  muted-foreground: "#57544c"
-  faint: "#646057"
-  border: "#d5d1c7"
-  border-soft: "#e3dfd6"
-  input: "#cac5ba"
-  overlay: "#1e1d1a"
-  dark-background: "#111113"
-  dark-sidebar: "#09090b"
-  dark-card: "#18181b"
-  dark-popover: "#1c1c20"
-  dark-inset: "#141417"
-  dark-primary: "#fafafa"
-  dark-primary-foreground: "#09090b"
-  dark-foreground: "#fafafa"
-  dark-border: "#27272a"
+  primary: "#222226"
+  primary-hover: "#34343a"
+  primary-edge: "#17171a"
+  primary-foreground: "#ffffff"
+  buy: "#d63638"
+  buy-fg: "#b42329"
+  sell: "#18864b"
+  sell-fg: "#146c3d"
+  ok: "#18864b"
+  ok-fg: "#146c3d"
+  warn: "#c86d0c"
+  warn-fg: "#9a4d09"
+  destructive: "#d13438"
+  destructive-foreground: "#ffffff"
+  fail-fg: "#b02227"
+  info: "#4f5bd5"
+  background: "#f9f9fa"
+  sidebar: "#efeff0"
+  sidebar-inset: "#e1e1e2"
+  sidebar-foreground: "#595960"
+  card: "#ffffff"
+  popover: "#ffffff"
+  inset: "#f3f3f5"
+  secondary: "#eeeeef"
+  accent: "#e2e2e4"
+  foreground: "#222226"
+  body: "#3c3c42"
+  muted-foreground: "#606068"
+  faint: "#6a6a72"
+  border: "#e2e2e5"
+  border-soft: "#ededef"
+  input: "#d6d6da"
+  overlay: "#222226"
+  dark-background: "#191a23"
+  dark-sidebar: "#13131c"
+  dark-card: "#21222c"
+  dark-popover: "#262733"
+  dark-inset: "#161720"
+  dark-primary: "#ededf2"
+  dark-primary-foreground: "#13131c"
+  dark-foreground: "#f1f1f4"
+  dark-border: "#2e303e"
 typography:
   headline:
     fontFamily: "Geist, PingFang SC, Microsoft YaHei UI, Noto Sans SC, system-ui, sans-serif"
@@ -125,7 +125,7 @@ components:
     rounded: "{rounded.lg}"
     padding: "16px"
   nav-item-active:
-    backgroundColor: "{colors.card}"
+    backgroundColor: "{colors.accent}"
     textColor: "{colors.foreground}"
     rounded: "{rounded.md}"
     padding: "0 10px"
@@ -138,7 +138,7 @@ components:
 
 **Creative North Star: "Swiss Clearing Sheet"**
 
-本机交易工作台采用无色系、微浮内嵌画布的现代桌面执行台体系（Operate 模式）。日间浅色为主视角：静谧暖石外框（`#e9e7e0`）托起柔和低眩光的未漂白暖白主工作画布（`#f5f4ef`）与温润抬升票据卡（`#fbfaf6`），有效避免宽屏久盯纯白炫光；深色模式以中性炭黑与深黑外轨保持同等可读性与工艺深度。
+本机交易工作台采用无色系、微浮内嵌画布的现代桌面执行台体系（Operate 模式）。浅色模式对标 Linear Light：清润铂灰外框（`#efeff0`）托起低眩光柔雪主画布（`#f9f9fa`）与微浮纯白卡片（`#ffffff`）；深色模式对标 Linear Magic Blue：深靛外轨（`#13131c`）托起沉稳暮蓝主画布（`#191a23`）与微抬升靛灰卡片（`#21222c`），兼顾全天盯盘舒适度与工艺深度。
 
 主操作与激活态全面采用高对比墨黑/纯白反色，彻底退让装饰性品牌色，使 A 股红买、绿卖与琥珀未知警示成为界面上唯一高饱和的语义信号。工作台按个人操盘任务收敛为 3 个核心工作区（盘中执行、策略编排、账户账本）与侧栏底部固定「设置」，明确拒绝老式蓝灰后台、卡片套卡片的重边框堆叠，以及一侧竖条装饰。
 
@@ -150,7 +150,7 @@ components:
 
 ## Colors
 
-全站调色板全部由 `web/src/index.css` 中的语义 CSS 变量驱动，成对维护日间浅色（瑞士白纸）与夜间深色（中性炭黑）两套高对比色阶。
+全站调色板全部由 `web/src/index.css` 中的语义 CSS 变量驱动，成对维护浅色（Linear Light）与深色（Linear Magic Blue）两套高对比护眼色阶。
 
 ### Primary
 - **墨黑主控 / 夜间纯白主控** (`--primary` / `--primary-hover` / `--primary-foreground`): 用于主确认按钮、开关激活轨、复选框选中态与品牌徽标，零装饰性蓝底铺色。
@@ -167,11 +167,11 @@ components:
 - **公式语法色** (`--syntax-*`): 仅用于公式文本编辑器的词法高亮，不参与页面常规 UI 装饰。
 
 ### Neutral
-- **外框侧栏底色** (`--sidebar` / `--sidebar-inset`): 浅色为柔和暖石灰（`#e9e7e0` / `#dddad0`），深色为纯黑外轨，用于稳重托起主工作画布与主题三段切换器。
-- **主工作画布与卡片** (`--background` / `--card` / `--popover`): 浅色主画布采用低眩光未漂白暖白纸（`#f5f4ef`），抬升卡片与浮层采用温润纸白（`#fbfaf6`），深色逐级抬升，保证长时间高密度盯盘护眼且层次分明。
-- **柔和井位底色** (`--inset` / `--muted`): 浅色采用暖石井位（`#eeece5` / `#eae7df`），用于概览指标井位、右侧票据背景区、分段切换轨道与表头，与主画布形成清晰柔和的平面层级。
-- **文字四阶梯** (`--foreground` / `--body` / `--muted-foreground` / `--faint`): 浅色采用温润石墨墨色阶梯（`#1e1d1a` → `#646057`），避开纯黑刺眼炫光，同时全阶梯在浅/深底面及井位上均超过 WCAG AA 对比度（`--faint` ≥ 5.0:1）。
-- **发丝边框阶梯** (`--border` / `--border-soft` / `--input`): 结构容器与输入框用清晰沉稳的暖灰线（`#d5d1c7` / `#cac5ba`），行间与区块分隔用柔和的 `--border-soft`（`#e3dfd6`），避免浅色模式下细线隐身。
+- **外框侧栏底色** (`--sidebar` / `--sidebar-inset`): 浅色为清润铂灰（`#efeff0` / `#e1e1e2`），深色为深靛外轨（`#13131c` / `#1d1e28`），稳重托起主工作画布与主题三段切换器。
+- **主工作画布与卡片** (`--background` / `--card` / `--popover`): 浅色主画布采用柔雪灰白（`#f9f9fa`）托起纯白卡片（`#ffffff`），深色主画布采用暮蓝靛灰（`#191a23`）逐级抬升至 `#21222c` / `#262733`，避免大片纯白炫光或死黑压抑。
+- **柔和井位底色** (`--inset` / `--muted`): 浅色为 `#f3f3f5` / `#eeeeef`，深色为 `#161720` / `#242530`，用于概览指标井位、右侧票据背景区、分段切换轨道与表头，与主画布形成克制清晰的平面层级。
+- **文字四阶梯** (`--foreground` / `--body` / `--muted-foreground` / `--faint`): 浅色采用柔墨灰黑（`#222226` → `#6a6a72`），深色采用月白靛灰（`#f1f1f4` → `#8c8d9b`），全阶梯在浅/深底面及井位上均超过 WCAG AA 对比度（`--faint` ≥ 4.6:1）。
+- **发丝边框阶梯** (`--border` / `--border-soft` / `--input`): 浅色采用细腻冷灰线（`#e2e2e5` / `#ededef` / `#d6d6da`），深色采用沉稳靛灰线（`#2e303e` / `#252632` / `#383a4a`），层次清晰不喧宾夺主。
 
 ### Named Rules
 **The Achromatic Chrome Rule.** 导航、主按钮、分段切换与普通选中态一律使用中性黑白灰阶，把高饱和色彩严格留给 A 股买卖方向与风险/未知状态。
@@ -253,7 +253,7 @@ components:
 - 统一采用 `--muted` 轨道（`p-0.5 rounded-lg`）+ 激活项纯白微浮卡（`bg-card shadow-control`），全站筛选条、顶栏子视图与主题切换保持完全一致的交互语汇。
 
 ### Navigation
-- 侧栏主导航项高度 `36px`、`8px` 圆角；激活态呈微浮纯白卡（`bg-card shadow-control ring-1 ring-border/70`），待处理计数采用柔和红底胶囊。
+- 侧栏主导航项高度 `36px`、`8px` 圆角；激活态呈顺滑同色阶胶囊（`bg-accent font-medium text-foreground`，浅色 `#e2e2e4` / 深色 `#2c2d38`），待处理计数采用柔和红底胶囊。
 
 ### Signature Component: Ticket Detail & Docked Workflow Studio
 - **Execution Ticket (`PlanDetail`)**：置于柔和井位中的纯白圆角票据卡，顶部锁定状态徽标、标的证券代码与大号倒计时，中部以发丝分隔呈现固定价格/股数/费用、可用资源与完整身份链，底部吸底墨黑主确认按钮。
