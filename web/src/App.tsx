@@ -3,28 +3,28 @@ import { Toaster } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LiveProvider } from "@/hooks/use-live";
 import { useRoute } from "@/hooks/use-route";
-import { UnsavedGuardProvider } from "@/hooks/use-unsaved-guard";
 import { StatusProvider } from "@/hooks/use-status";
-import { ExecutionPage } from "@/pages/execution";
-import { FormulasPage } from "@/pages/formulas";
-import { PendingPage } from "@/pages/pending";
+import { UnsavedGuardProvider } from "@/hooks/use-unsaved-guard";
+import { DeskPage } from "@/pages/desk";
+import { LedgerPage } from "@/pages/ledger";
 import { Placeholder } from "@/pages/placeholder";
-import { PluginsPage } from "@/pages/plugins";
-import { UnitsPage } from "@/pages/units";
-import { WorkflowsPage } from "@/pages/workflows";
+import { StudioPage } from "@/pages/studio";
+import { SystemPage } from "@/pages/system";
 
 export function App() {
   const {
     route,
+    deskTab,
+    ledgerTab,
+    studioTab,
+    systemTab,
     planId,
     workflowId,
     runId,
     workflowEdit,
     formulaId,
-    unitsTab,
     unitId,
     orderId,
-    pluginsTab,
     pluginId,
   } = useRoute();
 
@@ -34,18 +34,20 @@ export function App() {
         <StatusProvider>
           <UnsavedGuardProvider>
             <Shell route={route}>
-              {route === "pending" ? (
-                <PendingPage key={planId} planId={planId} />
-              ) : route === "plugins" ? (
-                <PluginsPage tab={pluginsTab} pluginId={pluginId} />
-              ) : route === "units" ? (
-                <UnitsPage tab={unitsTab} unitId={unitId} />
-              ) : route === "execution" ? (
-                <ExecutionPage orderId={orderId} />
-              ) : route === "workflows" ? (
-                <WorkflowsPage workflowId={workflowId} runId={runId} editing={workflowEdit} />
-              ) : route === "formulas" ? (
-                <FormulasPage formulaId={formulaId} />
+              {route === "desk" ? (
+                <DeskPage tab={deskTab} planId={planId} orderId={orderId} runId={runId} />
+              ) : route === "ledger" ? (
+                <LedgerPage tab={ledgerTab} unitId={unitId} orderId={orderId} />
+              ) : route === "studio" ? (
+                <StudioPage
+                  tab={studioTab}
+                  workflowId={workflowId}
+                  runId={runId}
+                  workflowEdit={workflowEdit}
+                  formulaId={formulaId}
+                />
+              ) : route === "settings" ? (
+                <SystemPage tab={systemTab} pluginId={pluginId} />
               ) : (
                 <Placeholder title={NAV.find((n) => n.id === route)?.label ?? ""} />
               )}

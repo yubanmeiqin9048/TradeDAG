@@ -58,10 +58,16 @@ import {
 } from "@/lib/source-catalog";
 import { cn } from "@/lib/utils";
 
+export interface FormulaQuickEditRequest {
+  formulaId?: string;
+  onApply: (saved: Definition) => void;
+}
+
 export interface Catalog {
   strategies: StrategyGroup[];
   units: Unit[];
   formulas: Definition[];
+  onOpenFormula?: (request: FormulaQuickEditRequest) => void;
 }
 
 type Of<K extends NodeConfig["kind"]> = Extract<NodeConfig, { kind: K }>;
@@ -839,7 +845,7 @@ export function NodeForm({
     }
     case "filter":
       return (
-        <FilterForm c={c} onChange={onChange} formulas={catalog.formulas} />
+        <FilterForm c={c} onChange={onChange} formulas={catalog.formulas} onOpenFormula={catalog.onOpenFormula} />
       );
     case "set":
       return (
@@ -892,7 +898,7 @@ export function NodeForm({
         </Section>
       );
     case "sort":
-      return <SortForm c={c} onChange={onChange} formulas={catalog.formulas} />;
+      return <SortForm c={c} onChange={onChange} formulas={catalog.formulas} onOpenFormula={catalog.onOpenFormula} />;
     case "take":
       return (
         <Section title="截取规则" aside={`前 ${c.count} 项`}>
@@ -961,10 +967,12 @@ function FilterForm({
   c,
   onChange,
   formulas,
+  onOpenFormula,
 }: {
   c: Of<"filter">;
   onChange: (c: NodeConfig) => void;
   formulas: Definition[];
+  onOpenFormula?: (request: FormulaQuickEditRequest) => void;
 }) {
   const put = (i: number, cond: Cond) =>
     onChange({
@@ -1038,6 +1046,7 @@ function FilterForm({
                     use={cond.use}
                     multiple
                     formulas={formulas}
+                    onOpenFormula={onOpenFormula}
                     onChange={(use) =>
                       put(i, {
                         ...cond,
@@ -1183,10 +1192,12 @@ function SortForm({
   c,
   onChange,
   formulas,
+  onOpenFormula,
 }: {
   c: Of<"sort">;
   onChange: (c: NodeConfig) => void;
   formulas: Definition[];
+  onOpenFormula?: (request: FormulaQuickEditRequest) => void;
 }) {
   type Term = Of<"sort">["terms"][number];
   const put = (i: number, t: Term) =>
@@ -1272,6 +1283,7 @@ function SortForm({
             <FormulaPicker
               use={t.use}
               formulas={formulas}
+              onOpenFormula={onOpenFormula}
               onChange={(use) => put(i, { ...t, use })}
               onAddOutputs={
                 c.method !== "single"
@@ -1333,6 +1345,7 @@ function FormulaPicker({
   use,
   onChange,
   formulas,
+  onOpenFormula,
   onAddOutputs,
   addLabel,
   multiple = false,
@@ -1340,6 +1353,7 @@ function FormulaPicker({
   use: FormulaUse;
   onChange: (u: FormulaUse) => void;
   formulas: Definition[];
+  onOpenFormula?: (request: FormulaQuickEditRequest) => void;
   multiple?: boolean;
   onAddOutputs?: (outputs: string[]) => void;
   addLabel?: string;
@@ -1362,6 +1376,24 @@ function FormulaPicker({
         : emptyUse(),
     );
   };
+  const applySavedFormula = (saved: Definition) => {
+    setPicked([]);
+    if (saved.formula_id === use.formula_id) {
+      const validOutputs = use.outputs.filter((name) => saved.outputs.some((o) => o.name === name));
+      const nextOutputs = validOutputs.length > 0 ? validOutputs : saved.outputs[0] ? [saved.outputs[0].name] : [];
+      const nextParams = Object.fromEntries(
+        saved.parameters.map((p) => [p.name, use.parameters[p.name] ?? p.default]),
+      );
+      onChange({ ...use, outputs: nextOutputs, parameters: nextParams });
+    } else {
+      onChange({
+        ...use,
+        formula_id: saved.formula_id,
+        outputs: saved.outputs[0] ? [saved.outputs[0].name] : [],
+        parameters: Object.fromEntries(saved.parameters.map((p) => [p.name, p.default])),
+      });
+    }
+  };
   const inputs = use.inputs;
   const setInputs = (patch: Partial<InputSpec>) =>
     onChange({ ...use, inputs: { ...inputs, ...patch } });
@@ -1369,6 +1401,7 @@ function FormulaPicker({
   const otherOutputs = (def?.outputs ?? []).filter(
     (o) => !use.outputs.includes(o.name),
   );
+  const isBuiltinDef = Boolean(def?.formula_id.startsWith("builtin-"));
   return (
     <div className="flex flex-col gap-2.5">
       <div
@@ -1377,7 +1410,31 @@ function FormulaPicker({
           multiOut && !multiple && "grid-cols-[minmax(0,1fr)_minmax(0,0.75fr)]",
         )}
       >
-        <Field label="公式">
+        <Field
+          label="公式"
+          aside={
+            onOpenFormula && (
+              <span className="inline-flex items-center gap-1.5 font-sans">
+                {def && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenFormula({ formulaId: def.formula_id, onApply: applySavedFormula })}
+                    className="font-medium text-info hover:underline"
+                  >
+                    {isBuiltinDef ? "查看/复制" : "编辑公式"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onOpenFormula({ formulaId: undefined, onApply: applySavedFormula })}
+                  className="font-medium text-info hover:underline"
+                >
+                  +新建公式
+                </button>
+              </span>
+            )
+          }
+        >
           <Select
             ariaLabel="公式"
             value={use.formula_id}

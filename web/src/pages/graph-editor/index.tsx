@@ -22,8 +22,10 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
+import { newCommandKey } from "@/api/client";
 import {
   api,
+  type Definition,
   type EntryImpact,
   type NodeType,
   type Revision,
@@ -35,6 +37,7 @@ import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
@@ -62,8 +65,9 @@ import {
 import { nodeSummary } from "@/lib/node-summary";
 import { cn } from "@/lib/utils";
 
+import { blankFormula, FormulaDetail } from "../formulas";
 import { Canvas, KindIcon, type Overlay, type Selection } from "./canvas";
-import { NodeForm, type Catalog } from "./node-form";
+import { NodeForm, type Catalog, type FormulaQuickEditRequest } from "./node-form";
 
 const MAX_HISTORY = 50;
 
@@ -138,9 +142,34 @@ export function GraphEditor({
   const [checked, setChecked] = useState<string>();
   const [paletteOpen, setPaletteOpen] = useState(true);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
+  const [formulaDrawer, setFormulaDrawer] = useState<{
+    def: Definition;
+    isNew: boolean;
+    epoch: number;
+    onApply: (saved: Definition) => void;
+  } | null>(null);
+  const [formulaDrawerDirty, setFormulaDrawerDirty] = useState(false);
+  const [confirmCloseFormulaDrawer, setConfirmCloseFormulaDrawer] = useState(false);
+
   const strategies = usePoll((s) => api.strategies(s), []);
   const units = usePoll((s) => api.units({ limit: 100 }, s), [], { topics: ["account"] });
-  const formulas = usePoll((s) => api.formulas({ limit: 100 }, s), [], { topics: ["formulas"] });
+  const formulas = usePoll((s) => api.formulas({ limit: 500 }, s), [], { topics: ["formulas"] });
+
+  const openFormulaDrawer = useCallback(
+    (req: FormulaQuickEditRequest) => {
+      const existing = req.formulaId
+        ? formulas.data?.items.find((f) => f.formula_id === req.formulaId)
+        : undefined;
+      setFormulaDrawerDirty(false);
+      setFormulaDrawer({
+        def: existing ?? blankFormula(),
+        isNew: !existing,
+        epoch: Date.now(),
+        onApply: req.onApply,
+      });
+    },
+    [formulas.data],
+  );
 
   const overlay = useMemo(() => {
     const g = graphRef.current;
@@ -161,6 +190,7 @@ export function GraphEditor({
     strategies: strategies.data ?? [],
     units: units.data?.items ?? [],
     formulas: formulas.data?.items ?? [],
+    onOpenFormula: openFormulaDrawer,
   };
   const kindName = (kind: string) => nodeTypes.find((t) => t.kind === kind)?.name ?? kind;
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -314,6 +344,7 @@ export function GraphEditor({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
       const t = e.target as HTMLElement | null;
       const inField = Boolean(
         t && (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable),
@@ -771,6 +802,104 @@ export function GraphEditor({
           setPendingLeave(null);
           releaseGuard();
           proceed?.();
+        }}
+      />
+
+      <Sheet
+        open={formulaDrawer !== null}
+        onOpenChange={(next) => {
+          if (next) return;
+          if (formulaDrawerDirty) {
+            setConfirmCloseFormulaDrawer(true);
+            return;
+          }
+          setFormulaDrawer(null);
+        }}
+      >
+        <SheetContent className="flex w-[min(820px,92vw)] flex-col p-0">
+          <SheetHeader className="border-b border-border-soft bg-inset/45 px-5 py-3.5">
+            <SheetTitle className="text-[15px]">
+              {formulaDrawer?.isNew ? "原位新建公式因子" : `原位编辑公式 · ${formulaDrawer?.def.name ?? ""}`}
+            </SheetTitle>
+            <SheetDescription className="text-2xs text-muted-foreground">
+              保存后将立即刷新节点可选目录并同步回填至当前筛选或排序节点，无需离开工作流画布草稿。
+            </SheetDescription>
+          </SheetHeader>
+          <SheetBody className="flex min-h-0 flex-1 flex-col overflow-y-auto p-5">
+            {formulaDrawer && (
+              <FormulaDetail
+                key={`${formulaDrawer.def.formula_id}:${formulaDrawer.epoch}`}
+                def={formulaDrawer.def}
+                isNew={formulaDrawer.isNew}
+                inDialog
+                onDirtyChange={setFormulaDrawerDirty}
+                onCopy={() => {
+                  setFormulaDrawerDirty(false);
+                  setFormulaDrawer({
+                    ...formulaDrawer,
+                    def: {
+                      ...formulaDrawer.def,
+                      formula_id: newCommandKey(),
+                      name: `${formulaDrawer.def.name} 副本`,
+                      archived: false,
+                    },
+                    isNew: true,
+                    epoch: formulaDrawer.epoch + 1,
+                  });
+                }}
+                onCancelNew={() => {
+                  if (formulaDrawerDirty) {
+                    setConfirmCloseFormulaDrawer(true);
+                  } else {
+                    setFormulaDrawer(null);
+                  }
+                }}
+                onSaved={(saved) => {
+                  setFormulaDrawerDirty(false);
+                  formulas.commit((prev) => {
+                    if (!prev) return prev;
+                    const exists = prev.items.some((x) => x.formula_id === saved.formula_id);
+                    const nextItems = exists
+                      ? prev.items.map((x) => (x.formula_id === saved.formula_id ? saved : x))
+                      : [saved, ...prev.items];
+                    return {
+                      ...prev,
+                      items: nextItems,
+                      total: exists ? prev.total : prev.total + 1,
+                    };
+                  });
+                  void formulas.refresh();
+                  formulaDrawer.onApply(saved);
+                  setFormulaDrawer({
+                    ...formulaDrawer,
+                    def: saved,
+                    isNew: false,
+                    epoch: formulaDrawer.epoch + 1,
+                  });
+                }}
+                onArchived={() => {
+                  setFormulaDrawerDirty(false);
+                  void formulas.refresh();
+                  setFormulaDrawer(null);
+                }}
+              />
+            )}
+          </SheetBody>
+        </SheetContent>
+      </Sheet>
+
+      <ConfirmDialog
+        open={confirmCloseFormulaDrawer}
+        onOpenChange={(open) => !open && setConfirmCloseFormulaDrawer(false)}
+        tone="warn"
+        title="放弃抽屉内未保存的公式改动？"
+        description="关闭后当前公式草稿修改不会写入公式库，但工作流画布草稿不受影响。"
+        confirmLabel="放弃公式改动"
+        cancelLabel="继续编辑"
+        onConfirm={() => {
+          setConfirmCloseFormulaDrawer(false);
+          setFormulaDrawerDirty(false);
+          setFormulaDrawer(null);
         }}
       />
     </div>

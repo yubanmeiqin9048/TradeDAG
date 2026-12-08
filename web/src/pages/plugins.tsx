@@ -14,6 +14,7 @@ import {
   KeyRound,
   Package,
   Puzzle,
+  Receipt,
   RefreshCw,
   RotateCcw,
   Save,
@@ -50,7 +51,7 @@ import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, type PluginsTab } from "@/hooks/use-route";
+import { navigateHash, routeHref, type SystemTab } from "@/hooks/use-route";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { beijingDateTime, beijingTime } from "@/lib/format";
@@ -75,6 +76,8 @@ import { cn } from "@/lib/utils";
 
 import { BackupsPanel } from "./plugins/backups-panel";
 import { TerminalSessionBar } from "./plugins/terminal-session";
+import { FeeCard } from "./units/account-panels";
+import { ACCOUNT_CHANGES } from "./units/shared";
 
 /** Radix Select 不接受空字符串选项值，用哨兵值表示未选择或清空可选下拉项。 */
 const EMPTY_SELECTION = "__empty__";
@@ -98,10 +101,10 @@ export function PluginsPage({
   tab = "plugins",
   pluginId,
 }: {
-  tab?: PluginsTab;
+  tab?: SystemTab;
   pluginId?: string;
 } = {}) {
-  const [activeTab, setActiveTab] = useState<PluginsTab>(tab);
+  const [activeTab, setActiveTab] = useState<SystemTab>(tab);
   useEffect(() => {
     setActiveTab(tab);
   }, [tab]);
@@ -112,6 +115,12 @@ export function PluginsPage({
     topics: ["status"],
     onRead: () => setCheckingCapabilities(undefined),
   });
+  const fee = usePoll(
+    (signal) => (activeTab === "fee-rule" ? api.feeRule(signal) : Promise.resolve(undefined)),
+    [activeTab === "fee-rule"],
+    ACCOUNT_CHANGES,
+  );
+  const feeMissing = !fee.data && fee.error?.problem.code === "missing_input";
   const status = useWorkbenchStatus();
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(pluginId ?? null);
 
@@ -175,19 +184,19 @@ export function PluginsPage({
     void status.refresh();
   };
 
-  const switchTab = (next: PluginsTab) => {
-    navigateHash(next === "backups" ? "#/plugins/backups" : "#/plugins", () => setActiveTab(next));
+  const switchTab = (next: SystemTab) => {
+    navigateHash(routeHref.system(next), () => setActiveTab(next));
   };
 
   const selectPlugin = (nextPluginId: string) => {
-    navigateHash(`#/plugins/items/${encodeURIComponent(nextPluginId)}`, () => setSelectedPluginId(nextPluginId));
+    navigateHash(routeHref.plugin(nextPluginId), () => setSelectedPluginId(nextPluginId));
   };
 
   return (
     <div className="flex h-full min-h-[560px] flex-col gap-3 overflow-hidden px-5 py-4">
       <div className="flex flex-none flex-wrap items-center justify-between gap-3">
-        <Tabs value={activeTab} onValueChange={(v) => switchTab(v as PluginsTab)}>
-          <TabsList aria-label="插件与系统管理切页">
+        <Tabs value={activeTab} onValueChange={(v) => switchTab(v as SystemTab)}>
+          <TabsList aria-label="系统与规则管理切页">
             <TabsTrigger value="plugins" className="gap-1.5 px-3">
               <Puzzle className="size-3.5" />
               <span>插件与接入</span>
@@ -196,6 +205,10 @@ export function PluginsPage({
                   {plugins.length}
                 </span>
               )}
+            </TabsTrigger>
+            <TabsTrigger value="fee-rule" className="gap-1.5 px-3">
+              <Receipt className="size-3.5" />
+              <span>A 股交易费用</span>
             </TabsTrigger>
             <TabsTrigger value="backups" className="gap-1.5 px-3">
               <DatabaseBackup className="size-3.5" />
@@ -212,12 +225,52 @@ export function PluginsPage({
             onRefresh={() => Promise.all([overview.reload(), status.reload()]).then(([ok]) => ok)}
           />
         )}
+        {activeTab === "fee-rule" && (
+          <RefreshButton
+            label="刷新"
+            tip="重新读取账户统一交易费用配置"
+            refreshing={fee.refreshing}
+            onRefresh={() => fee.reload()}
+          />
+        )}
       </div>
 
       {activeTab === "backups" ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <BackupsPanel />
         </div>
+      ) : activeTab === "fee-rule" ? (
+        <section className="flex min-h-0 flex-1 flex-col overflow-y-auto pr-0.5">
+          {fee.data || feeMissing ? (
+            <FeeCard key={JSON.stringify(fee.data ?? null)} rule={fee.data} onSaved={() => void fee.refresh()} />
+          ) : fee.loading ? (
+            <Card className="mx-auto w-full max-w-4xl overflow-hidden">
+              <CardHeader title="A 股交易费用" hint="对本账户所有交易单元生效" />
+              <div className="grid grid-cols-2 gap-4 p-4">
+                <Skeleton className="h-24 w-full rounded-lg" />
+                <Skeleton className="h-24 w-full rounded-lg" />
+                <Skeleton className="h-24 w-full rounded-lg" />
+                <Skeleton className="h-24 w-full rounded-lg" />
+              </div>
+            </Card>
+          ) : (
+            <Card className="mx-auto w-full max-w-4xl">
+              <CardHeader title="A 股交易费用" />
+              <EmptyState
+                compact
+                tone="warn"
+                title="A 股交易费用读取失败"
+                description={fee.error?.problem.message ?? "请稍后重试"}
+                action={
+                  <Button size="sm" variant="secondary" onClick={() => void fee.refresh()}>
+                    <RefreshCw />
+                    重新读取
+                  </Button>
+                }
+              />
+            </Card>
+          )}
+        </section>
       ) : (
         <>
           {(restartRequired || data?.directory_error || (overview.error && data)) && (

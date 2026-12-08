@@ -276,7 +276,7 @@ it("发送胜出时显示原单状态并定位到对应委托，即使它不在�
   expect(await detail.findByText(/已收到终端回报/)).toBeInTheDocument();
   expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
   const link = detail.getByRole("link", { name: /查看原单/ });
-  expect(link).toHaveAttribute("href", "#/execution/orders/original-order");
+  expect(link).toHaveAttribute("href", "#/ledger/orders/original-order");
   queue.unmount();
 
   vi.spyOn(api, "order").mockResolvedValue(ORIGINAL);
@@ -309,7 +309,7 @@ it("筛选胶囊联动队列、支持键盘上下键切换选中项，并支持�
   renderPending();
 
   expect(await screen.findByText(/1 项运行条件受限/)).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /插件与接入/ })).toHaveAttribute("href", "#/plugins");
+  expect(screen.getByRole("link", { name: /插件与接入/ })).toHaveAttribute("href", "#/settings/plugins");
 
   // 键盘 ArrowDown 切换到第二行（结果未知原单）
   fireEvent.keyDown(window, { key: "ArrowDown" });

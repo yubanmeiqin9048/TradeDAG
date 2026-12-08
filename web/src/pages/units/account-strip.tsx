@@ -15,6 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
+import { routeHref } from "@/hooks/use-route";
 import { isLargeCashSyncDelta, isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
 import { beijingDateTime, shares, shortId, yuan } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -335,10 +336,10 @@ export function AccountStrip({
                 </Button>
               )}
               <a
-                href="#/execution"
+                href={routeHref.ledger("orders")}
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-warn/30 bg-card px-2.5 text-2xs font-medium text-body hover:bg-accent"
               >
-                执行与核对
+                委托与成交核对
                 <ArrowUpRight className="size-3" />
               </a>
             </div>

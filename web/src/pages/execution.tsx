@@ -19,7 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tip } from "@/components/ui/tooltip";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, useRoute } from "@/hooks/use-route";
+import { navigateHash, routeHref, useRoute } from "@/hooks/use-route";
 import { shares, shortId, yuan } from "@/lib/format";
 import { SEND_STATE } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -37,7 +37,17 @@ import {
 } from "./execution/helpers";
 import { OrderDetail } from "./execution/order-detail";
 
-export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
+export function ExecutionPage({
+  orderId,
+  embedded = false,
+  defaultFilter = "all",
+  baseHref = routeHref.ledger("orders"),
+}: {
+  orderId?: string;
+  embedded?: boolean;
+  defaultFilter?: FilterKey;
+  baseHref?: string;
+} = {}) {
   const route = useRoute();
   const routedId = orderId ?? route.orderId;
   const [selected, setSelected] = useState<string | undefined>(
@@ -48,7 +58,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
     setSelected(routedId);
   }, [routedId]);
 
-  const [filter, setFilter] = useState<FilterKey>("all");
+  const [filter, setFilter] = useState<FilterKey>(defaultFilter);
   const [search, setSearch] = useState("");
 
   const orders = usePoll(
@@ -102,18 +112,23 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
   const selectFilter = (next: FilterKey) => {
     setFilter(next);
     setSelected(undefined);
-    navigateHash("#/execution");
+    navigateHash(baseHref);
   };
 
   const selectOrder = (nextId: string) => {
     setSelected(nextId);
-    navigateHash(`#/execution/orders/${encodeURIComponent(nextId)}`);
+    navigateHash(`${baseHref}/${encodeURIComponent(nextId)}`);
   };
 
   const initialLoading = orders.loading && !orders.data;
 
   return (
-    <div className="flex h-full min-h-[560px] flex-col gap-3 overflow-hidden px-5 py-4">
+    <div
+      className={cn(
+        "flex flex-col gap-3 overflow-hidden",
+        embedded ? "min-h-0 flex-1" : "h-full min-h-[560px] px-5 py-4",
+      )}
+    >
       {summary.error && (
         <Banner tone="warn" variant="inline" role="alert"
           action={<Button size="sm" variant="secondary" onClick={() => void summary.reload()}>重试统计</Button>}>
@@ -354,10 +369,10 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                     </Button>
                   ) : (
                     <a
-                      href="#/pending"
+                      href={routeHref.desk("queue")}
                       className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-secondary px-2.5 text-2xs font-medium text-body hover:bg-accent"
                     >
-                      前往待处理
+                      前往今日盯盘
                       <ArrowUpRight className="size-3" />
                     </a>
                   )
@@ -408,10 +423,10 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                 description="确认交易计划生成原单后，可在此跟踪终端回报、按原身份查询、请求撤单或补录券商证据"
                 action={
                   <a
-                    href="#/pending"
+                    href={routeHref.desk("queue")}
                     className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-secondary px-3 text-xs font-medium text-body hover:bg-accent"
                   >
-                    前往待处理队列
+                    前往今日盯盘队列
                     <ArrowUpRight className="size-3.5" />
                   </a>
                 }

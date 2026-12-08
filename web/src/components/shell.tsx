@@ -1,7 +1,7 @@
 /**
- * 应用外壳：
- * - 左侧可折叠导航栏（支持展开态与 56px 纯图标轨，适配「左工作台 + 右券商终端」半屏并排盯盘）；
- * - 6 项一级导航（插件接入、终端会话与数据备份统一收归「插件与系统」）；
+ * 应用外壳（用户使用场景导向 `3 + 1` 工作区导航）：
+ * - 左侧可折叠导航栏（支持展开态与 56px 纯图标轨，适配「左工作台 + 右交易终端」半屏并排盯盘）；
+ * - 上方 3 个高频核心业务工作区（今日盯盘 / 资产与账本 / 策略工作室）+ 底部低频「系统与规则」与外观切换；
  * - 顶栏收口全站唯一的「运行与实时连接诊断」胶囊（融合 SSE 实时连接态与被动观测服务状态，移除重复的日历项与伪探测按钮）。
  */
 import {
@@ -9,17 +9,15 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Inbox,
-  Layers,
-  ListChecks,
   Monitor,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  Puzzle,
   Radio,
-  Sigma,
+  Settings2,
   Sun,
   TrendingUp,
+  Wallet,
   WifiOff,
   Workflow,
   type LucideIcon,
@@ -29,17 +27,17 @@ import { useState, type ReactNode } from "react";
 import { api, type ServiceStatus } from "@/api/resources";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { Badge } from "@/components/ui/badge";
-import { StatusDot } from "@/components/ui/status-dot";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { Separator } from "@/components/ui/separator";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Tip } from "@/components/ui/tooltip";
 import { useLive } from "@/hooks/use-live";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useNow } from "@/hooks/use-now";
 import { usePoll, type Poll } from "@/hooks/use-poll";
-import type { Route } from "@/hooks/use-route";
+import { routeHref, type Route } from "@/hooks/use-route";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { useTheme } from "@/hooks/use-theme";
 import { beijingDateTime, beijingSeconds, beijingTime } from "@/lib/format";
@@ -48,14 +46,29 @@ import { describeCapabilityService } from "@/lib/plugins";
 import type { ThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
-export const NAV: { id: Route; label: string; icon: LucideIcon }[] = [
-  { id: "pending", label: "待处理", icon: Inbox },
-  { id: "workflows", label: "工作流", icon: Workflow },
-  { id: "formulas", label: "公式库", icon: Sigma },
-  { id: "units", label: "交易单元", icon: Layers },
-  { id: "execution", label: "执行与核对", icon: ListChecks },
-  { id: "plugins", label: "插件与系统", icon: Puzzle },
+export interface NavItem {
+  id: Route;
+  label: string;
+  hint: string;
+  icon: LucideIcon;
+  group: "primary" | "system";
+}
+
+export const PRIMARY_NAV: NavItem[] = [
+  { id: "desk", label: "今日盯盘", hint: "盘前就绪 · 待确认 · 在途", icon: Inbox, group: "primary" },
+  { id: "ledger", label: "资产与账本", hint: "单元持仓 · 委托核对 · 归属", icon: Wallet, group: "primary" },
+  { id: "studio", label: "策略工作室", hint: "工作流画布 · 公式库", icon: Workflow, group: "primary" },
 ];
+
+export const SYSTEM_NAV_ITEM: NavItem = {
+  id: "settings",
+  label: "系统与规则",
+  hint: "插件接入 · 费用规则 · 备份",
+  icon: Settings2,
+  group: "system",
+};
+
+export const NAV: NavItem[] = [...PRIMARY_NAV, SYSTEM_NAV_ITEM];
 
 const SIDEBAR_STORAGE_KEY = "workbench.sidebar.collapsed";
 
@@ -90,12 +103,12 @@ function serviceFallbackReason(service: ServiceStatus): string {
 
 function serviceTargetLink(service: ServiceStatus["service"]): { route: Route; href: string; label: string } {
   if (service === "sources" || service === "market" || service === "terminal") {
-    return { route: "plugins", href: "#/plugins", label: "前往插件与接入" };
+    return { route: "settings", href: routeHref.system("plugins"), label: "前往插件与接入" };
   }
   if (service === "reconciliation") {
-    return { route: "units", href: "#/units", label: "前往账户核对" };
+    return { route: "ledger", href: routeHref.ledger("units"), label: "前往资产与账本" };
   }
-  return { route: "workflows", href: "#/workflows", label: "前往工作流" };
+  return { route: "studio", href: routeHref.studio("workflows"), label: "前往策略工作室" };
 }
 
 function readStoredCollapsed(): boolean | null {
@@ -136,6 +149,48 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
   const [sessionLabel, sessionTone] = session(beijingSeconds(new Date(now)), tradeDay);
   const title = NAV.find((n) => n.id === route)?.label;
   const ThemeIcon = THEME_ICON[theme.preference];
+
+  const renderNavLink = (item: NavItem) => {
+    const { id, label, hint, icon: Icon } = item;
+    const on = id === route;
+    const count = id === "desk" ? pending.data?.total : undefined;
+    const link = (
+      <a
+        key={id}
+        href={`#/${id}`}
+        aria-current={on ? "page" : undefined}
+        aria-label={collapsed ? (count ? `${label}（${count}）` : label) : undefined}
+        className={cn(
+          "relative flex h-[34px] items-center rounded-md text-xs text-sidebar-foreground transition-[color,background-color,transform] duration-100 hover:bg-overlay/[.04] hover:text-foreground active:scale-[0.98]",
+          collapsed ? "size-9 justify-center px-0" : "gap-2.5 px-2.5",
+          on && "bg-primary/12 font-medium text-foreground ring-1 ring-primary/20 ring-inset",
+        )}
+      >
+        <Icon className={cn("size-[15px] flex-none text-muted-foreground", on && "text-info")} strokeWidth={1.75} />
+        {!collapsed && <span className="truncate">{label}</span>}
+        {!!count && !collapsed && (
+          <span className="ml-auto grid h-[17px] min-w-[18px] place-items-center rounded-[5px] bg-warn/15 px-1.5 font-mono text-2xs font-semibold text-warn-fg">
+            {count}
+          </span>
+        )}
+        {!!count && collapsed && (
+          <span
+            aria-hidden
+            className="absolute top-1 right-1 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-warn px-0.5 font-mono text-[10px] leading-none font-bold text-primary-foreground"
+          >
+            {count > 9 ? "9+" : count}
+          </span>
+        )}
+      </a>
+    );
+    return collapsed ? (
+      <Tip key={id} side="right" content={count ? `${label}（${count} 项待确认）· ${hint}` : `${label} · ${hint}`}>
+        {link}
+      </Tip>
+    ) : (
+      link
+    );
+  };
 
   return (
     <div className="flex h-full min-w-0">
@@ -179,56 +234,24 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
 
         <nav
           aria-label="工作台导航"
-          className={cn("mt-5 flex w-full flex-col gap-1", collapsed && "items-center")}
+          className={cn("mt-5 flex w-full flex-1 flex-col", collapsed && "items-center")}
         >
-          {NAV.map(({ id, label, icon: Icon }) => {
-            const on = id === route;
-            const count = id === "pending" ? pending.data?.total : undefined;
-            const link = (
-              <a
-                key={id}
-                href={`#/${id}`}
-                aria-current={on ? "page" : undefined}
-                aria-label={collapsed ? (count ? `${label}（${count}）` : label) : undefined}
-                className={cn(
-                  "relative flex h-[34px] items-center rounded-md text-xs text-sidebar-foreground transition-[color,background-color,transform] duration-100 hover:bg-overlay/[.04] hover:text-foreground active:scale-[0.98]",
-                  collapsed ? "size-9 justify-center px-0" : "gap-2.5 px-2.5",
-                  on && "bg-primary/12 font-medium text-foreground ring-1 ring-primary/20 ring-inset",
-                )}
-              >
-                <Icon className={cn("size-[15px] flex-none text-muted-foreground", on && "text-info")} strokeWidth={1.75} />
-                {!collapsed && <span className="truncate">{label}</span>}
-                {!!count && !collapsed && (
-                  <span className="ml-auto grid h-[17px] min-w-[18px] place-items-center rounded-[5px] bg-warn/15 px-1.5 font-mono text-2xs font-semibold text-warn-fg">
-                    {count}
-                  </span>
-                )}
-                {!!count && collapsed && (
-                  <span
-                    aria-hidden
-                    className="absolute top-1 right-1 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-warn px-0.5 font-mono text-[10px] leading-none font-bold text-primary-foreground"
-                  >
-                    {count > 9 ? "9+" : count}
-                  </span>
-                )}
-              </a>
-            );
-            return collapsed ? (
-              <Tip key={id} side="right" content={count ? `${label}（${count} 项待确认）` : label}>
-                {link}
-              </Tip>
-            ) : (
-              link
-            );
-          })}
+          {!collapsed && (
+            <span className="mb-1.5 px-2.5 text-2xs font-medium tracking-[0.08em] text-faint">交易与策略</span>
+          )}
+          <div className={cn("flex w-full flex-col gap-1", collapsed && "items-center")}>
+            {PRIMARY_NAV.map(renderNavLink)}
+          </div>
+
+          <div className={cn("mt-auto flex w-full flex-col gap-1 pt-3", collapsed && "items-center")}>
+            <Separator className={cn("mb-1.5 bg-border-soft", collapsed ? "w-6" : "w-full")} />
+            {renderNavLink(SYSTEM_NAV_ITEM)}
+          </div>
         </nav>
 
-        <div className={cn("mt-auto w-full pt-3", collapsed && "flex flex-col items-center")}>
+        <div className={cn("w-full pt-2.5", collapsed && "flex flex-col items-center")}>
           {collapsed ? (
-            <Tip
-              side="right"
-              content={`主题：${THEME_LABEL[theme.preference]}（点击切换）`}
-            >
+            <Tip side="right" content={`主题：${THEME_LABEL[theme.preference]}（点击切换）`}>
               <Button
                 size="icon"
                 variant="ghost"
@@ -443,13 +466,13 @@ function SystemPulse({ status, route }: { status: Poll<ServiceStatus[]>; route: 
 
           <footer className="flex items-center justify-between border-t border-border-soft bg-inset/45 px-3.5 py-2 text-2xs text-faint">
             <span>能力状态依据最近一次实际读取或核验更新</span>
-            {route !== "plugins" && (
+            {route !== "settings" && (
               <a
-                href="#/plugins"
+                href={routeHref.system("plugins")}
                 onClick={() => setOpen(false)}
                 className="inline-flex items-center gap-0.5 font-medium text-info hover:underline"
               >
-                插件与系统
+                系统与规则
                 <ArrowUpRight className="size-3" />
               </a>
             )}

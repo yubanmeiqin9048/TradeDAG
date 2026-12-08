@@ -76,10 +76,36 @@ it("阻挡链接能打开已核对且已离开队列的原单", async () => {
     calculated_fee: "5",
   };
   vi.spyOn(api, "orders").mockResolvedValue(EMPTY_PAGE);
+  vi.spyOn(api, "orderSummary").mockResolvedValue({
+    total: 1,
+    tracking: 0,
+    needs_evidence: 0,
+    reconciled: 1,
+    possibly_sent: 0,
+    refreshed_at: NOW,
+  });
   vi.spyOn(api, "order").mockResolvedValue(order);
   vi.spyOn(api, "evidence").mockResolvedValue(EMPTY_PAGE);
   vi.spyOn(api, "fills").mockResolvedValue(EMPTY_PAGE);
   vi.spyOn(api, "units").mockResolvedValue(EMPTY_PAGE);
+  vi.spyOn(api, "account").mockRejectedValue(new ApiError(404, { code: "not_found", message: "尚无快照" }));
+  vi.spyOn(api, "accountReconciliation").mockResolvedValue(null);
+  vi.spyOn(api, "accountResources").mockResolvedValue({
+    baseline: null,
+    available_cash: null,
+    holdings: [],
+    issues: [],
+    cash_sync: null,
+  });
+  vi.spyOn(api, "unassigned").mockResolvedValue({
+    account_snapshot_id: "snap-0",
+    snapshot_received_at: NOW,
+    cash: "0",
+    holdings: [],
+    differences: [],
+  });
+  vi.spyOn(api, "status").mockResolvedValue([]);
+  vi.spyOn(api, "plans").mockResolvedValue(EMPTY_PAGE);
   vi.spyOn(api, "plan").mockRejectedValue(new ApiError(404, { code: "not_found", message: "计划不存在" }));
 
   render(<App />);

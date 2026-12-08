@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
 import { api, type ServiceStatus } from "@/api/resources";
-import { NAV, Shell } from "@/components/shell";
+import { NAV, PRIMARY_NAV, Shell, SYSTEM_NAV_ITEM } from "@/components/shell";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LiveProvider } from "@/hooks/use-live";
@@ -63,20 +63,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("导航收敛为 6 项，顶栏以单一聚合胶囊呈现 SSE 实时连接态与受限服务诊断，不再重复日历项", async () => {
+it("导航按使用场景组织为 3+1 四工作区，顶栏以单一聚合胶囊呈现 SSE 实时连接态与受限服务诊断", async () => {
   mockShellApis({ status: DEGRADED_STATUS, pendingTotal: 3 });
 
   render(
     <TooltipProvider>
       <LiveProvider source={fakeEventSource}>
-        <Shell route="units">
+        <Shell route="ledger">
           <div>页面正文</div>
         </Shell>
       </LiveProvider>
     </TooltipProvider>,
   );
 
-  expect(NAV).toHaveLength(6);
+  expect(PRIMARY_NAV).toHaveLength(3);
+  expect(SYSTEM_NAV_ITEM.id).toBe("settings");
+  expect(NAV.map((n) => n.label)).toEqual(["今日盯盘", "资产与账本", "策略工作室", "系统与规则"]);
+  expect(await screen.findByRole("link", { name: /今日盯盘.*3/ })).toHaveAttribute("href", "#/desk");
+
   const pulseBtn = await screen.findByRole("button", { name: "系统运行状态：3 项运行异常" });
   fireEvent.click(pulseBtn);
 
@@ -85,9 +89,9 @@ it("导航收敛为 6 项，顶栏以单一聚合胶囊呈现 SSE 实时连接�
   expect(diag.getByText("终端未连接，无法提交新委托")).toBeInTheDocument();
   expect(diag.getByText("插件已启动，但最近外部读取失败")).toBeInTheDocument();
   expect(diag.queryByText("日历")).not.toBeInTheDocument();
-  expect(diag.getAllByRole("link", { name: /前往插件与接入/ })[0]).toHaveAttribute("href", "#/plugins");
-  // 当前已在交易单元页，不重复展示前往账户核对链接
-  expect(diag.queryByRole("link", { name: /前往账户核对/ })).not.toBeInTheDocument();
+  expect(diag.getAllByRole("link", { name: /前往插件与接入/ })[0]).toHaveAttribute("href", "#/settings/plugins");
+  // 当前已在资产与账本工作区，不重复展示前往资产与账本链接
+  expect(diag.queryByRole("link", { name: /前往资产与账本/ })).not.toBeInTheDocument();
 
   // SSE 连上且服务恢复正常后，顶栏切换为安静的「实时 · 运行正常」
   vi.mocked(api.status).mockResolvedValue(HEALTHY_STATUS);
@@ -103,8 +107,8 @@ it("侧栏支持手动折叠为纯图标轨并持久化到 localStorage，适配
 
   const { unmount } = render(
     <TooltipProvider>
-      <Shell route="pending">
-        <div>待处理正文</div>
+      <Shell route="desk">
+        <div>今日盯盘正文</div>
       </Shell>
     </TooltipProvider>,
   );
@@ -119,7 +123,7 @@ it("侧栏支持手动折叠为纯图标轨并持久化到 localStorage，适配
 
   render(
     <TooltipProvider>
-      <Shell route="pending">
+      <Shell route="desk">
         <div>重新挂载</div>
       </Shell>
     </TooltipProvider>,
@@ -138,8 +142,8 @@ it("服务状态初次读取失败时在统一诊断浮层内展示错误并支�
 
   render(
     <TooltipProvider>
-      <Shell route="formulas">
-        <div>公式库</div>
+      <Shell route="studio">
+        <div>策略工作室</div>
       </Shell>
     </TooltipProvider>,
   );

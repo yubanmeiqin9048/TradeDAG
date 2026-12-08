@@ -30,6 +30,7 @@ import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useCommand } from "@/hooks/use-command";
 import { usePoll, type Poll } from "@/hooks/use-poll";
+import { routeHref } from "@/hooks/use-route";
 import { avgFillPrice, sumDecimal } from "@/lib/decimal";
 import { UNKNOWN, beijingDateTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import { ACCEPTANCE, SEND_STATE, SIDE, type Tone } from "@/lib/labels";
@@ -182,7 +183,7 @@ export function OrderDetail({
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-faint">
               <Tip content={`完整计划编号：${order.plan_id}`}>
                 <a
-                  href={`#/pending/plans/${encodeURIComponent(order.plan_id)}`}
+                  href={routeHref.deskPlan(order.plan_id)}
                   className="inline-flex items-center gap-0.5 font-mono text-muted-foreground transition-colors hover:text-info"
                 >
                   计划 {shortId(order.plan_id, "P-")}

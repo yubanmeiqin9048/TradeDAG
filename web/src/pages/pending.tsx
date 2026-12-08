@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { api, type Plan, type Unit, type Workflow } from "@/api/resources";
+import { api, type PendingOverview, type Plan, type Unit, type Workflow } from "@/api/resources";
 import { CountBadge } from "@/components/ui/count-badge";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
@@ -35,7 +35,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tip } from "@/components/ui/tooltip";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useNow } from "@/hooks/use-now";
-import { usePoll } from "@/hooks/use-poll";
+import { usePoll, type Poll } from "@/hooks/use-poll";
+import { routeHref } from "@/hooks/use-route";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
 import { RUN_STATUS, SEND_STATE, SERVICE, SIDE, type Tone } from "@/lib/labels";
@@ -70,10 +71,23 @@ interface FilterChipSpec {
   extra?: ReactNode;
 }
 
-export function PendingPage({ planId }: { planId?: string }) {
+export function PendingPage({
+  planId,
+  embedded = false,
+  externalOverview,
+}: {
+  planId?: string;
+  embedded?: boolean;
+  externalOverview?: Poll<PendingOverview>;
+} = {}) {
   const now = useNow();
   const compact = useMediaQuery("(max-width: 1024px)");
-  const overview = usePoll((s) => api.pending(s), [], PENDING_CHANGES);
+  const internalOverview = usePoll(
+    (s) => (externalOverview ? Promise.resolve(undefined) : api.pending(s)),
+    [Boolean(externalOverview)],
+    PENDING_CHANGES,
+  );
+  const overview = (externalOverview ?? internalOverview) as Poll<PendingOverview>;
   const status = useWorkbenchStatus();
   const [selection, setSelection] = useState<{ id: string; plan?: Plan } | undefined>(
     planId ? { id: planId } : undefined,
@@ -313,7 +327,12 @@ export function PendingPage({ planId }: { planId?: string }) {
     ) : null;
 
   return (
-    <div className="flex h-full min-h-[540px] gap-4 overflow-hidden px-5 py-4">
+    <div
+      className={cn(
+        "flex gap-4 overflow-hidden",
+        embedded ? "min-h-0 flex-1" : "h-full min-h-[540px] px-5 py-4",
+      )}
+    >
       <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
         {readErrors > 0 && (
           <Banner
@@ -337,7 +356,7 @@ export function PendingPage({ planId }: { planId?: string }) {
             variant="inline"
             action={
               <a
-                href="#/plugins"
+                href={routeHref.system("plugins")}
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-warn/30 bg-card px-2.5 text-2xs font-medium text-body hover:bg-accent"
               >
                 插件与接入
@@ -576,17 +595,17 @@ export function PendingPage({ planId }: { planId?: string }) {
                 action={
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     <a
-                      href="#/workflows"
+                      href={routeHref.desk("orders")}
                       className="inline-flex h-7 items-center gap-1 rounded-md border bg-secondary px-2.5 text-2xs font-medium text-body hover:bg-accent"
                     >
-                      前往工作流
+                      查看在途委托
                       <ChevronRight className="size-3" />
                     </a>
                     <a
-                      href="#/execution"
+                      href={routeHref.ledger("units")}
                       className="inline-flex h-7 items-center gap-1 rounded-md border bg-transparent px-2.5 text-2xs font-medium text-muted-foreground hover:border-input hover:text-foreground"
                     >
-                      执行与核对
+                      资产与账本
                     </a>
                   </div>
                 }

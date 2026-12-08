@@ -100,7 +100,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, useRoute } from "@/hooks/use-route";
+import { navigateHash, routeHref, useRoute } from "@/hooks/use-route";
 import { beijingDateTime, beijingTime, shares, shortId } from "@/lib/format";
 import { reachableNodes, type Comparison, type FormulaUse } from "@/lib/graph";
 import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, type SummaryCatalog } from "@/lib/node-summary";
@@ -147,8 +147,7 @@ function useDeepLink(props?: { workflowId?: string; runId?: string; editing?: bo
 }
 
 function go(workflow?: string, run?: string, edit = false) {
-  const tail = edit ? "/edit" : run ? `/runs/${run}` : "";
-  navigateHash(`#/workflows${workflow ? `/${workflow}${tail}` : ""}`);
+  navigateHash(routeHref.workflow(workflow, { runId: run, edit }));
 }
 
 /** 调度状态与提交授权分开表达（PRODUCT 原则 4）。 */
@@ -163,7 +162,12 @@ function submissionState(entries: EntryOverview[]): [string, Tone] {
   return allowed === entries.length ? ["全允许", "ok"] : ["部分允许", "warn"];
 }
 
-export function WorkflowsPage(props?: { workflowId?: string; runId?: string; editing?: boolean }) {
+export function WorkflowsPage(props?: {
+  workflowId?: string;
+  runId?: string;
+  editing?: boolean;
+  embedded?: boolean;
+}) {
   const workflows = usePoll((s) => api.workflows({ limit: 200 }, s), [], { topics: ["workflows"] });
   const link = useDeepLink(props);
   const [showArchived, setShowArchived] = useState(false);
@@ -2366,7 +2370,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                     return id ? (
                       <Tip key={skip.intent_id} content={`跳转到阻挡项 ${id}`}>
                         <a
-                          href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
+                          href={skip.blocking_plan_id ? routeHref.deskPlan(id) : routeHref.ledgerOrder(id)}
                           className="mt-1 inline-flex items-center gap-1 rounded-md border border-info/25 bg-info/[.07] px-1.5 py-0.5 text-2xs text-info transition-colors hover:bg-info/15"
                           onClick={(e) => e.stopPropagation()}
                           onKeyDown={(e) => e.stopPropagation()}
@@ -2585,7 +2589,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                           return id ? (
                             <a
                               key={skip.intent_id}
-                              href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
+                              href={skip.blocking_plan_id ? routeHref.deskPlan(id) : routeHref.ledgerOrder(id)}
                               className="inline-flex items-center gap-1 rounded-md border border-info/25 bg-info/[.07] px-2 py-1 text-2xs text-info transition-colors hover:bg-info/15"
                             >
                               <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>

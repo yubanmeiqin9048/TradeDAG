@@ -51,7 +51,7 @@ import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, useRoute } from "@/hooks/use-route";
+import { navigateHash, routeHref, useRoute } from "@/hooks/use-route";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { shortId } from "@/lib/format";
 import { analyzeFormula } from "@/lib/formula-language";
@@ -84,11 +84,12 @@ const KIND_USAGE: Record<Out["kind"], string> = {
   number: "排序 / 阈值",
 };
 
-const isBuiltin = (d: Definition) => d.formula_id.startsWith("builtin-");
+export const isBuiltinFormula = (d: Definition) => d.formula_id.startsWith("builtin-");
+const isBuiltin = isBuiltinFormula;
 
 const SAMPLE = "{示例：均线金叉，可直接改写}\n快线:MA(C,FAST);\n慢线:MA(C,SLOW);\n金叉:CROSS(快线,慢线);";
 
-function blank(): Definition {
+export function blankFormula(): Definition {
   return {
     formula_id: newCommandKey(),
     name: "",
@@ -105,6 +106,8 @@ function blank(): Definition {
     archived: false,
   };
 }
+
+const blank = blankFormula;
 
 const NEW_PARAM: Omit<Param, "name"> = { kind: "integer", default: 1, minimum: 1, maximum: 10000 };
 const BARE_OUTPUT = "结果";
@@ -155,7 +158,13 @@ type PendingLeaveAction =
   | { kind: "new"; from?: Definition }
   | { kind: "cancel-new" };
 
-export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
+export function FormulasPage({
+  formulaId,
+  embedded = false,
+}: {
+  formulaId?: string;
+  embedded?: boolean;
+} = {}) {
   const route = useRoute();
   const routedId = formulaId ?? route.formulaId;
   const formulas = usePoll((s) => api.formulas({ limit: 500 }, s), [], { topics: ["formulas"] });
@@ -226,7 +235,7 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
     if (action.kind === "open") {
       setDraft(undefined);
       setSelected(action.def.formula_id);
-      navigateHash(`#/formulas/${encodeURIComponent(action.def.formula_id)}`);
+      navigateHash(routeHref.formula(action.def.formula_id));
     } else if (action.kind === "new") {
       const from = action.from;
       setDraft(
@@ -259,7 +268,12 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
   const initialLoading = formulas.loading && !formulas.data;
 
   return (
-    <div className="flex h-full min-h-[560px] flex-col gap-3 overflow-hidden px-5 py-4">
+    <div
+      className={cn(
+        "flex flex-col gap-3 overflow-hidden px-5 py-4",
+        embedded ? "min-h-0 flex-1" : "h-full min-h-[560px]",
+      )}
+    >
       {formulas.error && (
         <Banner
           tone="warn"
@@ -530,14 +544,14 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
               setLastSaved(d);
               setDraft(undefined);
               setSelected(d.formula_id);
-              navigateHash(`#/formulas/${encodeURIComponent(d.formula_id)}`);
+              navigateHash(routeHref.formula(d.formula_id));
               void formulas.refresh();
             }}
             onArchived={() => {
               releaseGuard();
               setDetailDirty(false);
               setSelected(undefined);
-              navigateHash("#/formulas");
+              navigateHash(routeHref.formula());
               void formulas.refresh();
             }}
           />
@@ -585,9 +599,10 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
   );
 }
 
-function FormulaDetail({
+export function FormulaDetail({
   def,
   isNew,
+  inDialog = false,
   onDirtyChange,
   onCopy,
   onCancelNew,
@@ -596,6 +611,7 @@ function FormulaDetail({
 }: {
   def: Definition;
   isNew: boolean;
+  inDialog?: boolean;
   onDirtyChange: (dirty: boolean) => void;
   onCopy: () => void;
   onCancelNew: () => void;
@@ -666,13 +682,15 @@ function FormulaDetail({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
+      if (document.querySelector(inDialog ? '[role="alertdialog"]' : '[role="alertdialog"], [role="dialog"]')) return;
       const mod = event.ctrlKey || event.metaKey;
       if (mod && event.key.toLowerCase() === "s") {
         event.preventDefault();
+        if (inDialog) event.stopPropagation();
         void executeSave();
       } else if (mod && event.key === "Enter") {
         event.preventDefault();
+        if (inDialog) event.stopPropagation();
         trialRef.current?.runTrialIfValid();
       }
     };

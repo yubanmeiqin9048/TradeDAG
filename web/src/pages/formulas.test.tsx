@@ -16,7 +16,7 @@ afterEach(() => {
   cleanup();
   toast.clear();
   vi.restoreAllMocks();
-  window.history.replaceState(null, "", "#/formulas");
+  window.history.replaceState(null, "", "#/studio/formulas");
 });
 
 it("公式选择同步深链，浏览器返回与前进均保留未确认放弃的草稿", async () => {
@@ -27,17 +27,17 @@ it("公式选择同步深链，浏览器返回与前进均保留未确认放弃�
   vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
-  window.history.replaceState(null, "", "#/formulas/first");
+  window.history.replaceState(null, "", "#/studio/formulas/first");
   render(<UnsavedGuardProvider><FormulasPage /></UnsavedGuardProvider>);
   await screen.findByDisplayValue("公式一");
   fireEvent.click(screen.getByRole("button", { name: /公式二/ }));
-  expect(window.location.hash).toBe("#/formulas/second");
+  expect(window.location.hash).toBe("#/studio/formulas/second");
   fireEvent.change(screen.getByRole("textbox", { name: "公式名称" }), { target: { value: "第二份草稿" } });
   act(() => window.history.back());
   await screen.findByRole("alertdialog");
   fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
   expect(screen.getByDisplayValue("第二份草稿")).toBeInTheDocument();
-  await waitFor(() => expect(window.location.hash).toBe("#/formulas/second"));
+  await waitFor(() => expect(window.location.hash).toBe("#/studio/formulas/second"));
   act(() => window.history.back());
   await screen.findByRole("alertdialog");
   fireEvent.click(screen.getByRole("button", { name: "放弃并离开" }));
@@ -47,7 +47,7 @@ it("公式选择同步深链，浏览器返回与前进均保留未确认放弃�
   await screen.findByRole("alertdialog");
   fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
   expect(screen.getByDisplayValue("第一份草稿")).toBeInTheDocument();
-  await waitFor(() => expect(window.location.hash).toBe("#/formulas/first"));
+  await waitFor(() => expect(window.location.hash).toBe("#/studio/formulas/first"));
 });
 
 it("保存共享公式时展示跨工作流的入口预览和本次保存的实际范围", async () => {

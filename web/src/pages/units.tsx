@@ -19,7 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { usePoll } from "@/hooks/use-poll";
-import { navigateHash, type UnitsTab } from "@/hooks/use-route";
+import { navigateHash, routeHref, type UnitsTab } from "@/hooks/use-route";
 import { isPositiveDecimal, sumDecimal } from "@/lib/decimal";
 import { shortId, yuan } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -88,7 +88,12 @@ export function UnitsPage({
   const totalUnitCash = sumDecimal(visible.map((u) => u.cash));
 
   const switchTab = (next: UnitsTab) => {
-    const hash = next === "units" ? "#/units" : `#/units/${next}`;
+    const hash =
+      next === "units"
+        ? routeHref.ledger("units")
+        : next === "unassigned"
+          ? routeHref.ledger("unassigned")
+          : routeHref.feeRule();
     navigateHash(hash, () => setActiveTab(next));
   };
 
@@ -307,7 +312,7 @@ export function UnitsPage({
                           type="button"
                           onClick={() => {
                             setSelectedUnitId(u.unit_id);
-                            navigateHash(`#/units/${encodeURIComponent(u.unit_id)}`);
+                            navigateHash(routeHref.ledgerUnit(u.unit_id));
                           }}
                           aria-current={active || undefined}
                           className={cn(

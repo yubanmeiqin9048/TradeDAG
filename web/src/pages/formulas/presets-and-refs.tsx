@@ -29,6 +29,7 @@ import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { usePoll, type Poll } from "@/hooks/use-poll";
+import { routeHref } from "@/hooks/use-route";
 import { shortId } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -415,7 +416,7 @@ export function ReferencesCard({ formulaId }: { formulaId: string }) {
                 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border-soft px-4 py-2.5 text-xs last:border-b-0"
               >
                 <a
-                  href={`#/workflows/${r.workflow_id}`}
+                  href={routeHref.workflow(r.workflow_id)}
                   className="inline-flex items-center gap-0.5 font-medium text-info hover:underline"
                 >
                   {wfName(r.workflow_id)}
