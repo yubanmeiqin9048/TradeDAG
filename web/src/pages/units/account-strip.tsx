@@ -96,7 +96,6 @@ export function AccountStrip({
           <div className="grid flex-1 grid-cols-2 sm:grid-cols-4 [&>*]:px-3.5 [&>*]:py-2.5 [&>*+*]:border-l [&>*+*]:border-border-soft">
             <Figure
               label="推算可用现金"
-              labelAside={!basis ? undefined : undefined}
               value={yuan(projected?.available_cash)}
               unit={projected?.available_cash != null ? "元" : undefined}
               loading={resources.loading && !projected}
@@ -107,7 +106,7 @@ export function AccountStrip({
                   type="button"
                   disabled={!projected}
                   aria-label="查看账户推算持仓"
-                  className="group min-w-0 text-left transition-colors hover:bg-overlay/[.025] disabled:cursor-default disabled:hover:bg-transparent"
+                  className="group flex min-w-0 flex-col justify-start text-left transition-colors hover:bg-overlay/[.025] disabled:cursor-default disabled:hover:bg-transparent"
                 >
                   <Figure
                     label="推算持仓"
@@ -176,7 +175,7 @@ export function AccountStrip({
               type="button"
               onClick={onViewUnassigned}
               className={cn(
-                "min-w-0 text-left transition-colors hover:bg-overlay/[.025]",
+                "flex min-w-0 flex-col justify-start text-left transition-colors hover:bg-overlay/[.025]",
                 viewingUnassigned && "bg-muted/70",
               )}
             >
@@ -192,7 +191,7 @@ export function AccountStrip({
               type="button"
               onClick={onViewUnassigned}
               className={cn(
-                "min-w-0 text-left transition-colors hover:bg-overlay/[.025]",
+                "flex min-w-0 flex-col justify-start text-left transition-colors hover:bg-overlay/[.025]",
                 viewingUnassigned && "bg-muted/70",
               )}
             >
@@ -209,12 +208,12 @@ export function AccountStrip({
 
         {/* 第二组：终端实测快照与主动核对 */}
         <div className="flex flex-col">
-          <div className="flex items-center justify-between border-b border-border-soft bg-inset/50 px-3.5 py-1.5 text-2xs">
-            <span className="font-semibold text-muted-foreground">终端实测快照</span>
+          <div className="flex items-center justify-between border-b border-border-soft bg-inset px-3.5 py-1.5 text-2xs">
+            <span className="font-semibold text-body">终端实测快照</span>
             <span className="inline-flex items-center gap-1 text-faint">
               {a ? (
                 <>
-                  <span className="font-mono text-body">采集于 {beijingDateTime(a.received_at)}</span>
+                  <span>采集于 {beijingDateTime(a.received_at)}</span>
                   <SnapshotPopover snapshot={a} />
                 </>
               ) : account.loading ? (
@@ -224,7 +223,7 @@ export function AccountStrip({
               )}
             </span>
           </div>
-          <div className="flex flex-1 items-center">
+          <div className="flex flex-1">
             <div className="grid min-w-0 flex-1 grid-cols-3 [&>*]:px-3.5 [&>*]:py-2.5 [&>*+*]:border-l [&>*+*]:border-border-soft">
               <Figure
                 label="实测可用现金"
@@ -400,9 +399,9 @@ function SnapshotPopover({ snapshot }: { snapshot: Account }) {
         <button
           type="button"
           aria-label="查看账户快照详情"
-          className="grid size-5 place-items-center rounded text-faint transition-colors hover:bg-overlay/5 hover:text-foreground"
+          className="grid size-4 flex-none place-items-center rounded text-faint transition-colors hover:bg-overlay/5 hover:text-foreground"
         >
-          <Info className="size-3.5" />
+          <Info className="size-3" />
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 p-3.5 text-2xs">
