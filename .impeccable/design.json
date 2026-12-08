@@ -6,45 +6,45 @@
     "colorMeta": {
       "primary": {
         "role": "primary",
-        "displayName": "Obsidian Ink",
-        "canonical": "#18181b",
-        "tonalRamp": ["#09090b", "#18181b", "#27272a", "#3f3f46", "#52525b", "#71717a", "#d4d4d8", "#f4f4f5"]
+        "displayName": "Warm Graphite Ink",
+        "canonical": "#242320",
+        "tonalRamp": ["#171614", "#242320", "#35332f", "#49463f", "#57544c", "#646057", "#d5d1c7", "#eae7df"]
       },
       "background": {
         "role": "neutral",
-        "displayName": "Clearing White",
-        "canonical": "#ffffff",
-        "tonalRamp": ["#09090b", "#18181b", "#3f3f46", "#71717a", "#a1a1aa", "#e4e4e7", "#f4f4f5", "#ffffff"]
+        "displayName": "Warm Clearing Paper",
+        "canonical": "#f5f4ef",
+        "tonalRamp": ["#1e1d1a", "#33312c", "#57544c", "#646057", "#cac5ba", "#d5d1c7", "#eeece5", "#f5f4ef", "#fbfaf6"]
       },
       "sidebar": {
         "role": "neutral",
-        "displayName": "Quiet Rail Zinc",
-        "canonical": "#f4f4f5",
-        "tonalRamp": ["#09090b", "#18181b", "#27272a", "#52525b", "#a1a1aa", "#d4d4d8", "#e9e9ec", "#f4f4f5"]
+        "displayName": "Quiet Stone Rail",
+        "canonical": "#e9e7e0",
+        "tonalRamp": ["#1e1d1a", "#242320", "#33312c", "#4d4a42", "#646057", "#cac5ba", "#dddad0", "#e9e7e0"]
       },
       "buy": {
         "role": "secondary",
         "displayName": "A-Share Buy Crimson",
-        "canonical": "#dc2626",
-        "tonalRamp": ["#450a0a", "#7f1d1d", "#991b1b", "#b91c1c", "#dc2626", "#ef4444", "#fca5a5", "#fef2f2"]
+        "canonical": "#c42b2b",
+        "tonalRamp": ["#450a0a", "#7f1d1d", "#9e1c1c", "#a31e1e", "#c42b2b", "#ef4444", "#fca5a5", "#f8ebe8"]
       },
       "sell": {
         "role": "secondary",
-        "displayName": "A-Share Sell Emerald",
-        "canonical": "#16a34a",
-        "tonalRamp": ["#052e16", "#14532d", "#166534", "#15803d", "#16a34a", "#22c55e", "#86efac", "#f0fdf4"]
+        "displayName": "A-Share Sell Forest",
+        "canonical": "#197a3e",
+        "tonalRamp": ["#052e16", "#14532d", "#146633", "#197a3e", "#22c55e", "#4ade80", "#86efac", "#e8f2ea"]
       },
       "warn": {
         "role": "tertiary",
-        "displayName": "Honest Unknown Amber",
-        "canonical": "#d97706",
-        "tonalRamp": ["#451a03", "#78350f", "#92400e", "#b45309", "#d97706", "#f59e0b", "#fcd34d", "#fffbeb"]
+        "displayName": "Honest Unknown Ochre",
+        "canonical": "#b55d0a",
+        "tonalRamp": ["#451a03", "#78350f", "#8c4209", "#b55d0a", "#d97706", "#f59e0b", "#fcd34d", "#f5ede0"]
       },
       "info": {
         "role": "tertiary",
-        "displayName": "Live Signal Cobalt",
-        "canonical": "#2563eb",
-        "tonalRamp": ["#172554", "#1e3a8a", "#1e40af", "#1d4ed8", "#2563eb", "#3b82f6", "#93c5fd", "#eff6ff"]
+        "displayName": "Live Signal Steel Cobalt",
+        "canonical": "#1d56b8",
+        "tonalRamp": ["#172554", "#1e3a8a", "#1e40af", "#1d56b8", "#2563eb", "#60a5fa", "#93c5fd", "#e8eef7"]
       }
     },
     "typographyMeta": {
@@ -55,9 +55,9 @@
       "mono": { "displayName": "Tabular Mono", "purpose": "Tickers, IDs, decimal currency, and formulas." }
     },
     "shadows": [
-      { "name": "surface", "value": "0 1px 2px rgb(9 9 11 / 0.04), 0 1px 3px rgb(9 9 11 / 0.03)", "purpose": "Inset main canvas, cards, and execution ticket." },
-      { "name": "control", "value": "0 1px 2px rgb(9 9 11 / 0.05)", "purpose": "Buttons, inputs, selects, and active segmented tabs." },
-      { "name": "popover", "value": "0 4px 12px rgb(9 9 11 / 0.08), 0 12px 32px rgb(9 9 11 / 0.08)", "purpose": "Popovers, dropdown menus, dialogs, sheets, and toasts." }
+      { "name": "surface", "value": "0 1px 2px rgb(28 27 24 / 0.05), 0 2px 6px rgb(28 27 24 / 0.04)", "purpose": "Inset main canvas, cards, and execution ticket." },
+      { "name": "control", "value": "0 1px 2px rgb(28 27 24 / 0.06)", "purpose": "Buttons, inputs, selects, and active segmented tabs." },
+      { "name": "popover", "value": "0 4px 12px rgb(28 27 24 / 0.09), 0 14px 34px rgb(28 27 24 / 0.1)", "purpose": "Popovers, dropdown menus, dialogs, sheets, and toasts." }
     ],
     "motion": [
       { "name": "fast-ui", "value": "150ms cubic-bezier(0.2, 0, 0, 1)", "purpose": "Button, tab, hover, and focus transitions." }
@@ -112,7 +112,7 @@
   ],
   "narrative": {
     "northStar": "Swiss Clearing Sheet",
-    "overview": "本机交易工作台采用无色系、微浮内嵌画布的现代桌面执行台体系（Operate 模式）。日间浅色为主视角：静谧浅灰外框（Zinc-100）托起柔和圆角微浮的纯白主工作画布，深色模式以中性炭黑与深黑外轨保持同等可读性与工艺深度。",
+    "overview": "本机交易工作台采用无色系、微浮内嵌画布的现代桌面执行台体系（Operate 模式）。日间浅色为主视角：静谧暖石外框（#e9e7e0）托起柔和低眩光的未漂白暖白主工作画布（#f5f4ef）与温润抬升票据卡（#fbfaf6），有效避免宽屏久盯纯白炫光；深色模式以中性炭黑与深黑外轨保持同等可读性与工艺深度。",
     "keyCharacteristics": [
       "微浮纯白内嵌画布",
       "墨黑克制主控与精准语义色彩",

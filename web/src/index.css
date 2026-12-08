@@ -46,74 +46,74 @@
   color-scheme: light;
   --radius: 0.625rem;
 
-  /* 层次：静谧浅灰外框 < 纯白微浮内嵌主画布 < 柔和井位与票据卡 */
-  --background: #ffffff;
-  --foreground: #09090b;
-  --sidebar: #f4f4f5;
-  --sidebar-foreground: #52525b;
-  --sidebar-inset: #e9e9ec;
-  --card: #ffffff;
-  --card-foreground: #09090b;
-  --popover: #ffffff;
-  --popover-foreground: #09090b;
-  --inset: #fafafa;
+  /* 层次（护眼暖白纸）：静谧暖石外框 < 柔和未漂白清算主画布 < 温润抬升票据卡 */
+  --background: #f5f4ef;
+  --foreground: #1e1d1a;
+  --sidebar: #e9e7e0;
+  --sidebar-foreground: #4d4a42;
+  --sidebar-inset: #dddad0;
+  --card: #fbfaf6;
+  --card-foreground: #1e1d1a;
+  --popover: #fbfaf6;
+  --popover-foreground: #1e1d1a;
+  --inset: #eeece5;
 
-  --surface-shadow: 0 1px 2px rgb(9 9 11 / 0.04), 0 1px 3px rgb(9 9 11 / 0.03);
-  --control-shadow: 0 1px 2px rgb(9 9 11 / 0.05);
-  --popover-shadow: 0 4px 12px rgb(9 9 11 / 0.08), 0 12px 32px rgb(9 9 11 / 0.08);
-  --node-shadow: 0 1px 2px rgb(9 9 11 / 0.05), 0 3px 10px rgb(9 9 11 / 0.05);
-  --node-shadow-hover: 0 4px 14px rgb(9 9 11 / 0.09);
-  --panel-up-shadow: 0 -2px 12px rgb(9 9 11 / 0.04);
-  --danger-panel-shadow: 0 -2px 12px rgb(220 38 38 / 0.06);
-  --scrim: rgb(9 9 11 / 0.36);
+  --surface-shadow: 0 1px 2px rgb(28 27 24 / 0.05), 0 2px 6px rgb(28 27 24 / 0.04);
+  --control-shadow: 0 1px 2px rgb(28 27 24 / 0.06);
+  --popover-shadow: 0 4px 12px rgb(28 27 24 / 0.09), 0 14px 34px rgb(28 27 24 / 0.1);
+  --node-shadow: 0 1px 2px rgb(28 27 24 / 0.06), 0 3px 10px rgb(28 27 24 / 0.06);
+  --node-shadow-hover: 0 4px 14px rgb(28 27 24 / 0.11);
+  --panel-up-shadow: 0 -2px 12px rgb(28 27 24 / 0.05);
+  --danger-panel-shadow: 0 -2px 12px rgb(192 41 41 / 0.08);
+  --scrim: rgb(28 27 24 / 0.36);
 
-  /* 主控采用克制墨黑反色，让红买绿卖与未知警示清晰浮现 */
-  --primary: #18181b;
-  --primary-foreground: #fafafa;
-  --primary-edge: #09090b;
-  --primary-hover: #27272a;
-  --secondary: #f4f4f5;
-  --secondary-foreground: #18181b;
-  --muted: #f4f4f5;
-  --muted-foreground: #52525b;
-  --faint: #66666e;
-  --accent: #f4f4f5;
-  --accent-foreground: #09090b;
-  --destructive: #dc2626;
-  --destructive-foreground: #ffffff;
-  --overlay: #09090b;
+  /* 主控采用温润石墨墨黑反色，避开纯黑刺眼炫光，让红买绿卖与未知警示清晰浮现 */
+  --primary: #242320;
+  --primary-foreground: #faf9f5;
+  --primary-edge: #171614;
+  --primary-hover: #35332f;
+  --secondary: #eae7df;
+  --secondary-foreground: #242320;
+  --muted: #eae7df;
+  --muted-foreground: #57544c;
+  --faint: #646057;
+  --accent: #e4e0d6;
+  --accent-foreground: #1e1d1a;
+  --destructive: #c02929;
+  --destructive-foreground: #fbfaf6;
+  --overlay: #1e1d1a;
 
-  --border: #e4e4e7;
-  --border-soft: #f0f0f2;
-  --input: #e4e4e7;
-  --ring: #18181b;
+  --border: #d5d1c7;
+  --border-soft: #e3dfd6;
+  --input: #cac5ba;
+  --ring: #242320;
 
-  --body: #27272a;
-  --hint: #3f3f46;
-  --slot: #e4e4e7;
-  --buy: #dc2626;
-  --sell: #16a34a;
-  --warn: #d97706;
-  --ok: #16a34a;
-  --info: #2563eb;
-  /* 状态文字：比状态底色更深，确保浅色微底上满足 AA 对比度 */
-  --buy-fg: #c81e1e;
-  --sell-fg: #15803d;
-  --warn-fg: #b45309;
-  --fail-fg: #b91c1c;
-  --ok-fg: #15803d;
+  --body: #33312c;
+  --hint: #49463f;
+  --slot: #dad6cd;
+  --buy: #c42b2b;
+  --sell: #197a3e;
+  --warn: #b55d0a;
+  --ok: #197a3e;
+  --info: #1d56b8;
+  /* 状态文字：比状态底色更沉稳深邃，确保暖纸微底上轻松超越 AA 对比度且不刺眼 */
+  --buy-fg: #a31e1e;
+  --sell-fg: #146633;
+  --warn-fg: #8c4209;
+  --fail-fg: #9e1c1c;
+  --ok-fg: #146633;
 
-  --syntax-function: #0369a1;
-  --syntax-field: #047857;
-  --syntax-parameter: #b45309;
-  --syntax-keyword: #6d28d9;
-  --syntax-output: #a21caf;
-  --syntax-variable: #4338ca;
-  --syntax-string: #4d7c0f;
-  --syntax-number: #c2410c;
+  --syntax-function: #0c5a8a;
+  --syntax-field: #0d694a;
+  --syntax-parameter: #96460a;
+  --syntax-keyword: #5d24b2;
+  --syntax-output: #8b1996;
+  --syntax-variable: #3730a3;
+  --syntax-string: #3d630c;
+  --syntax-number: #a33508;
 
-  --scrollbar: #d4d4d8;
-  --selection: rgb(24 24 27 / 0.14);
+  --scrollbar: #c4bfb4;
+  --selection: rgb(36 35 32 / 0.14);
 }
 
 .dark {

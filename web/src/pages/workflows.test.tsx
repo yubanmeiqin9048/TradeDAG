@@ -305,7 +305,7 @@ it("从历史轮次切换入口时画布、未参与节点和共享结果均取�
   expect(screen.queryByText("候选 3")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /alpha/ }));
   await screen.findByText("原始入口");
-  fireEvent.click(screen.getByRole("radio", { name: "编辑图" }));
+  fireEvent.click(screen.getByRole("button", { name: "编辑图" }));
   await screen.findByText("新版入口");
   fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
   fireEvent.change(screen.getByRole("textbox", { name: "入口名称" }), { target: { value: "正在编辑" } });
@@ -753,7 +753,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   expect(confirm).not.toHaveBeenCalled();
   const entryId=control[0].entry_id;
   expect(rev.graph.edges).toMatchObject([{kind:"start",source_node_id:entryId,target_node_id:"src"}]);
-  fireEvent.click(screen.getByRole("button",{name:"关闭"}));
+  fireEvent.click(screen.getByRole("button",{name:"返回运行"}));
   const row = within(await screen.findByRole("region",{name:"开盘检查"}));
   expect(row.getByText(/每 45 秒/)).toBeInTheDocument();
   expect(row.getByText(/13:01:05/)).toBeInTheDocument();
@@ -1007,19 +1007,19 @@ it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草�
   );
 
   fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
-  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  fireEvent.click(screen.getByRole("button", { name: "返回运行" }));
   const dialog = await screen.findByRole("alertdialog");
   expect(dialog).toHaveTextContent("放弃未保存的修改？");
   expect(confirm).not.toHaveBeenCalled();
   fireEvent.click(within(dialog).getByRole("button", { name: "继续编辑" }));
   expect(onClose).not.toHaveBeenCalled();
 
-  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  fireEvent.click(screen.getByRole("button", { name: "返回运行" }));
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "放弃修改" }));
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
 });
 
-it("超过 2 个触发入口时顶部控制坞默认单行横向滚动，并支持展开网格与收起为单行", async () => {
+it("多个触发入口统一收纳在右侧停靠面板内，支持纵向浏览与折叠收起", async () => {
   const wf = {
     workflow_id: "w-multi",
     name: "多入口策略",
@@ -1059,16 +1059,17 @@ it("超过 2 个触发入口时顶部控制坞默认单行横向滚动，并支�
   });
 
   render(<WorkflowsPage />);
-  const dock = within(await screen.findByRole("region", { name: "触发入口控制坞" }));
-  expect(await dock.findByRole("region", { name: "入口3" })).toBeInTheDocument();
-  expect(dock.getByRole("button", { name: "向左滚动入口" })).toBeInTheDocument();
-  expect(dock.getByRole("button", { name: "向右滚动入口" })).toBeInTheDocument();
+  const panel = within(await screen.findByRole("region", { name: "触发入口" }));
+  expect(await panel.findByRole("region", { name: "入口1" })).toBeInTheDocument();
+  expect(panel.getByRole("region", { name: "入口2" })).toBeInTheDocument();
+  expect(panel.getByRole("region", { name: "入口3" })).toBeInTheDocument();
 
-  // 一键展开为网格视图，再收起回单行横向条
-  fireEvent.click(dock.getByRole("button", { name: "展开全部入口" }));
-  expect(dock.getByText("全部 3 个触发入口")).toBeInTheDocument();
-  fireEvent.click(dock.getByRole("button", { name: "收起为单行" }));
-  expect(dock.getByRole("button", { name: "展开全部入口" })).toBeInTheDocument();
+  // 折叠触发入口区，把整个右栏留给轮次记录；再点击展开恢复
+  const toggle = panel.getByRole("button", { name: /触发入口/ });
+  fireEvent.click(toggle);
+  expect(panel.queryByRole("region", { name: "入口1" })).not.toBeInTheDocument();
+  fireEvent.click(toggle);
+  expect(panel.getByRole("region", { name: "入口3" })).toBeInTheDocument();
 });
 
 it("旧修订轮次上下文条采用可换行自适应布局，避免期限说明遮挡修订标签与返回按钮", async () => {

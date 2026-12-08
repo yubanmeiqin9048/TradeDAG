@@ -39,32 +39,40 @@ const MAX_ZOOM = 1.5;
 
 export type Selection = { node: string } | { edge: string } | undefined;
 
-/** 在节点右上角标记参与状态。 */
-export type Overlay = { label: string; tone: Tone; count?: string; title?: string };
+/** 在节点右上角标记参与状态；quiet 为静默微字（如未参与本轮），避免满屏贴纸噪声。 */
+export type Overlay = {
+  label?: string;
+  tone: Tone;
+  count?: string;
+  title?: string;
+  /** 静默次级态：节点降透且标签退为轻文字，不叠重描边徽标。 */
+  quiet?: boolean;
+};
 
 /** 按 8px 网格对齐；允许负图坐标，避免居中偏移后画布上半/左半区域拖不上去。 */
 const snap = (v: number) => Math.round(v / GRID) * GRID;
 const clamp = (z: number) =>
   Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(z * 100) / 100));
 
-const NEUTRAL = "bg-overlay/[.06] text-muted-foreground";
+const NEUTRAL = "bg-inset text-muted-foreground";
+const ENTRY_TONE = "bg-muted text-foreground";
 
-/** 节点类别的图标、色调与左侧语义色条：入口琥珀、起点蓝、处理中性、买入红、卖出绿（A 股习惯）。 */
-const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string; accent: string }> = {
-  trigger: { icon: Zap, tone: "bg-warn/14 text-warn-fg", accent: "bg-warn" },
-  source: { icon: Database, tone: "bg-info/12 text-info", accent: "bg-info" },
-  positions: { icon: Briefcase, tone: "bg-info/12 text-info", accent: "bg-info" },
-  filter: { icon: Funnel, tone: NEUTRAL, accent: "bg-muted-foreground/45" },
-  set: { icon: Merge, tone: NEUTRAL, accent: "bg-muted-foreground/45" },
-  sort: { icon: ListOrdered, tone: NEUTRAL, accent: "bg-muted-foreground/45" },
-  take: { icon: Scissors, tone: NEUTRAL, accent: "bg-muted-foreground/45" },
-  buy: { icon: ArrowUpRight, tone: "bg-buy/12 text-buy-fg", accent: "bg-buy" },
-  sell: { icon: ArrowDownRight, tone: "bg-sell/12 text-sell-fg", accent: "bg-sell" },
+/** 节点类别的图标与克制语义色调：严守无色系框架，仅 A 股买入红、卖出绿携带方向色彩。 */
+const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string }> = {
+  trigger: { icon: Zap, tone: ENTRY_TONE },
+  source: { icon: Database, tone: ENTRY_TONE },
+  positions: { icon: Briefcase, tone: ENTRY_TONE },
+  filter: { icon: Funnel, tone: NEUTRAL },
+  set: { icon: Merge, tone: NEUTRAL },
+  sort: { icon: ListOrdered, tone: NEUTRAL },
+  take: { icon: Scissors, tone: NEUTRAL },
+  buy: { icon: ArrowUpRight, tone: "bg-buy/10 text-buy-fg" },
+  sell: { icon: ArrowDownRight, tone: "bg-sell/10 text-sell-fg" },
 };
 
 /** 节点类别图标块，画布、节点面板与结果表共用同一套视觉。 */
 export function KindIcon({ kind, className }: { kind: string; className?: string }) {
-  const visual = KIND_VISUAL[kind] ?? { icon: Funnel, tone: NEUTRAL, accent: "bg-muted-foreground/45" };
+  const visual = KIND_VISUAL[kind] ?? { icon: Funnel, tone: NEUTRAL };
   const Icon = visual.icon;
   return (
     <span aria-hidden className={cn("grid size-7 flex-none place-items-center rounded-md", visual.tone, className)}>
@@ -282,7 +290,7 @@ export function Canvas({
       <div
         ref={ref}
         className={cn(
-          "h-full overflow-auto bg-inset [background-image:radial-gradient(var(--border)_1.1px,transparent_1.1px)] [background-size:20px_20px]",
+          "h-full overflow-auto bg-inset [background-image:radial-gradient(var(--border)_0.9px,transparent_0.9px)] [background-size:22px_22px]",
           pan?.moved && "cursor-grabbing",
         )}
         onPointerMove={(e) => {
@@ -348,10 +356,10 @@ export function Canvas({
             >
               <defs>
                 <marker id="edge-arrow-data" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
-                  <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-muted-foreground/75" />
+                  <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-muted-foreground/65" />
                 </marker>
                 <marker id="edge-arrow-start" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
-                  <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-warn/80" />
+                  <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-faint/75" />
                 </marker>
                 <marker id="edge-arrow-active" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
                   <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-primary" />
@@ -402,8 +410,8 @@ export function Canvas({
                           : on
                             ? "stroke-primary"
                             : startEdge
-                              ? "stroke-warn/75"
-                              : "stroke-muted-foreground/65",
+                              ? "stroke-faint/65"
+                              : "stroke-muted-foreground/55",
                       )}
                     />
                   </g>
@@ -430,7 +438,7 @@ export function Canvas({
                 selection && "node" in selection && selection.node === n.node_id;
               const bad = flagged?.has(n.node_id);
               const res = overlay?.get(n.node_id);
-              const muted = res?.tone === "mute" && !res.count;
+              const muted = res?.quiet ?? (res?.tone === "mute" && !res.count && !res.label);
               return (
                 <div
                   key={n.node_id}
@@ -440,11 +448,12 @@ export function Canvas({
                     onSelect && "cursor-pointer hover:border-input hover:shadow-node-hover",
                     onMove && "cursor-grab active:cursor-grabbing",
                     !n.enabled && "border-dashed opacity-55",
-                    muted && "opacity-60",
+                    muted && "border-border-soft opacity-50 shadow-none",
                     bad && "border-destructive/75 ring-2 ring-destructive/15",
-                    res?.tone === "fail" && !bad && "border-destructive/50",
-                    res?.tone === "live" && !on && "border-info/45",
-                    on && "border-foreground/55 ring-2 ring-foreground/10",
+                    res?.tone === "fail" && !bad && "border-destructive/55",
+                    res?.tone === "warn" && !bad && "border-warn/50",
+                    res?.tone === "live" && !on && "border-info/50",
+                    on && "border-foreground/60 ring-2 ring-foreground/10",
                     link && link.from !== n.node_id && connectionKind(byId.get(link.from)!.config.kind, kind) && "border-foreground/50 ring-2 ring-foreground/10",
                   )}
                   onPointerDown={(e) => {
@@ -503,17 +512,45 @@ export function Canvas({
                           !res.title && "pointer-events-none",
                         )}
                       >
-                        {res.count && (
-                          <span className="rounded-[5px] border bg-card px-1.5 font-mono text-2xs leading-[18px] text-body shadow-xs tabular-nums">
-                            {res.count}
-                          </span>
+                        {res.quiet ? (
+                          res.label && (
+                            <span className="rounded bg-inset/95 px-1.5 text-[10px] leading-4 text-faint">
+                              {res.label}
+                            </span>
+                          )
+                        ) : (
+                          <>
+                            {res.count && (
+                              <span className="inline-flex h-[19px] items-center gap-1 rounded-[5px] border border-border bg-card px-1.5 font-mono text-2xs leading-none text-foreground shadow-control tabular-nums">
+                                {!res.label && (
+                                  <i
+                                    aria-hidden
+                                    className={cn(
+                                      "size-[5px] rounded-full",
+                                      res.tone === "ok"
+                                        ? "bg-ok"
+                                        : res.tone === "warn"
+                                          ? "bg-warn"
+                                          : res.tone === "fail"
+                                            ? "bg-destructive"
+                                            : res.tone === "live"
+                                              ? "bg-info"
+                                              : "bg-faint",
+                                    )}
+                                  />
+                                )}
+                                {res.count}
+                              </span>
+                            )}
+                            {res.label && (
+                              <span className="rounded-[5px] bg-card shadow-control">
+                                <Badge tone={res.tone} dot={res.tone === "live"}>
+                                  {res.label}
+                                </Badge>
+                              </span>
+                            )}
+                          </>
                         )}
-                        {/* 徽标底色半透明，垫一层卡片底色，避免连线和点阵透出来。 */}
-                        <span className="rounded-[5px] bg-card shadow-xs">
-                          <Badge tone={res.tone} dot={res.tone === "live"}>
-                            {res.label}
-                          </Badge>
-                        </span>
                       </span>
                     </Tip>
                   )}
@@ -548,12 +585,12 @@ export function Canvas({
           </div>
         )}
       </div>
-      <div className="absolute right-4 bottom-4 flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-popover backdrop-blur-md">
+      <div className="absolute right-3 bottom-3 flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-control">
         <Tip content="缩小（Ctrl+滚轮）">
           <button
             type="button"
             aria-label="缩小"
-            className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-overlay/5 hover:text-foreground disabled:opacity-40"
+            className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
             disabled={zoom <= MIN_ZOOM}
             onClick={() => zoomAt(zoom / 1.2)}
           >
@@ -564,7 +601,7 @@ export function Canvas({
           <button
             type="button"
             aria-label="恢复 100%"
-            className="h-7 w-12 rounded-md font-mono text-2xs text-body tabular-nums hover:bg-overlay/5"
+            className="h-6 w-11 rounded-md font-mono text-2xs text-body tabular-nums hover:bg-accent"
             onClick={() => zoomAt(1)}
           >
             {Math.round(zoom * 100)}%
@@ -574,18 +611,18 @@ export function Canvas({
           <button
             type="button"
             aria-label="放大"
-            className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-overlay/5 hover:text-foreground disabled:opacity-40"
+            className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
             disabled={zoom >= MAX_ZOOM}
             onClick={() => zoomAt(zoom * 1.2)}
           >
             <Plus className="size-3.5" />
           </button>
         </Tip>
-        <Separator orientation="vertical" className="mx-0.5" />
+        <Separator orientation="vertical" className="mx-0.5 h-3.5" />
         <Tip content="适应窗口：把整张图收进视口">
           <button
             type="button"
-            className="flex h-7 items-center gap-1 rounded-md px-2 text-2xs text-muted-foreground hover:bg-overlay/5 hover:text-foreground disabled:opacity-40"
+            className="flex h-6 items-center gap-1 rounded-md px-2 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
             disabled={!graph.nodes.length}
             onClick={() => ((manualZoom.current = false), fit())}
           >

@@ -4,13 +4,14 @@
  * 支持本地草稿撤销/重做（Ctrl+Z / Ctrl+Y）、一键 DAG 拓扑自动排版、Delete / Backspace 删除与 Ctrl+S 保存修订。
  */
 import {
+  ArrowLeft,
+  Check,
   CircleExclamationPoint,
   CircleHelp,
   Copy,
   LayoutGrid,
   PanelLeftClose,
   PanelLeftOpen,
-  PencilRuler,
   Plus,
   Redo2,
   Save,
@@ -148,7 +149,7 @@ export function GraphEditor({
     const reachable = reachableNodes(g, entries);
     const statuses = new Map<string, Overlay>();
     for (const node of g.nodes) {
-      if (!reachable.has(node.node_id)) statuses.set(node.node_id, { label: "未参与运行", tone: "mute" });
+      if (!reachable.has(node.node_id)) statuses.set(node.node_id, { label: "未参与运行", tone: "mute", quiet: true });
     }
     return statuses;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -386,18 +387,27 @@ export function GraphEditor({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-10 flex-none items-center gap-x-2.5 overflow-x-auto border-b border-border-soft bg-inset/75 px-4 whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <span className="flex flex-none items-center gap-1.5 text-xs font-semibold text-foreground">
-          <PencilRuler aria-hidden className="size-3.5 text-muted-foreground" />
-          编辑草稿
-        </span>
-        <Tip content={`当前底稿修订：${revId}`}>
-          <span className="min-w-0 truncate font-mono text-2xs text-faint">
-            底稿 {shortId(revId, "r-")} · {graph.nodes.length} 节点 · {graph.edges.length} 连线
-          </span>
-        </Tip>
+      <header className="flex h-[48px] flex-none items-center gap-x-2 overflow-x-auto border-b border-border-soft bg-background px-4 whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <Button size="sm" variant="ghost" onClick={close} className="-ml-1.5 text-foreground">
+          <ArrowLeft />
+          返回运行
+        </Button>
+        <span className="h-4 w-px flex-none bg-border-soft" aria-hidden />
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="max-w-[180px] truncate text-[13px] font-semibold text-foreground">{wf.name}</span>
+          <Tip content={`当前底稿修订：${revId}`}>
+            <span className="hidden font-mono text-2xs text-faint xl:inline">
+              底稿 {shortId(revId, "r-")} · {graph.nodes.length} 节点 · {graph.edges.length} 连线
+            </span>
+          </Tip>
+          {dirty && (
+            <Badge tone="warn" dot>
+              未保存
+            </Badge>
+          )}
+        </div>
 
-        <div className="flex flex-none items-center gap-1 border-l border-border-soft pl-2">
+        <div className="ml-1 flex flex-none items-center gap-0.5 border-l border-border-soft pl-2">
           <Tip content="撤销（Ctrl+Z）">
             <Button
               size="icon"
@@ -405,7 +415,6 @@ export function GraphEditor({
               aria-label="撤销"
               disabled={past.length === 0}
               onClick={undo}
-              className="border-transparent"
             >
               <Undo2 />
             </Button>
@@ -417,7 +426,6 @@ export function GraphEditor({
               aria-label="重做"
               disabled={future.length === 0}
               onClick={redo}
-              className="border-transparent"
             >
               <Redo2 />
             </Button>
@@ -436,30 +444,54 @@ export function GraphEditor({
         </div>
 
         <div className="ml-auto flex flex-none items-center gap-1.5">
-          {dirty && (
-            <Badge tone="warn" dot>
-              未保存
-            </Badge>
-          )}
           {issues.length ? (
             <Badge tone="fail">{issues.length} 个问题</Badge>
           ) : problem ? (
             <Badge tone="fail">后端未通过</Badge>
           ) : checked === structure ? (
-            <Badge tone="ok">后端校验通过</Badge>
-          ) : (
-            <Badge>本地校验通过</Badge>
-          )}
+            <span className="inline-flex items-center gap-1 px-1.5 text-2xs font-medium text-ok-fg">
+              <Check aria-hidden className="size-3" />
+              后端校验通过
+            </span>
+          ) : null}
           <EntryImpactPopover
             load={structuralDirty && issues.length === 0 ? preview : undefined}
             savedEntries={!dirty ? savedImpact : undefined}
           />
-          <span className="mx-1 h-4 w-px bg-border" aria-hidden />
-          <Button size="sm" variant="ghost" onClick={close}>
-            关闭
-          </Button>
+          <Popover>
+            <Tip content="编排指南">
+              <PopoverTrigger asChild>
+                <Button size="icon" variant="ghost" aria-label="编排指南">
+                  <CircleHelp />
+                </Button>
+              </PopoverTrigger>
+            </Tip>
+            <PopoverContent align="end" className="w-80 p-4">
+              <h3 className="text-xs font-semibold">快速编排步骤</h3>
+              <p className="mt-1 text-xs leading-relaxed text-faint">
+                点击画布上的任意节点即可在右侧打开属性检查器；选中连线可按 Delete 或 Backspace 删除。
+              </p>
+              <ol className="mt-3 flex flex-col gap-2 text-xs text-body">
+                {[
+                  "从左侧节点面板添加「触发入口」，设置调度与时限",
+                  "从入口右侧端口拖线到来源或持仓，建立启动连线",
+                  "依次连接筛选、集合、排序、截取等处理节点",
+                  "可点击「自动排版」一键对齐，Ctrl+S 保存为新修订",
+                ].map((step, i) => (
+                  <li key={step} className="flex gap-2">
+                    <span className="grid size-5 flex-none place-items-center rounded-full bg-muted font-mono text-2xs text-muted-foreground">
+                      {i + 1}
+                    </span>
+                    <span className="leading-5">{step}</span>
+                  </li>
+                ))}
+              </ol>
+            </PopoverContent>
+          </Popover>
+          <span className="mx-0.5 h-4 w-px bg-border-soft" aria-hidden />
           <Button
             size="sm"
+            variant="secondary"
             disabled={issues.length > 0}
             pending={check.pending}
             pendingText="校验中…"
@@ -482,7 +514,7 @@ export function GraphEditor({
             </Button>
           </Tip>
         </div>
-      </div>
+      </header>
 
       <div className="flex min-h-[440px] flex-1 overflow-hidden">
         {paletteOpen && (
@@ -523,8 +555,8 @@ export function GraphEditor({
                 </div>
               ))}
             </div>
-            <p className="flex-none border-t border-border-soft bg-inset/60 px-3 py-2 text-2xs leading-relaxed text-faint">
-              拖端口连线 · Delete 删除 · Ctrl+Z 撤销
+            <p className="flex-none border-t border-border-soft bg-inset/60 px-3 py-2 text-[10.5px] whitespace-nowrap text-faint">
+              拖端口连线 · Del 删除 · Ctrl+Z 撤销
             </p>
           </nav>
         )}
@@ -557,43 +589,6 @@ export function GraphEditor({
                 <PanelLeftOpen />
                 添加节点
               </Button>
-            </div>
-          )}
-
-          {!node && !edge && (
-            <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
-              <Popover>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-2xs font-medium text-muted-foreground shadow-control transition-colors hover:text-foreground"
-                  >
-                    <CircleHelp className="size-3.5 text-muted-foreground" />
-                    编排指南
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent align="end" className="w-80 p-4">
-                  <h3 className="text-xs font-semibold">快速编排步骤</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-faint">
-                    点击画布上的任意节点即可在右侧打开属性检查器；选中连线可按 Delete 或 Backspace 删除。
-                  </p>
-                  <ol className="mt-3 flex flex-col gap-2 text-xs text-body">
-                    {[
-                      "从左侧节点面板添加「触发入口」，设置调度与时限",
-                      "从入口右侧端口拖线到来源或持仓，建立启动连线",
-                      "依次连接筛选、集合、排序、截取等处理节点",
-                      "可点击「自动排版」一键对齐，Ctrl+S 保存为新修订",
-                    ].map((step, i) => (
-                      <li key={step} className="flex gap-2">
-                        <span className="grid size-5 flex-none place-items-center rounded-full bg-muted font-mono text-2xs text-muted-foreground">
-                          {i + 1}
-                        </span>
-                        <span className="leading-5">{step}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </PopoverContent>
-              </Popover>
             </div>
           )}
         </div>

@@ -323,7 +323,7 @@ export function PendingPage({ planId }: { planId?: string }) {
     <div className="flex h-full min-h-[540px] overflow-hidden bg-background">
       <section aria-label="待处理队列" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* 细线分隔的一体化盘中概览带：待确认、未知异常、策略调度与单元现金同屏可扫 */}
-        <div className="grid flex-none grid-cols-2 divide-y divide-border-soft border-b border-border-soft bg-inset/50 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+        <div className="grid flex-none grid-cols-2 divide-y divide-border-soft border-b border-border-soft bg-inset/75 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
           <div className="px-4 py-3 sm:px-5">
             <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
               <span>待确认计划</span>
@@ -703,9 +703,9 @@ export function PendingPage({ planId }: { planId?: string }) {
         </div>
       </section>
 
-      {/* 宽屏票据式执行详情：柔和井位底托起微浮纯白详情卡 */}
+      {/* 宽屏票据式执行详情：柔和井位底托起微浮票据卡 */}
       {!compact && showDetailPane && (
-        <aside className="flex h-full w-[424px] flex-none flex-col border-l border-border-soft bg-inset/60 p-4">
+        <aside className="flex h-full w-[424px] flex-none flex-col border-l border-border-soft bg-inset p-4">
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-surface">
             {detailContent}
           </div>

@@ -2,39 +2,39 @@
 name: 本机交易工作台
 description: 面向个人 A 股单账户操作者的瑞士清算白纸桌面执行台（Swiss Clearing Sheet）
 colors:
-  primary: "#18181b"
-  primary-hover: "#27272a"
-  primary-edge: "#09090b"
-  primary-foreground: "#fafafa"
-  buy: "#dc2626"
-  buy-fg: "#c81e1e"
-  sell: "#16a34a"
-  sell-fg: "#15803d"
-  ok: "#16a34a"
-  ok-fg: "#15803d"
-  warn: "#d97706"
-  warn-fg: "#b45309"
-  destructive: "#dc2626"
-  destructive-foreground: "#ffffff"
-  fail-fg: "#b91c1c"
-  info: "#2563eb"
-  background: "#ffffff"
-  sidebar: "#f4f4f5"
-  sidebar-inset: "#e9e9ec"
-  sidebar-foreground: "#52525b"
-  card: "#ffffff"
-  popover: "#ffffff"
-  inset: "#fafafa"
-  secondary: "#f4f4f5"
-  accent: "#f4f4f5"
-  foreground: "#09090b"
-  body: "#27272a"
-  muted-foreground: "#52525b"
-  faint: "#66666e"
-  border: "#e4e4e7"
-  border-soft: "#f0f0f2"
-  input: "#e4e4e7"
-  overlay: "#09090b"
+  primary: "#242320"
+  primary-hover: "#35332f"
+  primary-edge: "#171614"
+  primary-foreground: "#faf9f5"
+  buy: "#c42b2b"
+  buy-fg: "#a31e1e"
+  sell: "#197a3e"
+  sell-fg: "#146633"
+  ok: "#197a3e"
+  ok-fg: "#146633"
+  warn: "#b55d0a"
+  warn-fg: "#8c4209"
+  destructive: "#c02929"
+  destructive-foreground: "#fbfaf6"
+  fail-fg: "#9e1c1c"
+  info: "#1d56b8"
+  background: "#f5f4ef"
+  sidebar: "#e9e7e0"
+  sidebar-inset: "#dddad0"
+  sidebar-foreground: "#4d4a42"
+  card: "#fbfaf6"
+  popover: "#fbfaf6"
+  inset: "#eeece5"
+  secondary: "#eae7df"
+  accent: "#e4e0d6"
+  foreground: "#1e1d1a"
+  body: "#33312c"
+  muted-foreground: "#57544c"
+  faint: "#646057"
+  border: "#d5d1c7"
+  border-soft: "#e3dfd6"
+  input: "#cac5ba"
+  overlay: "#1e1d1a"
   dark-background: "#111113"
   dark-sidebar: "#09090b"
   dark-card: "#18181b"
@@ -138,7 +138,7 @@ components:
 
 **Creative North Star: "Swiss Clearing Sheet"**
 
-本机交易工作台采用无色系、微浮内嵌画布的现代桌面执行台体系（Operate 模式）。日间浅色为主视角：静谧浅灰外框（Zinc-100）托起柔和圆角微浮的纯白主工作画布，深色模式以中性炭黑与深黑外轨保持同等可读性与工艺深度。
+本机交易工作台采用无色系、微浮内嵌画布的现代桌面执行台体系（Operate 模式）。日间浅色为主视角：静谧暖石外框（`#e9e7e0`）托起柔和低眩光的未漂白暖白主工作画布（`#f5f4ef`）与温润抬升票据卡（`#fbfaf6`），有效避免宽屏久盯纯白炫光；深色模式以中性炭黑与深黑外轨保持同等可读性与工艺深度。
 
 主操作与激活态全面采用高对比墨黑/纯白反色，彻底退让装饰性品牌色，使 A 股红买、绿卖与琥珀未知警示成为界面上唯一高饱和的语义信号。工作台按个人操盘任务收敛为 3 个核心工作区（盘中执行、策略编排、账户账本）与侧栏底部固定「设置」，明确拒绝老式蓝灰后台、卡片套卡片的重边框堆叠，以及一侧竖条装饰。
 
@@ -167,11 +167,11 @@ components:
 - **公式语法色** (`--syntax-*`): 仅用于公式文本编辑器的词法高亮，不参与页面常规 UI 装饰。
 
 ### Neutral
-- **外框侧栏底色** (`--sidebar` / `--sidebar-inset`): 浅色为柔和冷白灰，深色为纯黑外轨，用于托起主工作画布与主题三段切换器。
-- **主工作画布与卡片** (`--background` / `--card` / `--popover`): 浅色为纯白，深色逐级抬升，保证高密度阅读无灰闷感。
-- **柔和井位底色** (`--inset` / `--muted`): 用于概览指标井位、右侧票据背景区、分段切换轨道与表头，与纯白主表面形成克制区分。
-- **文字四阶梯** (`--foreground` / `--body` / `--muted-foreground` / `--faint`): 全阶梯在浅/深底面上保持 AA 对比度（`--faint` ≥ 4.8:1）。
-- **发丝边框阶梯** (`--border` / `--border-soft` / `--input`): 结构容器与输入框用 `--border`/`--input`，行间与区块分隔用更轻的 `--border-soft`。
+- **外框侧栏底色** (`--sidebar` / `--sidebar-inset`): 浅色为柔和暖石灰（`#e9e7e0` / `#dddad0`），深色为纯黑外轨，用于稳重托起主工作画布与主题三段切换器。
+- **主工作画布与卡片** (`--background` / `--card` / `--popover`): 浅色主画布采用低眩光未漂白暖白纸（`#f5f4ef`），抬升卡片与浮层采用温润纸白（`#fbfaf6`），深色逐级抬升，保证长时间高密度盯盘护眼且层次分明。
+- **柔和井位底色** (`--inset` / `--muted`): 浅色采用暖石井位（`#eeece5` / `#eae7df`），用于概览指标井位、右侧票据背景区、分段切换轨道与表头，与主画布形成清晰柔和的平面层级。
+- **文字四阶梯** (`--foreground` / `--body` / `--muted-foreground` / `--faint`): 浅色采用温润石墨墨色阶梯（`#1e1d1a` → `#646057`），避开纯黑刺眼炫光，同时全阶梯在浅/深底面及井位上均超过 WCAG AA 对比度（`--faint` ≥ 5.0:1）。
+- **发丝边框阶梯** (`--border` / `--border-soft` / `--input`): 结构容器与输入框用清晰沉稳的暖灰线（`#d5d1c7` / `#cac5ba`），行间与区块分隔用柔和的 `--border-soft`（`#e3dfd6`），避免浅色模式下细线隐身。
 
 ### Named Rules
 **The Achromatic Chrome Rule.** 导航、主按钮、分段切换与普通选中态一律使用中性黑白灰阶，把高饱和色彩严格留给 A 股买卖方向与风险/未知状态。
