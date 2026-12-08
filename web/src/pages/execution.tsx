@@ -156,11 +156,11 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
             }
           />
 
-          <div className="flex-none border-b border-border-soft p-2">
+          <div className="flex-none border-b border-border-soft p-2.5">
             <Tabs value={filter} onValueChange={(next) => selectFilter(next as FilterKey)}>
               <TabsList
                 aria-label="原单核对状态筛选"
-                className="grid w-full grid-cols-4 gap-1.5 rounded-none bg-transparent p-0"
+                className="grid w-full grid-cols-4 gap-0.5 rounded-lg bg-muted p-0.5"
               >
                 {FILTERS.map((f) => {
                   const active = filter === f;
@@ -170,7 +170,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                   const hasWarn =
                     (f === "needs_evidence" && (c ?? 0) > 0) || (f === "tracking" && possiblySentCount > 0);
                   const iconAccent = active
-                    ? "text-info"
+                    ? "text-foreground"
                     : hasWarn
                       ? "text-warn-fg"
                       : f === "tracking" && (c ?? 0) > 0
@@ -188,7 +188,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                     <Tip key={f} content={tipText}>
                       <TabsTrigger
                         value={f}
-                        className="relative flex flex-col items-center justify-center gap-0.5 rounded-md border border-border-soft bg-inset/45 px-1 py-1.5 text-muted-foreground hover:border-border hover:bg-overlay/[.03] hover:text-foreground data-[state=active]:border-primary/45 data-[state=active]:bg-primary/[.07] data-[state=active]:text-foreground data-[state=active]:ring-1 data-[state=active]:ring-primary/20 data-[state=active]:ring-inset"
+                        className="relative flex flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-muted-foreground hover:text-foreground data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-control"
                       >
                         {f === "tracking" && possiblySentCount > 0 && (
                           <i aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-warn" />
@@ -234,7 +234,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="搜索原单号、计划号或券商编号"
                   aria-label="搜索原单"
-                  className="h-7 bg-inset/60 pr-7 pl-8 text-2xs"
+                  className="h-7 pr-7 pl-8 text-2xs"
                 />
                 {search && (
                   <button
@@ -267,7 +267,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                         aria-current={on || undefined}
                         className={cn(
                           "block w-full border-b border-border-soft px-3.5 py-2.5 text-left transition-colors hover:bg-overlay/[.025]",
-                          on && "bg-primary/7 shadow-[inset_2px_0_0_var(--primary)]",
+                          on && "bg-muted/85",
                         )}
                       >
                         <div className="flex items-center gap-1.5">

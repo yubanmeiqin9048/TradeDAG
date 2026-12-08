@@ -259,29 +259,31 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
   const initialLoading = formulas.loading && !formulas.data;
 
   return (
-    <div className="flex h-full min-h-[560px] flex-col gap-3 overflow-hidden px-5 py-4">
+    <div className="flex h-full min-h-[560px] flex-col overflow-hidden bg-background">
       {formulas.error && (
-        <Banner
-          tone="warn"
-          variant="inline"
-          role="alert"
-          action={
-            <Button size="sm" variant="secondary" onClick={() => void formulas.refresh()}>
-              <RefreshCw />
-              重试读取
-            </Button>
-          }
-        >
-          公式列表读取失败（{formulas.error.problem.message}），当前显示上次成功数据；请勿将空白列表视为尚无公式。
-        </Banner>
+        <div className="flex-none border-b border-border-soft px-5 py-2.5">
+          <Banner
+            tone="warn"
+            variant="inline"
+            role="alert"
+            action={
+              <Button size="sm" variant="secondary" onClick={() => void formulas.refresh()}>
+                <RefreshCw />
+                重试读取
+              </Button>
+            }
+          >
+            公式列表读取失败（{formulas.error.problem.message}），当前显示上次成功数据；请勿将空白列表视为尚无公式。
+          </Banner>
+        </div>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto lg:grid-cols-[324px_minmax(0,1fr)] lg:overflow-hidden">
-        <Card className="flex min-h-[260px] flex-col overflow-hidden lg:h-full lg:min-h-0">
+      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[316px_minmax(0,1fr)] lg:overflow-hidden">
+        <section className="flex min-h-[260px] flex-col overflow-hidden border-b border-border-soft bg-background lg:h-full lg:min-h-0 lg:border-r lg:border-b-0">
           <CardHeader
             title={
               <>
-                公式库
+                公式列表
                 <CountBadge value={list.length} />
               </>
             }
@@ -302,11 +304,11 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
             }
           />
 
-          <div className="flex-none border-b border-border-soft p-2">
+          <div className="flex-none border-b border-border-soft p-2.5">
             <Tabs value={filter} onValueChange={(next) => selectFilter(next as FilterKey)}>
               <TabsList
                 aria-label="公式分类筛选"
-                className="grid w-full grid-cols-4 gap-1.5 rounded-none bg-transparent p-0"
+                className="grid w-full grid-cols-4 gap-0.5 rounded-lg bg-muted p-0.5"
               >
                 {FILTERS.map((key) => {
                   const active = filter === key;
@@ -319,10 +321,10 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
                     <Tip key={key} content={tipText}>
                       <TabsTrigger
                         value={key}
-                        className="flex flex-col items-center justify-center gap-0.5 rounded-md border border-border-soft bg-inset/45 px-1 py-1.5 text-muted-foreground hover:border-border hover:bg-overlay/[.03] hover:text-foreground data-[state=active]:border-primary/45 data-[state=active]:bg-primary/[.07] data-[state=active]:text-foreground data-[state=active]:ring-1 data-[state=active]:ring-primary/20 data-[state=active]:ring-inset"
+                        className="flex flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-muted-foreground hover:text-foreground data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-control"
                       >
                         <span className="flex items-center gap-1">
-                          <Icon aria-hidden className={cn("size-3.5", active ? "text-info" : meta.accent)} />
+                          <Icon aria-hidden className={cn("size-3.5", active ? "text-foreground" : meta.accent)} />
                           {initialLoading ? (
                             <Skeleton className="h-3.5 w-4" />
                           ) : (
@@ -357,7 +359,7 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="搜索名称、输出、参数或编号"
                   aria-label="搜索公式"
-                  className="h-7 bg-inset/60 pr-7 pl-8 text-2xs"
+                  className="h-7 pr-7 pl-8 text-2xs"
                 />
                 {query && (
                   <button
@@ -380,7 +382,7 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
               <>
                 <ul>
                   {draft && (
-                    <li className="border-b border-border-soft bg-primary/7 px-3.5 py-2.5 shadow-[inset_2px_0_0_var(--primary)]">
+                    <li className="border-b border-border-soft bg-muted/85 px-4 py-2.5">
                       <div className="flex items-center gap-1.5">
                         <span className="min-w-0 truncate text-xs font-semibold text-foreground">
                           {draft.name.trim() || "未命名公式"}
@@ -402,8 +404,8 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
                           onClick={() => guardLeave({ kind: "open", def: d })}
                           aria-current={on || undefined}
                           className={cn(
-                            "block w-full border-b border-border-soft px-3.5 py-2.5 text-left transition-colors hover:bg-overlay/[.025]",
-                            on && "bg-primary/7 shadow-[inset_2px_0_0_var(--primary)]",
+                            "block w-full border-b border-border-soft px-4 py-2.5 text-left transition-colors hover:bg-overlay/[.025]",
+                            on && "bg-muted/85",
                           )}
                         >
                           <div className="flex items-center gap-1.5">
@@ -512,51 +514,53 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
               </>
             )}
           </div>
-        </Card>
+        </section>
 
-        {initialLoading && !current ? (
-          <FormulaDetailSkeleton />
-        ) : current ? (
-          <FormulaDetail
-            key={`${current.formula_id}:${detailEpoch}`}
-            def={current}
-            isNew={!!draft}
-            onDirtyChange={setDetailDirty}
-            onCopy={() => guardLeave({ kind: "new", from: current })}
-            onCancelNew={() => guardLeave({ kind: "cancel-new" })}
-            onSaved={(d) => {
-              releaseGuard();
-              setDetailDirty(false);
-              setLastSaved(d);
-              setDraft(undefined);
-              setSelected(d.formula_id);
-              navigateHash(`#/formulas/${encodeURIComponent(d.formula_id)}`);
-              void formulas.refresh();
-            }}
-            onArchived={() => {
-              releaseGuard();
-              setDetailDirty(false);
-              setSelected(undefined);
-              navigateHash("#/formulas");
-              void formulas.refresh();
-            }}
-          />
-        ) : (
-          <Card className="grid h-full place-items-center">
-            <EmptyState
-              icon={Code2}
-              tone="primary"
-              title="新建公式后在这里编辑与试算"
-              description="支持通达信公式子集、参数自动识别、实时语法补全与单股试算，不影响运行中的工作流"
-              action={
-                <Button variant="primary" onClick={() => guardLeave({ kind: "new" })}>
-                  <Plus />
-                  新建公式
-                </Button>
-              }
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-inset/45 p-4">
+          {initialLoading && !current ? (
+            <FormulaDetailSkeleton />
+          ) : current ? (
+            <FormulaDetail
+              key={`${current.formula_id}:${detailEpoch}`}
+              def={current}
+              isNew={!!draft}
+              onDirtyChange={setDetailDirty}
+              onCopy={() => guardLeave({ kind: "new", from: current })}
+              onCancelNew={() => guardLeave({ kind: "cancel-new" })}
+              onSaved={(d) => {
+                releaseGuard();
+                setDetailDirty(false);
+                setLastSaved(d);
+                setDraft(undefined);
+                setSelected(d.formula_id);
+                navigateHash(`#/formulas/${encodeURIComponent(d.formula_id)}`);
+                void formulas.refresh();
+              }}
+              onArchived={() => {
+                releaseGuard();
+                setDetailDirty(false);
+                setSelected(undefined);
+                navigateHash("#/formulas");
+                void formulas.refresh();
+              }}
             />
-          </Card>
-        )}
+          ) : (
+            <Card className="grid h-full place-items-center">
+              <EmptyState
+                icon={Code2}
+                tone="primary"
+                title="新建公式后在这里编辑与试算"
+                description="支持通达信公式子集、参数自动识别、实时语法补全与单股试算，不影响运行中的工作流"
+                action={
+                  <Button variant="primary" onClick={() => guardLeave({ kind: "new" })}>
+                    <Plus />
+                    新建公式
+                  </Button>
+                }
+              />
+            </Card>
+          )}
+        </div>
       </div>
 
       <ConfirmDialog

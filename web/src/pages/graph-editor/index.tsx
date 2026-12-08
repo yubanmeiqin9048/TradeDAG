@@ -386,9 +386,9 @@ export function GraphEditor({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-11 flex-none items-center gap-x-2.5 overflow-x-auto border-b bg-card/90 px-4 whitespace-nowrap backdrop-blur-xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <span className="flex flex-none items-center gap-1.5 text-xs font-semibold">
-          <PencilRuler aria-hidden className="size-3.5 text-info" />
+      <div className="flex h-10 flex-none items-center gap-x-2.5 overflow-x-auto border-b border-border-soft bg-inset/75 px-4 whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <span className="flex flex-none items-center gap-1.5 text-xs font-semibold text-foreground">
+          <PencilRuler aria-hidden className="size-3.5 text-muted-foreground" />
           编辑草稿
         </span>
         <Tip content={`当前底稿修订：${revId}`}>
@@ -484,35 +484,14 @@ export function GraphEditor({
         </div>
       </div>
 
-      <div className="relative min-h-[440px] flex-1 overflow-hidden">
-        <Canvas
-          graph={graph}
-          kindName={kindName}
-          summary={summary}
-          selection={sel}
-          flagged={flagged}
-          overlay={overlay}
-          onSelect={setSel}
-          onMove={(id, x, y) => {
-            const current = graphRef.current;
-            const existing = current.nodes.find((n) => n.node_id === id);
-            if (!existing || (existing.x === x && existing.y === y)) return;
-            pushHistory(current);
-            setGraph((g) => ({
-              ...g,
-              nodes: g.nodes.map((n) => (n.node_id === id ? { ...n, x, y } : n)),
-            }));
-          }}
-          onConnect={connect}
-        />
-
-        {paletteOpen ? (
+      <div className="flex min-h-[440px] flex-1 overflow-hidden">
+        {paletteOpen && (
           <nav
             aria-label="节点面板"
-            className="absolute top-4 left-4 z-20 flex max-h-[calc(100%-2rem)] w-[204px] flex-col overflow-hidden rounded-xl border bg-card/94 shadow-popover backdrop-blur-md"
+            className="flex w-[204px] flex-none flex-col overflow-hidden border-r border-border-soft bg-background"
           >
-            <div className="flex h-10 flex-none items-center justify-between border-b px-3">
-              <span className="text-xs font-semibold">节点面板</span>
+            <div className="flex h-10 flex-none items-center justify-between border-b border-border-soft px-3">
+              <span className="text-xs font-semibold text-foreground">节点面板</span>
               <Tip content="收起节点面板">
                 <button
                   type="button"
@@ -527,13 +506,13 @@ export function GraphEditor({
             <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-2.5 py-3">
               {groups.map(({ group, types }) => (
                 <div key={group} className="flex flex-col gap-0.5">
-                  <h3 className="px-2 pb-1 text-2xs font-semibold tracking-[.08em] text-faint">{group}</h3>
+                  <h3 className="px-2 pb-1 text-2xs font-medium tracking-[.06em] text-faint">{group}</h3>
                   {types.map((t) => (
                     <Tip key={t.kind} side="right" content={`点击添加「${t.name}」节点到画布`}>
                       <button
                         type="button"
                         onClick={() => addNode(t.kind as NodeKind)}
-                        className="group flex h-9 items-center gap-2.5 rounded-lg px-1.5 text-left text-xs text-body transition-colors hover:bg-overlay/[.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        className="group flex h-8 items-center gap-2 rounded-lg px-1.5 text-left text-xs text-body transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                       >
                         <KindIcon kind={t.kind} className="size-6" />
                         <span className="min-w-0 flex-1 truncate">{t.name}</span>
@@ -544,32 +523,90 @@ export function GraphEditor({
                 </div>
               ))}
             </div>
-            <p className="flex-none border-t bg-inset/60 px-3 py-2 text-2xs leading-relaxed text-faint">
-              拖端口连线 · Delete/退格删除 · Ctrl+Z 撤销
+            <p className="flex-none border-t border-border-soft bg-inset/60 px-3 py-2 text-2xs leading-relaxed text-faint">
+              拖端口连线 · Delete 删除 · Ctrl+Z 撤销
             </p>
           </nav>
-        ) : (
-          <div className="absolute top-4 left-4 z-20">
-            <Button
-              size="sm"
-              className="rounded-xl bg-card/94 shadow-popover backdrop-blur-md"
-              onClick={() => setPaletteOpen(true)}
-            >
-              <PanelLeftOpen />
-              添加节点
-            </Button>
-          </div>
         )}
 
-        {node || edge ? (
+        <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+          <Canvas
+            graph={graph}
+            kindName={kindName}
+            summary={summary}
+            selection={sel}
+            flagged={flagged}
+            overlay={overlay}
+            onSelect={setSel}
+            onMove={(id, x, y) => {
+              const current = graphRef.current;
+              const existing = current.nodes.find((n) => n.node_id === id);
+              if (!existing || (existing.x === x && existing.y === y)) return;
+              pushHistory(current);
+              setGraph((g) => ({
+                ...g,
+                nodes: g.nodes.map((n) => (n.node_id === id ? { ...n, x, y } : n)),
+              }));
+            }}
+            onConnect={connect}
+          />
+
+          {!paletteOpen && (
+            <div className="absolute top-3 left-3 z-20">
+              <Button size="sm" variant="secondary" onClick={() => setPaletteOpen(true)}>
+                <PanelLeftOpen />
+                添加节点
+              </Button>
+            </div>
+          )}
+
+          {!node && !edge && (
+            <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-2xs font-medium text-muted-foreground shadow-control transition-colors hover:text-foreground"
+                  >
+                    <CircleHelp className="size-3.5 text-muted-foreground" />
+                    编排指南
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-80 p-4">
+                  <h3 className="text-xs font-semibold">快速编排步骤</h3>
+                  <p className="mt-1 text-xs leading-relaxed text-faint">
+                    点击画布上的任意节点即可在右侧打开属性检查器；选中连线可按 Delete 或 Backspace 删除。
+                  </p>
+                  <ol className="mt-3 flex flex-col gap-2 text-xs text-body">
+                    {[
+                      "从左侧节点面板添加「触发入口」，设置调度与时限",
+                      "从入口右侧端口拖线到来源或持仓，建立启动连线",
+                      "依次连接筛选、集合、排序、截取等处理节点",
+                      "可点击「自动排版」一键对齐，Ctrl+S 保存为新修订",
+                    ].map((step, i) => (
+                      <li key={step} className="flex gap-2">
+                        <span className="grid size-5 flex-none place-items-center rounded-full bg-muted font-mono text-2xs text-muted-foreground">
+                          {i + 1}
+                        </span>
+                        <span className="leading-5">{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </PopoverContent>
+              </Popover>
+            </div>
+          )}
+        </div>
+
+        {(node || edge) && (
           <aside
             aria-label="检查器"
-            className="absolute top-4 right-4 bottom-16 z-20 flex w-[min(400px,calc(100%-2rem))] flex-col overflow-hidden rounded-xl border bg-card/96 shadow-popover backdrop-blur-md"
+            className="flex w-[384px] flex-none flex-col overflow-hidden border-l border-border-soft bg-background"
           >
             {node ? (
               <>
-                <div className="flex min-w-0 flex-none items-center gap-2.5 border-b bg-inset/45 px-4 py-3">
-                  <KindIcon kind={node.config.kind} className="size-9 rounded-lg" />
+                <div className="flex min-w-0 flex-none items-center gap-2.5 border-b border-border-soft bg-inset/50 px-4 py-3">
+                  <KindIcon kind={node.config.kind} className="size-8 rounded-lg" />
                   <div className="min-w-0 flex-1">
                     <h3 className="text-sm font-semibold whitespace-nowrap">{kindName(node.config.kind)}</h3>
                     <Tip content={`节点标识：${node.node_id}`}>
@@ -595,7 +632,7 @@ export function GraphEditor({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="shrink-0 px-1.5 hover:border-destructive/35 hover:text-fail-fg"
+                      className="shrink-0 px-1.5 hover:text-fail-fg"
                       aria-label="删除节点"
                       onClick={removeSelected}
                     >
@@ -620,7 +657,7 @@ export function GraphEditor({
                     </Banner>
                   )}
                   {nodeIssues.length > 0 && (
-                    <div className="rounded-xl border border-destructive/35 bg-destructive/10 px-3 py-2.5">
+                    <div className="rounded-xl border border-destructive/25 bg-destructive/8 px-3 py-2.5">
                       <p className="mb-1 flex items-center gap-1.5 text-2xs font-semibold text-fail-fg">
                         <CircleExclamationPoint aria-hidden className="size-3.5" />
                         需修正 {nodeIssues.length} 项配置问题
@@ -635,9 +672,9 @@ export function GraphEditor({
                     </div>
                   )}
                   {node.config.kind === "trigger" && (
-                    <div className="flex items-center justify-between rounded-lg border border-border-soft bg-inset/45 px-3 py-2">
+                    <div className="flex items-center justify-between rounded-lg border border-border-soft bg-inset/60 px-3 py-2">
                       <span className="text-2xs text-muted-foreground">快捷复用入口与启动连线</span>
-                      <Button size="sm" variant="ghost" className="h-6 bg-card px-2" onClick={() => copyEntry(node)}>
+                      <Button size="sm" variant="secondary" className="h-6 px-2" onClick={() => copyEntry(node)}>
                         <Copy />
                         复制入口
                       </Button>
@@ -659,7 +696,7 @@ export function GraphEditor({
               </>
             ) : edge ? (
               <>
-                <div className="flex flex-none items-center gap-2 border-b bg-card px-4 py-3">
+                <div className="flex flex-none items-center gap-2 border-b border-border-soft bg-inset/50 px-4 py-3">
                   <Spline aria-hidden className="size-4 text-muted-foreground" />
                   <h3 className="text-sm font-semibold">{edge.kind === "start" ? "启动连线" : "数据连线"}</h3>
                   <button
@@ -672,7 +709,7 @@ export function GraphEditor({
                   </button>
                 </div>
                 <div className="flex flex-col gap-3 px-4 py-3">
-                  <div className="flex flex-col gap-1 rounded-lg border bg-inset px-3 py-2 text-xs">
+                  <div className="flex flex-col gap-1 rounded-lg border border-border-soft bg-inset px-3 py-2 text-xs">
                     <span className="truncate">{label(edge.source_node_id)}</span>
                     <span className="text-2xs text-faint">↓</span>
                     <span className="truncate">{label(edge.target_node_id)}</span>
@@ -685,41 +722,6 @@ export function GraphEditor({
               </>
             ) : null}
           </aside>
-        ) : (
-          <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
-            <Popover>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border bg-card/92 px-3 text-2xs font-medium text-muted-foreground shadow-popover backdrop-blur-md transition-colors hover:text-foreground"
-                >
-                  <CircleHelp className="size-3.5 text-info" />
-                  编排指南 · 点选节点编辑配置
-                </button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-80 p-4">
-                <h3 className="text-xs font-semibold">快速编排步骤</h3>
-                <p className="mt-1 text-xs leading-relaxed text-faint">
-                  点击画布上的任意节点即可滑出属性检查器；选中连线可按 Delete 或 Backspace 删除。
-                </p>
-                <ol className="mt-3 flex flex-col gap-2 text-xs text-body">
-                  {[
-                    "从左侧节点面板添加「触发入口」，设置调度与时限",
-                    "从入口右侧端口拖线到来源或持仓，建立启动连线",
-                    "依次连接筛选、集合、排序、截取等处理节点",
-                    "可点击「自动排版」一键对齐，Ctrl+S 保存为新修订",
-                  ].map((step, i) => (
-                    <li key={step} className="flex gap-2">
-                      <span className="grid size-5 flex-none place-items-center rounded-full bg-overlay/[.06] font-mono text-2xs text-muted-foreground">
-                        {i + 1}
-                      </span>
-                      <span className="leading-5">{step}</span>
-                    </li>
-                  ))}
-                </ol>
-              </PopoverContent>
-            </Popover>
-          </div>
         )}
       </div>
 

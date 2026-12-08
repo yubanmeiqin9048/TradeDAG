@@ -426,7 +426,6 @@ export function Canvas({
             </svg>
             {nodes.map((n) => {
               const kind = n.config.kind;
-              const visual = KIND_VISUAL[kind] ?? { icon: Funnel, tone: NEUTRAL, accent: "bg-muted-foreground/45" };
               const on =
                 selection && "node" in selection && selection.node === n.node_id;
               const bad = flagged?.has(n.node_id);
@@ -444,9 +443,9 @@ export function Canvas({
                     muted && "opacity-60",
                     bad && "border-destructive/75 ring-2 ring-destructive/15",
                     res?.tone === "fail" && !bad && "border-destructive/50",
-                    res?.tone === "live" && !on && "border-primary/45",
-                    on && "border-primary/80 ring-3 ring-primary/20",
-                    link && link.from !== n.node_id && connectionKind(byId.get(link.from)!.config.kind, kind) && "border-primary/70 ring-2 ring-primary/15",
+                    res?.tone === "live" && !on && "border-info/45",
+                    on && "border-foreground/55 ring-2 ring-foreground/10",
+                    link && link.from !== n.node_id && connectionKind(byId.get(link.from)!.config.kind, kind) && "border-foreground/50 ring-2 ring-foreground/10",
                   )}
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -481,11 +480,6 @@ export function Canvas({
                     }
                   }}
                 >
-                  {/* 左侧语义色条，一眼区分入口、起点、处理与买卖节点。 */}
-                  <span
-                    aria-hidden
-                    className={cn("pointer-events-none absolute top-2 bottom-2 left-0 w-[3px] rounded-r-full", visual.accent)}
-                  />
                   {kind !== "trigger" && (
                     <span className="absolute top-1/2 -left-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 border-input bg-card" />
                   )}

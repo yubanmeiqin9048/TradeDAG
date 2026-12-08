@@ -4,42 +4,78 @@ import { describe, expect, it } from "vitest";
 import { parseRoute } from "./use-route";
 
 describe("parseRoute", () => {
-  it("resolves pending and order deep links with URL decoding", () => {
+  it("resolves pending and order deep links into task workspaces with URL decoding", () => {
     expect(parseRoute("#/pending/plans/plan%2F1")).toMatchObject({
       route: "pending",
+      workspace: "desk",
       planId: "plan/1",
     });
     expect(parseRoute("#/execution/orders/ord-9")).toMatchObject({
       route: "execution",
+      workspace: "ledger",
       orderId: "ord-9",
     });
   });
 
-  it("resolves workflow studio run and edit sub-routes", () => {
+  it("resolves strategy workspace workflow and formula sub-routes", () => {
     expect(parseRoute("#/workflows/wf-1/edit")).toMatchObject({
       route: "workflows",
+      workspace: "strategy",
       workflowId: "wf-1",
       workflowEdit: true,
       runId: undefined,
     });
     expect(parseRoute("#/workflows/wf-1/runs/run-42")).toMatchObject({
       route: "workflows",
+      workspace: "strategy",
       workflowId: "wf-1",
       workflowEdit: false,
       runId: "run-42",
     });
+    expect(parseRoute("#/formulas/f-macd")).toMatchObject({
+      route: "formulas",
+      workspace: "strategy",
+      formulaId: "f-macd",
+    });
   });
 
-  it("resolves units tabs, plugins deep links, and legacy #/system alias", () => {
-    expect(parseRoute("#/units/unassigned")).toMatchObject({ route: "units", unitsTab: "unassigned" });
-    expect(parseRoute("#/units/fee-rule")).toMatchObject({ route: "units", unitsTab: "fee-rule" });
-    expect(parseRoute("#/units/u-alpha")).toMatchObject({ route: "units", unitsTab: "units", unitId: "u-alpha" });
+  it("resolves ledger tabs, settings sub-tabs, and legacy deep links", () => {
+    expect(parseRoute("#/units/unassigned")).toMatchObject({
+      route: "units",
+      workspace: "ledger",
+      unitsTab: "unassigned",
+    });
+    expect(parseRoute("#/units/u-alpha")).toMatchObject({
+      route: "units",
+      workspace: "ledger",
+      unitsTab: "units",
+      unitId: "u-alpha",
+    });
+    expect(parseRoute("#/units/fee-rule")).toMatchObject({
+      route: "plugins",
+      workspace: "settings",
+      pluginsTab: "fee-rule",
+    });
+    expect(parseRoute("#/plugins/fee-rule")).toMatchObject({
+      route: "plugins",
+      workspace: "settings",
+      pluginsTab: "fee-rule",
+    });
     expect(parseRoute("#/plugins/xiadan")).toMatchObject({
       route: "plugins",
+      workspace: "settings",
       pluginsTab: "plugins",
       pluginId: "xiadan",
     });
-    expect(parseRoute("#/plugins/backups")).toMatchObject({ route: "plugins", pluginsTab: "backups" });
-    expect(parseRoute("#/system")).toMatchObject({ route: "plugins", pluginsTab: "backups" });
+    expect(parseRoute("#/plugins/backups")).toMatchObject({
+      route: "plugins",
+      workspace: "settings",
+      pluginsTab: "backups",
+    });
+    expect(parseRoute("#/system")).toMatchObject({
+      route: "plugins",
+      workspace: "settings",
+      pluginsTab: "backups",
+    });
   });
 });

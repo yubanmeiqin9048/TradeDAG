@@ -31,7 +31,7 @@ export function ThemeSwitch({
       onValueChange={(next) => {
         if (next) onChange(next as ThemePreference);
       }}
-      className={cn("grid grid-cols-3 gap-0.5 rounded-md border bg-inset p-0.5", className)}
+      className={cn("grid grid-cols-3 gap-0.5 rounded-lg bg-sidebar-inset p-0.5", className)}
     >
       {OPTIONS.map(({ value: option, label, title, icon: Icon }) => (
         <Tip key={option} content={title}>

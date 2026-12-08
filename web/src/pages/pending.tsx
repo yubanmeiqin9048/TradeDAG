@@ -22,11 +22,9 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { api, type Plan, type Unit, type Workflow } from "@/api/resources";
-import { CountBadge } from "@/components/ui/count-badge";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
-import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { RefreshButton } from "@/components/ui/refresh-button";
@@ -37,6 +35,7 @@ import { useMediaQuery } from "@/hooks/use-media-query";
 import { useNow } from "@/hooks/use-now";
 import { usePoll } from "@/hooks/use-poll";
 import { useWorkbenchStatus } from "@/hooks/use-status";
+import { sumDecimal } from "@/lib/decimal";
 import { beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
 import { RUN_STATUS, SEND_STATE, SERVICE, SIDE, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -312,294 +311,404 @@ export function PendingPage({ planId }: { planId?: string }) {
       )
     ) : null;
 
+  const totalUnitCash = useMemo(
+    () => (unitList.length > 0 ? sumDecimal(unitList.filter((u) => !u.archived).map((u) => u.cash)) : undefined),
+    [unitList],
+  );
+  const activeWorkflows = useMemo(() => workflowList.filter((w) => !w.archived), [workflowList]);
+  const runningWorkflows = useMemo(() => activeWorkflows.filter((w) => !w.paused), [activeWorkflows]);
+  const attentionTotal = counts.unknown + counts.evidence + counts.run;
+
   return (
-    <div className="flex h-full min-h-[540px] gap-4 overflow-hidden px-5 py-4">
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
-        {readErrors > 0 && (
-          <Banner
-            tone="warn"
-            variant="inline"
-            role="alert"
-            action={
-              <Button size="sm" variant="secondary" onClick={() => void refreshAll()}>
-                <RefreshCw />
-                重试读取
-              </Button>
-            }
-          >
-            {readErrors} 项读取失败，当前显示上次成功数据；请勿将空白列表视为无待处理事项。
-          </Banner>
-        )}
-
-        {blockedServices.length > 0 && items.length > 0 && (
-          <Banner
-            tone="warn"
-            variant="inline"
-            action={
-              <a
-                href="#/plugins"
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-warn/30 bg-card px-2.5 text-2xs font-medium text-body hover:bg-accent"
-              >
-                插件与接入
-                <ArrowUpRight className="size-3" />
-              </a>
-            }
-          >
-            <span>
-              <b className="font-semibold">{blockedServices.length} 项运行条件受限</b>（
-              {blockedServices.map((s) => SERVICE[s.service]).join("、")}），可能影响计划提交或核对。
-            </span>
-          </Banner>
-        )}
-
-        <Card aria-label="待处理队列" className="flex min-h-[280px] flex-1 flex-col overflow-hidden">
-          <CardHeader
-            title={
-              <>
-                <span>{filter === "invalid" ? "最近失效计划" : "待处理队列"}</span>
-                <CountBadge
-                  value={filter === "invalid" ? closed.length : items.length}
-                  tone={filter !== "invalid" && counts.pending > 0 ? "warn" : undefined}
-                />
-                {isFiltered && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFilter("all");
-                      setSearch("");
-                      setSelection(undefined);
-                    }}
-                    className="rounded px-1.5 py-0.5 text-2xs font-normal text-info transition-colors hover:bg-overlay/[.05]"
-                  >
-                    显示全部
-                  </button>
-                )}
-              </>
-            }
-            hint={
-              filter === "invalid"
-                ? "已过期、已取消或因故失效的计划留档，仅供只读查阅"
-                : "待确认计划按截止时间升序 · 支持 ↑/↓ 键快速切换"
-            }
-            aside={
-              <div className="flex items-center gap-2">
-                {(items.length + closed.length > 0 || keyword !== "") && (
-                  <div className="relative w-48 sm:w-56">
-                    <Search
-                      aria-hidden
-                      className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
-                    />
-                    <Input
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder="搜索代码、单元、工作流或编号"
-                      aria-label="搜索待处理事项"
-                      className="h-7 bg-inset/60 pr-7 pl-8 text-2xs"
-                    />
-                    {search && (
-                      <button
-                        type="button"
-                        aria-label="清空搜索"
-                        onClick={() => setSearch("")}
-                        className="absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded text-faint hover:bg-overlay/5 hover:text-foreground"
-                      >
-                        <X className="size-3" />
-                      </button>
-                    )}
-                  </div>
-                )}
-                <RefreshButton
-                  tip="立即刷新待处理队列"
-                  aria-label="刷新队列"
-                  refreshing={overview.refreshing}
-                  onRefresh={refreshAll}
-                />
-              </div>
-            }
-          />
-
-          {/* 紧凑单行分类筛选条（取代原先 104px 高的 4 张 KPI 大卡 + 底部独立失效折叠卡） */}
-          <div
-            role="toolbar"
-            aria-label="队列分类筛选"
-            className="flex flex-none flex-wrap items-center gap-1.5 border-b border-border-soft bg-inset/45 px-4 py-2"
-          >
-            <button
-              type="button"
-              aria-pressed={filter === "all"}
-              onClick={() => {
-                setFilter("all");
-                setSelection(undefined);
-              }}
-              className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-2xs font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.98]",
-                filter === "all"
-                  ? "border-primary/45 bg-primary/10 text-foreground ring-1 ring-primary/20"
-                  : "border-border-soft bg-card text-muted-foreground hover:border-border hover:text-foreground",
-              )}
-            >
-              <span>全部待办</span>
-              <span className="font-mono font-semibold text-foreground">{data ? items.length : "—"}</span>
-            </button>
-
-            {filterChips.map((chip) => {
-              const Icon = chip.icon;
-              const active = filter === chip.id;
-              const hasItems = chip.count > 0 && chip.id !== "invalid";
-              return (
-                <button
-                  key={chip.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => toggleFilter(chip.id)}
+    <div className="flex h-full min-h-[540px] overflow-hidden bg-background">
+      <section aria-label="待处理队列" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {/* 细线分隔的一体化盘中概览带：待确认、未知异常、策略调度与单元现金同屏可扫 */}
+        <div className="grid flex-none grid-cols-2 divide-y divide-border-soft border-b border-border-soft bg-inset/50 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="px-4 py-3 sm:px-5">
+            <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+              <span>待确认计划</span>
+              {nearest !== undefined && nearest > 0 && (
+                <span
                   className={cn(
-                    "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-2xs font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.98]",
-                    active
-                      ? "border-primary/45 bg-primary/10 text-foreground ring-1 ring-primary/20"
-                      : hasItems && chip.tone === "fail"
-                        ? "border-destructive/30 bg-destructive/[.06] text-fail-fg hover:bg-destructive/10"
-                        : hasItems && chip.tone === "warn"
-                          ? "border-warn/30 bg-warn/[.06] text-warn-fg hover:bg-warn/10"
-                          : "border-border-soft bg-card text-muted-foreground hover:border-border hover:text-foreground",
-                    chip.id === "invalid" && "ml-auto",
+                    "font-mono font-semibold",
+                    nearestUrgent ? "text-fail-fg" : "text-warn-fg",
                   )}
                 >
-                  {Icon && <Icon aria-hidden className="size-3.5" />}
-                  <span>{chip.label}</span>
-                  <span className="font-mono font-semibold">{data ? chip.count : "—"}</span>
-                  {chip.extra}
-                </button>
-              );
-            })}
+                  最紧 {countdown(nearest)}
+                </span>
+              )}
+            </div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span
+                className={cn(
+                  "font-mono text-lg leading-none font-semibold tracking-tight",
+                  nearestUrgent ? "text-fail-fg" : counts.pending > 0 ? "text-foreground" : "text-muted-foreground",
+                )}
+              >
+                {data ? counts.pending : "—"}
+              </span>
+              <span className="truncate text-2xs text-faint">
+                {counts.authorized > 0 ? `${counts.authorized} 笔待证据` : "按截止升序"}
+              </span>
+            </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-auto">
-            {queueInitialLoading ? (
-              <QueueSkeleton />
-            ) : visibleItems.length > 0 ? (
-              <table className="w-full table-fixed border-collapse text-xs">
-                <colgroup>
-                  <col className="w-[82px]" />
-                  <col className="w-[116px]" />
-                  <col className="w-[144px]" />
-                  <col />
-                  <col className="w-[86px]" />
-                  <col className="w-[8rem]" />
-                </colgroup>
-                <thead className="sticky top-0 z-10 bg-card/95 backdrop-blur-[2px]">
-                  <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:border-b [&>th]:bg-overlay/[.018] [&>th]:px-2.5 [&>th]:font-medium">
-                    <th>编号</th>
-                    <th>类型</th>
-                    <th>对象</th>
-                    <th>内容</th>
-                    <th>截止</th>
-                    <th>剩余</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleItems.map((item) => (
-                    <QueueRow
-                      key={`${item.kind}-${item.id}`}
-                      item={item}
-                      now={now}
-                      selected={current?.id === item.id}
-                      onSelect={() => selectItem(item)}
-                      unitName={unitName}
-                      wfName={wfName}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            ) : filter === "invalid" ? (
-              <EmptyState
-                compact
-                icon={History}
-                title={keyword ? "没有匹配的失效计划" : "近期没有失效计划"}
-                description="已过期或手动取消的固定计划会留档于此"
-                className="min-h-full"
-                action={
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setFilter("all");
-                      setSearch("");
-                    }}
-                  >
-                    返回待处理队列
-                  </Button>
-                }
-              />
-            ) : items.length > 0 ? (
-              <EmptyState
-                compact
-                icon={Filter}
-                title="当前筛选条件下没有待处理事项"
-                description="切换分类标签或清空搜索关键字，即可查看全部待跟进事项"
-                className="min-h-full"
-                action={
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setFilter("all");
-                      setSearch("");
-                    }}
-                  >
-                    显示全部（{items.length}）
-                  </Button>
-                }
-              />
-            ) : readErrors > 0 ? (
-              <EmptyState
-                compact
+          <div
+            className={cn(
+              "border-l border-border-soft px-4 py-3 sm:border-l-0 sm:px-5",
+              attentionTotal > 0 && "bg-warn/[.05]",
+            )}
+          >
+            <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+              <span>未知与异常</span>
+              {counts.unknown > 0 && <span className="font-medium text-warn-fg">{counts.unknown} 未知</span>}
+            </div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span
+                className={cn(
+                  "font-mono text-lg leading-none font-semibold tracking-tight",
+                  attentionTotal > 0 ? "text-warn-fg" : "text-muted-foreground",
+                )}
+              >
+                {data ? attentionTotal : "—"}
+              </span>
+              <span className="truncate text-2xs text-faint">
+                {attentionTotal > 0 ? `补证据 ${counts.evidence} · 失败 ${counts.run}` : "无未知或失败"}
+              </span>
+            </div>
+          </div>
+
+          <div className="px-4 py-3 sm:px-5">
+            <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+              <span>策略调度与入口</span>
+              <a href="#/workflows" className="text-2xs text-faint transition-colors hover:text-foreground">
+                管理
+              </a>
+            </div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="font-mono text-lg leading-none font-semibold tracking-tight text-foreground">
+                {data ? `${runningWorkflows.length}/${activeWorkflows.length}` : "—"}
+              </span>
+              <span className="truncate text-2xs text-faint">
+                {activeWorkflows.length === 0
+                  ? "尚未配置策略"
+                  : runningWorkflows.length > 0
+                    ? "运行中 · 入口按图授权"
+                    : "调度均已暂停"}
+              </span>
+            </div>
+          </div>
+
+          <div className="border-l border-border-soft px-4 py-3 sm:border-l-0 sm:px-5">
+            <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+              <span>活跃单元现金</span>
+              <a href="#/units" className="text-2xs text-faint transition-colors hover:text-foreground">
+                账本
+              </a>
+            </div>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="truncate font-mono text-lg leading-none font-semibold tracking-tight text-foreground">
+                {totalUnitCash !== undefined ? `¥ ${yuan(totalUnitCash)}` : "—"}
+              </span>
+              <span className="flex-none text-2xs text-faint">
+                {data ? `${unitList.filter((u) => !u.archived).length} 单元` : ""}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {(readErrors > 0 || blockedServices.length > 0) && (
+          <div className="flex flex-none flex-col gap-2 border-b border-border-soft px-4 py-2.5 sm:px-5">
+            {readErrors > 0 && (
+              <Banner
                 tone="warn"
-                icon={AlertTriangle}
-                title="读取失败，暂时无法确认是否有待处理事项"
-                description="请确认本机服务运行正常后重新读取队列数据"
-                className="min-h-full"
+                variant="inline"
+                role="alert"
                 action={
                   <Button size="sm" variant="secondary" onClick={() => void refreshAll()}>
                     <RefreshCw />
-                    重新读取
+                    重试读取
                   </Button>
                 }
-              />
-            ) : (
-              <EmptyState
-                compact
-                tone="ok"
-                icon={Check}
-                title="现在没有需要处理的事项"
-                description="新的待确认计划、结果未知原单或失败轮次会实时推送到这里"
-                className="min-h-full"
+              >
+                {readErrors} 项读取失败，当前显示上次成功数据；请勿将空白列表视为无待处理事项。
+              </Banner>
+            )}
+
+            {blockedServices.length > 0 && (
+              <Banner
+                tone="warn"
+                variant="inline"
                 action={
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    <a
-                      href="#/workflows"
-                      className="inline-flex h-7 items-center gap-1 rounded-md border bg-secondary px-2.5 text-2xs font-medium text-body hover:bg-accent"
-                    >
-                      前往工作流
-                      <ChevronRight className="size-3" />
-                    </a>
-                    <a
-                      href="#/execution"
-                      className="inline-flex h-7 items-center gap-1 rounded-md border bg-transparent px-2.5 text-2xs font-medium text-muted-foreground hover:border-input hover:text-foreground"
-                    >
-                      执行与核对
-                    </a>
-                  </div>
+                  <a
+                    href="#/plugins"
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-warn/30 bg-card px-2.5 text-2xs font-medium text-body hover:bg-accent"
+                  >
+                    插件与接入
+                    <ArrowUpRight className="size-3" />
+                  </a>
                 }
-              />
+              >
+                <span>
+                  <b className="font-semibold">{blockedServices.length} 项运行条件受限</b>（
+                  {blockedServices.map((s) => SERVICE[s.service]).join("、")}），可能影响计划提交或核对。
+                </span>
+              </Banner>
             )}
           </div>
-        </Card>
+        )}
+
+        {/* 单行横向可滚筛选条 + 右侧固定搜索与刷新 */}
+        <div className="flex flex-none items-center gap-2 border-b border-border-soft px-4 py-2 sm:px-5">
+          <div className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div
+              role="toolbar"
+              aria-label="队列分类筛选"
+              className="inline-flex flex-nowrap items-center gap-0.5 rounded-lg bg-muted p-0.5 whitespace-nowrap"
+            >
+              <button
+                type="button"
+                aria-pressed={filter === "all"}
+                onClick={() => {
+                  setFilter("all");
+                  setSelection(undefined);
+                }}
+                className={cn(
+                  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs transition-[color,background-color,box-shadow] duration-150",
+                  filter === "all"
+                    ? "bg-card font-medium text-foreground shadow-control"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <span>全部待办</span>
+                <span className="font-mono text-2xs font-semibold text-muted-foreground">
+                  {data ? items.length : "—"}
+                </span>
+              </button>
+
+              {filterChips.map((chip) => {
+                const Icon = chip.icon;
+                const active = filter === chip.id;
+                const hasItems = chip.count > 0 && chip.id !== "invalid";
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleFilter(chip.id)}
+                    className={cn(
+                      "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs transition-[color,background-color,box-shadow] duration-150",
+                      active
+                        ? "bg-card font-medium text-foreground shadow-control"
+                        : hasItems && chip.tone === "fail"
+                          ? "text-fail-fg hover:bg-card/60"
+                          : hasItems && chip.tone === "warn"
+                            ? "text-warn-fg hover:bg-card/60"
+                            : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {Icon && <Icon aria-hidden className="size-3.5" />}
+                    <span>{chip.label}</span>
+                    <span className="font-mono text-2xs font-semibold">{data ? chip.count : "—"}</span>
+                    {chip.extra}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-none items-center gap-1.5 sm:gap-2">
+            {isFiltered && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilter("all");
+                  setSearch("");
+                  setSelection(undefined);
+                }}
+                className="rounded-md px-2 py-1 text-2xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                显示全部
+              </button>
+            )}
+            {(items.length + closed.length > 0 || keyword !== "") && (
+              <div className="relative hidden w-44 sm:block md:w-56">
+                <Search
+                  aria-hidden
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
+                />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="搜索代码、单元、工作流或编号"
+                  aria-label="搜索待处理事项"
+                  className="h-7 pr-7 pl-8 text-2xs"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    aria-label="清空搜索"
+                    onClick={() => setSearch("")}
+                    className="absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded text-faint hover:bg-overlay/5 hover:text-foreground"
+                  >
+                    <X className="size-3" />
+                  </button>
+                )}
+              </div>
+            )}
+            <RefreshButton
+              tip="立即刷新待处理队列"
+              aria-label="刷新队列"
+              refreshing={overview.refreshing}
+              onRefresh={refreshAll}
+            />
+          </div>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-auto">
+          {queueInitialLoading ? (
+            <QueueSkeleton />
+          ) : visibleItems.length > 0 ? (
+            <table className="w-full table-fixed border-collapse text-xs">
+              <colgroup>
+                <col className="w-[88px]" />
+                <col className="w-[116px]" />
+                <col className="w-[144px]" />
+                <col />
+                <col className="w-[86px]" />
+                <col className="w-[8.5rem]" />
+              </colgroup>
+              <thead className="sticky top-0 z-10 bg-inset/95 backdrop-blur-[2px]">
+                <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:border-b [&>th]:border-border-soft [&>th]:px-3 [&>th]:font-medium [&>th:first-child]:pl-5 [&>th:last-child]:pr-5">
+                  <th>编号</th>
+                  <th>类型</th>
+                  <th>对象</th>
+                  <th>内容</th>
+                  <th>截止</th>
+                  <th>剩余</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleItems.map((item) => (
+                  <QueueRow
+                    key={`${item.kind}-${item.id}`}
+                    item={item}
+                    now={now}
+                    selected={current?.id === item.id}
+                    onSelect={() => selectItem(item)}
+                    unitName={unitName}
+                    wfName={wfName}
+                  />
+                ))}
+              </tbody>
+            </table>
+          ) : filter === "invalid" ? (
+            <EmptyState
+              compact
+              icon={History}
+              title={keyword ? "没有匹配的失效计划" : "近期没有失效计划"}
+              description="已过期或手动取消的固定计划会留档于此"
+              className="min-h-full"
+              action={
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setFilter("all");
+                    setSearch("");
+                  }}
+                >
+                  返回待处理队列
+                </Button>
+              }
+            />
+          ) : items.length > 0 ? (
+            <EmptyState
+              compact
+              icon={Filter}
+              title="当前筛选条件下没有待处理事项"
+              description="切换分类标签或清空搜索关键字，即可查看全部待跟进事项"
+              className="min-h-full"
+              action={
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setFilter("all");
+                    setSearch("");
+                  }}
+                >
+                  显示全部（{items.length}）
+                </Button>
+              }
+            />
+          ) : readErrors > 0 ? (
+            <EmptyState
+              compact
+              tone="warn"
+              icon={AlertTriangle}
+              title="读取失败，暂时无法确认是否有待处理事项"
+              description="请确认本机服务运行正常后重新读取队列数据"
+              className="min-h-full"
+              action={
+                <Button size="sm" variant="secondary" onClick={() => void refreshAll()}>
+                  <RefreshCw />
+                  重新读取
+                </Button>
+              }
+            />
+          ) : blockedServices.length > 0 ? (
+            <EmptyState
+              tone="warn"
+              icon={AlertTriangle}
+              title={`暂无待确认队列，但有 ${blockedServices.length} 项运行条件受限`}
+              description={`${blockedServices.map((s) => SERVICE[s.service]).join("、")}尚未就绪，请先在设置中完成插件接入与终端连接后再进入盘中执行`}
+              className="min-h-full"
+              action={
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button asChild size="sm" variant="primary">
+                    <a href="#/plugins">
+                      前往设置接入插件
+                      <ChevronRight className="size-3" />
+                    </a>
+                  </Button>
+                  <Button asChild size="sm" variant="secondary">
+                    <a href="#/workflows">前往策略编排</a>
+                  </Button>
+                </div>
+              }
+            />
+          ) : (
+            <EmptyState
+              tone="ok"
+              icon={Check}
+              title="现在没有需要处理的事项"
+              description="新的待确认计划、结果未知原单或失败轮次会实时推送至此"
+              className="min-h-full"
+              action={
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button asChild size="sm" variant="secondary">
+                    <a href="#/workflows">
+                      前往策略编排
+                      <ChevronRight className="size-3" />
+                    </a>
+                  </Button>
+                  <Button asChild size="sm" variant="ghost">
+                    <a href="#/execution">查看原单核对</a>
+                  </Button>
+                </div>
+              }
+            />
+          )}
+        </div>
       </section>
 
-      {/* 宽屏双栏详情：仅当存在选中项或深链加载时展开右栏，空队列不再用重复运行条件表占满 400px */}
+      {/* 宽屏票据式执行详情：柔和井位底托起微浮纯白详情卡 */}
       {!compact && showDetailPane && (
-        <aside className="flex h-full w-[388px] flex-none flex-col overflow-hidden rounded-xl border bg-card">
-          {detailContent}
+        <aside className="flex h-full w-[424px] flex-none flex-col border-l border-border-soft bg-inset/60 p-4">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-surface">
+            {detailContent}
+          </div>
         </aside>
       )}
 
@@ -785,9 +894,9 @@ function QueueRow({
       aria-current={selected ? "true" : undefined}
       data-selected={selected ? "true" : undefined}
       className={cn(
-        "cursor-pointer outline-none transition-colors hover:bg-overlay/[.025] focus-visible:bg-overlay/[.04] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&>td]:h-14 [&>td]:border-b [&>td]:border-border-soft [&>td]:px-2.5 [&>td]:py-1",
-        urgent && !selected && "[&>td]:bg-destructive/[.03] [&>td:first-child]:shadow-[inset_2px_0_0_var(--destructive)]",
-        selected && "[&>td]:bg-primary/[.07] [&>td:first-child]:shadow-[inset_3px_0_0_var(--primary)]",
+        "cursor-pointer outline-none transition-colors hover:bg-overlay/[.025] focus-visible:bg-overlay/[.04] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&>td]:h-14 [&>td]:border-b [&>td]:border-border-soft [&>td]:px-3 [&>td]:py-1 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5",
+        urgent && !selected && "[&>td]:bg-destructive/[.035]",
+        selected && "[&>td]:bg-muted/80",
       )}
     >
       {cells}

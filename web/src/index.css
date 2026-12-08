@@ -2,127 +2,167 @@
 @import "tw-animate-css";
 
 /*
- * 主题：行业标准面板（canon-r2），浅色与深色两套令牌；深色由 <html class="dark"> 启用。
- * 偏好（浅色 / 深色 / 跟随系统）见 src/lib/theme.ts，首屏前由 public/theme-init.js 预先应用。
- * 状态色按 A 股习惯：买入红、卖出绿。字体只用本机字体栈，不从外网加载。最小字号 11px。
- * 组件只用语义令牌，不写死十六进制颜色或 white/black 透明叠加，保证两套主题都可读。
+ * 主题：瑞士清算白纸（Swiss Clearing Sheet），浅色与深色双套全语义令牌；深色由 <html class="dark"> 启用。
+ * 字体采用本地打包的可变 WOFF2（Geist + JetBrains Mono）配中文无衬线回退，零外网请求。
+ * 方向色按 A 股习惯：买入红、卖出绿；主操作采用高对比墨黑/纯白反色，让语义信号成为唯一高饱和色彩。
  */
+
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./assets/fonts/geist-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./assets/fonts/geist-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("./assets/fonts/jetbrains-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("./assets/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   color-scheme: light;
-  --radius: 0.5625rem;
+  --radius: 0.625rem;
 
-  /* 层次：背景 < 卡片；侧栏略深于背景，浮层为白底加阴影 */
-  --background: #f3f5f8;
-  --foreground: #111827;
-  --sidebar: #e9edf2;
-  --sidebar-foreground: #2b3340;
-  --sidebar-inset: #e0e5ec;
+  /* 层次：静谧浅灰外框 < 纯白微浮内嵌主画布 < 柔和井位与票据卡 */
+  --background: #ffffff;
+  --foreground: #09090b;
+  --sidebar: #f4f4f5;
+  --sidebar-foreground: #52525b;
+  --sidebar-inset: #e9e9ec;
   --card: #ffffff;
-  --card-foreground: #111827;
+  --card-foreground: #09090b;
   --popover: #ffffff;
-  --popover-foreground: #111827;
-  --popover-shadow: 0 8px 24px rgb(15 23 42 / 0.14);
-  --node-shadow: 0 1px 2px rgb(15 23 42 / 0.06), 0 4px 12px rgb(15 23 42 / 0.06);
-  --node-shadow-hover: 0 4px 16px rgb(15 23 42 / 0.1);
-  --panel-up-shadow: 0 -4px 20px rgb(15 23 42 / 0.05);
-  --danger-panel-shadow: 0 -4px 16px rgb(220 38 38 / 0.06);
-  --scrim: rgb(15 23 42 / 0.42);
-  --inset: #f6f8fa;
+  --popover-foreground: #09090b;
+  --inset: #fafafa;
 
-  --primary: #2563eb;
-  --primary-foreground: #ffffff;
-  --primary-edge: #1d4ed8;
-  --primary-hover: #1d4ed8;
-  --secondary: #eef1f5;
-  --secondary-foreground: #1f2937;
-  --muted: #eef1f5;
-  --muted-foreground: #4b5565;
-  --faint: #5c6677;
-  --accent: #e2e7ee;
-  --accent-foreground: #111827;
+  --surface-shadow: 0 1px 2px rgb(9 9 11 / 0.04), 0 1px 3px rgb(9 9 11 / 0.03);
+  --control-shadow: 0 1px 2px rgb(9 9 11 / 0.05);
+  --popover-shadow: 0 4px 12px rgb(9 9 11 / 0.08), 0 12px 32px rgb(9 9 11 / 0.08);
+  --node-shadow: 0 1px 2px rgb(9 9 11 / 0.05), 0 3px 10px rgb(9 9 11 / 0.05);
+  --node-shadow-hover: 0 4px 14px rgb(9 9 11 / 0.09);
+  --panel-up-shadow: 0 -2px 12px rgb(9 9 11 / 0.04);
+  --danger-panel-shadow: 0 -2px 12px rgb(220 38 38 / 0.06);
+  --scrim: rgb(9 9 11 / 0.36);
+
+  /* 主控采用克制墨黑反色，让红买绿卖与未知警示清晰浮现 */
+  --primary: #18181b;
+  --primary-foreground: #fafafa;
+  --primary-edge: #09090b;
+  --primary-hover: #27272a;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #52525b;
+  --faint: #66666e;
+  --accent: #f4f4f5;
+  --accent-foreground: #09090b;
   --destructive: #dc2626;
-  /* 悬停、表头等极淡叠加的底色，配合 /[.02]~/5 透明度使用 */
-  --overlay: #0f172a;
+  --destructive-foreground: #ffffff;
+  --overlay: #09090b;
 
-  --border: #d6dce5;
-  --border-soft: #e5e9ef;
-  --input: #c3cbd7;
-  --ring: #2563eb;
+  --border: #e4e4e7;
+  --border-soft: #f0f0f2;
+  --input: #e4e4e7;
+  --ring: #18181b;
 
-  --body: #374151;
-  --hint: #3f5a82;
-  --slot: #dbe1ea;
+  --body: #27272a;
+  --hint: #3f3f46;
+  --slot: #e4e4e7;
   --buy: #dc2626;
   --sell: #16a34a;
   --warn: #d97706;
   --ok: #16a34a;
-  --info: #1e56d9;
-  /* 状态文字：比状态底色更深，保证浅底及浅色徽标上的 AA 对比度 */
+  --info: #2563eb;
+  /* 状态文字：比状态底色更深，确保浅色微底上满足 AA 对比度 */
   --buy-fg: #c81e1e;
-  --sell-fg: #147336;
-  --warn-fg: #9a4505;
+  --sell-fg: #15803d;
+  --warn-fg: #b45309;
   --fail-fg: #b91c1c;
-  --ok-fg: #147336;
+  --ok-fg: #15803d;
 
   --syntax-function: #0369a1;
   --syntax-field: #047857;
   --syntax-parameter: #b45309;
-  --syntax-keyword: #7c3aed;
+  --syntax-keyword: #6d28d9;
   --syntax-output: #a21caf;
   --syntax-variable: #4338ca;
   --syntax-string: #4d7c0f;
   --syntax-number: #c2410c;
 
-  --scrollbar: #b9c1ce;
-  --selection: rgb(37 99 235 / 0.2);
+  --scrollbar: #d4d4d8;
+  --selection: rgb(24 24 27 / 0.14);
 }
 
 .dark {
   color-scheme: dark;
 
-  /* 层次：背景 < 侧栏 < 卡片 < 浮层；相邻层亮度差拉开，边框清晰可见 */
-  --background: #161b24;
-  --foreground: #eef1f5;
-  --sidebar: #11151c;
-  --sidebar-foreground: #d3d8e0;
-  --sidebar-inset: #0d1119;
-  --card: #1e2430;
-  --card-foreground: #eef1f5;
-  --popover: #262d3b;
-  --popover-foreground: #eef1f5;
-  --popover-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
-  --node-shadow: 0 2px 6px rgb(0 0 0 / 0.45), 0 6px 18px rgb(0 0 0 / 0.3);
-  --node-shadow-hover: 0 6px 22px rgb(0 0 0 / 0.45);
-  --panel-up-shadow: 0 -6px 24px rgb(0 0 0 / 0.28);
-  --danger-panel-shadow: 0 -6px 20px rgb(0 0 0 / 0.32);
-  --scrim: rgb(0 0 0 / 0.58);
-  --inset: #191e28;
+  /* 层次：深黑外轨 < 微抬升内嵌暗面 < 炭黑卡片与浮层 */
+  --background: #111113;
+  --foreground: #fafafa;
+  --sidebar: #09090b;
+  --sidebar-foreground: #a1a1aa;
+  --sidebar-inset: #18181b;
+  --card: #18181b;
+  --card-foreground: #fafafa;
+  --popover: #1c1c20;
+  --popover-foreground: #fafafa;
+  --inset: #141417;
 
-  --primary: #2563eb;
-  --primary-foreground: #ffffff;
-  --primary-edge: #3b82f6;
-  --primary-hover: #1d4ed8;
-  --secondary: #283041;
-  --secondary-foreground: #dde2ea;
-  --muted: #232a37;
-  --muted-foreground: #a7b0bf;
-  --faint: #8e98aa;
-  --accent: #2a3346;
-  --accent-foreground: #ffffff;
+  --surface-shadow: 0 1px 2px rgb(0 0 0 / 0.38), 0 0 0 1px rgb(255 255 255 / 0.04);
+  --control-shadow: 0 1px 2px rgb(0 0 0 / 0.28);
+  --popover-shadow: 0 8px 28px rgb(0 0 0 / 0.55);
+  --node-shadow: 0 2px 6px rgb(0 0 0 / 0.45), 0 6px 18px rgb(0 0 0 / 0.3);
+  --node-shadow-hover: 0 6px 22px rgb(0 0 0 / 0.48);
+  --panel-up-shadow: 0 -4px 20px rgb(0 0 0 / 0.32);
+  --danger-panel-shadow: 0 -4px 18px rgb(0 0 0 / 0.36);
+  --scrim: rgb(0 0 0 / 0.62);
+
+  --primary: #fafafa;
+  --primary-foreground: #09090b;
+  --primary-edge: #e4e4e7;
+  --primary-hover: #e4e4e7;
+  --secondary: #27272a;
+  --secondary-foreground: #fafafa;
+  --muted: #222226;
+  --muted-foreground: #a1a1aa;
+  --faint: #8e8e98;
+  --accent: #27272a;
+  --accent-foreground: #fafafa;
   --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
   --overlay: #ffffff;
 
-  --border: #323b4c;
-  --border-soft: #2a3241;
-  --input: #414c61;
-  --ring: #3b82f6;
+  --border: #27272a;
+  --border-soft: #1f1f23;
+  --input: #323238;
+  --ring: #d4d4d8;
 
-  --body: #d6dbe3;
-  --hint: #8fa6c9;
-  --slot: #232b39;
+  --body: #e4e4e7;
+  --hint: #a1a1aa;
+  --slot: #27272a;
   --buy: #ef4444;
   --sell: #22c55e;
   --warn: #f59e0b;
@@ -143,12 +183,12 @@
   --syntax-string: #bef264;
   --syntax-number: #fdba74;
 
-  --scrollbar: #4a556b;
-  --selection: rgb(59 130 246 / 0.35);
+  --scrollbar: #3f3f46;
+  --selection: rgb(250 250 250 / 0.22);
 }
 
 @theme inline {
-  --font-sans: Inter, "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  --font-sans: "Geist", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
 
   --color-background: var(--background);
@@ -174,6 +214,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-overlay: var(--overlay);
   --color-border: var(--border);
   --color-border-soft: var(--border-soft);
@@ -201,6 +242,8 @@
   --color-syntax-string: var(--syntax-string);
   --color-syntax-number: var(--syntax-number);
 
+  --shadow-surface: var(--surface-shadow);
+  --shadow-control: var(--control-shadow);
   --shadow-popover: var(--popover-shadow);
   --shadow-node: var(--node-shadow);
   --shadow-node-hover: var(--node-shadow-hover);
@@ -226,8 +269,10 @@
     height: 100%;
   }
   body {
-    @apply bg-background text-foreground font-sans text-[0.8125rem] leading-normal antialiased;
+    @apply bg-sidebar text-foreground font-sans text-[0.8125rem] leading-normal antialiased;
     font-variant-numeric: tabular-nums;
+    caret-color: var(--foreground);
+    text-underline-offset: 3px;
   }
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]) {

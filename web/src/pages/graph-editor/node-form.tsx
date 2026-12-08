@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  ArrowUpRight,
   ChevronRight,
   Clock,
   Layers,
@@ -1072,7 +1073,7 @@ function FilterForm({
                   {cond.use.outputs.map((name) => (
                     <div
                       key={`${cond.use.formula_id}:${name}`}
-                      className="flex flex-col gap-2 rounded-lg border border-border-soft border-l-2 border-l-primary/55 bg-inset/45 p-2.5"
+                      className="flex flex-col gap-2 rounded-lg border border-border bg-inset/60 p-2.5"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-xs font-semibold text-foreground">{name}</span>
@@ -1377,7 +1378,20 @@ function FormulaPicker({
           multiOut && !multiple && "grid-cols-[minmax(0,1fr)_minmax(0,0.75fr)]",
         )}
       >
-        <Field label="公式">
+        <Field
+          label="公式"
+          aside={
+            def && (
+              <a
+                href={`#/formulas/${encodeURIComponent(def.formula_id)}`}
+                className="inline-flex items-center gap-0.5 font-normal text-info hover:underline"
+              >
+                打开公式
+                <ArrowUpRight className="size-3" />
+              </a>
+            )
+          }
+        >
           <Select
             ariaLabel="公式"
             value={use.formula_id}

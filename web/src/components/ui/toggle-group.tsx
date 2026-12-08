@@ -13,7 +13,7 @@ export function ToggleGroup({
 }: ComponentProps<typeof ToggleGroupPrimitive.Root>) {
   return (
     <ToggleGroupPrimitive.Root
-      className={cn("inline-flex items-center gap-0.5 rounded-lg bg-overlay/[.05] p-0.5", className)}
+      className={cn("inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5", className)}
       {...props}
     />
   );
@@ -26,7 +26,7 @@ export function ToggleGroupItem({
   return (
     <ToggleGroupPrimitive.Item
       className={cn(
-        "inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-2xs text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 data-[state=on]:bg-card data-[state=on]:font-medium data-[state=on]:text-foreground data-[state=on]:ring-1 data-[state=on]:ring-border-soft",
+        "inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-2xs text-muted-foreground transition-[color,background-color,box-shadow] duration-150 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 data-[state=on]:bg-card data-[state=on]:font-medium data-[state=on]:text-foreground data-[state=on]:shadow-control",
         className,
       )}
       {...props}

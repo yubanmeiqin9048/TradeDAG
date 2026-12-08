@@ -33,9 +33,11 @@ import { UnitConfigDialog, UnitDetail } from "./units/unit-detail";
 export function UnitsPage({
   tab = "units",
   unitId,
+  embedded = false,
 }: {
   tab?: UnitsTab;
   unitId?: string;
+  embedded?: boolean;
 } = {}) {
   const units = usePoll((s) => api.units({ limit: 200 }, s), [], ACCOUNT_CHANGES);
   const account = usePoll((s) => api.account(s), [], ACCOUNT_CHANGES);
@@ -106,69 +108,69 @@ export function UnitsPage({
         onRefreshed={() => void units.refresh()}
       />
 
-      {/* 顶层二级视图导航：解耦交易单元与全局账户级设置 */}
-      <div
-        role="toolbar"
-        aria-label="交易单元与账户视图切换"
-        className="flex flex-none flex-wrap items-center gap-2"
-      >
-        <button
-          type="button"
-          aria-pressed={activeTab === "units"}
-          onClick={() => switchTab("units")}
-          className={cn(
-            "inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.98]",
-            activeTab === "units"
-              ? "border-primary/45 bg-primary/10 text-foreground ring-1 ring-primary/20"
-              : "border-border bg-card text-muted-foreground hover:text-foreground",
-          )}
+      {/* 顶层二级视图导航：嵌入 Shell 时由顶栏统一承载，独立渲染时保留切换条 */}
+      {!embedded && (
+        <div
+          role="toolbar"
+          aria-label="交易单元与账户视图切换"
+          className="flex flex-none flex-wrap items-center gap-1.5 rounded-lg bg-muted p-0.5 self-start"
         >
-          <Layers className={cn("size-3.5", activeTab === "units" ? "text-info" : "text-faint")} />
-          <span>交易单元</span>
-          <span className="rounded bg-overlay/[.06] px-1.5 py-px font-mono text-2xs text-muted-foreground">
-            {visible.length}
-          </span>
-          {blockedCount > 0 && <Badge tone="warn">{blockedCount} 受阻</Badge>}
-        </button>
+          <button
+            type="button"
+            aria-pressed={activeTab === "units"}
+            onClick={() => switchTab("units")}
+            className={cn(
+              "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-[color,background-color,box-shadow] duration-150",
+              activeTab === "units"
+                ? "bg-card text-foreground shadow-control"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Layers className="size-3.5" />
+            <span>交易单元</span>
+            <span className="font-mono text-2xs text-muted-foreground">{visible.length}</span>
+            {blockedCount > 0 && <Badge tone="warn">{blockedCount} 受阻</Badge>}
+          </button>
 
-        <button
-          type="button"
-          aria-pressed={viewingUnassigned}
-          onClick={() => switchTab("unassigned")}
-          className={cn(
-            "inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.98]",
-            viewingUnassigned
-              ? "border-primary/45 bg-primary/10 text-foreground ring-1 ring-primary/20"
-              : "border-border bg-card text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <Wallet className={cn("size-3.5", viewingUnassigned ? "text-info" : "text-faint")} />
-          <span>未分配资产与人工成交</span>
-          {!!ua?.differences.length && <Badge tone="warn">待核对</Badge>}
-        </button>
+          <button
+            type="button"
+            aria-pressed={viewingUnassigned}
+            onClick={() => switchTab("unassigned")}
+            className={cn(
+              "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-[color,background-color,box-shadow] duration-150",
+              viewingUnassigned
+                ? "bg-card text-foreground shadow-control"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Wallet className="size-3.5" />
+            <span>未分配资产与人工成交</span>
+            {!!ua?.differences.length && <Badge tone="warn">待核对</Badge>}
+          </button>
 
-        <button
-          type="button"
-          aria-pressed={viewingFee}
-          onClick={() => switchTab("fee-rule")}
-          className={cn(
-            "inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.98]",
-            viewingFee
-              ? "border-primary/45 bg-primary/10 text-foreground ring-1 ring-primary/20"
-              : "border-border bg-card text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <Receipt className={cn("size-3.5", viewingFee ? "text-info" : "text-faint")} />
-          <span>A 股交易费用</span>
-          {feeMissing ? (
-            <Badge tone="warn">未配置</Badge>
-          ) : fee.data ? (
-            <span className="font-mono text-2xs text-faint">
-              佣金 {fee.data.commission_rate} · 最低 {fee.data.minimum_commission} 元
-            </span>
-          ) : null}
-        </button>
-      </div>
+          <button
+            type="button"
+            aria-pressed={viewingFee}
+            onClick={() => switchTab("fee-rule")}
+            className={cn(
+              "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-[color,background-color,box-shadow] duration-150",
+              viewingFee
+                ? "bg-card text-foreground shadow-control"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Receipt className="size-3.5" />
+            <span>A 股交易费用</span>
+            {feeMissing ? (
+              <Badge tone="warn">未配置</Badge>
+            ) : fee.data ? (
+              <span className="font-mono text-2xs text-faint">
+                佣金 {fee.data.commission_rate} · 最低 {fee.data.minimum_commission} 元
+              </span>
+            ) : null}
+          </button>
+        </div>
+      )}
 
       {viewingUnassigned ? (
         <section className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-0.5">
@@ -312,7 +314,7 @@ export function UnitsPage({
                           aria-current={active || undefined}
                           className={cn(
                             "group block w-full border-b border-border-soft px-4 py-3 text-left transition-colors hover:bg-overlay/[.025]",
-                            active && "bg-primary/8 shadow-[inset_3px_0_0_var(--primary)]",
+                            active && "bg-muted/85",
                             u.archived && "opacity-75",
                           )}
                         >
@@ -376,11 +378,10 @@ export function UnitsPage({
                 <EmptyState
                   compact
                   icon={Layers}
-                  tone="primary"
                   title="尚无交易单元"
                   description="创建交易单元并归属资金后，工作流即可独立核算仓位"
                   action={
-                    <Button size="sm" variant="primary" onClick={() => setCreateOpen(true)}>
+                    <Button size="sm" variant="secondary" onClick={() => setCreateOpen(true)}>
                       <Plus />
                       创建单元
                     </Button>

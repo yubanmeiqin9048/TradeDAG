@@ -357,7 +357,7 @@ function WorkflowSwitcher({
           aria-label="切换工作流"
           className="-ml-1.5 flex min-w-0 items-center gap-2 rounded-lg py-1 pr-2 pl-1.5 transition-colors hover:bg-overlay/[.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
-          <span className="grid size-7 flex-none place-items-center rounded-lg border border-primary/25 bg-primary/10 text-info">
+          <span className="grid size-7 flex-none place-items-center rounded-lg bg-muted text-foreground">
             <WorkflowIcon className="size-3.5" />
           </span>
           <span className="max-w-[190px] truncate text-sm font-semibold">{current?.name ?? "工作流"}</span>
@@ -410,7 +410,7 @@ function WorkflowSwitcher({
                   }}
                   className={cn(
                     "flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-overlay/[.04]",
-                    on && "bg-primary/[.06]",
+                    on && "bg-muted/80",
                     w.archived && "opacity-60",
                   )}
                 >
@@ -693,7 +693,7 @@ function WorkflowStudio({
   };
 
   const topBar = (
-    <header className="flex h-[52px] flex-none items-center gap-2 border-b bg-card px-4">
+    <header className="flex h-[48px] flex-none items-center gap-2 border-b border-border-soft bg-background px-4">
       <div className="flex min-w-0 items-center gap-2">
         {switcher}
         <Badge tone={schedTone} dot>{sched}</Badge>
@@ -2275,7 +2275,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                 }
                 className={cn(
                   "group cursor-pointer border-b border-border-soft transition-colors hover:bg-overlay/[.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&>td]:h-11 [&>td]:px-4",
-                  on && "bg-primary/[.06] shadow-[inset_3px_0_0_var(--primary)]",
+                  on && "bg-muted/85",
                 )}
               >
                 <td>

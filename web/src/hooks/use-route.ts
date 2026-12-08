@@ -1,8 +1,10 @@
 /**
- * 全站统一类型化 Hash 路由：
- * - 6 个一级工作区：pending / workflows / formulas / units / execution / plugins
- * - 完整解析各页面的二级切页与资源深链，消除页面私有 hashchange 监听与解析漂移
- * - 兼容旧版 `#/system` 书签与深链，自动落到「插件与系统」的数据备份切页
+ * 全站统一类型化 Hash 路由（任务导向 3 工作区 + 底部设置）：
+ * - 盘中执行（desk）：pending（含计划深链）
+ * - 策略编排（strategy）：workflows / formulas
+ * - 账户账本（ledger）：units（单元与未分配资产） / execution（原单与核对）
+ * - 设置（settings）：plugins（插件与终端、交易费率、数据备份）
+ * 完整保留所有旧版 Hash 深链（含 `#/system`、`#/units/fee-rule`），刷新与跳转零破坏。
  */
 import { useSyncExternalStore } from "react";
 
@@ -11,11 +13,13 @@ export { navigateHash } from "@/lib/navigation";
 
 export const ROUTES = ["pending", "workflows", "formulas", "units", "execution", "plugins"] as const;
 export type Route = (typeof ROUTES)[number];
-export type PluginsTab = "plugins" | "backups";
+export type WorkspaceId = "desk" | "strategy" | "ledger" | "settings";
+export type PluginsTab = "plugins" | "fee-rule" | "backups";
 export type UnitsTab = "units" | "unassigned" | "fee-rule";
 
 export interface ParsedRoute {
   route: Route;
+  workspace: WorkspaceId;
   planId?: string;
   workflowId?: string;
   runId?: string;
@@ -26,6 +30,21 @@ export interface ParsedRoute {
   orderId?: string;
   pluginsTab: PluginsTab;
   pluginId?: string;
+}
+
+export function workspaceOf(route: Route): WorkspaceId {
+  switch (route) {
+    case "pending":
+      return "desk";
+    case "workflows":
+    case "formulas":
+      return "strategy";
+    case "units":
+    case "execution":
+      return "ledger";
+    case "plugins":
+      return "settings";
+  }
 }
 
 function decodeSegment(raw: string | undefined): string | undefined {
@@ -46,22 +65,31 @@ export function parseRoute(hash: string): ParsedRoute {
 
   const base: ParsedRoute = {
     route: "pending",
+    workspace: "desk",
     workflowEdit: false,
     unitsTab: "units",
     pluginsTab: "plugins",
   };
 
-  if (head === "system") {
-    return { ...base, route: "plugins", pluginsTab: "backups" };
+  if (head === "system" || head === "settings") {
+    const tab: PluginsTab =
+      head === "system" || s1 === "backups"
+        ? "backups"
+        : s1 === "fee-rule"
+          ? "fee-rule"
+          : "plugins";
+    return { ...base, route: "plugins", workspace: "settings", pluginsTab: tab };
   }
 
   const route: Route = (ROUTES as readonly string[]).includes(head ?? "") ? (head as Route) : "pending";
+  const workspace = workspaceOf(route);
 
   switch (route) {
     case "pending":
       return {
         ...base,
         route,
+        workspace,
         planId: s1 === "plans" ? decodeSegment(s2) : undefined,
       };
     case "workflows": {
@@ -69,6 +97,7 @@ export function parseRoute(hash: string): ParsedRoute {
       return {
         ...base,
         route,
+        workspace,
         workflowId,
         runId: workflowId && s2 === "runs" ? decodeSegment(s3) : undefined,
         workflowEdit: Boolean(workflowId && s2 === "edit"),
@@ -78,18 +107,20 @@ export function parseRoute(hash: string): ParsedRoute {
       return {
         ...base,
         route,
+        workspace,
         formulaId: decodeSegment(s1),
       };
     case "units": {
       if (s1 === "unassigned") {
-        return { ...base, route, unitsTab: "unassigned" };
+        return { ...base, route, workspace, unitsTab: "unassigned" };
       }
       if (s1 === "fee-rule") {
-        return { ...base, route, unitsTab: "fee-rule" };
+        return { ...base, route: "plugins", workspace: "settings", pluginsTab: "fee-rule" };
       }
       return {
         ...base,
         route,
+        workspace,
         unitsTab: "units",
         unitId: decodeSegment(s1),
       };
@@ -98,16 +129,21 @@ export function parseRoute(hash: string): ParsedRoute {
       return {
         ...base,
         route,
+        workspace,
         orderId: s1 === "orders" ? decodeSegment(s2) : undefined,
       };
     case "plugins": {
       if (s1 === "backups") {
-        return { ...base, route, pluginsTab: "backups" };
+        return { ...base, route, workspace, pluginsTab: "backups" };
+      }
+      if (s1 === "fee-rule") {
+        return { ...base, route, workspace, pluginsTab: "fee-rule" };
       }
       const pluginId = s1 === "items" ? decodeSegment(s2) : decodeSegment(s1);
       return {
         ...base,
         route,
+        workspace,
         pluginsTab: "plugins",
         pluginId,
       };

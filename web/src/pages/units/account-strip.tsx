@@ -82,7 +82,7 @@ export function AccountStrip({
       <div className="grid grid-cols-1 divide-y divide-border-soft xl:grid-cols-[1.15fr_1.35fr] xl:divide-x xl:divide-y-0">
         {/* 第一组：交易决策口径（本地推算与未分配池） */}
         <div className="flex flex-col">
-          <div className="flex items-center justify-between border-b border-border-soft bg-primary/[.03] px-3.5 py-1.5 text-2xs">
+          <div className="flex items-center justify-between border-b border-border-soft bg-inset px-3.5 py-1.5 text-2xs">
             <span className="font-semibold text-body">交易决策口径（本地推算）</span>
             {basis ? (
               <span className="inline-flex items-center gap-1 text-faint">
@@ -177,7 +177,7 @@ export function AccountStrip({
               onClick={onViewUnassigned}
               className={cn(
                 "min-w-0 text-left transition-colors hover:bg-overlay/[.025]",
-                viewingUnassigned && "bg-primary/6",
+                viewingUnassigned && "bg-muted/70",
               )}
             >
               <Figure
@@ -193,7 +193,7 @@ export function AccountStrip({
               onClick={onViewUnassigned}
               className={cn(
                 "min-w-0 text-left transition-colors hover:bg-overlay/[.025]",
-                viewingUnassigned && "bg-primary/6",
+                viewingUnassigned && "bg-muted/70",
               )}
             >
               <Figure

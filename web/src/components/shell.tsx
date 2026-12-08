@@ -1,25 +1,23 @@
 /**
- * 应用外壳：
- * - 左侧可折叠导航栏（支持展开态与 56px 纯图标轨，适配「左工作台 + 右券商终端」半屏并排盯盘）；
- * - 6 项一级导航（插件接入、终端会话与数据备份统一收归「插件与系统」）；
- * - 顶栏收口全站唯一的「运行与实时连接诊断」胶囊（融合 SSE 实时连接态与被动观测服务状态，移除重复的日历项与伪探测按钮）。
+ * 应用外壳（瑞士清算白纸体系）：
+ * - 浅灰静谧侧栏收口 3 个任务工作区（盘中执行 / 策略编排 / 账户账本）与底部固定「设置」入口，支持折叠为 56px 纯图标轨适配半屏盯盘；
+ * - 右侧为微浮圆角纯白内嵌画布，顶栏内嵌当前工作区子切页、交易时段徽标、全站唯一「运行与实时连接诊断」胶囊与北京时间。
  */
 import {
   Activity,
   AlertTriangle,
   ArrowUpRight,
   Inbox,
-  Layers,
-  ListChecks,
+  Menu,
   Monitor,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  Puzzle,
   Radio,
-  Sigma,
+  Settings2,
   Sun,
   TrendingUp,
+  Wallet,
   WifiOff,
   Workflow,
   type LucideIcon,
@@ -29,17 +27,18 @@ import { useState, type ReactNode } from "react";
 import { api, type ServiceStatus } from "@/api/resources";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { Badge } from "@/components/ui/badge";
-import { StatusDot } from "@/components/ui/status-dot";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { Separator } from "@/components/ui/separator";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Tip } from "@/components/ui/tooltip";
 import { useLive } from "@/hooks/use-live";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useNow } from "@/hooks/use-now";
 import { usePoll, type Poll } from "@/hooks/use-poll";
-import type { Route } from "@/hooks/use-route";
+import { workspaceOf, type Route, type WorkspaceId } from "@/hooks/use-route";
 import { useWorkbenchStatus } from "@/hooks/use-status";
 import { useTheme } from "@/hooks/use-theme";
 import { beijingDateTime, beijingSeconds, beijingTime } from "@/lib/format";
@@ -48,21 +47,40 @@ import { describeCapabilityService } from "@/lib/plugins";
 import type { ThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
-export const NAV: { id: Route; label: string; icon: LucideIcon }[] = [
-  { id: "pending", label: "待处理", icon: Inbox },
-  { id: "workflows", label: "工作流", icon: Workflow },
-  { id: "formulas", label: "公式库", icon: Sigma },
-  { id: "units", label: "交易单元", icon: Layers },
-  { id: "execution", label: "执行与核对", icon: ListChecks },
-  { id: "plugins", label: "插件与系统", icon: Puzzle },
+export interface NavItem {
+  id: WorkspaceId;
+  route: Route;
+  href: string;
+  label: string;
+  icon: LucideIcon;
+}
+
+export const NAV: NavItem[] = [
+  { id: "desk", route: "pending", href: "#/pending", label: "盘中执行", icon: Inbox },
+  { id: "strategy", route: "workflows", href: "#/workflows", label: "策略编排", icon: Workflow },
+  { id: "ledger", route: "units", href: "#/units", label: "账户账本", icon: Wallet },
 ];
+
+export const SETTINGS_NAV: NavItem = {
+  id: "settings",
+  route: "plugins",
+  href: "#/plugins",
+  label: "设置",
+  icon: Settings2,
+};
+
+const WORKSPACE_TITLE: Record<WorkspaceId, string> = {
+  desk: "盘中执行",
+  strategy: "策略编排",
+  ledger: "账户账本",
+  settings: "设置",
+};
 
 const SIDEBAR_STORAGE_KEY = "workbench.sidebar.collapsed";
 
 const DATE = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
-  year: "numeric",
-  month: "long",
+  month: "numeric",
   day: "numeric",
   weekday: "short",
 });
@@ -95,7 +113,7 @@ function serviceTargetLink(service: ServiceStatus["service"]): { route: Route; h
   if (service === "reconciliation") {
     return { route: "units", href: "#/units", label: "前往账户核对" };
   }
-  return { route: "workflows", href: "#/workflows", label: "前往工作流" };
+  return { route: "workflows", href: "#/workflows", label: "前往策略编排" };
 }
 
 function readStoredCollapsed(): boolean | null {
@@ -109,12 +127,29 @@ function readStoredCollapsed(): boolean | null {
   return null;
 }
 
-export function Shell({ route, children }: { route: Route; children: ReactNode }) {
+export interface WorkspaceTab {
+  id: string;
+  label: string;
+  href: string;
+  active: boolean;
+}
+
+export function Shell({
+  route,
+  tabs,
+  children,
+}: {
+  route: Route;
+  tabs?: WorkspaceTab[];
+  children: ReactNode;
+}) {
   const now = useNow();
   const theme = useTheme();
   const status = useWorkbenchStatus();
+  const mobile = useMediaQuery("(max-width: 639px)");
   const narrow = useMediaQuery("(max-width: 1080px)");
   const [manualCollapsed, setManualCollapsed] = useState<boolean | null>(readStoredCollapsed);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const collapsed = manualCollapsed ?? narrow;
 
   const toggleSidebar = () => {
@@ -131,146 +166,234 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
     topics: ["plans"],
   });
 
+  const workspace = workspaceOf(route);
   const calendar = status.data?.find((s) => s.service === "calendar");
   const tradeDay = calendar?.state === "open" ? true : calendar?.state === "closed" ? false : undefined;
   const [sessionLabel, sessionTone] = session(beijingSeconds(new Date(now)), tradeDay);
-  const title = NAV.find((n) => n.id === route)?.label;
+  const title = WORKSPACE_TITLE[workspace];
   const ThemeIcon = THEME_ICON[theme.preference];
 
-  return (
-    <div className="flex h-full min-w-0">
-      <aside
-        aria-label="主导航侧栏"
-        data-collapsed={collapsed ? "true" : undefined}
+  const renderNavItem = (item: NavItem, count?: number, forceExpanded = false) => {
+    const Icon = item.icon;
+    const on = workspace === item.id;
+    const isCollapsed = collapsed && !forceExpanded;
+    const link = (
+      <a
+        key={item.id}
+        href={item.href}
+        onClick={() => {
+          if (forceExpanded) setMobileNavOpen(false);
+        }}
+        aria-current={on ? "page" : undefined}
+        aria-label={isCollapsed ? (count ? `${item.label}（${count}）` : item.label) : undefined}
         className={cn(
-          "flex flex-none flex-col border-r bg-sidebar py-3.5 transition-[width,padding] duration-150",
-          collapsed ? "w-[56px] items-center px-2" : "w-[204px] px-3",
+          "relative flex h-9 items-center rounded-lg text-[13px] transition-[color,background-color,box-shadow,transform] duration-150 active:scale-[0.985]",
+          isCollapsed ? "size-9 justify-center px-0" : "gap-2.5 px-2.5",
+          on
+            ? "bg-card font-medium text-foreground shadow-control ring-1 ring-border/70"
+            : "text-sidebar-foreground hover:bg-overlay/[.045] hover:text-foreground",
         )}
       >
-        <div
+        <Icon
+          className={cn("size-[15px] flex-none", on ? "text-foreground" : "text-muted-foreground")}
+          strokeWidth={on ? 2 : 1.75}
+        />
+        {!isCollapsed && <span className="truncate">{item.label}</span>}
+        {!!count && !isCollapsed && (
+          <span className="ml-auto inline-grid h-[18px] min-w-[20px] place-items-center rounded-full bg-destructive/12 px-1.5 font-mono text-2xs font-semibold text-fail-fg">
+            {count}
+          </span>
+        )}
+        {!!count && isCollapsed && (
+          <span
+            aria-hidden
+            className="absolute top-1 right-1 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-destructive px-0.5 font-mono text-[10px] leading-none font-semibold text-destructive-foreground"
+          >
+            {count > 9 ? "9+" : count}
+          </span>
+        )}
+      </a>
+    );
+    return isCollapsed ? (
+      <Tip key={item.id} side="right" content={count ? `${item.label}（${count} 项待确认）` : item.label}>
+        {link}
+      </Tip>
+    ) : (
+      link
+    );
+  };
+
+  return (
+    <div className="flex h-full min-w-0 bg-sidebar">
+      {!mobile && (
+        <aside
+          aria-label="主导航侧栏"
+          data-collapsed={collapsed ? "true" : undefined}
           className={cn(
-            "flex w-full items-center",
-            collapsed ? "flex-col gap-2" : "justify-between gap-2 px-1",
+            "flex flex-none flex-col py-3 transition-[width,padding] duration-150",
+            collapsed ? "w-[56px] items-center px-2" : "w-[220px] px-3",
           )}
         >
-          <div className="flex min-w-0 items-center gap-2">
-            <div className="grid size-[30px] flex-none place-items-center rounded-lg border border-primary/30 bg-primary/15 text-info">
-              <TrendingUp className="size-4" />
-            </div>
-            {!collapsed && (
-              <div className="min-w-0">
-                <b className="block truncate text-[12.5px] leading-tight font-semibold">本机交易工作台</b>
-                <span className="block truncate text-2xs text-faint">A 股 · 单账户</span>
-              </div>
+          <div
+            className={cn(
+              "flex w-full items-center",
+              collapsed ? "flex-col gap-2" : "justify-between gap-2 px-1.5 py-0.5",
             )}
-          </div>
-          <Tip side="right" content={collapsed ? "展开导航侧栏" : "收起侧栏（适配半屏并排）"}>
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label={collapsed ? "展开导航侧栏" : "收起导航侧栏"}
-              onClick={toggleSidebar}
-              className="size-7 flex-none border-transparent text-faint hover:border-border hover:text-foreground"
-            >
-              {collapsed ? <PanelLeftOpen className="size-3.5" /> : <PanelLeftClose className="size-3.5" />}
-            </Button>
-          </Tip>
-        </div>
-
-        <nav
-          aria-label="工作台导航"
-          className={cn("mt-5 flex w-full flex-col gap-1", collapsed && "items-center")}
-        >
-          {NAV.map(({ id, label, icon: Icon }) => {
-            const on = id === route;
-            const count = id === "pending" ? pending.data?.total : undefined;
-            const link = (
-              <a
-                key={id}
-                href={`#/${id}`}
-                aria-current={on ? "page" : undefined}
-                aria-label={collapsed ? (count ? `${label}（${count}）` : label) : undefined}
-                className={cn(
-                  "relative flex h-[34px] items-center rounded-md text-xs text-sidebar-foreground transition-[color,background-color,transform] duration-100 hover:bg-overlay/[.04] hover:text-foreground active:scale-[0.98]",
-                  collapsed ? "size-9 justify-center px-0" : "gap-2.5 px-2.5",
-                  on && "bg-primary/12 font-medium text-foreground ring-1 ring-primary/20 ring-inset",
-                )}
-              >
-                <Icon className={cn("size-[15px] flex-none text-muted-foreground", on && "text-info")} strokeWidth={1.75} />
-                {!collapsed && <span className="truncate">{label}</span>}
-                {!!count && !collapsed && (
-                  <span className="ml-auto grid h-[17px] min-w-[18px] place-items-center rounded-[5px] bg-warn/15 px-1.5 font-mono text-2xs font-semibold text-warn-fg">
-                    {count}
-                  </span>
-                )}
-                {!!count && collapsed && (
-                  <span
-                    aria-hidden
-                    className="absolute top-1 right-1 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-warn px-0.5 font-mono text-[10px] leading-none font-bold text-primary-foreground"
-                  >
-                    {count > 9 ? "9+" : count}
-                  </span>
-                )}
-              </a>
-            );
-            return collapsed ? (
-              <Tip key={id} side="right" content={count ? `${label}（${count} 项待确认）` : label}>
-                {link}
-              </Tip>
-            ) : (
-              link
-            );
-          })}
-        </nav>
-
-        <div className={cn("mt-auto w-full pt-3", collapsed && "flex flex-col items-center")}>
-          {collapsed ? (
-            <Tip
-              side="right"
-              content={`主题：${THEME_LABEL[theme.preference]}（点击切换）`}
-            >
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="grid size-7 flex-none place-items-center rounded-lg bg-primary text-primary-foreground shadow-control">
+                <TrendingUp className="size-3.5" strokeWidth={2.2} />
+              </div>
+              {!collapsed && (
+                <div className="min-w-0">
+                  <b className="block truncate text-[13px] leading-tight font-semibold tracking-[-0.01em] text-foreground">
+                    本机交易工作台
+                  </b>
+                  <span className="block truncate text-2xs text-faint">A 股 · 单账户</span>
+                </div>
+              )}
+            </div>
+            <Tip side="right" content={collapsed ? "展开导航侧栏" : "收起侧栏（适配半屏并排）"}>
               <Button
                 size="icon"
                 variant="ghost"
-                aria-label={`切换主题（当前${THEME_LABEL[theme.preference]}）`}
-                onClick={() => {
-                  const idx = THEME_CYCLE.indexOf(theme.preference);
-                  theme.setPreference(THEME_CYCLE[(idx + 1) % THEME_CYCLE.length]);
-                }}
-                className="size-8 border-transparent"
+                aria-label={collapsed ? "展开导航侧栏" : "收起导航侧栏"}
+                onClick={toggleSidebar}
+                className="size-7 flex-none text-faint hover:bg-overlay/[.06] hover:text-foreground"
               >
-                <ThemeIcon className="size-3.5" />
+                {collapsed ? <PanelLeftOpen className="size-3.5" /> : <PanelLeftClose className="size-3.5" />}
               </Button>
             </Tip>
-          ) : (
-            <ThemeSwitch value={theme.preference} onChange={theme.setPreference} />
+          </div>
+
+          <nav
+            aria-label="工作台导航"
+            className={cn("mt-5 flex w-full flex-col gap-1", collapsed && "items-center")}
+          >
+            {NAV.map((item) => renderNavItem(item, item.id === "desk" ? pending.data?.total : undefined))}
+          </nav>
+
+          <div
+            className={cn(
+              "mt-auto flex w-full flex-col gap-2 border-t border-border/70 pt-3",
+              collapsed && "items-center",
+            )}
+          >
+            {renderNavItem(SETTINGS_NAV)}
+            {collapsed ? (
+              <Tip side="right" content={`主题：${THEME_LABEL[theme.preference]}（点击切换）`}>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label={`切换主题（当前${THEME_LABEL[theme.preference]}）`}
+                  onClick={() => {
+                    const idx = THEME_CYCLE.indexOf(theme.preference);
+                    theme.setPreference(THEME_CYCLE[(idx + 1) % THEME_CYCLE.length]);
+                  }}
+                  className="size-8"
+                >
+                  <ThemeIcon className="size-3.5" />
+                </Button>
+              </Tip>
+            ) : (
+              <ThemeSwitch value={theme.preference} onChange={theme.setPreference} />
+            )}
+          </div>
+        </aside>
+      )}
+
+      {mobile && (
+        <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+          <SheetContent className="right-auto left-0 flex w-[252px] flex-col border-r border-l-0 bg-sidebar p-3 data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left">
+            <SheetHeader className="border-b border-border/70 px-1.5 pt-1 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="grid size-7 flex-none place-items-center rounded-lg bg-primary text-primary-foreground shadow-control">
+                  <TrendingUp className="size-3.5" strokeWidth={2.2} />
+                </div>
+                <div className="min-w-0">
+                  <SheetTitle className="truncate text-[13px] leading-tight">本机交易工作台</SheetTitle>
+                  <SheetDescription className="mt-0 truncate">A 股 · 单账户</SheetDescription>
+                </div>
+              </div>
+            </SheetHeader>
+            <nav aria-label="工作台导航" className="mt-4 flex flex-col gap-1">
+              {NAV.map((item) => renderNavItem(item, item.id === "desk" ? pending.data?.total : undefined, true))}
+            </nav>
+            <div className="mt-auto flex flex-col gap-2 border-t border-border/70 pt-3">
+              {renderNavItem(SETTINGS_NAV, undefined, true)}
+              <ThemeSwitch value={theme.preference} onChange={theme.setPreference} />
+            </div>
+          </SheetContent>
+        </Sheet>
+      )}
+
+      <div className={cn("flex min-w-0 flex-1 flex-col", narrow ? "p-0" : "py-2 pr-2 pl-0")}>
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 flex-col overflow-hidden bg-background",
+            mobile
+              ? "border-0"
+              : narrow
+                ? "border-l border-border"
+                : "rounded-xl border border-border shadow-surface",
           )}
+        >
+          <header className="flex h-[52px] flex-none items-center gap-2 border-b border-border-soft bg-background px-3 sm:gap-3 sm:px-5">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+              {mobile && (
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="打开导航菜单"
+                  onClick={() => setMobileNavOpen(true)}
+                  className="-ml-1 size-8 flex-none text-foreground"
+                >
+                  <Menu className="size-4" />
+                </Button>
+              )}
+              <h1 className="shrink-0 text-[17px] font-semibold tracking-[-0.02em] text-foreground">
+                {title}
+              </h1>
+              {tabs && tabs.length > 0 && (
+                <nav
+                  aria-label={`${title}子视图`}
+                  className="inline-flex items-center gap-0.5 overflow-x-auto rounded-lg bg-muted p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  {tabs.map((tab) => (
+                    <a
+                      key={tab.id}
+                      href={tab.href}
+                      aria-current={tab.active ? "page" : undefined}
+                      className={cn(
+                        "inline-flex h-6 items-center rounded-md px-2.5 text-xs whitespace-nowrap transition-[color,background-color,box-shadow] duration-150",
+                        tab.active
+                          ? "bg-card font-medium text-foreground shadow-control"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {tab.label}
+                    </a>
+                  ))}
+                </nav>
+              )}
+              <Badge tone={sessionTone} dot className="inline-flex">
+                {sessionLabel}
+              </Badge>
+            </div>
+
+            <div className="ml-auto flex flex-none items-center gap-2 whitespace-nowrap sm:gap-3">
+              <SystemPulse status={status} route={route} compact={mobile} />
+              <Separator orientation="vertical" className="hidden h-3.5 md:block" />
+              <span className="hidden text-2xs text-faint lg:inline">{DATE.format(now)}</span>
+              <span className="flex items-baseline gap-1.5">
+                <b className="font-mono text-[13px] font-semibold tracking-tight text-foreground sm:text-[13.5px]">
+                  {beijingTime(new Date(now).toISOString())}
+                </b>
+              </span>
+            </div>
+          </header>
+          <main className="min-h-0 flex-1 overflow-auto">{children}</main>
         </div>
-      </aside>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-[54px] flex-none items-center gap-3 border-b bg-card/50 px-5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <h1 className="truncate text-[16px] font-semibold">{title}</h1>
-            <Badge tone={sessionTone} dot>
-              {sessionLabel}
-            </Badge>
-            <Separator orientation="vertical" className="hidden h-3.5 sm:block" />
-            <span className="hidden truncate text-2xs text-muted-foreground md:inline">{DATE.format(now)}</span>
-          </div>
-
-          <div className="ml-auto flex flex-none items-center whitespace-nowrap">
-            <SystemPulse status={status} route={route} />
-            <Separator orientation="vertical" className="mx-3 h-4" />
-            <span className="flex items-baseline gap-1.5">
-              <span className="hidden text-2xs text-faint sm:inline">北京时间</span>
-              <b className="font-mono text-[13.5px] font-semibold tracking-wide">
-                {beijingTime(new Date(now).toISOString())}
-              </b>
-            </span>
-          </div>
-        </header>
-        <main className="min-h-0 flex-1 overflow-auto">{children}</main>
       </div>
     </div>
   );
@@ -278,11 +401,19 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
 
 /**
  * 全站唯一的运行状态与实时连接胶囊：
- * - 正常时仅展示一颗安静的「实时 · 运行正常」胶囊，不在顶栏平铺 6 个服务标签；
+ * - 正常时仅展示一颗安静的「实时 · 运行正常」胶囊，不在顶栏平铺多项服务标签；
  * - 剔除与左侧交易时段徽标重复的 `calendar` 项；
- * - 显性展示 SSE 实时事件流状态，支持断线一键重连，不再提供虚假的“主动探测 6 项服务”按钮。
+ * - 显性展示 SSE 实时事件流状态，支持断线一键重连。
  */
-function SystemPulse({ status, route }: { status: Poll<ServiceStatus[]>; route: Route }) {
+function SystemPulse({
+  status,
+  route,
+  compact = false,
+}: {
+  status: Poll<ServiceStatus[]>;
+  route: Route;
+  compact?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const live = useLive();
 
@@ -311,6 +442,14 @@ function SystemPulse({ status, route }: { status: Poll<ServiceStatus[]>; route: 
           ? "实时 · 运行正常"
           : "运行正常 · 轮询同步";
 
+  const shortLabel = readFailed
+    ? "读取失败"
+    : attention.length > 0
+      ? `${attention.length} 项受限`
+      : live.connected
+        ? "正常"
+        : "轮询";
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -318,22 +457,22 @@ function SystemPulse({ status, route }: { status: Poll<ServiceStatus[]>; route: 
           type="button"
           aria-label={`系统运行状态：${pillLabel}`}
           className={cn(
-            "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-2xs font-medium transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.98]",
-            pillTone === "fail" && "border-destructive/35 bg-destructive/10 text-fail-fg hover:bg-destructive/15",
-            pillTone === "warn" && "border-warn/35 bg-warn/10 text-warn-fg hover:bg-warn/15",
-            pillTone === "ok" && "border-border-soft bg-inset/70 text-body hover:border-border hover:bg-overlay/[.04]",
-            pillTone === "mute" && "border-border bg-inset/60 text-muted-foreground hover:bg-overlay/[.04]",
+            "inline-flex h-7 items-center gap-1.5 rounded-full border px-2 text-2xs font-medium transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.98] sm:px-2.5",
+            pillTone === "fail" && "border-destructive/25 bg-destructive/8 text-fail-fg hover:bg-destructive/12",
+            pillTone === "warn" && "border-warn/25 bg-warn/8 text-warn-fg hover:bg-warn/12",
+            pillTone === "ok" && "border-border bg-inset text-body hover:bg-accent",
+            pillTone === "mute" && "border-border bg-inset text-muted-foreground hover:bg-accent",
           )}
         >
           <StatusDot tone={pillTone} ring />
-          <span>{pillLabel}</span>
+          <span>{compact ? shortLabel : pillLabel}</span>
           {status.error && status.data && <AlertTriangle aria-hidden className="size-3 text-warn-fg" />}
         </button>
       </PopoverTrigger>
 
       <PopoverContent align="end" className="w-[368px] p-0">
         <section aria-label="运行状态与实时连接诊断">
-          <header className="flex items-center justify-between gap-2 border-b border-border-soft bg-inset/50 px-3.5 py-2.5">
+          <header className="flex items-center justify-between gap-2 border-b border-border-soft bg-inset px-3.5 py-2.5">
             <div className="flex items-center gap-1.5">
               <Activity aria-hidden className="size-3.5 text-muted-foreground" />
               <span className="text-xs font-semibold text-foreground">运行诊断</span>
@@ -441,7 +580,7 @@ function SystemPulse({ status, route }: { status: Poll<ServiceStatus[]>; route: 
             </div>
           )}
 
-          <footer className="flex items-center justify-between border-t border-border-soft bg-inset/45 px-3.5 py-2 text-2xs text-faint">
+          <footer className="flex items-center justify-between border-t border-border-soft bg-inset px-3.5 py-2 text-2xs text-faint">
             <span>能力状态依据最近一次实际读取或核验更新</span>
             {route !== "plugins" && (
               <a
@@ -449,7 +588,7 @@ function SystemPulse({ status, route }: { status: Poll<ServiceStatus[]>; route: 
                 onClick={() => setOpen(false)}
                 className="inline-flex items-center gap-0.5 font-medium text-info hover:underline"
               >
-                插件与系统
+                前往设置
                 <ArrowUpRight className="size-3" />
               </a>
             )}

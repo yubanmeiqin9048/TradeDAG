@@ -16,12 +16,12 @@ export function CountBadge({
   return (
     <span
       className={cn(
-        "inline-grid h-[17px] min-w-[18px] place-items-center rounded-[5px] border px-1.5 font-mono text-2xs font-semibold tabular-nums",
+        "inline-grid h-[18px] min-w-[18px] place-items-center rounded-full px-1.5 font-mono text-2xs font-medium tabular-nums",
         isPositiveWarn
-          ? "border-warn/25 bg-warn/10 text-warn-fg"
+          ? "bg-warn/12 text-warn-fg font-semibold"
           : tone === "live"
-            ? "border-info/30 bg-info/10 text-info"
-            : "border-border bg-overlay/5 font-medium text-muted-foreground",
+            ? "bg-info/10 text-info font-semibold"
+            : "bg-muted text-muted-foreground",
         className,
       )}
     >

@@ -96,21 +96,11 @@ export function PlanDetail({
     onDone(result);
   };
 
-  const accentBar =
-    mode === "invalid"
-      ? "bg-border"
-      : mode === "authorized" || mode === "submitted"
-        ? "bg-info"
-        : plan.side === "buy"
-          ? "bg-buy"
-          : "bg-sell";
-
   const securityCode = `${plan.position.security.market}${plan.position.security.code}`;
 
   return (
     <>
-      <div aria-hidden className={cn("h-[3px] w-full flex-none", accentBar)} />
-      <div className="flex-none border-b px-[18px] pt-3.5 pb-3.5">
+      <div className="flex-none border-b border-border-soft px-5 pt-4 pb-4">
         <div className="flex items-center gap-2">
           <Badge tone={tone} dot={dot}>
             {label}
@@ -118,12 +108,12 @@ export function PlanDetail({
           <CopyableId value={plan.plan_id} prefix="P-" label="计划编号" />
           <span
             className={cn(
-              "ml-auto inline-flex items-baseline gap-1 rounded-md px-1.5 py-0.5 text-2xs",
+              "ml-auto inline-flex items-baseline gap-1 rounded-md px-2 py-0.5 text-2xs",
               mode === "invalid" || mode === "submitted" || left <= 0
                 ? "text-faint"
                 : urgent
-                  ? "border border-destructive/30 bg-destructive/10 text-fail-fg"
-                  : "border border-warn/20 bg-warn/8 text-warn-fg",
+                  ? "bg-destructive/10 text-fail-fg"
+                  : "bg-warn/10 text-warn-fg",
             )}
           >
             {mode === "submitted" ? (
@@ -134,7 +124,7 @@ export function PlanDetail({
               "已停止"
             ) : (
               <>
-                剩余 <b className="font-mono text-[12.5px] font-semibold">{countdown(left)}</b>
+                剩余 <b className="font-mono text-[14px] font-semibold">{countdown(left)}</b>
               </>
             )}
           </span>
@@ -145,7 +135,7 @@ export function PlanDetail({
                 variant="ghost"
                 aria-label="关闭详情"
                 onClick={onClose}
-                className="-mr-1.5 size-6 border-transparent text-faint hover:text-foreground"
+                className="-mr-1.5 size-6 text-faint hover:text-foreground"
               >
                 <X className="size-3.5" />
               </Button>
@@ -153,9 +143,9 @@ export function PlanDetail({
           )}
         </div>
 
-        <h2 className="mt-2.5 flex items-center gap-2 text-lg leading-snug font-semibold">
+        <h2 className="mt-3 flex items-center gap-2 text-lg leading-snug font-semibold">
           <SidePill side={plan.side} muted={mode === "invalid"} />
-          <span className="font-mono text-[17px] tracking-tight text-foreground">{securityCode}</span>
+          <span className="font-mono text-[19px] tracking-tight text-foreground">{securityCode}</span>
         </h2>
         <p className="mt-1 text-2xs text-faint">
           {batch.data ? wfName(batch.data.workflow_id) : "读取批次…"} · {unit?.config.name ?? UNKNOWN} · 截止{" "}
@@ -163,14 +153,14 @@ export function PlanDetail({
         </p>
         <p className="mt-0.5 text-2xs text-faint">依据于 {beijingDateTime(plan.generated_at)} 固定</p>
 
-        <div className="mt-3 grid grid-cols-3 rounded-lg border bg-inset/70 px-3 py-2.5 [&>div+div]:border-l [&>div+div]:border-border-soft [&>div+div]:pl-3">
+        <div className="mt-3.5 grid grid-cols-3 rounded-lg border border-border-soft bg-inset px-3 py-2.5 [&>div+div]:border-l [&>div+div]:border-border-soft [&>div+div]:pl-3">
           <Stat label="限价" value={decimal(plan.limit_price)} unit="元/股" />
           <Stat label="数量" value={shares(plan.shares)} unit="股" />
           <Stat label="预估费用" value={yuan(plan.estimated_fee)} unit="元" />
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto px-[18px] [&>section]:border-b [&>section]:border-border-soft [&>section]:py-3 [&>section:last-child]:border-b-0">
+      <div className="min-h-0 flex-1 overflow-auto px-5 [&>section]:border-b [&>section]:border-border-soft [&>section]:py-3.5 [&>section:last-child]:border-b-0">
         <section>
           <SectionTitle>交易规则</SectionTitle>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5">
@@ -289,7 +279,7 @@ export function PlanDetail({
         </section>
       </div>
 
-      <div className="flex flex-none flex-col gap-2 border-t bg-inset/35 px-[18px] pt-3 pb-3.5">
+      <div className="flex flex-none flex-col gap-2 border-t border-border-soft bg-inset/70 px-5 pt-3.5 pb-4">
         {order ? (
           <Banner tone={order.send_state === "possibly_sent" ? "warn" : "ok"} variant="inline">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -407,8 +397,7 @@ export function OtherDetail({
     const r = item.run;
     return (
       <>
-        <div aria-hidden className="h-[3px] w-full flex-none bg-destructive" />
-        <div className="flex-none border-b px-[18px] pt-3.5 pb-3.5">
+        <div className="flex-none border-b border-border-soft px-5 pt-4 pb-3.5">
           <div className="flex items-center gap-2">
             <Badge tone="fail">轮次{RUN_STATUS[r.status][0]}</Badge>
             <CopyableId value={r.run_id} prefix="#" label="轮次编号" />
@@ -427,7 +416,7 @@ export function OtherDetail({
           <h2 className="mt-2 text-lg leading-snug font-semibold">{wfName(r.workflow_id)}</h2>
           <p className="mt-0.5 text-2xs text-faint">轮次未正常完成，各节点跳过、受阻或报错原因见轮次详情</p>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto px-[18px] py-3">
+        <div className="min-h-0 flex-1 overflow-auto px-5 py-3.5">
           <SectionTitle>时间</SectionTitle>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5">
             <Kv k="开始" v={beijingTime(r.started_at)} mono />
@@ -435,7 +424,7 @@ export function OtherDetail({
             <Kv k="截止" v={beijingTime(r.deadline)} mono />
           </dl>
         </div>
-        <div className="flex flex-none flex-col border-t bg-inset/35 px-[18px] pt-3 pb-3.5">
+        <div className="flex flex-none flex-col border-t border-border-soft bg-inset/70 px-5 pt-3.5 pb-4">
           <DetailLink href={`#/workflows/${encodeURIComponent(r.workflow_id)}/runs/${encodeURIComponent(r.run_id)}`}>
             查看轮次详情
           </DetailLink>
@@ -458,8 +447,7 @@ export function OtherDetail({
 
   return (
     <>
-      <div aria-hidden className={cn("h-[3px] w-full flex-none", isUnknown ? "bg-warn" : "bg-info")} />
-      <div className="flex-none border-b px-[18px] pt-3.5 pb-3.5">
+      <div className="flex-none border-b border-border-soft px-5 pt-4 pb-3.5">
         <div className="flex items-center gap-2">
           <Badge tone={isUnknown ? "warn" : "live"}>{isUnknown ? "结果未知" : "需补证据"}</Badge>
           <CopyableId value={o.plan_id} label="计划编号" display={`计划 ${shortId(o.plan_id, "P-")}`} />
@@ -487,7 +475,7 @@ export function OtherDetail({
             : "已有成交但缺少成交明细，需在执行与核对页补录证据后入账"}
         </p>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto px-[18px] py-3">
+      <div className="min-h-0 flex-1 overflow-auto px-5 py-3.5">
         <SectionTitle>原单状态</SectionTitle>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5">
           <Kv k="发送" v={SEND_STATE[o.send_state]} />
@@ -497,7 +485,7 @@ export function OtherDetail({
           <Kv k="计算费用" v={`${yuan(o.calculated_fee)} 元`} mono />
         </dl>
       </div>
-      <div className="flex flex-none flex-col gap-2 border-t bg-inset/35 px-[18px] pt-3 pb-3.5">
+      <div className="flex flex-none flex-col gap-2 border-t border-border-soft bg-inset/70 px-5 pt-3.5 pb-4">
         <ErrorBanner error={query.error} />
         {queried && (
           <Banner tone={queried.send_state === "possibly_sent" ? "warn" : "ok"} variant="inline">

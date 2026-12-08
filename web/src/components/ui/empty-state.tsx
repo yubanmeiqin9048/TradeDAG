@@ -38,20 +38,20 @@ export function EmptyState({
           className={cn(
             "grid place-items-center rounded-xl border",
             compact ? "size-8" : "size-11",
-            tone === "primary" && "border-primary/25 bg-primary/10 text-info",
-            tone === "warn" && "border-warn/25 bg-warn/10 text-warn-fg",
-            tone === "ok" && "border-ok/25 bg-ok/10 text-ok-fg",
-            tone === "mute" && "border-border bg-inset text-faint",
+            tone === "primary" && "border-border bg-muted text-foreground",
+            tone === "warn" && "border-warn/20 bg-warn/8 text-warn-fg",
+            tone === "ok" && "border-ok/20 bg-ok/8 text-ok-fg",
+            tone === "mute" && "border-border-soft bg-inset text-faint",
           )}
         >
           <ResolvedIcon className={compact ? "size-4" : "size-5"} strokeWidth={1.6} />
         </span>
       )}
-      <div className="max-w-xs space-y-1">
-        <p className={cn("font-medium", compact ? "text-xs text-muted-foreground" : "text-sm font-semibold text-foreground")}>
+      <div className="max-w-md space-y-1">
+        <p className={cn("font-medium text-balance", compact ? "text-xs text-muted-foreground" : "text-sm font-semibold text-foreground")}>
           {title}
         </p>
-        {description && <p className="text-xs leading-relaxed text-faint">{description}</p>}
+        {description && <p className="text-xs leading-relaxed text-balance text-faint">{description}</p>}
       </div>
       {action && <div className="pt-1">{action}</div>}
     </div>

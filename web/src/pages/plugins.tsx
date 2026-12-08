@@ -14,6 +14,7 @@ import {
   KeyRound,
   Package,
   Puzzle,
+  Receipt,
   RefreshCw,
   RotateCcw,
   Save,
@@ -73,6 +74,8 @@ import {
 } from "@/lib/plugins";
 import { cn } from "@/lib/utils";
 
+import { FeeCard } from "./units/account-panels";
+import { ACCOUNT_CHANGES } from "./units/shared";
 import { BackupsPanel } from "./plugins/backups-panel";
 import { TerminalSessionBar } from "./plugins/terminal-session";
 
@@ -97,9 +100,11 @@ type SetConfigWriteState = (next: ConfigWriteState | undefined, expected?: Confi
 export function PluginsPage({
   tab = "plugins",
   pluginId,
+  embedded = false,
 }: {
   tab?: PluginsTab;
   pluginId?: string;
+  embedded?: boolean;
 } = {}) {
   const [activeTab, setActiveTab] = useState<PluginsTab>(tab);
   useEffect(() => {
@@ -176,7 +181,8 @@ export function PluginsPage({
   };
 
   const switchTab = (next: PluginsTab) => {
-    navigateHash(next === "backups" ? "#/plugins/backups" : "#/plugins", () => setActiveTab(next));
+    const hash = next === "backups" ? "#/plugins/backups" : next === "fee-rule" ? "#/plugins/fee-rule" : "#/plugins";
+    navigateHash(hash, () => setActiveTab(next));
   };
 
   const selectPlugin = (nextPluginId: string) => {
@@ -184,40 +190,52 @@ export function PluginsPage({
   };
 
   return (
-    <div className="flex h-full min-h-[560px] flex-col gap-3 overflow-hidden px-5 py-4">
-      <div className="flex flex-none flex-wrap items-center justify-between gap-3">
-        <Tabs value={activeTab} onValueChange={(v) => switchTab(v as PluginsTab)}>
-          <TabsList aria-label="插件与系统管理切页">
-            <TabsTrigger value="plugins" className="gap-1.5 px-3">
-              <Puzzle className="size-3.5" />
-              <span>插件与接入</span>
-              {plugins.length > 0 && (
-                <span className="rounded bg-overlay/[.06] px-1.5 py-px font-mono text-2xs text-muted-foreground">
-                  {plugins.length}
-                </span>
-              )}
-            </TabsTrigger>
-            <TabsTrigger value="backups" className="gap-1.5 px-3">
-              <DatabaseBackup className="size-3.5" />
-              <span>数据备份</span>
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+    <div className="flex h-full min-h-[560px] flex-col gap-3.5 overflow-hidden px-5 py-4">
+      {(!embedded || activeTab === "plugins") && (
+        <div className="flex flex-none flex-wrap items-center justify-between gap-3">
+          {!embedded ? (
+            <Tabs value={activeTab} onValueChange={(v) => switchTab(v as PluginsTab)}>
+              <TabsList aria-label="插件与系统管理切页">
+                <TabsTrigger value="plugins" className="gap-1.5 px-3">
+                  <Puzzle className="size-3.5" />
+                  <span>插件与接入</span>
+                  {plugins.length > 0 && (
+                    <span className="rounded bg-overlay/[.06] px-1.5 py-px font-mono text-2xs text-muted-foreground">
+                      {plugins.length}
+                    </span>
+                  )}
+                </TabsTrigger>
+                <TabsTrigger value="fee-rule" className="gap-1.5 px-3">
+                  <Receipt className="size-3.5" />
+                  <span>交易费率</span>
+                </TabsTrigger>
+                <TabsTrigger value="backups" className="gap-1.5 px-3">
+                  <DatabaseBackup className="size-3.5" />
+                  <span>数据备份</span>
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          ) : (
+            <p className="text-xs text-muted-foreground">管理数据源、行情与交易终端插件及其能力配置</p>
+          )}
 
-        {activeTab === "plugins" && (
-          <RefreshButton
-            label="刷新"
-            tip="重新读取插件列表、能力状态与终端连接核验结果"
-            refreshing={overview.refreshing}
-            onRefresh={() => Promise.all([overview.reload(), status.reload()]).then(([ok]) => ok)}
-          />
-        )}
-      </div>
+          {activeTab === "plugins" && (
+            <RefreshButton
+              label="刷新"
+              tip="重新读取插件列表、能力状态与终端连接核验结果"
+              refreshing={overview.refreshing}
+              onRefresh={() => Promise.all([overview.reload(), status.reload()]).then(([ok]) => ok)}
+            />
+          )}
+        </div>
+      )}
 
       {activeTab === "backups" ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <BackupsPanel />
         </div>
+      ) : activeTab === "fee-rule" ? (
+        <FeeSettingsPanel />
       ) : (
         <>
           {(restartRequired || data?.directory_error || (overview.error && data)) && (
@@ -356,6 +374,45 @@ export function PluginsPage({
   );
 }
 
+function FeeSettingsPanel() {
+  const fee = usePoll((signal) => api.feeRule(signal), [], ACCOUNT_CHANGES);
+  const feeMissing = !fee.data && fee.error?.problem.code === "missing_input";
+
+  return (
+    <section className="flex min-h-0 flex-1 flex-col overflow-y-auto pr-0.5">
+      {fee.data || feeMissing ? (
+        <FeeCard key={JSON.stringify(fee.data ?? null)} rule={fee.data} onSaved={() => void fee.refresh()} />
+      ) : fee.loading ? (
+        <Card className="mx-auto w-full max-w-4xl overflow-hidden">
+          <CardHeader title="A 股交易费用" hint="对本账户所有交易单元生效" />
+          <div className="grid grid-cols-2 gap-4 p-4">
+            <Skeleton className="h-24 w-full rounded-lg" />
+            <Skeleton className="h-24 w-full rounded-lg" />
+            <Skeleton className="h-24 w-full rounded-lg" />
+            <Skeleton className="h-24 w-full rounded-lg" />
+          </div>
+        </Card>
+      ) : (
+        <Card className="mx-auto w-full max-w-4xl">
+          <CardHeader title="A 股交易费用" />
+          <EmptyState
+            compact
+            tone="warn"
+            title="A 股交易费用读取失败"
+            description={fee.error?.problem.message ?? "请稍后重试"}
+            action={
+              <Button size="sm" variant="secondary" onClick={() => void fee.refresh()}>
+                <RefreshCw />
+                重新读取
+              </Button>
+            }
+          />
+        </Card>
+      )}
+    </section>
+  );
+}
+
 function PluginsSkeleton() {
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-12">
@@ -411,15 +468,8 @@ function CapabilitiesCard({
   onUncertain: (id: string) => void;
   onSaved: (updated: CapabilitySummaryView) => void;
 }) {
-  const anyRestart = overview.capabilities.some((c) => c.restart_required);
-  const anyIssue = overview.capabilities.some(
-    (c) => c.service_state === "failed" || c.service_state === "limited",
-  );
-  const accentClass = anyRestart ? "bg-warn" : anyIssue ? "bg-warn" : "bg-ok";
-
   return (
     <Card className="flex min-w-0 flex-none flex-col overflow-hidden">
-      <div aria-hidden className={cn("h-[3px] flex-none transition-colors", accentClass)} />
       <CardHeader
         title={
           <>
@@ -793,7 +843,7 @@ function PluginsDirectoryCard({
                   onClick={() => onSelect(plugin.plugin_id)}
                   className={cn(
                     "flex w-full flex-col gap-1.5 px-4 py-3 text-left transition-colors hover:bg-overlay/[.03] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
-                    active && "bg-primary/8 ring-1 ring-primary/25 ring-inset",
+                    active && "bg-muted/85",
                   )}
                 >
                   <div className="flex items-center gap-2">
@@ -876,15 +926,6 @@ function PluginDetailCard({
     },
   );
 
-  const accentClass =
-    stateTone === "fail"
-      ? "bg-destructive"
-      : stateTone === "warn"
-        ? "bg-warn"
-        : stateTone === "ok"
-          ? "bg-ok"
-          : "bg-border";
-
   const handleQuickToggle = async (summary: CapabilitySummaryView, enable: boolean) => {
     setTogglingCapId(summary.capability_id);
     const nextIds =
@@ -906,7 +947,6 @@ function PluginDetailCard({
 
   return (
     <Card className="flex min-w-0 flex-none flex-col overflow-hidden">
-      <div aria-hidden className={cn("h-[3px] flex-none transition-colors", accentClass)} />
       <CardHeader
         title={
           <>

@@ -10,20 +10,21 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 const button = cva(
-  "inline-flex cursor-pointer select-none items-center justify-center gap-1.5 rounded-md border font-medium whitespace-nowrap transition-[color,background-color,border-color,transform,box-shadow] duration-100 active:translate-y-[0.5px] active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-3.5 [&_svg]:shrink-0",
+  "inline-flex cursor-pointer select-none items-center justify-center gap-1.5 rounded-md border font-medium whitespace-nowrap transition-[color,background-color,border-color,transform,box-shadow] duration-150 active:translate-y-[0.5px] active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-3.5 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
         primary:
-          "border-primary-edge bg-primary font-semibold text-primary-foreground hover:bg-primary-hover active:bg-primary-edge",
-        secondary: "border-border bg-secondary text-body hover:bg-accent active:bg-border/75",
+          "border-primary bg-primary font-medium text-primary-foreground shadow-control hover:bg-primary-hover active:bg-primary-edge",
+        secondary:
+          "border-border bg-card text-foreground shadow-control hover:bg-accent active:bg-overlay/[.07]",
         ghost:
-          "border-border bg-transparent text-muted-foreground hover:border-input hover:bg-overlay/[.025] hover:text-foreground active:bg-overlay/[.06]",
+          "border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground active:bg-overlay/[.08]",
         danger:
-          "border-destructive/80 bg-destructive font-semibold text-primary-foreground hover:bg-destructive/90 active:bg-destructive",
+          "border-destructive bg-destructive font-medium text-destructive-foreground shadow-control hover:bg-destructive/90 active:bg-destructive",
       },
       size: {
-        lg: "h-9 px-4 text-[12.5px]",
+        lg: "h-9 px-4 text-[13px]",
         md: "h-8 px-3 text-xs",
         sm: "h-7 px-2.5 text-2xs",
         icon: "size-7 px-0",

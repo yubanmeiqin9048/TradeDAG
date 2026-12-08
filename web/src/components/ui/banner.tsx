@@ -10,11 +10,11 @@ import { cn } from "@/lib/utils";
 export type BannerTone = "info" | "warn" | "fail" | "ok" | "mute";
 
 const TONE_CLASS: Record<BannerTone, string> = {
-  info: "border-info/25 bg-info/8 text-hint [&_svg.banner-icon]:text-info",
+  info: "border-info/20 bg-info/6 text-body [&_svg.banner-icon]:text-info",
   warn: "border-warn/25 bg-warn/8 text-warn-fg [&_svg.banner-icon]:text-warn-fg",
-  fail: "border-destructive/35 bg-destructive/12 text-fail-fg [&_svg.banner-icon]:text-fail-fg",
-  ok: "border-ok/25 bg-ok/8 text-ok-fg [&_svg.banner-icon]:text-ok-fg",
-  mute: "border-border bg-overlay/[.03] text-muted-foreground [&_svg.banner-icon]:text-faint",
+  fail: "border-destructive/25 bg-destructive/8 text-fail-fg [&_svg.banner-icon]:text-fail-fg",
+  ok: "border-ok/20 bg-ok/8 text-ok-fg [&_svg.banner-icon]:text-ok-fg",
+  mute: "border-border-soft bg-inset text-muted-foreground [&_svg.banner-icon]:text-faint",
 };
 
 const ICON = {

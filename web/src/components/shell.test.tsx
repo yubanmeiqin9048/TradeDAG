@@ -63,7 +63,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("导航收敛为 6 项，顶栏以单一聚合胶囊呈现 SSE 实时连接态与受限服务诊断，不再重复日历项", async () => {
+it("导航收敛为 3 个任务工作区与底部设置，顶栏以单一聚合胶囊呈现 SSE 实时连接态与受限服务诊断", async () => {
   mockShellApis({ status: DEGRADED_STATUS, pendingTotal: 3 });
 
   render(
@@ -76,7 +76,8 @@ it("导航收敛为 6 项，顶栏以单一聚合胶囊呈现 SSE 实时连接�
     </TooltipProvider>,
   );
 
-  expect(NAV).toHaveLength(6);
+  expect(NAV).toHaveLength(3);
+  expect(screen.getByRole("link", { name: "设置" })).toHaveAttribute("href", "#/plugins");
   const pulseBtn = await screen.findByRole("button", { name: "系统运行状态：3 项运行异常" });
   fireEvent.click(pulseBtn);
 

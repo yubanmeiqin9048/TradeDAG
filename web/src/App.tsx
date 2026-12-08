@@ -1,19 +1,73 @@
-import { NAV, Shell } from "@/components/shell";
+import { Shell, type WorkspaceTab } from "@/components/shell";
 import { Toaster } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LiveProvider } from "@/hooks/use-live";
-import { useRoute } from "@/hooks/use-route";
-import { UnsavedGuardProvider } from "@/hooks/use-unsaved-guard";
+import { useRoute, type ParsedRoute } from "@/hooks/use-route";
 import { StatusProvider } from "@/hooks/use-status";
+import { UnsavedGuardProvider } from "@/hooks/use-unsaved-guard";
 import { ExecutionPage } from "@/pages/execution";
 import { FormulasPage } from "@/pages/formulas";
 import { PendingPage } from "@/pages/pending";
-import { Placeholder } from "@/pages/placeholder";
 import { PluginsPage } from "@/pages/plugins";
 import { UnitsPage } from "@/pages/units";
 import { WorkflowsPage } from "@/pages/workflows";
 
+function workspaceTabs(parsed: ParsedRoute): WorkspaceTab[] | undefined {
+  switch (parsed.workspace) {
+    case "desk":
+      return undefined;
+    case "strategy":
+      return [
+        { id: "workflows", label: "工作流", href: "#/workflows", active: parsed.route === "workflows" },
+        { id: "formulas", label: "公式库", href: "#/formulas", active: parsed.route === "formulas" },
+      ];
+    case "ledger":
+      return [
+        {
+          id: "units",
+          label: "交易单元",
+          href: "#/units",
+          active: parsed.route === "units" && parsed.unitsTab === "units",
+        },
+        {
+          id: "execution",
+          label: "原单与核对",
+          href: "#/execution",
+          active: parsed.route === "execution",
+        },
+        {
+          id: "unassigned",
+          label: "未分配资产",
+          href: "#/units/unassigned",
+          active: parsed.route === "units" && parsed.unitsTab === "unassigned",
+        },
+      ];
+    case "settings":
+      return [
+        {
+          id: "plugins",
+          label: "插件与终端",
+          href: "#/plugins",
+          active: parsed.pluginsTab === "plugins",
+        },
+        {
+          id: "fee-rule",
+          label: "交易费率",
+          href: "#/plugins/fee-rule",
+          active: parsed.pluginsTab === "fee-rule",
+        },
+        {
+          id: "backups",
+          label: "数据备份",
+          href: "#/plugins/backups",
+          active: parsed.pluginsTab === "backups",
+        },
+      ];
+  }
+}
+
 export function App() {
+  const parsed = useRoute();
   const {
     route,
     planId,
@@ -26,28 +80,26 @@ export function App() {
     orderId,
     pluginsTab,
     pluginId,
-  } = useRoute();
+  } = parsed;
 
   return (
     <TooltipProvider>
       <LiveProvider>
         <StatusProvider>
           <UnsavedGuardProvider>
-            <Shell route={route}>
+            <Shell route={route} tabs={workspaceTabs(parsed)}>
               {route === "pending" ? (
                 <PendingPage key={planId} planId={planId} />
               ) : route === "plugins" ? (
-                <PluginsPage tab={pluginsTab} pluginId={pluginId} />
+                <PluginsPage tab={pluginsTab} pluginId={pluginId} embedded />
               ) : route === "units" ? (
-                <UnitsPage tab={unitsTab} unitId={unitId} />
+                <UnitsPage tab={unitsTab} unitId={unitId} embedded />
               ) : route === "execution" ? (
                 <ExecutionPage orderId={orderId} />
               ) : route === "workflows" ? (
                 <WorkflowsPage workflowId={workflowId} runId={runId} editing={workflowEdit} />
-              ) : route === "formulas" ? (
-                <FormulasPage formulaId={formulaId} />
               ) : (
-                <Placeholder title={NAV.find((n) => n.id === route)?.label ?? ""} />
+                <FormulasPage formulaId={formulaId} />
               )}
             </Shell>
           </UnsavedGuardProvider>
