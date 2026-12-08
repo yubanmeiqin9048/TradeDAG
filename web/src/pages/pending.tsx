@@ -484,7 +484,7 @@ export function PendingPage({ planId }: { planId?: string }) {
                   <col className="w-[144px]" />
                   <col />
                   <col className="w-[86px]" />
-                  <col className="w-[96px]" />
+                  <col className="w-[8rem]" />
                 </colgroup>
                 <thead className="sticky top-0 z-10 bg-card/95 backdrop-blur-[2px]">
                   <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:border-b [&>th]:bg-overlay/[.018] [&>th]:px-2.5 [&>th]:font-medium">
@@ -704,7 +704,7 @@ function QueueRow({
           ) : (
             <span
               className={cn(
-                "inline-flex h-[22px] items-center gap-1 rounded-[5px] border px-1.5 font-mono text-2xs font-semibold",
+                "inline-flex h-[22px] items-center gap-1 rounded-[5px] border px-1.5 font-mono text-2xs font-semibold whitespace-nowrap",
                 urgent
                   ? "border-destructive/35 bg-destructive/12 text-fail-fg"
                   : left > 0
