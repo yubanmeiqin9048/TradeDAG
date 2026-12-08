@@ -32,11 +32,11 @@ export function TerminalSessionBar({
       : "人工启动并登录交易终端后，在此一键连接并核验原账户身份";
 
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-border-soft bg-inset/50 px-3 py-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/60 px-3.5 py-2.5">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="flex flex-wrap items-center gap-2 text-2xs">
-            <span className="font-semibold text-body">终端运行会话</span>
+            <span className="font-semibold text-foreground">终端运行会话</span>
             {sessionReady && (
               <span className="inline-flex items-center gap-1 font-medium text-ok-fg">
                 <CheckCircle2 aria-hidden className="size-3" />
@@ -49,13 +49,14 @@ export function TerminalSessionBar({
               </Tip>
             )}
           </div>
-          <p className={cn("text-2xs leading-relaxed", capability.restart_required ? "text-warn-fg" : "text-faint")}>
+          <p className={cn("text-2xs leading-relaxed", capability.restart_required ? "text-warn-fg" : "text-muted-foreground")}>
             {guidance}
           </p>
         </div>
 
         <Button
           size="sm"
+          className="self-start sm:self-center"
           variant={canConnect ? "primary" : "secondary"}
           disabled={!canConnect}
           pending={connect.pending}
