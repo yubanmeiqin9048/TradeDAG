@@ -1,8 +1,7 @@
 /**
  * 插件与系统管理页：
- * - 「插件与终端」切页：采用与交易费率一致的单栏居中设置纸（max-w-4xl），按使用频次自上而下组织：
- *   1) 能力选用与终端接入（含终端运行会话一键连接核验）；
- *   2) 插件与共享配置（横向插件切换条 + 就地能力开关 + 共享配置表单，敏感项留空保留原值/显式清空）。
+ * - 「插件与终端」切页：宽屏采用左右双栏（左栏「能力选用与终端接入」，右栏「插件与共享配置」），
+ *   窄屏自动回落为单栏；单页自然滚动，支持终端一键连接核验、能力就地启停与敏感凭据留空保留/显式清空。
  * - 「数据备份」切页：本机快照创建、完整性校验与隔离恢复（兼容 `#/system` 与 `#/plugins/backups` 深链）。
  */
 import {
@@ -15,7 +14,6 @@ import {
   KeyRound,
   Package,
   Puzzle,
-  Receipt,
   RefreshCw,
   RotateCcw,
   Save,
@@ -75,8 +73,6 @@ import {
 } from "@/lib/plugins";
 import { cn } from "@/lib/utils";
 
-import { FeeCard } from "./units/account-panels";
-import { ACCOUNT_CHANGES } from "./units/shared";
 import { BackupsPanel } from "./plugins/backups-panel";
 import { TerminalSessionBar } from "./plugins/terminal-session";
 
@@ -182,7 +178,7 @@ export function PluginsPage({
   };
 
   const switchTab = (next: PluginsTab) => {
-    const hash = next === "backups" ? "#/plugins/backups" : next === "fee-rule" ? "#/plugins/fee-rule" : "#/plugins";
+    const hash = next === "backups" ? "#/plugins/backups" : "#/plugins";
     navigateHash(hash, () => setActiveTab(next));
   };
 
@@ -218,10 +214,6 @@ export function PluginsPage({
                 <span>插件与接入</span>
                 {plugins.length > 0 && <CountBadge value={plugins.length} />}
               </TabsTrigger>
-              <TabsTrigger value="fee-rule" className="gap-1.5 px-3">
-                <Receipt className="size-3.5" />
-                <span>交易费率</span>
-              </TabsTrigger>
               <TabsTrigger value="backups" className="gap-1.5 px-3">
                 <DatabaseBackup className="size-3.5" />
                 <span>数据备份</span>
@@ -244,11 +236,9 @@ export function PluginsPage({
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <BackupsPanel />
         </div>
-      ) : activeTab === "fee-rule" ? (
-        <FeeSettingsPanel />
       ) : (
         <section className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 sm:px-5 sm:py-5">
-          <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-5 pb-4">
+          <div className="mx-auto flex w-full max-w-[1520px] min-w-0 flex-col gap-4 pb-4">
             {(restartRequired || data?.directory_error || (overview.error && data)) && (
               <div className="flex flex-none flex-col gap-2">
                 {restartRequired && (
@@ -282,7 +272,7 @@ export function PluginsPage({
             {initialLoading ? (
               <PluginsSkeleton />
             ) : !data ? (
-              <Card className="flex min-h-[260px] items-center justify-center">
+              <Card className="mx-auto flex min-h-[260px] w-full max-w-4xl items-center justify-center">
                 <EmptyState
                   tone="warn"
                   title="读取插件目录失败"
@@ -296,40 +286,42 @@ export function PluginsPage({
                 />
               </Card>
             ) : (
-              <>
-                <CapabilitiesCard
-                  overview={data}
-                  pluginNames={pluginNames}
-                  checkingCapabilities={checkingCapabilities}
-                  readError={overview.error}
-                  refreshAction={
-                    embedded ? (
-                      <RefreshButton
-                        label="刷新"
-                        tip="重新读取插件列表、能力状态与终端连接核验结果"
-                        refreshing={overview.refreshing}
-                        onRefresh={refreshOverview}
-                      />
-                    ) : undefined
-                  }
-                  onRefresh={() => void overview.refresh()}
-                  onFocusPlugin={(id) => selectPlugin(id, true)}
-                  onTerminalConnected={() => {
-                    void overview.refresh();
-                    void status.refresh();
-                  }}
-                  onMutateStart={() => {
-                    overview.invalidate();
-                    if (checkingCapabilities?.size) void overview.refresh();
-                  }}
-                  onUncertain={(id) => {
-                    setCheckingCapabilities((current) => new Set([...(current ?? []), id]));
-                    handleChanged();
-                  }}
-                  onSaved={handleCapabilitySaved}
-                />
+              <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,11fr)_minmax(0,13fr)]">
+                <div className="@container min-w-0">
+                  <CapabilitiesCard
+                    overview={data}
+                    pluginNames={pluginNames}
+                    checkingCapabilities={checkingCapabilities}
+                    readError={overview.error}
+                    refreshAction={
+                      embedded ? (
+                        <RefreshButton
+                          label="刷新"
+                          tip="重新读取插件列表、能力状态与终端连接核验结果"
+                          refreshing={overview.refreshing}
+                          onRefresh={refreshOverview}
+                        />
+                      ) : undefined
+                    }
+                    onRefresh={() => void overview.refresh()}
+                    onFocusPlugin={(id) => selectPlugin(id, true)}
+                    onTerminalConnected={() => {
+                      void overview.refresh();
+                      void status.refresh();
+                    }}
+                    onMutateStart={() => {
+                      overview.invalidate();
+                      if (checkingCapabilities?.size) void overview.refresh();
+                    }}
+                    onUncertain={(id) => {
+                      setCheckingCapabilities((current) => new Set([...(current ?? []), id]));
+                      handleChanged();
+                    }}
+                    onSaved={handleCapabilitySaved}
+                  />
+                </div>
 
-                <div ref={configSectionRef}>
+                <div ref={configSectionRef} className="@container min-w-0">
                   <PluginsConfigCard
                     plugins={plugins}
                     activePlugin={activePlugin}
@@ -351,7 +343,7 @@ export function PluginsPage({
                     onChanged={handleChanged}
                   />
                 </div>
-              </>
+              </div>
             )}
           </div>
         </section>
@@ -360,51 +352,13 @@ export function PluginsPage({
   );
 }
 
-function FeeSettingsPanel() {
-  const fee = usePoll((signal) => api.feeRule(signal), [], ACCOUNT_CHANGES);
-  const feeMissing = !fee.data && fee.error?.problem.code === "missing_input";
-
-  return (
-    <section className="flex min-h-0 flex-1 flex-col overflow-y-auto pr-0.5">
-      {fee.data || feeMissing ? (
-        <FeeCard key={JSON.stringify(fee.data ?? null)} rule={fee.data} onSaved={() => void fee.refresh()} />
-      ) : fee.loading ? (
-        <Card className="mx-auto w-full max-w-4xl overflow-hidden">
-          <CardHeader title="A 股交易费用" hint="对本账户所有交易单元生效" />
-          <div className="grid grid-cols-2 gap-4 p-4">
-            <Skeleton className="h-24 w-full rounded-lg" />
-            <Skeleton className="h-24 w-full rounded-lg" />
-            <Skeleton className="h-24 w-full rounded-lg" />
-            <Skeleton className="h-24 w-full rounded-lg" />
-          </div>
-        </Card>
-      ) : (
-        <Card className="mx-auto w-full max-w-4xl">
-          <CardHeader title="A 股交易费用" />
-          <EmptyState
-            compact
-            tone="warn"
-            title="A 股交易费用读取失败"
-            description={fee.error?.problem.message ?? "请稍后重试"}
-            action={
-              <Button size="sm" variant="secondary" onClick={() => void fee.refresh()}>
-                <RefreshCw />
-                重新读取
-              </Button>
-            }
-          />
-        </Card>
-      )}
-    </section>
-  );
-}
-
 function PluginsSkeleton() {
   return (
-    <div className="flex flex-col gap-5">
+    <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,11fr)_minmax(0,13fr)]">
       <Card className="p-4">
         <Skeleton className="h-5 w-36" />
         <div className="mt-4 flex flex-col gap-3">
+          <Skeleton className="h-24 w-full rounded-lg" />
           <Skeleton className="h-20 w-full rounded-lg" />
           <Skeleton className="h-20 w-full rounded-lg" />
         </div>
@@ -426,7 +380,7 @@ function PluginsSkeleton() {
   );
 }
 
-/** 上段：宿主已注册能力的插件选用（单选 / 多选）与终端就地连接核验。 */
+/** 左栏：宿主已注册能力的插件选用（单选 / 多选）与终端就地连接核验。 */
 function CapabilitiesCard({
   overview,
   pluginNames,
@@ -631,7 +585,7 @@ function CapabilitySelectionRow({
       )}
 
       {cap.selection === "single" ? (
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="flex flex-col gap-2 @[440px]:flex-row @[440px]:items-center">
           <Select
             value={draft[0] ?? EMPTY_SELECTION}
             disabled={locked}
@@ -642,7 +596,7 @@ function CapabilitySelectionRow({
               if (chosen) onFocusPlugin(chosen);
             }}
           >
-            <SelectTrigger aria-label={`${cap.name}选用插件`} className="w-full sm:max-w-sm">
+            <SelectTrigger aria-label={`${cap.name}选用插件`} className="w-full @[440px]:max-w-xs">
               <SelectValue placeholder="未选择（无）" />
             </SelectTrigger>
             <SelectContent>
@@ -662,7 +616,7 @@ function CapabilitySelectionRow({
             </SelectContent>
           </Select>
 
-          <div className="flex items-center justify-end gap-2 sm:ml-auto">
+          <div className="flex items-center justify-end gap-2 @[440px]:ml-auto">
             {dirty && !locked && (
               <Button
                 type="button"
@@ -809,7 +763,7 @@ function CapabilitySelectionRow({
   );
 }
 
-/** 下段：插件切换条 + 当前插件元信息、能力就地启用与共享配置表单（单卡合一，消除双栏割裂）。 */
+/** 右栏：插件切换条 + 当前插件元信息、能力就地启用与共享配置表单。 */
 function PluginsConfigCard({
   plugins,
   activePlugin,
@@ -841,8 +795,8 @@ function PluginsConfigCard({
     plugins.length === 1
       ? "grid-cols-1"
       : plugins.length === 2
-        ? "grid-cols-1 sm:grid-cols-2"
-        : "grid-cols-1 sm:grid-cols-2 md:grid-cols-3";
+        ? "grid-cols-1 @[420px]:grid-cols-2"
+        : "grid-cols-1 @[420px]:grid-cols-2 @[600px]:grid-cols-3";
 
   return (
     <Card className="flex min-w-0 flex-none flex-col overflow-hidden">
@@ -1135,7 +1089,7 @@ function PluginDetailBody({
           title="当前插件不可编辑配置"
           description={
             plugin.state === "not_found"
-              ? "未在 plugins/ 目录中发现该插件源码目录；若已移除，请在上方能力选用中取消勾选并重启。"
+              ? "未在 plugins/ 目录中发现该插件源码目录；若已移除，请在能力选用中取消勾选并重启。"
               : (plugin.reason ?? "该插件加载失败或框架版本不兼容，修复后重启工作台方可编辑配置。")
           }
         />
@@ -1354,9 +1308,9 @@ function PluginConfigForm({
               return (
                 <div
                   key={field.key}
-                  className="grid grid-cols-1 gap-1.5 sm:grid-cols-[140px_minmax(0,1fr)] sm:items-start sm:gap-x-4"
+                  className="grid grid-cols-1 gap-1.5 @[480px]:grid-cols-[128px_minmax(0,1fr)] @[480px]:items-start @[480px]:gap-x-4"
                 >
-                  <div className="flex min-w-0 items-center gap-1 sm:h-8">
+                  <div className="flex min-w-0 items-center gap-1 @[480px]:h-8">
                     <Label htmlFor={inputId} className="truncate text-body">
                       {field.label}
                     </Label>
@@ -1368,8 +1322,8 @@ function PluginConfigForm({
                   </div>
 
                   <div className="flex min-w-0 flex-col gap-1.5">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                      <div className="relative flex w-full items-center sm:min-w-[200px] sm:flex-1">
+                    <div className="flex flex-col gap-2 @[580px]:flex-row @[580px]:items-center">
+                      <div className="relative flex w-full items-center @[580px]:min-w-[200px] @[580px]:flex-1">
                         <Input
                           id={inputId}
                           type={revealed ? "text" : "password"}
@@ -1395,7 +1349,7 @@ function PluginConfigForm({
                           {revealed ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                         </button>
                       </div>
-                      <div className="flex flex-none items-center justify-between gap-2 sm:justify-start">
+                      <div className="flex flex-none items-center justify-between gap-2 @[580px]:justify-start">
                         <Badge tone={configured ? "ok" : field.required ? "warn" : "mute"} className="flex-none">
                           <KeyRound className="size-3" />
                           {configured ? "已设置" : "未设置"}
@@ -1427,9 +1381,9 @@ function PluginConfigForm({
             return (
               <div
                 key={field.key}
-                className="grid grid-cols-1 gap-1.5 sm:grid-cols-[140px_minmax(0,1fr)] sm:items-start sm:gap-x-4"
+                className="grid grid-cols-1 gap-1.5 @[480px]:grid-cols-[128px_minmax(0,1fr)] @[480px]:items-start @[480px]:gap-x-4"
               >
-                <div className="flex min-w-0 items-center gap-1 sm:h-8">
+                <div className="flex min-w-0 items-center gap-1 @[480px]:h-8">
                   <Label htmlFor={inputId} className="truncate text-body">
                     {field.label}
                   </Label>
@@ -1464,7 +1418,7 @@ function PluginConfigForm({
                         updateValue(field.key, next === EMPTY_SELECTION ? undefined : next)
                       }
                     >
-                      <SelectTrigger id={inputId} aria-label={field.label} className="w-full sm:max-w-xs">
+                      <SelectTrigger id={inputId} aria-label={field.label} className="w-full @[480px]:max-w-xs">
                         <SelectValue placeholder="请选择" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1487,7 +1441,7 @@ function PluginConfigForm({
                       disabled={locked}
                       className={cn(
                         field.kind === "path" && "font-mono",
-                        field.kind === "integer" && "font-mono tabular-nums sm:max-w-xs",
+                        field.kind === "integer" && "font-mono tabular-nums @[480px]:max-w-xs",
                       )}
                       value={String(value ?? "")}
                       onChange={(e) =>

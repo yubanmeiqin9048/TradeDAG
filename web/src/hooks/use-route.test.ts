@@ -52,14 +52,19 @@ describe("parseRoute", () => {
       unitId: "u-alpha",
     });
     expect(parseRoute("#/units/fee-rule")).toMatchObject({
-      route: "plugins",
-      workspace: "settings",
-      pluginsTab: "fee-rule",
+      route: "units",
+      workspace: "ledger",
+      unitsTab: "fee-rule",
     });
     expect(parseRoute("#/plugins/fee-rule")).toMatchObject({
-      route: "plugins",
-      workspace: "settings",
-      pluginsTab: "fee-rule",
+      route: "units",
+      workspace: "ledger",
+      unitsTab: "fee-rule",
+    });
+    expect(parseRoute("#/settings/fee-rule")).toMatchObject({
+      route: "units",
+      workspace: "ledger",
+      unitsTab: "fee-rule",
     });
     expect(parseRoute("#/plugins/xiadan")).toMatchObject({
       route: "plugins",

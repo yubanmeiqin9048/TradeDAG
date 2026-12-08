@@ -2,9 +2,9 @@
  * 全站统一类型化 Hash 路由（任务导向 3 工作区 + 底部设置）：
  * - 盘中执行（desk）：pending（含计划深链）
  * - 策略编排（strategy）：workflows / formulas
- * - 账户账本（ledger）：units（单元与未分配资产） / execution（原单与核对）
- * - 设置（settings）：plugins（插件与终端、交易费率、数据备份）
- * 完整保留所有旧版 Hash 深链（含 `#/system`、`#/units/fee-rule`），刷新与跳转零破坏。
+ * - 账户账本（ledger）：units（交易单元、未分配资产、交易费率） / execution（原单与核对）
+ * - 设置（settings）：plugins（插件与终端、数据备份）
+ * 完整保留所有旧版 Hash 深链（含 `#/system`、`#/plugins/fee-rule`），刷新与跳转零破坏。
  */
 import { useSyncExternalStore } from "react";
 
@@ -14,7 +14,7 @@ export { navigateHash } from "@/lib/navigation";
 export const ROUTES = ["pending", "workflows", "formulas", "units", "execution", "plugins"] as const;
 export type Route = (typeof ROUTES)[number];
 export type WorkspaceId = "desk" | "strategy" | "ledger" | "settings";
-export type PluginsTab = "plugins" | "fee-rule" | "backups";
+export type PluginsTab = "plugins" | "backups";
 export type UnitsTab = "units" | "unassigned" | "fee-rule";
 
 export interface ParsedRoute {
@@ -72,12 +72,10 @@ export function parseRoute(hash: string): ParsedRoute {
   };
 
   if (head === "system" || head === "settings") {
-    const tab: PluginsTab =
-      head === "system" || s1 === "backups"
-        ? "backups"
-        : s1 === "fee-rule"
-          ? "fee-rule"
-          : "plugins";
+    if (s1 === "fee-rule") {
+      return { ...base, route: "units", workspace: "ledger", unitsTab: "fee-rule" };
+    }
+    const tab: PluginsTab = head === "system" || s1 === "backups" ? "backups" : "plugins";
     return { ...base, route: "plugins", workspace: "settings", pluginsTab: tab };
   }
 
@@ -115,7 +113,7 @@ export function parseRoute(hash: string): ParsedRoute {
         return { ...base, route, workspace, unitsTab: "unassigned" };
       }
       if (s1 === "fee-rule") {
-        return { ...base, route: "plugins", workspace: "settings", pluginsTab: "fee-rule" };
+        return { ...base, route, workspace, unitsTab: "fee-rule" };
       }
       return {
         ...base,
@@ -137,7 +135,7 @@ export function parseRoute(hash: string): ParsedRoute {
         return { ...base, route, workspace, pluginsTab: "backups" };
       }
       if (s1 === "fee-rule") {
-        return { ...base, route, workspace, pluginsTab: "fee-rule" };
+        return { ...base, route: "units", workspace: "ledger", unitsTab: "fee-rule" };
       }
       const pluginId = s1 === "items" ? decodeSegment(s2) : decodeSegment(s1);
       return {

@@ -33,7 +33,7 @@ export function TerminalSessionBar({
 
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/60 px-3.5 py-2.5">
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2.5 @[480px]:flex-row @[480px]:items-center @[480px]:justify-between">
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="flex flex-wrap items-center gap-2 text-2xs">
             <span className="font-semibold text-foreground">终端运行会话</span>
@@ -56,7 +56,7 @@ export function TerminalSessionBar({
 
         <Button
           size="sm"
-          className="self-start sm:self-center"
+          className="self-start @[480px]:self-center"
           variant={canConnect ? "primary" : "secondary"}
           disabled={!canConnect}
           pending={connect.pending}

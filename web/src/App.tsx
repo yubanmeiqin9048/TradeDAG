@@ -41,6 +41,12 @@ function workspaceTabs(parsed: ParsedRoute): WorkspaceTab[] | undefined {
           href: "#/units/unassigned",
           active: parsed.route === "units" && parsed.unitsTab === "unassigned",
         },
+        {
+          id: "fee-rule",
+          label: "交易费率",
+          href: "#/units/fee-rule",
+          active: parsed.route === "units" && parsed.unitsTab === "fee-rule",
+        },
       ];
     case "settings":
       return [
@@ -49,12 +55,6 @@ function workspaceTabs(parsed: ParsedRoute): WorkspaceTab[] | undefined {
           label: "插件与终端",
           href: "#/plugins",
           active: parsed.pluginsTab === "plugins",
-        },
-        {
-          id: "fee-rule",
-          label: "交易费率",
-          href: "#/plugins/fee-rule",
-          active: parsed.pluginsTab === "fee-rule",
         },
         {
           id: "backups",
