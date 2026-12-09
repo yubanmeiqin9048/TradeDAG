@@ -5,6 +5,7 @@ import { ApiError } from "@/api/client";
 import { api, type Definition, type EntryImpact, type Preset, type TrialValue } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { UnsavedGuardProvider } from "@/hooks/use-unsaved-guard";
+import { mockIntersectionObserver } from "@/test/intersection";
 import { activateRadixTab } from "@/test/radix";
 
 import { FormulasPage } from "./formulas";
@@ -16,6 +17,7 @@ afterEach(() => {
   cleanup();
   toast.clear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   window.history.replaceState(null, "", "#/formulas");
 });
 
@@ -167,6 +169,40 @@ const boardFilter: Definition = {
   outputs: [],
   archived: false,
 };
+
+it.each(["参数预设", "试算参数"])("%s 可见时才读取共享预设，引用为空时不读取工作流", async (entry) => {
+  const reveal = mockIntersectionObserver();
+  const preset: Preset = {
+    preset_id: "include-star",
+    formula_id: boardFilter.formula_id,
+    name: "含科创板",
+    parameters: { STAR: 0 },
+  };
+  vi.spyOn(api, "formulas").mockResolvedValue(page([boardFilter]));
+  const presets = vi.spyOn(api, "presets").mockResolvedValue(page([preset]));
+  const references = vi.spyOn(api, "references").mockResolvedValue(page([]));
+  const workflows = vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+
+  render(<FormulasPage />);
+  expect(await screen.findByRole("textbox", { name: "公式文本" })).toBeInTheDocument();
+  expect(screen.getByLabelText("试算参数 STAR")).toHaveValue("1");
+  expect(presets).not.toHaveBeenCalled();
+  expect(references).not.toHaveBeenCalled();
+  expect(workflows).not.toHaveBeenCalled();
+
+  const presetsHeading = screen.getByRole("heading", { name: "参数预设 —" });
+  reveal(entry === "参数预设" ? presetsHeading : screen.getByText(entry));
+  expect(await screen.findByRole("button", { name: "填入试算" })).toBeInTheDocument();
+  expect(presets).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: preset.name }));
+  expect(screen.getByLabelText("试算参数 STAR")).toHaveValue("0");
+  expect(references).not.toHaveBeenCalled();
+
+  reveal(screen.getByRole("heading", { name: "工作流引用 —" }));
+  expect(await screen.findByText("暂无工作流引用")).toBeInTheDocument();
+  expect(references).toHaveBeenCalledTimes(1);
+  expect(workflows).not.toHaveBeenCalled();
+});
 
 it("仅筛选内置公式可只读试算，按是否通过展示结果和输入依据", async () => {
   vi.spyOn(api, "formulas").mockResolvedValue(page([boardFilter]));

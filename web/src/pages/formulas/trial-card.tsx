@@ -28,12 +28,14 @@ export function TrialCard({
   def,
   outputIssue,
   presets,
+  presetsRef,
   presetFill,
   trialRef,
 }: {
   def: Definition;
   outputIssue: string | null;
   presets: Preset[];
+  presetsRef?: Ref<HTMLDivElement>;
   presetFill?: { seq: number; values: Record<string, number> };
   trialRef?: Ref<TrialCardHandle>;
 }) {
@@ -244,7 +246,7 @@ export function TrialCard({
 
           {def.parameters.length > 0 && (
             <div className="flex flex-col gap-2.5 border-t border-border-soft pt-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div ref={presetsRef} className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-2xs text-faint">试算参数</span>
                   {presets.length > 0 && (

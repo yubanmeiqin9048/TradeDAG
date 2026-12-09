@@ -5,6 +5,7 @@ import { App } from "@/App";
 import { ApiError } from "@/api/client";
 import { api, type BookedFill, type Evidence, type EvidenceInput, type Order, type Plan, type Unit } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
+import { mockIntersectionObserver } from "@/test/intersection";
 import { activateRadixTab } from "@/test/radix";
 
 import { ExecutionPage } from "./execution";
@@ -58,6 +59,50 @@ afterEach(() => {
   toast.clear();
   window.location.hash = "#/execution";
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("先显示原单要点，各明细进入视口后才读取", async () => {
+  const reveal = mockIntersectionObserver();
+  const order: Order = {
+    order_id: "ord-visible-01",
+    plan_id: SAMPLE_PLAN.plan_id,
+    send_state: "terminal_received",
+    acceptance: "accepted",
+    termination: "open",
+    cancel_state: "none",
+    reconciliation: "tracking",
+    external_order_id: "00777",
+    filled_shares: 100,
+    filled_amount: "10000.00",
+    calculated_fee: "5.00",
+  };
+  vi.spyOn(api, "orders").mockResolvedValue({ ...EMPTY_PAGE, items: [order], total: 1 });
+  vi.spyOn(api, "orderSummary").mockResolvedValue({
+    total: 1, needs_evidence: 0, tracking: 1, reconciled: 0, possibly_sent: 0, refreshed_at: NOW,
+  });
+  vi.spyOn(api, "plan").mockResolvedValue(SAMPLE_PLAN);
+  vi.spyOn(api, "units").mockResolvedValue(EMPTY_PAGE);
+  const fills = vi.spyOn(api, "fills").mockResolvedValue(EMPTY_PAGE);
+  const evidence = vi.spyOn(api, "evidence").mockResolvedValue(EMPTY_PAGE);
+
+  render(<ExecutionPage />);
+
+  expect(await screen.findByText("SH600519")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "按原身份查询" })).toBeEnabled();
+  expect(fills).not.toHaveBeenCalled();
+  expect(evidence).not.toHaveBeenCalled();
+  expect(screen.queryByText("尚无入账成交")).not.toBeInTheDocument();
+  expect(screen.queryByText("尚无券商证据")).not.toBeInTheDocument();
+
+  reveal(screen.getByRole("heading", { name: "已入账成交" }));
+  expect(await screen.findByText("尚无入账成交")).toBeInTheDocument();
+  expect(fills).toHaveBeenCalledWith(order.order_id, { limit: 200 }, expect.any(AbortSignal));
+  expect(evidence).not.toHaveBeenCalled();
+
+  reveal(screen.getByRole("heading", { name: "券商证据" }));
+  expect(await screen.findByText("尚无券商证据")).toBeInTheDocument();
+  expect(evidence).toHaveBeenCalledWith(order.order_id, { limit: 200 }, expect.any(AbortSignal));
 });
 
 it("阻挡链接能打开已核对且已离开队列的原单", async () => {

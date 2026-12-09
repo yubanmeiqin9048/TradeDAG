@@ -12,7 +12,7 @@ import {
   ShieldAlert,
   XCircle,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type Ref } from "react";
 
 import { api, type BookedFill, type Evidence, type Order, type Unit } from "@/api/resources";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -30,6 +30,7 @@ import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useCommand } from "@/hooks/use-command";
 import { usePoll, type Poll } from "@/hooks/use-poll";
+import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { avgFillPrice, sumDecimal } from "@/lib/decimal";
 import { UNKNOWN, beijingDateTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import { ACCEPTANCE, SEND_STATE, SIDE, type Tone } from "@/lib/labels";
@@ -65,8 +66,13 @@ export function OrderDetail({
 }) {
   const id = order.order_id;
   const plan = usePoll((s) => api.plan(order.plan_id, s), [order.plan_id], PLAN_CHANGES);
-  const fills = usePoll((s) => api.fills(id, { limit: 200 }, s), [id], ORDER_CHANGES);
-  const evidence = usePoll((s) => api.evidence(id, { limit: 200 }, s), [id], ORDER_CHANGES);
+  const fillsView = useVisibleOnce<HTMLElement>();
+  const evidenceView = useVisibleOnce<HTMLElement>();
+  const fills = usePoll((s) => api.fills(id, { limit: 200 }, s), [id], { ...ORDER_CHANGES, enabled: fillsView.visible });
+  const evidence = usePoll((s) => api.evidence(id, { limit: 200 }, s), [id], {
+    ...ORDER_CHANGES,
+    enabled: evidenceView.visible,
+  });
   const query = useCommand(api.queryOrder);
   const cancel = useCommand(api.cancelOrder);
 
@@ -311,8 +317,8 @@ export function OrderDetail({
       </Card>
 
       <div className="grid min-h-[300px] flex-1 grid-cols-1 gap-4 xl:grid-cols-2">
-        <BookedFillsCard fills={fills} items={fillItems} />
-        <EvidenceCard evidence={evidence} items={evidenceItems} onAdd={() => setEvidenceOpen(true)} />
+        <BookedFillsCard ref={fillsView.ref} fills={fills} items={fillItems} />
+        <EvidenceCard ref={evidenceView.ref} evidence={evidence} items={evidenceItems} onAdd={() => setEvidenceOpen(true)} />
       </div>
 
       <ConfirmDialog
@@ -416,9 +422,11 @@ function StageCell({
 }
 
 function BookedFillsCard({
+  ref,
   fills,
   items,
 }: {
+  ref: Ref<HTMLElement>;
   fills: Poll<{ items: BookedFill[]; total: number; refreshed_at: string }>;
   items: BookedFill[];
 }) {
@@ -426,12 +434,12 @@ function BookedFillsCard({
   const totalAmount = useMemo(() => sumDecimal(items.map((f) => f.amount)), [items]);
 
   return (
-    <Card className="flex min-h-0 flex-col overflow-hidden">
+    <Card ref={ref} className="flex min-h-0 flex-col overflow-hidden">
       <CardHeader
         title={
           <>
             已入账成交
-            <CountBadge value={fills.data?.total ?? 0} />
+            {fills.data && <CountBadge value={fills.data.total} />}
           </>
         }
         hint="核对后计入单元持仓与资金"
@@ -521,21 +529,23 @@ function BookedFillsCard({
 }
 
 function EvidenceCard({
+  ref,
   evidence,
   items,
   onAdd,
 }: {
+  ref: Ref<HTMLElement>;
   evidence: Poll<{ items: Evidence[]; total: number; refreshed_at: string }>;
   items: Evidence[];
   onAdd: () => void;
 }) {
   return (
-    <Card className="flex min-h-0 flex-col overflow-hidden">
+    <Card ref={ref} className="flex min-h-0 flex-col overflow-hidden">
       <CardHeader
         title={
           <>
             券商证据
-            <CountBadge value={evidence.data?.total ?? 0} />
+            {evidence.data && <CountBadge value={evidence.data.total} />}
           </>
         }
         hint="券商回报、交割单与终端截图等观察记录"
