@@ -386,9 +386,10 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
         pr_writer_entered = Event()
         pr_allow_finish = Event()
 
+        orchestrator = app.state.orchestrator
         orig_get_plan_in_tx = execution.get_plan_in_tx
         orig_account_resources = account.account_resources
-        orig_confirm_plan = execution.confirm_plan
+        orig_confirm_plan = orchestrator.confirm_plan
 
         def traced_get_plan(tx: ReadTx, pid: str):
             plan_tx_ids["execution"] = id(tx)
@@ -407,7 +408,7 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
 
         execution.get_plan_in_tx = traced_get_plan
         account.account_resources = paused_account_resources
-        execution.confirm_plan = traced_confirm
+        orchestrator.confirm_plan = traced_confirm
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 pr_reader = pool.submit(s.call, "GET", f"plans/{plan_id}/resources")
@@ -421,7 +422,7 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
         finally:
             execution.get_plan_in_tx = orig_get_plan_in_tx
             account.account_resources = orig_account_resources
-            execution.confirm_plan = orig_confirm_plan
+            orchestrator.confirm_plan = orig_confirm_plan
 
         assert confirmed_order["external_order_id"] is not None
         assert set(plan_tx_ids) == {"execution", "account"}
