@@ -17,6 +17,7 @@ from portfolio.ledger import WorkbenchLedger
 from scheduler.service import WorkflowService
 from scheduler.store import SubmissionGate, WorkflowReferences
 from storage.formulas import FormulaStore
+from storage.portfolio import PortfolioStore
 
 
 @dataclass(frozen=True)
@@ -56,7 +57,7 @@ def assemble(
     def check_resources(plan: Plan, deadline: datetime) -> None:
         collection.check_resources(plan, deadline)
 
-    ledger = WorkbenchLedger(uow, market, clock, unit_references=references)
+    ledger = WorkbenchLedger(uow, market, clock, store=PortfolioStore(), unit_references=references)
     execution = WorkbenchExecution(
         uow,
         SubmissionGate(),

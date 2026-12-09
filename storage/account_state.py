@@ -35,18 +35,17 @@ def install_resource_revision_table(conn: Connection) -> None:
 
 def initialize_legacy_account_tables(conn: Connection) -> None:
     """
-    在初始化事务内创建尚未迁入各自业务存储的账户与外部资产表；由后续票据拆分迁移。
+    在初始化事务内创建尚未迁入账户存储的账户核对与基准表；由 #228 迁入 storage/account.py。
 
     :param conn: 初始化事务内的底层 SQLite 连接。
     """
     for ddl in (
-        "CREATE TABLE wb_external_cash(id INTEGER PRIMARY KEY CHECK(id=1), cash TEXT NOT NULL)",
-        "CREATE TABLE wb_external_lot(id TEXT PRIMARY KEY, market TEXT, code TEXT, bought TEXT, shares INTEGER NOT NULL)",
-        "CREATE TABLE wb_external_fill(id TEXT PRIMARY KEY, evidence TEXT NOT NULL, allocation TEXT NOT NULL)",
-        "CREATE TABLE wb_external_order(id TEXT PRIMARY KEY, amount TEXT NOT NULL, rule TEXT NOT NULL)",
+        "CREATE TABLE wb_account (id TEXT PRIMARY KEY, snapshot TEXT NOT NULL)",
+        """CREATE TABLE wb_account_baseline (id INTEGER PRIMARY KEY CHECK(id=1),
+            body TEXT NOT NULL, snapshot_id TEXT NOT NULL REFERENCES wb_account(id),
+            cash TEXT NOT NULL, holdings TEXT NOT NULL, reservations TEXT NOT NULL)""",
         "CREATE TABLE wb_collection(id INTEGER PRIMARY KEY CHECK(id=1), baseline TEXT, covered TEXT, checked TEXT, reason TEXT)",
         "CREATE TABLE wb_reconciliation(id INTEGER PRIMARY KEY CHECK(id=1), result TEXT NOT NULL)",
-        "CREATE TABLE wb_cash_sync(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)",
         "CREATE TABLE wb_activity_seen(id TEXT PRIMARY KEY, evidence TEXT NOT NULL)",
         "CREATE TABLE wb_collection_blocker(scope TEXT, market TEXT, code TEXT, reason TEXT, PRIMARY KEY(scope,market,code))",
     ):

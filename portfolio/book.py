@@ -9,7 +9,7 @@ from decimal import Decimal
 from contracts.common import Clock, PositionKey, Security
 from contracts.ledger import AccountSnapshot, Lot, Position, Reservation
 from contracts.runtime import ReadTx
-from storage._legacy_bridge import legacy_read_conn
+from storage.portfolio import PortfolioStore
 
 ZERO = Decimal(0)
 BEIJING = timezone(timedelta(hours=8))
@@ -21,42 +21,34 @@ class Book:
     """
 
     clock: Clock
+    store: PortfolioStore
 
     def lots(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Lot, ...]:
         """
         返回仍有份额的批次；已清仓批次不参与 FIFO 和持有日数。
         """
-        return tuple(
-            Lot(
-                lid,
-                PositionKey(uid, Security(market, code)),
-                date.fromisoformat(day),
-                qty,
-                Decimal(amount),
-                Decimal(fee),
-                fill,
-            )
-            for lid, uid, market, code, day, qty, amount, fee, fill in legacy_read_conn(tx).execute(
-                "SELECT id,unit_id,market,code,bought,shares,amount,fee,fill_id FROM wb_lot WHERE shares>0 ORDER BY bought,rowid"
-            )
-            if not unit_ids or uid in unit_ids
-        )
+        return self.store.list_active_lots(tx, unit_ids)
 
     def reservations(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Reservation, ...]:
         """
         返回全部状态供核对；只有 active 仍占用资产。
         """
-        return tuple(
-            Reservation(rid, order, PositionKey(uid, Security(market, code)), Decimal(cash), shares, status)
-            for rid, order, uid, market, code, cash, shares, status in legacy_read_conn(tx).execute(
-                "SELECT id,order_id,unit_id,market,code,cash,shares,status FROM wb_reservation ORDER BY rowid"
-            )
-            if not unit_ids or uid in unit_ids
-        )
+        return self.store.list_reservations(tx, unit_ids)
+
+    def active_reservations(self, tx: ReadTx, *, exclude_order_id: str | None = None) -> tuple[Reservation, ...]:
+        """
+        返回当前处于 active 状态的全部在途预占，供账户资源推算与核对在同一事务内复用。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param exclude_order_id: 可选的排除原单身份（用于发送前复查排除本原单占用）。
+        :return: 按创建顺序排列的活动预占元组。
+        """
+        return self.store.list_active_reservations(tx, exclude_order_id=exclude_order_id)
 
     def positions(self, tx: ReadTx, unit_ids: tuple[str, ...], *, as_of: date | None = None) -> tuple[Position, ...]:
         """
         同单元同股才合并；可卖量为昨日及以前的余量扣除活动卖单预占。
+
         :param as_of: 可卖量的北京时间日期，默认当天；预览可沿用保存依据的日期。
         """
         today = as_of or self.clock.now().astimezone(BEIJING).date()
@@ -80,9 +72,7 @@ class Book:
         freezes = {f.order_id: f for f in account.order_freezes}
         cash = account.available_cash if account.available_cash is not None else ZERO
         shares = {h.security: h.sellable_shares for h in account.holdings}
-        for r in self.reservations(tx, ()):
-            if r.status != "active":
-                continue
+        for r in self.active_reservations(tx):
             freeze = freezes.get(r.order_id)
             cash -= max(ZERO, r.cash - (freeze.cash if freeze else ZERO))
             security = r.position.security

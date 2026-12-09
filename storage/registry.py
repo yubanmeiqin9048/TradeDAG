@@ -10,6 +10,7 @@ from ._legacy_bridge import LEGACY_SCHEMA_COMPONENTS
 from .account_state import install_resource_revision_table, install_resource_triggers, resource_trigger_names
 from .change_tracking import install_change_table, install_change_triggers, trigger_names_for
 from .formulas import FORMULAS_SCHEMA
+from .portfolio import PORTFOLIO_SCHEMA
 from .schema import SchemaComponent
 from .sources import SOURCES_SCHEMA
 
@@ -31,6 +32,7 @@ SCHEMA_COMPONENTS: tuple[SchemaComponent, ...] = (
     CORE_SCHEMA,
     FORMULAS_SCHEMA,
     SOURCES_SCHEMA,
+    PORTFOLIO_SCHEMA,
     *LEGACY_SCHEMA_COMPONENTS,
 )
 
