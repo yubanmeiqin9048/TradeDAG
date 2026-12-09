@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, Request
 
 from contracts.common import Clock
 from execution_rules.service import WorkbenchExecution
-from execution_rules.store import ORDERS, PLANS
 from management.forms import PendingOverview
 from portfolio.ledger import WorkbenchLedger
 from scheduler.service import WorkflowService
@@ -47,19 +46,23 @@ router = APIRouter(prefix="/api/workbench", tags=["P08"])
 def pending_overview(
     execution: ExecutionDep, workflows: WorkflowsDep, ledger: LedgerDep, clock: ClockDep
 ) -> PendingOverview:
+    """
+    先在独立写阶段落盘到期未发计划，再于单次只读事务快照内组合执行、工作流与账本业务查询返回首屏聚合。
+
+    :param execution: 交易执行服务，提供计划与原单只读事务查询接口。
+    :param workflows: 工作流服务，提供轮次与目录只读事务查询接口。
+    :param ledger: 资产账本服务，提供交易单元只读事务查询接口。
+    :param clock: 工作台统一时钟。
+    :return: 单一快照一致的待处理总览视图。
+    """
     now = clock.now()
     execution.expire_due_plans(now)
     with execution.uow.read() as tx:
-        pending_plans = tuple(sorted(PLANS.select(tx, status="pending"), key=lambda plan: plan.deadline))[:QUEUE_LIMIT]
-        authorized_plans = tuple(sorted(PLANS.select(tx, status="authorized"), key=lambda plan: plan.deadline))[
-            :QUEUE_LIMIT
-        ]
-        newest_invalid = reversed(PLANS.select(tx, status="invalid"))
-        invalid_plans = tuple(sorted(newest_invalid, key=lambda plan: plan.deadline, reverse=True))[:INVALID_LIMIT]
-        unknown_orders = tuple(
-            order for order in ORDERS.select(tx, reconciliation="tracking") if order.send_state == "possibly_sent"
-        )[:QUEUE_LIMIT]
-        evidence_orders = ORDERS.select(tx, reconciliation="needs_evidence")[:QUEUE_LIMIT]
+        pending_plans = execution.pending_plans_in_tx(tx, limit=QUEUE_LIMIT)
+        authorized_plans = execution.authorized_plans_in_tx(tx, limit=QUEUE_LIMIT)
+        invalid_plans = execution.recent_invalid_plans_in_tx(tx, limit=INVALID_LIMIT)
+        unknown_orders = execution.unknown_orders_in_tx(tx, limit=QUEUE_LIMIT)
+        evidence_orders = execution.evidence_orders_in_tx(tx, limit=QUEUE_LIMIT)
         failed_runs = workflows.runs_in_tx(tx, status="failed", limit=FAILED_RUN_LIMIT)
         timed_out_runs = workflows.runs_in_tx(tx, status="timed_out", limit=FAILED_RUN_LIMIT)
         recent_runs = workflows.runs_in_tx(tx, limit=RECENT_RUN_LIMIT)
