@@ -7,6 +7,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 from typing import ClassVar
 
 import pytest
@@ -651,9 +652,12 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
     clock = FakeClock()
     control = Control(clock)
     fail_terminal_read = False
+    read_started, allow_read = Event(), Event()
 
     class ToggleTerminal(OfflineTerminal):
         def reconciliation(self, start_date, end_date, context):
+            read_started.set()
+            assert allow_read.wait(5), "测试未释放终端读取"
             if fail_terminal_read:
                 raise RuntimeError("terminal disconnected")
             return super().reconciliation(start_date, end_date, context)
@@ -766,11 +770,16 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
         ) as app,
         _client(app) as http,
     ):
-        rows = {row["service"]: row for row in http.get("status").json()}
-        for cap_id in ("sources", "market", "terminal"):
-            assert rows[cap_id]["plugin_state"] == "available"
-            assert rows[cap_id]["state"] == "unknown"
-            assert rows[cap_id]["checked_at"] is None
+        try:
+            # 启动核对已经发起但尚未返回证据；初始状态不依赖后台线程是否抢先完成。
+            assert read_started.wait(3), "启动未发起终端核对"
+            rows = {row["service"]: row for row in http.get("status").json()}
+            for cap_id in ("sources", "market", "terminal"):
+                assert rows[cap_id]["plugin_state"] == "available"
+                assert rows[cap_id]["state"] == "unknown"
+                assert rows[cap_id]["checked_at"] is None
+        finally:
+            allow_read.set()
 
         connected = http.post("terminal/connect")
         assert connected.status_code == 200

@@ -3,7 +3,7 @@
 """
 
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal as D
 from pathlib import Path
 
@@ -90,6 +90,75 @@ def setup_collection(tmp_path: Path):
     ledger.require_account_allocation = collection.require_allocation
     allocate(ledger, unit.unit_id, 50000)
     return scene, plugin, ledger, execution, collection, unit
+
+
+def test_failed_activity_backs_off_and_unchanged_success_resets_cadence(tmp_path: Path, monkeypatch) -> None:
+    scene, plugin, _ledger, execution, collection, unit = setup_collection(tmp_path)
+    collection.terminal.on_dispatch = execution.mark_dispatched
+    intent = scene.intent("600001", "n", 0)
+    intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
+    (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
+    order = execution.confirm_plan(plan.plan_id)
+    assert order.external_order_id is not None
+    sent = scene.clock.now()
+    plugin.control.orders = (
+        order_fact(
+            "600001",
+            "SH",
+            "买入",
+            order.external_order_id,
+            "20261120",
+            quantity=plan.shares,
+            filled=0,
+            price=plan.limit_price,
+            status="已报",
+            cancelled=0,
+            amount=0,
+        ),
+    )
+    activity_reads: list[datetime] = []
+    asset_reads: list[datetime] = []
+    activity_fails = True
+    original_activity, original_account = plugin.activity, plugin.account
+
+    def activity(start: date, end: date, context: CommandContext) -> ActivityEvidence:
+        activity_reads.append(scene.clock.now())
+        if activity_fails:
+            raise TimeoutError
+        return original_activity(start, end, context)
+
+    def account(context: CommandContext) -> AccountEvidence:
+        asset_reads.append(scene.clock.now())
+        return original_account(context)
+
+    monkeypatch.setattr(plugin, "activity", activity)
+    monkeypatch.setattr(plugin, "account", account)
+    scene.clock.at = sent + timedelta(seconds=1.9)
+    assert not collection.tracking_due(scene.clock.now())
+    # collect 返回后本轮退避已经登记；旧的 limited 状态不能证明当前后台轮次已结束。
+    for count, (due, early) in enumerate(((2, 5.9), (6, 13.9), (14, 29.9), (30, 45.9)), start=1):
+        scene.clock.at = sent + timedelta(seconds=due)
+        assert collection.tracking_due(scene.clock.now())
+        collection.collect()
+        assert len(activity_reads) == count
+        assert collection.status_evidence()[1] is not None
+        scene.clock.at = sent + timedelta(seconds=early)
+        assert not collection.tracking_due(scene.clock.now())
+        collection.collect()
+        assert len(activity_reads) == count
+
+    activity_fails = False
+    for due, count in ((46, 5), (48, 6)):
+        scene.clock.at = sent + timedelta(seconds=due)
+        assert collection.tracking_due(scene.clock.now())
+        collection.collect()
+        assert len(activity_reads) == count
+        assert collection.status_evidence() == (scene.clock.now(), None)
+        assert execution.get_order(order.order_id).acceptance == "accepted"
+        scene.clock.at += timedelta(seconds=1.9)
+        assert not collection.tracking_due(scene.clock.now())
+    assert activity_reads == [sent + timedelta(seconds=n) for n in (2, 6, 14, 30, 46, 48)]
+    assert asset_reads == []
 
 
 def test_cross_day_backfill_preserves_identity_and_never_reallocates(tmp_path: Path) -> None:

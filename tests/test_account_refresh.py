@@ -696,7 +696,9 @@ def test_demand_reconciliation_keeps_fixed_plan_deadline(tmp_path: Path) -> None
         unit = scene.setup_unit("保留固定期限", 3000)
         first, second = scene.competing_plans(unit)
         scene.call("POST", f"plans/{first['plan_id']}/confirm")
-        scene.clock.at = datetime.fromisoformat(second["deadline"]) - timedelta(seconds=3)
+        deadline = datetime.fromisoformat(second["deadline"])
+        assert deadline.tzinfo is not None
+        scene.clock.at = deadline - timedelta(seconds=3)
         scene.window.available_cash = Decimal(2000)
         delay = True
         path = f"plans/{second['plan_id']}"

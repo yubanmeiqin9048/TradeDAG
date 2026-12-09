@@ -28,6 +28,7 @@ def test_real_socket_singleton_static_and_shutdown(tmp_path: Path) -> None:
 import importlib.abc
 import signal
 import sys
+from functools import partial
 from threading import Thread
 
 import uvicorn
@@ -38,7 +39,11 @@ class WithoutOptionalPackages(importlib.abc.MetaPathFinder):
             raise ModuleNotFoundError('未安装可选依赖')
 
 sys.meta_path.insert(0, WithoutOptionalPackages())
+import app.host
 from main import main
+
+# 入口探针只验证宿主，不发现开发机本地插件；临时库关闭同步写盘。
+app.host.open_workbench = partial(app.host.open_workbench, plugins=(), synchronous="OFF")
 run_server = uvicorn.Server.run
 
 def run_with_stop(server, *args, **kwargs):
@@ -49,24 +54,28 @@ def run_with_stop(server, *args, **kwargs):
 uvicorn.Server.run = run_with_stop
 sys.exit(main())
 """
-    process = subprocess.Popen(
-        [sys.executable, "-c", harness, *args],
-        cwd=ROOT,
-        env=env,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
+    output_path = tmp_path / "server.log"
+    # 子进程持续写文件，避免未消费的 PIPE 写满后阻塞服务；失败时保留诊断日志。
+    with output_path.open("wb") as output:
+        process = subprocess.Popen(
+            [sys.executable, "-c", harness, *args],
+            cwd=ROOT,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+        )
     try:
         with httpx2.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as http:
             end = monotonic() + 20
             while True:
-                assert process.poll() is None, process.communicate()[0].decode("utf-8")
+                assert process.poll() is None, output_path.read_text(encoding="utf-8", errors="replace")
                 try:
                     page = http.get("/")
                     break
-                except httpx2.TransportError:
+                except httpx2.TransportError as exc:
                     if monotonic() > end:
+                        exc.add_note(output_path.read_text(encoding="utf-8", errors="replace"))
                         raise
                     sleep(0.1)
             assert page.content == (ROOT / "web/static/index.html").read_bytes()
@@ -101,7 +110,8 @@ sys.exit(main())
                 assert next(lines) == ": connected"
                 assert next(lines) == ""
                 # 客户端保持订阅时，正式入口仍要正常回收 HTTP、后台线程和数据锁，事件流随服务停止正常结束。
-                assert process.communicate(b"stop\n", timeout=12) is not None and process.returncode == 0
+                process.communicate(b"stop\n", timeout=12)
+                assert process.returncode == 0, output_path.read_text(encoding="utf-8", errors="replace")
                 remaining = list(lines)
                 assert all(line in {"", "event: change", 'data: ["status"]'} for line in remaining)
     finally:

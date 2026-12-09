@@ -234,9 +234,9 @@ def test_full_reconciliation_cash_failure_backs_off_and_preserves_original_deadl
         assert len(attempts) == 1
 
         cash_fails = False
-        scene.clock.at = (
-            datetime.fromisoformat(second["deadline"]) if expires else scene.clock.at + timedelta(seconds=3)
-        )
+        deadline = datetime.fromisoformat(second["deadline"])
+        assert deadline.tzinfo is not None
+        scene.clock.at = deadline if expires else scene.clock.at + timedelta(seconds=3)
         response = s.http.post(path + "/confirm", headers={"Idempotency-Key": "retry"})
         assert response.json()["code"] == ("expired" if expires else "insufficient_assets")
         assert len(attempts) == (1 if expires else 2)

@@ -471,7 +471,9 @@ def test_source_wait_deadline_and_completed_result_deadline(tmp_path: Path, publ
             assert ready["src"]["total"] == 2
             assert ready["src"]["deadline"] == ready["take"]["deadline"] == (start + timedelta(seconds=80)).isoformat()
             stamp = ready["src"]["inputs"][0]
-            assert datetime.fromisoformat(stamp["received_at"]) < cutoff
+            received_at = datetime.fromisoformat(stamp["received_at"])
+            assert received_at.tzinfo is not None
+            assert received_at < cutoff
         else:
             s.clock.at = cutoff
             s.wait_run(rid, expected_status="failed")
@@ -485,7 +487,9 @@ def test_source_wait_deadline_and_completed_result_deadline(tmp_path: Path, publ
             assert fresh["inputs"] == [stamp] and fresh["total"] == 2
         else:
             assert fresh["status"] == "succeeded" and fresh["total"] == 0
-            assert datetime.fromisoformat(fresh["inputs"][0]["received_at"]) > cutoff
+            received_at = datetime.fromisoformat(fresh["inputs"][0]["received_at"])
+            assert received_at.tzinfo is not None
+            assert received_at > cutoff
 
 
 def test_waiting_confirmation_expires_on_original_plan_deadline_after_save(tmp_path: Path, monkeypatch) -> None:

@@ -28,7 +28,9 @@ def _reconciliation(scene: Scene, day: str) -> dict[str, Any]:
 
 def test_idle_startup_completes_account_reconciliation_after_nine(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "live")
-    scene.clock.at = datetime.fromisoformat("2026-11-20T11:00:00+08:00")
+    at = datetime.fromisoformat("2026-11-20T11:00:00+08:00")
+    assert at.tzinfo is not None
+    scene.clock.at = at
     started = Event()
 
     class RecordingPlugin(OfflinePlugin):
@@ -47,7 +49,9 @@ def test_idle_startup_completes_account_reconciliation_after_nine(tmp_path: Path
 
 def test_each_reconnect_reconciles_and_daily_uses_beijing_calendar(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "live")
-    scene.clock.at = datetime.fromisoformat("2026-11-20T00:59:00+00:00")
+    at = datetime.fromisoformat("2026-11-20T00:59:00+00:00")
+    assert at.tzinfo is not None
+    scene.clock.at = at
     rounds: list[tuple[str, str]] = []
 
     class RecordingPlugin(OfflinePlugin):
@@ -59,7 +63,9 @@ def test_each_reconnect_reconciles_and_daily_uses_beijing_calendar(tmp_path: Pat
             return super().reconciliation(start_date, end_date, context)
 
     def advance(s: Scene, at: str) -> None:
-        scene.clock.at = datetime.fromisoformat(at)
+        parsed = datetime.fromisoformat(at)
+        assert parsed.tzinfo is not None
+        scene.clock.at = parsed
         s.wake_scheduler()
         end = monotonic() + 2
         while monotonic() < end:
@@ -141,6 +147,7 @@ def test_cross_day_failed_full_round_keeps_fixed_plan_until_recovery(tmp_path: P
             raise AssertionError("跨日核对失败未落盘")
         # 后台状态在本轮完成后更新，此时下次核对时间已经登记。
         failed_at = datetime.fromisoformat(failed["checked_at"])
+        assert failed_at.tzinfo is not None
         available = True
         scene.clock.at = failed_at + timedelta(seconds=6)
         s.wake_scheduler()

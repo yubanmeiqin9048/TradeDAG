@@ -35,7 +35,6 @@ class TrackingScene(Scene):
         self.activity_reads: list[datetime] = []
         self.activity_ranges: list[tuple[date, date]] = []
         self.asset_reads: list[datetime] = []
-        self.activity_fails = False
         self.activity_pause: Event | None = None
         self.history_missing = False
         self.independent_current = False
@@ -49,8 +48,6 @@ class TrackingScene(Scene):
             def activity(plugin, start_date: date, end_date: date, context: CommandContext) -> ActivityEvidence:
                 self.activity_reads.append(plugin.clock.now())
                 self.activity_ranges.append((start_date, end_date))
-                if self.activity_fails:
-                    raise TimeoutError
                 pause = self.activity_pause
                 if pause is not None:
                     assert pause.wait(3)
@@ -227,33 +224,6 @@ def test_two_orders_share_activity_every_two_seconds_until_reconciled(tmp_path: 
         s.advance(sent + timedelta(seconds=30))
         assert s.collection_checked_at() == sent + timedelta(seconds=12)
         assert s.activity_reads == [sent + timedelta(seconds=n) for n in (2, 4, 6, 8, 10, 12)]
-        assert s.asset_reads == []
-
-
-def test_failed_activity_backs_off_and_unchanged_success_resets_cadence(tmp_path: Path) -> None:
-    scene = TrackingScene(tmp_path / "live")
-    with scene.open() as s:
-        orders = s.submit_orders()
-        sent = s.clock.now()
-        s.show_orders(orders, "已报")
-        s.activity_fails = True
-        for count, (due, early) in enumerate(((2, 5.9), (6, 13.9), (14, 29.9), (30, 45.9)), start=1):
-            s.advance(sent + timedelta(seconds=due))
-            s.wait_for(lambda count=count: len(s.activity_reads) == count)
-            s.wait_for(
-                lambda: (
-                    next(r for r in s.call("GET", "status") if r["service"] == "reconciliation")["state"] == "limited"
-                )
-            )
-            s.advance(sent + timedelta(seconds=early))
-            assert len(s.activity_reads) == count
-
-        s.activity_fails = False
-        for due, count in ((46, 5), (48, 6)):
-            s.advance(sent + timedelta(seconds=due))
-            s.wait_for(
-                lambda count=count: len(s.activity_reads) == count and s.collection_checked_at() == s.clock.now()
-            )
         assert s.asset_reads == []
 
 
