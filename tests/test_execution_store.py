@@ -21,12 +21,23 @@ from app.plugin_api.terminal import (
     ExternalOrderReference,
     ManagedSession,
     OrderRequest,
+    QueryEvidence,
     SendEvidence,
     SendStatus,
 )
 from contracts.common import PositionKey, Rejected, Security
 from contracts.data import MarketData
-from contracts.execution import Batch, Intent, Order, Plan, PlanCancellationConflict, PlanningSkip
+from contracts.execution import (
+    Batch,
+    BookedFill,
+    Fill,
+    Intent,
+    Order,
+    OrderEvidence,
+    Plan,
+    PlanCancellationConflict,
+    PlanningSkip,
+)
 from contracts.ledger import FeeRule, UnitConfig
 from contracts.runtime import TransactionError, UnitOfWork, WriteTx
 from contracts.workflows import (
@@ -42,7 +53,8 @@ from contracts.workflows import (
     TriggerNode,
     Workflow,
 )
-from execution_rules.service import WorkbenchExecution
+from execution_rules.collection import AccountCollection
+from execution_rules.service import CollectionObservation, ResourceRejectionDemand, WorkbenchExecution
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio.ledger import WorkbenchLedger
 from scheduler.store import SubmissionGate
@@ -55,6 +67,7 @@ from storage.execution import (
     BoundOrigin,
     ExecutionStore,
     OrderOrigin,
+    PendingResourceRejection,
     PlanningDecision,
     PlanStatus,
     ReconciliationStatus,
@@ -344,13 +357,22 @@ def _seed_authorized_run(
 
 def test_planning_and_terminal_modules_have_no_legacy_bridge_or_store_imports() -> None:
     root = Path(__file__).resolve().parent.parent
-    for rel in ("execution_rules/planning.py", "execution_rules/terminal.py"):
+    for rel in (
+        "execution_rules/planning.py",
+        "execution_rules/terminal.py",
+        "execution_rules/evidence.py",
+        "execution_rules/service.py",
+        "execution_rules/api.py",
+        "execution_rules/collection.py",
+    ):
         tree = ast.parse((root / rel).read_text(encoding="utf-8"), filename=rel)
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 mod = node.module or ""
                 assert "legacy_bridge" not in mod, f"{rel} still imports {mod}"
                 assert mod != "store" and not mod.endswith(".store"), f"{rel} still imports {mod}"
+                if rel != "execution_rules/service.py":
+                    assert mod != "sqlite3", f"{rel} still imports sqlite3"
 
 
 def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_supports_read_tx_queries() -> None:
@@ -747,3 +769,545 @@ def test_terminal_account_binding_and_disk_reopen_persistence(tmp_path: Path) ->
     with pytest.raises(Rejected, match="不属于本库已核验的账户"):
         other_terminal.account_evidence(AccountEvidence("acct-B", clock.now(), D(60000), D(0), (), ()), 0)
     assert other_ctrl.commands == []
+
+
+def test_execution_store_fills_evidence_commands_manual_and_resource_rejections() -> None:
+    published: list[tuple[ChangeTopic, ...]] = []
+    uow = MemoryUnitOfWork(on_change=published.append)
+    store = ExecutionStore()
+    try:
+        batch = _sample_batch()
+        plan_a = _sample_plan("plan-1", batch.batch_id, status="submitted")
+        plan_b = _sample_plan("plan-2", batch.batch_id, unit_id="unit-2", status="submitted")
+        plan_c = _sample_plan("plan-3", batch.batch_id, unit_id="unit-3", status="submitted")
+        order_a = _sample_order(
+            "order-1",
+            plan_a.plan_id,
+            external_order_id="EXT-1",
+            send_state="terminal_received",
+            reconciliation="reconciled",
+        )
+        order_b = _sample_order(
+            "order-2",
+            plan_b.plan_id,
+            external_order_id="EXT-2",
+            send_state="terminal_received",
+            reconciliation="tracking",
+        )
+        order_c = _sample_order(
+            "order-3",
+            plan_c.plan_id,
+            external_order_id="EXT-3",
+            send_state="terminal_received",
+            reconciliation="reconciled",
+        )
+        day1 = date(2026, 11, 20)
+        day2 = date(2026, 11, 21)
+
+        with uow.write() as tx:
+            store.save_batch(tx, batch)
+            for plan in (plan_a, plan_b, plan_c):
+                store.save_plan(tx, plan)
+            for order in (order_a, order_b, order_c):
+                store.save_order(tx, order)
+            store.insert_origin(tx, order_a.order_id, day1)
+            store.insert_origin(tx, order_b.order_id, day1)
+            store.insert_origin(tx, order_c.order_id, day2)
+            store.bind_origin_external_id(tx, order_a.order_id, "EXT-1")
+            store.bind_origin_external_id(tx, order_b.order_id, "EXT-2")
+            store.bind_origin_external_id(tx, order_c.order_id, "EXT-3")
+
+        published.clear()
+
+        # 同日同一外部合同号不能绑定到另一张本地原单，转化为 invalid 业务拒绝。
+        with pytest.raises(Rejected) as conflict_bind, uow.write() as tx:
+            store.bind_origin_external_id(tx, order_b.order_id, "EXT-1")
+        assert conflict_bind.value.problem.code == "invalid"
+
+        fill_a = BookedFill("local-f1", order_a.order_id, "EXT-1", day1, 100, D(1000), "F001")
+        fill_b = BookedFill("local-f2", order_b.order_id, "EXT-2", day1, 100, D(1000), "F002")
+        ev_a = OrderEvidence(
+            "ev-1",
+            order_a.order_id,
+            "EXT-1",
+            NOW,
+            day1,
+            "交割单",
+            "filled",
+            200,
+            None,
+            (Fill("F001", order_a.order_id, "EXT-1", day1, 100, D(1000)),),
+        )
+        ev_b = OrderEvidence("ev-2", order_b.order_id, "EXT-2", NOW, day1, "终端回报", "accepted", 100, None, ())
+
+        with uow.write() as tx:
+            store.save_fill(tx, fill_a)
+            store.save_fill(tx, fill_b)
+            store.save_evidence(tx, ev_a)
+            store.save_evidence(tx, ev_b)
+            store.mark_manual_evidence(tx, ev_a.evidence_id)
+            store.mark_manual_evidence(tx, ev_a.evidence_id)
+            store.record_evidence_command(tx, order_a.order_id, "k-ev-a", ev_a)
+            store.record_evidence_command(tx, order_b.order_id, "k-ev-b", ev_b)
+            store.record_evidence_command(tx, order_c.order_id, "k-ev-c", replace(ev_a, order_id=order_c.order_id))
+            assert store.try_record_query_command(tx, order_b.order_id, "k-q-1") is True
+            assert store.try_record_query_command(tx, order_b.order_id, "k-q-1") is False
+            assert store.has_cancel_command(tx, order_b.order_id, "k-c-1") is False
+            store.record_cancel_command(tx, order_b.order_id, "k-c-1")
+            assert store.has_cancel_command(tx, order_b.order_id, "k-c-1") is True
+
+        assert published == [("orders",)]
+
+        # 原值覆写成交与证据不产生虚假通知。
+        with uow.write() as tx:
+            store.save_fill(tx, fill_a)
+            store.save_evidence(tx, ev_a)
+        assert published == [("orders",)]
+
+        # 只读查询成交、证据、人工标记、命令收据及按条数上限查询原单。
+        with uow.read() as tx:
+            assert store.find_fill(tx, fill_a.fill_id) == fill_a
+            assert store.find_fill(tx, "missing") is None
+            assert store.list_fills(tx, order_id=order_a.order_id) == (fill_a,)
+            assert store.list_fills(tx) == (fill_a, fill_b)
+            assert store.find_evidence(tx, ev_a.evidence_id) == ev_a
+            assert store.find_evidence(tx, "missing") is None
+            assert store.list_evidence(tx, order_id=order_a.order_id) == (ev_a,)
+            assert store.list_evidence(tx) == (ev_a, ev_b)
+            assert store.is_manual_evidence(tx, ev_a.evidence_id) is True
+            assert store.is_manual_evidence(tx, ev_b.evidence_id) is False
+            assert store.find_evidence_command(tx, order_a.order_id, "k-ev-a") == ev_a
+            assert store.find_evidence_command(tx, order_a.order_id, "missing") is None
+            assert len(store.list_orders(tx, limit=2)) == 2
+            with pytest.raises(TransactionError):
+                store.save_fill(cast(WriteTx, tx), fill_a)
+
+        # 删除失败查询键后允许原键重试；清理收据只删除早于当日且已核清的原单，且遵守 exclude_order_id。
+        with uow.write() as tx:
+            store.delete_query_command(tx, order_b.order_id, "k-q-1")
+            assert store.try_record_query_command(tx, order_b.order_id, "k-q-1") is True
+            store.prune_commands(tx, day2, exclude_order_id=order_a.order_id)
+            assert store.find_evidence_command(tx, order_a.order_id, "k-ev-a") == ev_a
+            store.prune_commands(tx, day2)
+            assert store.find_evidence_command(tx, order_a.order_id, "k-ev-a") is None
+            assert store.find_evidence_command(tx, order_b.order_id, "k-ev-b") == ev_b
+            assert store.find_evidence_command(tx, order_c.order_id, "k-ev-c") is not None
+
+        # 资源拒单状态机：pending -> checking -> recover 重置为 pending -> checked。
+        with uow.write() as tx:
+            assert store.has_pending_resource_rejection(tx) is False
+            assert store.record_resource_rejection(tx, order_a.order_id) is True
+            assert store.record_resource_rejection(tx, order_a.order_id) is False
+            assert store.has_pending_resource_rejection(tx) is True
+            assert store.list_pending_resource_rejections(tx) == (PendingResourceRejection(order_a.order_id, plan_a),)
+            assert store.claim_resource_rejection(tx, order_a.order_id) is True
+            assert store.claim_resource_rejection(tx, order_a.order_id) is False
+            assert store.has_pending_resource_rejection(tx) is False
+            store.reset_checking_resource_rejections(tx)
+            assert store.has_pending_resource_rejection(tx) is True
+            assert store.claim_resource_rejection(tx, order_a.order_id) is True
+            store.update_resource_rejection_state(tx, order_a.order_id, "checked")
+            assert store.has_pending_resource_rejection(tx) is False
+
+        # SAVEPOINT 回滚撤销新成交、证据与资源拒单写入及通知。
+        published.clear()
+        ev_c = OrderEvidence("ev-sp", order_c.order_id, "EXT-3", NOW, day2, "保存点回滚", "unknown", None, None, ())
+        with uow.write() as tx:
+            with pytest.raises(RuntimeError), tx.savepoint("rollback_ev"):
+                store.save_evidence(tx, ev_c)
+                assert store.record_resource_rejection(tx, order_c.order_id) is True
+                raise RuntimeError("回滚证据保存点")
+            assert store.find_evidence(tx, "ev-sp") is None
+            assert store.has_pending_resource_rejection(tx) is False
+        assert published == []
+    finally:
+        uow.close()
+
+
+def test_evidence_atomic_fill_rollback_dedup_late_fills_non_finality_and_notifications(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    published: list[tuple[ChangeTopic, ...]] = []
+    uow = MemoryUnitOfWork(on_change=published.append)
+    try:
+        clock, _market, wf_store, exec_store, ledger, account, _terminal, execution, _ctrl = _build_offline_stack(uow)
+        unit = ledger.create_unit(UnitConfig("主单元", 2, "equal_batch"))
+        ledger.set_fee_rule(FEE)
+        allocate(account, unit.unit_id, cash=10000)
+        _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
+        intent = Intent(
+            "i-1", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+        )
+        (plan,) = execution.plan_batch(Batch("batch-1", "wf-1", "run-1", (intent,)))
+        order = execution.confirm_plan(plan.plan_id)
+        assert order.external_order_id == "0007"
+        day = clock.now().date()
+        fill_a = Fill("F001", order.order_id, "0007", day, 100, D(995))
+        fill_b = Fill("F002", order.order_id, "0007", day, 200, D(1998))
+
+        # 1. 成交入账中途注入异常：原单、成交去重、证据、单元现金、持仓、预占、资源版本与通知整体回滚。
+        with uow.read() as tx:
+            rev_before = resource_revision(tx)
+            unit_before = ledger.get_unit(tx, unit.unit_id)
+        published.clear()
+        orig_apply = ledger.apply_fill
+
+        def fail_mid_fill(*args):
+            orig_apply(*args)
+            raise RuntimeError("模拟记账中途故障")
+
+        ev_partial = OrderEvidence(
+            "ev-partial",
+            order.order_id,
+            "0007",
+            clock.now(),
+            day,
+            "部分成交加撤余",
+            "remainder_cancelled",
+            300,
+            plan.shares - 300,
+            (fill_a,),
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr(ledger, "apply_fill", fail_mid_fill)
+            with pytest.raises(RuntimeError, match="模拟记账中途故障"):
+                execution.reconcile_order(order.order_id, ev_partial)
+
+        assert published == []
+        with uow.read() as tx:
+            assert resource_revision(tx) == rev_before
+            assert ledger.get_unit(tx, unit.unit_id) == unit_before
+            assert ledger.positions(tx, ()) == ()
+            assert execution.get_order_in_tx(tx, order.order_id).filled_shares == 0
+            assert execution.list_order_fills_in_tx(tx, order.order_id) == ()
+            assert exec_store.find_evidence(tx, "ev-partial") is None
+
+        # 2. 撤余证据缺少迟到成交时保留预占不释放；重复明细不重复记账；补齐迟到明细后单事务释放余量并按累计费用差额记账。
+        needs_ev = execution.reconcile_order(order.order_id, ev_partial)
+        assert needs_ev.reconciliation == "needs_evidence"
+        assert needs_ev.filled_shares == 100
+        assert published[-1] == ("orders", "account")
+        with uow.read() as tx:
+            assert ledger.reservations(tx, ())[0].status == "active"
+            assert resource_revision(tx) == rev_before + 2  # wb_posting 插入 + ex_order 终结态更新各推进 1
+
+        # 撤单请求（即使时间推到收盘或原计划过期）也不能替代充分终结证据。
+        clock.at = plan.deadline + timedelta(hours=6)
+        with uow.read() as tx:
+            assert ledger.reservations(tx, ())[0].status == "active"
+
+        # 补齐迟到成交（附带已入账的重复 fill_a）：不重复记账，累计费用差额正确，余量同事务释放。
+        clock.at = NOW + timedelta(seconds=10)
+        ev_complete = replace(ev_partial, evidence_id="ev-complete", observed_at=clock.now(), fills=(fill_b, fill_a))
+        published.clear()
+        done = execution.reconcile_order(order.order_id, ev_complete)
+        assert (done.reconciliation, done.termination, done.filled_shares, done.calculated_fee) == (
+            "reconciled",
+            "remainder_cancelled",
+            300,
+            D("5.00"),
+        )
+        assert published == [("orders", "account")]
+        with uow.read() as tx:
+            assert ledger.reservations(tx, ())[0].status == "released"
+            assert len(execution.list_order_fills_in_tx(tx, order.order_id)) == 2
+            assert len(execution.list_order_evidence_in_tx(tx, order.order_id)) >= 2
+            assert ledger.get_unit(tx, unit.unit_id).reserved_cash == D(0)
+            assert ledger.get_unit(tx, unit.unit_id).cash == D(10000) - D(995) - D(1998) - D(5)
+    finally:
+        uow.close()
+
+
+def test_observe_collection_savepoint_rollback_and_callback_free_rejection_demand() -> None:
+    published: list[tuple[ChangeTopic, ...]] = []
+    uow = MemoryUnitOfWork(on_change=published.append)
+    try:
+        clock, _market, wf_store, _exec_store, ledger, account, _terminal, execution, _ctrl = _build_offline_stack(uow)
+        unit = ledger.create_unit(UnitConfig("主单元", 2, "equal_batch"))
+        ledger.set_fee_rule(FEE)
+        allocate(account, unit.unit_id, cash=20000)
+
+        # 装上会立即失败的哨兵回调，证明 observe_collection 绝不回调阻断或完整核对。
+        def forbid_block(_tx: WriteTx, _plan: Plan) -> None:
+            raise AssertionError("observe_collection 不得持锁回调 block_rejected_resource")
+
+        def forbid_reconcile(_plan: Plan, _deadline: datetime) -> None:
+            raise AssertionError("observe_collection 不得持锁回调 check_resources")
+
+        execution.block_rejected_resource = forbid_block
+        execution.check_resources = forbid_reconcile
+
+        _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
+        intent = Intent(
+            "i-1", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+        )
+        (plan,) = execution.plan_batch(Batch("batch-1", "wf-1", "run-1", (intent,)))
+        order = execution.confirm_plan(plan.plan_id)
+        day = clock.now().date()
+
+        # 1. observe_collection 遇到终端资源不足拒单时，不触发任何回调，返回结构化 CollectionObservation 与核对需求。
+        with uow.read() as tx:
+            rev_before = resource_revision(tx)
+        published.clear()
+        rejected_ev = OrderEvidence(
+            "ev-rej",
+            order.order_id,
+            "0007",
+            clock.now(),
+            day,
+            "券商可用资金不足拒单",
+            "rejected",
+            0,
+            None,
+            (),
+            resource_rejected=True,
+        )
+        obs = execution.observe_collection(order.order_id, rejected_ev, rev_before)
+        assert isinstance(obs, CollectionObservation)
+        assert obs.conflict is False
+        assert obs.order.termination == "rejected" and obs.order.reconciliation == "reconciled"
+        assert obs.resource_revision > rev_before
+        assert obs.rejection_demand == ResourceRejectionDemand(order.order_id, replace(plan, status="submitted"))
+        assert execution.has_pending_work() is True
+        with uow.read() as tx:
+            assert len(execution.pending_resource_rejections_in_tx(tx)) == 1
+        assert published == [("orders", "account")]
+
+        # 2. 对已核清原单输入带成交的矛盾观察：SAVEPOINT 局部回滚撤销数据、资源版本与通知，原单与账本纹丝不动。
+        published.clear()
+        rev_reconciled = obs.resource_revision
+        contradiction = OrderEvidence(
+            "ev-conflict",
+            order.order_id,
+            "0007",
+            clock.now() + timedelta(seconds=1),
+            day,
+            "矛盾成交",
+            "accepted",
+            100,
+            None,
+            (Fill("LATE", order.order_id, "0007", day, 100, D(1000)),),
+        )
+        conflict_obs = execution.observe_collection(order.order_id, contradiction, rev_reconciled)
+        assert conflict_obs == CollectionObservation(obs.order, True, rev_reconciled, None)
+        assert published == []
+        with uow.read() as tx:
+            assert resource_revision(tx) == rev_reconciled
+            assert execution.list_order_fills_in_tx(tx, order.order_id) == ()
+            assert all(
+                ev.evidence_id != "ev-conflict" for ev in execution.list_order_evidence_in_tx(tx, order.order_id)
+            )
+            assert ledger.positions(tx, ()) == ()
+    finally:
+        uow.close()
+
+
+def test_cancel_order_runs_terminal_outside_tx_and_preserves_remainder_on_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uow = MemoryUnitOfWork()
+    try:
+        _clock, _market, wf_store, _exec_store, ledger, account, terminal, execution, ctrl = _build_offline_stack(uow)
+        unit = ledger.create_unit(UnitConfig("主单元", 2, "equal_batch"))
+        ledger.set_fee_rule(FEE)
+        allocate(account, unit.unit_id, cash=20000)
+        _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
+        intent = Intent(
+            "i-1", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+        )
+        (plan,) = execution.plan_batch(Batch("batch-1", "wf-1", "run-1", (intent,)))
+        order = execution.confirm_plan(plan.plan_id)
+
+        cancel_calls = 0
+
+        def cancel_outside_tx(_order: Order, _deadline: datetime) -> OrderEvidence:
+            nonlocal cancel_calls
+            cancel_calls += 1
+            # 若 cancel_order 仍在数据库事务中，此处开启只读短事务将触发同调用链嵌套 TransactionError。
+            with uow.read() as inner_tx:
+                assert execution.get_order_in_tx(inner_tx, _order.order_id).cancel_state == "requested"
+            raise TimeoutError("撤单回报超时")
+
+        monkeypatch.setattr(terminal, "cancel", cancel_outside_tx)
+        unknown = execution.cancel_order(order.order_id, "cancel-key-1")
+        assert unknown.cancel_state == "unknown"
+        assert unknown.reconciliation != "reconciled"
+        assert cancel_calls == 1
+        # 同键或结果未知后重复申请撤单不会自动重发，也不提前释放预占。
+        assert execution.cancel_order(order.order_id, "cancel-key-1") == unknown
+        assert execution.cancel_order(order.order_id, "cancel-key-2") == unknown
+        assert cancel_calls == 1
+        with uow.read() as tx:
+            assert ledger.reservations(tx, ())[0].status == "active"
+            assert len(ctrl.commands) == 1
+    finally:
+        uow.close()
+
+
+def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejection_unlocked() -> None:
+    uow = MemoryUnitOfWork()
+    try:
+        _clock, _market, wf_store, _exec_store, ledger, account, _terminal, execution, ctrl = _build_offline_stack(uow)
+        unit = ledger.create_unit(UnitConfig("主单元", 5, "remaining_holding_quota"))
+        ledger.set_fee_rule(FEE)
+        allocate(account, unit.unit_id, cash=50000)
+
+        # 建立 pending / authorized / invalid 计划与 tracking(possibly_sent) / needs_evidence 原单。
+        _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
+        i_pend = Intent(
+            "i-p", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
+        )
+        i_auto = Intent(
+            "i-a",
+            "r-1",
+            "n-2",
+            1,
+            PositionKey(unit.unit_id, STOCK_B),
+            "buy",
+            TradeRule(1, Pricing("ask", 1), "auto"),
+            NOW + timedelta(minutes=2),
+        )
+        p_pend, p_auto = execution.plan_batch(Batch("b-1", "wf-1", "run-1", (i_pend, i_auto)))
+        _seed_authorized_run(uow, wf_store, workflow_id="wf-2", run_id="run-2")
+        (p_inv,) = execution.plan_batch(
+            Batch(
+                "b-2",
+                "wf-2",
+                "run-2",
+                (
+                    Intent(
+                        "i-inv",
+                        "r-2",
+                        "n-1",
+                        0,
+                        PositionKey(unit.unit_id, Security("SH", "600003")),
+                        "buy",
+                        RULE,
+                        NOW + timedelta(minutes=3),
+                    ),
+                ),
+            )
+        )
+        p_inv = execution.cancel_plan(p_inv.plan_id)
+
+        _seed_authorized_run(uow, wf_store, workflow_id="wf-3", run_id="run-3")
+        (p_ord,) = execution.plan_batch(
+            Batch(
+                "b-3",
+                "wf-3",
+                "run-3",
+                (
+                    Intent(
+                        "i-ord",
+                        "r-3",
+                        "n-1",
+                        0,
+                        PositionKey(unit.unit_id, Security("SH", "600004")),
+                        "buy",
+                        RULE,
+                        NOW + timedelta(minutes=3),
+                    ),
+                ),
+            )
+        )
+        orig_send = ctrl.send
+
+        def unknown_send(request: OrderRequest, context: CommandContext) -> SendEvidence:
+            del request, context
+            return SendEvidence(SendStatus.UNKNOWN, None, "未知")
+
+        ctrl.send = unknown_send  # type: ignore[method-assign]
+        ord_needs = execution.confirm_plan(p_ord.plan_id)
+        ctrl.send = orig_send  # type: ignore[method-assign]
+
+        # 单次 ReadTx 快照内一次性读取全部待处理聚合与明细查询，不嵌套事务。
+        with uow.read() as tx:
+            assert execution.pending_plans_in_tx(tx, limit=10) == (p_pend,)
+            assert execution.authorized_plans_in_tx(tx, limit=10) == (p_auto,)
+            assert execution.recent_invalid_plans_in_tx(tx, limit=10) == (p_inv,)
+            assert execution.evidence_orders_in_tx(tx, limit=10) == (ord_needs,)
+            assert execution.unknown_orders_in_tx(tx, limit=10) == ()
+            assert execution.list_order_fills_in_tx(tx, ord_needs.order_id) == ()
+            assert len(execution.list_order_evidence_in_tx(tx, ord_needs.order_id)) == 1
+            with pytest.raises(Rejected) as not_found:
+                execution.list_order_fills_in_tx(tx, "missing-order")
+            assert not_found.value.problem.code == "not_found"
+    finally:
+        uow.close()
+
+
+def test_collection_handles_resource_rejection_demand_after_releasing_lock() -> None:
+    uow = MemoryUnitOfWork()
+    try:
+        clock, _market, wf_store, _exec_store, ledger, account, terminal, execution, _ctrl = _build_offline_stack(uow)
+        unit = ledger.create_unit(UnitConfig("主单元", 5, "remaining_holding_quota"))
+        ledger.set_fee_rule(FEE)
+        allocate(account, unit.unit_id, cash=50000)
+
+        collection = AccountCollection(execution, ledger, terminal, account)
+        execution.check_resources = collection.check_resources
+        lock_free_during_reconcile: list[bool] = []
+        orig_reconcile = collection._reconcile
+
+        def spy_reconcile(*args, **kwargs):
+            lock_free_during_reconcile.append(not collection._lock.locked())
+            return orig_reconcile(*args, **kwargs)
+
+        collection._reconcile = spy_reconcile  # type: ignore[method-assign]
+        assert collection.reconcile().complete
+        lock_free_during_reconcile.clear()
+
+        # 制造一笔已绑定外部合同号的在途原单，并在 collect() 活动回报中收到资源不足拒单。
+        _seed_authorized_run(uow, wf_store, workflow_id="wf-4", run_id="run-4")
+        (p_rej,) = execution.plan_batch(
+            Batch(
+                "b-4",
+                "wf-4",
+                "run-4",
+                (
+                    Intent(
+                        "i-rej",
+                        "r-4",
+                        "n-1",
+                        0,
+                        PositionKey(unit.unit_id, Security("SH", "600005")),
+                        "buy",
+                        RULE,
+                        NOW + timedelta(minutes=3),
+                    ),
+                ),
+            )
+        )
+        ord_rej = execution.confirm_plan(p_rej.plan_id)
+        assert ord_rej.external_order_id is not None
+        day = clock.now().date()
+        rejected_ev = OrderEvidence(
+            "ev-col-rej",
+            ord_rej.order_id,
+            ord_rej.external_order_id,
+            clock.now() + timedelta(seconds=5),
+            day,
+            "资金不足废单",
+            "rejected",
+            0,
+            None,
+            (),
+            resource_rejected=True,
+        )
+        orig_order_ev = terminal.order_evidence
+
+        def fake_order_evidence(order: Order, result: QueryEvidence, *, require_match: bool = False) -> OrderEvidence:
+            if order.order_id == ord_rej.order_id:
+                return rejected_ev
+            return orig_order_ev(order, result, require_match=require_match)
+
+        terminal.order_evidence = fake_order_evidence  # type: ignore[method-assign]
+        clock.at += timedelta(seconds=5)
+        collection.collect()
+        assert lock_free_during_reconcile == [True]
+        assert execution.get_order(ord_rej.order_id).termination == "rejected"
+        assert execution.has_pending_work() is False
+        with uow.read() as tx:
+            assert execution.pending_resource_rejections_in_tx(tx) == ()
+    finally:
+        uow.close()

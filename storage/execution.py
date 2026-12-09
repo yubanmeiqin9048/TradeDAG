@@ -1,5 +1,5 @@
 """
-交易批次、规划决策、固定计划、原单、原单来源与终端账户绑定的集中存储定义及类型化访问接口。
+交易批次、规划决策、固定计划、原单、成交、证据、命令收据、资源拒单与终端账户绑定的集中存储定义及类型化访问接口。
 """
 
 from __future__ import annotations
@@ -8,13 +8,13 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from sqlite3 import Connection
+from sqlite3 import Connection, IntegrityError
 from typing import Literal
 
 from pydantic import TypeAdapter
 
 from contracts.common import Problem, Rejected
-from contracts.execution import Batch, Order, OrderSummary, Plan, PlanningSkip
+from contracts.execution import Batch, BookedFill, Order, OrderEvidence, OrderSummary, Plan, PlanningSkip
 from contracts.runtime import ReadTx, WriteTx
 
 from .change_tracking import ChangeRule
@@ -24,10 +24,13 @@ from .tx import _read_conn, _write_conn
 type PlanStatus = Literal["pending", "authorized", "invalid", "submitted"]
 type ReconciliationStatus = Literal["tracking", "needs_evidence", "reconciled"]
 type SendState = Literal["not_sent", "possibly_sent", "terminal_received"]
+type ResourceRejectionState = Literal["pending", "checking", "checked"]
 
 _BATCH = TypeAdapter(Batch)
 _PLAN = TypeAdapter(Plan)
 _ORDER = TypeAdapter(Order)
+_FILL = TypeAdapter(BookedFill)
+_EVIDENCE = TypeAdapter(OrderEvidence)
 
 _NOT_FOUND_MESSAGE = "指定的交易记录不存在"
 
@@ -66,6 +69,16 @@ class OrderOrigin:
     plan: Plan
     trading_date: date
     external_order_id: str | None
+
+
+@dataclass(frozen=True)
+class PendingResourceRejection:
+    """
+    等待外层执行资源核对的终端拒单记录，绑定原单与对应固定计划。
+    """
+
+    order_id: str
+    plan: Plan
 
 
 def install_execution_tables(conn: Connection) -> None:
@@ -372,19 +385,21 @@ class ExecutionStore:
         unit_id: str | None = None,
         reconciliation: ReconciliationStatus | None = None,
         send_state: SendState | None = None,
+        limit: int | None = None,
     ) -> tuple[Order, ...]:
         """
-        按插入顺序查询原单，支持按计划、交易单元、核对状态及发送认知状态过滤。
+        按插入顺序查询原单，支持按计划、交易单元、核对状态、发送认知状态及条数上限过滤。
 
         :param tx: 调用方活动只读或写事务句柄。
         :param plan_id: 可选固定计划身份筛选。
         :param unit_id: 可选交易单元身份筛选。
         :param reconciliation: 可选核对状态筛选。
         :param send_state: 可选发送认知状态筛选。
+        :param limit: 可选最大返回条数；为空时不限制。
         :return: 符合条件的原单元组。
         """
         clauses: list[str] = []
-        args: list[str] = []
+        args: list[str | int] = []
         if plan_id is not None:
             clauses.append("json_extract(o.body,'$.plan_id')=?")
             args.append(plan_id)
@@ -400,7 +415,13 @@ class ExecutionStore:
             clauses.append("json_extract(p.body,'$.position.unit_id')=?")
             args.append(unit_id)
         where = " AND ".join(clauses) if clauses else "1"
-        rows = _read_conn(tx).execute(f"SELECT o.body FROM ex_order o{join} WHERE {where} ORDER BY o.rowid", args)
+        limit_sql = ""
+        if limit is not None:
+            limit_sql = " LIMIT ?"
+            args.append(limit)
+        rows = _read_conn(tx).execute(
+            f"SELECT o.body FROM ex_order o{join} WHERE {where} ORDER BY o.rowid{limit_sql}", args
+        )
         return tuple(_ORDER.validate_json(row[0]) for row in rows)
 
     def list_unreconciled_orders(self, tx: ReadTx) -> tuple[Order, ...]:
@@ -462,16 +483,20 @@ class ExecutionStore:
 
     def bind_origin_external_id(self, tx: WriteTx, order_id: str, external_order_id: str) -> None:
         """
-        为原单绑定券商外部合同编号；同日同外部编号已绑定他单时抛出 IntegrityError。
+        为原单绑定券商外部合同编号；同日同外部编号已绑定他单时抛出 invalid 业务拒绝。
 
         :param tx: 调用方活动写事务句柄。
         :param order_id: 本地原单身份。
         :param external_order_id: 券商外部合同编号。
+        :raises Rejected: 同日外部合同编号已绑定到另一张本地原单时抛出 code="invalid"。
         """
-        _write_conn(tx).execute(
-            "UPDATE ex_origin SET external_id=? WHERE id=?",
-            (external_order_id, order_id),
-        )
+        try:
+            _write_conn(tx).execute(
+                "UPDATE ex_origin SET external_id=? WHERE id=?",
+                (external_order_id, order_id),
+            )
+        except IntegrityError as exc:
+            raise Rejected(Problem("invalid", "外部原单已绑定到另一张本地原单")) from exc
 
     def get_order_origin(self, tx: ReadTx, order_id: str) -> OrderOrigin:
         """
@@ -574,3 +599,296 @@ class ExecutionStore:
         conn.execute("INSERT OR IGNORE INTO ex_account(id,account_id) VALUES (1,?)", (account_id,))
         row = conn.execute("SELECT account_id FROM ex_account WHERE id=1").fetchone()
         return str(row[0])
+
+    def save_fill(self, tx: WriteTx, fill: BookedFill) -> None:
+        """
+        按稳定本地成交身份保存已入账成交明细。
+
+        :param tx: 调用方活动写事务句柄。
+        :param fill: 待持久化的已入账成交记录。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO ex_fill(id,body) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+            (fill.fill_id, _FILL.dump_json(fill).decode()),
+        )
+
+    def find_fill(self, tx: ReadTx, fill_id: str) -> BookedFill | None:
+        """
+        按稳定本地成交身份查找已入账成交，不存在时返回 None。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param fill_id: 本地复合唯一成交身份。
+        :return: 匹配的已入账成交，或 None。
+        """
+        row = _read_conn(tx).execute("SELECT body FROM ex_fill WHERE id=?", (fill_id,)).fetchone()
+        return None if row is None else _FILL.validate_json(row[0])
+
+    def list_fills(self, tx: ReadTx, *, order_id: str | None = None) -> tuple[BookedFill, ...]:
+        """
+        按插入顺序列出已入账成交，支持按本地原单身份过滤。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param order_id: 可选本地原单身份筛选。
+        :return: 符合条件的已入账成交元组。
+        """
+        if order_id is None:
+            rows = _read_conn(tx).execute("SELECT body FROM ex_fill ORDER BY rowid")
+        else:
+            rows = _read_conn(tx).execute(
+                "SELECT body FROM ex_fill WHERE json_extract(body,'$.order_id')=? ORDER BY rowid",
+                (order_id,),
+            )
+        return tuple(_FILL.validate_json(row[0]) for row in rows)
+
+    def save_evidence(self, tx: WriteTx, evidence: OrderEvidence) -> None:
+        """
+        按稳定证据身份保存或刷新原单证据。
+
+        :param tx: 调用方活动写事务句柄。
+        :param evidence: 待持久化的原单证据。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO ex_evidence(id,body) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+            (evidence.evidence_id, _EVIDENCE.dump_json(evidence).decode()),
+        )
+
+    def find_evidence(self, tx: ReadTx, evidence_id: str) -> OrderEvidence | None:
+        """
+        按稳定证据身份查找原单证据，不存在时返回 None。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param evidence_id: 原单证据稳定身份。
+        :return: 匹配的原单证据，或 None。
+        """
+        row = _read_conn(tx).execute("SELECT body FROM ex_evidence WHERE id=?", (evidence_id,)).fetchone()
+        return None if row is None else _EVIDENCE.validate_json(row[0])
+
+    def list_evidence(self, tx: ReadTx, *, order_id: str | None = None) -> tuple[OrderEvidence, ...]:
+        """
+        按插入顺序列出原单证据，支持按本地原单身份过滤。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param order_id: 可选本地原单身份筛选。
+        :return: 符合条件的原单证据元组。
+        """
+        if order_id is None:
+            rows = _read_conn(tx).execute("SELECT body FROM ex_evidence ORDER BY rowid")
+        else:
+            rows = _read_conn(tx).execute(
+                "SELECT body FROM ex_evidence WHERE json_extract(body,'$.order_id')=? ORDER BY rowid",
+                (order_id,),
+            )
+        return tuple(_EVIDENCE.validate_json(row[0]) for row in rows)
+
+    def mark_manual_evidence(self, tx: WriteTx, evidence_id: str) -> None:
+        """
+        标记指定原单证据来自带幂等键的人工补录，后续自动观察不得覆写其观察时点。
+
+        :param tx: 调用方活动写事务句柄。
+        :param evidence_id: 已持久化的人工补录证据身份。
+        """
+        _write_conn(tx).execute("INSERT OR IGNORE INTO ex_manual_evidence(evidence_id) VALUES (?)", (evidence_id,))
+
+    def is_manual_evidence(self, tx: ReadTx, evidence_id: str) -> bool:
+        """
+        判断指定原单证据是否曾作为人工补录记录保护。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param evidence_id: 原单证据身份。
+        :return: 若为人工补录证据返回 True，否则返回 False。
+        """
+        row = _read_conn(tx).execute("SELECT 1 FROM ex_manual_evidence WHERE evidence_id=?", (evidence_id,)).fetchone()
+        return row is not None
+
+    def find_evidence_command(self, tx: ReadTx, order_id: str, key: str) -> OrderEvidence | None:
+        """
+        按原单身份与请求幂等键查找已记录的补录证据正文，不存在时返回 None。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param order_id: 本地原单身份。
+        :param key: 客户端提交的补录请求幂等键。
+        :return: 首次提交时保存的原单证据，或 None。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT body FROM ex_command WHERE action='evidence' AND target=? AND key=?",
+                (order_id, key),
+            )
+            .fetchone()
+        )
+        return None if row is None else _EVIDENCE.validate_json(row[0])
+
+    def record_evidence_command(self, tx: WriteTx, order_id: str, key: str, evidence: OrderEvidence) -> None:
+        """
+        登记原单补录命令的请求幂等键与证据正文，供重放校验。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order_id: 本地原单身份。
+        :param key: 补录请求幂等键。
+        :param evidence: 本次提交的原单证据。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO ex_command(action,target,key,body) VALUES ('evidence',?,?,?)",
+            (order_id, key, _EVIDENCE.dump_json(evidence).decode()),
+        )
+
+    def try_record_query_command(self, tx: WriteTx, order_id: str, key: str) -> bool:
+        """
+        尝试登记一次原单手动查询命令键；若同键已登记返回 False 供调用方幂等重放。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order_id: 本地原单身份。
+        :param key: 查询请求幂等键。
+        :return: 首次登记返回 True，重复键返回 False。
+        """
+        cursor = _write_conn(tx).execute(
+            "INSERT OR IGNORE INTO ex_command(action,target,key,body) VALUES ('query',?,?, '')",
+            (order_id, key),
+        )
+        return cursor.rowcount > 0
+
+    def delete_query_command(self, tx: WriteTx, order_id: str, key: str) -> None:
+        """
+        在手动查询未保存新证据时清除查询命令键，允许客户端沿用原键重试。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order_id: 本地原单身份。
+        :param key: 查询请求幂等键。
+        """
+        _write_conn(tx).execute(
+            "DELETE FROM ex_command WHERE action='query' AND target=? AND key=?",
+            (order_id, key),
+        )
+
+    def has_cancel_command(self, tx: ReadTx, order_id: str, key: str) -> bool:
+        """
+        检查指定撤单幂等键是否已登记。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param order_id: 本地原单身份。
+        :param key: 撤单请求幂等键。
+        :return: 已登记返回 True，否则返回 False。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT 1 FROM ex_command WHERE action='cancel' AND target=? AND key=?",
+                (order_id, key),
+            )
+            .fetchone()
+        )
+        return row is not None
+
+    def record_cancel_command(self, tx: WriteTx, order_id: str, key: str) -> None:
+        """
+        登记一次撤单请求幂等键，防止同键重复触发终端撤单。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order_id: 本地原单身份。
+        :param key: 撤单请求幂等键。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO ex_command(action,target,key,body) VALUES ('cancel',?,?, '')",
+            (order_id, key),
+        )
+
+    def prune_commands(self, tx: WriteTx, today: date, *, exclude_order_id: str | None = None) -> None:
+        """
+        清理早于当日且已核清原单的历史命令收据，保留当日及未核清原单记录以支持原身份重试。
+
+        :param tx: 调用方活动写事务句柄。
+        :param today: 当前北京交易日，早于该日期且已核清的原单收据会被清理。
+        :param exclude_order_id: 可选排除的当前原单身份，避免清理本次事务刚写入的收据。
+        """
+        conn = _write_conn(tx)
+        if exclude_order_id is None:
+            conn.execute(
+                "DELETE FROM ex_command WHERE target IN ("
+                "SELECT o.id FROM ex_order o JOIN ex_origin g ON g.id=o.id "
+                "WHERE json_extract(o.body,'$.reconciliation')='reconciled' AND g.day<?)",
+                (today.isoformat(),),
+            )
+            return
+        conn.execute(
+            "DELETE FROM ex_command WHERE target<>? AND target IN ("
+            "SELECT o.id FROM ex_order o JOIN ex_origin g ON g.id=o.id "
+            "WHERE json_extract(o.body,'$.reconciliation')='reconciled' AND g.day<?)",
+            (exclude_order_id, today.isoformat()),
+        )
+
+    def record_resource_rejection(self, tx: WriteTx, order_id: str) -> bool:
+        """
+        登记一笔因终端资金或持仓不足拒单而产生的待核对记录；已存在时保持原状。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order_id: 被拒本地原单身份。
+        :return: 首次登记返回 True，重复登记返回 False。
+        """
+        cursor = _write_conn(tx).execute(
+            "INSERT OR IGNORE INTO ex_resource_rejection(order_id,state) VALUES (?, 'pending')",
+            (order_id,),
+        )
+        return cursor.rowcount > 0
+
+    def claim_resource_rejection(self, tx: WriteTx, order_id: str) -> bool:
+        """
+        将处于 pending 状态的资源拒单认领为 checking，防止并发重复核对同一拒单。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order_id: 被拒本地原单身份。
+        :return: 成功认领返回 True，已被认领或核对完成返回 False。
+        """
+        cursor = _write_conn(tx).execute(
+            "UPDATE ex_resource_rejection SET state='checking' WHERE order_id=? AND state='pending'",
+            (order_id,),
+        )
+        return cursor.rowcount > 0
+
+    def update_resource_rejection_state(self, tx: WriteTx, order_id: str, state: ResourceRejectionState) -> None:
+        """
+        更新资源拒单记录的核对状态（pending、checking 或 checked）。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order_id: 被拒本地原单身份。
+        :param state: 目标状态。
+        """
+        _write_conn(tx).execute(
+            "UPDATE ex_resource_rejection SET state=? WHERE order_id=?",
+            (state, order_id),
+        )
+
+    def reset_checking_resource_rejections(self, tx: WriteTx) -> None:
+        """
+        重启恢复时将上次进程中断遗留的 checking 状态重置为 pending，以便重新补查。
+
+        :param tx: 调用方活动写事务句柄。
+        """
+        _write_conn(tx).execute("UPDATE ex_resource_rejection SET state='pending' WHERE state='checking'")
+
+    def list_pending_resource_rejections(self, tx: ReadTx) -> tuple[PendingResourceRejection, ...]:
+        """
+        按登记顺序列出全部待核对的资源拒单及其对应固定计划。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :return: 待核对资源拒单元组。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT r.order_id, p.body "
+            "FROM ex_resource_rejection r "
+            "JOIN ex_order o ON o.id=r.order_id "
+            "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
+            "WHERE r.state='pending' "
+            "ORDER BY r.rowid"
+        )
+        return tuple(PendingResourceRejection(order_id, _PLAN.validate_json(plan_body)) for order_id, plan_body in rows)
+
+    def has_pending_resource_rejection(self, tx: ReadTx) -> bool:
+        """
+        判断是否存在尚未核对完成的资源拒单记录。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :return: 存在待核对记录返回 True，否则返回 False。
+        """
+        row = _read_conn(tx).execute("SELECT 1 FROM ex_resource_rejection WHERE state='pending' LIMIT 1").fetchone()
+        return row is not None

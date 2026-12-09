@@ -33,12 +33,10 @@ from contracts.ledger import (
 from contracts.runtime import ReadTx, WriteTx
 from portfolio.external import external_identity
 from portfolio.ledger import WorkbenchLedger
-from storage._legacy_bridge import legacy_read_conn
 from storage.account_state import resource_revision
 
 from .rules import BEIJING
-from .service import AccountRefreshNeeded, WorkbenchExecution
-from .store import ORDERS
+from .service import AccountRefreshNeeded, ResourceRejectionDemand, WorkbenchExecution
 from .terminal import WorkbenchTerminal
 
 
@@ -290,7 +288,7 @@ class AccountCollection:
             generation = coverage[1]
             full = _FullRound()
             try:
-                _, result, _ = self._run(full=full, deadline=deadline, generation=generation)
+                _, result, _, _ = self._run(full=full, deadline=deadline, generation=generation)
             except Exception as exc:
                 with self._full_lock:
                     if self._in_flight is not None and self._in_flight[2] is pending:
@@ -389,16 +387,17 @@ class AccountCollection:
 
     def collect(self) -> tuple[Order, ...]:
         """
-        合并到期原单的账户活动需求，重叠补采实际遗漏日期；发现外部成交或证据矛盾时直接转为完整核对。
+        合并到期原单的账户活动需求，重叠补采实际遗漏日期；发现外部成交、证据矛盾或资源拒单时先释放采集锁再转完整核对。
         """
         needs_full = False
+        rejected_demands: tuple[ResourceRejectionDemand, ...] = ()
         if not self._lock.acquire(blocking=False):
             return ()
         try:
             if not self._tracking_due(self.clock.now()):
                 return ()
             try:
-                results, _, needs_full = self._run()
+                results, _, needs_full, rejected_demands = self._run()
             finally:
                 self._finished = self.clock.now()
                 self._tracking_delay = (
@@ -408,8 +407,15 @@ class AccountCollection:
                 )
         finally:
             self._lock.release()
-        if needs_full:
-            self._reconcile()
+        if rejected_demands and self.execution.check_resources is not None:
+            for demand in rejected_demands:
+                self.execution.resolve_resource_rejection(demand.order_id, demand.plan)
+        elif needs_full or rejected_demands:
+            reconciled = self._reconcile()
+            if reconciled is not None and reconciled.complete and rejected_demands:
+                with self.uow.write() as tx:
+                    for demand in rejected_demands:
+                        self.execution.mark_resource_rejection_checked_in_tx(tx, demand.order_id)
         return results
 
     def _run(
@@ -418,7 +424,7 @@ class AccountCollection:
         full: _FullRound | None = None,
         deadline: datetime | None = None,
         generation: int | None = None,
-    ) -> tuple[tuple[Order, ...], AccountReconciliation | None, bool]:
+    ) -> tuple[tuple[Order, ...], AccountReconciliation | None, bool, tuple[ResourceRejectionDemand, ...]]:
         self._reset_round()
         try:
             return self._collect(full=full, deadline=deadline, generation=generation)
@@ -490,10 +496,10 @@ class AccountCollection:
                         for check in (full.identity, full.activity, full.cash, full.holdings, full.freezes)
                     ):
                         full.activity = _failed(reason)
-                    return (), full.save(tx, self.account, self.clock.now()), False
+                    return (), full.save(tx, self.account, self.clock.now()), False, ()
                 if self._observed is not None:
                     self.account.update_checked_at(tx, self._observed)
-            return (), None, False
+            return (), None, False, ()
 
     def _reset_round(self) -> None:
         self._manual = ()
@@ -505,25 +511,28 @@ class AccountCollection:
         full: _FullRound | None,
         deadline: datetime | None = None,
         generation: int | None = None,
-    ) -> tuple[tuple[Order, ...], AccountReconciliation | None, bool]:
+    ) -> tuple[tuple[Order, ...], AccountReconciliation | None, bool, tuple[ResourceRejectionDemand, ...]]:
         started = self.clock.now()
         today = started.astimezone(BEIJING).date()
         generation = self._generation if generation is None else generation
         with self.uow.read() as tx:
             coverage = self.account.get_coverage(tx)
-            local = ORDERS.select(tx)
-            origins = {
-                oid: date.fromisoformat(day)
-                for oid, day in legacy_read_conn(tx).execute("SELECT id,day FROM ex_origin")
-            }
+            order_origins = self.execution.order_origins_in_tx(tx)
+        local = tuple(item.order for item in order_origins)
+        origins = {item.order.order_id: item.trading_date for item in order_origins}
         baseline = coverage.baseline_at
         start = coverage.covered_through or today
         unresolved = tuple(o for o in local if o.reconciliation != "reconciled")
         if unresolved:
             start = min(start, *(origins[o.order_id] for o in unresolved))
+        rejection_demands: list[ResourceRejectionDemand] = []
         for order in unresolved:
             if order.external_order_id is None and self.execution.activity_covers(order.order_id, started):
-                self.execution.query_order(order.order_id, deadline=deadline)
+                observation = self.execution.query_order_for_collection(order.order_id, deadline=deadline)
+                if observation.rejection_demand is not None:
+                    rejection_demands.append(observation.rejection_demand)
+                    with self.uow.write() as tx:
+                        self.block_rejected_resource(tx, observation.rejection_demand.plan)
         if deadline is None:
             months = (today.year - start.year) * 12 + today.month - start.month + 1
             deadline = started + timedelta(seconds=min(120, months * 4 + 8))
@@ -558,18 +567,23 @@ class AccountCollection:
                 order_evidence = QueryEvidence(
                     external_orders.get(reference), tuple(f for f in activity.fills if f.reference == reference)
                 )
-                observed, conflict, revision_before_capture = self.execution.observe_collection(
+                observation = self.execution.observe_collection(
                     order.order_id,
                     self.terminal.order_evidence(order, order_evidence),
                     revision_before_capture,
                     activity_started=started,
                 )
-                results.append(observed)
-                contradicted = contradicted or conflict
+                revision_before_capture = observation.resource_revision
+                results.append(observation.order)
+                contradicted = contradicted or observation.conflict
+                if observation.rejection_demand is not None:
+                    rejection_demands.append(observation.rejection_demand)
+                    with self.uow.write() as tx:
+                        self.block_rejected_resource(tx, observation.rejection_demand.plan)
         if activity_error is not None:
             raise activity_error
         with self.uow.read() as tx:
-            remaining = tuple(o for o in ORDERS.select(tx) if o.reconciliation == "needs_evidence")
+            remaining = self.execution.orders_in_tx(tx, reconciliation="needs_evidence")
             unseen = tuple(
                 f
                 for f in activity.fills
@@ -579,10 +593,10 @@ class AccountCollection:
             if revision_before_capture is not None and revision_before_capture != revision:
                 raise Rejected(Problem("busy", "采集期间本地原单或资源变化，等待重新核对"))
         self._manual = unseen
-        if full is None and (baseline is None or unseen or contradicted):
+        if full is None and (baseline is None or unseen or contradicted or rejection_demands):
             if unseen and any(o.external_order_id is None for o in remaining):
                 raise Rejected(Problem("blocked", "仍有未知本地原单，不能自动归属外部成交"))
-            return tuple(results), None, True
+            return tuple(results), None, True, tuple(rejection_demands)
         if remaining and (
             baseline is None
             or ((full is not None or unseen or contradicted) and any(o.acceptance == "accepted" for o in remaining))
@@ -595,7 +609,7 @@ class AccountCollection:
                 raise Rejected(Problem("busy", "核对期间已重连，等待当前账户核对"))
             if resource_revision(tx) != revision:
                 raise Rejected(Problem("busy", "采集期间本地原单或资源变化，等待重新核对"))
-            current = ORDERS.select(tx)
+            current = self.execution.orders_in_tx(tx)
             known = self._known(tx, activity.account_id)
             manual = [f for f in activity.fills if f.reference not in known]
             fresh = []
@@ -689,6 +703,9 @@ class AccountCollection:
             else:
                 self.account.update_checked_at(tx, checked_at)
             if full is not None:
+                if not blockers and rejection_demands:
+                    for demand in rejection_demands:
+                        self.execution.mark_resource_rejection_checked_in_tx(tx, demand.order_id)
                 self.account.replace_blockers(tx, tuple(_make_issue(key, reason) for key, reason in blockers.items()))
                 with self._full_lock:
                     self._retryable_scopes = set(retryable_blockers)
@@ -699,7 +716,7 @@ class AccountCollection:
                 with self._full_lock:
                     self._retryable_scopes.discard(("all", "", ""))
             result = full.save(tx, self.account, checked_at) if full is not None else None
-        return tuple(results), result, False
+        return tuple(results), result, False, ()
 
     def _measure(
         self,
@@ -796,15 +813,11 @@ class AccountCollection:
             reason = "；".join(check.reason for check in checks.values() if check.reason)
             raise AccountDifference(missing, reason, retryable=True)
 
-    @staticmethod
-    def _known(tx: ReadTx, account_id: str) -> dict[ExternalOrderReference, Order]:
-        origins = {
-            oid: date.fromisoformat(day) for oid, day in legacy_read_conn(tx).execute("SELECT id,day FROM ex_origin")
-        }
+    def _known(self, tx: ReadTx, account_id: str) -> dict[ExternalOrderReference, Order]:
         return {
-            ExternalOrderReference(account_id, origins[o.order_id], o.external_order_id): o
-            for o in ORDERS.select(tx)
-            if o.external_order_id
+            ExternalOrderReference(account_id, item.trading_date, item.order.external_order_id): item.order
+            for item in self.execution.order_origins_in_tx(tx)
+            if item.order.external_order_id
         }
 
     def _asset_blockers(
