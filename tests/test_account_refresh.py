@@ -11,6 +11,7 @@ from threading import Event
 
 import pytest
 
+from account import reconciliation
 from app.plugin_api import ConfigValue, PluginContext
 from app.plugin_api.terminal import (
     AccountEvidence,
@@ -24,7 +25,6 @@ from app.plugin_api.terminal import (
     SendStatus,
 )
 from contracts.ledger import AccountReconciliation
-from execution_rules import collection
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_demand_resources import DemandScene
 from tests.test_trading_journeys import Scene, source, trade
@@ -740,7 +740,7 @@ def test_concurrent_refreshes_share_one_round_and_page_reads_do_not_collect(
     with scene.open(), ThreadPoolExecutor(max_workers=2) as pool:
         initial = scene.call("POST", "account/refresh")
         assert initial["complete"]
-        monkeypatch.setattr(collection, "Future", RefreshFuture)
+        monkeypatch.setattr(reconciliation, "Future", RefreshFuture)
         requests.clear()
         hold_refresh.set()
         first = pool.submit(scene.call, "POST", "account/refresh")

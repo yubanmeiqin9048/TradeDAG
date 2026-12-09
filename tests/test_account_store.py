@@ -292,13 +292,9 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
     ledger = WorkbenchLedger(db, cast(MarketData, clock), clock)
     account = AccountService(db, ledger, clock)
 
-    reconcile_calls: list[datetime] = []
-
-    def fail_if_called() -> AccountReconciliation:
-        reconcile_calls.append(clock.now())
-        raise AssertionError("普通账户读取不应触发外部核对")
-
-    account.reconcile_account = fail_if_called
+    # AccountService 只承接保存读取与资源推算，不持有完整核对回调钩子。
+    assert not hasattr(account, "reconcile_account")
+    assert not hasattr(account, "require_account_allocation")
 
     # 尚未保存快照或基准时的保存读取：明确报告缺失或无基准，且不触发外部核对。
     with pytest.raises(Rejected, match="尚无账户快照"):
@@ -308,7 +304,6 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
         empty = account.account_resources(tx)
         assert empty.baseline is None and empty.available_cash is None and empty.holdings == ()
         assert empty.issues == (AccountResourceIssue("all", None, "尚无账户核对基准"),)
-    assert reconcile_calls == []
 
     # 写入实测快照、建立外部基准与滚动推算基准，并核验快照时间与核对时间区分保留。
     snap_time = NOW - timedelta(seconds=10)
@@ -503,16 +498,15 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
         assert next_day.baseline == frozen_baseline
         assert next_day.available_cash is None
         assert any(issue.scope == "all" and issue.reason == "等待当日账户核对" for issue in next_day.issues)
-    assert reconcile_calls == []
 
 
 def test_permit_send_excludes_own_reservation_through_account_service_and_rejects_blocker(tmp_path: Path) -> None:
-    from account import AccountService
+    from account import AccountCollection, AccountReadiness, AccountService
+    from app.orchestration import WorkbenchOrchestrator
     from app.plugin_api.terminal import BeforeSendError, ManagedSession
     from contracts.execution import Batch
     from contracts.ledger import FeeRule, UnitConfig
     from execution_rules import WorkbenchExecution
-    from execution_rules.collection import AccountCollection
     from execution_rules.terminal import WorkbenchTerminal
     from management.forms import AllocateLot, Allocation
     from portfolio import WorkbenchLedger
@@ -541,6 +535,7 @@ def test_permit_send_excludes_own_reservation_through_account_service_and_reject
     )
     ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
     account = AccountService(scene.db, ledger, scene.clock)
+    readiness = AccountReadiness(account, scene.clock)
     execution = WorkbenchExecution(
         scene.db,
         scene.gate,
@@ -549,11 +544,10 @@ def test_permit_send_excludes_own_reservation_through_account_service_and_reject
         terminal,
         scene.clock,
         submission_resources=account.account_resources,
-        account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
+        account_submission_check=readiness.require_submission,
     )
-    collection = AccountCollection(execution, ledger, terminal, account)
-    account.reconcile_account = collection.reconcile
-    account.require_account_allocation = collection.require_allocation
+    collection = AccountCollection(execution, ledger, terminal, account, readiness=readiness)
+    orchestrator = WorkbenchOrchestrator(scene.db, scene.clock, account, execution, collection)
     terminal.submission_permit = execution.permit_send
     terminal.on_dispatch = execution.mark_dispatched
 
@@ -577,7 +571,7 @@ def test_permit_send_excludes_own_reservation_through_account_service_and_reject
             ),
         )
     )
-    account.confirm_allocation(preview.allocation_id)
+    orchestrator.confirm_allocation(preview.allocation_id)
 
     # 买单恰好耗尽全部 2005 元可用资金；permit_send 必须排除本原单预占才能放行。
     buy_intent = replace(

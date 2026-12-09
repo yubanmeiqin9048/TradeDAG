@@ -8,18 +8,19 @@ from pathlib import Path
 
 import pytest
 
-from account import AccountService
+from account import AccountCollection, AccountReadiness, AccountService
+from app.orchestration import WorkbenchOrchestrator
 from app.plugin_api.terminal import ManagedSession
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import FeeRule, UnitConfig
 from execution_rules import WorkbenchExecution
-from execution_rules.collection import AccountCollection
 from execution_rules.store import FILLS
 from execution_rules.terminal import WorkbenchTerminal
 from management.forms import Allocation
 from portfolio import WorkbenchLedger
 from tests.terminal_fake import Control, OfflineTerminal, fill_fact, order_fact, position_fact
 from tests.test_execution import Scene
+from tests.test_ledger import fixture_orchestrator, register_fixture_orchestrator
 
 
 def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Path):
@@ -148,6 +149,7 @@ def original(tmp_path):
     )
     ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
     account = AccountService(scene.db, ledger, scene.clock)
+    readiness = AccountReadiness(account, scene.clock)
     ex = WorkbenchExecution(
         scene.db,
         scene.gate,
@@ -156,17 +158,17 @@ def original(tmp_path):
         terminal,
         scene.clock,
         submission_resources=account.account_resources,
-        account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
+        account_submission_check=readiness.require_submission,
     )
-    collection = AccountCollection(ex, ledger, terminal, account)
-    account.reconcile_account = collection.reconcile
-    account.require_account_allocation = collection.require_allocation
+    collection = AccountCollection(ex, ledger, terminal, account, readiness=readiness)
+    orchestrator = WorkbenchOrchestrator(scene.db, scene.clock, account, ex, collection)
+    register_fixture_orchestrator(account, orchestrator)
     unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"))
     ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(0)))
     snapshot = collection.reconcile().snapshot
     assert snapshot is not None
     alloc = Allocation(unit_id=unit.unit_id, account_snapshot_id=snapshot.account_snapshot_id, cash=D(2005), lots=())
-    account.confirm_allocation(account.preview_allocation(alloc).allocation_id)
+    orchestrator.confirm_allocation(account.preview_allocation(alloc).allocation_id)
     i = scene.intent("600001", "n", 1)
     (p,) = ex.plan_batch(Batch("b", "w", "r", (replace(i, position=replace(i.position, unit_id=unit.unit_id)),)))
     assert p.shares == 200
@@ -325,8 +327,7 @@ def test_account_boundary_rejects_inconsistent_plugin_facts(original, monkeypatc
             "account",
             lambda self, context: replace(account(self, context), freezes=(OrderFreeze(frozen, D(0), 100),)),
         )
-    assert account_svc.reconcile_account is not None
-    result = account_svc.reconcile_account()
+    result = fixture_orchestrator(account_svc).refresh_account()
     assert result.checks.holdings.reason == "账户证据时间、现金、持仓或冻结不一致"
 
 

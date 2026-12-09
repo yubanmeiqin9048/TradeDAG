@@ -3,13 +3,12 @@
 """
 
 from collections.abc import Callable
-from concurrent.futures import Future
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from sqlite3 import DatabaseError
 from threading import Lock
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import uuid4
 
 from app.plugin_api.terminal import BeforeSendError
@@ -26,7 +25,7 @@ from contracts.execution import (
     PlanningSkip,
     TradingTerminal,
 )
-from contracts.ledger import AccountResources, Ledger
+from contracts.ledger import AccountRefreshNeeded, AccountResources, Ledger
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workflows import WorkflowGate
 from storage.account_state import resource_revision
@@ -45,15 +44,6 @@ from .rules import BEIJING, cancellable, phase_end, price_at, quantity_rule, sel
 
 CANCELLED_REASON = "用户已取消计划"
 _RETRY_DELAY = timedelta(seconds=2)
-
-
-class AccountRefreshNeeded(Rejected):
-    """
-    当前账户存在可重试的读取阻断，可在固定计划原期限内触发一次完整核对。
-    """
-
-    def __init__(self, reason: str) -> None:
-        super().__init__(Problem("read_failed", reason))
 
 
 class SubmissionResources(Protocol):
@@ -75,6 +65,27 @@ class ResourceRejectionDemand:
 
 
 @dataclass(frozen=True)
+class ResourceCheckDemand:
+    """
+    固定计划发送前遇到资源不足或可重试读取阻断时，向最外层返回的按需完整核对需求。
+    """
+
+    plan: Plan
+    reason: Rejected
+
+
+@dataclass(frozen=True)
+class StagedOrder:
+    """
+    固定计划准备发送阶段的结果；staged 为 True 时外层须在事务外调用终端并在结束时调用 finish_order_action。
+    """
+
+    order: Order
+    plan: Plan
+    staged: bool
+
+
+@dataclass(frozen=True)
 class CollectionObservation:
     """
     采集阶段应用单笔原单证据后的结构化结果；不持锁回调账户阻断或完整核对。
@@ -92,7 +103,6 @@ class WorkbenchExecution(Planner):
     """
 
     notify_authorized_plans: Callable[[], None] | None = None
-    block_rejected_resource: Callable[[WriteTx, Plan], None] | None = None
 
     def __init__(
         self,
@@ -106,15 +116,12 @@ class WorkbenchExecution(Planner):
         store: ExecutionStore | None = None,
         account_submission_check: Callable[[ReadTx, Plan], None],
         submission_resources: SubmissionResources,
-        check_resources: Callable[[Plan, datetime], None] | None = None,
     ) -> None:
         super().__init__(uow, gate, ledger, market, terminal, clock, store=store)
         self.account_submission_check = account_submission_check
         self.submission_resources = submission_resources
-        self.check_resources = check_resources
         self._retry_lock = Lock()
         self._retry_resources_at: dict[str, datetime] = {}
-        self._confirmations: dict[str, Future[Order]] = {}
         self._action_lock = Lock()
         self._order_actions: dict[str, datetime | None] = {}
         self._actions_in_flight: set[str] = set()
@@ -434,6 +441,26 @@ class WorkbenchExecution(Planner):
         """
         return self.store.list_pending_resource_rejections(tx)
 
+    def claim_resource_rejection_in_tx(self, tx: WriteTx, order_id: str) -> bool:
+        """
+        在调用方写事务内尝试认领一笔待核对的资源拒单；已被其他调用者认领或已核对时返回 False。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order_id: 被拒本地原单稳定身份。
+        :return: 成功认领返回 True，否则返回 False。
+        """
+        return self.store.claim_resource_rejection(tx, order_id)
+
+    def finish_resource_rejection_in_tx(self, tx: WriteTx, order_id: str, state: Literal["pending", "checked"]) -> None:
+        """
+        在调用方写事务内回写资源拒单核对后的状态（checked 或可重试时的 pending）。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order_id: 被拒本地原单稳定身份。
+        :param state: 核对结果对应的状态。
+        """
+        self.store.update_resource_rejection_state(tx, order_id, state)
+
     def mark_resource_rejection_checked_in_tx(self, tx: WriteTx, order_id: str) -> None:
         """
         在调用方完整核对提交事务内将对应资源拒单标记为已核对，避免重复补查。
@@ -528,42 +555,38 @@ class WorkbenchExecution(Planner):
 
     def confirm_plan(self, plan_id: str) -> Order:
         """
-        只确认固定计划，重复确认返回原单。提交异常重新读稳定身份，不在异常路径调用 send。
-        """
-        if self.check_resources is None:
-            return self._confirm_plan(plan_id)
-        with self._retry_lock:
-            pending = self._confirmations.get(plan_id)
-            leader = pending is None
-            if pending is None:
-                pending = self._confirmations[plan_id] = Future()
-        if not leader:
-            with self.uow.read() as tx:
-                existing = self.store.find_order_by_plan(tx, plan_id)
-                if existing is not None:
-                    return existing
-                deadline = self.store.get_plan(tx, plan_id).deadline
-            try:
-                return pending.result(timeout=max(0, (deadline - self.clock.now()).total_seconds()))
-            except TimeoutError as exc:
-                raise Rejected(Problem("timeout", "固定计划期限内未等到确认结果")) from exc
-        try:
-            result = self._confirm_plan(plan_id)
-            pending.set_result(result)
-            return result
-        except Exception as exc:
-            pending.set_exception(exc)
-            raise
-        finally:
-            with self._retry_lock:
-                del self._confirmations[plan_id]
+        仅在执行层内确认固定计划，不主动回调完整账户核对；完整工作台的按需核对由外层编排驱动。
+        重复确认返回原单；提交异常重新读稳定身份，不在异常路径调用 send。
 
-    def _confirm_plan(self, plan_id: str) -> Order:
+        :param plan_id: 待确认的固定计划身份。
+        :return: 关联原单当前进度。
+        """
+        attempt = self.attempt_stage_plan(plan_id, allow_refresh=False)
+        assert isinstance(attempt, StagedOrder)
+        if not attempt.staged:
+            return attempt.order
+        try:
+            evidence = self.send_staged_order(attempt.order.order_id, attempt.plan)
+            if evidence is None:
+                return self.get_order(attempt.order.order_id)
+            return self.reconcile_order(attempt.order.order_id, evidence)
+        finally:
+            self.finish_order_action(attempt.order.order_id)
+
+    def attempt_stage_plan(self, plan_id: str, *, allow_refresh: bool = False) -> StagedOrder | ResourceCheckDemand:
+        """
+        校验固定计划、读取行情并在短写事务内创建原单与预占；遇到可按需核对的资产不足或读取阻断时，
+        若 allow_refresh 为 True 则返回 ResourceCheckDemand 交由外层编排在原期限内执行完整核对。
+
+        :param plan_id: 固定计划身份。
+        :param allow_refresh: 是否允许将资产不足或 AccountRefreshNeeded 转为外层按需核对需求返回。
+        :return: 已就绪的 StagedOrder，或待外层按需核对的 ResourceCheckDemand。
+        """
         with self.uow.read() as tx:
             existing = self.store.find_order_by_plan(tx, plan_id)
-            if existing is not None:
-                return existing
             p = self.store.get_plan(tx, plan_id)
+            if existing is not None:
+                return StagedOrder(existing, p, False)
         waiting_for_account = False
         try:
             if p.status not in ("pending", "authorized"):
@@ -579,7 +602,7 @@ class WorkbenchExecution(Planner):
                 with self.uow.read() as tx:
                     self.account_submission_check(tx, p)
             except AccountRefreshNeeded:
-                if self.check_resources is None:
+                if not allow_refresh:
                     raise
             with self._retry_lock:
                 retry_at = self._retry_resources_at.get(plan_id)
@@ -591,67 +614,96 @@ class WorkbenchExecution(Planner):
             try:
                 order, p, staged = self._stage(plan_id, data)
             except Rejected as exc:
-                if self.check_resources is None or (
-                    exc.problem.code != "insufficient_assets" and not isinstance(exc, AccountRefreshNeeded)
+                if allow_refresh and (
+                    exc.problem.code == "insufficient_assets" or isinstance(exc, AccountRefreshNeeded)
                 ):
-                    raise
-                try:
-                    self.check_resources(p, p.deadline)
-                except Rejected as read_error:
-                    if read_error.problem.code in ("read_failed", "timeout", "busy"):
-                        with self._retry_lock:
-                            self._retry_resources_at[plan_id] = min(p.deadline, self.clock.now() + _RETRY_DELAY)
-                    raise
-                if self.clock.now() >= p.deadline:
-                    raise Rejected(Problem("expired", EXPIRED_REASON)) from exc
-                waiting_for_account = False
-                data = self._market_inputs(p.position.security, p.deadline)
-                waiting_for_account = True
-                order, p, staged = self._stage(plan_id, data)
-            if not staged:
-                return order
-        except (Rejected, TimeoutError, OSError) as exc:
-            error = exc if isinstance(exc, Rejected) else Rejected(Problem("read_failed", "发送前读取外部事实失败"))
-            if error.problem.code != "commit_unknown":
-                with self.uow.write() as tx:
-                    existing = self.store.find_order_by_plan(tx, plan_id)
-                    if existing is not None:
-                        return existing
-                    old = self.store.get_plan(tx, plan_id)
-                    if old.status in ("pending", "authorized"):
-                        now = self.clock.now()
-                        if now >= old.deadline:
-                            error = Rejected(Problem("expired", EXPIRED_REASON))
-                        retry = waiting_for_account and error.problem.code in ("read_failed", "timeout", "busy")
-                        if retry:
-                            batch = self.store.get_batch(tx, old.batch_id)
-                            try:
-                                self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
-                            except Rejected:
-                                retry = False
-                        if retry:
-                            status: PlanStatus = "authorized"
-                            reason = "等待有效账户证据"
-                        else:
-                            status = "invalid"
-                            reason = error.problem.message
-                            with self._retry_lock:
-                                self._retry_resources_at.pop(plan_id, None)
-                        self.store.save_plan(tx, replace(old, status=status, reason=reason))
-            if error is exc:
+                    return ResourceCheckDemand(p, exc)
                 raise
-            raise error from exc
+        except (Rejected, TimeoutError, OSError) as exc:
+            existing_order = self.finalize_confirm_failure(plan_id, exc, waiting_for_account=waiting_for_account)
+            return StagedOrder(existing_order, p, False)
+        if staged:
+            with self._retry_lock:
+                self._retry_resources_at.pop(plan_id, None)
+        return StagedOrder(order, p, staged)
+
+    def schedule_resource_retry(self, plan_id: str, deadline: datetime) -> None:
+        """
+        在外层按需账户核对遇到临时读取失败、超时或忙冲突时，为固定计划登记受原期限封顶的重试退避时点。
+
+        :param plan_id: 固定计划身份。
+        :param deadline: 固定计划原始截止时点。
+        """
         with self._retry_lock:
-            self._retry_resources_at.pop(plan_id, None)
+            self._retry_resources_at[plan_id] = min(deadline, self.clock.now() + _RETRY_DELAY)
+
+    def finalize_confirm_failure(
+        self,
+        plan_id: str,
+        exc: Rejected | TimeoutError | OSError,
+        *,
+        waiting_for_account: bool,
+    ) -> Order:
+        """
+        按固定计划失败规则更新状态：若并发已生成原单则幂等返回原单，否则按原因保留 authorized 或置为 invalid 后抛出 Rejected。
+
+        :param plan_id: 固定计划身份。
+        :param exc: 本阶段捕获的业务拒绝或外部读取异常。
+        :param waiting_for_account: 异常是否发生在账户证据校验或核对阶段。
+        :return: 仅当并发路径已落盘原单时返回该原单；其余情况抛出 Rejected。
+        """
+        error = exc if isinstance(exc, Rejected) else Rejected(Problem("read_failed", "发送前读取外部事实失败"))
+        if error.problem.code != "commit_unknown":
+            with self.uow.write() as tx:
+                existing = self.store.find_order_by_plan(tx, plan_id)
+                if existing is not None:
+                    return existing
+                old = self.store.get_plan(tx, plan_id)
+                if old.status in ("pending", "authorized"):
+                    now = self.clock.now()
+                    if now >= old.deadline:
+                        error = Rejected(Problem("expired", EXPIRED_REASON))
+                    retry = waiting_for_account and error.problem.code in ("read_failed", "timeout", "busy")
+                    if retry:
+                        batch = self.store.get_batch(tx, old.batch_id)
+                        try:
+                            self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
+                        except Rejected:
+                            retry = False
+                    if retry:
+                        status: PlanStatus = "authorized"
+                        reason = "等待有效账户证据"
+                    else:
+                        status = "invalid"
+                        reason = error.problem.message
+                        with self._retry_lock:
+                            self._retry_resources_at.pop(plan_id, None)
+                    self.store.save_plan(tx, replace(old, status=status, reason=reason))
+        if error is exc:
+            raise error
+        raise error from exc
+
+    def send_staged_order(self, order_id: str, plan: Plan) -> OrderEvidence | None:
+        """
+        在数据库事务之外向终端发送已落盘的原单；第三方异常不重试，返回 None 交由调用方只读返回原单。
+
+        :param order_id: 已落盘原单稳定身份。
+        :param plan: 对应的固定交易计划。
+        :return: 终端返回的发送证据；发生未预期异常时返回 None。
+        """
         try:
-            try:
-                evidence = self.terminal.send(order.order_id, p, p.deadline)
-            # 第三方发送可能抛任意异常，原单已持久化，只查不重发。
-            except Exception:  # noqa: BLE001
-                return self.get_order(order.order_id)
-            return self.reconcile_order(order.order_id, evidence)
-        finally:
-            self._finish_order_action(order.order_id)
+            return self.terminal.send(order_id, plan, plan.deadline)
+        # 第三方发送可能抛任意异常，原单已持久化，只查不重发。
+        except Exception:  # noqa: BLE001
+            return None
+
+    def finish_order_action(self, order_id: str) -> None:
+        """
+        结束一笔原单在途发送或撤单动作标记，供账户活动跟踪恢复该原单的覆盖判断。
+
+        :param order_id: 原单稳定身份。
+        """
+        self._finish_order_action(order_id)
 
     def _stage(self, plan_id: str, data: tuple[Quote, SecurityFacts]) -> tuple[Order, Plan, bool]:
         staged = False
@@ -722,16 +774,58 @@ class WorkbenchExecution(Planner):
     def observe_terminal(self, order_id: str, evidence: OrderEvidence) -> tuple[Order, bool]:
         """
         保存外部直接查询取得的终端观察；已核清原单出现矛盾证据时不入账、不保存，原单保持已核清。
-        若产生资源拒单核对需求，则退出数据库事务后通过外层适配处理，不持采集锁重入。
+        本方法不回调账户阻断或完整核对；外层编排需通过 observe_collection_in_tx 接收拒单核对需求。
 
         :param order_id: 本地原单稳定身份。
         :param evidence: 结构化原单证据。
         :return: 当前原单，以及本次观察是否与已核清事实矛盾。
         """
         observation = self.observe_collection(order_id, evidence, None)
-        if observation.rejection_demand is not None:
-            self._handle_outer_rejection_demand(observation.rejection_demand)
         return observation.order, observation.conflict
+
+    def observe_collection_in_tx(
+        self,
+        tx: WriteTx,
+        order_id: str,
+        evidence: OrderEvidence,
+        expected_revision: int | None,
+        *,
+        activity_started: datetime | None = None,
+    ) -> CollectionObservation:
+        """
+        在调用方写事务内以 SAVEPOINT 应用单笔原单观察并返回当前资源版本及潜在资源拒单核对需求；
+        不自行提交事务，也不回调账户阻断或完整核对。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order_id: 本地原单稳定身份。
+        :param evidence: 终端活动或单笔查询得到的结构化原单证据。
+        :param expected_revision: 可选预期资源版本；不一致时拒绝以避免并发变动覆盖。
+        :param activity_started: 可选本轮活动读取开始时点，用于忽略读取开始后发起的新动作。
+        :return: 包含更新后原单、冲突标记、当前资源版本与可选资源拒单核对需求的结构化结果。
+        """
+        if expected_revision is not None and resource_revision(tx) != expected_revision:
+            raise Rejected(Problem("busy", "采集期间本地原单或资源变化，等待重新核对"))
+        order = self.store.get_order(tx, order_id)
+        if activity_started is not None and not self.activity_covers(order_id, activity_started):
+            return CollectionObservation(order, False, resource_revision(tx), None)
+        try:
+            with tx.savepoint("terminal_observation"):
+                observed = apply_evidence(
+                    tx,
+                    self.store,
+                    self.ledger,
+                    order_id,
+                    evidence,
+                    self.clock.now(),
+                    None,
+                    refresh_observation=True,
+                )
+                demand = self._record_resource_rejection(tx, observed, evidence)
+                return CollectionObservation(observed, False, resource_revision(tx), demand)
+        except Rejected as exc:
+            if exc.problem.code != "invalid" or order.reconciliation != "reconciled":
+                raise
+            return CollectionObservation(order, True, resource_revision(tx), None)
 
     def observe_collection(
         self,
@@ -742,7 +836,7 @@ class WorkbenchExecution(Planner):
         activity_started: datetime | None = None,
     ) -> CollectionObservation:
         """
-        保存采集阶段的原单观察并返回本次变动后的资源版本及潜在资源拒单核对需求；
+        在独立写事务内保存采集阶段的原单观察并返回本次变动后的资源版本及潜在资源拒单核对需求；
         本方法不回调账户阻断或完整核对，避免在账户采集持锁期间重入核对。
 
         :param order_id: 本地原单稳定身份。
@@ -752,62 +846,86 @@ class WorkbenchExecution(Planner):
         :return: 包含更新后原单、冲突标记、当前资源版本与可选资源拒单核对需求的结构化结果。
         """
         with self.uow.write() as tx:
-            if expected_revision is not None and resource_revision(tx) != expected_revision:
-                raise Rejected(Problem("busy", "采集期间本地原单或资源变化，等待重新核对"))
-            order = self.store.get_order(tx, order_id)
-            if activity_started is not None and not self.activity_covers(order_id, activity_started):
-                return CollectionObservation(order, False, resource_revision(tx), None)
-            try:
-                with tx.savepoint("terminal_observation"):
-                    observed = apply_evidence(
-                        tx,
-                        self.store,
-                        self.ledger,
-                        order_id,
-                        evidence,
-                        self.clock.now(),
-                        None,
-                        refresh_observation=True,
-                    )
-                    demand = self._record_resource_rejection(tx, observed, evidence)
-                    return CollectionObservation(observed, False, resource_revision(tx), demand)
-            except Rejected as exc:
-                if exc.problem.code != "invalid" or order.reconciliation != "reconciled":
-                    raise
-                return CollectionObservation(order, True, resource_revision(tx), None)
+            return self.observe_collection_in_tx(
+                tx,
+                order_id,
+                evidence,
+                expected_revision,
+                activity_started=activity_started,
+            )
+
+    def query_order_evidence_for_collection(self, order_id: str, *, deadline: datetime | None = None) -> OrderEvidence:
+        """
+        供账户采集阶段在数据库事务之外单笔查询尚未取得外部合同编号的未决原单；失败时返回带来源日期的未知证据。
+
+        :param order_id: 本地原单稳定身份。
+        :param deadline: 可选本次查询截止时点。
+        :return: 结构化原单证据。
+        """
+        order = self.get_order(order_id)
+        end = deadline or self.clock.now() + timedelta(seconds=5)
+        return self._query_terminal_or_unknown(order, end)
 
     def query_order_for_collection(self, order_id: str, *, deadline: datetime | None = None) -> CollectionObservation:
         """
-        供账户采集阶段对尚未取得外部合同编号的未决原单执行无回调单笔查询；
+        供账户采集阶段对尚未取得外部合同编号的未决原单执行无回调单笔查询并落盘观察；
         终端查询在数据库事务之外完成，返回结构化观察结果及潜在资源拒单需求，不持采集锁回调核对。
 
         :param order_id: 本地原单稳定身份。
         :param deadline: 可选本次查询截止时点。
         :return: 结构化采集观察结果。
         """
-        order = self.get_order(order_id)
-        end = deadline or self.clock.now() + timedelta(seconds=5)
-        evidence = self._query_terminal_or_unknown(order, end)
+        evidence = self.query_order_evidence_for_collection(order_id, deadline=deadline)
         return self.observe_collection(order_id, evidence, None)
+
+    def apply_order_evidence_in_tx(
+        self,
+        tx: WriteTx,
+        order_id: str,
+        evidence: OrderEvidence,
+        *,
+        key: str | None = None,
+    ) -> tuple[Order, ResourceRejectionDemand | None]:
+        """
+        在调用方写事务内将原单证据、成交、预占释放与资源拒单登记原子应用，不自行提交或回调账户核对。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order_id: 本地原单稳定身份。
+        :param evidence: 结构化原单证据。
+        :param key: 可选幂等命令键；存在时视为人工补录证据，不登记终端资源拒单核对。
+        :return: (更新后的原单, 可选的资源拒单核对需求)。
+        """
+        result = apply_evidence(tx, self.store, self.ledger, order_id, evidence, self.clock.now(), key)
+        demand = self._record_resource_rejection(tx, result, evidence) if key is None else None
+        return result, demand
+
+    def recover_committed_evidence_in_tx(self, tx: ReadTx, order_id: str, evidence: OrderEvidence) -> Order | None:
+        """
+        提交异常后在只读事务内按稳定证据身份复核该证据是否已落盘，避免盲目重复记账。
+
+        :param tx: 调用方活动只读事务句柄。
+        :param order_id: 本地原单稳定身份。
+        :param evidence: 待复核的结构化原单证据。
+        :return: 若证据已原样提交则返回当前原单，否则返回 None。
+        """
+        if self.store.find_evidence(tx, evidence.evidence_id) == evidence:
+            return self.store.get_order(tx, order_id)
+        return None
 
     def reconcile_order(self, order_id: str, evidence: OrderEvidence, key: str | None = None) -> Order:
         """
         将结构化原单证据、成交、预占和账本变化作为单个事务提交；
-        提交异常后按稳定证据身份只读复核，不盲目重复记账。
+        提交异常后按稳定证据身份只读复核，不盲目重复记账，且不回调账户核对。
         """
         try:
             with self.uow.write() as tx:
-                result = apply_evidence(tx, self.store, self.ledger, order_id, evidence, self.clock.now(), key)
-                demand = self._record_resource_rejection(tx, result, evidence) if key is None else None
-                if demand is not None and self.block_rejected_resource is not None:
-                    self.block_rejected_resource(tx, demand.plan)
+                result, _demand = self.apply_order_evidence_in_tx(tx, order_id, evidence, key=key)
         except DatabaseError as exc:
             with self.uow.read() as tx:
-                if self.store.find_evidence(tx, evidence.evidence_id) == evidence:
-                    return self.store.get_order(tx, order_id)
+                recovered = self.recover_committed_evidence_in_tx(tx, order_id, evidence)
+                if recovered is not None:
+                    return recovered
             raise Rejected(Problem("commit_unknown", "原单证据提交未确认，未盲目重复记账")) from exc
-        if demand is not None:
-            self.resolve_resource_rejection(demand.order_id, demand.plan)
         return result
 
     def _record_resource_rejection(
@@ -819,33 +937,6 @@ class WorkbenchExecution(Planner):
             return None
         plan = self.store.get_plan(tx, result.plan_id)
         return ResourceRejectionDemand(result.order_id, plan)
-
-    def _handle_outer_rejection_demand(self, demand: ResourceRejectionDemand) -> None:
-        if self.block_rejected_resource is not None:
-            with self.uow.write() as tx:
-                self.block_rejected_resource(tx, demand.plan)
-        self.resolve_resource_rejection(demand.order_id, demand.plan)
-
-    def resolve_resource_rejection(self, order_id: str, plan: Plan) -> None:
-        """
-        在事务与采集锁之外认领并执行一笔资源拒单对应的账户核对，按结果回写拒单状态。
-
-        :param order_id: 被拒本地原单稳定身份。
-        :param plan: 被拒原单对应的固定计划。
-        """
-        if self.check_resources is None:
-            return
-        with self.uow.write() as tx:
-            if not self.store.claim_resource_rejection(tx, order_id):
-                return
-        try:
-            self.check_resources(plan, self.clock.now() + timedelta(seconds=5))
-        except Rejected as exc:
-            state = "pending" if exc.problem.code in ("read_failed", "timeout", "busy") else "checked"
-        else:
-            state = "checked"
-        with self.uow.write() as tx:
-            self.store.update_resource_rejection_state(tx, order_id, state)
 
     def _query_terminal_or_unknown(self, order: Order, end: datetime) -> OrderEvidence:
         try:
@@ -866,23 +957,58 @@ class WorkbenchExecution(Planner):
                 (),
             )
 
+    def begin_query_command(self, order_id: str, key: str) -> tuple[Order, bool]:
+        """
+        在短写事务内按幂等键登记一次人工原单查询命令；同键已执行时直接返回原单并标记无需重查。
+
+        :param order_id: 本地原单稳定身份。
+        :param key: 客户端传入的幂等键。
+        :return: (当前原单, 是否需要发起新的终端查询)。
+        """
+        with self.uow.write() as tx:
+            if not self.store.try_record_query_command(tx, order_id, key):
+                return self.store.get_order(tx, order_id), False
+            return self.store.get_order(tx, order_id), True
+
+    def rollback_query_command(self, order_id: str, key: str) -> None:
+        """
+        在已知未保存新证据的人工查询失败路径删除命令记录，允许调用方沿用同一查询键重试。
+
+        :param order_id: 本地原单稳定身份。
+        :param key: 本次失败查询使用的幂等键。
+        """
+        with self.uow.write() as tx:
+            self.store.delete_query_command(tx, order_id, key)
+
+    def fetch_query_evidence(self, order: Order, deadline: datetime, *, manual: bool) -> OrderEvidence:
+        """
+        在数据库事务之外向终端查询单笔原单证据；人工查询失败直接抛出脱敏拒绝，后台补查返回未知证据。
+
+        :param order: 待查询的本地原单。
+        :param deadline: 本次查询截止时点。
+        :param manual: 是否为人工显式查询。
+        :return: 结构化原单证据。
+        """
+        if not manual:
+            return self._query_terminal_or_unknown(order, deadline)
+        try:
+            return self.terminal.query(order, deadline)
+        except Rejected:
+            raise
+        except Exception as exc:
+            raise Rejected(Problem("read_failed", "本次未能核实原单委托与成交")) from exc
+
     def query_order(self, order_id: str, key: str | None = None, *, deadline: datetime | None = None) -> Order:
         """
         按原单身份查询，期限独立于已失效的计划。手动查询失败仅提示，不新增券商证据；后台补查保留原语义。
         """
-        order = self.get_order(order_id)
         end = deadline or self.clock.now() + timedelta(seconds=5)
         if key is not None:
-            with self.uow.write() as tx:
-                if not self.store.try_record_query_command(tx, order_id, key):
-                    return self.store.get_order(tx, order_id)
+            order, should_query = self.begin_query_command(order_id, key)
+            if not should_query:
+                return order
             try:
-                try:
-                    evidence = self.terminal.query(order, end)
-                except Rejected:
-                    raise
-                except Exception as exc:
-                    raise Rejected(Problem("read_failed", "本次未能核实原单委托与成交")) from exc
+                evidence = self.fetch_query_evidence(order, end, manual=True)
                 result, conflict = self.observe_terminal(order_id, evidence)
                 if conflict:
                     raise Rejected(Problem("insufficient_evidence", "新证据与已核对结果冲突，请人工核对"))
@@ -890,16 +1016,19 @@ class WorkbenchExecution(Planner):
             except Rejected as exc:
                 if exc.problem.code == "commit_unknown":
                     raise
-                # 已知未保存新证据，允许网络重试沿用同一查询键再次读取。
-                with self.uow.write() as tx:
-                    self.store.delete_query_command(tx, order_id, key)
+                self.rollback_query_command(order_id, key)
                 raise Rejected(replace(exc.problem, message=f"{exc.problem.message}；本次未更新原单")) from exc
-        evidence = self._query_terminal_or_unknown(order, end)
+        order = self.get_order(order_id)
+        evidence = self.fetch_query_evidence(order, end, manual=False)
         return self.observe_terminal(order_id, evidence)[0]
 
-    def cancel_order(self, order_id: str, key: str) -> Order:
+    def begin_cancel_order(self, order_id: str, key: str) -> tuple[Order, datetime, bool]:
         """
-        仅申请撤单；先记请求，再在事务外调用终端。撤单结果未知不重发、不释放余量。
+        校验撤单条件并在短写事务内登记撤单命令与 requested 状态；已受理或重复键幂等返回。
+
+        :param order_id: 本地原单稳定身份。
+        :param key: 撤单幂等键。
+        :return: (原单, 撤单发起时点, 是否须向终端发送撤单请求)。
         """
         now = self.clock.now()
         _, day = self.origin(order_id)
@@ -907,7 +1036,7 @@ class WorkbenchExecution(Planner):
         with self.uow.write() as tx:
             order = self.store.get_order(tx, order_id)
             if self.store.has_cancel_command(tx, order_id, key):
-                return order
+                return order, now, False
             if (
                 order.reconciliation == "reconciled"
                 or not order.external_order_id
@@ -917,37 +1046,75 @@ class WorkbenchExecution(Planner):
             ):
                 raise Rejected(Problem("blocked", "当前时段、原单状态或身份不支持撤单"))
             if order.cancel_state in ("unknown", "requested", "confirmed"):
-                return order
+                return order, now, False
             self.store.record_cancel_command(tx, order_id, key)
             order = replace(order, cancel_state="requested")
             self.store.save_order(tx, order)
             self._start_order_action(order_id)
+        return order, now, True
+
+    def send_cancel_order(self, order: Order, deadline: datetime) -> tuple[OrderEvidence | None, bool]:
+        """
+        在数据库事务之外向终端提交一次撤单请求；异常时不重发，区分明确拒撤与结果未知。
+
+        :param order: 已登记撤单请求的本地原单。
+        :param deadline: 撤单请求截止时点。
+        :return: (成功时返回原单证据否则 None, 异常是否为终端明确拒绝撤单)。
+        """
         try:
-            try:
-                evidence = self.terminal.cancel(order, now + timedelta(seconds=5))
-            # 明确拒绝的是本次撤单，不是原单。其他驱动错误不能证明撤单结果。
-            except Exception as exc:  # noqa: BLE001
-                denied = isinstance(exc, Rejected) and exc.problem.code in ("unsupported", "blocked")
-                with self.uow.write() as tx:
-                    order = self.store.get_order(tx, order_id)
-                    if order.cancel_state == "requested":
-                        order = replace(order, cancel_state="rejected" if denied else "unknown")
-                        self.store.save_order(tx, order)
-                    return order
+            return self.terminal.cancel(order, deadline), False
+        # 明确拒绝的是本次撤单，不是原单。其他驱动错误不能证明撤单结果。
+        except Exception as exc:  # noqa: BLE001
+            denied = isinstance(exc, Rejected) and exc.problem.code in ("unsupported", "blocked")
+            return None, denied
+
+    def record_cancel_failure(self, order_id: str, *, denied: bool) -> Order:
+        """
+        在短写事务内记录撤单明确被拒或撤单结果未知，不释放原单余量。
+
+        :param order_id: 本地原单稳定身份。
+        :param denied: 终端是否明确拒绝了本次撤单请求。
+        :return: 更新后的原单。
+        """
+        with self.uow.write() as tx:
+            order = self.store.get_order(tx, order_id)
+            if order.cancel_state == "requested":
+                order = replace(order, cancel_state="rejected" if denied else "unknown")
+                self.store.save_order(tx, order)
+            return order
+
+    def cancel_order(self, order_id: str, key: str) -> Order:
+        """
+        仅申请撤单；先记请求，再在事务外调用终端。撤单结果未知不重发、不释放余量。
+        """
+        order, now, should_send = self.begin_cancel_order(order_id, key)
+        if not should_send:
+            return order
+        try:
+            evidence, denied = self.send_cancel_order(order, now + timedelta(seconds=5))
+            if evidence is None:
+                return self.record_cancel_failure(order_id, denied=denied)
             return self.reconcile_order(order_id, evidence)
         finally:
-            self._finish_order_action(order_id)
+            self.finish_order_action(order_id)
 
-    def retry_authorized_plans(self) -> None:
+    def prepare_authorized_retries(self) -> tuple[tuple[Plan, ...], tuple[PendingResourceRejection, ...]]:
         """
-        处理终端明确拒单的资源核对，并在原期限内重试尚未发送的已确认计划。
+        在单次短写事务内落盘到期未发计划，并返回待重试的已授权计划与待核对的终端资源拒单列表。
+
+        :return: (已授权待发计划元组, 待核对资源拒单元组)。
         """
         with self.uow.write() as tx:
             self._expire(tx, self.clock.now())
             waiting = self.store.list_plans(tx, status="authorized")
             rejections = self.store.list_pending_resource_rejections(tx)
-        for rejection in rejections:
-            self.resolve_resource_rejection(rejection.order_id, rejection.plan)
+        return waiting, rejections
+
+    def retry_authorized_plans(self) -> None:
+        """
+        在原期限内仅于执行层重试尚未发送的已授权计划；完整工作台的资源拒单补查与按需核对由外层编排驱动。
+        """
+        waiting, _rejections = self.prepare_authorized_retries()
         for plan in waiting:
             try:
                 self.confirm_plan(plan.plan_id)

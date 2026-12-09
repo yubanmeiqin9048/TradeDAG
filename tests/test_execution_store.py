@@ -14,7 +14,7 @@ from typing import Literal, cast
 
 import pytest
 
-from account import AccountService
+from account import AccountCollection, AccountService
 from app.plugin_api.terminal import (
     AccountEvidence,
     CommandContext,
@@ -53,7 +53,6 @@ from contracts.workflows import (
     TriggerNode,
     Workflow,
 )
-from execution_rules.collection import AccountCollection
 from execution_rules.service import CollectionObservation, ResourceRejectionDemand, WorkbenchExecution
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio.ledger import WorkbenchLedger
@@ -357,13 +356,15 @@ def _seed_authorized_run(
 
 def test_planning_and_terminal_modules_have_no_legacy_bridge_or_store_imports() -> None:
     root = Path(__file__).resolve().parent.parent
+    assert not (root / "execution_rules" / "collection.py").exists()
     for rel in (
         "execution_rules/planning.py",
         "execution_rules/terminal.py",
         "execution_rules/evidence.py",
         "execution_rules/service.py",
         "execution_rules/api.py",
-        "execution_rules/collection.py",
+        "account/reconciliation.py",
+        "app/orchestration.py",
     ):
         tree = ast.parse((root / rel).read_text(encoding="utf-8"), filename=rel)
         for node in ast.walk(tree):
@@ -371,7 +372,7 @@ def test_planning_and_terminal_modules_have_no_legacy_bridge_or_store_imports() 
                 mod = node.module or ""
                 assert "legacy_bridge" not in mod, f"{rel} still imports {mod}"
                 assert mod != "store" and not mod.endswith(".store"), f"{rel} still imports {mod}"
-                if rel != "execution_rules/service.py":
+                if rel not in ("execution_rules/service.py", "app/orchestration.py"):
                     assert mod != "sqlite3", f"{rel} still imports sqlite3"
 
 
@@ -1027,15 +1028,9 @@ def test_observe_collection_savepoint_rollback_and_callback_free_rejection_deman
         ledger.set_fee_rule(FEE)
         allocate(account, unit.unit_id, cash=20000)
 
-        # 装上会立即失败的哨兵回调，证明 observe_collection 绝不回调阻断或完整核对。
-        def forbid_block(_tx: WriteTx, _plan: Plan) -> None:
-            raise AssertionError("observe_collection 不得持锁回调 block_rejected_resource")
-
-        def forbid_reconcile(_plan: Plan, _deadline: datetime) -> None:
-            raise AssertionError("observe_collection 不得持锁回调 check_resources")
-
-        execution.block_rejected_resource = forbid_block
-        execution.check_resources = forbid_reconcile
+        # 确认执行服务不持有任何回调钩子（observe_collection 只返回结构化需求）。
+        assert not hasattr(execution, "block_rejected_resource")
+        assert not hasattr(execution, "check_resources")
 
         _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
         intent = Intent(
@@ -1245,7 +1240,6 @@ def test_collection_handles_resource_rejection_demand_after_releasing_lock() -> 
         allocate(account, unit.unit_id, cash=50000)
 
         collection = AccountCollection(execution, ledger, terminal, account)
-        execution.check_resources = collection.check_resources
         lock_free_during_reconcile: list[bool] = []
         orig_reconcile = collection._reconcile
 

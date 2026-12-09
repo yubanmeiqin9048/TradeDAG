@@ -135,11 +135,12 @@ def open_workbench(
 
         services = assemble(db, clock, sources, market, terminal)
         workflows, execution = services.workflows, services.execution
-        ledger, account, formulas, collection = (
+        ledger, account, formulas, collection, orchestrator = (
             services.ledger,
             services.account,
             services.formulas,
             services.collection,
+            services.orchestrator,
         )
         stack.callback(workflows.close)
         workflows.recover()
@@ -228,10 +229,10 @@ def open_workbench(
                 return "idle" if lifecycle is None else lifecycle.checked_at
             retry_first = tracking and execution.resource_retry_due(clock.now())
             if tracking and not retry_first:
-                collection.collect()
-            execution.retry_authorized_plans()
+                orchestrator.collect()
+            orchestrator.retry_authorized_plans()
             if retry_first:
-                collection.collect()
+                orchestrator.collect()
             return lifecycle.checked_at if lifecycle is not None else None
 
         for name, action, seconds in (
@@ -255,6 +256,7 @@ def open_workbench(
             ledger=ledger,
             account=account,
             execution=execution,
+            orchestrator=orchestrator,
             sources=sources,
             market=market,
             backups=Backups(db, settings),

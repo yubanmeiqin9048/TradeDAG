@@ -70,6 +70,7 @@ def create_app(
     ledger: WorkbenchLedger,
     account: AccountService,
     execution: WorkbenchExecution,
+    orchestrator: Any | None = None,
     sources: Sources,
     market: MarketData,
     backups: Backups,
@@ -91,6 +92,8 @@ def create_app(
     app.state.ledger = ledger
     app.state.account = account
     app.state.execution = execution
+    if orchestrator is not None:
+        app.state.orchestrator = orchestrator
     app.state.sources = sources
     app.state.market = market
     app.state.clock = clock

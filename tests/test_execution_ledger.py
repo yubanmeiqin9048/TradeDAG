@@ -18,7 +18,7 @@ from execution_rules.store import EVIDENCE, FILLS, ORDERS
 from management.forms import AllocateLot, Allocation
 from portfolio import WorkbenchLedger
 from tests.test_execution import Scene
-from tests.test_ledger import allocate, reconcile_fixture, wire_fixture_reconciliation
+from tests.test_ledger import allocate, confirm_allocation_fixture, reconcile_fixture, wire_fixture_reconciliation
 
 
 @pytest.mark.parametrize("final_first", [True, False])
@@ -124,7 +124,7 @@ def test_isolated_ledger_execution_commit_and_late_remainder(tmp_path: Path, mon
             unit_id=u.unit_id, account_snapshot_id=reconcile_fixture(account).account_snapshot_id, cash=D(6000), lots=()
         )
     )
-    account.confirm_allocation(preview.allocation_id)
+    confirm_allocation_fixture(account, preview.allocation_id)
     i = s.intent("600001", "n", 1)
     (p,) = ex.plan_batch(Batch("b", "w", "r", (replace(i, position=replace(i.position, unit_id=u.unit_id)),)))
     assert (p.shares, p.estimated_fee) == (500, D("5.00"))

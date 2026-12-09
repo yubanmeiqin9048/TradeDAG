@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from datetime import date, datetime
 
 from app.plugin_api.terminal import FillEvidence
@@ -47,8 +47,6 @@ class AccountService:
         self.ledger = ledger
         self.clock = clock
         self.store = store or AccountStore()
-        self.reconcile_account: Callable[[], AccountReconciliation] | None = None
-        self.require_account_allocation: Callable[[ReadTx, AccountReconciliation], None] | None = None
 
     def latest_account(self) -> AccountSnapshot:
         """
@@ -89,17 +87,6 @@ class AccountService:
         :return: 最近的 AccountReconciliation 或 None。
         """
         return self.store.latest_reconciliation(tx)
-
-    def refresh_account(self) -> AccountReconciliation:
-        """
-        触发一次主动完整账户核对；仅显式刷新入口调用，普通查询不调用本方法。
-
-        :return: 本轮完整核对结果。
-        :raises Rejected: 工作台未装配完整账户核对时抛出 unsupported。
-        """
-        if self.reconcile_account is None:
-            raise Rejected(Problem("unsupported", "工作台未装配完整账户核对"))
-        return self.reconcile_account()
 
     def account_resources(self, tx: ReadTx, *, exclude_order_id: str | None = None) -> AccountResources:
         """
@@ -270,35 +257,46 @@ class AccountService:
                 day=self.clock.now().astimezone(BEIJING).date(),
             )
 
-    def confirm_allocation(self, allocation_id: str) -> AllocationView:
+    def get_allocation(self, allocation_id: str) -> AllocationView:
         """
-        确认资产归属前执行完整账户核对，并在短写事务内重验当前基准、阻断与未分配资产；重复确认幂等返回。
+        在独立只读短事务内按身份读取已保存的资产归属记录，不触发外部核对。
 
-        :param allocation_id: 待确认的归属预览身份。
-        :return: 已确认的 AllocationView。
+        :param allocation_id: 归属预览或已确认归属的身份。
+        :return: 对应的 AllocationView。
         """
         with self.uow.read() as tx:
-            view = self.ledger.get_allocation(tx, allocation_id)
+            return self.get_allocation_in_tx(tx, allocation_id)
+
+    def get_allocation_in_tx(self, tx: ReadTx, allocation_id: str) -> AllocationView:
+        """
+        在调用方事务内按身份读取资产归属记录。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :param allocation_id: 归属记录身份。
+        :return: 对应的 AllocationView。
+        """
+        return self.ledger.get_allocation(tx, allocation_id)
+
+    def commit_confirmed_allocation(self, tx: WriteTx, allocation_id: str, snapshot_id: str) -> AllocationView:
+        """
+        在外层完成账户核对及基准检查后的写事务内，按当前未分配资产提交归属确认；已确认时幂等返回。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param allocation_id: 待确认的归属预览身份。
+        :param snapshot_id: 本轮核对确立的账户快照身份。
+        :return: 已确认的 AllocationView。
+        """
+        view = self.ledger.get_allocation(tx, allocation_id)
         if view.status == "confirmed":
             return view
-        if self.reconcile_account is None or self.require_account_allocation is None:
-            raise Rejected(Problem("unsupported", "工作台未装配完整账户核对"))
-        result = self.reconcile_account()
-        with self.uow.write() as tx:
-            view = self.ledger.get_allocation(tx, allocation_id)
-            if view.status == "confirmed":
-                return view
-            self.require_account_allocation(tx, result)
-            fresh = result.snapshot
-            assert fresh is not None
-            today = self.clock.now().astimezone(BEIJING).date()
-            return self.ledger.commit_allocation(
-                tx,
-                allocation_id,
-                self.unassigned_in_tx(tx),
-                fresh.account_snapshot_id,
-                day=today,
-            )
+        today = self.clock.now().astimezone(BEIJING).date()
+        return self.ledger.commit_allocation(
+            tx,
+            allocation_id,
+            self.unassigned_in_tx(tx),
+            snapshot_id,
+            day=today,
+        )
 
     def save_reconciled_account(self, tx: WriteTx, snapshot: AccountSnapshot) -> None:
         """

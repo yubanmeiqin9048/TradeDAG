@@ -4,10 +4,12 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 from pathlib import Path
 from typing import cast
+from weakref import WeakKeyDictionary
 
 import pytest
 
 from account import AccountService
+from app.orchestration import WorkbenchOrchestrator
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
 from contracts.data import MarketData
 from contracts.execution import Fill, Order, OrderEvidence, Plan
@@ -104,18 +106,24 @@ def disk_desk(tmp_path: Path):
     return ledger, account, db, facts
 
 
-def wire_fixture_reconciliation(
-    account: AccountService,
-    ledger: WorkbenchLedger,
-    read_account: Callable[[datetime], AccountSnapshot],
-) -> None:
+class FixtureAccountOrchestrator:
     """
-    为独立账本和执行测试装配完整核对的离线结果；生产采集由工作台 HTTP 场景覆盖。
+    仅供离线账本和存储单元测试使用的外层核对与归属编排替身，不向 AccountService 注入回调属性。
     """
 
-    def reconcile() -> AccountReconciliation:
-        now = ledger.clock.now()
-        snapshot = read_account(now + timedelta(seconds=5))
+    def __init__(
+        self,
+        account: AccountService,
+        ledger: WorkbenchLedger,
+        read_account: Callable[[datetime], AccountSnapshot],
+    ) -> None:
+        self.account = account
+        self.ledger = ledger
+        self.read_account = read_account
+
+    def refresh_account(self) -> AccountReconciliation:
+        now = self.ledger.clock.now()
+        snapshot = self.read_account(now + timedelta(seconds=5))
         day = now.date()
         verified = ReconciliationCheck("verified", None)
         cash = verified if snapshot.available_cash is not None else ReconciliationCheck("failed", "现金证据不可用")
@@ -123,34 +131,75 @@ def wire_fixture_reconciliation(
         result = AccountReconciliation(cash == verified, now, day, checks, snapshot)
         if not result.complete:
             return result
-        with ledger.uow.write() as tx:
-            account.save_reconciled_account(tx, snapshot)
-            ledger.establish_external_baseline(tx, snapshot)
-            account.save_account_baseline(
+        with self.ledger.uow.write() as tx:
+            self.account.save_reconciled_account(tx, snapshot)
+            self.ledger.establish_external_baseline(tx, snapshot)
+            self.account.save_account_baseline(
                 tx,
                 AccountBaseline(
                     snapshot.account_snapshot_id, snapshot.received_at, now, now, day, day, snapshot.resource_revision
                 ),
             )
-            account.save_reconciliation(tx, result)
+            self.account.save_reconciliation(tx, result)
         return result
 
-    account.reconcile_account = reconcile
-
-    def require_allocation(tx: ReadTx, result: AccountReconciliation) -> None:
+    def require_allocation(self, tx: ReadTx, result: AccountReconciliation) -> None:
         if not result.complete:
             raise Rejected(Problem("read_failed", result.checks.cash.reason or "账户证据不可用"))
         assert result.snapshot is not None
-        assert account.basis_matches(tx, result.snapshot.account_snapshot_id)
+        assert self.account.basis_matches(tx, result.snapshot.account_snapshot_id)
 
-    account.require_account_allocation = require_allocation
+    def confirm_allocation(self, allocation_id: str):
+        view = self.account.get_allocation(allocation_id)
+        if view.status == "confirmed":
+            return view
+        result = self.refresh_account()
+        with self.ledger.uow.write() as tx:
+            view = self.account.get_allocation_in_tx(tx, allocation_id)
+            if view.status == "confirmed":
+                return view
+            self.require_allocation(tx, result)
+            assert result.snapshot is not None
+            return self.account.commit_confirmed_allocation(tx, allocation_id, result.snapshot.account_snapshot_id)
+
+
+_FIXTURE_ORCHESTRATORS: WeakKeyDictionary[AccountService, FixtureAccountOrchestrator | WorkbenchOrchestrator] = (
+    WeakKeyDictionary()
+)
+
+
+def wire_fixture_reconciliation(
+    account: AccountService,
+    ledger: WorkbenchLedger,
+    read_account: Callable[[datetime], AccountSnapshot],
+) -> FixtureAccountOrchestrator:
+    """
+    为独立账本和执行测试登记离线外层编排替身；生产采集由工作台 HTTP 场景覆盖。
+    """
+    orchestrator = FixtureAccountOrchestrator(account, ledger, read_account)
+    _FIXTURE_ORCHESTRATORS[account] = orchestrator
+    return orchestrator
+
+
+def register_fixture_orchestrator(account: AccountService, orchestrator: WorkbenchOrchestrator) -> None:
+    """
+    为集成测试登记真实外层编排器，供 allocate/reconcile_fixture 复用而不触碰 AccountService 回调。
+    """
+    _FIXTURE_ORCHESTRATORS[account] = orchestrator
+
+
+def fixture_orchestrator(account: AccountService) -> FixtureAccountOrchestrator | WorkbenchOrchestrator:
+    return _FIXTURE_ORCHESTRATORS[account]
 
 
 def reconcile_fixture(account: AccountService) -> AccountSnapshot:
-    assert account.reconcile_account is not None
-    result = account.reconcile_account()
+    result = fixture_orchestrator(account).refresh_account()
     assert result.snapshot is not None
     return result.snapshot
+
+
+def confirm_allocation_fixture(account: AccountService, allocation_id: str):
+    return fixture_orchestrator(account).confirm_allocation(allocation_id)
 
 
 def test_unit_commands_persist_across_reopen(disk_desk):
@@ -168,7 +217,7 @@ def allocate(account: AccountService, uid: str, cash=0, lots=()):
     preview = account.preview_allocation(
         Allocation(unit_id=uid, account_snapshot_id=snapshot.account_snapshot_id, cash=D(cash), lots=lots)
     )
-    return account.confirm_allocation(preview.allocation_id)
+    return confirm_allocation_fixture(account, preview.allocation_id)
 
 
 def lot(shares, bought, amount, fee):
@@ -189,12 +238,12 @@ def test_ownership_confirmation_rechecks_and_cannot_distribute_twice(desk):
     competing = account.preview_allocation(request.model_copy(update={"unit_id": second}))
     facts.snapshot = replace(facts.snapshot, account_snapshot_id="s2", available_cash=None, frozen_cash=None)
     with pytest.raises(Rejected, match="现金证据"):
-        account.confirm_allocation(pending.allocation_id)
+        confirm_allocation_fixture(account, pending.allocation_id)
     facts.snapshot = replace(facts.snapshot, account_snapshot_id="s3", available_cash=D(8000), frozen_cash=D(0))
-    confirmed = account.confirm_allocation(pending.allocation_id)
-    assert account.confirm_allocation(confirmed.allocation_id) == confirmed
+    confirmed = confirm_allocation_fixture(account, pending.allocation_id)
+    assert confirm_allocation_fixture(account, confirmed.allocation_id) == confirmed
     with pytest.raises(Rejected):
-        account.confirm_allocation(competing.allocation_id)
+        confirm_allocation_fixture(account, competing.allocation_id)
     unassigned = account.latest_unassigned()
     assert (unassigned.cash, unassigned.holdings) == (D(2000), (AccountHolding(STOCK, 100, 100),))
     with db.read() as tx:
@@ -418,7 +467,7 @@ def test_collection_does_not_hold_tx_or_allocate_from_snapshot_crossing_settleme
 
     monkeypatch.setattr(facts, "account", stale_read)
     with pytest.raises(Rejected, match="重新读取"):
-        account.confirm_allocation(pending.allocation_id)
+        confirm_allocation_fixture(account, pending.allocation_id)
     with db.read() as tx:
         assert ledger.get_unit(tx, other).cash == 0
         assert ledger.get_unit(tx, buyer).cash == 994
@@ -463,6 +512,7 @@ def test_management_router_serves_p05_contract_and_paginates_after_filter(desk):
     app = FastAPI()
     app.state.ledger = ledger
     app.state.account = account
+    app.state.orchestrator = fixture_orchestrator(account)
     app.include_router(router)
     app.include_router(account_router)
     with TestClient(app) as client:

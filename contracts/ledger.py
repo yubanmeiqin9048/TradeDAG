@@ -11,12 +11,21 @@ from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
 from pydantic import ConfigDict, Field, with_config
 
-from .common import PositionKey, Security, Side
+from .common import PositionKey, Problem, Rejected, Security, Side
 from .formulas import PositionContext
 from .runtime import ReadTx, WriteTx
 
 if TYPE_CHECKING:
     from .execution import Fill, Plan
+
+
+class AccountRefreshNeeded(Rejected):
+    """
+    当前账户存在可重试的读取阻断，可在固定计划原期限内触发一次完整核对。
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(Problem("read_failed", reason))
 
 
 type DifferenceCode = Literal["cash_unavailable", "cash_deficit", "holding_shortfall"]

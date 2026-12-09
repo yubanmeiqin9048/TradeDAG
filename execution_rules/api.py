@@ -2,7 +2,8 @@
 P06 管理路由。路径已包含工作台前缀，业务拒绝由 P08 统一映射为 Problem 正文。
 """
 
-from typing import Annotated, cast
+from datetime import datetime
+from typing import Annotated, Protocol, cast
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -28,8 +29,23 @@ type Offset = Annotated[int, Query(ge=0)]
 type Limit = Annotated[int, Query(ge=1)]
 
 
+class ExecutionCommands(Protocol):
+    """
+    外层编排或独立执行服务提供的写操作入口。
+    """
+
+    def confirm_plan(self, plan_id: str) -> Order: ...
+    def query_order(self, order_id: str, key: str | None = None, *, deadline: datetime | None = None) -> Order: ...
+    def cancel_order(self, order_id: str, key: str) -> Order: ...
+    def reconcile_order(self, order_id: str, evidence: OrderEvidence, key: str | None = None) -> Order: ...
+
+
 async def _execution(request: Request) -> WorkbenchExecution:
     return request.app.state.execution
+
+
+async def _commands(request: Request) -> ExecutionCommands:
+    return getattr(request.app.state, "orchestrator", request.app.state.execution)
 
 
 async def _account(request: Request) -> AccountService:
@@ -37,6 +53,7 @@ async def _account(request: Request) -> AccountService:
 
 
 type ExecutionDep = Annotated[WorkbenchExecution, Depends(_execution)]
+type ExecutionCommandsDep = Annotated[ExecutionCommands, Depends(_commands)]
 type AccountDep = Annotated[AccountService, Depends(_account)]
 
 router = APIRouter(prefix="/api/workbench", tags=["P06"])
@@ -103,8 +120,8 @@ def plan_resources(execution: ExecutionDep, account: AccountDep, plan_id: str) -
 
 
 @router.post("/plans/{plan_id}/confirm", operation_id="confirm_plan")
-def confirm_plan(execution: ExecutionDep, plan_id: str) -> Order:
-    return execution.confirm_plan(plan_id)
+def confirm_plan(commands: ExecutionCommandsDep, plan_id: str) -> Order:
+    return commands.confirm_plan(plan_id)
 
 
 @router.post(
@@ -145,13 +162,13 @@ def get_order(execution: ExecutionDep, order_id: str) -> Order:
 
 
 @router.post("/orders/{order_id}/query", operation_id="query_order")
-def query_order(execution: ExecutionDep, order_id: str, key: Key) -> Order:
-    return execution.query_order(order_id, key)
+def query_order(commands: ExecutionCommandsDep, order_id: str, key: Key) -> Order:
+    return commands.query_order(order_id, key)
 
 
 @router.post("/orders/{order_id}/cancel", operation_id="cancel_order")
-def cancel_order(execution: ExecutionDep, order_id: str, key: Key) -> Order:
-    return execution.cancel_order(order_id, key)
+def cancel_order(commands: ExecutionCommandsDep, order_id: str, key: Key) -> Order:
+    return commands.cancel_order(order_id, key)
 
 
 @router.get("/orders/{order_id}/fills", operation_id="order_fills")
@@ -169,5 +186,5 @@ def order_evidence(
 
 
 @router.post("/orders/{order_id}/evidence", operation_id="reconcile_order")
-def reconcile_order(execution: ExecutionDep, order_id: str, key: Key, evidence: OrderEvidence) -> Order:
-    return execution.reconcile_order(order_id, evidence, key)
+def reconcile_order(commands: ExecutionCommandsDep, order_id: str, key: Key, evidence: OrderEvidence) -> Order:
+    return commands.reconcile_order(order_id, evidence, key)

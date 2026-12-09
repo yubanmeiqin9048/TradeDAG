@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from account import AccountService
+from account import AccountCollection, AccountReadiness, AccountService
+from app.orchestration import WorkbenchOrchestrator
 from app.plugin_api.terminal import (
     AccountEvidence,
     ActivityEvidence,
@@ -28,13 +29,12 @@ from contracts.common import Rejected
 from contracts.execution import Batch
 from contracts.ledger import UnitConfig
 from execution_rules import WorkbenchExecution
-from execution_rules.collection import AccountCollection
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio.ledger import WorkbenchLedger
 from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
 from tests.terminal_fake import OfflineTerminal, order_fact, position_fact
 from tests.test_execution import Scene
-from tests.test_ledger import RULE, allocate
+from tests.test_ledger import RULE, allocate, register_fixture_orchestrator
 
 
 class ActivityPlugin(OfflineTerminal):
@@ -76,6 +76,7 @@ def setup_collection(tmp_path: Path):
     terminal = WorkbenchTerminal(scene.db, scene.clock, ManagedSession(plugin, scene.clock))
     ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
     account = AccountService(scene.db, ledger, scene.clock)
+    readiness = AccountReadiness(account, scene.clock)
     ledger.set_fee_rule(RULE)
     unit = ledger.create_unit(UnitConfig("甲", 2, "equal_batch"))
     execution = WorkbenchExecution(
@@ -86,11 +87,11 @@ def setup_collection(tmp_path: Path):
         terminal,
         scene.clock,
         submission_resources=account.account_resources,
-        account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
+        account_submission_check=readiness.require_submission,
     )
-    collection = AccountCollection(execution, ledger, terminal, account)
-    account.reconcile_account = collection.reconcile
-    account.require_account_allocation = collection.require_allocation
+    collection = AccountCollection(execution, ledger, terminal, account, readiness=readiness)
+    orchestrator = WorkbenchOrchestrator(scene.db, scene.clock, account, execution, collection)
+    register_fixture_orchestrator(account, orchestrator)
     allocate(account, unit.unit_id, 50000)
     return scene, plugin, ledger, execution, collection, unit
 

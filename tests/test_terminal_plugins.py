@@ -9,21 +9,21 @@ from pathlib import Path
 
 import pytest
 
-from account import AccountService
+from account import AccountCollection, AccountReadiness, AccountService
+from app.orchestration import WorkbenchOrchestrator
 from app.plugin_api import ConfigValue, PluginContext
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import PluginManager
 from contracts.execution import Batch
 from contracts.ledger import UnitConfig
 from execution_rules import WorkbenchExecution
-from execution_rules.collection import AccountCollection
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio import WorkbenchLedger
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings
 from tests.terminal_fake import Control, OfflinePlugin
 from tests.test_execution import Scene
-from tests.test_ledger import RULE, allocate
+from tests.test_ledger import RULE, allocate, register_fixture_orchestrator
 
 
 @contextmanager
@@ -41,6 +41,7 @@ def _services(
     try:
         ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
         account = AccountService(scene.db, ledger, scene.clock)
+        readiness = AccountReadiness(account, scene.clock)
         execution = WorkbenchExecution(
             scene.db,
             scene.gate,
@@ -49,11 +50,11 @@ def _services(
             terminal,
             scene.clock,
             submission_resources=account.account_resources,
-            account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
+            account_submission_check=readiness.require_submission,
         )
-        collection = AccountCollection(execution, ledger, terminal, account)
-        account.reconcile_account = collection.reconcile
-        account.require_account_allocation = collection.require_allocation
+        collection = AccountCollection(execution, ledger, terminal, account, readiness=readiness)
+        orchestrator = WorkbenchOrchestrator(scene.db, scene.clock, account, execution, collection)
+        register_fixture_orchestrator(account, orchestrator)
         execution.recover()
         yield terminal, ledger, account, execution, collection
     finally:

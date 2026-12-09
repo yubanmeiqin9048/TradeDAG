@@ -31,7 +31,14 @@ from storage.database import WorkbenchDatabase
 from storage.portfolio import PORTFOLIO_SCHEMA, PortfolioStore
 from storage.registry import SCHEMA_COMPONENTS
 from tests.memory_uow import MemoryUnitOfWork
-from tests.test_ledger import Evidence, allocate, plan, reconcile_fixture, wire_fixture_reconciliation
+from tests.test_ledger import (
+    Evidence,
+    allocate,
+    confirm_allocation_fixture,
+    plan,
+    reconcile_fixture,
+    wire_fixture_reconciliation,
+)
 
 NOW = datetime(2026, 11, 23, 10, tzinfo=timezone(timedelta(hours=8)))
 STOCK = Security("SH", "600000")
@@ -217,7 +224,7 @@ def test_fault_injection_rolls_back_fill_settlement_and_allocation_without_notif
 
         store.fail_confirm = True
         with pytest.raises(RuntimeError, match="归属确认后接口级故障"):
-            account.confirm_allocation(preview.allocation_id)
+            confirm_allocation_fixture(account, preview.allocation_id)
         store.fail_confirm = False
 
         # confirm_allocation 内 reconcile_fixture 可能提交过账户快照，但归属本身的写入必须全部回滚。
@@ -227,7 +234,7 @@ def test_fault_injection_rolls_back_fill_settlement_and_allocation_without_notif
             assert saved is not None and saved.status == "preview"
             assert resource_revision(tx) == rev_before_confirm
 
-        confirmed = account.confirm_allocation(preview.allocation_id)
+        confirmed = confirm_allocation_fixture(account, preview.allocation_id)
         assert confirmed.status == "confirmed"
         with uow.read() as tx:
             assert resource_revision(tx) == rev_before_confirm + 1
@@ -381,7 +388,7 @@ def test_allocation_snapshot_received_at_persists_across_disk_reopen(tmp_path: P
     reopened_ledger = WorkbenchLedger(reopened_db, cast(MarketData, facts), facts, store=store)
     reopened_account = AccountService(reopened_db, reopened_ledger, facts)
     wire_fixture_reconciliation(reopened_account, reopened_ledger, lambda deadline: facts.account(deadline))
-    confirmed = reopened_account.confirm_allocation(preview.allocation_id)
+    confirmed = confirm_allocation_fixture(reopened_account, preview.allocation_id)
     assert confirmed.status == "confirmed"
     assert confirmed.snapshot_received_at == snap.received_at
     with reopened_db.read() as tx:
