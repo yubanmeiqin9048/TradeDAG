@@ -3,7 +3,6 @@
 """
 
 from datetime import date
-from sqlite3 import Connection
 
 from pydantic import TypeAdapter
 
@@ -62,31 +61,6 @@ PLANS = Records("ex_plan", Plan)
 ORDERS = Records("ex_order", Order)
 FILLS = Records("ex_fill", BookedFill)
 EVIDENCE = Records("ex_evidence", OrderEvidence)
-
-
-def initialize_schema(tx: Connection) -> None:
-    """
-    在隔离新库的初始化事务内创建执行表和身份约束，不操作其他线的表。
-    """
-    for table in (BATCHES, PLANS, ORDERS, FILLS, EVIDENCE):
-        tx.execute(f"CREATE TABLE IF NOT EXISTS {table.table}(id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL)")
-    # 本库首次核验的终端账户身份；之后不同账户的会话不能读写本库原单。
-    tx.execute("CREATE TABLE IF NOT EXISTS ex_account(id INTEGER PRIMARY KEY CHECK(id=1),account_id TEXT NOT NULL)")
-    tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS ex_one_batch ON ex_batch(json_extract(body,'$.run_id'))")
-    tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS ex_one_order ON ex_order(json_extract(body,'$.plan_id'))")
-    tx.execute(
-        "CREATE TABLE IF NOT EXISTS ex_origin(id TEXT PRIMARY KEY REFERENCES ex_order(id),day TEXT NOT NULL, external_id TEXT, UNIQUE(day,external_id))"
-    )
-    tx.execute(
-        "CREATE TABLE IF NOT EXISTS ex_command(action TEXT,target TEXT,key TEXT,body TEXT NOT NULL,PRIMARY KEY(action,target,key))"
-    )
-    tx.execute("CREATE TABLE IF NOT EXISTS ex_manual_evidence(evidence_id TEXT PRIMARY KEY REFERENCES ex_evidence(id))")
-    tx.execute(
-        "CREATE TABLE ex_resource_rejection(order_id TEXT PRIMARY KEY REFERENCES ex_order(id),state TEXT NOT NULL)"
-    )
-    tx.execute(
-        "CREATE TABLE IF NOT EXISTS ex_decision(batch_id TEXT REFERENCES ex_batch(id),intent_id TEXT,reason TEXT NOT NULL,basis TEXT NOT NULL,PRIMARY KEY(batch_id,intent_id))"
-    )
 
 
 def prune_commands(tx: WriteTx, today: date, *, exclude: str | None = None) -> None:

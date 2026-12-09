@@ -31,6 +31,7 @@ from market.service import MarketService
 from market.source_service import MultiSourceService, SourcePluginEntry
 from storage.backups import Backups
 from storage.database import FormatError, WorkbenchDatabase
+from storage.execution import ExecutionStore
 from storage.settings import Settings
 from storage.sources import SourceStore
 
@@ -119,7 +120,9 @@ def open_workbench(
         else:
             market = MarketService(clock, reader=None, source="")
             stack.callback(market.drain)
-        terminal = WorkbenchTerminal(db, clock, plugin_manager.single_capability(TERMINAL_CAPABILITY_ID))
+        terminal = WorkbenchTerminal(
+            db, clock, plugin_manager.single_capability(TERMINAL_CAPABILITY_ID), store=ExecutionStore()
+        )
 
         def capability_observation(capability_id: str) -> tuple[datetime, bool] | None:
             if capability_id == SOURCES_CAPABILITY_ID:

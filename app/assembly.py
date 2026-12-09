@@ -16,6 +16,7 @@ from factors.service import FormulaService
 from portfolio.ledger import WorkbenchLedger
 from scheduler.service import WorkflowService
 from scheduler.store import SubmissionGate, WorkflowReferences
+from storage.execution import ExecutionStore
 from storage.formulas import FormulaStore
 from storage.portfolio import PortfolioStore
 from storage.workflows import WorkflowStore
@@ -67,6 +68,7 @@ def assemble(
         market,
         terminal,
         clock,
+        store=ExecutionStore(),
         account_submission_check=require_submission,
         submission_resources=ledger.account_resources,
         check_resources=check_resources,

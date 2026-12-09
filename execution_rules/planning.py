@@ -6,7 +6,6 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import datetime
-from json import dumps
 from threading import Lock
 from uuid import uuid4
 
@@ -16,10 +15,9 @@ from contracts.execution import Batch, Intent, Plan, TradingTerminal
 from contracts.ledger import Ledger
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workflows import WorkflowGate
-from storage._legacy_bridge import legacy_write_conn
+from storage.execution import ExecutionStore, PlanningDecision
 
 from .rules import BEIJING, buy_quantity, phase_end, price_at, sell_quantity
-from .store import BATCHES, ORDERS, PLANS
 
 # 超期失效的统一原因；列表筛选与界面展示复用，避免各处文案不一致。
 EXPIRED_REASON = "固定计划已过期"
@@ -39,6 +37,8 @@ class Planner:
         market: MarketData,
         terminal: TradingTerminal,
         clock: Clock,
+        *,
+        store: ExecutionStore | None = None,
     ) -> None:
         self.uow, self.gate, self.ledger, self.market, self.terminal, self.clock = (
             uow,
@@ -48,6 +48,7 @@ class Planner:
             terminal,
             clock,
         )
+        self.store = store or ExecutionStore()
         # 同一账户的批次逐个规划；并发到达的先后没有业务含义，冲突裁决由写事务保证原子。
         self._planning = Lock()
 
@@ -71,7 +72,7 @@ class Planner:
                 inputs[sec] = exc.problem
         with self.uow.write() as tx:
             self.gate.require_submission(tx, batch.workflow_id, batch.run_id, self.clock.now())
-            BATCHES.put(tx, batch.batch_id, batch)
+            self.store.save_batch(tx, batch)
             if not deadlines:
                 self._record_decision(tx, batch, batch.intents, "交易意图已到期")
                 return ()
@@ -94,14 +95,13 @@ class Planner:
         # 同向按交易单元定位，反向按整个账户定位；保存本次裁决看到的具体身份。
         by_position: dict[tuple[PositionKey, Side], tuple[str | None, str | None]] = {}
         by_security: dict[tuple[Security, Side], tuple[str | None, str | None]] = {}
-        for p in PLANS.select(tx, status="pending") + PLANS.select(tx, status="authorized"):
+        for p in self.store.list_unsent_plans(tx):
             by_position[p.position, p.side] = p.plan_id, None
             by_security.setdefault((p.position.security, p.side), (p.plan_id, None))
-        for order in ORDERS.select(tx):
-            if order.reconciliation != "reconciled":
-                p = PLANS.get(tx, order.plan_id)
-                by_position[p.position, p.side] = None, order.order_id
-                by_security.setdefault((p.position.security, p.side), (None, order.order_id))
+        for order in self.store.list_unreconciled_orders(tx):
+            p = self.store.get_plan(tx, order.plan_id)
+            by_position[p.position, p.side] = None, order.order_id
+            by_security.setdefault((p.position.security, p.side), (None, order.order_id))
         units = {u.unit_id: u for u in self.ledger.units(tx, ())}
         positions = {p.position: p for p in self.ledger.positions(tx, ())}
         local_holdings: Counter[Security] = Counter()
@@ -121,8 +121,7 @@ class Planner:
                 plan_id, order_id = blocker
                 direction = "同向" if same else "反向"
                 reason = f"已有{direction}{'未决原单' if order_id else '计划'}"
-                basis = dumps({"blocking_plan_id": plan_id, "blocking_order_id": order_id})
-                self._record_decision(tx, batch, sources, reason, basis)
+                self._record_decision(tx, batch, sources, reason, blocking_plan_id=plan_id, blocking_order_id=order_id)
                 continue
             if not u or u.archived:
                 self._record_decision(tx, batch, sources, "交易单元不存在或已归档")
@@ -189,7 +188,7 @@ class Planner:
                     "pending" if main.rule.confirmation == "manual" else "authorized",
                     None,
                 )
-                PLANS.put(tx, plan.plan_id, plan)
+                self.store.save_plan(tx, plan)
                 plans.append(plan)
             except Rejected as exc:
                 reason = exc.problem.message
@@ -197,18 +196,27 @@ class Planner:
         return tuple(plans)
 
     def _record_decision(
-        self, tx: WriteTx, batch: Batch, sources: Iterable[Intent], reason: str, basis: str = "{}"
+        self,
+        tx: WriteTx,
+        batch: Batch,
+        sources: Iterable[Intent],
+        reason: str,
+        *,
+        blocking_plan_id: str | None = None,
+        blocking_order_id: str | None = None,
     ) -> None:
-        legacy_write_conn(tx).executemany(
-            "INSERT INTO ex_decision(batch_id,intent_id,reason,basis) VALUES (?,?,?,?)",
-            ((batch.batch_id, intent.intent_id, reason, basis) for intent in sources),
+        self.store.insert_decisions(
+            tx,
+            batch.batch_id,
+            tuple(
+                PlanningDecision(intent.intent_id, reason, blocking_plan_id, blocking_order_id) for intent in sources
+            ),
         )
 
     def _expire(self, tx: WriteTx, now: datetime) -> None:
-        for status in ("pending", "authorized"):
-            for p in PLANS.select(tx, status=status):
-                if p.deadline <= now:
-                    PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason=EXPIRED_REASON))
+        for p in self.store.list_unsent_plans(tx):
+            if p.deadline <= now:
+                self.store.save_plan(tx, replace(p, status="invalid", reason=EXPIRED_REASON))
 
     def invalidate_unsent(
         self, tx: WriteTx, workflow_id: str, reason: str, *, run_ids: frozenset[str] | None = None
@@ -216,18 +224,20 @@ class Planner:
         """
         与暂停、关闭授权同事务失效；不影响已经持久化的原单。
         """
-        for p in PLANS.select(tx, status="pending") + PLANS.select(tx, status="authorized"):
-            batch = BATCHES.get(tx, p.batch_id)
+        for p in self.store.list_unsent_plans(tx):
+            batch = self.store.get_batch(tx, p.batch_id)
             if batch.workflow_id == workflow_id and (run_ids is None or batch.run_id in run_ids):
-                PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason=reason))
+                self.store.save_plan(tx, replace(p, status="invalid", reason=reason))
 
     def unit_references(self, tx: ReadTx, unit_id: str) -> tuple[str, ...]:
         """
         返回当前仍阻止归档该单元的计划或原单稳定身份。
         """
         refs = []
-        for p in PLANS.select(tx, **{"position.unit_id": unit_id}):
+        for p in self.store.list_plans(tx, unit_id=unit_id):
             if p.status in ("pending", "authorized") and p.deadline > self.clock.now():
                 refs.append(p.plan_id)
-            refs.extend(o.order_id for o in ORDERS.select(tx, plan_id=p.plan_id) if o.reconciliation != "reconciled")
+            order = self.store.find_order_by_plan(tx, p.plan_id)
+            if order is not None and order.reconciliation != "reconciled":
+                refs.append(order.order_id)
         return tuple(refs)

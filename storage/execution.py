@@ -1,0 +1,576 @@
+"""
+交易批次、规划决策、固定计划、原单、原单来源与终端账户绑定的集中存储定义及类型化访问接口。
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from sqlite3 import Connection
+from typing import Literal
+
+from pydantic import TypeAdapter
+
+from contracts.common import Problem, Rejected
+from contracts.execution import Batch, Order, OrderSummary, Plan, PlanningSkip
+from contracts.runtime import ReadTx, WriteTx
+
+from .change_tracking import ChangeRule
+from .schema import SchemaComponent
+from .tx import _read_conn, _write_conn
+
+type PlanStatus = Literal["pending", "authorized", "invalid", "submitted"]
+type ReconciliationStatus = Literal["tracking", "needs_evidence", "reconciled"]
+type SendState = Literal["not_sent", "possibly_sent", "terminal_received"]
+
+_BATCH = TypeAdapter(Batch)
+_PLAN = TypeAdapter(Plan)
+_ORDER = TypeAdapter(Order)
+
+_NOT_FOUND_MESSAGE = "指定的交易记录不存在"
+
+
+@dataclass(frozen=True)
+class PlanningDecision:
+    """
+    同轮规划对单条交易意图的裁决记录；被阻挡时固定裁决所见的计划或原单身份。
+    """
+
+    intent_id: str
+    reason: str
+    blocking_plan_id: str | None = None
+    blocking_order_id: str | None = None
+
+
+@dataclass(frozen=True)
+class BoundOrigin:
+    """
+    已绑定外部合同编号的原单来源记录，供终端冻结和活动证据关联本地原单与固定计划。
+    """
+
+    trading_date: date
+    external_order_id: str
+    order_id: str
+    plan: Plan
+
+
+@dataclass(frozen=True)
+class OrderOrigin:
+    """
+    原单及其对应固定计划、原委托交易日与可选外部合同编号的组合视图。
+    """
+
+    order: Order
+    plan: Plan
+    trading_date: date
+    external_order_id: str | None
+
+
+def install_execution_tables(conn: Connection) -> None:
+    """
+    在新工作台初始化事务内创建执行域全部持久化表与唯一身份索引。
+
+    :param conn: 初始化事务内的底层 SQLite 连接；本函数不提交事务。
+    """
+    for sql in (
+        "CREATE TABLE ex_batch(id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL)",
+        "CREATE TABLE ex_plan(id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL)",
+        "CREATE TABLE ex_order(id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL)",
+        "CREATE TABLE ex_fill(id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL)",
+        "CREATE TABLE ex_evidence(id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL)",
+        # 本库首次核验的终端账户身份；之后不同账户的会话不能读写本库原单。
+        "CREATE TABLE ex_account(id INTEGER PRIMARY KEY CHECK(id=1), account_id TEXT NOT NULL)",
+        "CREATE UNIQUE INDEX ex_one_batch ON ex_batch(json_extract(body,'$.run_id'))",
+        "CREATE UNIQUE INDEX ex_one_order ON ex_order(json_extract(body,'$.plan_id'))",
+        "CREATE TABLE ex_origin(id TEXT PRIMARY KEY REFERENCES ex_order(id), day TEXT NOT NULL, external_id TEXT, UNIQUE(day,external_id))",
+        "CREATE TABLE ex_command(action TEXT, target TEXT, key TEXT, body TEXT NOT NULL, PRIMARY KEY(action,target,key))",
+        "CREATE TABLE ex_manual_evidence(evidence_id TEXT PRIMARY KEY REFERENCES ex_evidence(id))",
+        "CREATE TABLE ex_resource_rejection(order_id TEXT PRIMARY KEY REFERENCES ex_order(id), state TEXT NOT NULL)",
+        "CREATE TABLE ex_decision(batch_id TEXT REFERENCES ex_batch(id), intent_id TEXT, reason TEXT NOT NULL, basis TEXT NOT NULL, PRIMARY KEY(batch_id,intent_id))",
+    ):
+        conn.execute(sql)
+
+
+EXECUTION_SCHEMA = SchemaComponent(
+    name="execution",
+    tables=(
+        "ex_batch",
+        "ex_plan",
+        "ex_order",
+        "ex_fill",
+        "ex_evidence",
+        "ex_account",
+        "ex_origin",
+        "ex_command",
+        "ex_manual_evidence",
+        "ex_resource_rejection",
+        "ex_decision",
+    ),
+    indexes=("ex_one_batch", "ex_one_order"),
+    install=install_execution_tables,
+    resource_triggers=("ex_order",),
+    change_rules=(
+        ChangeRule("ex_batch", ("body",), ("runs",)),
+        ChangeRule("ex_plan", ("body",), ("plans",)),
+        ChangeRule("ex_order", ("body",), ("orders",)),
+        ChangeRule("ex_fill", ("body",), ("orders",)),
+        ChangeRule("ex_evidence", ("body",), ("orders",)),
+        ChangeRule("ex_account", ("account_id",), ("account",)),
+    ),
+)
+
+
+def _decision_basis(decision: PlanningDecision) -> str:
+    if decision.blocking_plan_id is None and decision.blocking_order_id is None:
+        return "{}"
+    return json.dumps(
+        {
+            "blocking_plan_id": decision.blocking_plan_id,
+            "blocking_order_id": decision.blocking_order_id,
+        }
+    )
+
+
+class ExecutionStore:
+    """
+    交易执行域类型化存储接口；只参与调用方传入的受限短事务，不自行开启或提交事务。
+    """
+
+    def save_batch(self, tx: WriteTx, batch: Batch) -> None:
+        """
+        按批次稳定身份保存交易批次。
+
+        :param tx: 调用方活动写事务句柄。
+        :param batch: 待持久化的交易批次。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO ex_batch(id,body) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+            (batch.batch_id, _BATCH.dump_json(batch).decode()),
+        )
+
+    def find_batch(self, tx: ReadTx, batch_id: str) -> Batch | None:
+        """
+        按批次身份查询交易批次，不存在时返回 None。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param batch_id: 交易批次稳定身份。
+        :return: 匹配的交易批次，或 None。
+        """
+        row = _read_conn(tx).execute("SELECT body FROM ex_batch WHERE id=?", (batch_id,)).fetchone()
+        return None if row is None else _BATCH.validate_json(row[0])
+
+    def get_batch(self, tx: ReadTx, batch_id: str) -> Batch:
+        """
+        按批次身份读取交易批次，不存在时抛出 not_found 业务拒绝。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param batch_id: 交易批次稳定身份。
+        :return: 匹配的交易批次。
+        :raises Rejected: 指定批次不存在时抛出 code="not_found"。
+        """
+        batch = self.find_batch(tx, batch_id)
+        if batch is None:
+            raise Rejected(Problem("not_found", _NOT_FOUND_MESSAGE))
+        return batch
+
+    def list_batches(self, tx: ReadTx, *, run_id: str | None = None) -> tuple[Batch, ...]:
+        """
+        按插入顺序列出交易批次，支持按工作流轮次身份过滤。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param run_id: 可选轮次身份筛选条件。
+        :return: 符合条件的交易批次元组。
+        """
+        if run_id is None:
+            rows = _read_conn(tx).execute("SELECT body FROM ex_batch ORDER BY rowid")
+        else:
+            rows = _read_conn(tx).execute(
+                "SELECT body FROM ex_batch WHERE json_extract(body,'$.run_id')=? ORDER BY rowid",
+                (run_id,),
+            )
+        return tuple(_BATCH.validate_json(row[0]) for row in rows)
+
+    def insert_decisions(self, tx: WriteTx, batch_id: str, decisions: Sequence[PlanningDecision]) -> None:
+        """
+        在批次规划事务内写入同批各交易意图的裁决记录。
+
+        :param tx: 调用方活动写事务句柄。
+        :param batch_id: 所属交易批次身份。
+        :param decisions: 待记录的意图裁决序列。
+        """
+        if not decisions:
+            return
+        _write_conn(tx).executemany(
+            "INSERT INTO ex_decision(batch_id,intent_id,reason,basis) VALUES (?,?,?,?)",
+            ((batch_id, item.intent_id, item.reason, _decision_basis(item)) for item in decisions),
+        )
+
+    def list_batch_skips(self, tx: ReadTx, batch_id: str, *, exclude_reason: str) -> tuple[PlanningSkip, ...]:
+        """
+        按裁决写入顺序列出指定批次中未生成计划的跳过意图及阻挡身份。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param batch_id: 交易批次身份。
+        :param exclude_reason: 表示已生成计划的原因文案，查询时予以排除。
+        :return: 跳过意图元组。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT intent_id, reason, json_extract(basis,'$.blocking_plan_id'), "
+            "json_extract(basis,'$.blocking_order_id') "
+            "FROM ex_decision WHERE batch_id=? AND reason<>? ORDER BY rowid",
+            (batch_id, exclude_reason),
+        )
+        return tuple(PlanningSkip(*row) for row in rows)
+
+    def save_plan(self, tx: WriteTx, plan: Plan) -> None:
+        """
+        按稳定身份保存或更新固定计划。
+
+        :param tx: 调用方活动写事务句柄。
+        :param plan: 待持久化的固定计划。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO ex_plan(id,body) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+            (plan.plan_id, _PLAN.dump_json(plan).decode()),
+        )
+
+    def find_plan(self, tx: ReadTx, plan_id: str) -> Plan | None:
+        """
+        按身份查询固定计划，不存在时返回 None。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param plan_id: 固定计划身份。
+        :return: 匹配的固定计划，或 None。
+        """
+        row = _read_conn(tx).execute("SELECT body FROM ex_plan WHERE id=?", (plan_id,)).fetchone()
+        return None if row is None else _PLAN.validate_json(row[0])
+
+    def get_plan(self, tx: ReadTx, plan_id: str) -> Plan:
+        """
+        按身份读取固定计划，不存在时抛出 not_found 业务拒绝。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param plan_id: 固定计划身份。
+        :return: 匹配的固定计划。
+        :raises Rejected: 指定计划不存在时抛出 code="not_found"。
+        """
+        plan = self.find_plan(tx, plan_id)
+        if plan is None:
+            raise Rejected(Problem("not_found", _NOT_FOUND_MESSAGE))
+        return plan
+
+    def list_plans(
+        self,
+        tx: ReadTx,
+        *,
+        batch_id: str | None = None,
+        unit_id: str | None = None,
+        status: PlanStatus | None = None,
+        reason: str | None = None,
+    ) -> tuple[Plan, ...]:
+        """
+        按插入顺序查询固定计划，支持按批次、交易单元、状态与失效原因组合过滤。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param batch_id: 可选交易批次身份筛选。
+        :param unit_id: 可选交易单元身份筛选。
+        :param status: 可选计划状态筛选。
+        :param reason: 可选计划原因文案筛选。
+        :return: 符合条件的固定计划元组。
+        """
+        clauses: list[str] = []
+        args: list[str] = []
+        if batch_id is not None:
+            clauses.append("json_extract(body,'$.batch_id')=?")
+            args.append(batch_id)
+        if unit_id is not None:
+            clauses.append("json_extract(body,'$.position.unit_id')=?")
+            args.append(unit_id)
+        if status is not None:
+            clauses.append("json_extract(body,'$.status')=?")
+            args.append(status)
+        if reason is not None:
+            clauses.append("json_extract(body,'$.reason')=?")
+            args.append(reason)
+        where = " AND ".join(clauses) if clauses else "1"
+        rows = _read_conn(tx).execute(f"SELECT body FROM ex_plan WHERE {where} ORDER BY rowid", args)
+        return tuple(_PLAN.validate_json(row[0]) for row in rows)
+
+    def list_unsent_plans(self, tx: ReadTx) -> tuple[Plan, ...]:
+        """
+        查询全部尚未提交为原单的活跃计划（先 pending 后 authorized，同类内保持插入次序）。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :return: 活跃未发计划元组。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT body FROM ex_plan "
+            "WHERE json_extract(body,'$.status') IN ('pending','authorized') "
+            "ORDER BY CASE json_extract(body,'$.status') WHEN 'pending' THEN 0 ELSE 1 END, rowid"
+        )
+        return tuple(_PLAN.validate_json(row[0]) for row in rows)
+
+    def save_order(self, tx: WriteTx, order: Order) -> None:
+        """
+        按稳定身份保存或更新原单状态。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order: 待持久化的原单。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO ex_order(id,body) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+            (order.order_id, _ORDER.dump_json(order).decode()),
+        )
+
+    def find_order(self, tx: ReadTx, order_id: str) -> Order | None:
+        """
+        按身份查询原单，不存在时返回 None。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param order_id: 原单稳定身份。
+        :return: 匹配的原单，或 None。
+        """
+        row = _read_conn(tx).execute("SELECT body FROM ex_order WHERE id=?", (order_id,)).fetchone()
+        return None if row is None else _ORDER.validate_json(row[0])
+
+    def get_order(self, tx: ReadTx, order_id: str) -> Order:
+        """
+        按身份读取原单，不存在时抛出 not_found 业务拒绝。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param order_id: 原单稳定身份。
+        :return: 匹配的原单。
+        :raises Rejected: 指定原单不存在时抛出 code="not_found"。
+        """
+        order = self.find_order(tx, order_id)
+        if order is None:
+            raise Rejected(Problem("not_found", _NOT_FOUND_MESSAGE))
+        return order
+
+    def find_order_by_plan(self, tx: ReadTx, plan_id: str) -> Order | None:
+        """
+        按固定计划身份查询已建立的唯一原单，不存在时返回 None。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param plan_id: 固定计划身份。
+        :return: 关联原单，或 None。
+        """
+        row = (
+            _read_conn(tx)
+            .execute("SELECT body FROM ex_order WHERE json_extract(body,'$.plan_id')=?", (plan_id,))
+            .fetchone()
+        )
+        return None if row is None else _ORDER.validate_json(row[0])
+
+    def list_orders(
+        self,
+        tx: ReadTx,
+        *,
+        plan_id: str | None = None,
+        unit_id: str | None = None,
+        reconciliation: ReconciliationStatus | None = None,
+        send_state: SendState | None = None,
+    ) -> tuple[Order, ...]:
+        """
+        按插入顺序查询原单，支持按计划、交易单元、核对状态及发送认知状态过滤。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param plan_id: 可选固定计划身份筛选。
+        :param unit_id: 可选交易单元身份筛选。
+        :param reconciliation: 可选核对状态筛选。
+        :param send_state: 可选发送认知状态筛选。
+        :return: 符合条件的原单元组。
+        """
+        clauses: list[str] = []
+        args: list[str] = []
+        if plan_id is not None:
+            clauses.append("json_extract(o.body,'$.plan_id')=?")
+            args.append(plan_id)
+        if reconciliation is not None:
+            clauses.append("json_extract(o.body,'$.reconciliation')=?")
+            args.append(reconciliation)
+        if send_state is not None:
+            clauses.append("json_extract(o.body,'$.send_state')=?")
+            args.append(send_state)
+        join = ""
+        if unit_id is not None:
+            join = " JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id')"
+            clauses.append("json_extract(p.body,'$.position.unit_id')=?")
+            args.append(unit_id)
+        where = " AND ".join(clauses) if clauses else "1"
+        rows = _read_conn(tx).execute(f"SELECT o.body FROM ex_order o{join} WHERE {where} ORDER BY o.rowid", args)
+        return tuple(_ORDER.validate_json(row[0]) for row in rows)
+
+    def list_unreconciled_orders(self, tx: ReadTx) -> tuple[Order, ...]:
+        """
+        按插入顺序查询全部尚未核清的原单（tracking 或 needs_evidence）。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :return: 未核清原单元组。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT body FROM ex_order WHERE json_extract(body,'$.reconciliation')<>'reconciled' ORDER BY rowid"
+        )
+        return tuple(_ORDER.validate_json(row[0]) for row in rows)
+
+    def order_summary(self, tx: ReadTx, *, refreshed_at: datetime) -> OrderSummary:
+        """
+        统计当前事务快照内各核对状态与发送结果未知的原单数量摘要。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param refreshed_at: 统计时间戳。
+        :return: 原单汇总计数。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT "
+                "COUNT(*), "
+                "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='tracking' THEN 1 ELSE 0 END), 0), "
+                "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='needs_evidence' THEN 1 ELSE 0 END), 0), "
+                "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='reconciled' THEN 1 ELSE 0 END), 0), "
+                "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='tracking' "
+                "AND json_extract(body,'$.send_state')='possibly_sent' THEN 1 ELSE 0 END), 0) "
+                "FROM ex_order"
+            )
+            .fetchone()
+        )
+        total, tracking, needs_evidence, reconciled, possibly_sent = row if row is not None else (0, 0, 0, 0, 0)
+        return OrderSummary(
+            total=int(total),
+            tracking=int(tracking),
+            needs_evidence=int(needs_evidence),
+            reconciled=int(reconciled),
+            possibly_sent=int(possibly_sent),
+            refreshed_at=refreshed_at,
+        )
+
+    def insert_origin(self, tx: WriteTx, order_id: str, trading_date: date) -> None:
+        """
+        在原单提交同一事务内登记原委托北京交易日。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order_id: 新建原单身份。
+        :param trading_date: 原单建立时的北京交易日。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO ex_origin(id,day) VALUES (?,?)",
+            (order_id, trading_date.isoformat()),
+        )
+
+    def bind_origin_external_id(self, tx: WriteTx, order_id: str, external_order_id: str) -> None:
+        """
+        为原单绑定券商外部合同编号；同日同外部编号已绑定他单时抛出 IntegrityError。
+
+        :param tx: 调用方活动写事务句柄。
+        :param order_id: 本地原单身份。
+        :param external_order_id: 券商外部合同编号。
+        """
+        _write_conn(tx).execute(
+            "UPDATE ex_origin SET external_id=? WHERE id=?",
+            (external_order_id, order_id),
+        )
+
+    def get_order_origin(self, tx: ReadTx, order_id: str) -> OrderOrigin:
+        """
+        读取指定原单及其关联固定计划、原委托交易日与外部编号。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param order_id: 本地原单身份。
+        :return: 原单来源组合记录。
+        :raises Rejected: 指定原单不存在时抛出 code="not_found"。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT o.body, p.body, g.day, g.external_id "
+                "FROM ex_order o "
+                "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
+                "JOIN ex_origin g ON g.id=o.id "
+                "WHERE o.id=?",
+                (order_id,),
+            )
+            .fetchone()
+        )
+        if row is None:
+            raise Rejected(Problem("not_found", _NOT_FOUND_MESSAGE))
+        return OrderOrigin(
+            order=_ORDER.validate_json(row[0]),
+            plan=_PLAN.validate_json(row[1]),
+            trading_date=date.fromisoformat(row[2]),
+            external_order_id=row[3],
+        )
+
+    def list_bound_origins(self, tx: ReadTx) -> tuple[BoundOrigin, ...]:
+        """
+        列出全部已绑定外部合同编号的原单来源及对应固定计划，供终端证据关联。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :return: 已绑定原单来源元组。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT g.day, g.external_id, g.id, p.body "
+            "FROM ex_origin g "
+            "JOIN ex_order o ON o.id=g.id "
+            "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
+            "WHERE g.external_id IS NOT NULL "
+            "ORDER BY g.rowid"
+        )
+        return tuple(
+            BoundOrigin(
+                trading_date=date.fromisoformat(day),
+                external_order_id=external_id,
+                order_id=order_id,
+                plan=_PLAN.validate_json(plan_body),
+            )
+            for day, external_id, order_id, plan_body in rows
+        )
+
+    def list_order_origins(self, tx: ReadTx) -> tuple[OrderOrigin, ...]:
+        """
+        按插入顺序列出全部原单及其对应固定计划与原委托交易日。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :return: 原单来源组合记录元组。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT o.body, p.body, g.day, g.external_id "
+            "FROM ex_order o "
+            "JOIN ex_plan p ON p.id=json_extract(o.body,'$.plan_id') "
+            "JOIN ex_origin g ON g.id=o.id "
+            "ORDER BY o.rowid"
+        )
+        return tuple(
+            OrderOrigin(
+                order=_ORDER.validate_json(order_body),
+                plan=_PLAN.validate_json(plan_body),
+                trading_date=date.fromisoformat(day),
+                external_order_id=external_id,
+            )
+            for order_body, plan_body, day, external_id in rows
+        )
+
+    def get_bound_account_id(self, tx: ReadTx) -> str | None:
+        """
+        读取本库已核验绑定的终端账户身份，尚未建立绑定时返回 None。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :return: 已绑定的终端账户身份，或 None。
+        """
+        row = _read_conn(tx).execute("SELECT account_id FROM ex_account WHERE id=1").fetchone()
+        return None if row is None else str(row[0])
+
+    def bind_account_id(self, tx: WriteTx, account_id: str) -> str:
+        """
+        若本库尚未绑定终端账户则写入该身份，并返回本库实际绑定的账户身份。
+
+        :param tx: 调用方活动写事务句柄。
+        :param account_id: 期望建立绑定的终端账户身份。
+        :return: 持久化后的实际绑定账户身份；若与传入值不同说明本库已绑定其他账户。
+        """
+        conn = _write_conn(tx)
+        conn.execute("INSERT OR IGNORE INTO ex_account(id,account_id) VALUES (1,?)", (account_id,))
+        row = conn.execute("SELECT account_id FROM ex_account WHERE id=1").fetchone()
+        return str(row[0])

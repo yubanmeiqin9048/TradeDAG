@@ -182,12 +182,6 @@ class LegacyAccountBridge:
         )
 
 
-def _install_legacy_execution(conn: sqlite3.Connection) -> None:
-    from execution_rules.store import initialize_schema
-
-    initialize_schema(conn)
-
-
 LEGACY_SCHEMA_COMPONENTS: tuple[SchemaComponent, ...] = (
     SchemaComponent(
         name="legacy_account_state",
@@ -209,33 +203,6 @@ LEGACY_SCHEMA_COMPONENTS: tuple[SchemaComponent, ...] = (
             ChangeRule("wb_collection", ("baseline", "covered", "checked", "reason"), ("account", "status")),
             ChangeRule("wb_reconciliation", ("result",), ("account", "status")),
             ChangeRule("wb_collection_blocker", ("scope", "market", "code", "reason"), ("account", "status")),
-        ),
-    ),
-    SchemaComponent(
-        name="legacy_execution",
-        tables=(
-            "ex_batch",
-            "ex_plan",
-            "ex_order",
-            "ex_fill",
-            "ex_evidence",
-            "ex_account",
-            "ex_origin",
-            "ex_command",
-            "ex_manual_evidence",
-            "ex_resource_rejection",
-            "ex_decision",
-        ),
-        indexes=("ex_one_batch", "ex_one_order"),
-        install=_install_legacy_execution,
-        resource_triggers=("ex_order",),
-        change_rules=(
-            ChangeRule("ex_batch", ("body",), ("runs",)),
-            ChangeRule("ex_plan", ("body",), ("plans",)),
-            ChangeRule("ex_order", ("body",), ("orders",)),
-            ChangeRule("ex_fill", ("body",), ("orders",)),
-            ChangeRule("ex_evidence", ("body",), ("orders",)),
-            ChangeRule("ex_account", ("account_id",), ("account",)),
         ),
     ),
 )

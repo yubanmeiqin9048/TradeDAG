@@ -14,17 +14,33 @@ from uuid import uuid4
 from app.plugin_api.terminal import BeforeSendError
 from contracts.common import Clock, Problem, Rejected
 from contracts.data import MarketData, Quote, SecurityFacts
-from contracts.execution import Batch, Order, OrderEvidence, Plan, PlanCancellationConflict, TradingTerminal
+from contracts.execution import (
+    Batch,
+    Order,
+    OrderEvidence,
+    OrderSummary,
+    Plan,
+    PlanCancellationConflict,
+    PlanningSkip,
+    TradingTerminal,
+)
 from contracts.ledger import AccountResources, Ledger
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workflows import WorkflowGate
 from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
 from storage.account_state import resource_revision
+from storage.execution import (
+    ExecutionStore,
+    OrderOrigin,
+    PlanStatus,
+    ReconciliationStatus,
+    SendState,
+)
 
 from .evidence import apply_evidence
-from .planning import EXPIRED_REASON, Planner
+from .planning import EXPIRED_REASON, PLANNED_REASON, Planner
 from .rules import BEIJING, cancellable, phase_end, price_at, quantity_rule, sell_quantity, tracks_stable_orders
-from .store import BATCHES, EVIDENCE, ORDERS, PLANS, prune_commands
+from .store import EVIDENCE, prune_commands
 
 CANCELLED_REASON = "用户已取消计划"
 _RETRY_DELAY = timedelta(seconds=2)
@@ -56,11 +72,12 @@ class WorkbenchExecution(Planner):
         terminal: TradingTerminal,
         clock: Clock,
         *,
+        store: ExecutionStore | None = None,
         account_submission_check: Callable[[ReadTx, Plan], None],
         submission_resources: Callable[[ReadTx], AccountResources],
         check_resources: Callable[[Plan, datetime], None] | None = None,
     ) -> None:
-        super().__init__(uow, gate, ledger, market, terminal, clock)
+        super().__init__(uow, gate, ledger, market, terminal, clock, store=store)
         self.account_submission_check = account_submission_check
         self.submission_resources = submission_resources
         self.check_resources = check_resources
@@ -87,13 +104,11 @@ class WorkbenchExecution(Planner):
         落盘所有达到截止时间的未发计划，不访问终端；没有到期项时不取得写锁。
         """
         with self.uow.read() as tx:
-            due = any(
-                plan.deadline <= now for status in ("pending", "authorized") for plan in PLANS.select(tx, status=status)
-            )
+            due = any(plan.deadline <= now for plan in self.store.list_unsent_plans(tx))
         if due:
             with self.uow.write() as tx:
                 self._expire(tx, now)
-                authorized = {plan.plan_id for plan in PLANS.select(tx, status="authorized")}
+                authorized = {plan.plan_id for plan in self.store.list_plans(tx, status="authorized")}
             with self._retry_lock:
                 self._retry_resources_at = {
                     pid: retry_at for pid, retry_at in self._retry_resources_at.items() if pid in authorized
@@ -111,10 +126,7 @@ class WorkbenchExecution(Planner):
         账户内至少一笔未决原单已到查询时间。首次间隔从实际发送许可起算，回报仍在途时先等关联落盘。
         """
         with self.uow.read() as tx:
-            pending = (
-                *ORDERS.select(tx, reconciliation="tracking"),
-                *ORDERS.select(tx, reconciliation="needs_evidence"),
-            )
+            pending = self.store.list_unreconciled_orders(tx)
         with self._action_lock:
             pending_ids = {order.order_id for order in pending}
             self._order_actions = {
@@ -163,16 +175,160 @@ class WorkbenchExecution(Planner):
             at = self._order_actions.get(order_id, started)
             return order_id not in self._actions_in_flight and at is not None and at <= started
 
+    def get_batch_in_tx(self, tx: ReadTx, batch_id: str) -> Batch:
+        """
+        在调用方只读事务快照内按身份读取交易批次。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param batch_id: 交易批次稳定身份。
+        :return: 匹配的交易批次。
+        """
+        return self.store.get_batch(tx, batch_id)
+
+    def batches_in_tx(self, tx: ReadTx, *, run_id: str | None = None) -> tuple[Batch, ...]:
+        """
+        在调用方只读事务快照内列出交易批次，支持按轮次筛选。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param run_id: 可选工作流轮次身份。
+        :return: 符合条件的交易批次元组。
+        """
+        return self.store.list_batches(tx, run_id=run_id)
+
+    def batch_skips_in_tx(self, tx: ReadTx, batch_id: str) -> tuple[PlanningSkip, ...]:
+        """
+        在调用方只读事务快照内查询指定批次未生成计划的跳过意图及阻挡身份。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param batch_id: 交易批次稳定身份。
+        :return: 跳过意图元组。
+        """
+        self.store.get_batch(tx, batch_id)
+        return self.store.list_batch_skips(tx, batch_id, exclude_reason=PLANNED_REASON)
+
+    def get_plan_in_tx(self, tx: ReadTx, plan_id: str) -> Plan:
+        """
+        在调用方只读事务快照内按身份读取固定计划，不触发到期写事务。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param plan_id: 固定计划身份。
+        :return: 匹配的固定计划。
+        """
+        return self.store.get_plan(tx, plan_id)
+
+    def plans_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        batch_id: str | None = None,
+        unit_id: str | None = None,
+        status: PlanStatus | None = None,
+        expired: bool = False,
+    ) -> tuple[Plan, ...]:
+        """
+        在调用方只读事务快照内查询固定计划；失效或超期筛选按截止时间倒序返回。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param batch_id: 可选交易批次身份筛选。
+        :param unit_id: 可选交易单元身份筛选。
+        :param status: 可选计划状态筛选。
+        :param expired: 是否仅筛选超期失效计划；为 True 时忽略 status 参数。
+        :return: 符合条件的固定计划元组。
+        """
+        effective_status: PlanStatus | None = "invalid" if expired else status
+        reason = EXPIRED_REASON if expired else None
+        plans = self.store.list_plans(tx, batch_id=batch_id, unit_id=unit_id, status=effective_status, reason=reason)
+        if effective_status == "invalid":
+            newest_first = reversed(plans)
+            return tuple(sorted(newest_first, key=lambda p: p.deadline, reverse=True))
+        return plans
+
+    def get_order_in_tx(self, tx: ReadTx, order_id: str) -> Order:
+        """
+        在调用方只读事务快照内按身份读取原单。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param order_id: 原单稳定身份。
+        :return: 匹配的原单。
+        """
+        return self.store.get_order(tx, order_id)
+
+    def find_order_by_plan_in_tx(self, tx: ReadTx, plan_id: str) -> Order | None:
+        """
+        在调用方只读事务快照内按计划身份查找唯一原单。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param plan_id: 固定计划身份。
+        :return: 关联原单，尚未建单时返回 None。
+        """
+        return self.store.find_order_by_plan(tx, plan_id)
+
+    def orders_in_tx(
+        self,
+        tx: ReadTx,
+        *,
+        plan_id: str | None = None,
+        unit_id: str | None = None,
+        reconciliation: ReconciliationStatus | None = None,
+        send_state: SendState | None = None,
+    ) -> tuple[Order, ...]:
+        """
+        在调用方只读事务快照内查询原单，支持按计划、单元、核对状态及发送认知过滤。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param plan_id: 可选固定计划身份筛选。
+        :param unit_id: 可选交易单元身份筛选。
+        :param reconciliation: 可选核对状态筛选。
+        :param send_state: 可选发送认知状态筛选。
+        :return: 符合条件的原单元组。
+        """
+        return self.store.list_orders(
+            tx,
+            plan_id=plan_id,
+            unit_id=unit_id,
+            reconciliation=reconciliation,
+            send_state=send_state,
+        )
+
+    def order_summary_in_tx(self, tx: ReadTx) -> OrderSummary:
+        """
+        在调用方只读事务快照内统计各核对状态与发送结果未知的原单计数摘要。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :return: 原单汇总摘要。
+        """
+        return self.store.order_summary(tx, refreshed_at=self.clock.now())
+
+    def order_origin_in_tx(self, tx: ReadTx, order_id: str) -> tuple[Plan, date]:
+        """
+        在调用方只读事务快照内读取指定原单对应的固定计划及原委托交易日。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :param order_id: 原单稳定身份。
+        :return: (固定计划, 原委托北京交易日)。
+        """
+        record = self.store.get_order_origin(tx, order_id)
+        return record.plan, record.trading_date
+
+    def order_origins_in_tx(self, tx: ReadTx) -> tuple[OrderOrigin, ...]:
+        """
+        在调用方只读事务快照内按插入顺序列出全部原单及其来源与计划信息。
+
+        :param tx: 调用方活动只读或写事务句柄。
+        :return: 原单来源组合记录元组。
+        """
+        return self.store.list_order_origins(tx)
+
     def get_plan(self, plan_id: str) -> Plan:
         """
         取固定计划；已过期限的未发计划显示为失效。
         """
         with self.uow.read() as tx:
-            p = PLANS.get(tx, plan_id)
+            p = self.store.get_plan(tx, plan_id)
         if p.status in ("pending", "authorized") and p.deadline <= self.clock.now():
             with self.uow.write() as tx:
                 self._expire(tx, self.clock.now())
-                return PLANS.get(tx, plan_id)
+                return self.store.get_plan(tx, plan_id)
         return p
 
     def cancel_plan(self, plan_id: str) -> Plan:
@@ -180,14 +336,14 @@ class WorkbenchExecution(Planner):
         取消指定未发计划。已取消的计划按原身份返回相同结果；若发送已取得原单，拒绝时返回原单进度。
         """
         with self.uow.write() as tx:
-            plan = PLANS.get(tx, plan_id)
-            orders = ORDERS.select(tx, plan_id=plan_id)
-            if orders:
-                raise Rejected(PlanCancellationConflict("blocked", "已生成原单，请继续核对或申请撤单", order=orders[0]))
+            plan = self.store.get_plan(tx, plan_id)
+            order = self.store.find_order_by_plan(tx, plan_id)
+            if order is not None:
+                raise Rejected(PlanCancellationConflict("blocked", "已生成原单，请继续核对或申请撤单", order=order))
             if plan.status in ("pending", "authorized"):
                 reason = EXPIRED_REASON if self.clock.now() >= plan.deadline else CANCELLED_REASON
                 plan = replace(plan, status="invalid", reason=reason)
-                PLANS.put(tx, plan_id, plan)
+                self.store.save_plan(tx, plan)
             if plan.status == "invalid" and plan.reason == CANCELLED_REASON:
                 return plan
         # 即使取消被拒绝，也先提交刚刚确认的到期事实。
@@ -198,16 +354,15 @@ class WorkbenchExecution(Planner):
         读取原单所有独立进度。
         """
         with self.uow.read() as tx:
-            return ORDERS.get(tx, order_id)
+            return self.store.get_order(tx, order_id)
 
     def origin(self, order_id: str) -> tuple[Plan, date]:
         """
-        为 xiadan 精确核对返回原计划和交易日，不依赖适配器进程内映射。
+        为终端精确核对返回原计划和交易日，不依赖适配器进程内映射。
         """
         with self.uow.read() as tx:
-            order = ORDERS.get(tx, order_id)
-            (day,) = legacy_read_conn(tx).execute("SELECT day FROM ex_origin WHERE id=?", (order_id,)).fetchone()
-            return PLANS.get(tx, order.plan_id), date.fromisoformat(day)
+            record = self.store.get_order_origin(tx, order_id)
+            return record.plan, record.trading_date
 
     def _require(
         self,
@@ -221,7 +376,7 @@ class WorkbenchExecution(Planner):
             raise Rejected(Problem("expired", p.reason or "固定计划已失效"))
         if now >= p.deadline:
             raise Rejected(Problem("expired", EXPIRED_REASON))
-        batch = BATCHES.get(tx, p.batch_id)
+        batch = self.store.get_batch(tx, p.batch_id)
         self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
         self.account_submission_check(tx, p)
         phase_end(now, p.rule)
@@ -260,10 +415,10 @@ class WorkbenchExecution(Planner):
                 pending = self._confirmations[plan_id] = Future()
         if not leader:
             with self.uow.read() as tx:
-                orders = ORDERS.select(tx, plan_id=plan_id)
-                if orders:
-                    return orders[0]
-                deadline = PLANS.get(tx, plan_id).deadline
+                existing = self.store.find_order_by_plan(tx, plan_id)
+                if existing is not None:
+                    return existing
+                deadline = self.store.get_plan(tx, plan_id).deadline
             try:
                 return pending.result(timeout=max(0, (deadline - self.clock.now()).total_seconds()))
             except TimeoutError as exc:
@@ -281,10 +436,10 @@ class WorkbenchExecution(Planner):
 
     def _confirm_plan(self, plan_id: str) -> Order:
         with self.uow.read() as tx:
-            orders = ORDERS.select(tx, plan_id=plan_id)
-            if orders:
-                return orders[0]
-            p = PLANS.get(tx, plan_id)
+            existing = self.store.find_order_by_plan(tx, plan_id)
+            if existing is not None:
+                return existing
+            p = self.store.get_plan(tx, plan_id)
         waiting_for_account = False
         try:
             if p.status not in ("pending", "authorized"):
@@ -293,7 +448,7 @@ class WorkbenchExecution(Planner):
                 raise Rejected(Problem("expired", EXPIRED_REASON))
             if p.status == "authorized":
                 with self.uow.read() as tx:
-                    batch = BATCHES.get(tx, p.batch_id)
+                    batch = self.store.get_batch(tx, p.batch_id)
                     self.gate.require_submission(tx, batch.workflow_id, batch.run_id, self.clock.now())
             waiting_for_account = True
             try:
@@ -335,28 +490,30 @@ class WorkbenchExecution(Planner):
             error = exc if isinstance(exc, Rejected) else Rejected(Problem("read_failed", "发送前读取外部事实失败"))
             if error.problem.code != "commit_unknown":
                 with self.uow.write() as tx:
-                    orders = ORDERS.select(tx, plan_id=plan_id)
-                    if orders:
-                        return orders[0]
-                    old = PLANS.get(tx, plan_id)
+                    existing = self.store.find_order_by_plan(tx, plan_id)
+                    if existing is not None:
+                        return existing
+                    old = self.store.get_plan(tx, plan_id)
                     if old.status in ("pending", "authorized"):
                         now = self.clock.now()
                         if now >= old.deadline:
                             error = Rejected(Problem("expired", EXPIRED_REASON))
                         retry = waiting_for_account and error.problem.code in ("read_failed", "timeout", "busy")
                         if retry:
-                            batch = BATCHES.get(tx, old.batch_id)
+                            batch = self.store.get_batch(tx, old.batch_id)
                             try:
                                 self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
                             except Rejected:
                                 retry = False
                         if retry:
-                            status, reason = "authorized", "等待有效账户证据"
+                            status: PlanStatus = "authorized"
+                            reason = "等待有效账户证据"
                         else:
-                            status, reason = "invalid", error.problem.message
+                            status = "invalid"
+                            reason = error.problem.message
                             with self._retry_lock:
                                 self._retry_resources_at.pop(plan_id, None)
-                        PLANS.put(tx, plan_id, replace(old, status=status, reason=reason))
+                        self.store.save_plan(tx, replace(old, status=status, reason=reason))
             if error is exc:
                 raise
             raise error from exc
@@ -376,10 +533,10 @@ class WorkbenchExecution(Planner):
         staged = False
         try:
             with self.uow.write() as tx:
-                p = PLANS.get(tx, plan_id)
-                orders = ORDERS.select(tx, plan_id=plan_id)
-                if orders:
-                    return orders[0], p, False
+                p = self.store.get_plan(tx, plan_id)
+                existing = self.store.find_order_by_plan(tx, plan_id)
+                if existing is not None:
+                    return existing, p, False
                 now = self.clock.now()
                 account = self.submission_resources(tx)
                 self._require(tx, p, account, data, now)
@@ -399,12 +556,9 @@ class WorkbenchExecution(Planner):
                     "needs_evidence",
                 )
                 self.ledger.reserve(tx, order.order_id, p, account)
-                ORDERS.put(tx, order.order_id, order)
-                legacy_write_conn(tx).execute(
-                    "INSERT INTO ex_origin(id,day) VALUES (?,?)",
-                    (order.order_id, now.astimezone(BEIJING).date().isoformat()),
-                )
-                PLANS.put(tx, p.plan_id, replace(p, status="submitted", reason=None))
+                self.store.save_order(tx, order)
+                self.store.insert_origin(tx, order.order_id, now.astimezone(BEIJING).date())
+                self.store.save_plan(tx, replace(p, status="submitted", reason=None))
                 self._start_order_action(order.order_id)
                 staged = True
             return order, p, True
@@ -414,9 +568,9 @@ class WorkbenchExecution(Planner):
             if not staged and not isinstance(exc, DatabaseError):
                 raise
             with self.uow.read() as tx:
-                orders = ORDERS.select(tx, plan_id=plan_id)
-                if orders:
-                    return orders[0], PLANS.get(tx, plan_id), False
+                existing = self.store.find_order_by_plan(tx, plan_id)
+                if existing is not None:
+                    return existing, self.store.get_plan(tx, plan_id), False
             raise Rejected(Problem("commit_unknown", "发送前事务未确认，没有调用终端")) from exc
 
     def permit_send(self, order_id: str, plan: Plan) -> None:
@@ -427,11 +581,11 @@ class WorkbenchExecution(Planner):
         try:
             with self.uow.read() as tx:
                 now = self.clock.now()
-                current = PLANS.get(tx, plan.plan_id)
-                order = ORDERS.get(tx, order_id)
+                current = self.store.get_plan(tx, plan.plan_id)
+                order = self.store.get_order(tx, order_id)
                 if current.status != "submitted" or order.reconciliation == "reconciled" or now >= plan.deadline:
                     raise BeforeSendError("固定计划或原单已失效，未发送")
-                batch = BATCHES.get(tx, plan.batch_id)
+                batch = self.store.get_batch(tx, plan.batch_id)
                 self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
                 self.account_submission_check(tx, plan)
                 phase_end(now, plan.rule)
@@ -464,7 +618,7 @@ class WorkbenchExecution(Planner):
         with self.uow.write() as tx:
             if expected_revision is not None and resource_revision(tx) != expected_revision:
                 raise Rejected(Problem("busy", "采集期间本地原单或资源变化，等待重新核对"))
-            order = ORDERS.get(tx, order_id)
+            order = self.store.get_order(tx, order_id)
             if activity_started is not None and not self.activity_covers(order_id, activity_started):
                 return order, False, resource_revision(tx)
             try:
@@ -490,7 +644,7 @@ class WorkbenchExecution(Planner):
         except DatabaseError as exc:
             with self.uow.read() as tx:
                 if EVIDENCE.find(tx, evidence.evidence_id) == evidence:
-                    return ORDERS.get(tx, order_id)
+                    return self.store.get_order(tx, order_id)
             raise Rejected(Problem("commit_unknown", "原单证据提交未确认，未盲目重复记账")) from exc
         if request is not None:
             self._check_rejection(order_id, request)
@@ -499,7 +653,7 @@ class WorkbenchExecution(Planner):
     def _request_rejection_check(self, tx: WriteTx, result: Order, evidence: OrderEvidence) -> Plan | None:
         if self.check_resources is None or not evidence.resource_rejected or result.termination != "rejected":
             return None
-        plan = PLANS.get(tx, result.plan_id)
+        plan = self.store.get_plan(tx, result.plan_id)
         inserted = (
             legacy_write_conn(tx)
             .execute("INSERT OR IGNORE INTO ex_resource_rejection VALUES (?, 'pending')", (result.order_id,))
@@ -548,7 +702,7 @@ class WorkbenchExecution(Planner):
                     .execute("INSERT OR IGNORE INTO ex_command VALUES ('query',?,?, '')", (order_id, key))
                     .rowcount
                 ):
-                    return ORDERS.get(tx, order_id)
+                    return self.store.get_order(tx, order_id)
             try:
                 try:
                     evidence = self.terminal.query(order, end)
@@ -597,7 +751,7 @@ class WorkbenchExecution(Planner):
         open_day = self.market.trading_day(now.astimezone(BEIJING).date()) == "open"
         with self.uow.write() as tx:
             conn = legacy_write_conn(tx)
-            order = ORDERS.get(tx, order_id)
+            order = self.store.get_order(tx, order_id)
             if conn.execute(
                 "SELECT 1 FROM ex_command WHERE action='cancel' AND target=? AND key=?", (order_id, key)
             ).fetchone():
@@ -614,7 +768,7 @@ class WorkbenchExecution(Planner):
                 return order
             conn.execute("INSERT INTO ex_command VALUES ('cancel',?,?, '')", (order_id, key))
             order = replace(order, cancel_state="requested")
-            ORDERS.put(tx, order_id, order)
+            self.store.save_order(tx, order)
             self._start_order_action(order_id)
         try:
             try:
@@ -623,10 +777,10 @@ class WorkbenchExecution(Planner):
             except Exception as exc:  # noqa: BLE001
                 denied = isinstance(exc, Rejected) and exc.problem.code in ("unsupported", "blocked")
                 with self.uow.write() as tx:
-                    order = ORDERS.get(tx, order_id)
+                    order = self.store.get_order(tx, order_id)
                     if order.cancel_state == "requested":
                         order = replace(order, cancel_state="rejected" if denied else "unknown")
-                        ORDERS.put(tx, order_id, order)
+                        self.store.save_order(tx, order)
                     return order
             return self.reconcile_order(order_id, evidence)
         finally:
@@ -638,9 +792,9 @@ class WorkbenchExecution(Planner):
         """
         with self.uow.write() as tx:
             self._expire(tx, self.clock.now())
-            waiting = PLANS.select(tx, status="authorized")
+            waiting = self.store.list_plans(tx, status="authorized")
             rejections = tuple(
-                (oid, PLANS.get(tx, ORDERS.get(tx, oid).plan_id))
+                (oid, self.store.get_plan(tx, self.store.get_order(tx, oid).plan_id))
                 for (oid,) in legacy_write_conn(tx).execute(
                     "SELECT order_id FROM ex_resource_rejection WHERE state='pending'"
                 )
@@ -660,7 +814,7 @@ class WorkbenchExecution(Planner):
         """
         with self.uow.read() as tx:
             return bool(
-                PLANS.select(tx, status="authorized")
+                self.store.list_plans(tx, status="authorized")
                 or legacy_read_conn(tx)
                 .execute("SELECT 1 FROM ex_resource_rejection WHERE state='pending' LIMIT 1")
                 .fetchone()
@@ -673,6 +827,5 @@ class WorkbenchExecution(Planner):
         with self.uow.write() as tx:
             prune_commands(tx, self.clock.now().astimezone(BEIJING).date())
             legacy_write_conn(tx).execute("UPDATE ex_resource_rejection SET state='pending' WHERE state='checking'")
-            for status in ("pending", "authorized"):
-                for p in PLANS.select(tx, status=status):
-                    PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason="重启后原计划失效"))
+            for p in self.store.list_unsent_plans(tx):
+                self.store.save_plan(tx, replace(p, status="invalid", reason="重启后原计划失效"))
