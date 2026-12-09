@@ -6,6 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from account.service import AccountService
 from contracts.common import Page
 from contracts.execution import (
     Batch,
@@ -33,7 +34,12 @@ async def _execution(request: Request) -> WorkbenchExecution:
     return request.app.state.execution
 
 
+async def _account(request: Request) -> AccountService:
+    return request.app.state.account
+
+
 type ExecutionDep = Annotated[WorkbenchExecution, Depends(_execution)]
+type AccountDep = Annotated[AccountService, Depends(_account)]
 
 router = APIRouter(prefix="/api/workbench", tags=["P06"])
 
@@ -103,12 +109,12 @@ def get_plan(execution: ExecutionDep, plan_id: str) -> Plan:
 
 
 @router.get("/plans/{plan_id}/resources", operation_id="plan_resources")
-def plan_resources(execution: ExecutionDep, plan_id: str) -> PlanResources:
+def plan_resources(execution: ExecutionDep, account: AccountDep, plan_id: str) -> PlanResources:
     """
-    查询计划金额和未被在途原单占用的资源，使用最近的账户证据。
+    在同一只读事务内查询计划金额、交易单元与账户推算资源，使用最近保存的账户核对基准。
     """
     with execution.uow.read() as tx:
-        return execution.ledger.plan_resources(tx, PLANS.get(tx, plan_id))
+        return account.plan_resources(tx, PLANS.get(tx, plan_id))
 
 
 @router.post("/plans/{plan_id}/confirm", operation_id="confirm_plan")

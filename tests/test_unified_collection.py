@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from account import AccountService
 from app.plugin_api.terminal import (
     AccountEvidence,
     ActivityEvidence,
@@ -74,6 +75,7 @@ def setup_collection(tmp_path: Path):
     plugin = ActivityPlugin({"account_id": "test"}, scene.clock)
     terminal = WorkbenchTerminal(scene.db, scene.clock, ManagedSession(plugin, scene.clock))
     ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
+    account = AccountService(scene.db, ledger, scene.clock)
     ledger.set_fee_rule(RULE)
     unit = ledger.create_unit(UnitConfig("甲", 2, "equal_batch"))
     execution = WorkbenchExecution(
@@ -83,13 +85,13 @@ def setup_collection(tmp_path: Path):
         scene.market,
         terminal,
         scene.clock,
-        submission_resources=ledger.account_resources,
+        submission_resources=account.account_resources,
         account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
     )
-    collection = AccountCollection(execution, ledger, terminal)
-    ledger.reconcile_account = collection.reconcile
-    ledger.require_account_allocation = collection.require_allocation
-    allocate(ledger, unit.unit_id, 50000)
+    collection = AccountCollection(execution, ledger, terminal, account)
+    account.reconcile_account = collection.reconcile
+    account.require_account_allocation = collection.require_allocation
+    allocate(account, unit.unit_id, 50000)
     return scene, plugin, ledger, execution, collection, unit
 
 
@@ -208,7 +210,7 @@ def test_incomplete_history_cannot_advance_coverage_after_restart(tmp_path: Path
     start = scene.clock.now().date()
     scene.clock.at += timedelta(days=4)
     plugin.complete = False
-    restarted = AccountCollection(execution, ledger, collection.terminal)
+    restarted = AccountCollection(execution, ledger, collection.terminal, collection.account)
     restarted.reconcile()
     plugin.complete = True
     scene.clock.at += timedelta(seconds=6)
@@ -313,7 +315,7 @@ def test_cash_blocker_recovers_without_a_new_fill(tmp_path: Path) -> None:
     intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
     (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
     plugin.cash_available = False
-    restarted = AccountCollection(execution, ledger, collection.terminal)
+    restarted = AccountCollection(execution, ledger, collection.terminal, collection.account)
     assert not restarted.reconcile().complete
     with scene.db.read() as tx, pytest.raises(Rejected):
         restarted.require_submission(tx, plan)
@@ -363,7 +365,7 @@ def test_transient_activity_read_failure_preserves_reason_and_schedules_retry(tm
     plugin.omit_activity = True
     plugin.omit_freezes = True
     plugin.activity_error = "当日委托读取失败：表格未复制成功（账户test）"
-    restarted = AccountCollection(execution, ledger, collection.terminal)
+    restarted = AccountCollection(execution, ledger, collection.terminal, collection.account)
 
     failed = restarted.run_lifecycle(scene.clock.now())
     assert failed is not None and not failed.complete
@@ -444,7 +446,7 @@ def test_history_read_failure_still_reconciles_today_order_and_retries(tmp_path:
         return ReconciliationEvidence(incomplete, account, activity_error="历史委托读取失败：表格未复制成功")
 
     plugin.reconciliation = reconciliation_with_history_read_error  # type: ignore[method-assign]
-    restarted = AccountCollection(execution, ledger, collection.terminal)
+    restarted = AccountCollection(execution, ledger, collection.terminal, collection.account)
     failed = restarted.run_lifecycle(scene.clock.now())
     assert failed is not None and not failed.complete
     assert failed.checks.activity.reason == "历史委托读取失败：表格未复制成功"

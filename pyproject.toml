@@ -26,6 +26,7 @@ include-package-data = false
 [tool.setuptools.packages.find]
 where = ["."]
 include = [
+  "account", "account.*",
   "contracts", "contracts.*",
   "factors", "factors.*", "market", "market.*",
   "portfolio", "portfolio.*", "execution_rules", "execution_rules.*",

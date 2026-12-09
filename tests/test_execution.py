@@ -13,7 +13,7 @@ import pytest
 
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
 from contracts.data import BookLevel, MarketData, Quote, SecurityFacts, Stamp
-from contracts.execution import Batch, Fill, Intent, Order, OrderEvidence, Plan, PlanResources
+from contracts.execution import Batch, Fill, Intent, Order, OrderEvidence, Plan
 from contracts.ledger import (
     AccountResources,
     AccountSnapshot,
@@ -119,12 +119,6 @@ class Books(Ledger):
     def positions(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Position, ...]:
         return self.holdings
 
-    def plan_resources(self, tx: ReadTx, plan: Plan) -> PlanResources:
-        """
-        本替身只验证规划和发送；展示接口由真实账本的 HTTP 旅程覆盖。
-        """
-        raise AssertionError("执行计划不应读取页面资源视图")
-
     def context(self, *args, **kwargs):
         raise AssertionError("规划不应计算公式上下文")
 
@@ -154,8 +148,10 @@ class Books(Ledger):
         if self.fail_fill:
             raise RuntimeError("模拟记账中断")
 
-    def check_reserved_submission(self, tx: ReadTx, order_id: str, plan: Plan) -> AccountResources:
-        return AccountResources(None, self.cash, (), ())
+    def check_reserved_submission(
+        self, tx: ReadTx, order_id: str, plan: Plan, account: AccountResources
+    ) -> AccountResources:
+        return account
 
     def release_remainder(self, tx: WriteTx, order_id: str) -> None:
         if self.record_events:
@@ -223,7 +219,7 @@ class Scene:
             account_submission_check=lambda tx, plan: None,
         )
 
-    def submission_resources(self, tx: ReadTx) -> AccountResources:
+    def submission_resources(self, tx: ReadTx, *, exclude_order_id: str | None = None) -> AccountResources:
         snapshot = self.terminal.snapshot
         return AccountResources(
             None,

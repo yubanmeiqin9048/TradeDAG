@@ -13,6 +13,8 @@ from typing import Any
 from fastapi import FastAPI
 from starlette.routing import BaseRoute
 
+from account.api import router as account_router
+from account.service import AccountService
 from app.plugin_admin import PluginAdmin
 from contracts.common import Clock
 from contracts.data import MarketData, Sources
@@ -50,6 +52,7 @@ def _shared_template() -> tuple[tuple[BaseRoute, ...], dict[str, Any]]:
             formula_router,
             workflow_router,
             ledger_router,
+            account_router,
             execution_router,
             events_router,
         ),
@@ -65,6 +68,7 @@ def create_app(
     workflows: WorkflowService,
     formulas: FormulaService,
     ledger: WorkbenchLedger,
+    account: AccountService,
     execution: WorkbenchExecution,
     sources: Sources,
     market: MarketData,
@@ -85,6 +89,7 @@ def create_app(
     app.state.workflows = workflows
     app.state.formulas = formulas
     app.state.ledger = ledger
+    app.state.account = account
     app.state.execution = execution
     app.state.sources = sources
     app.state.market = market

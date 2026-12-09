@@ -1,16 +1,13 @@
 """
-P05 管理路由。P08 负责安装及统一异常映射；这里只调用本线账本，不从执行方读表。
+P05 资产账本管理路由。P08 负责安装及统一异常映射；这里只调用本线账本，不耦合账户核对或执行表。
 """
 
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from contracts.common import Page, Problem, Rejected
+from contracts.common import Page
 from contracts.ledger import (
-    AccountReconciliation,
-    AccountResources,
-    AccountSnapshot,
     ExternalTrade,
     FeeRule,
     Lot,
@@ -19,7 +16,7 @@ from contracts.ledger import (
     Unit,
     UnitConfig,
 )
-from management.forms import Allocation, AllocationView, ReturnCash, Unassigned
+from management.forms import ReturnCash
 
 from .ledger import WorkbenchLedger
 
@@ -117,34 +114,6 @@ def list_reservations(
         return _page(ledger, tuple(r for r in rs if order_id is None or r.order_id == order_id), offset, limit)
 
 
-@router.get("/account", operation_id="account_snapshot")
-def account_snapshot(ledger: LedgerDep) -> AccountSnapshot:
-    return ledger.latest_account()
-
-
-@router.get("/account/reconciliation", operation_id="account_reconciliation")
-def account_reconciliation(ledger: LedgerDep) -> AccountReconciliation | None:
-    return ledger.latest_reconciliation()
-
-
-@router.get("/account/resources", operation_id="account_resources")
-def account_resources(ledger: LedgerDep) -> AccountResources:
-    with ledger.uow.read() as tx:
-        return ledger.account_resources(tx)
-
-
-@router.post("/account/refresh", operation_id="refresh_account")
-def refresh_account(ledger: LedgerDep) -> AccountReconciliation:
-    if ledger.reconcile_account is None:
-        raise Rejected(Problem("unsupported", "工作台未装配完整账户核对"))
-    return ledger.reconcile_account()
-
-
-@router.get("/account/unassigned", operation_id="unassigned_assets")
-def unassigned_assets(ledger: LedgerDep) -> Unassigned:
-    return ledger.latest_unassigned()
-
-
 @router.get("/account/external-trades", operation_id="external_trades")
 def external_trades(ledger: LedgerDep, offset: Offset = 0, limit: Limit = 50) -> Page[ExternalTrade]:
     with ledger.uow.read() as tx:
@@ -160,13 +129,3 @@ def get_fee_rule(ledger: LedgerDep) -> FeeRule:
 @router.put("/account/fee-rule", operation_id="set_fee_rule")
 def set_fee_rule(ledger: LedgerDep, body: FeeRule) -> FeeRule:
     return ledger.set_fee_rule(body)
-
-
-@router.post("/allocations", operation_id="preview_allocation")
-def preview_allocation(ledger: LedgerDep, body: Allocation) -> AllocationView:
-    return ledger.preview_allocation(body)
-
-
-@router.post("/allocations/{allocation_id}/confirm", operation_id="confirm_allocation")
-def confirm_allocation(ledger: LedgerDep, allocation_id: str) -> AllocationView:
-    return ledger.confirm_allocation(allocation_id)
