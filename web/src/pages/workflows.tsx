@@ -569,10 +569,12 @@ function WorkflowStudio({
   leaveGuard: RefObject<LeaveGuard | null>;
 }) {
   const id = wf.workflow_id;
+  const isEditing = editing && !wf.archived;
   const nodeTypes = usePoll((s) => api.nodeTypes(s), []);
-  const strategies = usePoll((s) => api.strategies(s), []);
-  const units = usePoll((s) => api.units({ limit: 200 }, s), [], { topics: ["account"] });
-  const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id], { topics: ["runs"] });
+  // 编辑器读取自己的目录；运行视图的目录、入口与历史在切回后再补读。
+  const strategies = usePoll((s) => api.strategies(s), [], { enabled: !isEditing });
+  const units = usePoll((s) => api.units({ limit: 200 }, s), [], { enabled: !isEditing, topics: ["account"] });
+  const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id], { enabled: !isEditing, topics: ["runs"] });
   const action = useAction(api.workflowAction);
   const authorization = useAction(async (next: boolean, entry?: EntryOverview) =>
     entry ? api.authorizeEntry(id, entry.entry_id, next) : api.authorizeWorkflow(id, next),
@@ -580,7 +582,7 @@ function WorkflowStudio({
   const entries = usePoll(
     (s) => allPages((offset) => api.entries(id, { offset, limit: 100 }, s)),
     [id, wf.revision_id],
-    { topics: ["workflows", "runs"] },
+    { enabled: !isEditing, topics: ["workflows", "runs"] },
   );
   const [form, setForm] = useState<"rename" | "copy">();
   const [confirmState, setConfirmState] = useState<"archive" | "authorize-all" | EntryOverview>();
@@ -600,7 +602,7 @@ function WorkflowStudio({
   const selectedRun = usePoll(
     (s) => (runId && !listedRun ? api.run(runId, s) : Promise.resolve(undefined)),
     [runId, listedRun?.run_id],
-    { topics: ["runs"] },
+    { enabled: !isEditing, topics: ["runs"] },
   );
   const fetchedRun = selectedRun.data;
   // 无深链时只在最近一轮使用当前修订时默认展示它；图已改过则展示当前修订画布，
@@ -652,8 +654,6 @@ function WorkflowStudio({
       );
     }
   };
-
-  const isEditing = editing && !wf.archived;
 
   const topBar = (
     <header className="flex h-[48px] flex-none items-center gap-2 border-b border-border bg-card px-4">

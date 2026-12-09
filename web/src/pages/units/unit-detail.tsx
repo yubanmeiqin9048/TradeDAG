@@ -47,6 +47,7 @@ import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
+import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { CENT_DEC, compareDecimal, isPositiveDecimal, subtractDecimal, sumDecimal } from "@/lib/decimal";
 import { decimal, shares, yuan } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -225,9 +226,18 @@ export function UnitDetail({
   onOpenAllocate: () => void;
 }) {
   const id = unit.unit_id;
-  const positions = usePoll((s) => api.positions({ unit_id: id, limit: 200 }, s), [id], ACCOUNT_CHANGES);
-  const lots = usePoll((s) => api.lots({ unit_id: id, limit: 200 }, s), [id], ACCOUNT_CHANGES);
-  const reservations = usePoll((s) => api.reservations({ unit_id: id, limit: 200 }, s), [id], ACCOUNT_CHANGES);
+  const positionsView = useVisibleOnce<HTMLElement>();
+  const lotsView = useVisibleOnce<HTMLElement>();
+  const reservationsView = useVisibleOnce<HTMLElement>();
+  const positions = usePoll((s) => api.positions({ unit_id: id, limit: 200 }, s), [id], {
+    ...ACCOUNT_CHANGES, enabled: positionsView.visible,
+  });
+  const lots = usePoll((s) => api.lots({ unit_id: id, limit: 200 }, s), [id], {
+    ...ACCOUNT_CHANGES, enabled: lotsView.visible,
+  });
+  const reservations = usePoll((s) => api.reservations({ unit_id: id, limit: 200 }, s), [id], {
+    ...ACCOUNT_CHANGES, enabled: reservationsView.visible,
+  });
   const archive = useAction(api.archiveUnit);
 
   const [editOpen, setEditOpen] = useState(false);
@@ -265,7 +275,11 @@ export function UnitDetail({
   const shownRes = onlyActiveRes ? resItems.filter((r) => r.status === "active") : resItems;
 
   const refreshUnitTables = () =>
-    Promise.all([positions.reload(), lots.reload(), reservations.reload()]).then(([ok]) => ok);
+    Promise.all([
+      ...(positionsView.visible ? [positions.reload()] : []),
+      ...(lotsView.visible ? [lots.reload()] : []),
+      ...(reservationsView.visible ? [reservations.reload()] : []),
+    ]).then((results) => results.every(Boolean));
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -376,12 +390,12 @@ export function UnitDetail({
         {archive.error && <ErrorBanner error={archive.error} className="mx-[18px] mb-3" />}
       </Card>
 
-      <Card className="overflow-hidden">
+      <Card ref={positionsView.ref} className="overflow-hidden">
         <CardHeader
           title={
             <>
               持仓
-              <CountBadge value={posItems.length} />
+              {positions.data && <CountBadge value={posItems.length} />}
             </>
           }
           hint="当前单元持仓数量、T+1 可卖股数、在途预占与含费单位成本"
@@ -510,12 +524,12 @@ export function UnitDetail({
       </Card>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <Card className="overflow-hidden">
+        <Card ref={lotsView.ref} className="overflow-hidden">
           <CardHeader
             title={
               <>
                 持仓批次
-                <CountBadge value={lotItems.length} />
+                {lots.data && <CountBadge value={lotItems.length} />}
               </>
             }
             hint="按买入成交日分批，决定可卖与成本"
@@ -563,12 +577,12 @@ export function UnitDetail({
           )}
         </Card>
 
-        <Card className="overflow-hidden">
+        <Card ref={reservationsView.ref} className="overflow-hidden">
           <CardHeader
             title={
               <>
                 在途预占
-                <CountBadge value={activeResCount} tone={activeResCount > 0 ? "live" : undefined} />
+                {reservations.data && <CountBadge value={activeResCount} tone={activeResCount > 0 ? "live" : undefined} />}
               </>
             }
             hint="在途原单占用的现金与股份"

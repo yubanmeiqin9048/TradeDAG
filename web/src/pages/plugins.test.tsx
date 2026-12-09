@@ -1,15 +1,18 @@
 import { act, cleanup, configure, fireEvent, getConfig, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
-import type {
-  CapabilitySummaryView,
-  PluginConfigView,
-  PluginsOverview,
-  PluginView,
+import {
+  api,
+  type CapabilitySummaryView,
+  type PluginConfigView,
+  type PluginsOverview,
+  type PluginView,
 } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { FALLBACK_POLL_MS } from "@/hooks/use-poll";
+import { LiveProvider } from "@/hooks/use-live";
+import { fakeEventSource, FakeEventSource } from "@/test/event-source";
 import { selectRadixOption } from "@/test/radix";
 
 import { PluginsPage } from "./plugins";
@@ -24,6 +27,30 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it("备份页不读取或刷新插件目录，切回插件页时补读", async () => {
+  vi.spyOn(api, "status").mockResolvedValue([]);
+  vi.spyOn(api, "backups").mockResolvedValue({ items: [], total: 0, refreshed_at: "2026-12-09T02:00:00Z" });
+  const plugins = vi.spyOn(api, "listPlugins").mockResolvedValue({
+    plugins: [], capabilities: [], restart_required: false, directory_error: null,
+  });
+  const page = (tab: "plugins" | "backups") => <LiveProvider source={fakeEventSource}><PluginsPage tab={tab} /></LiveProvider>;
+  const view = render(page("backups"));
+  expect(await screen.findByText("尚无备份")).toBeInTheDocument();
+  const source = FakeEventSource.instances.at(-1)!;
+  await act(async () => source.emit("open"));
+  await act(async () => source.emit("change", '["status"]'));
+  expect(plugins).not.toHaveBeenCalled();
+
+  view.rerender(page("plugins"));
+  expect(await screen.findByText("尚未发现任何插件")).toBeInTheDocument();
+  expect(plugins).toHaveBeenCalledTimes(1);
+  view.rerender(page("backups"));
+  await act(async () => source.emit("change", '["status"]'));
+  expect(plugins).toHaveBeenCalledTimes(1);
+  view.rerender(page("plugins"));
+  await waitFor(() => expect(plugins).toHaveBeenCalledTimes(2));
 });
 
 function makeComboPlugin(overrides?: Partial<PluginView>): PluginView {

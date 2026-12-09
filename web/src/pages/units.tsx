@@ -40,12 +40,16 @@ export function UnitsPage({
   unitId?: string;
   embedded?: boolean;
 } = {}) {
+  const [activeTab, setActiveTab] = useState<UnitsTab>(tab);
   const units = usePoll((s) => api.units({ limit: 200 }, s), [], ACCOUNT_CHANGES);
   const account = usePoll((s) => api.account(s), [], ACCOUNT_CHANGES);
   const unassigned = usePoll((s) => api.unassigned(s), [], ACCOUNT_CHANGES);
-  const fee = usePoll((s) => api.feeRule(s), [], ACCOUNT_CHANGES);
+  const fee = usePoll((s) => api.feeRule(s), [], {
+    ...ACCOUNT_CHANGES,
+    // 独立页的切页按钮显示费率摘要，嵌入工作台时只在交易费率页读取。
+    enabled: !embedded || activeTab === "fee-rule",
+  });
 
-  const [activeTab, setActiveTab] = useState<UnitsTab>(tab);
   const [selectedUnitId, setSelectedUnitId] = useState<string | undefined>(unitId);
   const [createOpen, setCreateOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);

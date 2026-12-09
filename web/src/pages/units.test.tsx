@@ -1,10 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import type { AccountSnapshot, AllocationView, FeeRule, Unassigned, Unit, UnitConfig } from "@/api/resources";
+import { api, type AccountSnapshot, type AllocationView, type FeeRule, type Unassigned, type Unit, type UnitConfig } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
+import { mockIntersectionObserver } from "@/test/intersection";
 
 import { UnitsPage } from "./units";
+import { ExternalTrades } from "./units/account-panels";
+import { UnitDetail } from "./units/unit-detail";
 
 const NOW = "2026-12-04T02:30:00+00:00";
 
@@ -88,6 +91,89 @@ afterEach(() => {
   toast.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it("单元明细可见后独立读取，刷新不触发未查看明细，切换单元重新按需读取", async () => {
+  const reveal = mockIntersectionObserver();
+  const empty = { items: [], total: 0, refreshed_at: NOW };
+  const positions = vi.spyOn(api, "positions").mockResolvedValue(empty);
+  const lots = vi.spyOn(api, "lots").mockResolvedValue(empty);
+  const reservations = vi.spyOn(api, "reservations").mockResolvedValue(empty);
+  const detail = (unit: Unit) => (
+    <UnitDetail key={unit.unit_id} unit={unit}
+      unassigned={{ data: UNASSIGNED_DATA, loading: false, error: undefined, refresh: vi.fn() }}
+      onChanged={vi.fn()} onOpenAllocate={vi.fn()} />
+  );
+  const view = render(detail(UNIT_A));
+
+  expect(screen.getByRole("heading", { name: UNIT_A.config.name })).toBeInTheDocument();
+  expect(positions).not.toHaveBeenCalled();
+  expect(lots).not.toHaveBeenCalled();
+  expect(reservations).not.toHaveBeenCalled();
+  expect(screen.queryByText("该单元暂无持仓")).not.toBeInTheDocument();
+  expect(screen.queryByText("暂无持仓批次")).not.toBeInTheDocument();
+  expect(screen.queryByText("暂无预占记录")).not.toBeInTheDocument();
+
+  reveal(screen.getByRole("heading", { name: "持仓" }));
+  expect(await screen.findByText("该单元暂无持仓")).toBeInTheDocument();
+  expect(positions).toHaveBeenCalledWith({ unit_id: UNIT_A.unit_id, limit: 200 }, expect.any(AbortSignal));
+  fireEvent.click(screen.getByRole("button", { name: "刷新单元持仓" }));
+  await waitFor(() => expect(positions).toHaveBeenCalledTimes(2));
+  expect(lots).not.toHaveBeenCalled();
+  expect(reservations).not.toHaveBeenCalled();
+
+  reveal(screen.getByRole("heading", { name: "持仓批次" }));
+  expect(await screen.findByText("暂无持仓批次")).toBeInTheDocument();
+  expect(lots).toHaveBeenCalledTimes(1);
+  expect(reservations).not.toHaveBeenCalled();
+  reveal(screen.getByRole("heading", { name: "在途预占" }));
+  expect(await screen.findByText("暂无预占记录")).toBeInTheDocument();
+  expect(reservations).toHaveBeenCalledTimes(1);
+
+  const next = { ...UNIT_A, unit_id: "unit-beta" };
+  view.rerender(detail(next));
+  expect(positions).toHaveBeenCalledTimes(2);
+  expect(lots).toHaveBeenCalledTimes(1);
+  expect(reservations).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("暂无预占记录")).not.toBeInTheDocument();
+  reveal(screen.getByRole("heading", { name: "在途预占" }));
+  expect(await screen.findByText("暂无预占记录")).toBeInTheDocument();
+  expect(reservations).toHaveBeenLastCalledWith({ unit_id: next.unit_id, limit: 200 }, expect.any(AbortSignal));
+});
+
+it("人工成交归属进入视口后才读取，之后仍能刷新", async () => {
+  const reveal = mockIntersectionObserver();
+  const trades = vi.spyOn(api, "externalTrades").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  render(<ExternalTrades units={[UNIT_A]} />);
+  expect(trades).not.toHaveBeenCalled();
+  expect(screen.queryByText("尚无已核对入账的人工成交")).not.toBeInTheDocument();
+  reveal(screen.getByRole("heading", { name: "人工成交归属" }));
+  expect(await screen.findByText("尚无已核对入账的人工成交")).toBeInTheDocument();
+  expect(trades).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "刷新人工成交归属" }));
+  await waitFor(() => expect(trades).toHaveBeenCalledTimes(2));
+});
+
+it("工作台中只有打开交易费率页才读取费率，再次打开时补读", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const path = new URL(input, "http://localhost").pathname;
+    if (path.endsWith("/units")) return Response.json({ items: [], total: 0, refreshed_at: NOW });
+    if (path.endsWith("/account")) return Response.json(SNAPSHOT);
+    if (path.endsWith("/unassigned")) return Response.json(UNASSIGNED_DATA);
+    return Response.json(null);
+  }));
+  const fee = vi.spyOn(api, "feeRule").mockResolvedValue(FEE);
+  const view = render(<UnitsPage embedded />);
+  await screen.findByText("实测可用现金");
+  expect(fee).not.toHaveBeenCalled();
+  view.rerender(<UnitsPage embedded tab="fee-rule" />);
+  expect(await screen.findByLabelText(/佣金费率/)).toHaveValue(FEE.commission_rate);
+  expect(fee).toHaveBeenCalledTimes(1);
+  view.rerender(<UnitsPage embedded />);
+  fee.mockResolvedValue({ ...FEE, minimum_commission: "6" });
+  view.rerender(<UnitsPage embedded tab="fee-rule" />);
+  await waitFor(() => expect(screen.getByLabelText(/最低佣金（元）/)).toHaveValue("6"));
+  expect(fee).toHaveBeenCalledTimes(2);
 });
 
 it("A 股交易费用说明四项口径、展示精确试算并按新字段保存", async () => {

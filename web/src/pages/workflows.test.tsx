@@ -314,6 +314,38 @@ it("从历史轮次切换入口时画布、未参与节点和共享结果均取�
   expect(screen.queryByRole("region", { name: "轮次原修订画布" })).not.toBeInTheDocument();
 });
 
+it("直接打开编辑图只读取一份目录，运行视图切回后恢复读取和订阅", async () => {
+  historyPage();
+  window.location.hash = "#/workflows/wf-1/edit";
+  render(<LiveProvider source={fakeEventSource}><WorkflowsPage /></LiveProvider>);
+  await screen.findByRole("button", { name: "保存为新修订" });
+  expect(api.strategies).toHaveBeenCalledTimes(1);
+  expect(api.units).toHaveBeenCalledTimes(1);
+  expect(api.formulas).toHaveBeenCalledTimes(1);
+  expect(api.workflowRuns).not.toHaveBeenCalled();
+  expect(api.entries).not.toHaveBeenCalled();
+  expect(api.run).not.toHaveBeenCalled();
+  expect(api.runResults).not.toHaveBeenCalled();
+
+  const source = FakeEventSource.instances.at(-1)!;
+  await act(async () => source.emit("open"));
+  await act(async () => source.emit("change", '["account","runs"]'));
+  expect(api.units).toHaveBeenCalledTimes(2);
+  expect(api.workflowRuns).not.toHaveBeenCalled();
+  expect(api.entries).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "返回运行" }));
+  await screen.findByRole("region", { name: "轮次原修订画布" });
+  expect(api.strategies).toHaveBeenCalledTimes(2);
+  expect(api.units).toHaveBeenCalledTimes(3);
+  expect(api.workflowRuns).toHaveBeenCalledTimes(1);
+  expect(api.entries).toHaveBeenCalledTimes(1);
+  await act(async () => source.emit("change", '["account","runs"]'));
+  expect(api.units).toHaveBeenCalledTimes(4);
+  expect(api.workflowRuns).toHaveBeenCalledTimes(2);
+  expect(api.entries).toHaveBeenCalledTimes(2);
+});
+
 it("原修订读取失败时指出轮次与修订，切换到可读轮次才显示画布", async () => {
   const { revision, current } = historyPage();
   revision.mockImplementation(async (_, id) => {
