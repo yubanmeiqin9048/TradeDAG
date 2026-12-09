@@ -14,10 +14,10 @@ from app.plugin_api.terminal import ManagedSession
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import FeeRule, UnitConfig
 from execution_rules import WorkbenchExecution
-from execution_rules.store import FILLS
 from execution_rules.terminal import WorkbenchTerminal
 from management.forms import Allocation
 from portfolio import WorkbenchLedger
+from storage.execution import ExecutionStore
 from tests.terminal_fake import Control, OfflineTerminal, fill_fact, order_fact, position_fact
 from tests.test_execution import Scene
 from tests.test_ledger import fixture_orchestrator, register_fixture_orchestrator
@@ -228,7 +228,7 @@ def test_same_broker_fill_is_booked_once(original, manual_first):
         result = ex.reconcile_order(oid, proof)
     assert (result.filled_shares, result.filled_amount, result.termination) == (100, 995, "open")
     with scene.db.read() as tx:
-        (booked,) = FILLS.select(tx, order_id=oid)
+        (booked,) = ExecutionStore().list_fills(tx, order_id=oid)
         assert booked.broker_fill_id == "F1" and booked.fill_id != booked.broker_fill_id
         u = ledger.get_unit(tx, unit.unit_id)
         assert (u.cash, u.reserved_cash, ledger.positions(tx, ())[0].shares) == (1005, 1000, 100)

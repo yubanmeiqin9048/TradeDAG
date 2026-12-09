@@ -9,6 +9,8 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from threading import Barrier
 from typing import cast
@@ -17,17 +19,29 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.host import open_workbench
+from contracts.common import PositionKey, Security
+from contracts.execution import Batch, Order, Plan
+from contracts.formulas import Definition
+from contracts.ledger import FeeRule, UnitConfig
 from contracts.runtime import ReadTx, TransactionError, UnitOfWork, WriteTx
+from contracts.workflows import Pricing, TradeRule, Workflow
 from factors.builtin_formulas import BUILTIN_FORMULAS
 from factors.service import FormulaService
 from scheduler.store import WorkflowReferences
-from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
+from storage.account import AccountStore
 from storage.account_state import bump_resource_revision, resource_revision
 from storage.change_tracking import TOPICS, ChangeTopic
 from storage.database import DATABASE_NAME, FormatError, WorkbenchDatabase
+from storage.execution import ExecutionStore
 from storage.formulas import FormulaStore
+from storage.portfolio import PortfolioStore
 from storage.registry import SCHEMA_COMPONENTS, expected_indexes, expected_tables, expected_triggers
+from storage.tx import _read_conn, _write_conn
+from storage.workflows import WorkflowStore
 from tests.memory_uow import MemoryUnitOfWork
+
+BEIJING = timezone(timedelta(hours=8))
+NOW = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
 
 FORBIDDEN_TX_ATTRS = (
     "commit",
@@ -40,6 +54,54 @@ FORBIDDEN_TX_ATTRS = (
     "conn",
     "connection",
 )
+
+
+def _sample_plan(plan_id: str) -> Plan:
+    return Plan(
+        plan_id=plan_id,
+        batch_id="b1",
+        intent_ids=("i1",),
+        main_node_id="n1",
+        position=PositionKey("u1", Security("SH", "600001")),
+        side="buy",
+        limit_price=Decimal("10.00"),
+        shares=100,
+        estimated_fee=Decimal("5.00"),
+        fee_rule=FeeRule(Decimal("0.001"), Decimal(5), Decimal(0), Decimal(0)),
+        rule=TradeRule(1, Pricing("ask", 1)),
+        input_ids=("q1",),
+        generated_at=NOW,
+        deadline=NOW + timedelta(minutes=3),
+        status="pending",
+        reason="pending",
+    )
+
+
+def _sample_order(order_id: str, plan_id: str) -> Order:
+    return Order(
+        order_id=order_id,
+        plan_id=plan_id,
+        external_order_id=None,
+        send_state="possibly_sent",
+        acceptance="unknown",
+        termination="open",
+        cancel_state="none",
+        filled_shares=0,
+        filled_amount=Decimal(0),
+        calculated_fee=Decimal(0),
+        reconciliation="needs_evidence",
+    )
+
+
+def _sample_formula(formula_id: str) -> Definition:
+    return Definition(
+        formula_id=formula_id,
+        name="契约公式",
+        text="close > 0",
+        parameters=(),
+        outputs=(),
+        archived=False,
+    )
 
 
 def _make_uow(
@@ -64,6 +126,7 @@ def uow_pair(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[tuple[s
 def test_tx_hides_raw_connection_and_rejects_readonly_write(uow_pair: tuple[str, UnitOfWork]) -> None:
     _, uow = uow_pair
     store = FormulaStore()
+    portfolio = PortfolioStore()
 
     with uow.read() as rtx:
         assert rtx.read_only is True
@@ -74,9 +137,12 @@ def test_tx_hides_raw_connection_and_rejects_readonly_write(uow_pair: tuple[str,
         with pytest.raises(TransactionError):
             bump_resource_revision(cast(WriteTx, rtx))
         with pytest.raises(TransactionError):
-            legacy_write_conn(cast(WriteTx, rtx))
+            portfolio.create_unit(cast(WriteTx, rtx), "u1", UnitConfig("甲", 2, "equal_batch"))
+        with pytest.raises(TransactionError):
+            _write_conn(cast(WriteTx, rtx))
+        # 验证底层只读连接本身（mode=ro / query_only=ON）同样拒绝写入。
         with pytest.raises(sqlite3.OperationalError):
-            legacy_read_conn(rtx).execute("INSERT INTO wb_unit VALUES ('u1','{}',0,'0')")
+            _read_conn(rtx).execute("INSERT INTO wb_unit VALUES ('u1','{}',0,'0')")
 
     with uow.write() as wtx:
         assert wtx.read_only is False
@@ -88,9 +154,10 @@ def test_tx_hides_raw_connection_and_rejects_readonly_write(uow_pair: tuple[str,
 
 def test_participant_cannot_commit_or_rollback_outer_transaction(uow_pair: tuple[str, UnitOfWork]) -> None:
     _, uow = uow_pair
+    portfolio = PortfolioStore()
     with uow.write() as tx:
-        conn = legacy_write_conn(tx)
-        conn.execute("INSERT INTO wb_unit VALUES ('u1','{}',0,'100')")
+        portfolio.create_unit(tx, "u1", UnitConfig("甲", 2, "equal_batch"))
+        conn = _write_conn(tx)
         for attempt in (
             conn.commit,
             conn.rollback,
@@ -101,10 +168,10 @@ def test_participant_cannot_commit_or_rollback_outer_transaction(uow_pair: tuple
             with pytest.raises(sqlite3.DatabaseError):
                 attempt()
         # 外层事务仍保持活动并能继续写入与正常提交。
-        conn.execute("INSERT INTO wb_unit VALUES ('u2','{}',0,'200')")
+        portfolio.create_unit(tx, "u2", UnitConfig("乙", 2, "equal_batch"))
 
     with uow.read() as tx:
-        ids = [row[0] for row in legacy_read_conn(tx).execute("SELECT id FROM wb_unit ORDER BY id")]
+        ids = sorted(unit.unit_id for unit in portfolio.list_units(tx))
     assert ids == ["u1", "u2"]
 
 
@@ -122,7 +189,7 @@ def test_closed_tx_cannot_be_reused_after_context_exit(uow_pair: tuple[str, Unit
     with pytest.raises(TransactionError):
         resource_revision(captured_read)
     with pytest.raises(TransactionError):
-        legacy_read_conn(captured_read)
+        _read_conn(captured_read)
 
     with uow.write() as wtx:
         captured_write = wtx
@@ -156,6 +223,7 @@ def test_same_call_chain_implicit_nesting_is_rejected(
 def test_concurrent_threads_and_asyncio_tasks_do_not_trigger_false_nesting(uow_pair: tuple[str, UnitOfWork]) -> None:
     _, uow = uow_pair
     store = FormulaStore()
+    portfolio = PortfolioStore()
     barrier = Barrier(2)
 
     def read_worker(idx: int) -> int:
@@ -170,7 +238,7 @@ def test_concurrent_threads_and_asyncio_tasks_do_not_trigger_false_nesting(uow_p
     def write_worker(unit_id: str) -> None:
         barrier.wait(timeout=5)
         with uow.write() as tx:
-            legacy_write_conn(tx).execute("INSERT INTO wb_unit VALUES (?,'{}',0,'0')", (unit_id,))
+            portfolio.create_unit(tx, unit_id, UnitConfig(unit_id, 2, "equal_batch"))
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(write_worker, f"t-{i}") for i in range(2)]
@@ -178,7 +246,7 @@ def test_concurrent_threads_and_asyncio_tasks_do_not_trigger_false_nesting(uow_p
             f.result(timeout=5)
 
     with uow.read() as tx:
-        rows = [row[0] for row in legacy_read_conn(tx).execute("SELECT id FROM wb_unit ORDER BY id")]
+        rows = sorted(unit.unit_id for unit in portfolio.list_units(tx))
     assert rows == ["t-0", "t-1"]
 
     async def async_task(idx: int) -> int:
@@ -196,15 +264,16 @@ def test_concurrent_threads_and_asyncio_tasks_do_not_trigger_false_nesting(uow_p
 def test_exception_rolls_back_data_resource_revision_and_notifications(kind: str, tmp_path: Path) -> None:
     published: list[tuple[ChangeTopic, ...]] = []
     uow, close = _make_uow(kind, tmp_path, on_change=published.append)
+    portfolio = PortfolioStore()
     try:
         with pytest.raises(RuntimeError), uow.write() as tx:
-            legacy_write_conn(tx).execute("INSERT INTO wb_unit VALUES ('u1','{}',0,'10')")
+            portfolio.create_unit(tx, "u1", UnitConfig("甲", 2, "equal_batch"))
             bump_resource_revision(tx)
             raise RuntimeError("boom")
         assert published == []
         with uow.read() as tx:
             assert resource_revision(tx) == 0
-            assert legacy_read_conn(tx).execute("SELECT count(*) FROM wb_unit").fetchone() == (0,)
+            assert portfolio.list_units(tx) == ()
     finally:
         close()
 
@@ -213,32 +282,37 @@ def test_exception_rolls_back_data_resource_revision_and_notifications(kind: str
 def test_savepoint_partial_rollback_reverts_data_revision_and_notifications(kind: str, tmp_path: Path) -> None:
     published: list[tuple[ChangeTopic, ...]] = []
     uow, close = _make_uow(kind, tmp_path, on_change=published.append)
+    exec_store = ExecutionStore()
+    portfolio = PortfolioStore()
+    formulas = FormulaStore()
+    account = AccountStore()
+    workflows = WorkflowStore()
     try:
         with uow.write() as tx:
             with pytest.raises(TransactionError), tx.savepoint("bad name; DROP TABLE wb_unit"):
                 pass
-            legacy_write_conn(tx).execute("INSERT INTO ex_plan VALUES ('p1','plan-body')")
+            exec_store.save_plan(tx, _sample_plan("p1"))
             with pytest.raises(ValueError), tx.savepoint("revert_account_and_formula"):
-                conn = legacy_write_conn(tx)
-                conn.execute("INSERT INTO wb_unit VALUES ('u-reverted','{}',0,'50')")
-                conn.execute("INSERT INTO formula_definition VALUES ('f-reverted', X'7B7D')")
-                conn.execute("INSERT INTO wb_collection VALUES (1, NULL, NULL, NULL, 'reverted')")
+                portfolio.create_unit(tx, "u-reverted", UnitConfig("撤回单元", 2, "equal_batch"))
+                formulas.save_definition(tx, _sample_formula("f-reverted"))
+                account.record_collection_reason(tx, "reverted")
                 bump_resource_revision(tx)
                 assert resource_revision(tx) == 1
                 raise ValueError("partial rollback")
             assert resource_revision(tx) == 0
             with tx.savepoint("keep_workflow"):
-                legacy_write_conn(tx).execute("INSERT INTO wf_workflows VALUES ('w1','r1','{}')")
+                workflows.insert_workflow(
+                    tx, Workflow("w1", "保留工作流", "r1", paused=False, authorized=False, archived=False)
+                )
 
         assert published == [("plans", "workflows")]
         with uow.read() as tx:
-            conn = legacy_read_conn(tx)
             assert resource_revision(tx) == 0
-            assert conn.execute("SELECT id FROM ex_plan").fetchall() == [("p1",)]
-            assert conn.execute("SELECT id FROM wf_workflows").fetchall() == [("w1",)]
-            assert conn.execute("SELECT id FROM wb_unit").fetchall() == []
-            assert conn.execute("SELECT id FROM formula_definition WHERE id='f-reverted'").fetchall() == []
-            assert conn.execute("SELECT count(*) FROM wb_collection").fetchone() == (0,)
+            assert exec_store.find_plan(tx, "p1") is not None
+            assert workflows.get_workflow(tx, "w1") is not None
+            assert portfolio.list_units(tx) == ()
+            assert formulas.get_definition(tx, "f-reverted") is None
+            assert account.get_coverage(tx).reason is None
     finally:
         close()
 
@@ -247,39 +321,48 @@ def test_savepoint_partial_rollback_reverts_data_revision_and_notifications(kind
 def test_all_seven_topics_suppress_noops_and_publish_readable_state_after_commit(kind: str, tmp_path: Path) -> None:
     observed: list[tuple[tuple[ChangeTopic, ...], int]] = []
     uow_ref: list[UnitOfWork] = []
+    portfolio = PortfolioStore()
+    exec_store = ExecutionStore()
+    workflows = WorkflowStore()
+    formulas = FormulaStore()
+    account = AccountStore()
 
     def on_change(topics: tuple[ChangeTopic, ...]) -> None:
         with uow_ref[0].read() as tx:
-            unit_count = legacy_read_conn(tx).execute("SELECT count(*) FROM wb_unit").fetchone()[0]
+            unit_count = len(portfolio.list_units(tx))
         observed.append((topics, unit_count))
 
     uow, close = _make_uow(kind, tmp_path, on_change=on_change)
     uow_ref.append(uow)
+    unit_cfg = UnitConfig("甲", 2, "equal_batch")
+    plan = _sample_plan("p1")
+    order = _sample_order("o1", "p1")
+    batch = Batch("b1", "w1", "r1", ())
+    wf = Workflow("w1", "工作流", "rev1", paused=False, authorized=False, archived=False)
+    formula = _sample_formula("f1")
     try:
         with uow.write() as tx:
-            conn = legacy_write_conn(tx)
-            conn.execute("INSERT INTO wb_unit VALUES ('u1','{}',0,'10')")
-            conn.execute("INSERT INTO ex_plan VALUES ('p1','v1')")
-            conn.execute("""INSERT INTO ex_order VALUES ('o1','{"plan_id":"p1"}')""")
-            conn.execute("""INSERT INTO ex_batch VALUES ('b1','{"run_id":"r1"}')""")
-            conn.execute("INSERT INTO wf_workflows VALUES ('w1','rev1','{}')")
-            conn.execute("INSERT INTO formula_definition VALUES ('f1', X'7B7D')")
-            conn.execute("INSERT INTO wb_collection VALUES (1, NULL, NULL, NULL, 'init')")
+            portfolio.create_unit(tx, "u1", unit_cfg)
+            exec_store.save_plan(tx, plan)
+            exec_store.save_order(tx, order)
+            exec_store.save_batch(tx, batch)
+            workflows.insert_workflow(tx, wf)
+            formulas.save_definition(tx, formula)
+            account.record_collection_reason(tx, "init")
 
         assert len(observed) == 1
         assert observed[0] == (TOPICS, 1)
 
         # 原值覆盖（无实质变更）不应发出任何主题通知。
         with uow.write() as tx:
-            conn = legacy_write_conn(tx)
-            conn.execute("UPDATE wb_unit SET config=config, archived=archived, cash=cash")
-            conn.execute("UPDATE ex_plan SET body=body")
-            conn.execute("UPDATE ex_order SET body=body")
-            conn.execute("UPDATE ex_batch SET body=body")
-            conn.execute("UPDATE wf_workflows SET revision=revision, data=data")
-            conn.execute("UPDATE formula_definition SET body=body")
-            conn.execute("UPDATE wb_collection SET reason=reason")
-            conn.execute("UPDATE wb_unit SET cash='99' WHERE id='missing'")
+            portfolio.update_unit_config(tx, "u1", unit_cfg)
+            exec_store.save_plan(tx, plan)
+            exec_store.save_order(tx, order)
+            exec_store.save_batch(tx, batch)
+            workflows.update_workflow(tx, wf)
+            formulas.save_definition(tx, formula)
+            account.record_collection_reason(tx, "init")
+            portfolio.update_unit_config(tx, "missing", unit_cfg)
 
         assert len(observed) == 1
     finally:

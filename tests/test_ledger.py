@@ -29,9 +29,9 @@ from contracts.runtime import ReadTx, UnitOfWork
 from contracts.workflows import Pricing, TradeRule
 from management.forms import AllocateLot, Allocation
 from portfolio import WorkbenchLedger
-from storage._legacy_bridge import legacy_read_conn
 from storage.account_state import resource_revision
 from storage.database import WorkbenchDatabase
+from storage.portfolio import PortfolioStore
 from tests.memory_uow import MemoryUnitOfWork
 
 NOW = datetime(2026, 11, 23, 10, tzinfo=timezone(timedelta(hours=8)))
@@ -641,9 +641,7 @@ def test_return_unit_cash_allows_unreserved_cash_even_while_cash_blocked(desk):
     assert updated.reserved_cash == D(3006)
     with db.read() as tx:
         assert resource_revision(tx) > before_rev
-        assert D(legacy_read_conn(tx).execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0]) == D(
-            "3000.50"
-        )
+        assert PortfolioStore().get_external_cash(tx) == D("3000.50")
     assert account.latest_unassigned().cash == D("3000.50")
 
     archived = ledger.create_unit(replace(CONFIG, name="归档"))
@@ -672,9 +670,7 @@ def test_sync_unassigned_cash_updates_only_unassigned_and_records_delta(desk):
         assert sync.account_snapshot_id == "s-sync"
         assert sync.synced_at == NOW
         assert ledger.get_unit(tx, uid).cash == D(6000)
-        assert D(legacy_read_conn(tx).execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0]) == D(
-            "3999.98"
-        )
+        assert PortfolioStore().get_external_cash(tx) == D("3999.98")
         assert account.account_resources(tx).cash_sync == sync
 
     deficit_snapshot = replace(
@@ -685,6 +681,4 @@ def test_sync_unassigned_cash_updates_only_unassigned_and_records_delta(desk):
     )
     with db.write() as tx:
         assert ledger.sync_unassigned_cash(tx, deficit_snapshot, NOW) is None
-        assert D(legacy_read_conn(tx).execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0]) == D(
-            "3999.98"
-        )
+        assert PortfolioStore().get_external_cash(tx) == D("3999.98")

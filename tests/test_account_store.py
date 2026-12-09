@@ -84,11 +84,9 @@ def test_account_schema_registered_and_legacy_account_bridge_removed() -> None:
         "wb_collection_blocker": ("account", "status"),
     }
 
-    from storage import _legacy_bridge as legacy_bridge
     from storage import account_state
 
-    assert not hasattr(legacy_bridge, "LegacyAccountBridge")
-    assert not hasattr(legacy_bridge, "LegacyAccountBaselineRecord")
+    assert not (Path(__file__).resolve().parent.parent / "storage" / "_legacy_bridge.py").exists()
     assert not hasattr(account_state, "initialize_legacy_account_tables")
 
 

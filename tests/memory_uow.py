@@ -23,7 +23,6 @@ class MemoryUnitOfWork:
 
     def __init__(
         self,
-        extra_schema: Callable[[sqlite3.Connection], None] | None = None,
         *,
         on_change: Callable[[tuple[ChangeTopic, ...]], None] | None = None,
     ) -> None:
@@ -39,8 +38,6 @@ class MemoryUnitOfWork:
             self._keeper.execute("BEGIN IMMEDIATE")
             try:
                 install_all(self._keeper)
-                if extra_schema is not None:
-                    extra_schema(self._keeper)
                 self._keeper.execute("COMMIT")
             except BaseException:
                 if self._keeper.in_transaction:

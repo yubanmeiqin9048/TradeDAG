@@ -15,7 +15,7 @@ from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import AccountHolding, Position
 from contracts.workflows import Pricing, TradeRule
 from execution_rules.rules import buy_quantity
-from storage._legacy_bridge import legacy_read_conn
+from storage.execution import ExecutionStore
 from tests.test_execution import Scene
 
 
@@ -130,9 +130,8 @@ def test_terminal_contradiction_after_release_is_ignored_without_recharging(tmp_
     assert s.execution.query_order(o.order_id) == reconciled
     assert s.execution.plan_batch(Batch("new", "w", "another", (s.intent("600002", "other", 1),)))
     with s.db.read() as tx:
-        conn = legacy_read_conn(tx)
-        assert conn.execute("SELECT kind FROM ledger_events ORDER BY rowid").fetchall() == [("预占",), ("释放",)]
-        assert conn.execute("SELECT 1 FROM ex_evidence WHERE id='contradiction'").fetchone() is None
+        assert s.books.events(tx) == ["预占", "释放"]
+        assert ExecutionStore().find_evidence(tx, "contradiction") is None
 
 
 def test_phase_end_and_stale_book_have_no_fallback(tmp_path: Path, monkeypatch):

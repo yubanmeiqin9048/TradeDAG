@@ -14,9 +14,9 @@ from contracts.common import Rejected, Side
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import AccountHolding, FeeRule, UnitConfig
 from execution_rules import WorkbenchExecution
-from execution_rules.store import EVIDENCE, FILLS, ORDERS
 from management.forms import AllocateLot, Allocation
 from portfolio import WorkbenchLedger
+from storage.execution import ExecutionStore
 from tests.test_execution import Scene
 from tests.test_ledger import allocate, confirm_allocation_fixture, reconcile_fixture, wire_fixture_reconciliation
 
@@ -80,15 +80,16 @@ def test_final_amount_constrains_partial_details_across_reports(
     )
 
     def state():
+        store = ExecutionStore()
         with scene.db.read() as tx:
             return (
-                ORDERS.get(tx, order.order_id),
+                store.get_order(tx, order.order_id),
                 ledger.get_unit(tx, unit.unit_id),
                 ledger.lots(tx, ()),
                 ledger.positions(tx, ()),
                 ledger.reservations(tx, ()),
-                FILLS.select(tx),
-                EVIDENCE.select(tx),
+                store.list_fills(tx),
+                store.list_evidence(tx),
             )
 
     observed = execution.reconcile_order(order.order_id, final if final_first else detail)

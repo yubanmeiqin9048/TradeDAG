@@ -11,7 +11,7 @@ import pytest
 from app.plugin_api.terminal import Exchange, ExternalOrderReference, FillEvidence, Security, Side
 from contracts.common import Rejected
 from contracts.ledger import AccountHolding
-from storage._legacy_bridge import legacy_read_conn
+from storage.portfolio import PortfolioStore
 from tests.test_ledger import (
     CONFIG,
     NOW,
@@ -186,4 +186,6 @@ def test_manual_fills_cash_delta_computes_cumulative_rule_fees_without_mutating_
     with db.read() as tx:
         delta = ledger.manual_fills_cash_delta(tx, (buy_a, buy_b, sell))
         assert delta == -(D(3000) + D(6)) + (D(1000) - D(6))
-        assert legacy_read_conn(tx).execute("SELECT COUNT(*) FROM wb_external_order").fetchone()[0] == 0
+        portfolio_store = PortfolioStore()
+        assert portfolio_store.get_external_order_fee_state(tx, buy_a.reference) is None
+        assert portfolio_store.get_external_order_fee_state(tx, sell.reference) is None

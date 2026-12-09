@@ -4,12 +4,14 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
+from functools import lru_cache
 from sqlite3 import Connection
 
-from ._legacy_bridge import LEGACY_SCHEMA_COMPONENTS
 from .account import ACCOUNT_SCHEMA
 from .account_state import install_resource_revision_table, install_resource_triggers, resource_trigger_names
-from .change_tracking import install_change_table, install_change_triggers, trigger_names_for
+from .change_tracking import TOPICS, install_change_table, install_change_triggers, trigger_names_for
 from .execution import EXECUTION_SCHEMA
 from .formulas import FORMULAS_SCHEMA
 from .portfolio import PORTFOLIO_SCHEMA
@@ -39,7 +41,6 @@ SCHEMA_COMPONENTS: tuple[SchemaComponent, ...] = (
     ACCOUNT_SCHEMA,
     PORTFOLIO_SCHEMA,
     EXECUTION_SCHEMA,
-    *LEGACY_SCHEMA_COMPONENTS,
 )
 
 
@@ -92,12 +93,32 @@ def install_all(conn: Connection) -> None:
             install_change_triggers(conn, component.change_rules)
 
 
+def _schema_definitions(conn: Connection) -> frozenset[tuple[str, str, str, str]]:
+    return frozenset(
+        (str(row[0]), str(row[1]), str(row[2]), str(row[3]))
+        for row in conn.execute(
+            "SELECT type, name, tbl_name, sql FROM sqlite_master "
+            "WHERE type IN ('table', 'index', 'trigger') AND name NOT LIKE 'sqlite_%' AND sql IS NOT NULL"
+        )
+    )
+
+
+@lru_cache(maxsize=1)
+def _expected_schema_definitions() -> frozenset[tuple[str, str, str, str]]:
+    with closing(sqlite3.connect(":memory:", isolation_level=None)) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("BEGIN IMMEDIATE")
+        install_all(conn)
+        conn.execute("COMMIT")
+        return _schema_definitions(conn)
+
+
 def verify_schema(conn: Connection) -> None:
     """
-    对照显式存储登记校验目标数据库的表、显式索引与触发器完整性；缺失或存在未知结构时抛出 ValueError。
+    对照显式存储登记校验目标数据库的表、显式索引、触发器定义及核心种子行完整性；缺失或被篡改时抛出 ValueError。
 
     :param conn: 待校验的 SQLite 连接。
-    :raises ValueError: 实际结构与显式登记不一致时抛出。
+    :raises ValueError: 实际结构、定义或核心版本种子行与显式登记不一致时抛出。
     """
     actual_tables = frozenset(
         row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
@@ -113,5 +134,10 @@ def verify_schema(conn: Connection) -> None:
         actual_tables != expected_tables()
         or actual_indexes != expected_indexes()
         or actual_triggers != expected_triggers()
+        or _schema_definitions(conn) != _expected_schema_definitions()
     ):
         raise ValueError("数据库结构与显式存储登记不符")
+    if conn.execute("SELECT COUNT(*) FROM wb_account_revision WHERE id=1").fetchone() != (1,) or frozenset(
+        row[0] for row in conn.execute("SELECT topic FROM wb_change_revision")
+    ) != frozenset(TOPICS):
+        raise ValueError("数据库核心版本种子行缺失或损坏")

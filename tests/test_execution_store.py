@@ -57,7 +57,6 @@ from execution_rules.service import CollectionObservation, ResourceRejectionDema
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio.ledger import WorkbenchLedger
 from scheduler.store import SubmissionGate
-from storage import _legacy_bridge
 from storage.account_state import resource_revision
 from storage.change_tracking import ChangeTopic
 from storage.database import WorkbenchDatabase
@@ -192,7 +191,8 @@ def test_execution_schema_registered_and_removed_from_legacy_bridge() -> None:
         "ex_evidence": ("orders",),
         "ex_account": ("account",),
     }
-    assert all(component.name != "legacy_execution" for component in _legacy_bridge.LEGACY_SCHEMA_COMPONENTS)
+    assert not (Path(__file__).resolve().parent.parent / "storage" / "_legacy_bridge.py").exists()
+    assert all(component.name != "legacy_execution" for component in SCHEMA_COMPONENTS)
 
 
 def test_execution_store_round_trip_notifications_triggers_and_savepoint() -> None:

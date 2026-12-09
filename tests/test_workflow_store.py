@@ -26,7 +26,6 @@ from contracts.workflows import (
     TriggerNode,
     Workflow,
 )
-from storage import _legacy_bridge
 from storage.change_tracking import ChangeTopic
 from storage.registry import SCHEMA_COMPONENTS
 from storage.workflows import WORKFLOWS_SCHEMA, WorkflowStore
@@ -48,7 +47,8 @@ def _sample_graph(entry_id: str = "entry-a") -> Graph:
 
 def test_workflows_schema_is_registered_and_removed_from_legacy_bridge() -> None:
     assert WORKFLOWS_SCHEMA in SCHEMA_COMPONENTS
-    assert all(component.name != "legacy_workflows" for component in _legacy_bridge.LEGACY_SCHEMA_COMPONENTS)
+    assert not (Path(__file__).resolve().parent.parent / "storage" / "_legacy_bridge.py").exists()
+    assert all(component.name != "legacy_workflows" for component in SCHEMA_COMPONENTS)
 
 
 def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_members() -> None:

@@ -6,7 +6,6 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 from pathlib import Path
-from sqlite3 import Connection
 from typing import Literal
 
 import pytest
@@ -28,9 +27,9 @@ from contracts.ledger import (
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workflows import Pricing, TradeRule
 from execution_rules import WorkbenchExecution
-from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
 from storage.account_state import resource_revision
 from storage.database import WorkbenchDatabase
+from storage.sources import Publication, SourceStore
 from tests.memory_uow import MemoryUnitOfWork
 
 
@@ -112,6 +111,28 @@ class Books(Ledger):
 
     def __init__(self, *, record_events: bool = True) -> None:
         self.record_events = record_events
+        self._event_store = SourceStore()
+        self._event_seq = 0
+
+    def _record_event(self, tx: WriteTx, target_id: str, kind: str) -> None:
+        key = ("test_books_event", target_id, kind, "")
+        if self._event_store.get_publication(tx, key) is not None:
+            raise AssertionError(f"重复写入账本事件：{(target_id, kind)}")
+        self._event_seq += 1
+        self._event_store.save_publication(
+            tx,
+            key,
+            Publication((), None, Clock.at, plugin_id=str(self._event_seq)),
+        )
+
+    def events(self, tx: ReadTx) -> list[str]:
+        rows = [
+            (int(pub.plugin_id), key[2])
+            for key, pub in self._event_store.list_publications(tx)
+            if key[0] == "test_books_event"
+        ]
+        rows.sort(key=lambda item: item[0])
+        return [kind for _, kind in rows]
 
     def units(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
         return (Unit("u", self.config, False, self.cash, D(0), len(self.holdings), ()),)
@@ -139,12 +160,12 @@ class Books(Ledger):
         ):
             raise Rejected(Problem("insufficient_assets", "账本替身拒绝资金不足的预占"))
         if self.record_events:
-            legacy_write_conn(tx).execute("INSERT INTO ledger_events VALUES (?,?)", (order_id, "预占"))
+            self._record_event(tx, order_id, "预占")
         return Reservation(order_id, order_id, plan.position, plan.limit_price * plan.shares, 0, "active")
 
     def apply_fill(self, tx: WriteTx, plan: Plan, fill: Fill, previous_shares: int, previous_amount: D) -> None:
         if self.record_events:
-            legacy_write_conn(tx).execute("INSERT INTO ledger_events VALUES (?,?)", (fill.fill_id, "成交"))
+            self._record_event(tx, fill.fill_id, "成交")
         if self.fail_fill:
             raise RuntimeError("模拟记账中断")
 
@@ -155,7 +176,7 @@ class Books(Ledger):
 
     def release_remainder(self, tx: WriteTx, order_id: str) -> None:
         if self.record_events:
-            legacy_write_conn(tx).execute("INSERT INTO ledger_events VALUES (?,?)", (order_id, "释放"))
+            self._record_event(tx, order_id, "释放")
 
 
 class Gate:
@@ -194,17 +215,13 @@ class Terminal:
         raise TimeoutError
 
 
-def _ledger_events_table(tx: Connection) -> None:
-    tx.execute("CREATE TABLE ledger_events(id TEXT, kind TEXT, PRIMARY KEY(id,kind))")
-
-
 class Scene:
     def __init__(self, directory: Path | None = None, *, persistent: bool = False):
         if persistent:
             assert directory is not None
             self.db: UnitOfWork = replace(WorkbenchDatabase.initialize(directory), synchronous="OFF")
         else:
-            self.db = MemoryUnitOfWork(_ledger_events_table)
+            self.db = MemoryUnitOfWork()
         self.clock, self.books, self.gate = Clock(), Books(record_events=not persistent), Gate()
         self.terminal, self.market = Terminal(self.clock, self.db), Market(self.clock)
         # 此场景专注执行规则，账户已完成统一核对；完整采集行为由统一采集和宿主旅程覆盖。
@@ -334,9 +351,4 @@ def test_atomic_late_fills_after_cancel_total_and_replay(scene):
             o.order_id, replace(later, evidence_id="wrong", fills=(replace(a, amount=D(100)),))
         )
     with scene.db.read() as tx:
-        assert legacy_read_conn(tx).execute("SELECT kind FROM ledger_events ORDER BY rowid").fetchall() == [
-            ("预占",),
-            ("成交",),
-            ("成交",),
-            ("释放",),
-        ]
+        assert scene.books.events(tx) == ["预占", "成交", "成交", "释放"]
