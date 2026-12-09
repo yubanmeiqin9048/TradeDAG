@@ -1,0 +1,901 @@
+"""
+交易单元、资产归属、持仓批次、费用规则、记账记录、预占、外部人工成交与现金同步的集中存储定义及类型化访问接口。
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from sqlite3 import Connection
+from typing import Literal, cast
+
+from pydantic import TypeAdapter
+
+from app.plugin_api.terminal import ExternalOrderReference, FillEvidence
+from app.plugin_api.terminal import Side as TerminalSide
+from contracts.common import PositionKey, Security, Side
+from contracts.execution import Fill, Plan
+from contracts.ledger import (
+    AccountHolding,
+    CashSync,
+    DifferenceCode,
+    ExternalAllocation,
+    ExternalTrade,
+    FeeRule,
+    Lot,
+    Reservation,
+    UnitBlocker,
+    UnitConfig,
+    difference_blocker,
+)
+from contracts.runtime import ReadTx, WriteTx
+from management.forms import Allocation, AllocationView
+
+from .change_tracking import ChangeRule
+from .schema import SchemaComponent
+from .tx import _read_conn, _write_conn
+
+_ZERO = Decimal(0)
+_UNIT_CONFIG = TypeAdapter(UnitConfig)
+_FEE_RULE = TypeAdapter(FeeRule)
+_FILL = TypeAdapter(Fill)
+_PLAN = TypeAdapter(Plan)
+_CASH_SYNC = TypeAdapter(CashSync)
+_FILL_EVIDENCE = TypeAdapter(FillEvidence)
+_EXTERNAL_ORDER_REF = TypeAdapter(ExternalOrderReference)
+_EXTERNAL_ALLOCATIONS = TypeAdapter(tuple[ExternalAllocation, ...])
+
+
+def _canonical_json[T](adapter: TypeAdapter[T], value: T) -> str:
+    return json.dumps(adapter.dump_python(value, mode="json"), sort_keys=True, ensure_ascii=False)
+
+
+def _external_order_key(reference: ExternalOrderReference) -> str:
+    return _EXTERNAL_ORDER_REF.dump_json(reference).decode()
+
+
+def _fill_side(fill: FillEvidence) -> Side:
+    return cast(TerminalSide, fill.side).value
+
+
+def _fill_security(fill: FillEvidence) -> Security:
+    return Security(cast(Literal["SH", "SZ"], fill.security.exchange.value), fill.security.code)
+
+
+@dataclass(frozen=True)
+class UnitRecord:
+    """
+    已持久化的交易单元基础记录；不含汇总预占、名额或差异等派生视图字段。
+    """
+
+    unit_id: str
+    config: UnitConfig
+    archived: bool
+    cash: Decimal
+
+
+@dataclass(frozen=True)
+class ExternalLotRecord:
+    """
+    未分配持仓批次记录；按买入日期与入账次序供归属或人工卖出消耗。
+    """
+
+    lot_id: str
+    security: Security
+    bought: date
+    shares: int
+
+
+@dataclass(frozen=True)
+class ExternalLotSeed:
+    """
+    新建未分配持仓批次的持久化输入。
+    """
+
+    lot_id: str
+    security: Security
+    bought: date
+    shares: int
+
+
+@dataclass(frozen=True)
+class ExternalLotDeduction:
+    """
+    扣减单条未分配持仓批次的股数输入。
+    """
+
+    lot_id: str
+    deduct_shares: int
+
+
+@dataclass(frozen=True)
+class LotConsumption:
+    """
+    FIFO 卖出后单条单元批次的剩余股数与剩余含费成本更新项。
+    """
+
+    lot_id: str
+    remaining_shares: int
+    remaining_amount: Decimal
+    remaining_fee: Decimal
+
+
+@dataclass(frozen=True)
+class ExternalOrderFeeState:
+    """
+    同一外部委托累计成交金额及固定费用规则。
+    """
+
+    cumulative_amount: Decimal
+    fee_rule: FeeRule
+
+
+def install_portfolio_tables(conn: Connection) -> None:
+    """
+    在初始化事务内创建账本独占的 12 张持久化表；金额均按十进制文本保存。
+
+    :param conn: 初始化事务内的底层 SQLite 连接。
+    """
+    for ddl in (
+        """CREATE TABLE wb_unit (
+            id TEXT PRIMARY KEY, config TEXT NOT NULL, archived INTEGER NOT NULL, cash TEXT NOT NULL)""",
+        """CREATE TABLE wb_lot (
+            id TEXT PRIMARY KEY, unit_id TEXT NOT NULL REFERENCES wb_unit(id), market TEXT, code TEXT,
+            bought TEXT, shares INTEGER, amount TEXT, fee TEXT, fill_id TEXT UNIQUE)""",
+        """CREATE TABLE wb_reservation (
+            id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE, plan_id TEXT NOT NULL UNIQUE, plan TEXT NOT NULL,
+            unit_id TEXT NOT NULL REFERENCES wb_unit(id), market TEXT, code TEXT, cash TEXT, shares INTEGER,
+            status TEXT NOT NULL)""",
+        """CREATE TABLE wb_posting (
+            fill_id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES wb_reservation(order_id),
+            evidence TEXT NOT NULL, fee TEXT NOT NULL, cost_removed TEXT NOT NULL)""",
+        "CREATE TABLE wb_fee_rule (id INTEGER PRIMARY KEY CHECK(id=1), rule TEXT NOT NULL)",
+        # 现金差异的 market/security_code 为空串，便于与持仓差异共用主键。
+        """CREATE TABLE wb_difference (
+            unit_id TEXT NOT NULL REFERENCES wb_unit(id), reason_code TEXT NOT NULL, market TEXT NOT NULL,
+            security_code TEXT NOT NULL, PRIMARY KEY(unit_id,reason_code,market,security_code))""",
+        # snapshot_received_at 直接落盘，消除对账户域 wb_account 表的跨表 JOIN 与外键耦合。
+        """CREATE TABLE wb_allocation (
+            id TEXT PRIMARY KEY, body TEXT NOT NULL, snapshot_received_at TEXT NOT NULL,
+            status TEXT NOT NULL, confirmed_snapshot TEXT)""",
+        "CREATE TABLE wb_external_cash(id INTEGER PRIMARY KEY CHECK(id=1), cash TEXT NOT NULL)",
+        "CREATE TABLE wb_external_lot(id TEXT PRIMARY KEY, market TEXT, code TEXT, bought TEXT, shares INTEGER NOT NULL)",
+        "CREATE TABLE wb_external_fill(id TEXT PRIMARY KEY, evidence TEXT NOT NULL, allocation TEXT NOT NULL)",
+        "CREATE TABLE wb_external_order(id TEXT PRIMARY KEY, amount TEXT NOT NULL, rule TEXT NOT NULL)",
+        "CREATE TABLE wb_cash_sync(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)",
+    ):
+        conn.execute(ddl)
+
+
+PORTFOLIO_SCHEMA = SchemaComponent(
+    name="portfolio",
+    tables=(
+        "wb_unit",
+        "wb_lot",
+        "wb_reservation",
+        "wb_posting",
+        "wb_fee_rule",
+        "wb_difference",
+        "wb_allocation",
+        "wb_external_cash",
+        "wb_external_lot",
+        "wb_external_fill",
+        "wb_external_order",
+        "wb_cash_sync",
+    ),
+    indexes=(),
+    install=install_portfolio_tables,
+    resource_triggers=("wb_posting", "wb_reservation", "wb_allocation"),
+    change_rules=(
+        ChangeRule("wb_unit", ("config", "archived", "cash"), ("account",)),
+        ChangeRule(
+            "wb_lot",
+            ("unit_id", "market", "code", "bought", "shares", "amount", "fee", "fill_id"),
+            ("account",),
+        ),
+        ChangeRule(
+            "wb_reservation",
+            ("order_id", "plan_id", "plan", "unit_id", "market", "code", "cash", "shares", "status"),
+            ("account",),
+        ),
+        ChangeRule("wb_posting", ("order_id", "evidence", "fee", "cost_removed"), ("account",)),
+        ChangeRule("wb_fee_rule", ("rule",), ("account",)),
+        ChangeRule("wb_difference", ("unit_id", "reason_code", "market", "security_code"), ("account",)),
+        ChangeRule("wb_allocation", ("body", "snapshot_received_at", "status", "confirmed_snapshot"), ("account",)),
+        ChangeRule("wb_external_cash", ("cash",), ("account",)),
+        ChangeRule("wb_external_lot", ("market", "code", "bought", "shares"), ("account",)),
+        ChangeRule("wb_external_fill", ("evidence", "allocation"), ("account",)),
+        ChangeRule("wb_external_order", ("amount", "rule"), ("account",)),
+        ChangeRule("wb_cash_sync", ("body",), ("account",)),
+    ),
+)
+
+
+class PortfolioStore:
+    """
+    资产归属、账本记账与预占的类型化存储访问接口；封装明细查询、稳定排序、十进制聚合与多行原子写入，不暴露表名、SQL 或底层连接。
+    """
+
+    def list_units(self, tx: ReadTx, unit_ids: tuple[str, ...] = ()) -> tuple[UnitRecord, ...]:
+        """
+        按稳定入库顺序返回交易单元基础记录；unit_ids 为空时返回账户内全部单元。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param unit_ids: 可选的单元身份过滤元组；空元组表示不过滤。
+        :return: 按创建顺序排列的 UnitRecord 元组。
+        """
+        conn = _read_conn(tx)
+        return tuple(
+            UnitRecord(uid, _UNIT_CONFIG.validate_json(config), bool(archived), Decimal(cash))
+            for uid, config, archived, cash in conn.execute(
+                "SELECT id,config,archived,cash FROM wb_unit ORDER BY rowid"
+            )
+            if not unit_ids or uid in unit_ids
+        )
+
+    def get_unit_cash(self, tx: ReadTx, unit_id: str) -> Decimal:
+        """
+        读取单个已存在交易单元的当前现金余额（元）。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :param unit_id: 目标交易单元身份。
+        :return: 单元现金余额（元）。
+        """
+        row = _read_conn(tx).execute("SELECT cash FROM wb_unit WHERE id=?", (unit_id,)).fetchone()
+        return Decimal(row[0])
+
+    def list_unit_cashes(self, tx: ReadTx) -> dict[str, Decimal]:
+        """
+        按稳定入库顺序返回全部交易单元的现金映射（元），用于人工成交分摊的稳定平局次序。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :return: 保持创建顺序的 unit_id 到现金余额映射。
+        """
+        return {
+            uid: Decimal(cash) for uid, cash in _read_conn(tx).execute("SELECT id,cash FROM wb_unit ORDER BY rowid")
+        }
+
+    def total_unit_cash(self, tx: ReadTx) -> Decimal:
+        """
+        使用十进制累加全部已归属交易单元的现金合计（元）。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :return: 全部单元现金总额（元）。
+        """
+        return sum((Decimal(row[0]) for row in _read_conn(tx).execute("SELECT cash FROM wb_unit")), _ZERO)
+
+    def create_unit(self, tx: WriteTx, unit_id: str, config: UnitConfig) -> None:
+        """
+        创建初始现金为零且未归档的交易单元。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param unit_id: 新单元稳定身份。
+        :param config: 已校验的单元配置。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO wb_unit VALUES(?,?,0,'0')", (unit_id, _canonical_json(_UNIT_CONFIG, config))
+        )
+
+    def update_unit_config(self, tx: WriteTx, unit_id: str, config: UnitConfig) -> None:
+        """
+        更新交易单元配置；配置语义不变时写入规范化 JSON 避免误发变更通知。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param unit_id: 目标单元身份。
+        :param config: 已校验的新配置。
+        """
+        _write_conn(tx).execute(
+            "UPDATE wb_unit SET config=? WHERE id=?", (_canonical_json(_UNIT_CONFIG, config), unit_id)
+        )
+
+    def archive_unit(self, tx: WriteTx, unit_id: str) -> None:
+        """
+        将指定交易单元标记为已归档。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param unit_id: 目标单元身份。
+        """
+        _write_conn(tx).execute("UPDATE wb_unit SET archived=1 WHERE id=?", (unit_id,))
+
+    def return_unit_cash(self, tx: WriteTx, unit_id: str, new_unit_cash: Decimal, returned_amount: Decimal) -> None:
+        """
+        原子扣减交易单元现金，并在未分配现金账本已初始化时同步加回未分配现金。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param unit_id: 转出单元身份。
+        :param new_unit_cash: 扣减后的单元现金余额（元）。
+        :param returned_amount: 转回未分配的现金金额（元）。
+        """
+        conn = _write_conn(tx)
+        conn.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(new_unit_cash), unit_id))
+        external = conn.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
+        if external is not None:
+            conn.execute(
+                "UPDATE wb_external_cash SET cash=? WHERE id=1", (str(Decimal(external[0]) + returned_amount),)
+            )
+
+    def list_active_lots(self, tx: ReadTx, unit_ids: tuple[str, ...] = ()) -> tuple[Lot, ...]:
+        """
+        按买入日及入账次序返回仍有剩余份额的单元持仓批次；已清仓批次不返回。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :param unit_ids: 可选的单元身份过滤元组；空元组表示返回全部单元批次。
+        :return: 按 FIFO 次序排列的 Lot 元组。
+        """
+        return tuple(
+            Lot(
+                lid,
+                PositionKey(uid, Security(market, code)),
+                date.fromisoformat(day),
+                qty,
+                Decimal(amount),
+                Decimal(fee),
+                fill,
+            )
+            for lid, uid, market, code, day, qty, amount, fee, fill in _read_conn(tx).execute(
+                "SELECT id,unit_id,market,code,bought,shares,amount,fee,fill_id FROM wb_lot WHERE shares>0 ORDER BY bought,rowid"
+            )
+            if not unit_ids or uid in unit_ids
+        )
+
+    def list_reservations(self, tx: ReadTx, unit_ids: tuple[str, ...] = ()) -> tuple[Reservation, ...]:
+        """
+        按稳定入账次序返回全部状态的原单预占记录。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :param unit_ids: 可选的单元身份过滤元组；空元组表示全部单元。
+        :return: 按创建顺序排列的 Reservation 元组。
+        """
+        return tuple(
+            Reservation(rid, order, PositionKey(uid, Security(market, code)), Decimal(cash), shares, status)
+            for rid, order, uid, market, code, cash, shares, status in _read_conn(tx).execute(
+                "SELECT id,order_id,unit_id,market,code,cash,shares,status FROM wb_reservation ORDER BY rowid"
+            )
+            if not unit_ids or uid in unit_ids
+        )
+
+    def list_active_reservations(self, tx: ReadTx, *, exclude_order_id: str | None = None) -> tuple[Reservation, ...]:
+        """
+        按稳定入账次序返回当前处于 active 状态的在途预占记录。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :param exclude_order_id: 可选的排除原单身份（用于发送前复查时排除本原单自身占用）。
+        :return: 活动预占元组。
+        """
+        return tuple(
+            Reservation(rid, order, PositionKey(uid, Security(market, code)), Decimal(cash), shares, status)
+            for rid, order, uid, market, code, cash, shares, status in _read_conn(tx).execute(
+                "SELECT id,order_id,unit_id,market,code,cash,shares,status FROM wb_reservation "
+                "WHERE status='active' ORDER BY rowid"
+            )
+            if exclude_order_id is None or order != exclude_order_id
+        )
+
+    def get_active_reservation_for_plan(self, tx: ReadTx, order_id: str, plan_id: str) -> tuple[Decimal, int] | None:
+        """
+        查询指定原单与固定计划对应的活动预占金额（元）与股数。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :param order_id: 本地原单身份。
+        :param plan_id: 对应固定计划身份。
+        :return: 存在活动预占时返回 (预占现金元, 预占股数)，否则返回 None。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT cash,shares FROM wb_reservation WHERE order_id=? AND plan_id=? AND status='active'",
+                (order_id, plan_id),
+            )
+            .fetchone()
+        )
+        return (Decimal(row[0]), row[1]) if row is not None else None
+
+    def create_reservation(self, tx: WriteTx, reservation: Reservation, plan: Plan) -> None:
+        """
+        为固定计划与原单写入一条新的活动预占记录。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param reservation: 预占记录（状态须为 active）。
+        :param plan: 绑定的固定交易计划快照。
+        """
+        pos = reservation.position
+        _write_conn(tx).execute(
+            "INSERT INTO wb_reservation VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (
+                reservation.reservation_id,
+                reservation.order_id,
+                plan.plan_id,
+                _canonical_json(_PLAN, plan),
+                pos.unit_id,
+                pos.security.market,
+                pos.security.code,
+                str(reservation.cash),
+                reservation.shares,
+                reservation.status,
+            ),
+        )
+
+    def record_fill_settlement(
+        self,
+        tx: WriteTx,
+        *,
+        unit_id: str,
+        unit_cash: Decimal,
+        fill: Fill,
+        fee: Decimal,
+        cost_removed: Decimal,
+        new_lot: Lot | None,
+        lot_consumptions: tuple[LotConsumption, ...],
+        reserved_cash: Decimal,
+        reserved_shares: int,
+        reservation_status: Literal["active", "consumed"],
+    ) -> None:
+        """
+        在同一写事务内原子落盘一笔成交核算：批次增减、单元现金、记账凭证与预占余量更新。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param unit_id: 成交归属的交易单元身份。
+        :param unit_cash: 核算后的单元现金余额（元）。
+        :param fill: 已校验的成交明细。
+        :param fee: 本笔成交分摊到的累计差额费用（元）。
+        :param cost_removed: 卖出扣减的含费成本（元）；买入为零。
+        :param new_lot: 买入成交新建的持仓批次；卖出为 None。
+        :param lot_consumptions: 卖出成交按 FIFO 扣减的批次更新项；买入为空元组。
+        :param reserved_cash: 更新后的剩余买入预占资金（元）。
+        :param reserved_shares: 更新后的剩余卖出预占股数。
+        :param reservation_status: 更新后的预占状态（active 或 consumed）。
+        """
+        conn = _write_conn(tx)
+        if new_lot is not None:
+            conn.execute(
+                "INSERT INTO wb_lot VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    new_lot.lot_id,
+                    new_lot.position.unit_id,
+                    new_lot.position.security.market,
+                    new_lot.position.security.code,
+                    new_lot.trading_date.isoformat(),
+                    new_lot.remaining_shares,
+                    str(new_lot.remaining_amount),
+                    str(new_lot.remaining_fee),
+                    new_lot.fill_id,
+                ),
+            )
+        if lot_consumptions:
+            conn.executemany(
+                "UPDATE wb_lot SET shares=?,amount=?,fee=? WHERE id=?",
+                (
+                    (item.remaining_shares, str(item.remaining_amount), str(item.remaining_fee), item.lot_id)
+                    for item in lot_consumptions
+                ),
+            )
+        conn.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(unit_cash), unit_id))
+        conn.execute(
+            "INSERT INTO wb_posting VALUES(?,?,?,?,?)",
+            (fill.fill_id, fill.order_id, _FILL.dump_json(fill).decode(), str(fee), str(cost_removed)),
+        )
+        conn.execute(
+            "UPDATE wb_reservation SET cash=?,shares=?,status=? WHERE order_id=?",
+            (str(reserved_cash), reserved_shares, reservation_status, fill.order_id),
+        )
+
+    def release_reservation(self, tx: WriteTx, order_id: str) -> bool:
+        """
+        释放指定原单的未成交预占余量；已释放或已消耗时保持幂等无写入。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param order_id: 本地原单身份。
+        :return: 找到原单预占记录返回 True，找不到返回 False。
+        """
+        conn = _write_conn(tx)
+        row = conn.execute("SELECT status FROM wb_reservation WHERE order_id=?", (order_id,)).fetchone()
+        if row is None:
+            return False
+        if row[0] == "active":
+            conn.execute("UPDATE wb_reservation SET cash='0',shares=0,status='released' WHERE order_id=?", (order_id,))
+        return True
+
+    def get_fee_rule(self, tx: ReadTx) -> FeeRule | None:
+        """
+        读取已保存的账户费用规则；未配置时返回 None。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :return: 账户费用规则，或未设置时为 None。
+        """
+        row = _read_conn(tx).execute("SELECT rule FROM wb_fee_rule WHERE id=1").fetchone()
+        return _FEE_RULE.validate_json(row[0]) if row is not None else None
+
+    def save_fee_rule(self, tx: WriteTx, rule: FeeRule) -> None:
+        """
+        保存后续计划与外部成交使用的账户费用规则。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param rule: 已校验的账户费用规则。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO wb_fee_rule VALUES(1,?) ON CONFLICT(id) DO UPDATE SET rule=excluded.rule",
+            (_canonical_json(_FEE_RULE, rule),),
+        )
+
+    def list_unit_differences(self, tx: ReadTx) -> dict[str, tuple[UnitBlocker, ...]]:
+        """
+        按稳定排序读取各交易单元当前的账本差异阻断列表。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :return: unit_id 到有序 UnitBlocker 元组的映射。
+        """
+        grouped: defaultdict[str, list[UnitBlocker]] = defaultdict(list)
+        for uid, code, market, security_code in _read_conn(tx).execute(
+            "SELECT unit_id,reason_code,market,security_code FROM wb_difference ORDER BY reason_code,market,security_code"
+        ):
+            grouped[uid].append(
+                difference_blocker(cast(DifferenceCode, code), Security(market, security_code) if market else None)
+            )
+        return {uid: tuple(items) for uid, items in grouped.items()}
+
+    def replace_unit_differences(self, tx: WriteTx, differences: Mapping[str, Sequence[UnitBlocker]]) -> None:
+        """
+        整表替换各交易单元的账本差异阻断记录。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param differences: 最新核对得到的 unit_id 到差异列表映射。
+        """
+        conn = _write_conn(tx)
+        conn.execute("DELETE FROM wb_difference")
+        conn.executemany(
+            "INSERT OR IGNORE INTO wb_difference VALUES(?,?,?,?)",
+            (
+                (uid, b.code, b.security.market if b.security else "", b.security.code if b.security else "")
+                for uid, blockers in differences.items()
+                for b in blockers
+            ),
+        )
+
+    def create_allocation_preview(self, tx: WriteTx, view: AllocationView) -> None:
+        """
+        保存资产归属预览记录及预览所用快照的采集时间。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param view: 状态为 preview 的归属预览视图。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO wb_allocation(id,body,snapshot_received_at,status,confirmed_snapshot) VALUES(?,?,?,?,NULL)",
+            (
+                view.allocation_id,
+                view.allocation.model_dump_json(),
+                view.snapshot_received_at.isoformat(),
+                view.status,
+            ),
+        )
+
+    def get_allocation(self, tx: ReadTx, allocation_id: str) -> AllocationView | None:
+        """
+        按归属身份读取归属预览或已确认视图，不跨表关联账户快照表。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :param allocation_id: 归属预览稳定身份。
+        :return: AllocationView，不存在时返回 None。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT body,snapshot_received_at,status FROM wb_allocation WHERE id=?",
+                (allocation_id,),
+            )
+            .fetchone()
+        )
+        if row is None:
+            return None
+        return AllocationView(
+            allocation_id=allocation_id,
+            allocation=Allocation.model_validate_json(row[0]),
+            snapshot_received_at=datetime.fromisoformat(row[1]),
+            status=row[2],
+        )
+
+    def apply_allocation_confirmation(
+        self,
+        tx: WriteTx,
+        *,
+        allocation_id: str,
+        confirmed_snapshot_id: str,
+        unit_id: str,
+        new_unit_cash: Decimal,
+        new_lots: tuple[Lot, ...],
+        new_external_cash: Decimal,
+        external_lot_deductions: tuple[ExternalLotDeduction, ...],
+    ) -> None:
+        """
+        在同一写事务内原子确认资产归属：增加单元现金与批次、扣减未分配资产并将归属标记为已确认。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param allocation_id: 待确认归属身份。
+        :param confirmed_snapshot_id: 确认所依据的账户快照身份。
+        :param unit_id: 目标交易单元身份。
+        :param new_unit_cash: 归属后的单元现金余额（元）。
+        :param new_lots: 归属导入的新单元批次集合。
+        :param new_external_cash: 扣减后的未分配现金余额（元）。
+        :param external_lot_deductions: 需要扣减的未分配批次股数集合。
+        """
+        conn = _write_conn(tx)
+        conn.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(new_unit_cash), unit_id))
+        if new_lots:
+            conn.executemany(
+                "INSERT INTO wb_lot VALUES(?,?,?,?,?,?,?,?,NULL)",
+                (
+                    (
+                        lot.lot_id,
+                        lot.position.unit_id,
+                        lot.position.security.market,
+                        lot.position.security.code,
+                        lot.trading_date.isoformat(),
+                        lot.remaining_shares,
+                        str(lot.remaining_amount),
+                        str(lot.remaining_fee),
+                    )
+                    for lot in new_lots
+                ),
+            )
+        conn.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(new_external_cash),))
+        if external_lot_deductions:
+            conn.executemany(
+                "UPDATE wb_external_lot SET shares=shares-? WHERE id=?",
+                ((item.deduct_shares, item.lot_id) for item in external_lot_deductions),
+            )
+        conn.execute(
+            "UPDATE wb_allocation SET status='confirmed',confirmed_snapshot=? WHERE id=?",
+            (confirmed_snapshot_id, allocation_id),
+        )
+
+    def get_external_cash(self, tx: ReadTx) -> Decimal | None:
+        """
+        读取未分配现金账本余额（元）；尚未建立未分配基准时返回 None。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :return: 未分配现金余额（元），未建基准时为 None。
+        """
+        row = _read_conn(tx).execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
+        return Decimal(row[0]) if row is not None else None
+
+    def set_external_cash(self, tx: WriteTx, cash: Decimal) -> None:
+        """
+        更新未分配现金账本余额（元）。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param cash: 更新后的未分配现金余额（元）。
+        """
+        _write_conn(tx).execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(cash),))
+
+    def save_external_baseline(self, tx: WriteTx, cash: Decimal, lots: tuple[ExternalLotSeed, ...]) -> None:
+        """
+        首次建立未分配现金与未分配持仓批次基准。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param cash: 初始未分配现金（元）。
+        :param lots: 初始未分配持仓批次集合。
+        """
+        conn = _write_conn(tx)
+        conn.execute("INSERT INTO wb_external_cash VALUES(1,?)", (str(cash),))
+        if lots:
+            conn.executemany(
+                "INSERT INTO wb_external_lot VALUES(?,?,?,?,?)",
+                (
+                    (lot.lot_id, lot.security.market, lot.security.code, lot.bought.isoformat(), lot.shares)
+                    for lot in lots
+                ),
+            )
+
+    def list_external_lots_for_consumption(
+        self, tx: ReadTx, security: Security, day: date, *, mature: bool
+    ) -> tuple[ExternalLotRecord, ...]:
+        """
+        按买入日及入账次序读取指定证券在判定日处于成熟（bought < day）或当日（bought >= day）的未分配批次。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :param security: 目标证券。
+        :param day: 北京时间判定日。
+        :param mature: True 查询成熟可卖批次，False 查询当日不可卖批次。
+        :return: 符合条件的未分配批次元组。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT id,market,code,bought,shares FROM wb_external_lot "
+            "WHERE market=? AND code=? AND (bought<?)=? AND shares>0 ORDER BY bought,rowid",
+            (security.market, security.code, day.isoformat(), int(mature)),
+        )
+        return tuple(
+            ExternalLotRecord(lid, Security(market, code), date.fromisoformat(bought), shares)
+            for lid, market, code, bought, shares in rows
+        )
+
+    def get_external_order_fee_state(
+        self, tx: ReadTx, reference: ExternalOrderReference
+    ) -> ExternalOrderFeeState | None:
+        """
+        读取外部人工委托已固定的累计成交金额与费用规则。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :param reference: 外部委托稳定引用。
+        :return: 已记录的累计计费状态，不存在时返回 None。
+        """
+        row = (
+            _read_conn(tx)
+            .execute("SELECT amount,rule FROM wb_external_order WHERE id=?", (_external_order_key(reference),))
+            .fetchone()
+        )
+        if row is None:
+            return None
+        return ExternalOrderFeeState(Decimal(row[0]), _FEE_RULE.validate_json(row[1]))
+
+    def record_external_order_fees(
+        self, tx: WriteTx, entries: Sequence[tuple[ExternalOrderReference, Decimal, FeeRule]]
+    ) -> None:
+        """
+        批量写入基准前外部委托的累计计费依据。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param entries: (外部委托引用, 累计金额元, 费用规则) 三元组序列。
+        """
+        if not entries:
+            return
+        _write_conn(tx).executemany(
+            "INSERT INTO wb_external_order VALUES(?,?,?)",
+            (
+                (_external_order_key(ref), str(amount), _canonical_json(_FEE_RULE, rule))
+                for ref, amount, rule in entries
+            ),
+        )
+
+    def list_external_trades(self, tx: ReadTx) -> tuple[ExternalTrade, ...]:
+        """
+        按最近入账倒序返回全部已入账的外部人工成交及固定归属。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :return: 倒序排列的 ExternalTrade 元组。
+        """
+        result: list[ExternalTrade] = []
+        for identity, evidence, allocation in _read_conn(tx).execute(
+            "SELECT id,evidence,allocation FROM wb_external_fill ORDER BY rowid DESC"
+        ):
+            fill = _FILL_EVIDENCE.validate_json(evidence)
+            result.append(
+                ExternalTrade(
+                    identity,
+                    fill.reference.order_date,
+                    fill.reference.contract_number,
+                    fill.fill_date,
+                    fill.fill_id,
+                    _fill_security(fill),
+                    _fill_side(fill),
+                    cast(datetime, fill.occurred_at),
+                    _EXTERNAL_ALLOCATIONS.validate_json(allocation),
+                )
+            )
+        return tuple(result)
+
+    def record_external_fill(
+        self,
+        tx: WriteTx,
+        *,
+        identity: str,
+        fill: FillEvidence,
+        allocations: tuple[ExternalAllocation, ...],
+        cumulative_order_amount: Decimal,
+        fee_rule: FeeRule,
+        unit_cash_updates: tuple[tuple[str, Decimal], ...],
+        new_external_cash: Decimal | None,
+        new_external_lot: ExternalLotSeed | None,
+        external_lot_deductions: tuple[ExternalLotDeduction, ...],
+        unit_lot_consumptions: tuple[LotConsumption, ...],
+    ) -> None:
+        """
+        在同一写事务内原子落盘一笔外部人工成交分摊：外部/单元批次增减、现金更新、外部委托累计计费与成交去重记录。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param identity: 外部成交唯一身份（主键去重）。
+        :param fill: 终端采集的外部成交证据。
+        :param allocations: 本笔成交固定分摊结果。
+        :param cumulative_order_amount: 含本笔在内的同委托累计成交金额（元）。
+        :param fee_rule: 本委托固定的费用规则。
+        :param unit_cash_updates: 待更新的 (unit_id, 新现金元) 列表。
+        :param new_external_cash: 未分配现金更新后的余额（元）；无变化项时为 None。
+        :param new_external_lot: 人工买入新建的未分配批次；卖出为 None。
+        :param external_lot_deductions: 人工卖出扣减的未分配批次项。
+        :param unit_lot_consumptions: 人工卖出按 FIFO 扣减的单元批次项。
+        """
+        conn = _write_conn(tx)
+        if new_external_lot is not None:
+            conn.execute(
+                "INSERT INTO wb_external_lot VALUES(?,?,?,?,?)",
+                (
+                    new_external_lot.lot_id,
+                    new_external_lot.security.market,
+                    new_external_lot.security.code,
+                    new_external_lot.bought.isoformat(),
+                    new_external_lot.shares,
+                ),
+            )
+        if external_lot_deductions:
+            conn.executemany(
+                "UPDATE wb_external_lot SET shares=shares-? WHERE id=?",
+                ((item.deduct_shares, item.lot_id) for item in external_lot_deductions),
+            )
+        if unit_lot_consumptions:
+            conn.executemany(
+                "UPDATE wb_lot SET shares=?,amount=?,fee=? WHERE id=?",
+                (
+                    (item.remaining_shares, str(item.remaining_amount), str(item.remaining_fee), item.lot_id)
+                    for item in unit_lot_consumptions
+                ),
+            )
+        if unit_cash_updates:
+            conn.executemany(
+                "UPDATE wb_unit SET cash=? WHERE id=?",
+                ((str(cash), uid) for uid, cash in unit_cash_updates),
+            )
+        if new_external_cash is not None:
+            conn.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(new_external_cash),))
+        conn.execute(
+            "INSERT INTO wb_external_order VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET amount=excluded.amount",
+            (_external_order_key(fill.reference), str(cumulative_order_amount), _canonical_json(_FEE_RULE, fee_rule)),
+        )
+        conn.execute(
+            "INSERT INTO wb_external_fill VALUES(?,?,?)",
+            (
+                identity,
+                _FILL_EVIDENCE.dump_json(fill).decode(),
+                _EXTERNAL_ALLOCATIONS.dump_json(allocations).decode(),
+            ),
+        )
+
+    def account_book(self, tx: ReadTx, as_of: date) -> tuple[Decimal, dict[Security, AccountHolding]]:
+        """
+        聚合全部已归属单元与未分配账本的现金总额（元）及逐股持仓/成熟可卖份额（股）。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :param as_of: 成熟可卖份额的北京时间判定日（买入日早于该日计为可卖）。
+        :return: (账本总现金元, 证券到 AccountHolding 的映射)。
+        """
+        conn = _read_conn(tx)
+        cash = sum(
+            (
+                Decimal(row[0])
+                for row in conn.execute("SELECT cash FROM wb_unit UNION ALL SELECT cash FROM wb_external_cash")
+            ),
+            _ZERO,
+        )
+        shares: Counter[Security] = Counter()
+        sellable: Counter[Security] = Counter()
+        for market, code, bought, quantity in conn.execute(
+            "SELECT market,code,bought,shares FROM wb_lot WHERE shares>0 UNION ALL "
+            "SELECT market,code,bought,shares FROM wb_external_lot WHERE shares>0"
+        ):
+            security = Security(market, code)
+            shares[security] += quantity
+            if date.fromisoformat(bought) < as_of:
+                sellable[security] += quantity
+        return cash, {
+            security: AccountHolding(security, total, sellable[security]) for security, total in shares.items()
+        }
+
+    def latest_cash_sync(self, tx: ReadTx) -> CashSync | None:
+        """
+        读取最近一次未分配现金同步记录；尚未同步时返回 None。
+
+        :param tx: 调用方提供的活动事务句柄。
+        :return: 最近的 CashSync 记录，或 None。
+        """
+        row = _read_conn(tx).execute("SELECT body FROM wb_cash_sync ORDER BY id DESC LIMIT 1").fetchone()
+        return _CASH_SYNC.validate_json(row[0]) if row is not None else None
+
+    def record_cash_sync(self, tx: WriteTx, sync: CashSync) -> None:
+        """
+        追加保存一次未分配现金同步记录。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param sync: 已完成的现金同步记录。
+        """
+        _write_conn(tx).execute("INSERT INTO wb_cash_sync(body) VALUES(?)", (_canonical_json(_CASH_SYNC, sync),))
