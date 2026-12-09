@@ -118,10 +118,15 @@ const OP_SIGN: Record<Comparison["operator"], string> = {
   between: "∈",
 };
 
+function uniqueSignalOutput(def: Definition | undefined) {
+  const signals = def?.outputs.filter((output) => output.kind === "signal");
+  return signals?.length === 1 ? signals[0] : undefined;
+}
+
 /** 公式引用的一行摘要，如「N 周期涨幅(10)」；多输出时附 `.输出名`。 */
 function formulaText(use: FormulaUse, formulas: Definition[]): string {
   const def = formulas.find((f) => f.formula_id === use.formula_id);
-  if (!def) return "未选公式";
+  if (!def) return use.formula_id || "未选公式";
   const name = def.name.split(" · ").pop() || def.name;
   const args = def.parameters.map((p) => use.parameters[p.name] ?? p.default);
   const output = use.outputs.join("、");
@@ -141,10 +146,16 @@ function condText(cond: Cond, formulas: Definition[]): string {
   if (cond.kind === "scalar") {
     return `${cond.value === "score" ? "排序得分" : "排序名次"} ${comparisonText(cond.comparison)}`;
   }
+  const formula = formulaText(cond.use, formulas);
+  if (!cond.use.formula_id) return formula;
+  if (cond.use.outputs.length === 0) {
+    const def = formulas.find((f) => f.formula_id === cond.use.formula_id);
+    return `${formula} · ${def?.outputs.length ? "未选输出" : "条件为真时通过"}`;
+  }
   const rules = cond.use.outputs.map(
     (name) => `${name} ${comparisonText(cond.comparisons[name])}`,
   );
-  return `${formulaText(cond.use, formulas)} · ${rules.join(cond.combine === "all" ? " 且 " : " 或 ")}`;
+  return `${formula} · ${rules.join(cond.combine === "all" ? " 且 " : " 或 ")}`;
 }
 
 /** 删除第 i 项后，展开项下标的去向。 */
@@ -1013,12 +1024,12 @@ function FilterForm({
                 });
               }}
             >
-              <Field label="比较对象">
+              <Field label="判断依据">
                 <Segmented
-                  label="比较对象"
+                  label="判断依据"
                   value={source}
                   options={[
-                    ["formula", "公式输出"],
+                    ["formula", "公式"],
                     ["score", "排序得分"],
                     ["rank", "排序名次"],
                   ]}
@@ -1037,22 +1048,26 @@ function FilterForm({
                 <>
                   <FormulaPicker
                     use={cond.use}
-                    multiple
+                    forFilter
                     formulas={formulas}
-                    onChange={(use) =>
+                    onChange={(use) => {
+                      const def = formulas.find((f) => f.formula_id === use.formula_id);
+                      const sameFormula = use.formula_id === cond.use.formula_id;
+                      const signal = sameFormula ? undefined : uniqueSignalOutput(def);
                       put(i, {
                         ...cond,
                         use,
+                        combine: def?.outputs.length === 0 ? "all" : cond.combine,
                         comparisons: Object.fromEntries(
-                          use.outputs.map((name) => [
+                          use.outputs.map((name): [string, Comparison] => [
                             name,
-                            use.formula_id === cond.use.formula_id
-                              ? cond.comparisons[name] ?? defaultComparison()
-                              : defaultComparison(),
+                            name === signal?.name
+                              ? { operator: "eq", threshold: 1, upper: null }
+                              : (sameFormula ? cond.comparisons[name] : undefined) ?? defaultComparison(),
                           ]),
                         ),
-                      })
-                    }
+                      });
+                    }}
                   />
                   {cond.use.outputs.length > 1 && (
                     <Field
@@ -1329,39 +1344,39 @@ function SortForm({
   );
 }
 
-/** 筛选在一次引用内勾选输出；排序保留单输出项及批量追加。参数与 K 线输入由引用共用。 */
+/** 筛选可直接用条件或勾选多个命名输出；排序只能用命名输出。参数与 K 线输入由引用共用。 */
 function FormulaPicker({
   use,
   onChange,
   formulas,
   onAddOutputs,
   addLabel,
-  multiple = false,
+  forFilter = false,
 }: {
   use: FormulaUse;
   onChange: (u: FormulaUse) => void;
   formulas: Definition[];
-  multiple?: boolean;
+  forFilter?: boolean;
   onAddOutputs?: (outputs: string[]) => void;
   addLabel?: string;
 }) {
   const def = formulas.find((f) => f.formula_id === use.formula_id);
+  const filterOnly = def?.outputs.length === 0;
+  const selectable = formulas.filter((f) =>
+    (forFilter || f.outputs.length > 0) && (!f.archived || f.formula_id === use.formula_id),
+  );
   const [picked, setPicked] = useState<string[]>([]);
   const pick = (id: string) => {
-    const d = formulas.find((f) => f.formula_id === id);
+    const d = selectable.find((f) => f.formula_id === id);
+    if (!d) return;
+    const output = (forFilter ? uniqueSignalOutput(d) : undefined) ?? d.outputs[0];
     setPicked([]);
-    onChange(
-      d
-        ? {
-            ...use,
-            formula_id: id,
-            outputs: d.outputs[0] ? [d.outputs[0].name] : [],
-            parameters: Object.fromEntries(
-              d.parameters.map((p) => [p.name, p.default]),
-            ),
-          }
-        : emptyUse(),
-    );
+    onChange({
+      ...use,
+      formula_id: id,
+      outputs: output ? [output.name] : [],
+      parameters: Object.fromEntries(d.parameters.map((p) => [p.name, p.default])),
+    });
   };
   const inputs = use.inputs;
   const setInputs = (patch: Partial<InputSpec>) =>
@@ -1375,11 +1390,12 @@ function FormulaPicker({
       <div
         className={cn(
           "grid gap-2",
-          multiOut && !multiple && "grid-cols-[minmax(0,1fr)_minmax(0,0.75fr)]",
+          multiOut && !forFilter && "grid-cols-[minmax(0,1fr)_minmax(0,0.75fr)]",
         )}
       >
         <Field
           label="公式"
+          hint={!forFilter && filterOnly ? "仅筛选公式不能用于排序，请选择有命名输出的公式。" : undefined}
           aside={
             def && (
               <a
@@ -1394,15 +1410,13 @@ function FormulaPicker({
         >
           <Select
             ariaLabel="公式"
-            value={use.formula_id}
+            value={!forFilter && filterOnly ? "" : use.formula_id}
             placeholder="选择公式"
-            options={formulas
-              .filter((f) => !f.archived || f.formula_id === use.formula_id)
-              .map((f) => [f.formula_id, f.name])}
+            options={selectable.map((f) => [f.formula_id, f.name])}
             onChange={pick}
           />
         </Field>
-        {multiOut && !multiple && (
+        {multiOut && !forFilter && (
           <Field label="输出">
             <Select
               ariaLabel="输出"
@@ -1418,7 +1432,10 @@ function FormulaPicker({
         )}
       </div>
 
-      {multiple && def && (
+      {forFilter && filterOnly && (
+        <p className="text-2xs text-muted-foreground">末尾未命名表达式为真时通过，无需选择输出或设置比较规则。</p>
+      )}
+      {forFilter && def && !filterOnly && (
         <Field label="选择输出" hint="在当前条件内比较所选输出，共用参数和 K 线输入。">
           <div className="flex flex-wrap gap-1.5">
             {def.outputs.map((o) => (

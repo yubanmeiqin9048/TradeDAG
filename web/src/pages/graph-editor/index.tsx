@@ -158,14 +158,15 @@ export function GraphEditor({
   const check = useAction(api.validateGraph);
   const save = useAction(api.saveRevision);
 
+  const formulaDefinitions = formulas.data?.items;
   const catalog: Catalog = {
     strategies: strategies.data ?? [],
     units: units.data?.items ?? [],
-    formulas: formulas.data?.items ?? [],
+    formulas: formulaDefinitions ?? [],
   };
   const kindName = (kind: string) => nodeTypes.find((t) => t.kind === kind)?.name ?? kind;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const issues = useMemo(() => validate(graphRef.current), [structure]);
+  const issues = useMemo(() => validate(graphRef.current, formulaDefinitions), [structure, formulaDefinitions]);
   const problem = (save.error ?? check.error)?.problem;
   const flagged = new Set(
     [

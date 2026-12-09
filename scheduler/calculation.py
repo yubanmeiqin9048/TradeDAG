@@ -19,6 +19,9 @@ from scheduler.store import dump, identity
 BEIJING = timezone(timedelta(hours=8))
 
 
+type CalculationCache = dict[tuple, dict[str, float] | bool]
+
+
 @dataclass
 class Evidence:
     """
@@ -43,7 +46,7 @@ def calculate(
     config: FilterNode | SortNode,
     rows: tuple[Member, ...],
     snapshots: dict[str, FormulaSnapshot],
-    cache: dict[tuple, dict[str, float]],
+    cache: CalculationCache,
     evidence: Evidence,
     ttl: int,
     check: Callable[[], None],
@@ -196,6 +199,7 @@ def calculate(
         if isinstance(value, SecurityFacts) and value.name:
             names.setdefault(security, value.name)
     result = []
+    matched: dict[tuple[Subject, str], bool] = {}
     for m in rows:
         if m.subject in skipped:
             continue
@@ -215,7 +219,9 @@ def calculate(
             )
             if key not in cache:
                 try:
-                    value = service.formulas.evaluate(snap, i)
+                    value = (
+                        service.formulas.evaluate(snap, i) if snap.use.outputs else service.formulas.matches(snap, i)
+                    )
                 except Rejected as exc:
                     problem = replace(
                         exc.problem,
@@ -235,7 +241,11 @@ def calculate(
                     skipped[m.subject] = replace(m, outputs=outputs, problem=problem)
                     break
                 cache[key] = value
-            outputs[snap.snapshot_id] = cache[key]
+            value = cache[key]
+            if isinstance(value, bool):
+                matched[m.subject, snap.snapshot_id] = value
+            else:
+                outputs[snap.snapshot_id] = value
         if m.subject not in skipped:
             sec = m.subject.security if isinstance(m.subject, PositionKey) else m.subject
             name = m.name or names.get(sec) or service.market.cached_name(sec)
@@ -244,7 +254,7 @@ def calculate(
             evidence.stamps.update(proof.stamps)
     check_deadline(evidence.deadline)
     if isinstance(config, FilterNode):
-        computed = evaluate_conditions(config, tuple(result), snapshots)
+        computed = evaluate_conditions(config, tuple(result), snapshots, matched)
     else:
         computed = rank(node_id, config, tuple(result), snapshots)
     return computed + tuple(skipped[m.subject] for m in rows if m.subject in skipped)

@@ -111,12 +111,12 @@ class Comparison:
 @dataclass(frozen=True)
 class FormulaCondition:
     """
-    同一公式的各个选定输出分别比较，合并为一个条件结果；任一输出不可计算则整个条件不可计算。
+    命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。
     """
 
     use: Annotated[FormulaUse, Field(description="共用参数与输入的公式引用")]
-    comparisons: Annotated[dict[str, Comparison], Field(description="输出名到比较规则，名称必须与引用的输出完全一致")]
-    combine: Annotated[Literal["all", "any"], Field(description="所选输出全部或任一满足；独立于节点条件组合")]
+    comparisons: Annotated[dict[str, Comparison], Field(description="输出名到比较规则；仅筛选公式为空")]
+    combine: Annotated[Literal["all", "any"], Field(description="所选输出全部或任一满足；仅筛选公式固定为 all")]
     kind: Literal["formula"] = "formula"
 
 

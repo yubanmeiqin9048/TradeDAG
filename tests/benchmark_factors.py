@@ -8,7 +8,7 @@ from dataclasses import replace
 from statistics import median
 from time import perf_counter
 
-from factors.engine import evaluate
+from factors.engine import evaluate, matches
 from tests.test_formula_engine import CATALOG, fixture
 
 
@@ -25,14 +25,15 @@ def main() -> None:
     print("公式,输出数,每次求值毫秒")
     for key in ("builtin-exclude-board", "builtin-macd-cross", "builtin-kdj", "builtin-boll-position"):
         definition = CATALOG[key]
-        snapshot, inputs = fixture(definition, definition.outputs[0].name, 500)
+        snapshot, inputs = fixture(definition, definition.outputs[0].name if definition.outputs else None, 500)
         snapshot = replace(snapshot, use=replace(snapshot.use, outputs=tuple(o.name for o in definition.outputs)))
-        evaluate(snapshot, inputs)
+        compute = evaluate if definition.outputs else matches
+        compute(snapshot, inputs)
         measurements = []
         for _ in range(args.samples):
             start = perf_counter()
             for _ in range(args.iterations):
-                evaluate(snapshot, inputs)
+                compute(snapshot, inputs)
             measurements.append((perf_counter() - start) * 1000 / args.iterations)
         print(f"{key},{len(snapshot.use.outputs)},{median(measurements):.3f}")
 

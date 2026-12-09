@@ -5,14 +5,14 @@ import pytest
 
 from contracts.common import Rejected
 from contracts.data import InputSpec
-from contracts.formulas import FormulaUse, Reference
+from contracts.formulas import FormulaUse, Output, Reference
 from factors import FormulaService, initialize_tables
-from factors.samples import SAMPLES
+from factors.builtin_formulas import BUILTIN_FORMULAS
 from storage.database import WorkbenchDatabase
 from tests.market_fake import configure_batches
 from tests.memory_uow import MemoryUnitOfWork
 
-BREAKOUT = next(d for d in SAMPLES if d.formula_id == "builtin-volume-breakout")
+BREAKOUT = next(d for d in BUILTIN_FORMULAS if d.formula_id == "builtin-volume-breakout")
 
 
 class ReferencesView:
@@ -66,6 +66,20 @@ def test_current_definition_cannot_break_saved_graph_or_change_old_run(disk_libr
     assert reopened.get_snapshot(old.snapshot_id).definition == current
     assert reopened.get_snapshot(new.snapshot_id).definition == changed
     assert old.snapshot_id != new.snapshot_id
+
+
+def test_referenced_filter_only_formula_cannot_change_to_named_output(library):
+    original = library.get_formula("builtin-exclude-board")
+    use = FormulaUse(
+        original.formula_id, (), {p.name: p.default for p in original.parameters}, InputSpec("day", "none", False, 1)
+    )
+    library.references_view.saved = (Reference("graph", "revision", "node", "candidate", use),)
+    updated = replace(original, name="更新标题")
+    assert library.save_formula(updated).definition == updated
+    with pytest.raises(Rejected) as caught:
+        library.save_formula(replace(updated, text="指标:1;", outputs=(Output("指标", "number"),)))
+    assert caught.value.problem.code == "reference_conflict"
+    assert library.get_formula(original.formula_id) == updated
 
 
 def test_preset_edit_and_delete_never_change_copied_use(library):
@@ -126,6 +140,20 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(library):
     reply = client.post(prefix + "/trial", json=trial)
     assert reply.status_code == 200, reply.text
     assert (reply.json()["outputs"]["放量突破"], reply.json()["inputs"]) == (1, [])
+    assert reply.json()["matched"] is None
+    board = library.get_formula("builtin-exclude-board")
+    condition_use = FormulaUse(board.formula_id, (), {p.name: p.default for p in board.parameters}, use.inputs)
+    for code, matched in (("600000", True), ("688001", False)):
+        reply = client.post(
+            prefix + "/trial",
+            json={
+                "definition": TypeAdapter(Definition).dump_python(board, mode="json"),
+                "use": TypeAdapter(FormulaUse).dump_python(condition_use, mode="json"),
+                "subject": {"market": "SH", "code": code},
+            },
+        )
+        assert reply.status_code == 200, reply.text
+        assert (reply.json()["matched"], reply.json()["outputs"], reply.json()["inputs"]) == (matched, {}, [])
     assert client.get(prefix + "/builtin-volume-breakout").json()["text"] == BREAKOUT.text
     assert client.post(prefix + "/builtin-volume-breakout/archive").json()["archived"] is True
     with library.uow.read() as tx:

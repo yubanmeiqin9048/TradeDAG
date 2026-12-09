@@ -22,8 +22,8 @@ from contracts.formulas import (
 from contracts.runtime import UnitOfWork
 from management.forms import Preset
 
-from .engine import evaluate
-from .samples import SAMPLES
+from .builtin_formulas import BUILTIN_FORMULAS
+from .engine import evaluate, matches
 from .validation import dependencies, select, validate_definition, validate_parameters
 
 DEFINITION = TypeAdapter(Definition)
@@ -36,7 +36,7 @@ def _affected_entries(refs: tuple[Reference, ...]) -> tuple[EntryImpact, ...]:
 
 def initialize_tables(tx: Connection) -> None:
     """
-    在新库的初始化事务内创建公式表，写入 SAMPLES 中全部可编辑公式；不提交事务。
+    在新库的初始化事务内创建公式表并写入内置公式；不提交事务。
     """
     tx.execute("CREATE TABLE formula_definition(id TEXT PRIMARY KEY, body BLOB NOT NULL)")
     tx.execute("CREATE TABLE formula_snapshot(id TEXT PRIMARY KEY, run_id TEXT NOT NULL, body BLOB NOT NULL)")
@@ -44,7 +44,8 @@ def initialize_tables(tx: Connection) -> None:
         "CREATE TABLE formula_preset(formula_id TEXT REFERENCES formula_definition(id), id TEXT, body BLOB NOT NULL, PRIMARY KEY(formula_id,id))"
     )
     tx.executemany(
-        "INSERT INTO formula_definition VALUES(?,?)", ((d.formula_id, DEFINITION.dump_json(d)) for d in SAMPLES)
+        "INSERT INTO formula_definition VALUES(?,?)",
+        ((d.formula_id, DEFINITION.dump_json(d)) for d in BUILTIN_FORMULAS),
     )
 
 
@@ -77,6 +78,7 @@ class FormulaService:
     """
 
     evaluate = staticmethod(evaluate)
+    matches = staticmethod(matches)
 
     def __init__(self, uow: UnitOfWork, references: References):
         self.uow = uow
@@ -138,7 +140,7 @@ class FormulaService:
                     try:
                         _validate(definition, ref.use, ref.context)
                         for output in select(definition, ref.use):
-                            if old_types.get(output) != new_types[output]:
+                            if output is not None and old_types.get(output) != new_types[output]:
                                 raise Rejected(
                                     Problem(
                                         "invalid",

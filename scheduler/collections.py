@@ -79,7 +79,10 @@ def _test(c: Comparison, value: float) -> bool:
 
 
 def evaluate_conditions(
-    c: FilterNode, rows: tuple[Member, ...], snapshots: dict[str, FormulaSnapshot]
+    c: FilterNode,
+    rows: tuple[Member, ...],
+    snapshots: dict[str, FormulaSnapshot],
+    matched: dict[tuple[Subject, str], bool],
 ) -> tuple[Member, ...]:
     """
     判断全部条件再合取或析取；不可计算不是条件为假。
@@ -94,9 +97,12 @@ def evaluate_conditions(
         for item, snapshot_id in bindings:
             if isinstance(item, FormulaCondition):
                 assert snapshot_id is not None
-                values = m.outputs[snapshot_id]
-                matches = [_test(item.comparisons[name], values[name]) for name in item.use.outputs]
-                checks.append(all(matches) if item.combine == "all" else any(matches))
+                if item.use.outputs:
+                    values = m.outputs[snapshot_id]
+                    matches = [_test(item.comparisons[name], values[name]) for name in item.use.outputs]
+                    checks.append(all(matches) if item.combine == "all" else any(matches))
+                else:
+                    checks.append(matched[m.subject, snapshot_id])
             else:
                 value = m.rank if item.value == "rank" else m.score
                 # 图校验保证路径上已有可用的排名或评分。

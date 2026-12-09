@@ -159,6 +159,103 @@ it("支持分类筛选、按输出/参数搜索，以及内置公式只读查阅
   expect(screen.getAllByText("未保存").length).toBeGreaterThanOrEqual(1);
 });
 
+const boardFilter: Definition = {
+  formula_id: "builtin-exclude-board",
+  name: "基础筛选 · 板块排除",
+  text: "科创板:=CODELIKE('688');\nNOT(科创板 AND STAR=1);",
+  parameters: [{ name: "STAR", kind: "integer", default: 1, minimum: 0, maximum: 1 }],
+  outputs: [],
+  archived: false,
+};
+
+it("仅筛选内置公式可只读试算，按是否通过展示结果和输入依据", async () => {
+  vi.spyOn(api, "formulas").mockResolvedValue(page([boardFilter]));
+  vi.spyOn(api, "presets").mockResolvedValue(page([]));
+  vi.spyOn(api, "references").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  const trial = vi.spyOn(api, "trialFormula").mockImplementation(async ({ use, subject }) => ({
+    outputs: {},
+    matched: "code" in subject && subject.code === "600000",
+    use,
+    inputs: [{ input_id: "facts", source: "行情甲", trading_date: "2026-11-20", received_at: NOW, source_time: null }],
+  }));
+
+  render(<FormulasPage />);
+  expect(await screen.findByRole("heading", { name: boardFilter.name })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /板块排除.*仅筛选/ })).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "公式文本" })).toHaveAttribute("readonly");
+  expect(screen.queryByRole("toolbar", { name: "试算输出选择" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/公式至少需要一个输出/)).not.toBeInTheDocument();
+
+  const code = screen.getByLabelText("试算证券代码");
+  fireEvent.change(code, { target: { value: "688001" } });
+  fireEvent.click(screen.getByRole("button", { name: "试算" }));
+  expect(await screen.findByText("不通过")).toBeInTheDocument();
+  expect(screen.getByText("来源 行情甲 2026-11-20")).toBeInTheDocument();
+  expect(trial).toHaveBeenLastCalledWith({
+    definition: boardFilter,
+    use: {
+      formula_id: boardFilter.formula_id,
+      outputs: [],
+      parameters: { STAR: 1 },
+      inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+    },
+    subject: { market: "SH", code: "688001" },
+  });
+
+  fireEvent.change(code, { target: { value: "600000" } });
+  fireEvent.keyDown(window, { key: "Enter", ctrlKey: true });
+  expect(await screen.findByText("通过", { exact: true })).toBeInTheDocument();
+  expect(screen.queryByText("不通过")).not.toBeInTheDocument();
+});
+
+it("复制后的仅筛选公式保持无命名输出，可编辑、校验和保存", async () => {
+  let custom: Definition | undefined;
+  vi.spyOn(api, "formulas").mockImplementation(async () => page(custom ? [boardFilter, custom] : [boardFilter]));
+  vi.spyOn(api, "presets").mockResolvedValue(page([]));
+  vi.spyOn(api, "references").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  const validate = vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true });
+  const save = vi.spyOn(api, "saveFormula").mockImplementation(async (draft) => {
+    custom = draft;
+    return { definition: draft, affected_entries: [] };
+  });
+
+  render(<FormulasPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "复制为新公式" }));
+  const editor = screen.getByRole("textbox", { name: "公式文本" });
+  const filterMode = screen.getByRole("checkbox", { name: "仅筛选" });
+  const saveButton = screen.getByRole("button", { name: "保存公式" });
+  expect(editor).not.toHaveAttribute("readonly");
+  expect(filterMode).toBeChecked();
+  expect(saveButton).toBeEnabled();
+
+  // 未命名表达式仍可作为旧式命名输出使用；切回仅筛选时不生成「结果」。
+  fireEvent.click(filterMode);
+  expect(within(screen.getByRole("toolbar", { name: "试算输出选择" })).getByRole("button", { name: /结果/ })).toBeInTheDocument();
+  fireEvent.click(filterMode);
+  expect(screen.queryByRole("toolbar", { name: "试算输出选择" })).not.toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText("试算证券代码"), { target: { value: "600000" } });
+  for (const text of ["条件:=1;", "条件:1; 0;", "1; 0;", "1; 条件:=0;"]) {
+    fireEvent.change(editor, { target: { value: text } });
+    expect(saveButton).toBeDisabled();
+    expect(screen.getByRole("button", { name: "校验" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "试算" })).toBeDisabled();
+  }
+
+  const text = `${boardFilter.text.slice(0, -1)} AND NOT(CODELIKE('30'));`;
+  fireEvent.change(editor, { target: { value: text } });
+  const expected = { name: `${boardFilter.name} 副本`, text, outputs: [], parameters: boardFilter.parameters };
+  fireEvent.click(screen.getByRole("button", { name: "校验" }));
+  await waitFor(() => expect(validate).toHaveBeenCalledWith(expect.objectContaining(expected)));
+  fireEvent.click(saveButton);
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining(expected)));
+  expect(save.mock.calls[0][0].formula_id).not.toBe(boardFilter.formula_id);
+  expect(await screen.findByRole("button", { name: /板块排除 副本.*仅筛选/ })).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "仅筛选" })).toBeChecked();
+});
+
 it("未保存切换时通过 ConfirmDialog 拦截，归档通过更多菜单与 ConfirmDialog 执行（不使用 window.confirm）", async () => {
   let alpha: Definition = {
     formula_id: "f-alpha",

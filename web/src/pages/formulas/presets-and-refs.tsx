@@ -431,7 +431,7 @@ export function ReferencesCard({ formulaId }: { formulaId: string }) {
                     {r.context === "candidate" ? "候选" : "持仓"}
                   </Badge>
                   <span className="font-mono">
-                    {r.use.outputs.join("、")} · {PERIOD[r.use.inputs.period]}
+                    {r.use.outputs.join("、") || "仅筛选"} · {PERIOD[r.use.inputs.period]}
                   </span>
                 </div>
               </li>

@@ -99,8 +99,24 @@ def test_each_selected_output_requires_its_own_valid_comparison(comparisons):
     assert (caught.value.problem.node_id, caught.value.problem.field) == ("filter", "comparisons")
 
 
-def test_sort_term_cannot_implicitly_choose_one_of_multiple_outputs():
-    config = SortNode("sort", "single", (SortTerm(replace(VALUE, outputs=("甲", "乙")), "descending", 1),))
+def test_filter_only_formula_uses_no_comparisons():
+    use = replace(VALUE, outputs=())
+    condition = FormulaCondition(use, {}, "all")
+    config = FilterNode("filter", (condition,), "all")
+    graph = Graph(
+        (Node("src", 0, 0, True, SRC), Node("filter", 0, 0, True, config)), (Edge("e", "src", "filter", "data"),)
+    )
+    analyze(graph)
+    for bad in (replace(condition, comparisons={"允许": Comparison("eq", 1)}), replace(condition, combine="any")):
+        node = replace(graph.nodes[1], config=replace(config, conditions=(bad,)))
+        with pytest.raises(Rejected) as caught:
+            analyze(replace(graph, nodes=(graph.nodes[0], node)))
+        assert caught.value.problem.node_id == "filter"
+
+
+@pytest.mark.parametrize("outputs", [(), ("甲", "乙")])
+def test_sort_term_requires_exactly_one_output(outputs):
+    config = SortNode("sort", "single", (SortTerm(replace(VALUE, outputs=outputs), "descending", 1),))
     graph = Graph((Node("src", 0, 0, True, SRC), Node("sort", 0, 0, True, config)), (Edge("e", "src", "sort", "data"),))
     with pytest.raises(Rejected) as caught:
         analyze(graph)

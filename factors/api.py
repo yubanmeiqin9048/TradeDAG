@@ -81,11 +81,11 @@ def trial_formula(
                     current.last if current else None,
                     need_held_days="held_days" in deps.position_fields,
                 )
-        result = service.evaluate(
-            FormulaSnapshot("", "", trial.definition, use), FormulaInputs(subject, history, current, position, facts)
-        )
+        snapshot = FormulaSnapshot("", "", trial.definition, use)
+        inputs = FormulaInputs(subject, history, current, position, facts)
         return TrialValue(
-            outputs=result,
+            outputs=service.evaluate(snapshot, inputs) if use.outputs else {},
+            matched=None if use.outputs else service.matches(snapshot, inputs),
             use=use,
             inputs=tuple(data.stamp for data in (history, current, facts) if data is not None)
             + ((facts.finance_stamp,) if facts and facts.finance_stamp else ()),

@@ -1,5 +1,5 @@
 """
-工作台初始化时写入公式库的可编辑通达信公式，统一由 _formula 定义。
+工作台初始化时写入公式库的内置通达信公式。
 基础筛选、行情技术、形态信号与持仓条件均在公式文本中表达，阈值和输出组合由工作流选用。
 """
 
@@ -27,21 +27,20 @@ def _formula(
     )
 
 
-SAMPLES = (
+BUILTIN_FORMULAS = (
     _formula(
         "builtin-exclude-board",
         "基础筛选 · 板块排除",
-        "{仅用于项目标的范围内的沪深 A 股；参数 1 排除、0 保留。}\n"
+        "{仅用于项目标的范围内的沪深 A 股；参数 1 排除、0 保留，末尾条件为真时保留。}\n"
         "主板:=CODELIKE('60') OR CODELIKE('00');\n创业板:=CODELIKE('30');\n科创板:=CODELIKE('688');\n"
-        "允许:NOT((主板 AND MAIN=1) OR (创业板 AND GEM=1) OR (科创板 AND STAR=1));",
-        signals=("允许",),
+        "NOT((主板 AND MAIN=1) OR (创业板 AND GEM=1) OR (科创板 AND STAR=1));",
         parameters=tuple(Parameter(n, "integer", d, 0, 1) for n, d in (("MAIN", 0), ("GEM", 0), ("STAR", 1))),
     ),
     _formula(
         "builtin-exclude-st",
         "基础筛选 · 排除 ST 与退市",
-        "允许:NOT(NAMELIKE('ST') OR NAMELIKE('*ST') OR NAMELIKE('SST') OR NAMELIKE('S*ST') OR NAMEINCLUDE('退'));",
-        signals=("允许",),
+        "{按证券名称筛选，末尾条件为真时保留。}\n"
+        "NOT(NAMELIKE('ST') OR NAMELIKE('*ST') OR NAMELIKE('SST') OR NAMELIKE('S*ST') OR NAMEINCLUDE('退'));",
     ),
     _formula(
         "builtin-range",
@@ -54,7 +53,8 @@ SAMPLES = (
     _formula(
         "builtin-not-limit-up",
         "基础筛选 · 未涨停",
-        "{距涨停按昨收计算百分点，等于 BUFFER 时不通过；当日涨停价未知时不可计算。}\n"
+        "{距涨停按昨收计算百分点；「允许」要求距离严格大于 BUFFER，等于 BUFFER 时不通过。"
+        "当日涨停价未知时不可计算。}\n"
         "距涨停:(DYNAINFO(26)-DYNAINFO(7))/DYNAINFO(3)*100;\n"
         "允许:DYNAINFO(7)<DYNAINFO(26)-DYNAINFO(3)*BUFFER/100;",
         ("距涨停",),
@@ -86,8 +86,8 @@ SAMPLES = (
     ),
     _formula(
         "builtin-previous-volume-ratio",
-        "行情技术 · 前 N 周期量比",
-        "{前一根成交量除以更早 N 根的均量，均量不含前一根及末根；至少需要 N+2 根 K 线。}\n"
+        "行情技术 · 前一根成交量倍数",
+        "{量比为前一根成交量除以更早 N 根均量，不是盘中分时量比。均量不含前一根及末根，至少需要 N+2 根 K 线。}\n"
         "{前一根相对输入窗口而言，日线盘中不含进行中 K 线时会再跳过最近一个已完成交易日。}\n"
         "量比:REF(V,1)/REF(MA(V,N),2);",
         ("量比",),
@@ -119,7 +119,8 @@ SAMPLES = (
     _formula(
         "builtin-macd-cross",
         "行情技术 · MACD 金叉与死叉",
-        "{交叉窗口含末根；零轴上金叉要求发生当根 DIF>0。递推使用使用处固定窗口。}\n"
+        "{金叉、死叉表示最近 WITHIN 根 K 线内至少发生一次交叉（含末根）；WITHIN=1 时只检查末根。}\n"
+        "{零轴上金叉要求交叉当根 DIF>0；递推使用所选历史窗口。}\n"
         "DIF:EMA(C,SHORT)-EMA(C,LONG);\nDEA:EMA(DIF,SIGNAL);\n柱值:2*(DIF-DEA);\n"
         "金叉:COUNT(CROSS(DIF,DEA),WITHIN)>0;\n死叉:COUNT(CROSS(DEA,DIF),WITHIN)>0;\n"
         "零轴上金叉:COUNT(CROSS(DIF,DEA) AND DIF>0,WITHIN)>0;",
@@ -130,7 +131,8 @@ SAMPLES = (
     _formula(
         "builtin-kdj",
         "行情技术 · KDJ",
-        "{N 根最高最低相等时 RSV=50；交叉窗口含末根，K/D/J 可分别筛选或排序。}\n"
+        "{N 根最高最低相等时 RSV=50；K/D/J 可分别筛选或排序。}\n"
+        "{金叉、死叉表示最近 WITHIN 根 K 线内至少发生一次交叉（含末根）；WITHIN=1 时只检查末根。}\n"
         "低点:=LLV(L,N);\n价差:=HHV(H,N)-低点;\nRSV:=IF(价差=0,50,(C-低点)/价差*100);\n"
         "K:SMA(RSV,3,1);\nD:SMA(K,3,1);\nJ:3*K-2*D;\n"
         "金叉:COUNT(CROSS(K,D),WITHIN)>0;\n死叉:COUNT(CROSS(D,K),WITHIN)>0;",
@@ -177,8 +179,9 @@ SAMPLES = (
     ),
     _formula(
         "builtin-position-held-days",
-        "持仓条件 · 持有天数",
-        "{仅持仓上下文；买入当天为 0，按最早剩余批次计算交易日数。需要到点检查时设置工作流调度。}\n"
+        "持仓条件 · 持有交易日数",
+        "{仅持仓上下文；「天数」按交易日计，不是自然日。按最早剩余批次计算，买入当天为 0。"
+        "需要到点检查时设置工作流调度。}\n"
         "天数:持有交易日数;\n达标:天数>=N;",
         ("天数",),
         ("达标",),

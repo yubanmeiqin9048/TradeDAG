@@ -14,8 +14,8 @@ from contracts.common import PositionKey, Rejected
 from contracts.data import InputSpec, MarketData, Quote, SecurityFacts
 from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
 from contracts.workflows import Comparison, Condition, FilterNode, FormulaCondition, Member
-from factors.engine import evaluate
-from factors.samples import SAMPLES
+from factors.builtin_formulas import BUILTIN_FORMULAS
+from factors.engine import evaluate, matches
 from factors.service import FormulaService, initialize_tables
 from factors.validation import dependencies, select, validate_definition
 from management.forms import Preset, Trial
@@ -28,10 +28,10 @@ from tests.market_fake import configure_batches
 from tests.test_formula_engine import NOW, SECURITY, STAMP, expression, fixture
 from tests.test_formula_store import ReferencesView
 
-CATALOG = {d.formula_id.removeprefix("builtin-"): d for d in SAMPLES}
+CATALOG = {d.formula_id.removeprefix("builtin-"): d for d in BUILTIN_FORMULAS}
 
 
-def prepared(key: str, output: str):
+def prepared(key: str, output: str | None):
     definition = CATALOG[key]
     snapshot, inputs = fixture(definition, output, 100, volume=40000)
     history = replace(inputs.history, bars=tuple(replace(b, high=D(12)) for b in inputs.history.bars))
@@ -46,17 +46,18 @@ def prepared(key: str, output: str):
 
 
 @pytest.mark.parametrize("definition", CATALOG.values(), ids=lambda d: d.formula_id)
-def test_every_builtin_output_compiles_and_evaluates(definition):
+def test_every_builtin_formula_compiles_and_evaluates(definition):
     validate_definition(definition)
+    key = definition.formula_id.removeprefix("builtin-")
+    if not definition.outputs:
+        matches(*prepared(key, None))
     for output in definition.outputs:
-        evaluate(*prepared(definition.formula_id.removeprefix("builtin-"), output.name))
+        evaluate(*prepared(key, output.name))
 
 
 @pytest.mark.parametrize(
     "key,output,expected",
     [
-        ("exclude-board", "允许", 1),
-        ("exclude-st", "允许", 1),
         ("range", "总市值", 2.4),
         ("range", "流通市值", 1.2),
         ("range", "涨幅", 20),
@@ -87,12 +88,24 @@ def test_numeric_units_and_indicators(key, output, expected):
     assert next(iter(evaluate(*prepared(key, output)).values())) == pytest.approx(expected)
 
 
+@pytest.mark.parametrize("key", ["macd-cross", "kdj"])
+@pytest.mark.parametrize("output,close", [("金叉", 12), ("死叉", 8)])
+def test_cross_signal_looks_back_within_selected_bars(key, output, close):
+    snapshot, inputs = prepared(key, output)
+    bars = inputs.history.bars
+    bars = (*bars[:-2], replace(bars[-2], close=D(close)), replace(bars[-1], close=D(close)))
+    inputs = replace(inputs, history=replace(inputs.history, bars=bars))
+    assert evaluate(snapshot, inputs) == {output: 0}
+    use = replace(snapshot.use, parameters={**snapshot.use.parameters, "WITHIN": 2})
+    assert evaluate(replace(snapshot, use=use), inputs) == {output: 1}
+
+
 def _conditions(
     snapshot: FormulaSnapshot, inputs: FormulaInputs, conditions: tuple[Condition, ...]
 ) -> tuple[bool, ...]:
     member = Member(inputs.subject, (), {snapshot.snapshot_id: evaluate(snapshot, inputs)}, (), None, None, None, None)
     config = FilterNode("filter", conditions, "all")
-    return evaluate_conditions(config, (member,), {dump(snapshot.use): snapshot})[0].conditions
+    return evaluate_conditions(config, (member,), {dump(snapshot.use): snapshot}, {})[0].conditions
 
 
 @pytest.mark.parametrize(
@@ -324,26 +337,77 @@ def test_zero_volume_flat_prices_and_signal_boundaries():
 
 
 @pytest.mark.parametrize(
-    "name,allowed", [("ST样本", 0), ("*ST样本", 0), ("SST样本", 0), ("S*ST样本", 0), ("国华退", 0), ("普通股", 1)]
+    "name,allowed",
+    [
+        ("ST样本", False),
+        ("*ST样本", False),
+        ("SST样本", False),
+        ("S*ST样本", False),
+        ("国华退", False),
+        ("普通股", True),
+    ],
 )
-def test_name_filters_use_literal_prefix_and_substring(name, allowed):
-    snapshot, inputs = prepared("exclude-st", "允许")
-    assert next(iter(evaluate(snapshot, replace(inputs, facts=replace(inputs.facts, name=name))).values())) == allowed
+def test_name_filter_excludes_st_and_delisting_without_outputs(name, allowed):
+    snapshot, inputs = prepared("exclude-st", None)
+    assert snapshot.definition.outputs == ()
+    assert matches(snapshot, replace(inputs, facts=replace(inputs.facts, name=name))) is allowed
+
+
+def test_name_filter_reports_missing_name_instead_of_excluding():
+    snapshot, inputs = prepared("exclude-st", None)
     with pytest.raises(Rejected) as caught:
-        evaluate(snapshot, replace(inputs, facts=replace(inputs.facts, name=None)))
-    assert caught.value.problem.field == "name"
+        matches(snapshot, replace(inputs, facts=replace(inputs.facts, name=None)))
+    assert (caught.value.problem.code, caught.value.problem.field) == ("missing_input", "name")
 
 
-@pytest.mark.parametrize("code,allowed", [("688001", 0), ("300001", 1), ("301001", 1), ("600001", 1), ("000001", 1)])
-def test_board_filter_uses_security_code_without_market_reads(code, allowed):
-    snapshot, inputs = prepared("exclude-board", "允许")
+@pytest.mark.parametrize(
+    "code,changes,allowed",
+    [
+        ("688001", {}, False),
+        ("688001", {"STAR": 0}, True),
+        ("300001", {}, True),
+        ("301001", {"GEM": 1}, False),
+        ("600001", {}, True),
+        ("600001", {"MAIN": 1}, False),
+        ("000001", {"MAIN": 1}, False),
+    ],
+)
+def test_board_filter_uses_security_code_without_outputs_or_market_reads(code, changes, allowed):
+    snapshot, _ = prepared("exclude-board", None)
+    assert snapshot.definition.outputs == ()
+    snapshot = replace(snapshot, use=replace(snapshot.use, parameters={**snapshot.use.parameters, **changes}))
     security = replace(SECURITY, market="SH" if code.startswith("6") else "SZ", code=code)
-    assert (
-        next(
-            iter(evaluate(snapshot, replace(inputs, subject=security, current=None, history=None, facts=None)).values())
-        )
-        == allowed
+    assert matches(snapshot, FormulaInputs(security, None, None, None)) is allowed
+
+
+def test_board_workflow_filter_returns_checks_without_storing_outputs():
+    snapshot, _ = prepared("exclude-board", None)
+    service = Mock(spec=WorkflowCommands, clock=Mock(), formulas=Mock())
+    service.clock.now.return_value = NOW
+    service.formulas.dependencies.side_effect = lambda definition, use: dependencies(select(definition, use))
+    service.formulas.matches.side_effect = matches
+    service.market = Mock(spec_set=MarketData)
+    service.market.cached_name.return_value = None
+    rows = tuple(
+        Member(security, (), {}, (), None, None, None, None)
+        for security in (SECURITY, replace(SECURITY, market="SH", code="688001"))
     )
+    config = FilterNode("filter", (FormulaCondition(snapshot.use, {}, "all"),), "all")
+    cache = {}
+    for _ in range(2):
+        evidence = Evidence(NOW + timedelta(minutes=1))
+        kept, excluded = calculate(
+            service, "node", config, rows, {dump(snapshot.use): snapshot}, cache, evidence, 5, lambda: None
+        )
+        assert kept.problem is excluded.problem is None
+        assert (kept.conditions, excluded.conditions) == ((True,), (False,))
+        assert kept.outputs == excluded.outputs == {}
+        assert evidence.stamps == {}
+    assert service.formulas.matches.call_count == 2
+    service.formulas.evaluate.assert_not_called()
+    service.market.quote_many.assert_not_called()
+    service.market.facts_many.assert_not_called()
+    service.market.history.assert_not_called()
 
 
 def test_standard_functions_and_constant_capital_semantics():
@@ -374,19 +438,20 @@ def test_selected_output_only_requires_its_own_dependencies():
     snapshot, _ = prepared("range", "现价")
     deps = dependencies(select(snapshot.definition, snapshot.use))
     assert deps.current_fields == ("last",) and not deps.fact_fields and not deps.minimum_bars
-    snapshot, _ = prepared("exclude-st", "允许")
+    snapshot, _ = prepared("exclude-st", None)
     assert dependencies(select(snapshot.definition, snapshot.use)).fact_fields == ("name",)
     snapshot, _ = prepared("turnover-range", "实时换手")
     assert dependencies(select(snapshot.definition, snapshot.use)).minimum_bars == 0
 
 
-@pytest.mark.parametrize("key,output,financial", [("exclude-st", "允许", False), ("turnover-range", "前期均值", True)])
+@pytest.mark.parametrize("key,output,financial", [("exclude-st", None, False), ("turnover-range", "前期均值", True)])
 def test_workflow_collects_selected_name_or_capital_dependencies(key, output, financial):
     snapshot, inputs = prepared(key, output)
     service = Mock(spec=WorkflowCommands, clock=Mock(), formulas=Mock())
     service.clock.now.return_value = NOW
     service.formulas.dependencies.side_effect = lambda d, u: dependencies(select(d, u))
     service.formulas.evaluate.side_effect = evaluate
+    service.formulas.matches.side_effect = matches
     service.market = Mock(spec_set=MarketData)
     configure_batches(service.market)
     service.market.history.return_value = inputs.history
@@ -401,12 +466,14 @@ def test_workflow_collects_selected_name_or_capital_dependencies(key, output, fi
     result = calculate(
         service, "node", config, (member,), {dump(snapshot.use): snapshot}, {}, evidence, 5, lambda: None
     )
-    assert result[0].outputs[snapshot.snapshot_id] == pytest.approx({output: 0.1 if financial else 1})
+    assert result[0].problem is None and result[0].conditions == (True,)
     service.market.quote.assert_not_called()
     if financial:
+        assert result[0].outputs[snapshot.snapshot_id] == pytest.approx({output: 0.1})
         service.market.facts.assert_called_once_with(SECURITY, evidence.deadline, financial=True)
         service.market.history.assert_called_once_with(SECURITY, snapshot.use.inputs, NOW, evidence.deadline)
     else:
+        assert result[0].outputs == {}
         service.market.facts.assert_called_once_with(SECURITY, evidence.deadline)
         service.market.history.assert_not_called()
 
@@ -429,12 +496,12 @@ def test_trial_collects_capital_and_reports_financial_evidence():
     market.history.assert_not_called()
 
 
-def test_initialization_writes_samples_and_reopen_preserves_edits_presets_and_snapshots(tmp_path):
-    db = WorkbenchDatabase.initialize(tmp_path / "db", initialize_tables)
+def test_initialization_installs_builtins_and_reopen_preserves_edits_presets_and_snapshots(tmp_path):
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "db", initialize_tables), synchronous="OFF")
     library = FormulaService(db, ReferencesView())
     assert len(CATALOG) == 23 and len(library.list_formulas()) == 23
-    assert all(definition.formula_id.startswith("builtin-") for definition in SAMPLES)
-    for definition in SAMPLES:
+    assert all(definition.formula_id.startswith("builtin-") for definition in BUILTIN_FORMULAS)
+    for definition in BUILTIN_FORMULAS:
         assert library.get_formula(definition.formula_id) == definition
     changed = replace(CATALOG["rsi"], text="RSI:50;", archived=True)
     library.save_formula(changed)

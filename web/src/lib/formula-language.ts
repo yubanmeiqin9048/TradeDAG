@@ -142,8 +142,10 @@ export interface FormulaAnalysis {
   parameters: string[];
   /** `名称:` 声明的输出名，按声明顺序、大小写无关去重 */
   outputs: string[];
-  /** 存在未命名的表达式语句（单表达式公式） */
+  /** 存在未命名的表达式语句（用于推导旧式单输出） */
   bareExpression: boolean;
+  /** 有且仅有一个末尾未命名表达式，其前只有中间变量声明 */
+  filterExpression: boolean;
   diagnostics: Diagnostic[];
 }
 
@@ -227,8 +229,10 @@ export function analyzeFormula(text: string): FormulaAnalysis {
 
   const outputs = unique(declarations.filter((d) => d.kind === "output").map((d) => d.name));
   const last = statements.at(-1);
+  let bareCount = 0;
   for (const statement of statements) {
     if (statement.named) continue;
+    bareCount += 1;
     if (statement !== last) flag(statement.token, "未命名的表达式只能写在公式末尾");
     else if (outputs.length > 0) flag(statement.token, "已有 名称: 输出时，末尾表达式也要写成 名称:表达式");
   }
@@ -294,7 +298,8 @@ export function analyzeFormula(text: string): FormulaAnalysis {
     declarations,
     parameters,
     outputs,
-    bareExpression: statements.some((statement) => !statement.named),
+    bareExpression: bareCount > 0,
+    filterExpression: outputs.length === 0 && bareCount === 1 && last?.named === false,
     diagnostics,
   };
 }

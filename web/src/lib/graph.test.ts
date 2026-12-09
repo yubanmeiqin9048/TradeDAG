@@ -70,11 +70,35 @@ describe("图本地校验", () => {
         }, combine: "all",
       }],
     });
-    expect(validate(g)).toEqual([]);
+    const formulas = [{ formula_id: "f", outputs: [{ name: "甲", kind: "number" as const }, { name: "乙", kind: "number" as const }] }];
+    expect(validate(g, formulas)).toEqual([]);
     for (const outputs of [[], ["甲", "甲"]]) {
       selection.outputs = outputs;
-      expect(validate(g)).toContainEqual({ message: "须选择公式与输出", field: "use", node_id: "flt" });
+      expect(validate(g, formulas)).toContainEqual({ message: "须选择公式与输出", field: "use", node_id: "flt" });
     }
+  });
+
+  it("仅筛选公式只可作为无需比较与输出组合的筛选条件", () => {
+    const g = chain();
+    const direct = { ...use, formula_id: "direct", outputs: [] };
+    const formulas = [{ formula_id: "direct", outputs: [] }];
+    const condition = { kind: "formula" as const, use: direct, comparisons: {}, combine: "all" as const };
+    g.nodes[2] = node("flt", { kind: "filter", combine: "any", conditions: [condition] });
+    expect(validate(g, formulas)).toEqual([]);
+    g.nodes[2] = node("flt", {
+      kind: "filter", combine: "any", conditions: [{
+        ...condition, combine: "any", comparisons: { o: { operator: "gt", threshold: 0 } },
+      }],
+    });
+    expect(validate(g, formulas)).toEqual([
+      expect.objectContaining({ field: "comparisons", node_id: "flt" }),
+      expect.objectContaining({ field: "combine", node_id: "flt" }),
+    ]);
+    g.nodes[2] = node("flt", { kind: "filter", combine: "any", conditions: [condition] });
+    g.nodes[1] = node("sort", {
+      kind: "sort", method: "single", terms: [{ use: direct, direction: "descending", weight: 1 }],
+    });
+    expect(validate(g, formulas)).toContainEqual({ message: "仅筛选公式不能用于排序", field: "terms", node_id: "sort" });
   });
 
   it("合法链路无问题", () => {

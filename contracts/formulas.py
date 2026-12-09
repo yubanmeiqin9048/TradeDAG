@@ -48,7 +48,7 @@ class Definition:
     name: str
     text: str
     parameters: tuple[Parameter, ...]
-    outputs: tuple[Output, ...]
+    outputs: Annotated[tuple[Output, ...], Field(description="命名输出；为空时以末尾未命名表达式直接作筛选条件")]
     archived: bool = False
 
 
@@ -65,11 +65,11 @@ class SavedFormula:
 @dataclass(frozen=True)
 class FormulaUse:
     """
-    一次公式引用选择多个命名输出，共用实际参数和输入规范；输出顺序用于展示，不表示排序优先级。
+    一次公式引用共用实际参数和输入规范；仅筛选公式不选择命名输出。
     """
 
     formula_id: Annotated[str, Field(description="公式身份")]
-    outputs: Annotated[tuple[str, ...], Field(description="非空且不重复的选定输出名称", min_length=1)]
+    outputs: Annotated[tuple[str, ...], Field(description="不重复的选定输出名称；仅筛选公式为空")]
     parameters: Annotated[dict[str, float], Field(description="所有输出共用的显式实际参数")]
     inputs: Annotated[InputSpec, Field(description="所有输出共用的行情输入规范")]
 
@@ -156,3 +156,4 @@ class Formulas(Protocol):
     def snapshot(self, tx: Connection, run_id: str, use: FormulaUse) -> FormulaSnapshot: ...
     def dependencies(self, definition: Definition, use: FormulaUse) -> Dependencies: ...
     def evaluate(self, snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, float]: ...
+    def matches(self, snapshot: FormulaSnapshot, inputs: FormulaInputs) -> bool: ...

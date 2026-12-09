@@ -2015,7 +2015,10 @@ export interface components {
             text: string;
             /** Parameters */
             parameters: components["schemas"]["Parameter"][];
-            /** Outputs */
+            /**
+             * Outputs
+             * @description 命名输出；为空时以末尾未命名表达式直接作筛选条件
+             */
             outputs: components["schemas"]["Output"][];
             /**
              * Archived
@@ -2339,21 +2342,21 @@ export interface components {
         };
         /**
          * FormulaCondition
-         * @description 同一公式的各个选定输出分别比较，合并为一个条件结果；任一输出不可计算则整个条件不可计算。
+         * @description 命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。
          */
         "FormulaCondition-Input": {
             /** @description 共用参数与输入的公式引用 */
             use: components["schemas"]["FormulaUse-Input"];
             /**
              * Comparisons
-             * @description 输出名到比较规则，名称必须与引用的输出完全一致
+             * @description 输出名到比较规则；仅筛选公式为空
              */
             comparisons: {
                 [key: string]: components["schemas"]["Comparison"];
             };
             /**
              * Combine
-             * @description 所选输出全部或任一满足；独立于节点条件组合
+             * @description 所选输出全部或任一满足；仅筛选公式固定为 all
              * @enum {string}
              */
             combine: "all" | "any";
@@ -2365,21 +2368,21 @@ export interface components {
         };
         /**
          * FormulaCondition
-         * @description 同一公式的各个选定输出分别比较，合并为一个条件结果；任一输出不可计算则整个条件不可计算。
+         * @description 命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。
          */
         "FormulaCondition-Output": {
             /** @description 共用参数与输入的公式引用 */
             use: components["schemas"]["FormulaUse-Output"];
             /**
              * Comparisons
-             * @description 输出名到比较规则，名称必须与引用的输出完全一致
+             * @description 输出名到比较规则；仅筛选公式为空
              */
             comparisons: {
                 [key: string]: components["schemas"]["Comparison"];
             };
             /**
              * Combine
-             * @description 所选输出全部或任一满足；独立于节点条件组合
+             * @description 所选输出全部或任一满足；仅筛选公式固定为 all
              * @enum {string}
              */
             combine: "all" | "any";
@@ -2403,7 +2406,7 @@ export interface components {
         };
         /**
          * FormulaUse
-         * @description 一次公式引用选择多个命名输出，共用实际参数和输入规范；输出顺序用于展示，不表示排序优先级。
+         * @description 一次公式引用共用实际参数和输入规范；仅筛选公式不选择命名输出。
          */
         "FormulaUse-Input": {
             /**
@@ -2413,7 +2416,7 @@ export interface components {
             formula_id: string;
             /**
              * Outputs
-             * @description 非空且不重复的选定输出名称
+             * @description 不重复的选定输出名称；仅筛选公式为空
              */
             outputs: string[];
             /**
@@ -2428,7 +2431,7 @@ export interface components {
         };
         /**
          * FormulaUse
-         * @description 一次公式引用选择多个命名输出，共用实际参数和输入规范；输出顺序用于展示，不表示排序优先级。
+         * @description 一次公式引用共用实际参数和输入规范；仅筛选公式不选择命名输出。
          */
         "FormulaUse-Output": {
             /**
@@ -2438,7 +2441,7 @@ export interface components {
             formula_id: string;
             /**
              * Outputs
-             * @description 非空且不重复的选定输出名称
+             * @description 不重复的选定输出名称；仅筛选公式为空
              */
             outputs: string[];
             /**
@@ -4617,6 +4620,11 @@ export interface components {
              * @description 已固定输入的采集依据
              */
             inputs: components["schemas"]["Stamp"][];
+            /**
+             * Matched
+             * @description 仅筛选公式是否通过；命名输出试算不适用
+             */
+            matched?: boolean | null;
         };
         /**
          * Trigger

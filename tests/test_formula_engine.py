@@ -14,17 +14,17 @@ from contracts.formulas import (
     Output,
     Parameter,
 )
-from factors.engine import evaluate
-from factors.samples import SAMPLES
-from factors.validation import dependencies, select
+from factors.builtin_formulas import BUILTIN_FORMULAS
+from factors.engine import evaluate, matches
+from factors.validation import dependencies, select, validate_definition
 
 SECURITY = Security("SZ", "000001")
 NOW = datetime(2026, 11, 20, 8, tzinfo=UTC)
 STAMP = Stamp("bars", NOW, None, NOW.date(), "固定输入")
-CATALOG = {d.formula_id: d for d in SAMPLES}
+CATALOG = {d.formula_id: d for d in BUILTIN_FORMULAS}
 
 
-def fixture(definition: Definition, output: str, count: int, close: int = 12, volume: int = 30000):
+def fixture(definition: Definition, output: str | None, count: int, close: int = 12, volume: int = 30000):
     spec = InputSpec("1m", "none", False, count)
     # 三个连续交易日的实际盘中分钟，不跨午休生成 K 线。
     starts = [
@@ -47,10 +47,36 @@ def fixture(definition: Definition, output: str, count: int, close: int = 12, vo
         )
         for i, price in enumerate(prices)
     )
-    use = FormulaUse(definition.formula_id, (output,), {p.name: p.default for p in definition.parameters}, spec)
+    use = FormulaUse(
+        definition.formula_id,
+        (output,) if output is not None else (),
+        {p.name: p.default for p in definition.parameters},
+        spec,
+    )
     return FormulaSnapshot("snap", "run", definition, use), FormulaInputs(
         SECURITY, History(SECURITY, spec, STAMP, bars), None, None
     )
+
+
+@pytest.mark.parametrize("text", ["", "中间量:=1;", "允许:1;", "1; 0;"])
+def test_filter_only_formula_requires_a_single_final_expression(text):
+    with pytest.raises(Rejected):
+        validate_definition(Definition("filter", "仅筛选", text, (), ()))
+
+
+def test_filter_only_formula_rejects_non_signal_results_and_named_selection():
+    definition = Definition("filter", "仅筛选", "C;", (), ())
+    snapshot, inputs = fixture(definition, None, 3)
+    with pytest.raises(Rejected, match="必须为 0 或 1") as caught:
+        matches(snapshot, inputs)
+    assert caught.value.problem.output is None
+    with pytest.raises(Rejected, match="不能选择输出"):
+        select(definition, replace(snapshot.use, outputs=("允许",)))
+
+    named = replace(definition, outputs=(Output("现值", "number"),))
+    with pytest.raises(Rejected, match="至少一个"):
+        select(named, snapshot.use)
+    assert evaluate(*fixture(named, "现值", 3)) == {"现值": 12}
 
 
 @pytest.mark.parametrize(("output", "expected"), [("快线", 10.4), ("慢线", 10.1), ("金叉", 1)])

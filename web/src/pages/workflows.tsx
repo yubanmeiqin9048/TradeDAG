@@ -1712,6 +1712,7 @@ function conditionLabel(
   const baseName = def ? (def.name.split(" · ").pop() || def.name) : shortId(cond.use.formula_id, "F-");
   const args = def ? def.parameters.map((p) => cond.use.parameters[p.name] ?? p.default) : [];
   const head = `${baseName}${args.length ? `(${args.join(", ")})` : ""}`;
+  if (cond.use.outputs.length === 0) return `${head} · 条件为真时通过`;
   const multi = (def ? def.outputs.length > 1 : cond.use.outputs.length > 1) || cond.use.outputs.length > 1;
   const rules = cond.use.outputs.map((out) =>
     `${multi ? `${out} ` : ""}${comparisonLabel(cond.comparisons[out])}`,

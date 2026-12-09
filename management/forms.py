@@ -104,6 +104,7 @@ class TrialValue(Form):
     outputs: dict[str, float] = Field(description="选定输出名到双精度计算值；信号只能为零或一")
     use: FormulaUse = Field(description="本次实际输入规范及参数")
     inputs: tuple[Stamp, ...] = Field(description="已固定输入的采集依据")
+    matched: bool | None = Field(default=None, description="仅筛选公式是否通过；命名输出试算不适用")
 
 
 class AllocateLot(Form):

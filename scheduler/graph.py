@@ -153,10 +153,12 @@ def analyze(graph: Graph) -> tuple[Step, ...]:
                     invalid("至少需要一个条件", "conditions", k)
                 for cond in c.conditions:
                     if isinstance(cond, FormulaCondition):
-                        if not cond.use.outputs or len(set(cond.use.outputs)) != len(cond.use.outputs):
-                            invalid("须选择至少一个且不重复的输出", "outputs", k)
+                        if len(set(cond.use.outputs)) != len(cond.use.outputs):
+                            invalid("所选输出不能重复", "outputs", k)
                         if set(cond.comparisons) != set(cond.use.outputs):
                             invalid("每个选定输出必须且只能配置一条比较规则", "comparisons", k)
+                        if not cond.use.outputs and cond.combine != "all":
+                            invalid("仅筛选公式无需组合输出", "combine", k)
                         comparisons = cond.comparisons.values()
                     else:
                         if (cond.value == "score" and not scored) or (cond.value == "rank" and not ranked):

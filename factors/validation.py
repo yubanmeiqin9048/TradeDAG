@@ -29,7 +29,7 @@ class Selection:
 
 def _compile(
     definition: Definition, parameters: dict[str, float]
-) -> tuple[dict[str, Expr], dict[Expr, tuple[str, int, bool]]]:
+) -> tuple[dict[str | None, Expr], dict[Expr, tuple[str, int, bool]]]:
     problem = Problem("invalid", "公式、参数或输出声明不合法", formula_id=definition.formula_id, line=1, column=1)
     if not definition.formula_id.strip() or not definition.name.strip():
         raise Rejected(problem)
@@ -138,9 +138,9 @@ def validate_definition(definition: Definition) -> None:
     _compile(definition, {p.name: p.default for p in definition.parameters})
 
 
-def select(definition: Definition, use: FormulaUse) -> dict[str, Selection]:
+def select(definition: Definition, use: FormulaUse) -> dict[str | None, Selection]:
     """
-    按完整定义和引用复用有界编译计划；返回独立映射，不缓存输入、结果或成员错误。
+    按完整定义和引用复用有界编译计划；None 为仅筛选公式的末尾条件。
     """
     parameters = tuple(sorted(use.parameters.items()))
     return dict(_selected(definition, use.formula_id, use.outputs, parameters, use.inputs))
@@ -153,15 +153,17 @@ def _selected(
     names: tuple[str, ...],
     parameters: tuple[tuple[str, float], ...],
     inputs: InputSpec,
-) -> tuple[tuple[str, Selection], ...]:
+) -> tuple[tuple[str | None, Selection], ...]:
     use = FormulaUse(formula_id, names, dict(parameters), inputs)
     outputs, info = _compile(definition, use.parameters)
-    if not names or len(set(names)) != len(names):
+    if definition.outputs and (not names or len(set(names)) != len(names)):
         raise Rejected(Problem("invalid", "须选择至少一个且不重复的输出", formula_id=use.formula_id, field="outputs"))
-    return tuple((name, _select(definition, use, name, outputs, info)) for name in names)
+    if not definition.outputs and names:
+        raise Rejected(Problem("invalid", "仅筛选公式不能选择输出", formula_id=use.formula_id, field="outputs"))
+    return tuple((name, _select(definition, use, name, outputs, info)) for name in names or (None,))
 
 
-def dependencies(plans: dict[str, Selection]) -> Dependencies:
+def dependencies(plans: dict[str | None, Selection]) -> Dependencies:
     """
     合并已选择输出的字段闭包和最低历史根数，供调用方一次固定输入。
     """
@@ -178,8 +180,8 @@ def dependencies(plans: dict[str, Selection]) -> Dependencies:
 def _select(
     definition: Definition,
     use: FormulaUse,
-    name: str,
-    outputs: dict[str, Expr],
+    name: str | None,
+    outputs: dict[str | None, Expr],
     info: dict[Expr, tuple[str, int, bool]],
 ) -> Selection:
     spec = use.inputs

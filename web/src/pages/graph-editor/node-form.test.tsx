@@ -48,7 +48,102 @@ it("一个条件内各输出分别设置阈值和范围，保留参数及组合�
   expect(JSON.stringify(saved!)).not.toContain('"output":');
 });
 
-it("多项排序仍通过批量追加生成有顺序的单输出项", () => {
+const singleSignal: Catalog["formulas"][number] = {
+  formula_id: "price-cross",
+  name: "均线金叉",
+  text: "现价:C; 金叉:CROSS(C,MA(C,5));",
+  parameters: [],
+  outputs: [{ name: "现价", kind: "number" }, { name: "金叉", kind: "signal" }],
+  archived: false,
+};
+
+it.each([
+  { formula: singleSignal, output: "金叉", operator: "eq", threshold: 1 },
+  {
+    formula: {
+      ...singleSignal,
+      formula_id: "price-cross-both",
+      name: "均线双向信号",
+      text: `${singleSignal.text} 死叉:CROSS(MA(C,5),C);`,
+      outputs: [...singleSignal.outputs, { name: "死叉", kind: "signal" as const }],
+    },
+    output: "现价", operator: "gt", threshold: 0,
+  },
+])("选择 $formula.name 时默认以 $output 判断筛选条件", ({ formula, output, operator, threshold }) => {
+  const initial: NodeConfig = {
+    kind: "filter", combine: "all", conditions: [{
+      kind: "formula", combine: "all",
+      use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 15 } },
+      comparisons: { DIF: { operator: "ge", threshold: 2, upper: null } },
+    }],
+  };
+  let saved: NodeConfig = initial;
+  function Editor() {
+    const [config, setConfig] = useState<NodeConfig>(initial);
+    saved = config;
+    return <NodeForm config={config} catalog={{ ...catalog, formulas: [...catalog.formulas, formula] }} inputs={[]} onChange={setConfig} />;
+  }
+  render(<Editor />);
+  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), formula.name);
+  expect(saved).toEqual({
+    kind: "filter", combine: "all", conditions: [{
+      kind: "formula", combine: "all",
+      use: { ...emptyUse(), formula_id: formula.formula_id, outputs: [output] },
+      comparisons: { [output]: { operator, threshold, upper: null } },
+    }],
+  });
+});
+
+const boardFilter: Catalog["formulas"][number] = {
+  formula_id: "builtin-exclude-board",
+  name: "基础筛选 · 板块排除",
+  text: "科创板:=CODELIKE('688'); NOT(科创板 AND STAR=1);",
+  parameters: [{ name: "STAR", kind: "integer", default: 1, minimum: 0, maximum: 1 }],
+  outputs: [],
+  archived: false,
+};
+
+it("筛选节点选择仅筛选公式时直接判断条件，不配置命名输出或比较", () => {
+  let saved: NodeConfig;
+  const inputs = { ...emptyUse().inputs, window: 60 };
+  function Editor() {
+    const [config, setConfig] = useState<NodeConfig>({
+      kind: "filter", combine: "any", conditions: [{
+        kind: "formula", combine: "any",
+        use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF", "DEA"], parameters: { N: 15 }, inputs },
+        comparisons: {
+          DIF: { operator: "ge", threshold: 0, upper: null },
+          DEA: { operator: "gt", threshold: 2, upper: null },
+        },
+      }],
+    });
+    saved = config;
+    return <NodeForm config={config} catalog={{ ...catalog, formulas: [...catalog.formulas, boardFilter] }} inputs={[]} onChange={setConfig} />;
+  }
+  render(<Editor />);
+  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), /板块排除/);
+  expect(saved!).toEqual({
+    kind: "filter", combine: "any", conditions: [{
+      kind: "formula",
+      use: { formula_id: boardFilter.formula_id, outputs: [], parameters: { STAR: 1 }, inputs },
+      comparisons: {},
+      combine: "all",
+    }],
+  });
+  expect(screen.getByText("末尾未命名表达式为真时通过，无需选择输出或设置比较规则。")).toBeInTheDocument();
+  expect(screen.queryByText("选择输出")).not.toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: /比较符/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("radiogroup", { name: "输出组合" })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("STAR"), { target: { value: "0" } });
+  expect(saved!).toMatchObject({ conditions: [{ use: { outputs: [], parameters: { STAR: 0 } }, comparisons: {}, combine: "all" }] });
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+  expect(screen.getByText("板块排除(0) · 条件为真时通过")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), "MACD");
+  expect(screen.getByLabelText("DIF 阈值")).toHaveValue("0");
+});
+
+it("排序仍默认选择首输出，且可批量追加但不提供仅筛选公式", () => {
   let saved: NodeConfig;
   function Editor() {
     const [config, setConfig] = useState<NodeConfig>({
@@ -58,9 +153,14 @@ it("多项排序仍通过批量追加生成有顺序的单输出项", () => {
       }],
     });
     saved = config;
-    return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
+    return <NodeForm config={config} catalog={{ ...catalog, formulas: [...catalog.formulas, singleSignal, boardFilter] }} inputs={[]} onChange={setConfig} />;
   }
   render(<Editor />);
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "公式" }), { key: "ArrowDown" });
+  expect(screen.queryByRole("option", { name: /板块排除/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("option", { name: singleSignal.name }));
+  expect(saved!).toMatchObject({ terms: [{ use: { formula_id: singleSignal.formula_id, outputs: ["现价"] } }] });
+  selectRadixOption(screen.getByRole("combobox", { name: "公式" }), "MACD");
   fireEvent.click(screen.getByLabelText("DEA"));
   fireEvent.click(screen.getByRole("button", { name: /追加为新排序项/ }));
   expect(saved!.kind === "sort" && saved!.terms.map((term) => term.use.outputs)).toEqual([["DIF"], ["DEA"]]);
@@ -68,7 +168,13 @@ it("多项排序仍通过批量追加生成有顺序的单输出项", () => {
 
 
 it("保存后重开保留各输出规则，切换公式时清除旧规则", () => {
-  const formulas = [...catalog.formulas, { ...catalog.formulas[0], formula_id: "other", name: "另一公式" }];
+  const [numeric] = catalog.formulas;
+  const withSignal: Catalog["formulas"][number] = {
+    ...numeric,
+    text: `${numeric.text} 金叉:1;`,
+    outputs: [...numeric.outputs, { name: "金叉", kind: "signal" }],
+  };
+  const formulas = [withSignal, { ...numeric, formula_id: "other", name: "另一公式" }];
   const initial: NodeConfig = {
     kind: "filter", combine: "all", conditions: [{
       kind: "formula", combine: "any",

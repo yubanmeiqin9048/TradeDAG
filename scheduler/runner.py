@@ -24,7 +24,7 @@ from contracts.workflows import (
     SourceNode,
     TakeNode,
 )
-from scheduler.calculation import BEIJING, Evidence, calculate
+from scheduler.calculation import BEIJING, CalculationCache, Evidence, calculate
 from scheduler.collections import combine, order_key
 from scheduler.commands import WorkflowCommands
 from scheduler.graph import Step
@@ -64,7 +64,7 @@ class Round:
         svc = self.service
         r = self.run
         rows: dict[str, tuple[Member, ...]] = {}
-        cache: dict[tuple, dict[str, float]] = {}
+        cache: CalculationCache = {}
         next_read: dict[str, datetime] = {}
         steps = self.steps
         trades = {s.node.node_id for s in steps if isinstance(s.node.config, (BuyNode, SellNode))}
@@ -270,7 +270,7 @@ class Round:
             raise Rejected(Problem("expired", "本轮输入已过原期限"))
 
     def _execute(
-        self, s: Step, rows: dict[str, tuple[Member, ...]], cache: dict[tuple, dict[str, float]], e: Evidence
+        self, s: Step, rows: dict[str, tuple[Member, ...]], cache: CalculationCache, e: Evidence
     ) -> tuple[Member, ...] | SourceResult:
         svc = self.service
         c = s.node.config

@@ -33,6 +33,7 @@ import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { CopyableId } from "@/components/ui/copy-button";
 import {
   DropdownMenu,
@@ -42,6 +43,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { NumberInput } from "@/components/ui/number-input";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -128,10 +130,10 @@ export function syncOutputs(text: string, current: readonly Out[], remembered: M
   });
 }
 
-function validationReason(d: Definition): string | null {
+function validationReason(d: Definition, outputIssue: string | null): string | null {
   if (!d.name.trim()) return "请先填写公式名称";
   if (!d.text.trim()) return "请先填写公式文本";
-  if (d.outputs.length === 0) return "至少需要一个输出：写成 名称:表达式; 或末尾未命名表达式";
+  if (outputIssue) return outputIssue;
   const names = [...d.parameters.map((p) => p.name), ...d.outputs.map((o) => o.name)].map((n) => n.trim());
   if (names.some((n) => n === "")) return "参数与输出名称不能为空";
   if (new Set(names).size !== names.length) return "参数与输出名称不能重复";
@@ -287,7 +289,7 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
                 <CountBadge value={list.length} />
               </>
             }
-            hint="筛选与排序节点按输出引用"
+            hint="在筛选与排序节点中引用公式"
             aside={
               <div className="flex items-center gap-1.5">
                 <RefreshButton
@@ -430,7 +432,7 @@ export function FormulasPage({ formulaId }: { formulaId?: string } = {}) {
                                   </span>
                                 </>
                               ) : (
-                                "无输出"
+                                "仅筛选"
                               )}
                             </span>
                             {d.parameters.length > 0 && (
@@ -608,7 +610,10 @@ function FormulaDetail({
 }) {
   const builtin = isBuiltin(def);
   const readOnly = !isNew && (builtin || !!def.archived);
-  const [d, setD] = useState<Definition>(def);
+  const [draft, setDraft] = useState(def);
+  const [filterOnly, setFilterOnly] = useState(def.outputs.length === 0);
+  // 保留编辑中的命名输出配置，取消「仅筛选」时仍可沿用原来的输出名和类型。
+  const d = filterOnly && draft.outputs.length > 0 ? { ...draft, outputs: [] } : draft;
   const [validated, setValidated] = useState<string>();
   const [receipt, setReceipt] = useState<{ draft: string; entries: EntryImpact[] }>();
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
@@ -633,23 +638,36 @@ function FormulaDetail({
   const problem = commandError?.problem;
   const textProblem = problem && !problem.parameter && !problem.field ? problem : null;
 
+  const analysis = useMemo(() => analyzeFormula(d.text), [d.text]);
+  const outputIssue = filterOnly && !analysis.filterExpression
+    ? "仅筛选公式须以一个未命名表达式结尾，其前只能使用 := 赋值"
+    : !filterOnly && !d.outputs.some((o) => o.name.trim())
+      ? "至少需要一个输出：写成 名称:表达式; 或末尾未命名表达式"
+      : null;
   const snapshot = JSON.stringify(d);
   const savedDraft = receipt?.draft === snapshot;
   const dirty = !savedDraft && (isNew || snapshot !== JSON.stringify(def));
-  const invalidReason = validationReason(d);
+  const invalidReason = validationReason(d, outputIssue);
   const complete = invalidReason === null;
 
   useEffect(() => {
     onDirtyChange(dirty);
   }, [dirty, onDirtyChange]);
 
-  const analysis = useMemo(() => analyzeFormula(d.text), [d.text]);
   const lineCount = d.text.split("\n").length;
 
-  const set = (patch: Partial<Definition>) => {
-    setD((prev) => ({ ...prev, ...patch }));
+  const resetValidation = () => {
     setValidated(undefined);
     validate.reset();
+  };
+  const set = (patch: Partial<Definition>) => {
+    setDraft((prev) => ({ ...prev, ...patch }));
+    resetValidation();
+  };
+  const setFilterMode = (next: boolean) => {
+    setFilterOnly(next);
+    if (next) resetValidation();
+    else set({ outputs: syncOutputs(d.text, draft.outputs, remembered.current.outs) });
   };
   const setParam = (i: number, patch: Partial<Param>) =>
     set({ parameters: d.parameters.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
@@ -758,16 +776,20 @@ function FormulaDetail({
                   <span>·</span>
                   <span className="font-mono">{d.parameters.length} 个参数</span>
                   <span>·</span>
-                  <span className="font-mono">
-                    {d.outputs.length} 个输出
-                    {d.outputs.length > 0 && (
-                      <span className="ml-1 text-muted-foreground">
-                        （{numberCount > 0 ? `数值 ${numberCount}` : ""}
-                        {numberCount > 0 && signalCount > 0 ? " / " : ""}
-                        {signalCount > 0 ? `信号 ${signalCount}` : ""}）
-                      </span>
-                    )}
-                  </span>
+                  {filterOnly ? (
+                    <span>仅筛选公式</span>
+                  ) : (
+                    <span className="font-mono">
+                      {d.outputs.length} 个输出
+                      {d.outputs.length > 0 && (
+                        <span className="ml-1 text-muted-foreground">
+                          （{numberCount > 0 ? `数值 ${numberCount}` : ""}
+                          {numberCount > 0 && signalCount > 0 ? " / " : ""}
+                          {signalCount > 0 ? `信号 ${signalCount}` : ""}）
+                        </span>
+                      )}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -825,7 +847,7 @@ function FormulaDetail({
                   set({
                     text,
                     parameters: syncParameters(text, d.parameters, remembered.current.params),
-                    outputs: syncOutputs(text, d.outputs, remembered.current.outs),
+                    ...(filterOnly ? {} : { outputs: syncOutputs(text, draft.outputs, remembered.current.outs) }),
                   })
                 }
                 readOnly={readOnly}
@@ -884,12 +906,26 @@ function FormulaDetail({
               <div className="min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <SectionLabel>输出</SectionLabel>
-                    <CountBadge value={d.outputs.length} />
+                    <SectionLabel>{filterOnly ? "筛选条件" : "输出"}</SectionLabel>
+                    {!filterOnly && <CountBadge value={d.outputs.length} />}
                   </div>
-                  <span className="text-2xs text-faint">由文本自动识别</span>
+                  {readOnly ? (
+                    !filterOnly && <span className="text-2xs text-faint">由文本自动识别</span>
+                  ) : (
+                    <Label className="flex cursor-pointer items-center gap-1.5">
+                      <Checkbox
+                        checked={filterOnly}
+                        onCheckedChange={(value) => setFilterMode(value === true)}
+                      />
+                      仅筛选
+                    </Label>
+                  )}
                 </div>
-                {d.outputs.length ? (
+                {filterOnly ? (
+                  <p className="mt-2 text-2xs text-muted-foreground">
+                    末尾未命名表达式须返回 0 或 1；为 1 时通过筛选，不能用于排序。
+                  </p>
+                ) : d.outputs.length ? (
                   <div className="mt-2 overflow-hidden rounded-lg border border-border-soft bg-inset/35">
                     <div className="grid grid-cols-[minmax(90px,1fr)_76px_74px] items-center gap-x-2">
                       <div className="col-span-full grid grid-cols-subgrid border-b border-border-soft bg-overlay/[.03] px-3 py-1.5 text-2xs font-medium text-faint">
@@ -916,7 +952,7 @@ function FormulaDetail({
             </div>
           </Card>
 
-          <TrialCard def={d} presets={presetsList} presetFill={trialPresetFill} trialRef={trialRef} />
+          <TrialCard def={d} outputIssue={outputIssue} presets={presetsList} presetFill={trialPresetFill} trialRef={trialRef} />
 
           {!isNew && (
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -970,7 +1006,8 @@ function FormulaDetail({
                     variant="ghost"
                     disabled={!dirty}
                     onClick={() => {
-                      setD(def);
+                      setDraft(def);
+                      setFilterOnly(def.outputs.length === 0);
                       setValidated(undefined);
                       validate.reset();
                       save.reset();
@@ -1026,8 +1063,8 @@ function FormulaDetail({
               <span className="font-mono text-foreground">{def.formula_id}</span>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-faint">包含输出</span>
-              <span className="font-mono text-foreground">{def.outputs.map((o) => o.name).join("、") || "—"}</span>
+              <span className="text-faint">{def.outputs.length ? "包含输出" : "用途"}</span>
+              <span className="font-mono text-foreground">{def.outputs.map((o) => o.name).join("、") || "仅筛选"}</span>
             </div>
           </div>
         }

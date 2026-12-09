@@ -205,7 +205,7 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
     return result
 
 
-def _validate_inputs(plan: Selection, use: FormulaUse, output: str, inputs: FormulaInputs) -> tuple[Bar, ...]:
+def _validate_inputs(plan: Selection, use: FormulaUse, output: str | None, inputs: FormulaInputs) -> tuple[Bar, ...]:
     root = plan.root
     location = Problem(
         "missing_input",
@@ -267,8 +267,31 @@ def _validate_inputs(plan: Selection, use: FormulaUse, output: str, inputs: Form
 
 def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, float]:
     """
-    一次编译、固定输入并共享中间序列，返回全部所选输出的末值；任一不可计算则拒绝整次引用。
+    固定输入并共享中间序列，返回全部所选输出的末值；任一不可计算则拒绝整次引用。
     """
+    if not snapshot.definition.outputs:
+        raise Rejected(
+            Problem("invalid", "仅筛选公式没有命名输出", formula_id=snapshot.use.formula_id, subject=inputs.subject)
+        )
+    result = _evaluate(snapshot, inputs)
+    assert isinstance(result, dict)
+    return result
+
+
+def matches(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> bool:
+    """
+    仅筛选公式直接用末尾条件判断是否通过，不产生因子输出。
+    """
+    if snapshot.definition.outputs:
+        raise Rejected(
+            Problem("invalid", "命名输出须配置比较规则", formula_id=snapshot.use.formula_id, subject=inputs.subject)
+        )
+    result = _evaluate(snapshot, inputs)
+    assert isinstance(result, bool)
+    return result
+
+
+def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, float] | bool:
     use = snapshot.use
     try:
         plans = select(snapshot.definition, use)
@@ -362,13 +385,13 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, floa
         memo[node] = values
         return values
 
-    values = {}
+    values: dict[str, float] = {}
     kinds = {o.name: o.kind for o in snapshot.definition.outputs}
     for output, plan in plans.items():
         value = series(plan.root)[-1]
         if isinstance(value, Problem):
             raise Rejected(replace(value, output=output))
-        if kinds[output] == "signal" and value not in (0, 1):
+        if (output is None or kinds[output] == "signal") and value not in (0, 1):
             root = plan.root
             raise Rejected(
                 Problem(
@@ -382,5 +405,7 @@ def evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, floa
                     function=root.op,
                 )
             )
+        if output is None:
+            return value == 1
         values[output] = value
     return values

@@ -1,8 +1,9 @@
 /**
  * 工作流图草稿与本地校验。规则与 scheduler/graph.py 的 analyze 一致，用于保存前在画布上就地提示；
  * 后端仍是最终裁决，校验或保存返回的 Problem 按 node_id / edge_id 定位回画布。
- * 与后端不同：收集全部问题而不是在第一处停止；另加“须选择公式与输出”的前端检查。
+ * 与后端不同：收集全部问题而不是在第一处停止；目录可用时校验公式的适用范围与输出选择。
  */
+import type { Definition } from "@/api/resources";
 import type { components } from "@/api/schema";
 
 type S = components["schemas"];
@@ -199,17 +200,32 @@ const decimal = (v: unknown): number | null => {
   const n = Number(v);
   return Number.isFinite(n) ? n : NaN;
 };
-const useMissing = (u: FormulaUse) => {
-  const outputs = u.outputs;
-  return (
-    !u.formula_id.trim() ||
-    !outputs.length ||
-    outputs.some((o) => !o.trim()) ||
-    new Set(outputs).size !== outputs.length
-  );
-};
+type FormulaCatalogEntry = Pick<Definition, "formula_id" | "outputs">;
 
-function configIssues(n: DraftNode, prev: Step, out: Issue[]) {
+function formulaUseIssue(
+  use: FormulaUse,
+  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
+  kind: "filter" | "sort",
+): string | null {
+  if (!use.formula_id.trim()) return kind === "filter" ? "须选择公式" : "须选择公式与输出";
+  const outputCount = formulas.get(use.formula_id)?.outputs.length;
+  if (outputCount === 0) {
+    if (kind === "sort") return "仅筛选公式不能用于排序";
+    if (use.outputs.length > 0) return "仅筛选公式不选择命名输出";
+  }
+  // 未加载到定义时，仅判断引用结构；由后端确认空输出是否适用于所选公式。
+  const outputsRequired = kind === "sort" || (outputCount ?? 0) > 0;
+  if (
+    (outputsRequired && use.outputs.length === 0) ||
+    use.outputs.some((name) => !name.trim()) ||
+    new Set(use.outputs).size !== use.outputs.length
+  ) {
+    return "须选择公式与输出";
+  }
+  return null;
+}
+
+function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: ReadonlyMap<string, FormulaCatalogEntry>) {
   const c = n.config;
   const at = (message: string, field: string) =>
     out.push({ message, field, node_id: n.node_id });
@@ -221,10 +237,14 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[]) {
           at("须有本路径可用的排序依据", "value");
         }
       } else {
-        if (useMissing(cond.use)) at("须选择公式与输出", "use");
+        const useIssue = formulaUseIssue(cond.use, formulas, "filter");
+        if (useIssue) at(useIssue, "use");
         const names = Object.keys(cond.comparisons);
         if (names.length !== cond.use.outputs.length || names.some((name) => !cond.use.outputs.includes(name))) {
           at("每个选定输出必须且只能配置一条比较规则", "comparisons");
+        }
+        if (!useIssue && cond.use.outputs.length === 0 && cond.combine !== "all") {
+          at("仅筛选公式无需组合输出", "combine");
         }
       }
       const comparisons = cond.kind === "formula" ? Object.values(cond.comparisons) : [cond.comparison];
@@ -249,7 +269,9 @@ function configIssues(n: DraftNode, prev: Step, out: Issue[]) {
     ) {
       at("排序项、方向或权重无效", "terms");
     }
-    if (c.terms.some((t) => useMissing(t.use))) at("须选择公式与输出", "terms");
+    for (const useIssue of new Set(c.terms.map((t) => formulaUseIssue(t.use, formulas, "sort")))) {
+      if (useIssue) at(useIssue, "terms");
+    }
     if (c.terms.some((t) => t.use.outputs.length > 1)) at("每个排序项须选择一个输出", "terms");
   } else if (c.kind === "take") {
     if (!Number.isInteger(c.count) || c.count < 0)
@@ -316,8 +338,9 @@ function hasTradingSlot(start: string, end: string, interval: number) {
 }
 
 /** 返回全部问题；空数组表示本地校验通过。 */
-export function validate(g: Graph): Issue[] {
+export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []): Issue[] {
   const out: Issue[] = [];
+  const byFormula = new Map(formulas.map((formula) => [formula.formula_id, formula]));
 
   const nodes = new Map<string, DraftNode>();
   for (const n of g.nodes) {
@@ -459,7 +482,7 @@ export function validate(g: Graph): Issue[] {
       if (ins.length !== 1) at("节点须有且仅有一个输入", "edges");
       const prev = ins.length ? steps.get(ins[0])! : step;
       step = { ...prev };
-      configIssues(n, prev, out);
+      configIssues(n, prev, out, byFormula);
       if (c.kind === "sort")
         step = { ...step, ranked: true, scored: c.method !== "lexicographic" };
     }

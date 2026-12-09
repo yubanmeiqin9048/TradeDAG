@@ -119,7 +119,7 @@ class _Parser:
         self.tokens = _tokens(definition.text)
         self.index = 0
         self.names: dict[str, Expr] = {}
-        self.outputs: dict[str, Expr] = {}
+        self.outputs: dict[str | None, Expr] = {}
         self.output: str | None = None
 
     @property
@@ -206,7 +206,7 @@ class _Parser:
             node = Expr(operator, operator.text, (node, right))
         return node
 
-    def parse(self) -> dict[str, Expr]:
+    def parse(self) -> dict[str | None, Expr]:
         declared = {output.name.upper(): output.name for output in self.definition.outputs}
         while self.current.text:
             name = self.current
@@ -222,8 +222,8 @@ class _Parser:
                 ):
                     raise self.fail(name, "变量名重复或与保留名冲突")
                 self.output = declared.get(name.text) if is_output else None
-            elif len(declared) == 1 and not self.outputs:
-                self.output = next(iter(declared.values()))
+            elif len(declared) <= 1 and not self.outputs:
+                self.output = next(iter(declared.values()), None)
             else:
                 raise self.fail(name, "末尾表达式必须单独声明一个输出")
             value = self.expression()
@@ -231,12 +231,14 @@ class _Parser:
                 if is_output and self.output is None:
                     raise self.fail(name, "输出未声明")
                 self.names[name.text] = value
-            if self.output is not None:
+            if not named or self.output is not None:
                 self.outputs[self.output] = value
             if self.current.text:
                 self.expect(";")
             if not named and self.current.text:
                 raise self.fail(self.current, "单表达式只能位于公式末尾")
-        if not declared or set(self.outputs) != set(declared.values()):
+        if not declared and None not in self.outputs:
+            raise self.fail(self.current, "仅筛选公式须以未命名表达式结尾")
+        if declared and set(self.outputs) != set(declared.values()):
             raise self.fail(self.current, "输出与声明不一致")
         return self.outputs

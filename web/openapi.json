@@ -11136,7 +11136,8 @@
               "$ref": "#/components/schemas/Output"
             },
             "type": "array",
-            "title": "Outputs"
+            "title": "Outputs",
+            "description": "命名输出；为空时以末尾未命名表达式直接作筛选条件"
           },
           "archived": {
             "type": "boolean",
@@ -11754,7 +11755,7 @@
             },
             "type": "object",
             "title": "Comparisons",
-            "description": "输出名到比较规则，名称必须与引用的输出完全一致"
+            "description": "输出名到比较规则；仅筛选公式为空"
           },
           "combine": {
             "type": "string",
@@ -11763,7 +11764,7 @@
               "any"
             ],
             "title": "Combine",
-            "description": "所选输出全部或任一满足；独立于节点条件组合"
+            "description": "所选输出全部或任一满足；仅筛选公式固定为 all"
           },
           "kind": {
             "type": "string",
@@ -11780,7 +11781,7 @@
           "combine"
         ],
         "title": "FormulaCondition",
-        "description": "同一公式的各个选定输出分别比较，合并为一个条件结果；任一输出不可计算则整个条件不可计算。"
+        "description": "命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。"
       },
       "FormulaCondition-Output": {
         "properties": {
@@ -11794,7 +11795,7 @@
             },
             "type": "object",
             "title": "Comparisons",
-            "description": "输出名到比较规则，名称必须与引用的输出完全一致"
+            "description": "输出名到比较规则；仅筛选公式为空"
           },
           "combine": {
             "type": "string",
@@ -11803,7 +11804,7 @@
               "any"
             ],
             "title": "Combine",
-            "description": "所选输出全部或任一满足；独立于节点条件组合"
+            "description": "所选输出全部或任一满足；仅筛选公式固定为 all"
           },
           "kind": {
             "type": "string",
@@ -11820,7 +11821,7 @@
           "combine"
         ],
         "title": "FormulaCondition",
-        "description": "同一公式的各个选定输出分别比较，合并为一个条件结果；任一输出不可计算则整个条件不可计算。"
+        "description": "命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。"
       },
       "FormulaSnapshot": {
         "properties": {
@@ -11861,9 +11862,8 @@
               "type": "string"
             },
             "type": "array",
-            "minItems": 1,
             "title": "Outputs",
-            "description": "非空且不重复的选定输出名称"
+            "description": "不重复的选定输出名称；仅筛选公式为空"
           },
           "parameters": {
             "additionalProperties": {
@@ -11887,7 +11887,7 @@
           "inputs"
         ],
         "title": "FormulaUse",
-        "description": "一次公式引用选择多个命名输出，共用实际参数和输入规范；输出顺序用于展示，不表示排序优先级。"
+        "description": "一次公式引用共用实际参数和输入规范；仅筛选公式不选择命名输出。"
       },
       "FormulaUse-Output": {
         "properties": {
@@ -11901,9 +11901,8 @@
               "type": "string"
             },
             "type": "array",
-            "minItems": 1,
             "title": "Outputs",
-            "description": "非空且不重复的选定输出名称"
+            "description": "不重复的选定输出名称；仅筛选公式为空"
           },
           "parameters": {
             "additionalProperties": {
@@ -11926,7 +11925,7 @@
           "inputs"
         ],
         "title": "FormulaUse",
-        "description": "一次公式引用选择多个命名输出，共用实际参数和输入规范；输出顺序用于展示，不表示排序优先级。"
+        "description": "一次公式引用共用实际参数和输入规范；仅筛选公式不选择命名输出。"
       },
       "Graph-Input": {
         "properties": {
@@ -16450,6 +16449,18 @@
             "type": "array",
             "title": "Inputs",
             "description": "已固定输入的采集依据"
+          },
+          "matched": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched",
+            "description": "仅筛选公式是否通过；命名输出试算不适用"
           }
         },
         "additionalProperties": false,

@@ -1,5 +1,5 @@
 /**
- * 交互式试算工坊：支持单选或多选输出、快速套用已存预设，支持 Ctrl+Enter 一键试算。
+ * 交互式试算工坊：对命名输出或仅筛选条件试算，可套用预设或用 Ctrl+Enter 触发。
  */
 import { FlaskConical, Play } from "lucide-react";
 import { useEffect, useImperativeHandle, useMemo, useState, type Ref } from "react";
@@ -26,11 +26,13 @@ export interface TrialCardHandle {
 
 export function TrialCard({
   def,
+  outputIssue,
   presets,
   presetFill,
   trialRef,
 }: {
   def: Definition;
+  outputIssue: string | null;
   presets: Preset[];
   presetFill?: { seq: number; values: Record<string, number> };
   trialRef?: Ref<TrialCardHandle>;
@@ -68,11 +70,7 @@ export function TrialCard({
   const hasCustomParams = Object.keys(params).length > 0;
   const trialDisabledReason = !/^\d{6}$/.test(code)
     ? "填写 6 位证券代码后试算（Ctrl+Enter）"
-    : activeOutputs.length === 0
-      ? "公式至少需要一个输出才可试算"
-      : inputs.window < 1
-        ? "窗口根数需不少于 1"
-        : null;
+    : outputIssue ?? (inputs.window < 1 ? "窗口根数需不少于 1" : null);
   const valid = trialDisabledReason === null;
 
   const executeTrial = async () => {
@@ -329,6 +327,15 @@ export function TrialCard({
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  {result.value.use.outputs.length === 0 && (
+                    result.value.matched == null ? (
+                      <span className="text-2xs text-faint">未返回筛选结果</span>
+                    ) : (
+                      <Badge tone={result.value.matched ? "ok" : "mute"} dot={result.value.matched}>
+                        {result.value.matched ? "通过" : "不通过"}
+                      </Badge>
+                    )
+                  )}
                   {result.value.use.outputs.map((outName) => {
                     const outKind = def.outputs.find((o) => o.name === outName)?.kind;
                     const rawVal = result.value.outputs[outName];

@@ -173,7 +173,7 @@ export function SyntaxReferencePopover({
                   <li>
                     <code className="font-mono">{"{注释内容}"}</code> — 花括号包裹注释，忽略执行。
                   </li>
-                  <li>末尾单行未命名表达式视为单输出公式。</li>
+                  <li>末尾未命名表达式默认视为单输出。勾选「仅筛选」时不生成输出，只能有一个末尾未命名表达式，且结果须为 0 或 1。</li>
                 </ul>
               </div>
               <div>
