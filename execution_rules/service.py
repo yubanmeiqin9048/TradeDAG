@@ -2,7 +2,7 @@
 单账户执行服务。提交前写入稳定原单；只有确认提交成功的调用者可以跨终端发送点。
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -563,15 +563,31 @@ class WorkbenchExecution(Planner):
         """
         attempt = self.attempt_stage_plan(plan_id, allow_refresh=False)
         assert isinstance(attempt, StagedOrder)
+        return self.dispatch_staged_order(attempt)
+
+    def dispatch_staged_order(
+        self,
+        attempt: StagedOrder,
+        *,
+        reconcile: Callable[[str, OrderEvidence], Order] | None = None,
+    ) -> Order:
+        """
+        发送已暂存的原单并应用回报证据；未暂存时直接返回已有原单，结束时释放动作标记。
+
+        :param attempt: 固定计划暂存阶段返回的 StagedOrder。
+        :param reconcile: 可选的证据落盘回调；未提供时使用本服务 reconcile_order。
+        :return: 更新后的原单。
+        """
         if not attempt.staged:
             return attempt.order
+        apply_result = reconcile or self.reconcile_order
         try:
-            evidence = self.send_staged_order(attempt.order.order_id, attempt.plan)
+            evidence = self._send_staged_order(attempt.order.order_id, attempt.plan)
             if evidence is None:
                 return self.get_order(attempt.order.order_id)
-            return self.reconcile_order(attempt.order.order_id, evidence)
+            return apply_result(attempt.order.order_id, evidence)
         finally:
-            self.finish_order_action(attempt.order.order_id)
+            self._finish_order_action(attempt.order.order_id)
 
     def attempt_stage_plan(self, plan_id: str, *, allow_refresh: bool = False) -> StagedOrder | ResourceCheckDemand:
         """
@@ -683,27 +699,12 @@ class WorkbenchExecution(Planner):
             raise error
         raise error from exc
 
-    def send_staged_order(self, order_id: str, plan: Plan) -> OrderEvidence | None:
-        """
-        在数据库事务之外向终端发送已落盘的原单；第三方异常不重试，返回 None 交由调用方只读返回原单。
-
-        :param order_id: 已落盘原单稳定身份。
-        :param plan: 对应的固定交易计划。
-        :return: 终端返回的发送证据；发生未预期异常时返回 None。
-        """
+    def _send_staged_order(self, order_id: str, plan: Plan) -> OrderEvidence | None:
         try:
             return self.terminal.send(order_id, plan, plan.deadline)
         # 第三方发送可能抛任意异常，原单已持久化，只查不重发。
         except Exception:  # noqa: BLE001
             return None
-
-    def finish_order_action(self, order_id: str) -> None:
-        """
-        结束一笔原单在途发送或撤单动作标记，供账户活动跟踪恢复该原单的覆盖判断。
-
-        :param order_id: 原单稳定身份。
-        """
-        self._finish_order_action(order_id)
 
     def _stage(self, plan_id: str, data: tuple[Quote, SecurityFacts]) -> tuple[Order, Plan, bool]:
         staged = False
@@ -912,21 +913,44 @@ class WorkbenchExecution(Planner):
             return self.store.get_order(tx, order_id)
         return None
 
+    def commit_order_evidence(
+        self,
+        order_id: str,
+        evidence: OrderEvidence,
+        *,
+        key: str | None = None,
+        on_rejection_in_tx: Callable[[WriteTx, ResourceRejectionDemand], None] | None = None,
+    ) -> tuple[Order, ResourceRejectionDemand | None]:
+        """
+        在单次短写事务内应用原单证据与可选拒单阻断钩子；提交回执丢失时按稳定证据身份只读复核，
+        复核确认已提交时保留拒单需求供调用方补登记内存重试标记并执行后续核对。
+
+        :param order_id: 本地原单稳定身份。
+        :param evidence: 结构化原单证据。
+        :param key: 可选人工补录幂等键。
+        :param on_rejection_in_tx: 产生终端资源拒单时在同一写事务内执行的回调。
+        :return: (更新后的原单, 可选的资源拒单核对需求)。
+        """
+        demand: ResourceRejectionDemand | None = None
+        try:
+            with self.uow.write() as tx:
+                result, demand = self.apply_order_evidence_in_tx(tx, order_id, evidence, key=key)
+                if demand is not None and on_rejection_in_tx is not None:
+                    on_rejection_in_tx(tx, demand)
+        except DatabaseError as exc:
+            with self.uow.read() as tx:
+                recovered = self.recover_committed_evidence_in_tx(tx, order_id, evidence)
+            if recovered is None:
+                raise Rejected(Problem("commit_unknown", "原单证据提交未确认，未盲目重复记账")) from exc
+            result = recovered
+        return result, demand
+
     def reconcile_order(self, order_id: str, evidence: OrderEvidence, key: str | None = None) -> Order:
         """
         将结构化原单证据、成交、预占和账本变化作为单个事务提交；
         提交异常后按稳定证据身份只读复核，不盲目重复记账，且不回调账户核对。
         """
-        try:
-            with self.uow.write() as tx:
-                result, _demand = self.apply_order_evidence_in_tx(tx, order_id, evidence, key=key)
-        except DatabaseError as exc:
-            with self.uow.read() as tx:
-                recovered = self.recover_committed_evidence_in_tx(tx, order_id, evidence)
-                if recovered is not None:
-                    return recovered
-            raise Rejected(Problem("commit_unknown", "原单证据提交未确认，未盲目重复记账")) from exc
-        return result
+        return self.commit_order_evidence(order_id, evidence, key=key)[0]
 
     def _record_resource_rejection(
         self, tx: WriteTx, result: Order, evidence: OrderEvidence
@@ -957,38 +981,7 @@ class WorkbenchExecution(Planner):
                 (),
             )
 
-    def begin_query_command(self, order_id: str, key: str) -> tuple[Order, bool]:
-        """
-        在短写事务内按幂等键登记一次人工原单查询命令；同键已执行时直接返回原单并标记无需重查。
-
-        :param order_id: 本地原单稳定身份。
-        :param key: 客户端传入的幂等键。
-        :return: (当前原单, 是否需要发起新的终端查询)。
-        """
-        with self.uow.write() as tx:
-            if not self.store.try_record_query_command(tx, order_id, key):
-                return self.store.get_order(tx, order_id), False
-            return self.store.get_order(tx, order_id), True
-
-    def rollback_query_command(self, order_id: str, key: str) -> None:
-        """
-        在已知未保存新证据的人工查询失败路径删除命令记录，允许调用方沿用同一查询键重试。
-
-        :param order_id: 本地原单稳定身份。
-        :param key: 本次失败查询使用的幂等键。
-        """
-        with self.uow.write() as tx:
-            self.store.delete_query_command(tx, order_id, key)
-
-    def fetch_query_evidence(self, order: Order, deadline: datetime, *, manual: bool) -> OrderEvidence:
-        """
-        在数据库事务之外向终端查询单笔原单证据；人工查询失败直接抛出脱敏拒绝，后台补查返回未知证据。
-
-        :param order: 待查询的本地原单。
-        :param deadline: 本次查询截止时点。
-        :param manual: 是否为人工显式查询。
-        :return: 结构化原单证据。
-        """
+    def _fetch_query_evidence(self, order: Order, deadline: datetime, *, manual: bool) -> OrderEvidence:
         if not manual:
             return self._query_terminal_or_unknown(order, deadline)
         try:
@@ -998,105 +991,116 @@ class WorkbenchExecution(Planner):
         except Exception as exc:
             raise Rejected(Problem("read_failed", "本次未能核实原单委托与成交")) from exc
 
-    def query_order(self, order_id: str, key: str | None = None, *, deadline: datetime | None = None) -> Order:
+    def execute_query_order(
+        self,
+        order_id: str,
+        key: str | None = None,
+        *,
+        deadline: datetime | None = None,
+        observe: Callable[[str, OrderEvidence], tuple[Order, bool]] | None = None,
+    ) -> Order:
         """
-        按原单身份查询，期限独立于已失效的计划。手动查询失败仅提示，不新增券商证据；后台补查保留原语义。
+        在数据库事务之外查询单笔原单证据并通过观察回调落盘；手动查询失败仅回滚查询键并提示，不新增券商证据。
+
+        :param order_id: 本地原单稳定身份。
+        :param key: 可选人工查询幂等键。
+        :param deadline: 可选查询截止时点。
+        :param observe: 可选的终端观察落盘回调；未提供时使用本服务 observe_terminal。
+        :return: 查询并应用证据后的原单。
         """
+        apply_observation = observe or self.observe_terminal
         end = deadline or self.clock.now() + timedelta(seconds=5)
         if key is not None:
-            order, should_query = self.begin_query_command(order_id, key)
+            with self.uow.write() as tx:
+                should_query = self.store.try_record_query_command(tx, order_id, key)
+                order = self.store.get_order(tx, order_id)
             if not should_query:
                 return order
             try:
-                evidence = self.fetch_query_evidence(order, end, manual=True)
-                result, conflict = self.observe_terminal(order_id, evidence)
+                evidence = self._fetch_query_evidence(order, end, manual=True)
+                result, conflict = apply_observation(order_id, evidence)
                 if conflict:
                     raise Rejected(Problem("insufficient_evidence", "新证据与已核对结果冲突，请人工核对"))
                 return result
             except Rejected as exc:
                 if exc.problem.code == "commit_unknown":
                     raise
-                self.rollback_query_command(order_id, key)
+                with self.uow.write() as tx:
+                    self.store.delete_query_command(tx, order_id, key)
                 raise Rejected(replace(exc.problem, message=f"{exc.problem.message}；本次未更新原单")) from exc
         order = self.get_order(order_id)
-        evidence = self.fetch_query_evidence(order, end, manual=False)
-        return self.observe_terminal(order_id, evidence)[0]
+        evidence = self._fetch_query_evidence(order, end, manual=False)
+        return apply_observation(order_id, evidence)[0]
 
-    def begin_cancel_order(self, order_id: str, key: str) -> tuple[Order, datetime, bool]:
+    def query_order(self, order_id: str, key: str | None = None, *, deadline: datetime | None = None) -> Order:
         """
-        校验撤单条件并在短写事务内登记撤单命令与 requested 状态；已受理或重复键幂等返回。
+        按原单身份查询，期限独立于已失效的计划。手动查询失败仅提示，不新增券商证据；后台补查保留原语义。
+        """
+        return self.execute_query_order(order_id, key, deadline=deadline)
+
+    def execute_cancel_order(
+        self,
+        order_id: str,
+        key: str,
+        *,
+        reconcile: Callable[[str, OrderEvidence], Order] | None = None,
+    ) -> Order:
+        """
+        申请撤单：先在短写事务登记请求，再在事务外调用终端，最后经证据回调落盘；未知结果不重发、不释放余量。
 
         :param order_id: 本地原单稳定身份。
         :param key: 撤单幂等键。
-        :return: (原单, 撤单发起时点, 是否须向终端发送撤单请求)。
+        :param reconcile: 可选的证据落盘回调；未提供时使用本服务 reconcile_order。
+        :return: 更新后的原单。
         """
         now = self.clock.now()
         _, day = self.origin(order_id)
         open_day = self.market.trading_day(now.astimezone(BEIJING).date()) == "open"
+        should_send = False
         with self.uow.write() as tx:
             order = self.store.get_order(tx, order_id)
-            if self.store.has_cancel_command(tx, order_id, key):
-                return order, now, False
-            if (
-                order.reconciliation == "reconciled"
-                or not order.external_order_id
-                or not open_day
-                or day != now.astimezone(BEIJING).date()
-                or not cancellable(self.clock.now())
-            ):
-                raise Rejected(Problem("blocked", "当前时段、原单状态或身份不支持撤单"))
-            if order.cancel_state in ("unknown", "requested", "confirmed"):
-                return order, now, False
-            self.store.record_cancel_command(tx, order_id, key)
-            order = replace(order, cancel_state="requested")
-            self.store.save_order(tx, order)
-            self._start_order_action(order_id)
-        return order, now, True
-
-    def send_cancel_order(self, order: Order, deadline: datetime) -> tuple[OrderEvidence | None, bool]:
-        """
-        在数据库事务之外向终端提交一次撤单请求；异常时不重发，区分明确拒撤与结果未知。
-
-        :param order: 已登记撤单请求的本地原单。
-        :param deadline: 撤单请求截止时点。
-        :return: (成功时返回原单证据否则 None, 异常是否为终端明确拒绝撤单)。
-        """
-        try:
-            return self.terminal.cancel(order, deadline), False
-        # 明确拒绝的是本次撤单，不是原单。其他驱动错误不能证明撤单结果。
-        except Exception as exc:  # noqa: BLE001
-            denied = isinstance(exc, Rejected) and exc.problem.code in ("unsupported", "blocked")
-            return None, denied
-
-    def record_cancel_failure(self, order_id: str, *, denied: bool) -> Order:
-        """
-        在短写事务内记录撤单明确被拒或撤单结果未知，不释放原单余量。
-
-        :param order_id: 本地原单稳定身份。
-        :param denied: 终端是否明确拒绝了本次撤单请求。
-        :return: 更新后的原单。
-        """
-        with self.uow.write() as tx:
-            order = self.store.get_order(tx, order_id)
-            if order.cancel_state == "requested":
-                order = replace(order, cancel_state="rejected" if denied else "unknown")
-                self.store.save_order(tx, order)
+            if not self.store.has_cancel_command(tx, order_id, key):
+                if (
+                    order.reconciliation == "reconciled"
+                    or not order.external_order_id
+                    or not open_day
+                    or day != now.astimezone(BEIJING).date()
+                    or not cancellable(self.clock.now())
+                ):
+                    raise Rejected(Problem("blocked", "当前时段、原单状态或身份不支持撤单"))
+                if order.cancel_state not in ("unknown", "requested", "confirmed"):
+                    self.store.record_cancel_command(tx, order_id, key)
+                    order = replace(order, cancel_state="requested")
+                    self.store.save_order(tx, order)
+                    self._start_order_action(order_id)
+                    should_send = True
+        if not should_send:
             return order
+        apply_result = reconcile or self.reconcile_order
+        try:
+            try:
+                evidence: OrderEvidence | None = self.terminal.cancel(order, now + timedelta(seconds=5))
+                denied = False
+            # 明确拒绝的是本次撤单，不是原单。其他驱动错误不能证明撤单结果。
+            except Exception as exc:  # noqa: BLE001
+                evidence = None
+                denied = isinstance(exc, Rejected) and exc.problem.code in ("unsupported", "blocked")
+            if evidence is None:
+                with self.uow.write() as tx:
+                    current = self.store.get_order(tx, order_id)
+                    if current.cancel_state == "requested":
+                        current = replace(current, cancel_state="rejected" if denied else "unknown")
+                        self.store.save_order(tx, current)
+                    return current
+            return apply_result(order_id, evidence)
+        finally:
+            self._finish_order_action(order_id)
 
     def cancel_order(self, order_id: str, key: str) -> Order:
         """
         仅申请撤单；先记请求，再在事务外调用终端。撤单结果未知不重发、不释放余量。
         """
-        order, now, should_send = self.begin_cancel_order(order_id, key)
-        if not should_send:
-            return order
-        try:
-            evidence, denied = self.send_cancel_order(order, now + timedelta(seconds=5))
-            if evidence is None:
-                return self.record_cancel_failure(order_id, denied=denied)
-            return self.reconcile_order(order_id, evidence)
-        finally:
-            self.finish_order_action(order_id)
+        return self.execute_cancel_order(order_id, key)
 
     def prepare_authorized_retries(self) -> tuple[tuple[Plan, ...], tuple[PendingResourceRejection, ...]]:
         """
@@ -1110,17 +1114,32 @@ class WorkbenchExecution(Planner):
             rejections = self.store.list_pending_resource_rejections(tx)
         return waiting, rejections
 
+    def retry_waiting_plans(
+        self,
+        plans: Sequence[Plan],
+        *,
+        confirm: Callable[[str], Order] | None = None,
+    ) -> None:
+        """
+        在原期限内逐笔重试尚未发送的已授权固定计划；仅传播 commit_unknown，其余业务拒绝留待后续周期。
+
+        :param plans: 待重试的已授权计划序列。
+        :param confirm: 可选的计划确认回调；未提供时使用本服务 confirm_plan。
+        """
+        confirm_plan = confirm or self.confirm_plan
+        for plan in plans:
+            try:
+                confirm_plan(plan.plan_id)
+            except Rejected as exc:
+                if exc.problem.code == "commit_unknown":
+                    raise
+
     def retry_authorized_plans(self) -> None:
         """
         在原期限内仅于执行层重试尚未发送的已授权计划；完整工作台的资源拒单补查与按需核对由外层编排驱动。
         """
         waiting, _rejections = self.prepare_authorized_retries()
-        for plan in waiting:
-            try:
-                self.confirm_plan(plan.plan_id)
-            except Rejected as exc:
-                if exc.problem.code == "commit_unknown":
-                    raise
+        self.retry_waiting_plans(waiting)
 
     def has_pending_work(self) -> bool:
         """

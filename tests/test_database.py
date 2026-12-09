@@ -129,7 +129,7 @@ def test_open_rejects_unsupported_database_without_modifying_files(tmp_path: Pat
 
 
 def test_change_topics_only_publish_committed_changes(tmp_path: Path) -> None:
-    db = WorkbenchDatabase.initialize(tmp_path)
+    db = replace(WorkbenchDatabase.initialize(tmp_path), synchronous="OFF")
     exec_store = ExecutionStore()
     plan_before = _sample_plan("p1", reason="before")
     batch_before = _sample_batch("b1", workflow_id="w1")
@@ -168,9 +168,8 @@ def test_change_topics_only_publish_committed_changes(tmp_path: Path) -> None:
 
 
 def test_extended_change_topics_cover_account_workflows_formulas_and_status(tmp_path: Path) -> None:
-    db = WorkbenchDatabase.initialize(tmp_path)
     published: list[tuple[ChangeTopic, ...]] = []
-    db = replace(db, on_change=published.append)
+    db = replace(WorkbenchDatabase.initialize(tmp_path), on_change=published.append, synchronous="OFF")
     portfolio = PortfolioStore()
     workflows = WorkflowStore()
     formulas = FormulaStore()

@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -29,6 +28,7 @@ from contracts.ledger import (
 )
 from contracts.runtime import ReadTx, WriteTx
 
+from ._codec import canonical_json
 from .change_tracking import ChangeRule
 from .schema import SchemaComponent
 from .tx import _read_conn, _write_conn
@@ -41,10 +41,6 @@ _ACCOUNT_BASELINE = TypeAdapter(AccountBaseline)
 _ACCOUNT_HOLDINGS = TypeAdapter(tuple[AccountHolding, ...])
 _RESERVATIONS = TypeAdapter(tuple[Reservation, ...])
 _FILL_EVIDENCE = TypeAdapter(FillEvidence)
-
-
-def _canonical_json[T](adapter: TypeAdapter[T], value: T) -> str:
-    return json.dumps(adapter.dump_python(value, mode="json"), sort_keys=True, ensure_ascii=False)
 
 
 def _issue_row(issue: AccountResourceIssue) -> tuple[str, str, str, str]:
@@ -158,7 +154,7 @@ class AccountStore:
         """
         _write_conn(tx).execute(
             "INSERT INTO wb_account VALUES(?,?)",
-            (snapshot.account_snapshot_id, _canonical_json(_ACCOUNT_SNAPSHOT, snapshot)),
+            (snapshot.account_snapshot_id, canonical_json(snapshot, adapter=_ACCOUNT_SNAPSHOT)),
         )
 
     def get_baseline(self, tx: ReadTx) -> AccountBaselineRecord | None:
@@ -218,11 +214,11 @@ class AccountStore:
                body=excluded.body,snapshot_id=excluded.snapshot_id,cash=excluded.cash,
                holdings=excluded.holdings,reservations=excluded.reservations""",
             (
-                _canonical_json(_ACCOUNT_BASELINE, baseline),
+                canonical_json(baseline, adapter=_ACCOUNT_BASELINE),
                 baseline.account_snapshot_id,
                 str(cash),
-                _canonical_json(_ACCOUNT_HOLDINGS, holdings),
-                _canonical_json(_RESERVATIONS, reservations),
+                canonical_json(holdings, adapter=_ACCOUNT_HOLDINGS),
+                canonical_json(reservations, adapter=_RESERVATIONS),
             ),
         )
 
@@ -245,7 +241,7 @@ class AccountStore:
         """
         _write_conn(tx).execute(
             "INSERT INTO wb_reconciliation VALUES(1,?) ON CONFLICT(id) DO UPDATE SET result=excluded.result",
-            (_canonical_json(_ACCOUNT_RECONCILIATION, result),),
+            (canonical_json(result, adapter=_ACCOUNT_RECONCILIATION),),
         )
 
     def list_blockers(self, tx: ReadTx) -> tuple[AccountResourceIssue, ...]:
@@ -322,18 +318,19 @@ class AccountStore:
 
     def replace_blockers(self, tx: WriteTx, issues: Sequence[AccountResourceIssue]) -> None:
         """
-        整表替换为本轮完整核对得到的采集阻断集合；无阻断时清空全部阻断。
+        整表替换为本轮完整核对得到的采集阻断集合；内容完全一致时不执行写操作，避免虚假变更通知。
 
         :param tx: 调用方提供的活动写事务句柄。
         :param issues: 本轮核对后生效的阻断集合。
         """
         conn = _write_conn(tx)
+        incoming = [_issue_row(issue) for issue in issues]
+        existing = set(conn.execute("SELECT scope,market,code,reason FROM wb_collection_blocker"))
+        if len(incoming) == len(existing) and set(incoming) == existing:
+            return
         conn.execute("DELETE FROM wb_collection_blocker")
-        if issues:
-            conn.executemany(
-                "INSERT INTO wb_collection_blocker VALUES(?,?,?,?)",
-                (_issue_row(issue) for issue in issues),
-            )
+        if incoming:
+            conn.executemany("INSERT INTO wb_collection_blocker VALUES(?,?,?,?)", incoming)
 
     def delete_blockers_by_scope(self, tx: WriteTx, scope: BlockerScopeKind) -> None:
         """

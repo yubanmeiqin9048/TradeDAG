@@ -596,36 +596,3 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
     finally:
         workflows.close()
         close()
-
-
-def test_factors_package_has_no_raw_sql_or_legacy_bridge() -> None:
-    import ast
-    from pathlib import Path
-
-    import factors
-    import factors.service
-
-    assert not hasattr(factors, "initialize_tables")
-    assert not hasattr(factors.service, "initialize_tables")
-
-    root = Path(__file__).resolve().parent.parent / "factors"
-    forbidden_modules = ("sqlite3", "storage._legacy_bridge")
-    violations: list[str] = []
-    for path in sorted(root.rglob("*.py")):
-        if "__pycache__" in path.parts:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                violations.extend(
-                    f"{path.name} imports {alias.name}"
-                    for alias in node.names
-                    if any(alias.name == m or alias.name.startswith(m + ".") for m in forbidden_modules)
-                )
-            elif (
-                isinstance(node, ast.ImportFrom)
-                and node.module
-                and any(node.module == m or node.module.startswith(m + ".") for m in forbidden_modules)
-            ):
-                violations.append(f"{path.name} imports from {node.module}")
-    assert violations == []

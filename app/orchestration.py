@@ -5,9 +5,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future
-from dataclasses import replace
-from datetime import datetime, timedelta
-from sqlite3 import DatabaseError
+from datetime import datetime
 from threading import Lock
 
 from account.reconciliation import AccountCollection, ScopeKey
@@ -15,9 +13,9 @@ from account.service import AccountService
 from contracts.common import Clock, Problem, Rejected
 from contracts.execution import Order, OrderEvidence
 from contracts.ledger import AccountReconciliation
-from contracts.runtime import UnitOfWork
+from contracts.runtime import UnitOfWork, WriteTx
 from execution_rules.planning import EXPIRED_REASON
-from execution_rules.service import ResourceCheckDemand, StagedOrder, WorkbenchExecution
+from execution_rules.service import ResourceCheckDemand, ResourceRejectionDemand, StagedOrder, WorkbenchExecution
 from management.forms import AllocationView
 
 
@@ -122,19 +120,11 @@ class WorkbenchOrchestrator:
             retry_attempt = self.execution.attempt_stage_plan(plan_id, allow_refresh=False)
             assert isinstance(retry_attempt, StagedOrder)
             attempt = retry_attempt
-        if not attempt.staged:
-            return attempt.order
-        try:
-            evidence = self.execution.send_staged_order(attempt.order.order_id, attempt.plan)
-            if evidence is None:
-                return self.execution.get_order(attempt.order.order_id)
-            return self.reconcile_order(attempt.order.order_id, evidence)
-        finally:
-            self.execution.finish_order_action(attempt.order.order_id)
+        return self.execution.dispatch_staged_order(attempt, reconcile=self.reconcile_order)
 
     def reconcile_order(self, order_id: str, evidence: OrderEvidence, key: str | None = None) -> Order:
         """
-        在单次短写事务内应用原单证据与拒单阻断，提交后在事务与采集锁之外处理终端资源拒单核对需求。
+        在单次短写事务内应用原单证据与拒单阻断，提交或回执丢失恢复后在事务与采集锁之外处理终端资源拒单核对需求。
 
         :param order_id: 本地原单稳定身份。
         :param evidence: 结构化原单证据。
@@ -142,17 +132,14 @@ class WorkbenchOrchestrator:
         :return: 更新后的原单。
         """
         inserted_scope: ScopeKey | None = None
-        try:
-            with self.uow.write() as tx:
-                result, demand = self.execution.apply_order_evidence_in_tx(tx, order_id, evidence, key=key)
-                if demand is not None:
-                    inserted_scope = self.collection.block_rejected_resource_in_tx(tx, demand.plan)
-        except DatabaseError as exc:
-            with self.uow.read() as tx:
-                recovered = self.execution.recover_committed_evidence_in_tx(tx, order_id, evidence)
-                if recovered is not None:
-                    return recovered
-            raise Rejected(Problem("commit_unknown", "原单证据提交未确认，未盲目重复记账")) from exc
+
+        def record_blocker(tx: WriteTx, demand: ResourceRejectionDemand) -> None:
+            nonlocal inserted_scope
+            inserted_scope = self.collection.block_rejected_resource_in_tx(tx, demand.plan)
+
+        result, demand = self.execution.commit_order_evidence(
+            order_id, evidence, key=key, on_rejection_in_tx=record_blocker
+        )
         if inserted_scope is not None:
             self.collection.mark_scope_retryable(inserted_scope)
         if demand is not None:
@@ -161,7 +148,7 @@ class WorkbenchOrchestrator:
 
     def observe_terminal(self, order_id: str, evidence: OrderEvidence) -> tuple[Order, bool]:
         """
-        在短写事务内保存直接查询取得的终端观察及潜在拒单阻断，提交后在事务与锁外执行资源核对。
+        在短写事务内保存直接查询取得的终端观察、潜在拒单阻断与待核对拒单；不同步触发完整账户采集。
 
         :param order_id: 本地原单稳定身份。
         :param evidence: 结构化原单证据。
@@ -174,41 +161,18 @@ class WorkbenchOrchestrator:
                 inserted_scope = self.collection.block_rejected_resource_in_tx(tx, observation.rejection_demand.plan)
         if inserted_scope is not None:
             self.collection.mark_scope_retryable(inserted_scope)
-        if observation.rejection_demand is not None:
-            self.collection.resolve_resource_rejection(
-                observation.rejection_demand.order_id,
-                observation.rejection_demand.plan,
-            )
         return observation.order, observation.conflict
 
     def query_order(self, order_id: str, key: str | None = None, *, deadline: datetime | None = None) -> Order:
         """
-        在数据库事务之外查询单笔原单证据，通过外层编排落盘并在产生资源拒单时于锁外补查账户资源。
+        在数据库事务之外查询单笔原单证据，通过外层编排落盘；遇到资源拒单时只登记阻断与待核对状态，不同步采集账户。
 
         :param order_id: 本地原单稳定身份。
         :param key: 可选人工查询幂等键。
         :param deadline: 可选查询截止时点。
         :return: 查询并应用证据后的原单。
         """
-        end = deadline or self.clock.now() + timedelta(seconds=5)
-        if key is not None:
-            order, should_query = self.execution.begin_query_command(order_id, key)
-            if not should_query:
-                return order
-            try:
-                evidence = self.execution.fetch_query_evidence(order, end, manual=True)
-                result, conflict = self.observe_terminal(order_id, evidence)
-                if conflict:
-                    raise Rejected(Problem("insufficient_evidence", "新证据与已核对结果冲突，请人工核对"))
-                return result
-            except Rejected as exc:
-                if exc.problem.code == "commit_unknown":
-                    raise
-                self.execution.rollback_query_command(order_id, key)
-                raise Rejected(replace(exc.problem, message=f"{exc.problem.message}；本次未更新原单")) from exc
-        order = self.execution.get_order(order_id)
-        evidence = self.execution.fetch_query_evidence(order, end, manual=False)
-        return self.observe_terminal(order_id, evidence)[0]
+        return self.execution.execute_query_order(order_id, key, deadline=deadline, observe=self.observe_terminal)
 
     def cancel_order(self, order_id: str, key: str) -> Order:
         """
@@ -218,16 +182,7 @@ class WorkbenchOrchestrator:
         :param key: 撤单幂等键。
         :return: 更新后的原单。
         """
-        order, now, should_send = self.execution.begin_cancel_order(order_id, key)
-        if not should_send:
-            return order
-        try:
-            evidence, denied = self.execution.send_cancel_order(order, now + timedelta(seconds=5))
-            if evidence is None:
-                return self.execution.record_cancel_failure(order_id, denied=denied)
-            return self.reconcile_order(order_id, evidence)
-        finally:
-            self.execution.finish_order_action(order_id)
+        return self.execution.execute_cancel_order(order_id, key, reconcile=self.reconcile_order)
 
     def retry_authorized_plans(self) -> None:
         """
@@ -236,12 +191,7 @@ class WorkbenchOrchestrator:
         waiting, rejections = self.execution.prepare_authorized_retries()
         for rejection in rejections:
             self.collection.resolve_resource_rejection(rejection.order_id, rejection.plan)
-        for plan in waiting:
-            try:
-                self.confirm_plan(plan.plan_id)
-            except Rejected as exc:
-                if exc.problem.code == "commit_unknown":
-                    raise
+        self.execution.retry_waiting_plans(waiting, confirm=self.confirm_plan)
 
     def collect(self) -> tuple[Order, ...]:
         """

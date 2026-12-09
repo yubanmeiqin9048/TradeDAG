@@ -15,6 +15,7 @@ from starlette.routing import BaseRoute
 
 from account.api import router as account_router
 from account.service import AccountService
+from app.orchestration import WorkbenchOrchestrator
 from app.plugin_admin import PluginAdmin
 from contracts.common import Clock
 from contracts.data import MarketData, Sources
@@ -70,7 +71,7 @@ def create_app(
     ledger: WorkbenchLedger,
     account: AccountService,
     execution: WorkbenchExecution,
-    orchestrator: Any | None = None,
+    orchestrator: WorkbenchOrchestrator | None = None,
     sources: Sources,
     market: MarketData,
     backups: Backups,

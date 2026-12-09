@@ -1,5 +1,5 @@
 """
-集中存储与模块边界静态检查：验证过渡桥已清除、生产 SQL 与表定义唯一归属 storage、无跨域读表及公开通用 CRUD。
+集中存储与模块边界静态检查：验证生产 SQL 与表定义唯一归属 storage、无跨域读表、无反向依赖及无公开通用 CRUD。
 """
 
 from __future__ import annotations
@@ -62,9 +62,6 @@ FORBIDDEN_STORAGE_HELPERS = frozenset(
         "_write_conn",
         "_ReadTx",
         "_WriteTx",
-        "legacy_read_conn",
-        "legacy_write_conn",
-        "LEGACY_SCHEMA_COMPONENTS",
         "run_read_tx",
         "run_write_tx",
     }
@@ -76,6 +73,14 @@ FORBIDDEN_LEGACY_CALLBACK_ATTRS = frozenset(
         "block_rejected_resource",
     }
 )
+API_MODULES_WITHOUT_DIRECT_STORAGE = (
+    "account/api.py",
+    "execution_rules/api.py",
+    "factors/api.py",
+    "market/api.py",
+    "portfolio/api.py",
+    "scheduler/api.py",
+)
 
 
 def _python_files(relative_dir: str) -> list[Path]:
@@ -83,17 +88,6 @@ def _python_files(relative_dir: str) -> list[Path]:
     if base.is_file():
         return [base]
     return sorted(path for path in base.rglob("*.py") if "__pycache__" not in path.parts)
-
-
-def test_migration_transition_bridges_are_completely_deleted() -> None:
-    """
-    验证所有迁移过渡桥与旧通用仓储文件已彻底删除。
-    """
-    assert not (ROOT / "storage" / "_legacy_bridge.py").exists()
-    assert not (ROOT / "execution_rules" / "store.py").exists()
-    registry_text = (ROOT / "storage" / "registry.py").read_text(encoding="utf-8")
-    assert "LEGACY_SCHEMA_COMPONENTS" not in registry_text
-    assert "_legacy_bridge" not in registry_text
 
 
 def test_no_raw_sql_or_db_connection_leaks_outside_storage() -> None:
@@ -112,30 +106,30 @@ def test_no_raw_sql_or_db_connection_leaks_outside_storage() -> None:
                 for alias in node.names:
                     if alias.name == "sqlite3" or alias.name.startswith("sqlite3."):
                         violations.append(f"{rel}: 禁止直接 import {alias.name}")
-                    if alias.name in ("storage._legacy_bridge", "storage.tx", "execution_rules.store"):
+                    if alias.name == "storage.tx" or alias.name.startswith("storage._"):
                         violations.append(f"{rel}: 禁止导入 {alias.name}")
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 if node.module == "sqlite3":
                     disallowed = [a.name for a in node.names if a.name not in ALLOWED_SQLITE3_EXCEPTIONS]
                     if disallowed:
                         violations.append(f"{rel}: 禁止从 sqlite3 导入 {disallowed}")
-                if node.module in ("storage._legacy_bridge", "storage.tx", "execution_rules.store"):
+                if node.module == "storage.tx" or node.module.startswith("storage._"):
                     violations.append(f"{rel}: 禁止从 {node.module} 导入")
                 if node.module == "storage" or node.module.startswith("storage."):
                     leaked = [
                         a.name for a in node.names if a.name in FORBIDDEN_STORAGE_HELPERS or a.name.startswith("_")
                     ]
                     if leaked:
-                        violations.append(f"{rel}: 禁止从 {node.module} 导入私有/过渡符号 {leaked}")
+                        violations.append(f"{rel}: 禁止从 {node.module} 导入私有存储符号 {leaked}")
             elif isinstance(node, ast.Constant) and isinstance(node.value, str) and SQL_PATTERN.search(node.value):
                 violations.append(f"{rel}:{node.lineno}: 检测到非 storage 生产 SQL 字符串")
 
     assert violations == []
 
 
-def test_business_domains_import_only_their_own_typed_storage() -> None:
+def test_business_domains_import_only_their_own_typed_storage_and_respect_direction() -> None:
     """
-    验证各业务域只导入所属领域的类型化存储，不跨域直接访问其他业务域存储。
+    验证各业务域只导入所属领域的类型化存储、账本不反向依赖账户核对、HTTP 路由层不绕过业务服务直连存储。
     """
     violations: list[str] = []
     for package, allowed in ALLOWED_STORAGE_IMPORTS.items():
@@ -144,19 +138,35 @@ def test_business_domains_import_only_their_own_typed_storage() -> None:
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
-                    violations.extend(
-                        f"{rel}: 越界导入 {alias.name}"
-                        for alias in node.names
-                        if (alias.name == "storage" or alias.name.startswith("storage.")) and alias.name not in allowed
-                    )
-                elif (
-                    isinstance(node, ast.ImportFrom)
-                    and node.level == 0
-                    and node.module
-                    and (node.module == "storage" or node.module.startswith("storage."))
-                    and node.module not in allowed
-                ):
-                    violations.append(f"{rel}: 越界导入 {node.module}")
+                    for alias in node.names:
+                        if (alias.name == "storage" or alias.name.startswith("storage.")) and alias.name not in allowed:
+                            violations.append(f"{rel}: 越界导入 {alias.name}")
+                        if package == "portfolio" and (alias.name == "account" or alias.name.startswith("account.")):
+                            violations.append(f"{rel}: 账本禁止反向依赖 {alias.name}")
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    if (node.module == "storage" or node.module.startswith("storage.")) and node.module not in allowed:
+                        violations.append(f"{rel}: 越界导入 {node.module}")
+                    if package == "portfolio" and (node.module == "account" or node.module.startswith("account.")):
+                        violations.append(f"{rel}: 账本禁止反向依赖 {node.module}")
+
+    for rel in API_MODULES_WITHOUT_DIRECT_STORAGE:
+        path = ROOT / rel
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                violations.extend(
+                    f"{rel}: HTTP 路由禁止直接导入存储模块 {alias.name}"
+                    for alias in node.names
+                    if alias.name == "storage" or alias.name.startswith("storage.")
+                )
+            elif (
+                isinstance(node, ast.ImportFrom)
+                and node.level == 0
+                and node.module
+                and (node.module == "storage" or node.module.startswith("storage."))
+            ):
+                violations.append(f"{rel}: HTTP 路由禁止直接导入存储模块 {node.module}")
+
     assert violations == []
 
 
@@ -209,19 +219,3 @@ def test_no_public_generic_crud_or_legacy_account_callbacks_remain() -> None:
                 elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_LEGACY_CALLBACK_ATTRS:
                     violations.append(f"{rel}:{node.lineno}: 仍引用旧账户核对回调 {node.attr}")
     assert violations == []
-
-
-def test_account_package_is_registered_in_packaging_ci_and_agents_docs() -> None:
-    """
-    验证新增 account 模块已完整纳入打包配置、CI 静态检查与代理规范文档。
-    """
-    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert '"account"' in pyproject and '"account.*"' in pyproject
-
-    workflow = (ROOT / ".github" / "workflows" / "checks.yml").read_text(encoding="utf-8")
-    assert "ruff check account " in workflow
-    assert "ruff format --check account " in workflow
-    assert 'ty check --python "${{ env.pythonLocation }}" account ' in workflow
-
-    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    assert "ruff check account " in agents

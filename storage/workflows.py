@@ -4,19 +4,18 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
-from functools import cache
 from sqlite3 import Connection
 from typing import Any
 
-from pydantic import TypeAdapter, ValidationError
-from pydantic_core import to_jsonable_python
+from pydantic import ValidationError
 
 from contracts.common import Problem, Rejected
 from contracts.runtime import ReadTx, WriteTx
 from contracts.workflows import Member, NodeResult, Revision, Run, ScheduleSkip, TriggerNode, Workflow
 
+from ._codec import canonical_json as _dump
+from ._codec import load_json as _load
 from .change_tracking import ChangeRule
 from .schema import SchemaComponent
 from .tx import _read_conn, _write_conn
@@ -63,21 +62,6 @@ class SubmissionGateState:
     entry_paused: bool
     entry_authorized: bool
     run_permitted: bool
-
-
-def _dump(value: object) -> str:
-    return json.dumps(
-        to_jsonable_python(value), ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")
-    )
-
-
-@cache
-def _adapter(model: type[Any]) -> TypeAdapter[Any]:
-    return TypeAdapter(model)
-
-
-def _load[T](model: type[T], data: str) -> T:
-    return _adapter(model).validate_json(data)
 
 
 def install_workflows_tables(conn: Connection) -> None:
@@ -683,6 +667,19 @@ class WorkflowStore:
         row = _read_conn(tx).execute("SELECT active AND permitted FROM wf_runs WHERE id=?", (run_id,)).fetchone()
         return bool(row[0]) if row is not None else False
 
+    @staticmethod
+    def _runs_where(*, workflow_id: str | None, status: str | None) -> tuple[str, tuple[Any, ...]]:
+        where_parts: list[str] = []
+        args: list[Any] = []
+        if workflow_id is not None:
+            where_parts.append("workflow=?")
+            args.append(workflow_id)
+        if status is not None:
+            where_parts.append("json_extract(data,'$.status')=?")
+            args.append(status)
+        where_sql = f" WHERE {' AND '.join(where_parts)}" if where_parts else ""
+        return where_sql, tuple(args)
+
     def list_runs_slice(
         self,
         tx: ReadTx,
@@ -703,15 +700,7 @@ class WorkflowStore:
         :return: 符合条件的轮次元组。
         """
         conn = _read_conn(tx)
-        where_parts: list[str] = []
-        args: list[Any] = []
-        if workflow_id is not None:
-            where_parts.append("workflow=?")
-            args.append(workflow_id)
-        if status is not None:
-            where_parts.append("json_extract(data,'$.status')=?")
-            args.append(status)
-        where_sql = f" WHERE {' AND '.join(where_parts)}" if where_parts else ""
+        where_sql, args = self._runs_where(workflow_id=workflow_id, status=status)
         rows = conn.execute(
             f"SELECT data FROM wf_runs{where_sql} ORDER BY rowid DESC LIMIT ? OFFSET ?",
             (*args, limit, offset),
@@ -738,16 +727,8 @@ class WorkflowStore:
         :return: `(当前页轮次元组, 过滤后总数)`。
         """
         conn = _read_conn(tx)
-        where_parts: list[str] = []
-        args: list[Any] = []
-        if workflow_id is not None:
-            where_parts.append("workflow=?")
-            args.append(workflow_id)
-        if status is not None:
-            where_parts.append("json_extract(data,'$.status')=?")
-            args.append(status)
-        where_sql = f" WHERE {' AND '.join(where_parts)}" if where_parts else ""
-        total = int(conn.execute(f"SELECT count(*) FROM wf_runs{where_sql}", tuple(args)).fetchone()[0])
+        where_sql, args = self._runs_where(workflow_id=workflow_id, status=status)
+        total = int(conn.execute(f"SELECT count(*) FROM wf_runs{where_sql}", args).fetchone()[0])
         return (
             self.list_runs_slice(tx, workflow_id=workflow_id, status=status, offset=offset, limit=limit),
             total,

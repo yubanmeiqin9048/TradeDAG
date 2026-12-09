@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import ast
 import sqlite3
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
@@ -102,30 +101,6 @@ def test_portfolio_schema_is_registered_and_owns_all_twelve_tables() -> None:
     assert PORTFOLIO_SCHEMA.resource_triggers == ("wb_posting", "wb_reservation", "wb_allocation")
     assert {rule.table for rule in PORTFOLIO_SCHEMA.change_rules} == set(EXPECTED_PORTFOLIO_TABLES)
     assert all(rule.topics == ("account",) for rule in PORTFOLIO_SCHEMA.change_rules)
-    assert all(component.name != "legacy_portfolio" for component in SCHEMA_COMPONENTS)
-    assert not (Path(__file__).resolve().parent.parent / "portfolio" / "storage.py").exists()
-
-
-def test_portfolio_package_contains_no_raw_sql_or_legacy_connections() -> None:
-    root = Path(__file__).resolve().parent.parent / "portfolio"
-    sql_prefixes = ("SELECT ", "INSERT ", "UPDATE ", "DELETE ", "CREATE TABLE", "CREATE TRIGGER")
-    for path in sorted(root.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    assert alias.name != "sqlite3", f"{path.name} 不应导入 sqlite3"
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                assert node.module != "sqlite3", f"{path.name} 不应导入 sqlite3"
-                assert node.module != "storage._legacy_bridge", f"{path.name} 不应依赖 storage._legacy_bridge"
-                assert node.module != "account" and not node.module.startswith("account."), (
-                    f"{path.name} 不应反向依赖 account 模块"
-                )
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                upper = node.value.lstrip().upper()
-                assert not any(upper.startswith(prefix) for prefix in sql_prefixes), (
-                    f"{path.name} 不应包含原始 SQL：{node.value!r}"
-                )
 
 
 def test_portfolio_store_enforces_tx_contract_and_stores_allocation_without_account_join() -> None:
@@ -364,6 +339,43 @@ def test_noop_writes_do_not_bump_revision_or_emit_spurious_notifications() -> No
             sync = ledger.sync_unassigned_cash(tx, zero_snap, NOW, record_zero=False)
             assert sync is not None and sync.delta == D(0)
             assert resource_revision(tx) == rev
+        assert published == []
+    finally:
+        uow.close()
+
+
+def test_replace_unit_differences_with_identical_set_emits_zero_notifications() -> None:
+    from contracts.ledger import difference_blocker
+
+    published: list[tuple[ChangeTopic, ...]] = []
+    uow = MemoryUnitOfWork(on_change=published.append)
+    store = PortfolioStore()
+    try:
+        with uow.write() as tx:
+            store.create_unit(tx, "u1", CONFIG)
+            store.create_unit(tx, "u2", CONFIG)
+        published.clear()
+
+        diff_cash = difference_blocker("cash_deficit", None)
+        diff_sec = difference_blocker("holding_shortfall", STOCK)
+        with uow.write() as tx:
+            store.replace_unit_differences(tx, {"u1": (diff_cash, diff_sec), "u2": (diff_sec,)})
+        assert published == [("account",)]
+        published.clear()
+
+        # 以不同顺序及重复项重写完全相同的单元差异集合，不得触发任何 account 通知。
+        with uow.write() as tx:
+            store.replace_unit_differences(tx, {"u2": (diff_sec,), "u1": (diff_sec, diff_cash, diff_sec)})
+        assert published == []
+
+        # 实际移除或变更差异时正常发布通知。
+        with uow.write() as tx:
+            store.replace_unit_differences(tx, {"u1": (diff_cash,)})
+        assert published == [("account",)]
+        published.clear()
+
+        with uow.write() as tx:
+            store.replace_unit_differences(tx, {"u1": (diff_cash,)})
         assert published == []
     finally:
         uow.close()

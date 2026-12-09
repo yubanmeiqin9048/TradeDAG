@@ -6,9 +6,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from datetime import date, datetime
 
-from app.plugin_api.terminal import FillEvidence
 from contracts.common import Clock, Problem, Rejected, Security
 from contracts.execution import Plan, PlanResources
 from contracts.ledger import (
@@ -22,7 +20,7 @@ from contracts.ledger import (
 )
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from management.forms import Allocation, AllocationView, Unassigned
-from storage.account import AccountStore, CollectionCoverage
+from storage.account import AccountStore
 from storage.account_state import resource_revision
 
 from .resources import BEIJING, ZERO, AccountLedger, project_resources
@@ -372,8 +370,6 @@ class AccountService:
         )
         return mismatched
 
-    # 以下窄接口供采集入口在同事务内读写账户核对拥有的持久化状态，避免双写或直接操作存储表。
-
     def save_reconciliation(self, tx: WriteTx, result: AccountReconciliation) -> None:
         """
         在核对写事务内保存最近一次完整核对结果。
@@ -386,105 +382,14 @@ class AccountService:
         """
         return self.store.list_blockers(tx)
 
-    def list_blocker_reasons(self, tx: ReadTx) -> tuple[str, ...]:
-        """
-        在调用方事务内读取去重且有序的当前采集阻断原因列表。
-        """
-        return self.store.list_blocker_reasons(tx)
-
     def upsert_blocker(self, tx: WriteTx, issue: AccountResourceIssue) -> None:
         """
         在调用方写事务内写入或更新单条采集阻断。
         """
         self.store.upsert_blocker(tx, issue)
 
-    def insert_blocker_if_absent(self, tx: WriteTx, issue: AccountResourceIssue) -> bool:
-        """
-        在调用方写事务内仅于同范围无既有阻断时写入新阻断。
-        """
-        return self.store.insert_blocker_if_absent(tx, issue)
-
-    def upsert_blockers(self, tx: WriteTx, issues: Sequence[AccountResourceIssue]) -> None:
-        """
-        在调用方写事务内批量写入或更新多条采集阻断。
-        """
-        self.store.upsert_blockers(tx, issues)
-
     def replace_blockers(self, tx: WriteTx, issues: Sequence[AccountResourceIssue]) -> None:
         """
         在调用方写事务内整表替换当前采集阻断集合。
         """
         self.store.replace_blockers(tx, issues)
-
-    def clear_cash_blockers(self, tx: WriteTx) -> None:
-        """
-        在调用方写事务内清除现金范围采集阻断。
-        """
-        self.store.delete_blockers_by_scope(tx, "cash")
-
-    def clear_tracking_read_failure_blockers(self, tx: WriteTx, prefix: str) -> None:
-        """
-        在调用方写事务内清除指定原因前缀的临时原单跟踪读取失败阻断。
-        """
-        self.store.delete_all_blockers_with_reason_prefix(tx, prefix)
-
-    def get_coverage(self, tx: ReadTx) -> CollectionCoverage:
-        """
-        在调用方事务内读取账户活动连续覆盖状态。
-        """
-        return self.store.get_coverage(tx)
-
-    def mark_restart_pending(self, tx: WriteTx, reason: str) -> None:
-        """
-        在启动恢复写事务内重置上次采集时间并标记待补采原因。
-        """
-        self.store.mark_restart_pending(tx, reason)
-
-    def save_coverage(
-        self,
-        tx: WriteTx,
-        *,
-        baseline_at: datetime,
-        covered_through: date,
-        checked_at: datetime,
-    ) -> None:
-        """
-        在核对写事务内推进连续活动覆盖起点、覆盖日水位与核对时间。
-        """
-        self.store.save_coverage(tx, baseline_at=baseline_at, covered_through=covered_through, checked_at=checked_at)
-
-    def record_collection_reason(self, tx: WriteTx, reason: str) -> None:
-        """
-        在核对写事务内记录最近采集失败原因，不回退已有覆盖水位。
-        """
-        self.store.record_collection_reason(tx, reason)
-
-    def update_checked_at(self, tx: WriteTx, checked_at: datetime) -> None:
-        """
-        在调用方写事务内更新最近活动观测或核对时间。
-        """
-        self.store.update_checked_at(tx, checked_at)
-
-    def update_reason(self, tx: WriteTx, reason: str) -> None:
-        """
-        在调用方写事务内更新覆盖记录的当前限制原因。
-        """
-        self.store.update_reason(tx, reason)
-
-    def has_seen_activity(self, tx: ReadTx, identity: str) -> bool:
-        """
-        在调用方事务内判断指定外部成交活动是否已被观测记录。
-        """
-        return self.store.has_seen_activity(tx, identity)
-
-    def get_seen_activity(self, tx: ReadTx, identity: str) -> FillEvidence | None:
-        """
-        在调用方事务内读取已记录的外部成交活动证据。
-        """
-        return self.store.get_seen_activity(tx, identity)
-
-    def record_seen_activities(self, tx: WriteTx, items: Sequence[tuple[str, FillEvidence]]) -> None:
-        """
-        在调用方写事务内幂等批量记录已观测外部成交活动证据。
-        """
-        self.store.record_seen_activities(tx, items)

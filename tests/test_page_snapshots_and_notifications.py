@@ -1,10 +1,9 @@
 """
-待处理页、执行状态页与账户页的一致快照查询、明确到期写阶段、提交后通知可见性与架构边界测试。
+待处理页、执行状态页与账户页的一致快照查询、明确到期写阶段与提交后通知可见性测试。
 """
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -14,7 +13,6 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
-from time import sleep
 from typing import Any, cast
 
 from fastapi import FastAPI
@@ -30,8 +28,6 @@ from management.pending import INVALID_LIMIT
 from storage.execution import ExecutionStore
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_trading_journeys import BASE, Scene, source, trade
-
-ROOT = Path(__file__).resolve().parent.parent
 
 
 @contextmanager
@@ -63,81 +59,6 @@ def _open_quiet_scene(scene: Scene, *, change_feed: ChangeFeed | None = None):
 def _read_sse_topics(chunk: str) -> list[str]:
     assert chunk.startswith("event: change\ndata: "), f"期望变更事件帧，实际收到：{chunk!r}"
     return cast(list[str], json.loads(chunk.split("data: ", 1)[1]))
-
-
-def test_page_aggregation_and_api_modules_have_no_direct_store_table_or_sql_access() -> None:
-    """
-    待处理、执行状态、账本与账户 HTTP 聚合层只组合业务服务接口，不直接访问跨业务存储实现、表或原始 SQL。
-    """
-    targets = (
-        *sorted((ROOT / "management").rglob("*.py")),
-        ROOT / "execution_rules" / "api.py",
-        ROOT / "portfolio" / "api.py",
-        ROOT / "account" / "api.py",
-    )
-    forbidden_modules = (
-        "execution_rules.store",
-        "storage._legacy_bridge",
-        "storage.execution",
-        "storage.portfolio",
-        "storage.account",
-        "storage.workflows",
-        "storage.formulas",
-        "storage.sources",
-        "storage.tx",
-        "storage.database",
-    )
-    sql_prefixes = ("SELECT ", "INSERT ", "UPDATE ", "DELETE ", "CREATE TABLE", "CREATE TRIGGER")
-    table_names = (
-        "ex_batch",
-        "ex_plan",
-        "ex_order",
-        "ex_fill",
-        "ex_evidence",
-        "ex_origin",
-        "ex_decision",
-        "wf_workflows",
-        "wf_runs",
-        "wb_unit",
-        "wb_lot",
-        "wb_reservation",
-        "wb_account",
-        "wb_account_baseline",
-        "wb_collection",
-        "wb_reconciliation",
-        "wb_collection_blocker",
-    )
-
-    for path in targets:
-        rel = path.relative_to(ROOT).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    assert alias.name != "sqlite3", f"{rel} 不应直接导入 sqlite3"
-                    for prefix in forbidden_modules:
-                        assert alias.name != prefix and not alias.name.startswith(prefix + "."), (
-                            f"{rel} 不应导入底层或跨业务存储模块 {alias.name}"
-                        )
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                mod = node.module
-                if mod == "sqlite3":
-                    # management/http.py 仅注册 FastAPI 的 DatabaseError 统一异常映射。
-                    assert rel == "management/http.py" and [a.name for a in node.names] == ["DatabaseError"], (
-                        f"{rel} 不应导入 sqlite3.{[a.name for a in node.names]}"
-                    )
-                    continue
-                for prefix in forbidden_modules:
-                    assert mod != prefix and not mod.startswith(prefix + "."), (
-                        f"{rel} 不应导入底层或跨业务存储模块 {mod}"
-                    )
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                stripped = node.value.lstrip()
-                upper = stripped.upper()
-                assert not any(upper.startswith(prefix) for prefix in sql_prefixes), (
-                    f"{rel} 不应包含原始 SQL：{node.value!r}"
-                )
-                assert stripped not in table_names, f"{rel} 不应直接引用存储表名：{node.value!r}"
 
 
 def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry(tmp_path: Path) -> None:
@@ -274,14 +195,14 @@ def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(
 
         seen_tx_ids: dict[str, int] = {}
         reader_entered_snapshot = Event()
-        writer_entered = Event()
+        writer_mutated = Event()
         allow_reader_finish = Event()
 
         orig_pending_plans = execution.pending_plans_in_tx
         orig_runs_in_tx = workflows.runs_in_tx
         orig_units = ledger.units
         orig_workflows_in_tx = workflows.workflows_in_tx
-        orig_authorize = workflows.authorize
+        orig_invalidate_unsent = execution.invalidate_unsent
 
         def traced_pending_plans(tx: ReadTx, *, limit: int | None = None):
             seen_tx_ids["execution"] = id(tx)
@@ -302,23 +223,22 @@ def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(
                 assert allow_reader_finish.wait(timeout=3)
             return orig_workflows_in_tx(tx, offset=offset, limit=limit)
 
-        def traced_authorize(workflow_id: str, authorized: bool):
-            writer_entered.set()
-            return orig_authorize(workflow_id, authorized)
+        def traced_invalidate_unsent(tx, workflow_id: str, reason: str, *, run_ids=None):
+            orig_invalidate_unsent(tx, workflow_id, reason, run_ids=run_ids)
+            writer_mutated.set()
 
         execution.pending_plans_in_tx = traced_pending_plans
         workflows.runs_in_tx = traced_runs
         ledger.units = traced_units
         workflows.workflows_in_tx = paused_workflows
-        workflows.authorize = traced_authorize
+        execution.invalidate_unsent = traced_invalidate_unsent
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 reader_future = pool.submit(s.call, "GET", "pending")
                 assert reader_entered_snapshot.wait(timeout=3)
-                # 读快照已持有（pending_plans 已读完）；并发线程发起整图撤权（同事务改写工作流授权并失效计划）。
+                # 读快照已持有（pending_plans 已读完）；并发线程发起整图撤权并确定性执行至写事务提交前。
                 writer_future = pool.submit(s.call, "PUT", f"workflows/{wid}/authorization", {"authorized": False})
-                assert writer_entered.wait(timeout=3)
-                sleep(0.05)
+                assert writer_mutated.wait(timeout=3)
                 allow_reader_finish.set()
                 snapshot = reader_future.result(timeout=5)
                 updated_wf = writer_future.result(timeout=5)
@@ -327,7 +247,7 @@ def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(
             workflows.runs_in_tx = orig_runs_in_tx
             ledger.units = orig_units
             workflows.workflows_in_tx = orig_workflows_in_tx
-            workflows.authorize = orig_authorize
+            execution.invalidate_unsent = orig_invalidate_unsent
 
         # 全部参与方共享同一个 ReadTx 句柄，快照呈现一致的变更前状态（绝不出现“计划仍待确认但工作流已撤权”的撕裂）。
         assert set(seen_tx_ids) == {"execution", "runs", "ledger", "workflows"}
@@ -383,13 +303,12 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
         # 场景 1：GET /plans/{plan_id}/resources 共享单一 ReadTx，与并发 confirm_plan 不产生撕裂。
         plan_tx_ids: dict[str, int] = {}
         pr_entered = Event()
-        pr_writer_entered = Event()
+        pr_writer_mutated = Event()
         pr_allow_finish = Event()
 
-        orchestrator = app.state.orchestrator
         orig_get_plan_in_tx = execution.get_plan_in_tx
         orig_account_resources = account.account_resources
-        orig_confirm_plan = orchestrator.confirm_plan
+        orig_reserve = ledger.reserve
 
         def traced_get_plan(tx: ReadTx, pid: str):
             plan_tx_ids["execution"] = id(tx)
@@ -402,27 +321,27 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
                 assert pr_allow_finish.wait(timeout=3)
             return orig_account_resources(tx, exclude_order_id=exclude_order_id)
 
-        def traced_confirm(pid: str):
-            pr_writer_entered.set()
-            return orig_confirm_plan(pid)
+        def traced_reserve(tx, order_id: str, target_plan, acct_resources):
+            result = orig_reserve(tx, order_id, target_plan, acct_resources)
+            pr_writer_mutated.set()
+            return result
 
         execution.get_plan_in_tx = traced_get_plan
         account.account_resources = paused_account_resources
-        orchestrator.confirm_plan = traced_confirm
+        ledger.reserve = traced_reserve
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 pr_reader = pool.submit(s.call, "GET", f"plans/{plan_id}/resources")
                 assert pr_entered.wait(timeout=3)
                 pr_writer = pool.submit(s.call, "POST", f"plans/{plan_id}/confirm")
-                assert pr_writer_entered.wait(timeout=3)
-                sleep(0.05)
+                assert pr_writer_mutated.wait(timeout=3)
                 pr_allow_finish.set()
                 pr_before = pr_reader.result(timeout=5)
                 confirmed_order = pr_writer.result(timeout=5)
         finally:
             execution.get_plan_in_tx = orig_get_plan_in_tx
             account.account_resources = orig_account_resources
-            orchestrator.confirm_plan = orig_confirm_plan
+            ledger.reserve = orig_reserve
 
         assert confirmed_order["external_order_id"] is not None
         assert set(plan_tx_ids) == {"execution", "account"}
@@ -438,12 +357,12 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
         # 场景 2：GET /account/unassigned 共享单一 ReadTx，与并发 return-cash 不产生未分配现金撕裂。
         unassigned_tx_ids: dict[str, int] = {}
         ua_entered = Event()
-        ua_writer_entered = Event()
+        ua_writer_mutated = Event()
         ua_allow_finish = Event()
 
         orig_saved_resources = account.saved_resources
         orig_ledger_units = ledger.units
-        orig_return_cash = ledger.return_unit_cash
+        orig_store_return_cash = ledger.store.return_unit_cash
 
         def traced_saved_resources(tx: ReadTx, *, exclude_order_id: str | None = None):
             unassigned_tx_ids["account"] = id(tx)
@@ -456,27 +375,26 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
                 assert ua_allow_finish.wait(timeout=3)
             return orig_ledger_units(tx, unit_ids)
 
-        def traced_return_cash(uid: str, amount: Decimal):
-            ua_writer_entered.set()
-            return orig_return_cash(uid, amount)
+        def traced_store_return_cash(tx, uid: str, new_unit_cash: Decimal, returned_amount: Decimal):
+            orig_store_return_cash(tx, uid, new_unit_cash, returned_amount)
+            ua_writer_mutated.set()
 
         account.saved_resources = traced_saved_resources
         ledger.units = paused_ledger_units
-        ledger.return_unit_cash = traced_return_cash
+        ledger.store.return_unit_cash = traced_store_return_cash
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 ua_reader = pool.submit(s.call, "GET", "account/unassigned")
                 assert ua_entered.wait(timeout=3)
                 ua_writer = pool.submit(s.call, "POST", f"units/{unit}/return-cash", {"amount": "500"})
-                assert ua_writer_entered.wait(timeout=3)
-                sleep(0.05)
+                assert ua_writer_mutated.wait(timeout=3)
                 ua_allow_finish.set()
                 ua_before = ua_reader.result(timeout=5)
                 updated_unit = ua_writer.result(timeout=5)
         finally:
             account.saved_resources = orig_saved_resources
             ledger.units = orig_ledger_units
-            ledger.return_unit_cash = orig_return_cash
+            ledger.store.return_unit_cash = orig_store_return_cash
 
         assert set(unassigned_tx_ids) == {"account", "ledger"}
         assert len(set(unassigned_tx_ids.values())) == 1

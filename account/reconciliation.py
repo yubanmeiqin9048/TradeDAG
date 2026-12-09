@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
@@ -35,6 +36,7 @@ from execution_rules.service import ResourceRejectionDemand, WorkbenchExecution
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio.external import external_identity
 from portfolio.ledger import WorkbenchLedger
+from storage.account import AccountStore
 from storage.account_state import resource_revision
 
 from .resources import BEIJING
@@ -107,13 +109,13 @@ class _FullRound:
     needs_review: bool = False
     activity_error: Rejected | None = None
 
-    def save(self, tx: WriteTx, account: AccountService, checked_at: datetime) -> AccountReconciliation:
+    def save(self, tx: WriteTx, store: AccountStore, checked_at: datetime) -> AccountReconciliation:
         checks = ReconciliationChecks(self.identity, self.activity, self.cash, self.holdings, self.freezes)
         complete = all(
             check.state == "verified"
             for check in (self.identity, self.activity, self.cash, self.holdings, self.freezes)
         )
-        coverage = account.get_coverage(tx)
+        coverage = store.get_coverage(tx)
         result = AccountReconciliation(
             complete,
             checked_at,
@@ -122,13 +124,13 @@ class _FullRound:
             self.snapshot,
             self.cash_sync,
         )
-        account.save_reconciliation(tx, result)
+        store.save_reconciliation(tx, result)
         return result
 
 
 class AccountReadiness:
     """
-    进程内单账户连接代次、当日核对就绪状态与可重试阻断范围守卫。
+    进程内单账户连接代次、当日核对就绪状态、在途完整核对共享与可重试阻断范围守卫。
 
     本对象只读写内存状态和调用方提供的只读或写事务，绝不触发外部终端采集或持采集锁重入，
     供装配期无环注入执行层的发送准入检查，并由账户采集模块推进连接代次与阻断状态。
@@ -136,6 +138,7 @@ class AccountReadiness:
 
     def __init__(self, account: AccountService, clock: Clock) -> None:
         self.account = account
+        self.store = account.store
         self.uow = account.uow
         self.clock = clock
         self._lock = Lock()
@@ -143,6 +146,7 @@ class AccountReadiness:
         self._completed: tuple[date, int] | None = None
         self._retry_at: datetime | None = None
         self._needs_review: tuple[date, int] | None = None
+        self._in_flight: tuple[date, int, Future[AccountReconciliation]] | None = None
         self._retryable_scopes: set[ScopeKey] = set()
 
     @property
@@ -153,6 +157,120 @@ class AccountReadiness:
         with self._lock:
             return self._generation
 
+    def is_completed(self, day: date, generation: int) -> bool:
+        """
+        判断指定连接代次在目标北京时间交易日是否已完成完整核对。
+
+        :param day: 北京时间交易日。
+        :param generation: 终端连接代次。
+        :return: 已完成返回 True，否则返回 False。
+        """
+        with self._lock:
+            return self._completed == (day, generation)
+
+    def _lifecycle_due_locked(self, now: datetime, *, is_trading_day: Callable[[date], bool]) -> bool:
+        at = now.astimezone(BEIJING)
+        day = at.date()
+        generation = self._generation
+        completed = self._completed
+        retry_at = self._retry_at
+        if completed == (day, generation) or (retry_at and now < retry_at):
+            return False
+        if self._needs_review == (day, generation):
+            return False
+        return completed is None or completed[1] != generation or (at.time() >= time(9) and is_trading_day(day))
+
+    def lifecycle_due(self, now: datetime, *, is_trading_day: Callable[[date], bool]) -> bool:
+        """
+        判断当前连接在此时点是否需要触发启动或交易日 09:00 完整核对，且同日同代次无在途核对。
+
+        :param now: 当前模拟或系统时钟时刻。
+        :param is_trading_day: 判断目标日期是否为交易日的回调。
+        :return: 需要唤醒完整核对返回 True，否则返回 False。
+        """
+        with self._lock:
+            coverage = (now.astimezone(BEIJING).date(), self._generation)
+            return self._lifecycle_due_locked(now, is_trading_day=is_trading_day) and not (
+                self._in_flight is not None and self._in_flight[:2] == coverage
+            )
+
+    def begin_reconciliation(
+        self,
+        now: datetime,
+        *,
+        reconnect: bool,
+        automatic_at: datetime | None,
+        is_trading_day: Callable[[date], bool],
+    ) -> tuple[int, Future[AccountReconciliation], bool] | None:
+        """
+        原子推进重连代次、检查生命周期到期条件，并加入或登记同日同代次的在途完整核对槽。
+
+        :param now: 当前时钟时刻。
+        :param reconnect: 是否因终端重连发起；为 True 时递增代次并清空退避。
+        :param automatic_at: 生命周期自动核对检查时刻；主动核对时为 None。
+        :param is_trading_day: 判断目标日期是否为交易日的回调。
+        :return: 无需执行自动核对时返回 None，否则返回 (代次, 共享 Future, 是否为本次领导者)。
+        """
+        with self._lock:
+            if reconnect:
+                self._generation += 1
+                self._retry_at = None
+            if automatic_at is not None and not self._lifecycle_due_locked(automatic_at, is_trading_day=is_trading_day):
+                return None
+            coverage = (now.astimezone(BEIJING).date(), self._generation)
+            if self._in_flight is not None and self._in_flight[:2] == coverage:
+                return coverage[1], self._in_flight[2], False
+            pending: Future[AccountReconciliation] = Future()
+            self._in_flight = (*coverage, pending)
+            return coverage[1], pending, True
+
+    def fail_reconciliation(self, pending: Future[AccountReconciliation], exc: BaseException) -> None:
+        """
+        在完整核对异常退出或获取槽超时时清理对应在途登记并向等待方传播异常。
+
+        :param pending: 本次登记的在途 Future。
+        :param exc: 需通知所有共享等待方的异常。
+        """
+        with self._lock:
+            if self._in_flight is not None and self._in_flight[2] is pending:
+                self._in_flight = None
+            pending.set_exception(exc)
+
+    def complete_reconciliation(
+        self,
+        generation: int,
+        day: date,
+        pending: Future[AccountReconciliation],
+        result: AccountReconciliation,
+        *,
+        needs_review: bool,
+        retry_at: datetime,
+    ) -> None:
+        """
+        在完整核对结束后原子清理在途登记、按同代次结果推进就绪/复核/退避状态并通知共享等待方。
+
+        :param generation: 本轮核对开始时的连接代次。
+        :param day: 本轮核对开始时的北京时间日期。
+        :param pending: 本次登记的在途 Future。
+        :param result: 已落盘的完整核对结果。
+        :param needs_review: 本轮失败是否需人工介入复核而不自动短周期重试。
+        :param retry_at: 可自动重试失败时的下一次退避时刻。
+        """
+        with self._lock:
+            if self._in_flight is not None and self._in_flight[2] is pending:
+                self._in_flight = None
+            if generation == self._generation:
+                completed_day = result.checked_at.astimezone(BEIJING).date()
+                if result.complete and result.covered_through == completed_day:
+                    self._completed = completed_day, generation
+                    self._retry_at = self._needs_review = None
+                elif needs_review:
+                    self._needs_review = day, generation
+                else:
+                    self._needs_review = None
+                    self._retry_at = retry_at
+            pending.set_result(result)
+
     def require_submission(self, tx: ReadTx, plan: Plan) -> None:
         """
         在调用方事务内依据当前连接的同日核对基准与计划相关阻断决定发送准入；
@@ -162,7 +280,7 @@ class AccountReadiness:
         :param plan: 待核验准入的固定交易计划。
         """
         self._require_basis(tx)
-        blockers = self.account.list_blockers(tx)
+        blockers = self.store.list_blockers(tx)
         relevant = [
             (_issue_key(issue), issue.reason)
             for issue in blockers
@@ -198,7 +316,7 @@ class AccountReadiness:
         self._require_basis(tx)
         if not self.account.basis_matches(tx, result.snapshot.account_snapshot_id):
             raise Rejected(Problem("read_failed", "账户核对基准已更新，请重新核对后确认归属"))
-        reasons = self.account.list_blocker_reasons(tx)
+        reasons = self.store.list_blocker_reasons(tx)
         if reasons:
             raise Rejected(Problem("read_failed", f"归属未确认：{'；'.join(reasons)}"))
 
@@ -206,7 +324,7 @@ class AccountReadiness:
         with self._lock:
             reason = self._basis_wait_reason_locked(self.clock.now())
         if reason:
-            coverage = self.account.get_coverage(tx)
+            coverage = self.store.get_coverage(tx)
             raise Rejected(Problem("read_failed", coverage.reason or reason))
 
     def basis_wait_reason(self, now: datetime) -> str | None:
@@ -237,7 +355,7 @@ class AccountReadiness:
         """
         security = plan.position.security
         scope: ScopeKey = ("cash", "", "") if plan.side == "buy" else ("security", security.market, security.code)
-        inserted = self.account.insert_blocker_if_absent(tx, _make_issue(scope, "终端资源不足拒单，等待相关资源核对"))
+        inserted = self.store.insert_blocker_if_absent(tx, _make_issue(scope, "终端资源不足拒单，等待相关资源核对"))
         return scope if inserted else None
 
     def mark_scope_retryable(self, scope: ScopeKey | None) -> None:
@@ -283,7 +401,7 @@ class AccountReadiness:
         """
         scope: ScopeKey = ("all", "", "")
         with self.uow.write() as tx:
-            self.account.upsert_blocker(tx, _make_issue(scope, "终端原账户或日期核验失败，等待完整账户核对"))
+            self.store.upsert_blocker(tx, _make_issue(scope, "终端原账户或日期核验失败，等待完整账户核对"))
         with self._lock:
             self._retryable_scopes.clear()
 
@@ -309,18 +427,17 @@ class AccountCollection:
         self.ledger = ledger
         self.terminal = terminal
         self.account = account
+        self.store = account.store
         self.uow = execution.uow
         self.clock = execution.clock
         self.readiness = readiness or AccountReadiness(account, self.clock)
         self._lock = Lock()
-        self._full_lock = self.readiness._lock
-        self._in_flight: tuple[date, int, Future[AccountReconciliation]] | None = None
         self._finished: datetime | None = None
         self._tracking_delay = _TRACKING_INTERVAL
         self._manual: tuple[FillEvidence, ...] = ()
         self._observed: datetime | None = None
         with self.uow.write() as tx:
-            self.account.mark_restart_pending(tx, "重启后等待连续补采和账户核对")
+            self.store.mark_restart_pending(tx, "重启后等待连续补采和账户核对")
 
     def require_submission(self, tx: ReadTx, plan: Plan) -> None:
         """
@@ -366,37 +483,20 @@ class AccountCollection:
         assert result is not None
         return result
 
+    def _is_trading_day(self, day: date) -> bool:
+        return self.execution.market.trading_day(day) == "open"
+
     def lifecycle_due(self, now: datetime) -> bool:
         """
         判断启动或交易日 09:00 的完整核对是否需要唤醒后台任务。
         """
-        with self._full_lock:
-            coverage = (now.astimezone(BEIJING).date(), self.readiness._generation)
-            return self._lifecycle_due_locked(now) and not (
-                self._in_flight is not None and self._in_flight[:2] == coverage
-            )
+        return self.readiness.lifecycle_due(now, is_trading_day=self._is_trading_day)
 
     def run_lifecycle(self, now: datetime) -> AccountReconciliation | None:
         """
         执行当前到期的生命周期核对，并复用同日、同连接的在途核对。
         """
         return self._reconcile(automatic_at=now)
-
-    def _lifecycle_due_locked(self, now: datetime) -> bool:
-        at = now.astimezone(BEIJING)
-        day = at.date()
-        generation = self.readiness._generation
-        completed = self.readiness._completed
-        retry_at = self.readiness._retry_at
-        if completed == (day, generation) or (retry_at and now < retry_at):
-            return False
-        if self.readiness._needs_review == (day, generation):
-            return False
-        return (
-            completed is None
-            or completed[1] != generation
-            or (at.time() >= time(9) and self.execution.market.trading_day(day) == "open")
-        )
 
     def reconcile(self) -> AccountReconciliation:
         """
@@ -413,20 +513,15 @@ class AccountCollection:
         automatic_at: datetime | None = None,
         deadline: datetime | None = None,
     ) -> AccountReconciliation | None:
-        with self._full_lock:
-            if reconnect:
-                self.readiness._generation += 1
-                self.readiness._retry_at = None
-            if automatic_at is not None and not self._lifecycle_due_locked(automatic_at):
-                return None
-            coverage = (self.clock.now().astimezone(BEIJING).date(), self.readiness._generation)
-            if self._in_flight is not None and self._in_flight[:2] == coverage:
-                pending = self._in_flight[2]
-                leader = False
-            else:
-                pending = Future()
-                self._in_flight = (*coverage, pending)
-                leader = True
+        started = self.readiness.begin_reconciliation(
+            self.clock.now(),
+            reconnect=reconnect,
+            automatic_at=automatic_at,
+            is_trading_day=self._is_trading_day,
+        )
+        if started is None:
+            return None
+        generation, pending, leader = started
         if not leader:
             timeout = None if deadline is None else max(0, (deadline - self.clock.now()).total_seconds())
             try:
@@ -437,41 +532,28 @@ class AccountCollection:
         acquired = self._lock.acquire() if budget is None else self._lock.acquire(timeout=budget)
         if not acquired:
             error = Rejected(Problem("timeout", "固定计划期限内未取得完整核对槽"))
-            with self._full_lock:
-                if self._in_flight is not None and self._in_flight[2] is pending:
-                    self._in_flight = None
-                pending.set_exception(error)
+            self.readiness.fail_reconciliation(pending, error)
             raise error
         try:
             day = self.clock.now().astimezone(BEIJING).date()
-            generation = coverage[1]
             full = _FullRound()
             try:
                 _, result, _, _ = self._run(full=full, deadline=deadline, generation=generation)
             except Exception as exc:
-                with self._full_lock:
-                    if self._in_flight is not None and self._in_flight[2] is pending:
-                        self._in_flight = None
-                    pending.set_exception(exc)
+                self.readiness.fail_reconciliation(pending, exc)
                 raise
             assert result is not None
             if self._observed is not None:
                 self._finished = self.clock.now()
                 self._tracking_delay = _TRACKING_INTERVAL
-            with self._full_lock:
-                if self._in_flight is not None and self._in_flight[2] is pending:
-                    self._in_flight = None
-                if generation == self.readiness._generation:
-                    completed_day = result.checked_at.astimezone(BEIJING).date()
-                    if result.complete and result.covered_through == completed_day:
-                        self.readiness._completed = completed_day, generation
-                        self.readiness._retry_at = self.readiness._needs_review = None
-                    elif full.needs_review:
-                        self.readiness._needs_review = day, generation
-                    else:
-                        self.readiness._needs_review = None
-                        self.readiness._retry_at = self.clock.now() + _RETRY_DELAY
-                pending.set_result(result)
+            self.readiness.complete_reconciliation(
+                generation,
+                day,
+                pending,
+                result,
+                needs_review=full.needs_review,
+                retry_at=self.clock.now() + _RETRY_DELAY,
+            )
             return result
         finally:
             self._lock.release()
@@ -502,7 +584,7 @@ class AccountCollection:
 
         :param order_id: 被拒本地原单稳定身份。
         :param plan: 被拒原单对应的固定计划。
-        :return: 实际认领并执行了核对返回 True，已被其他调用方认领或已核对时返回 False。
+        :return: 实际认领并完成核对（状态置为 checked）返回 True；已被认领或核对超时/失败退回 pending 时返回 False。
         """
         with self.uow.write() as tx:
             if not self.execution.claim_resource_rejection_in_tx(tx, order_id):
@@ -517,15 +599,15 @@ class AccountCollection:
             state = "checked"
         with self.uow.write() as tx:
             self.execution.finish_resource_rejection_in_tx(tx, order_id, state)
-        return True
+        return state == "checked"
 
     def status_evidence(self) -> tuple[datetime | None, str | None]:
         """
         返回保存的活动核对时间和当前限制原因，供宿主展示。
         """
         with self.uow.read() as tx:
-            coverage = self.account.get_coverage(tx)
-            blockers = self.account.list_blocker_reasons(tx)
+            coverage = self.store.get_coverage(tx)
+            blockers = self.store.list_blocker_reasons(tx)
         return coverage.checked_at, coverage.reason or "；".join(blockers) or self.basis_wait_reason(self.clock.now())
 
     def tracking_due(self, now: datetime) -> bool:
@@ -632,9 +714,9 @@ class AccountCollection:
                     and exc.problem.code in ("read_failed", "timeout", "busy")
                 ):
                     full.activity = _failed(reason)
-                self.account.record_collection_reason(tx, reason)
+                self.store.record_collection_reason(tx, reason)
                 if tracking_read_failed:
-                    self.account.insert_blocker_if_absent(
+                    self.store.insert_blocker_if_absent(
                         tx, _make_issue(("all", "", ""), f"{_TRACKING_READ_FAILURE}{reason}")
                     )
                 elif not isinstance(exc, Rejected) or exc.problem.code != "busy":
@@ -644,8 +726,8 @@ class AccountCollection:
                         and full.cash.state == "verified"
                         and ("cash", "", "") not in scopes
                     ):
-                        self.account.clear_cash_blockers(tx)
-                    self.account.upsert_blockers(tx, tuple(_make_issue(scope, reason) for scope in scopes))
+                        self.store.delete_blockers_by_scope(tx, "cash")
+                    self.store.upsert_blockers(tx, tuple(_make_issue(scope, reason) for scope in scopes))
                 if full is not None:
                     full.needs_review = (
                         self.terminal.session is None
@@ -657,9 +739,9 @@ class AccountCollection:
                         for check in (full.identity, full.activity, full.cash, full.holdings, full.freezes)
                     ):
                         full.activity = _failed(reason)
-                    saved_result = full.save(tx, self.account, self.clock.now())
+                    saved_result = full.save(tx, self.store, self.clock.now())
                 elif self._observed is not None:
-                    self.account.update_checked_at(tx, self._observed)
+                    self.store.update_checked_at(tx, self._observed)
             if tracking_read_failed:
                 self.readiness.mark_scope_retryable(("all", "", ""))
             elif not isinstance(exc, Rejected) or exc.problem.code != "busy":
@@ -704,7 +786,7 @@ class AccountCollection:
         today = started.astimezone(BEIJING).date()
         generation = self.readiness.generation if generation is None else generation
         with self.uow.read() as tx:
-            coverage = self.account.get_coverage(tx)
+            coverage = self.store.get_coverage(tx)
             order_origins = self.execution.order_origins_in_tx(tx)
         local = tuple(item.order for item in order_origins)
         origins = {item.order.order_id: item.trading_date for item in order_origins}
@@ -773,7 +855,7 @@ class AccountCollection:
             unseen = tuple(
                 f
                 for f in activity.fills
-                if f.reference not in known and not self.account.has_seen_activity(tx, external_identity(f))
+                if f.reference not in known and not self.store.has_seen_activity(tx, external_identity(f))
             )
             revision = resource_revision(tx)
             if revision_before_capture is not None and revision_before_capture != revision:
@@ -802,7 +884,7 @@ class AccountCollection:
             manual = [f for f in activity.fills if f.reference not in known]
             fresh = []
             for fill in manual:
-                seen = self.account.get_seen_activity(tx, external_identity(fill))
+                seen = self.store.get_seen_activity(tx, external_identity(fill))
                 if seen is None:
                     fresh.append(fill)
                 elif seen != fill:
@@ -884,23 +966,22 @@ class AccountCollection:
                             full.snapshot.resource_revision,
                         ),
                     )
-            self.account.record_seen_activities(tx, tuple((external_identity(fill), fill) for fill in activity.fills))
-            with self._full_lock:
-                completed_today = self.readiness._completed == (today, generation)
+            self.store.record_seen_activities(tx, tuple((external_identity(fill), fill) for fill in activity.fills))
+            completed_today = self.readiness.is_completed(today, generation)
             if (full is not None and not blockers) or (full is None and completed_today):
-                self.account.save_coverage(tx, baseline_at=baseline, covered_through=today, checked_at=checked_at)
+                self.store.save_coverage(tx, baseline_at=baseline, covered_through=today, checked_at=checked_at)
             else:
-                self.account.update_checked_at(tx, checked_at)
+                self.store.update_checked_at(tx, checked_at)
             if full is not None:
                 if not blockers and rejection_demands:
                     for demand in rejection_demands:
                         self.execution.mark_resource_rejection_checked_in_tx(tx, demand.order_id)
-                self.account.replace_blockers(tx, tuple(_make_issue(key, reason) for key, reason in blockers.items()))
+                self.store.replace_blockers(tx, tuple(_make_issue(key, reason) for key, reason in blockers.items()))
                 if blockers:
-                    self.account.update_reason(tx, "；".join(dict.fromkeys(blockers.values())))
+                    self.store.update_reason(tx, "；".join(dict.fromkeys(blockers.values())))
             else:
-                self.account.clear_tracking_read_failure_blockers(tx, _TRACKING_READ_FAILURE)
-            result = full.save(tx, self.account, checked_at) if full is not None else None
+                self.store.delete_all_blockers_with_reason_prefix(tx, _TRACKING_READ_FAILURE)
+            result = full.save(tx, self.store, checked_at) if full is not None else None
         if full is not None:
             self.readiness.set_retryable_scopes(retryable_blockers)
         else:

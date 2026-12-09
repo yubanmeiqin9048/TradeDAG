@@ -15,7 +15,7 @@ from contracts.common import PositionKey, Problem, Rejected, Security, Side
 from contracts.ledger import AccountSnapshot, ExternalAllocation, ExternalTrade, FeeRule
 from contracts.runtime import ReadTx, WriteTx
 from storage.account_state import bump_resource_revision
-from storage.portfolio import ExternalLotDeduction, ExternalLotSeed, LotConsumption
+from storage.portfolio import ExternalLotDeduction, ExternalLotRecord, LotConsumption
 
 from .book import BEIJING, ZERO
 from .settlement import CENT, Settlement
@@ -100,7 +100,7 @@ class ExternalSettlement(Settlement):
         actual = {h.security: h for h in account.holdings}
         if cash < 0 or any(s not in actual or actual[s].shares < q for s, q in owned.items()):
             raise Rejected(Problem("blocked", "基准账户与既有归属不符，请先核对"))
-        seeds: list[ExternalLotSeed] = []
+        seeds: list[ExternalLotRecord] = []
         for holding in account.holdings:
             quantity = holding.shares - owned[holding.security]
             mature_total = holding.sellable_shares + holding.frozen_sell_shares
@@ -109,7 +109,7 @@ class ExternalSettlement(Settlement):
             sellable = min(quantity, mature_total - mature[holding.security])
             for shares, bought in ((sellable, today - timedelta(days=1)), (quantity - sellable, today)):
                 if shares:
-                    seeds.append(ExternalLotSeed(uuid4().hex, holding.security, bought, shares))
+                    seeds.append(ExternalLotRecord(uuid4().hex, holding.security, bought, shares))
         self.store.save_external_baseline(tx, cash, tuple(seeds))
 
     def manual_fills_cash_delta(self, tx: ReadTx, fills: tuple[FillEvidence, ...]) -> Decimal:
@@ -192,7 +192,7 @@ class ExternalSettlement(Settlement):
         security = _security(fill)
         units = self.store.list_unit_cashes(tx)
         reservations = self.active_reservations(tx)
-        new_external_lot: ExternalLotSeed | None = None
+        new_external_lot: ExternalLotRecord | None = None
         external_lot_deductions: list[ExternalLotDeduction] = []
         unit_lot_consumptions: list[LotConsumption] = []
         if side == "buy":
@@ -210,7 +210,7 @@ class ExternalSettlement(Settlement):
                 )
                 for uid, cents in funding.items()
             )
-            new_external_lot = ExternalLotSeed(identity, security, fill.fill_date, fill.quantity)
+            new_external_lot = ExternalLotRecord(identity, security, fill.fill_date, fill.quantity)
         else:
             available: dict[str, int] = {}
             for uid in units:

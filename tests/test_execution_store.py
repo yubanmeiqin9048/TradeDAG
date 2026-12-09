@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import ast
 import sqlite3
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
@@ -178,7 +177,7 @@ def _sample_order(
     )
 
 
-def test_execution_schema_registered_and_removed_from_legacy_bridge() -> None:
+def test_execution_schema_registered_with_expected_tables_and_triggers() -> None:
     assert EXECUTION_SCHEMA in SCHEMA_COMPONENTS
     assert EXECUTION_SCHEMA.tables == EXPECTED_EXECUTION_TABLES
     assert EXECUTION_SCHEMA.indexes == ("ex_one_batch", "ex_one_order")
@@ -191,8 +190,6 @@ def test_execution_schema_registered_and_removed_from_legacy_bridge() -> None:
         "ex_evidence": ("orders",),
         "ex_account": ("account",),
     }
-    assert not (Path(__file__).resolve().parent.parent / "storage" / "_legacy_bridge.py").exists()
-    assert all(component.name != "legacy_execution" for component in SCHEMA_COMPONENTS)
 
 
 def test_execution_store_round_trip_notifications_triggers_and_savepoint() -> None:
@@ -352,28 +349,6 @@ def _seed_authorized_run(
             wf_store.set_entry_paused(tx, workflow_id, entry_id, False)
         wf_store.set_entry_authorized(tx, workflow_id, entry_id, authorized)
         wf_store.insert_run(tx, run, permitted=permitted)
-
-
-def test_planning_and_terminal_modules_have_no_legacy_bridge_or_store_imports() -> None:
-    root = Path(__file__).resolve().parent.parent
-    assert not (root / "execution_rules" / "collection.py").exists()
-    for rel in (
-        "execution_rules/planning.py",
-        "execution_rules/terminal.py",
-        "execution_rules/evidence.py",
-        "execution_rules/service.py",
-        "execution_rules/api.py",
-        "account/reconciliation.py",
-        "app/orchestration.py",
-    ):
-        tree = ast.parse((root / rel).read_text(encoding="utf-8"), filename=rel)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                mod = node.module or ""
-                assert "legacy_bridge" not in mod, f"{rel} still imports {mod}"
-                assert mod != "store" and not mod.endswith(".store"), f"{rel} still imports {mod}"
-                if rel not in ("execution_rules/service.py", "app/orchestration.py"):
-                    assert mod != "sqlite3", f"{rel} still imports sqlite3"
 
 
 def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_supports_read_tx_queries() -> None:

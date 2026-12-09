@@ -20,6 +20,7 @@ from app.plugin_api.terminal import (
     ExternalOrderReference,
     FillEvidence,
     ManagedSession,
+    OrderStatus,
     ReconciliationEvidence,
     SendEvidence,
     SendStatus,
@@ -96,12 +97,8 @@ def _seed_run(uow, now: datetime, workflow_id: str, run_id: str) -> None:
 
 def test_account_module_replaces_execution_collection_without_callback_attributes(tmp_path: Path) -> None:
     """
-    账户采集与核对完全归属 account 模块，execution_rules/collection.py 已删除，
-    且 AccountService 与 WorkbenchExecution 不暴露任何核对回调钩子。
+    账户采集与核对完全归属 account 模块，且 AccountService 与 WorkbenchExecution 不暴露任何核对回调钩子。
     """
-    root = Path(__file__).resolve().parent.parent
-    assert not (root / "execution_rules" / "collection.py").exists()
-
     scene = Scene(tmp_path / "assembled")
     control = Control(scene.clock)
     terminal = WorkbenchTerminal(
@@ -442,5 +439,298 @@ def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_hold
         assert lock_free_checks == [True]
         assert seen_deadlines == [plan2.deadline]
         assert wb.execution.get_plan(plan2.plan_id).deadline == plan2.deadline
+    finally:
+        uow.close()
+
+
+def test_query_order_records_blocker_and_pending_rejection_without_synchronous_full_capture() -> None:
+    """
+    直接查询单笔原单得到终端资源拒单时，只记录阻断与待核对拒单，不同步触发完整账户采集。
+    """
+    import pytest
+
+    uow = MemoryUnitOfWork()
+    try:
+        fake_clock = FakeClock()
+        market = Market(fake_clock)
+        control = Control(fake_clock)
+        control.available_cash = D("3000.00")
+        reconciliations = 0
+
+        class CountingTerminal(OfflineTerminal):
+            def reconciliation(
+                self, start_date: date, end_date: date, context: CommandContext
+            ) -> ReconciliationEvidence:
+                nonlocal reconciliations
+                reconciliations += 1
+                return super().reconciliation(start_date, end_date, context)
+
+        terminal = WorkbenchTerminal(
+            uow,
+            fake_clock,
+            ManagedSession(CountingTerminal({"account_id": "test"}, fake_clock, control=control), fake_clock),
+        )
+        wb = assemble(uow, fake_clock, sources=cast(Sources, object()), market=market, terminal=terminal)
+        wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
+        unit = wb.ledger.create_unit(UnitConfig("查询不触发核对", 2, "equal_batch"))
+
+        snap = wb.orchestrator.refresh_account().snapshot
+        assert snap is not None
+        preview = wb.account.preview_allocation(
+            Allocation(unit_id=unit.unit_id, account_snapshot_id=snap.account_snapshot_id, cash=D("3000.00"), lots=())
+        )
+        wb.orchestrator.confirm_allocation(preview.allocation_id)
+
+        _seed_run(uow, fake_clock.now(), "w-q", "r-q")
+        rule = TradeRule(1, Pricing("ask", 1))
+        intent = Intent(
+            "i-q",
+            "res-q",
+            "n-q",
+            0,
+            PositionKey(unit.unit_id, Security("SH", "600001")),
+            "buy",
+            rule,
+            fake_clock.now() + timedelta(minutes=2),
+        )
+        (plan,) = wb.execution.plan_batch(Batch("b-q", "w-q", "r-q", (intent,)))
+        order = wb.orchestrator.confirm_plan(plan.plan_id)
+        assert order.external_order_id is not None
+
+        day_str = fake_clock.now().strftime("%Y%m%d")
+        control.orders = (
+            replace(
+                order_fact(
+                    "600001",
+                    "SH",
+                    "买入",
+                    order.external_order_id,
+                    day_str,
+                    quantity=plan.shares,
+                    filled=0,
+                    price=str(plan.limit_price),
+                    status="已撤",
+                    cancelled=0,
+                    amount=0,
+                ),
+                status=OrderStatus.REJECTED,
+                resource_rejected=True,
+            ),
+        )
+        reconciliations = 0
+        queried = wb.orchestrator.query_order(order.order_id, key="q-rej-1")
+        assert queried.termination == "rejected" and queried.reconciliation == "reconciled"
+        assert reconciliations == 0
+
+        with uow.read() as tx:
+            assert [issue.scope for issue in wb.account.list_blockers(tx)] == ["cash"]
+            assert [r.order_id for r in wb.execution.pending_resource_rejections_in_tx(tx)] == [order.order_id]
+            with pytest.raises(AccountRefreshNeeded):
+                wb.collection.require_submission(tx, plan)
+
+        # 后续后台重试路径才在锁外执行该待核对资源拒单的完整账户核对。
+        wb.orchestrator.retry_authorized_plans()
+        assert reconciliations == 1
+        with uow.read() as tx:
+            assert wb.execution.pending_resource_rejections_in_tx(tx) == ()
+    finally:
+        uow.close()
+
+
+def test_timed_out_rejection_check_does_not_suppress_needs_full_tracking_reconciliation() -> None:
+    """
+    原单活动跟踪同时发现资源拒单与外部人工成交（needs_full=True）时，若 5 秒拒单补查超时退回 pending，
+    必须继续执行 needs_full 对应的完整账户核对，不得被误判为已核对而吞掉。
+    """
+    uow = MemoryUnitOfWork()
+    try:
+        fake_clock = FakeClock()
+        market = Market(fake_clock)
+        control = Control(fake_clock)
+        control.available_cash = D("10000.00")
+        reconcile_calls = 0
+        fail_next_reconcile = False
+
+        class FlakyTerminal(OfflineTerminal):
+            def reconciliation(
+                self, start_date: date, end_date: date, context: CommandContext
+            ) -> ReconciliationEvidence:
+                nonlocal reconcile_calls, fail_next_reconcile
+                reconcile_calls += 1
+                if fail_next_reconcile:
+                    fail_next_reconcile = False
+                    raise TimeoutError("5秒资源拒单补查超时")
+                return super().reconciliation(start_date, end_date, context)
+
+        terminal = WorkbenchTerminal(
+            uow,
+            fake_clock,
+            ManagedSession(FlakyTerminal({"account_id": "test"}, fake_clock, control=control), fake_clock),
+        )
+        wb = assemble(uow, fake_clock, sources=cast(Sources, object()), market=market, terminal=terminal)
+        wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
+        unit = wb.ledger.create_unit(UnitConfig("拒单超时不吞全核对", 2, "equal_batch"))
+
+        snap = wb.orchestrator.refresh_account().snapshot
+        assert snap is not None
+        preview = wb.account.preview_allocation(
+            Allocation(unit_id=unit.unit_id, account_snapshot_id=snap.account_snapshot_id, cash=D("3000.00"), lots=())
+        )
+        wb.orchestrator.confirm_allocation(preview.allocation_id)
+
+        _seed_run(uow, fake_clock.now(), "w-tr", "r-tr")
+        rule = TradeRule(1, Pricing("ask", 1))
+        intent = Intent(
+            "i-tr",
+            "res-tr",
+            "n-tr",
+            0,
+            PositionKey(unit.unit_id, Security("SH", "600001")),
+            "buy",
+            rule,
+            fake_clock.now() + timedelta(minutes=2),
+        )
+        (plan,) = wb.execution.plan_batch(Batch("b-tr", "w-tr", "r-tr", (intent,)))
+        order = wb.orchestrator.confirm_plan(plan.plan_id)
+        assert order.external_order_id is not None
+
+        # 推进时钟使原单跟踪到期；同一轮活动同时包含资源拒单和外部人工成交（needs_full=True）。
+        fake_clock.at += timedelta(seconds=3)
+        day = fake_clock.now().date()
+        day_str = day.strftime("%Y%m%d")
+        control.orders = (
+            replace(
+                order_fact(
+                    "600001",
+                    "SH",
+                    "买入",
+                    order.external_order_id,
+                    day_str,
+                    quantity=plan.shares,
+                    filled=0,
+                    price=str(plan.limit_price),
+                    status="已撤",
+                    cancelled=0,
+                    amount=0,
+                ),
+                status=OrderStatus.REJECTED,
+                resource_rejected=True,
+            ),
+        )
+        control.fills = (
+            FillEvidence(
+                ExternalOrderReference("test", day, "manual-88"),
+                day,
+                "manual-fill-88",
+                TerminalSecurity(Exchange.SH, "600002"),
+                Side.BUY,
+                100,
+                D("1000.00"),
+                None,
+                fake_clock.now(),
+            ),
+        )
+        control.available_cash = D("8995.00")
+        control.holdings = (position_fact("600002", "SH", 100, 0),)
+
+        reconcile_calls = 0
+        fail_next_reconcile = True
+        wb.orchestrator.collect()
+
+        # 第 1 次为 5 秒拒单补查（超时退回 pending），第 2 次必须为 needs_full 触发的完整核对。
+        assert reconcile_calls == 2
+        with uow.read() as tx:
+            assert len(wb.ledger.external_trades(tx)) == 1
+            assert [r.order_id for r in wb.execution.pending_resource_rejections_in_tx(tx)] == [order.order_id]
+    finally:
+        uow.close()
+
+
+def test_reconcile_order_preserves_retryable_blocker_on_lost_commit_receipt() -> None:
+    """
+    reconcile_order 落盘资源拒单与阻断后若提交回执丢失，恢复确认已落盘后仍须登记内存可重试阻断并执行拒单核对。
+    """
+    from contracts.execution import OrderEvidence, Plan
+    from contracts.runtime import UnitOfWork
+    from tests.test_execution_faults import FaultyDriver
+
+    uow = MemoryUnitOfWork()
+    try:
+        fake_clock = FakeClock()
+        market = Market(fake_clock)
+        control = Control(fake_clock)
+        control.available_cash = D("3000.00")
+        terminal = WorkbenchTerminal(
+            uow,
+            fake_clock,
+            ManagedSession(OfflineTerminal({"account_id": "test"}, fake_clock, control=control), fake_clock),
+        )
+        wb = assemble(uow, fake_clock, sources=cast(Sources, object()), market=market, terminal=terminal)
+        wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
+        unit = wb.ledger.create_unit(UnitConfig("回执丢失保留重试阻断", 2, "equal_batch"))
+
+        snap = wb.orchestrator.refresh_account().snapshot
+        assert snap is not None
+        preview = wb.account.preview_allocation(
+            Allocation(unit_id=unit.unit_id, account_snapshot_id=snap.account_snapshot_id, cash=D("3000.00"), lots=())
+        )
+        wb.orchestrator.confirm_allocation(preview.allocation_id)
+
+        _seed_run(uow, fake_clock.now(), "w-lost", "r-lost")
+        rule = TradeRule(1, Pricing("ask", 1))
+        intent = Intent(
+            "i-lost",
+            "res-lost",
+            "n-lost",
+            0,
+            PositionKey(unit.unit_id, Security("SH", "600001")),
+            "buy",
+            rule,
+            fake_clock.now() + timedelta(minutes=2),
+        )
+        (plan,) = wb.execution.plan_batch(Batch("b-lost", "w-lost", "r-lost", (intent,)))
+        order = wb.orchestrator.confirm_plan(plan.plan_id)
+        assert order.external_order_id is not None
+
+        # 注入提交后回执丢失（事务已落盘但抛出 OperationalError），同时监听拒单补查入口前的可重试状态。
+        resolve_calls: list[str] = []
+        retryable_before_resolve: list[bool] = []
+        orig_resolve = wb.collection.resolve_resource_rejection
+
+        def spy_resolve(order_id: str, plan: Plan) -> bool:
+            resolve_calls.append(order_id)
+            with uow.read() as tx:
+                try:
+                    wb.collection.require_submission(tx, plan)
+                except AccountRefreshNeeded:
+                    retryable_before_resolve.append(True)
+                else:
+                    retryable_before_resolve.append(False)
+            return orig_resolve(order_id, plan)
+
+        wb.collection.resolve_resource_rejection = spy_resolve  # type: ignore[method-assign]
+        faulty_uow = cast(UnitOfWork, FaultyDriver(uow, "after"))
+        wb.orchestrator.uow = faulty_uow
+        wb.execution.uow = faulty_uow
+
+        rejected_evidence = OrderEvidence(
+            evidence_id="ev-lost-commit-rej",
+            order_id=order.order_id,
+            external_order_id=order.external_order_id,
+            observed_at=fake_clock.now(),
+            trading_date=fake_clock.now().date(),
+            source_reference="可用资金不足拒单",
+            fact="rejected",
+            cumulative_shares=0,
+            cancelled_shares=None,
+            fills=(),
+            resource_rejected=True,
+        )
+        result = wb.orchestrator.reconcile_order(order.order_id, rejected_evidence)
+        assert result.termination == "rejected" and result.reconciliation == "reconciled"
+        assert resolve_calls == [order.order_id]
+        assert retryable_before_resolve == [True]
+        with uow.read() as tx:
+            assert wb.execution.pending_resource_rejections_in_tx(tx) == ()
     finally:
         uow.close()

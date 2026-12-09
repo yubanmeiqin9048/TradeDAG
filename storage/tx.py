@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from typing import Literal
 
@@ -128,6 +128,16 @@ def _write_conn(tx: WriteTx) -> sqlite3.Connection:
 
 
 @contextmanager
+def _guarded_tx[TxT: _ReadTx](conn: sqlite3.Connection, tx: TxT) -> Generator[TxT]:
+    conn.set_authorizer(_deny_transaction_control)
+    try:
+        yield tx
+    finally:
+        tx._close()
+        conn.set_authorizer(None)
+
+
+@contextmanager
 def run_read_tx(
     open_conn: Callable[[], sqlite3.Connection],
     close_conn: Callable[[sqlite3.Connection], None],
@@ -153,12 +163,10 @@ def run_read_tx(
                 conn.execute("PRAGMA query_only=ON")
             conn.execute("BEGIN")
             tx = _ReadTx(conn)
-            conn.set_authorizer(_deny_transaction_control)
             try:
-                yield tx
+                with _guarded_tx(conn, tx) as guarded:
+                    yield guarded
             finally:
-                tx._close()
-                conn.set_authorizer(None)
                 if conn.in_transaction:
                     conn.execute("ROLLBACK")
                 if query_only:
@@ -196,21 +204,9 @@ def run_write_tx(
             conn.execute("BEGIN IMMEDIATE")
             tx = _WriteTx(conn)
             try:
-                if on_change is not None:
-                    with track_changes(conn) as topics:
-                        conn.set_authorizer(_deny_transaction_control)
-                        try:
-                            yield tx
-                        finally:
-                            tx._close()
-                            conn.set_authorizer(None)
-                else:
-                    conn.set_authorizer(_deny_transaction_control)
-                    try:
-                        yield tx
-                    finally:
-                        tx._close()
-                        conn.set_authorizer(None)
+                tracker = track_changes(conn) if on_change is not None else nullcontext(topics)
+                with tracker as topics, _guarded_tx(conn, tx) as guarded:
+                    yield guarded
                 conn.execute("COMMIT")
                 committed = True
             except BaseException:

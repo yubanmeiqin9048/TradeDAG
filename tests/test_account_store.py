@@ -70,10 +70,9 @@ def _reconciliation(snapshot: AccountSnapshot, *, complete: bool = True) -> Acco
     return AccountReconciliation(complete, NOW, NOW.date(), checks, snapshot)
 
 
-def test_account_schema_registered_and_legacy_account_bridge_removed() -> None:
+def test_account_schema_registered_with_expected_tables_and_change_rules() -> None:
     assert ACCOUNT_SCHEMA in SCHEMA_COMPONENTS
     assert ACCOUNT_SCHEMA.tables == EXPECTED_ACCOUNT_TABLES
-    assert all(component.name != "legacy_account_state" for component in SCHEMA_COMPONENTS)
 
     change_map = {rule.table: rule.topics for rule in ACCOUNT_SCHEMA.change_rules}
     assert change_map == {
@@ -83,11 +82,6 @@ def test_account_schema_registered_and_legacy_account_bridge_removed() -> None:
         "wb_reconciliation": ("account", "status"),
         "wb_collection_blocker": ("account", "status"),
     }
-
-    from storage import account_state
-
-    assert not (Path(__file__).resolve().parent.parent / "storage" / "_legacy_bridge.py").exists()
-    assert not hasattr(account_state, "initialize_legacy_account_tables")
 
 
 def test_account_store_tx_contract_separate_coverage_and_baseline_and_change_topics() -> None:
@@ -189,6 +183,44 @@ def test_account_store_tx_contract_separate_coverage_and_baseline_and_change_top
         uow.close()
 
 
+def test_replace_blockers_with_identical_set_emits_zero_notifications() -> None:
+    published: list[tuple[ChangeTopic, ...]] = []
+    uow = MemoryUnitOfWork(on_change=published.append)
+    store = AccountStore()
+    try:
+        cash_issue = AccountResourceIssue("cash", None, "现金亏空待恢复")
+        sec_issue = AccountResourceIssue("security", STOCK, "持仓差额")
+
+        with uow.write() as tx:
+            store.replace_blockers(tx, (cash_issue, sec_issue))
+        assert published == [("account", "status")]
+        published.clear()
+
+        # 以不同顺序重新保存完全相同的阻断集合，不得触发任何 account/status 通知。
+        with uow.write() as tx:
+            store.replace_blockers(tx, (sec_issue, cash_issue))
+        assert published == []
+
+        # 变更原因或删减条目时正常发布通知。
+        updated = AccountResourceIssue("cash", None, "新的现金阻断原因")
+        with uow.write() as tx:
+            store.replace_blockers(tx, (updated, sec_issue))
+        assert published == [("account", "status")]
+        published.clear()
+
+        # 清空后再以空集替换同样不发虚假通知。
+        with uow.write() as tx:
+            store.replace_blockers(tx, ())
+        assert published == [("account", "status")]
+        published.clear()
+
+        with uow.write() as tx:
+            store.replace_blockers(tx, ())
+        assert published == []
+    finally:
+        uow.close()
+
+
 def test_account_store_persists_baseline_and_coverage_across_disk_reopen(tmp_path: Path) -> None:
     db = replace(WorkbenchDatabase.initialize(tmp_path / "account_reopen"), synchronous="OFF")
     store = AccountStore()
@@ -221,39 +253,6 @@ def test_account_store_persists_baseline_and_coverage_across_disk_reopen(tmp_pat
         assert coverage.baseline_at == datetime(2026, 11, 20, 9, 30, tzinfo=BEIJING)
         assert coverage.covered_through == NOW.date()
         assert store.latest_reconciliation(tx) == _reconciliation(snap)
-
-
-def test_portfolio_has_zero_account_or_bridge_dependencies_and_account_has_no_raw_sql() -> None:
-    import ast
-
-    root = Path(__file__).resolve().parent.parent
-    sql_prefixes = ("SELECT ", "INSERT ", "UPDATE ", "DELETE ", "CREATE TABLE", "CREATE TRIGGER")
-
-    for pkg, forbidden_modules in (
-        ("portfolio", ("sqlite3", "storage._legacy_bridge", "account")),
-        ("account", ("sqlite3", "storage._legacy_bridge")),
-    ):
-        pkg_dir = root / pkg
-        assert pkg_dir.is_dir(), f"缺少包目录 {pkg}"
-        for path in sorted(pkg_dir.rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    for alias in node.names:
-                        for prefix in forbidden_modules:
-                            assert alias.name != prefix and not alias.name.startswith(prefix + "."), (
-                                f"{path.relative_to(root)} 不应导入 {alias.name}"
-                            )
-                elif isinstance(node, ast.ImportFrom) and node.module:
-                    for prefix in forbidden_modules:
-                        assert node.module != prefix and not node.module.startswith(prefix + "."), (
-                            f"{path.relative_to(root)} 不应导入 {node.module}"
-                        )
-                elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                    upper = node.value.lstrip().upper()
-                    assert not any(upper.startswith(prefix) for prefix in sql_prefixes), (
-                        f"{path.relative_to(root)} 不应包含原始 SQL：{node.value!r}"
-                    )
 
 
 def test_account_service_saved_only_reads_projection_blockers_and_own_reservation_exclusion(tmp_path: Path) -> None:

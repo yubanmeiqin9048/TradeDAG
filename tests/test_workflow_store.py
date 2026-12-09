@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import cast
@@ -45,10 +46,8 @@ def _sample_graph(entry_id: str = "entry-a") -> Graph:
     )
 
 
-def test_workflows_schema_is_registered_and_removed_from_legacy_bridge() -> None:
+def test_workflows_schema_is_registered() -> None:
     assert WORKFLOWS_SCHEMA in SCHEMA_COMPONENTS
-    assert not (Path(__file__).resolve().parent.parent / "storage" / "_legacy_bridge.py").exists()
-    assert all(component.name != "legacy_workflows" for component in SCHEMA_COMPONENTS)
 
 
 def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_members() -> None:
@@ -182,7 +181,7 @@ def test_workflow_store_rejects_corrupted_revision_json_as_read_failed(tmp_path:
 
     from storage.database import DATABASE_NAME, WorkbenchDatabase
 
-    db = WorkbenchDatabase.initialize(tmp_path / "corrupt")
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "corrupt"), synchronous="OFF")
     store = WorkflowStore()
     with db.write() as tx:
         store.insert_workflow(
@@ -194,25 +193,6 @@ def test_workflow_store_rejects_corrupted_revision_json_as_read_failed(tmp_path:
         store.get_revision(tx, "wf-bad", "rev-bad")
     assert exc.value.problem.code == "read_failed"
     assert (exc.value.problem.workflow_id, exc.value.problem.revision_id) == ("wf-bad", "rev-bad")
-
-
-def test_scheduler_package_has_no_sqlite_ddl_or_legacy_bridge_imports() -> None:
-    import ast
-
-    scheduler_dir = Path(__file__).resolve().parent.parent / "scheduler"
-    violations: list[str] = []
-    for path in sorted(scheduler_dir.glob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                violations.extend(
-                    f"{path.name}: import {alias.name}"
-                    for alias in node.names
-                    if alias.name == "sqlite3" or alias.name.startswith("storage._legacy_bridge")
-                )
-            elif isinstance(node, ast.ImportFrom) and node.module in ("sqlite3", "storage._legacy_bridge"):
-                violations.append(f"{path.name}: from {node.module}")
-    assert violations == []
 
 
 def test_save_deleting_entry_rolls_back_atomically_when_execution_invalidation_fails(workflow_setup) -> None:

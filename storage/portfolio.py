@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import json
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -35,6 +34,7 @@ from contracts.ledger import (
 from contracts.runtime import ReadTx, WriteTx
 from management.forms import Allocation, AllocationView
 
+from ._codec import canonical_json
 from .change_tracking import ChangeRule
 from .schema import SchemaComponent
 from .tx import _read_conn, _write_conn
@@ -48,10 +48,6 @@ _CASH_SYNC = TypeAdapter(CashSync)
 _FILL_EVIDENCE = TypeAdapter(FillEvidence)
 _EXTERNAL_ORDER_REF = TypeAdapter(ExternalOrderReference)
 _EXTERNAL_ALLOCATIONS = TypeAdapter(tuple[ExternalAllocation, ...])
-
-
-def _canonical_json[T](adapter: TypeAdapter[T], value: T) -> str:
-    return json.dumps(adapter.dump_python(value, mode="json"), sort_keys=True, ensure_ascii=False)
 
 
 def _external_order_key(reference: ExternalOrderReference) -> str:
@@ -81,19 +77,7 @@ class UnitRecord:
 @dataclass(frozen=True)
 class ExternalLotRecord:
     """
-    未分配持仓批次记录；按买入日期与入账次序供归属或人工卖出消耗。
-    """
-
-    lot_id: str
-    security: Security
-    bought: date
-    shares: int
-
-
-@dataclass(frozen=True)
-class ExternalLotSeed:
-    """
-    新建未分配持仓批次的持久化输入。
+    未分配持仓批次记录；用于建基准、人工买入建批及按买入日期与入账次序供归属或人工卖出消耗。
     """
 
     lot_id: str
@@ -277,7 +261,7 @@ class PortfolioStore:
         :param config: 已校验的单元配置。
         """
         _write_conn(tx).execute(
-            "INSERT INTO wb_unit VALUES(?,?,0,'0')", (unit_id, _canonical_json(_UNIT_CONFIG, config))
+            "INSERT INTO wb_unit VALUES(?,?,0,'0')", (unit_id, canonical_json(config, adapter=_UNIT_CONFIG))
         )
 
     def update_unit_config(self, tx: WriteTx, unit_id: str, config: UnitConfig) -> None:
@@ -289,7 +273,7 @@ class PortfolioStore:
         :param config: 已校验的新配置。
         """
         _write_conn(tx).execute(
-            "UPDATE wb_unit SET config=? WHERE id=?", (_canonical_json(_UNIT_CONFIG, config), unit_id)
+            "UPDATE wb_unit SET config=? WHERE id=?", (canonical_json(config, adapter=_UNIT_CONFIG), unit_id)
         )
 
     def archive_unit(self, tx: WriteTx, unit_id: str) -> None:
@@ -409,7 +393,7 @@ class PortfolioStore:
                 reservation.reservation_id,
                 reservation.order_id,
                 plan.plan_id,
-                _canonical_json(_PLAN, plan),
+                canonical_json(plan, adapter=_PLAN),
                 pos.unit_id,
                 pos.security.market,
                 pos.security.code,
@@ -518,7 +502,7 @@ class PortfolioStore:
         """
         _write_conn(tx).execute(
             "INSERT INTO wb_fee_rule VALUES(1,?) ON CONFLICT(id) DO UPDATE SET rule=excluded.rule",
-            (_canonical_json(_FEE_RULE, rule),),
+            (canonical_json(rule, adapter=_FEE_RULE),),
         )
 
     def list_unit_differences(self, tx: ReadTx) -> dict[str, tuple[UnitBlocker, ...]]:
@@ -539,21 +523,29 @@ class PortfolioStore:
 
     def replace_unit_differences(self, tx: WriteTx, differences: Mapping[str, Sequence[UnitBlocker]]) -> None:
         """
-        整表替换各交易单元的账本差异阻断记录。
+        按差异集合增量同步各交易单元的账本差异阻断记录；集合未变化时不写入表，避免虚假变更通知。
 
         :param tx: 调用方提供的活动写事务句柄。
         :param differences: 最新核对得到的 unit_id 到差异列表映射。
         """
         conn = _write_conn(tx)
-        conn.execute("DELETE FROM wb_difference")
-        conn.executemany(
-            "INSERT OR IGNORE INTO wb_difference VALUES(?,?,?,?)",
-            (
-                (uid, b.code, b.security.market if b.security else "", b.security.code if b.security else "")
-                for uid, blockers in differences.items()
-                for b in blockers
-            ),
-        )
+        incoming = {
+            (uid, b.code, b.security.market if b.security else "", b.security.code if b.security else "")
+            for uid, blockers in differences.items()
+            for b in blockers
+        }
+        existing = set(conn.execute("SELECT unit_id,reason_code,market,security_code FROM wb_difference"))
+        if incoming == existing:
+            return
+        to_delete = existing - incoming
+        to_insert = incoming - existing
+        if to_delete:
+            conn.executemany(
+                "DELETE FROM wb_difference WHERE unit_id=? AND reason_code=? AND market=? AND security_code=?",
+                to_delete,
+            )
+        if to_insert:
+            conn.executemany("INSERT INTO wb_difference VALUES(?,?,?,?)", to_insert)
 
     def create_allocation_preview(self, tx: WriteTx, view: AllocationView) -> None:
         """
@@ -670,7 +662,7 @@ class PortfolioStore:
         """
         _write_conn(tx).execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(cash),))
 
-    def save_external_baseline(self, tx: WriteTx, cash: Decimal, lots: tuple[ExternalLotSeed, ...]) -> None:
+    def save_external_baseline(self, tx: WriteTx, cash: Decimal, lots: tuple[ExternalLotRecord, ...]) -> None:
         """
         首次建立未分配现金与未分配持仓批次基准。
 
@@ -744,7 +736,7 @@ class PortfolioStore:
         _write_conn(tx).executemany(
             "INSERT INTO wb_external_order VALUES(?,?,?)",
             (
-                (_external_order_key(ref), str(amount), _canonical_json(_FEE_RULE, rule))
+                (_external_order_key(ref), str(amount), canonical_json(rule, adapter=_FEE_RULE))
                 for ref, amount, rule in entries
             ),
         )
@@ -787,7 +779,7 @@ class PortfolioStore:
         fee_rule: FeeRule,
         unit_cash_updates: tuple[tuple[str, Decimal], ...],
         new_external_cash: Decimal | None,
-        new_external_lot: ExternalLotSeed | None,
+        new_external_lot: ExternalLotRecord | None,
         external_lot_deductions: tuple[ExternalLotDeduction, ...],
         unit_lot_consumptions: tuple[LotConsumption, ...],
     ) -> None:
@@ -840,7 +832,11 @@ class PortfolioStore:
             conn.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(new_external_cash),))
         conn.execute(
             "INSERT INTO wb_external_order VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET amount=excluded.amount",
-            (_external_order_key(fill.reference), str(cumulative_order_amount), _canonical_json(_FEE_RULE, fee_rule)),
+            (
+                _external_order_key(fill.reference),
+                str(cumulative_order_amount),
+                canonical_json(fee_rule, adapter=_FEE_RULE),
+            ),
         )
         conn.execute(
             "INSERT INTO wb_external_fill VALUES(?,?,?)",
@@ -898,4 +894,4 @@ class PortfolioStore:
         :param tx: 调用方提供的活动写事务句柄。
         :param sync: 已完成的现金同步记录。
         """
-        _write_conn(tx).execute("INSERT INTO wb_cash_sync(body) VALUES(?)", (_canonical_json(_CASH_SYNC, sync),))
+        _write_conn(tx).execute("INSERT INTO wb_cash_sync(body) VALUES(?)", (canonical_json(sync, adapter=_CASH_SYNC),))
