@@ -1,6 +1,8 @@
 """
-工作流管理命令与历史读取；每个变更使用一个短事务。
+工作流管理命令与历史读取；每个变更使用一个显式短事务，持久化访问全部经类型化 WorkflowStore 完成。
 """
+
+from __future__ import annotations
 
 from dataclasses import replace
 from typing import Literal
@@ -27,18 +29,8 @@ from contracts.workflows import (
 )
 from scheduler.graph import Step, analyze, revision_impact, unit_ids, uses
 from scheduler.schedules import next_slot
-from scheduler.store import (
-    WORKFLOW_SUMMARY_DATA,
-    dump,
-    identity,
-    load,
-    result_by_id,
-    revision,
-    run_by_id,
-    workflow,
-    workflow_summary,
-)
-from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
+from scheduler.store import identity
+from storage.workflows import WorkflowStore
 
 
 def _expected(w: Workflow, rid: str) -> None:
@@ -54,7 +46,7 @@ def _named(name: str) -> str:
 
 class WorkflowCommands:
     """
-    使用注入的业务服务和时钟；构造不启动线程、不创建表、不触及真实连接。
+    使用注入的业务服务、类型化工作流存储和时钟；构造不启动线程、不创建表、不触及真实连接。
     """
 
     def __init__(
@@ -66,6 +58,8 @@ class WorkflowCommands:
         ledger: Ledger,
         execution: Execution,
         clock: Clock,
+        *,
+        store: WorkflowStore | None = None,
     ) -> None:
         self.uow = uow
         self.sources = sources
@@ -74,6 +68,37 @@ class WorkflowCommands:
         self.ledger = ledger
         self.execution = execution
         self.clock = clock
+        self.store = store if store is not None else WorkflowStore()
+
+    def _require_workflow(self, tx: ReadTx, wid: str) -> Workflow:
+        w = self.store.get_workflow(tx, wid)
+        if w is None:
+            raise Rejected(Problem("not_found", "未找到指定工作流资源"))
+        return w
+
+    def _require_workflow_summary(self, tx: ReadTx, wid: str) -> Workflow:
+        w = self.store.get_workflow_summary(tx, wid)
+        if w is None:
+            raise Rejected(Problem("not_found", "未找到指定工作流资源"))
+        return w
+
+    def _require_revision(self, tx: ReadTx, wid: str, rid: str) -> Revision:
+        rev = self.store.get_revision(tx, wid, rid)
+        if rev is None:
+            raise Rejected(Problem("not_found", "未找到指定工作流的修订", workflow_id=wid, revision_id=rid))
+        return rev
+
+    def _require_run(self, tx: ReadTx, rid: str) -> Run:
+        run = self.store.get_run(tx, rid)
+        if run is None:
+            raise Rejected(Problem("not_found", "未找到指定工作流资源"))
+        return run
+
+    def _require_result(self, tx: ReadTx, result_id: str) -> NodeResult:
+        state = self.store.get_result(tx, result_id)
+        if state is None:
+            raise Rejected(Problem("not_found", "未找到指定工作流资源"))
+        return state
 
     def _validate(self, tx: ReadTx, wid: str, g: Graph) -> tuple[Step, ...]:
         steps = analyze(g)
@@ -107,36 +132,27 @@ class WorkflowCommands:
         """
         self._validate_sources(wid, graph)
         with self.uow.read() as tx:
-            workflow(tx, wid)
+            self._require_workflow(tx, wid)
             self._validate(tx, wid, graph)
 
     def _new(self, tx: WriteTx, name: str, graph: Graph) -> Workflow:
         w = Workflow(identity(), _named(name), identity(), True, False, False)
         self._validate(tx, w.workflow_id, graph)
-        conn = legacy_write_conn(tx)
-        conn.execute("INSERT INTO wf_workflows VALUES (?,?,?)", (w.workflow_id, w.revision_id, dump(w)))
-        conn.execute(
-            "INSERT INTO wf_revisions VALUES (?,?,?)",
-            (w.revision_id, w.workflow_id, dump(Revision(w.workflow_id, w.revision_id, graph))),
-        )
+        self.store.insert_workflow(tx, w)
+        self.store.insert_revision(tx, Revision(w.workflow_id, w.revision_id, graph))
         self._sync_entries(tx, w.workflow_id, graph)
         return w
 
     def _sync_entries(self, tx: WriteTx, wid: str, graph: Graph) -> None:
-        conn = legacy_write_conn(tx)
-        current = {row[0] for row in conn.execute("SELECT entry FROM wf_entries WHERE workflow=?", (wid,))}
+        current = self.store.list_entry_ids(tx, wid)
         for node in graph.nodes:
             if isinstance(node.config, TriggerNode):
-                conn.execute(
-                    "INSERT INTO wf_entries (workflow,entry,name,paused,authorized,config) VALUES (?,?,?,1,0,?) "
-                    "ON CONFLICT(workflow,entry) DO UPDATE SET name=excluded.name, config=excluded.config",
-                    (wid, node.node_id, node.config.name, dump(node.config)),
-                )
+                self.store.upsert_entry(tx, wid, node.node_id, node.config)
                 current.discard(node.node_id)
         for entry_id in current:
             self._revoke_entry(tx, wid, entry_id, "入口已删除")
             self._interrupt(tx, wid, entry_id)
-            conn.execute("DELETE FROM wf_entries WHERE workflow=? AND entry=?", (wid, entry_id))
+            self.store.delete_entry(tx, wid, entry_id)
 
     def list_entries(self, wid: str, offset: int = 0, limit: int = 50) -> Page[EntryOverview]:
         """
@@ -144,94 +160,72 @@ class WorkflowCommands:
         """
         now = self.clock.now()
         with self.uow.read() as tx:
-            conn = legacy_read_conn(tx)
-            w = workflow(tx, wid)
-            total = conn.execute("SELECT count(*) FROM wf_entries WHERE workflow=?", (wid,)).fetchone()[0]
-            entries = []
-            for eid, name, paused, authorized, config in conn.execute(
-                "SELECT entry,name,paused,authorized,config FROM wf_entries WHERE workflow=? ORDER BY rowid LIMIT ? OFFSET ?",
-                (wid, limit, offset),
-            ):
-                schedule = load(TriggerNode, config).schedule
+            w = self._require_workflow(tx, wid)
+            records, total = self.store.list_entries_page(tx, wid, offset=offset, limit=limit)
+            entries: list[EntryOverview] = []
+            for record in records:
+                schedule = record.config.schedule
                 due, reason = (
-                    (None, None) if w.paused or w.archived or paused else next_slot(schedule, now, self.market)
+                    (None, None) if w.paused or w.archived or record.paused else next_slot(schedule, now, self.market)
                 )
-                active = conn.execute(
-                    "SELECT id FROM wf_runs WHERE workflow=? AND entry=? AND active=1", (wid, eid)
-                ).fetchone()
-                skips = self._skips(tx, wid, eid, 0, 1)
+                active_run_id = self.store.find_active_run_id(tx, wid, record.entry_id)
+                skip_items, skip_total = self.store.list_skips_page(tx, wid, record.entry_id, offset=0, limit=1)
                 entries.append(
                     EntryOverview(
-                        eid,
-                        name,
-                        bool(paused),
-                        bool(authorized),
+                        record.entry_id,
+                        record.name,
+                        record.paused,
+                        record.authorized,
                         schedule,
                         due,
                         reason,
-                        active[0] if active else None,
-                        next(iter(skips.items), None),
-                        skips.total,
+                        active_run_id,
+                        next(iter(skip_items), None),
+                        skip_total,
                     )
                 )
             return Page(tuple(entries), total, now)
-
-    def _skips(self, tx: ReadTx, wid: str, eid: str, offset: int, limit: int) -> Page[ScheduleSkip]:
-        return self._page(
-            tx,
-            ScheduleSkip,
-            "wf_schedule_checks WHERE workflow=? AND entry=? AND skipped=1",
-            (wid, eid),
-            "scheduled DESC",
-            offset,
-            limit,
-        )
 
     def list_skips(self, wid: str, eid: str, offset: int, limit: int) -> Page[ScheduleSkip]:
         """
         分页查询该稳定入口的实际跳过记录，最新的在前。
         """
         with self.uow.read() as tx:
-            workflow(tx, wid)
-            return self._skips(tx, wid, eid, offset, limit)
+            self._require_workflow(tx, wid)
+            items, total = self.store.list_skips_page(tx, wid, eid, offset=offset, limit=limit)
+            return Page(items, total, self.clock.now())
 
     def control_entry(self, wid: str, entry_id: str, action: Literal["pause", "resume"]) -> Entry:
         """
         暂停只中断该入口的活动轮次；重复请求只是再次写入相同状态。
         """
         with self.uow.write() as tx:
-            conn = legacy_write_conn(tx)
-            if workflow(tx, wid).archived:
+            if self._require_workflow(tx, wid).archived:
                 raise Rejected(Problem("paused", "归档图须先恢复", wid, entry_id=entry_id))
-            row = conn.execute(
-                "SELECT name,authorized FROM wf_entries WHERE workflow=? AND entry=?", (wid, entry_id)
-            ).fetchone()
-            if row is None:
+            record = self.store.get_entry(tx, wid, entry_id)
+            if record is None:
                 raise Rejected(Problem("not_found", "未找到入口", wid, entry_id=entry_id))
             paused = action == "pause"
-            conn.execute("UPDATE wf_entries SET paused=? WHERE workflow=? AND entry=?", (paused, wid, entry_id))
+            self.store.set_entry_paused(tx, wid, entry_id, paused)
             if paused:
                 self._revoke_entry(tx, wid, entry_id, "入口已暂停")
                 self._interrupt(tx, wid, entry_id)
-            return Entry(entry_id, row[0], paused, bool(row[1]))
+            return Entry(entry_id, record.name, paused, record.authorized)
 
     def authorize_entry(self, wid: str, entry_id: str, authorized: bool) -> Entry:
         """
         修改入口提交许可，保持计算控制状态。
         """
         with self.uow.write() as tx:
-            conn = legacy_write_conn(tx)
-            if workflow(tx, wid).archived:
+            if self._require_workflow(tx, wid).archived:
                 raise Rejected(Problem("paused", "归档图须先恢复", wid, entry_id=entry_id))
-            row = conn.execute(
-                "SELECT name,paused FROM wf_entries WHERE workflow=? AND entry=?", (wid, entry_id)
-            ).fetchone()
-            if row is None:
+            record = self.store.get_entry(tx, wid, entry_id)
+            if record is None:
                 raise Rejected(Problem("not_found", "未找到入口", wid, entry_id=entry_id))
-            conn.execute("UPDATE wf_entries SET authorized=? WHERE workflow=? AND entry=?", (authorized, wid, entry_id))
+            self.store.set_entry_authorized(tx, wid, entry_id, authorized)
             if not authorized:
                 self._revoke_entry(tx, wid, entry_id, "入口禁止提交")
-            return Entry(entry_id, row[0], bool(row[1]), authorized)
+            return Entry(entry_id, record.name, record.paused, authorized)
 
     def create(self, name: str) -> Workflow:
         """
@@ -245,7 +239,7 @@ class WorkflowCommands:
         复制当前修订，不继承许可、运行或历史。
         """
         with self.uow.write() as tx:
-            graph = revision(tx, wid, workflow(tx, wid).revision_id).graph
+            graph = self._require_revision(tx, wid, self._require_workflow(tx, wid).revision_id).graph
             entries = {n.node_id: identity() for n in graph.nodes if isinstance(n.config, TriggerNode)}
             copied = Graph(
                 tuple(replace(n, node_id=entries[n.node_id]) if n.node_id in entries else n for n in graph.nodes),
@@ -262,23 +256,19 @@ class WorkflowCommands:
         """
         # 来源目录需要外部读取，先在事务外检查；写入时仍重验预期修订。
         with self.uow.read() as tx:
-            _expected(workflow(tx, wid), expected_revision_id)
+            _expected(self._require_workflow(tx, wid), expected_revision_id)
         self._validate_sources(wid, graph)
         with self.uow.write() as tx:
-            conn = legacy_write_conn(tx)
-            w = workflow(tx, wid)
+            w = self._require_workflow(tx, wid)
             _expected(w, expected_revision_id)
             if w.archived:
                 raise Rejected(Problem("paused", "归档图不可修改"))
             steps = self._validate(tx, wid, graph)
-            impact = revision_impact(w, revision(tx, wid, expected_revision_id).graph, graph, steps)
+            impact = revision_impact(w, self._require_revision(tx, wid, expected_revision_id).graph, graph, steps)
             self._sync_entries(tx, wid, graph)
             r = Revision(wid, identity(), graph)
-            conn.execute("INSERT INTO wf_revisions VALUES (?,?,?)", (r.revision_id, wid, dump(r)))
-            conn.execute(
-                "UPDATE wf_workflows SET revision=?,data=? WHERE id=?",
-                (r.revision_id, dump(replace(w, revision_id=r.revision_id)), wid),
-            )
+            self.store.insert_revision(tx, r)
+            self.store.update_workflow(tx, replace(w, revision_id=r.revision_id))
             return SavedRevision(wid, r.revision_id, graph, impact)
 
     def preview_impact(self, wid: str, expected_revision_id: str, graph: Graph) -> tuple[EntryImpact, ...]:
@@ -286,12 +276,14 @@ class WorkflowCommands:
         与编辑器底稿比较入口覆盖，不发起外部读取或写入修订。
         """
         with self.uow.read() as tx:
-            w = workflow(tx, wid)
+            w = self._require_workflow(tx, wid)
             _expected(w, expected_revision_id)
-            return revision_impact(w, revision(tx, wid, expected_revision_id).graph, graph, analyze(graph))
+            return revision_impact(
+                w, self._require_revision(tx, wid, expected_revision_id).graph, graph, analyze(graph)
+            )
 
     def _active(self, tx: ReadTx, wid: str) -> Workflow:
-        w = workflow(tx, wid)
+        w = self._require_workflow(tx, wid)
         if w.archived:
             raise Rejected(Problem("paused", "归档图须先恢复"))
         return w
@@ -302,35 +294,33 @@ class WorkflowCommands:
         """
         with self.uow.write() as tx:
             w = replace(self._active(tx, wid), name=_named(name))
-            legacy_write_conn(tx).execute("UPDATE wf_workflows SET data=? WHERE id=?", (dump(w), wid))
-            return workflow_summary(tx, wid)
+            self.store.update_workflow(tx, w)
+            return self._require_workflow_summary(tx, wid)
 
     def authorize(self, wid: str, authorized: bool) -> Workflow:
         """
         批量设置当前所有入口的提交许可；禁止时同事务失效未发送计划，允许时不恢复旧轮。
         """
         with self.uow.write() as tx:
-            conn = legacy_write_conn(tx)
             self._active(tx, wid)
-            conn.execute("UPDATE wf_entries SET authorized=? WHERE workflow=?", (authorized, wid))
+            self.store.set_workflow_entries_authorized(tx, wid, authorized)
             if not authorized:
                 self.execution.invalidate_unsent(tx, wid, "整图禁止提交")
-                conn.execute("UPDATE wf_runs SET permitted=0 WHERE workflow=?", (wid,))
-            return workflow_summary(tx, wid)
+                self.store.revoke_workflow_runs(tx, wid)
+            return self._require_workflow_summary(tx, wid)
 
     def control(self, wid: str, action: Literal["pause", "resume", "archive", "restore"]) -> Workflow:
         """
         更改运行控制状态；暂停或归档的中断、许可撤回与未发计划失效在同一事务内。
         """
         with self.uow.write() as tx:
-            conn = legacy_write_conn(tx)
-            w = workflow(tx, wid)
+            w = self._require_workflow(tx, wid)
             if action == "restore":
                 if not w.archived:
                     raise Rejected(Problem("busy", "图未归档"))
-                self._validate(tx, wid, revision(tx, wid, w.revision_id).graph)
+                self._validate(tx, wid, self._require_revision(tx, wid, w.revision_id).graph)
                 w = replace(w, archived=False, paused=True, authorized=False)
-                conn.execute("UPDATE wf_entries SET paused=1,authorized=0 WHERE workflow=?", (wid,))
+                self.store.reset_workflow_entries_on_restore(tx, wid)
             elif action == "resume":
                 w = replace(self._active(tx, wid), paused=False)
             else:
@@ -338,118 +328,116 @@ class WorkflowCommands:
                     w = replace(self._active(tx, wid), paused=True)
                 else:
                     w = replace(w, paused=True, archived=True, authorized=False)
-                    conn.execute("UPDATE wf_entries SET authorized=0 WHERE workflow=?", (wid,))
+                    self.store.set_workflow_entries_authorized(tx, wid, False)
                 self.execution.invalidate_unsent(tx, wid, {"archive": "归档", "pause": "暂停"}[action])
-                conn.execute("UPDATE wf_runs SET permitted=0 WHERE workflow=?", (wid,))
+                self.store.revoke_workflow_runs(tx, wid)
                 self._interrupt(tx, wid)
-            conn.execute("UPDATE wf_workflows SET data=? WHERE id=?", (dump(w), wid))
-            return workflow_summary(tx, wid)
+            self.store.update_workflow(tx, w)
+            return self._require_workflow_summary(tx, wid)
 
     def _revoke_entry(self, tx: WriteTx, wid: str, entry_id: str, reason: str) -> None:
         # 已完成计算的轮次也可能还有待确认计划。按原轮身份失效，保留同图其他入口。
-        withdrawn = legacy_write_conn(tx).execute(
-            "UPDATE wf_runs SET permitted=0 WHERE workflow=? AND entry=? AND permitted=1 RETURNING id",
-            (wid, entry_id),
-        )
-        run_ids = frozenset(rid for (rid,) in withdrawn)
+        run_ids = self.store.revoke_entry_runs(tx, wid, entry_id)
         if run_ids:
             self.execution.invalidate_unsent(tx, wid, reason, run_ids=run_ids)
 
     def _interrupt(self, tx: WriteTx, wid: str, entry_id: str | None = None) -> None:
-        conn = legacy_write_conn(tx)
-        sql = "SELECT data FROM wf_runs WHERE workflow=? AND active=1"
-        rows = conn.execute(sql, (wid,)) if entry_id is None else conn.execute(sql + " AND entry=?", (wid, entry_id))
-        for (data,) in rows.fetchall():
-            r = load(Run, data)
-            self._end(tx, r, "interrupted")
+        for run in self.store.list_active_runs(tx, workflow_id=wid, entry_id=entry_id):
+            self._end(tx, run, "interrupted")
 
     def _end(
         self, tx: WriteTx, r: Run, status: Literal["interrupted", "timed_out", "failed", "succeeded", "partial"]
     ) -> None:
-        conn = legacy_write_conn(tx)
-        for (data,) in conn.execute("SELECT data FROM wf_results WHERE run=?", (r.run_id,)).fetchall():
-            result = load(NodeResult, data)
+        for result in self.store.list_run_results(tx, r.run_id):
             if result.status in ("waiting", "running") and status in ("interrupted", "timed_out", "failed"):
                 problem = result.problem
                 if status == "timed_out":
                     problem = Problem("timeout", "已到本轮最长运行期限", r.workflow_id, node_id=result.node_id)
-                conn.execute(
-                    "UPDATE wf_results SET data=? WHERE id=?",
-                    (dump(replace(result, status=status, problem=problem)), result.result_id),
-                )
-        conn.execute(
-            "UPDATE wf_runs SET data=?,active=0 WHERE id=?",
-            (dump(replace(r, status=status, ended_at=self.clock.now())), r.run_id),
-        )
+                self.store.update_result(tx, replace(result, status=status, problem=problem))
+        self.store.finish_run(tx, replace(r, status=status, ended_at=self.clock.now()))
+
+    def get_workflow_in_tx(self, tx: ReadTx, wid: str) -> Workflow:
+        """
+        在已有只读事务内读取工作流汇总控制状态，供跨模块页面聚合复用同一快照。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param wid: 工作流标识。
+        :return: 汇总后的工作流控制状态。
+        :raises Rejected: 指定工作流不存在时抛出 `not_found`。
+        """
+        return self._require_workflow_summary(tx, wid)
+
+    def get_run_in_tx(self, tx: ReadTx, rid: str) -> Run:
+        """
+        在已有只读事务内读取指定轮次状态，供跨模块页面聚合复用同一快照。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param rid: 轮次标识。
+        :return: 轮次对象。
+        :raises Rejected: 指定轮次不存在时抛出 `not_found`。
+        """
+        return self._require_run(tx, rid)
 
     def get_workflow(self, wid: str) -> Workflow:
         """
         返回当前工作流及控制状态。
         """
         with self.uow.read() as tx:
-            return workflow_summary(tx, wid)
+            return self.get_workflow_in_tx(tx, wid)
 
     def get_revision(self, wid: str, rid: str) -> Revision:
         """
         读取指定整图修订。
         """
         with self.uow.read() as tx:
-            return revision(tx, wid, rid)
+            return self._require_revision(tx, wid, rid)
 
     def get_run(self, rid: str) -> Run:
         """
         返回轮次状态和原始期限。
         """
         with self.uow.read() as tx:
-            return run_by_id(tx, rid)
-
-    def _page[T](
-        self, tx: ReadTx, model: type[T], source: str, args: tuple, order: str, offset: int, limit: int
-    ) -> Page[T]:
-        conn = legacy_read_conn(tx)
-        total = conn.execute(f"SELECT count(*) FROM {source}", args).fetchone()[0]
-        rows = conn.execute(f"SELECT data FROM {source} ORDER BY {order} LIMIT ? OFFSET ?", (*args, limit, offset))
-        return Page(tuple(load(model, row[0]) for row in rows), total, self.clock.now())
+            return self.get_run_in_tx(tx, rid)
 
     def workflows_in_tx(self, tx: ReadTx, *, offset: int = 0, limit: int = 50) -> tuple[Workflow, ...]:
         """
-        在已有只读事务内按创建顺序读取工作流列表。
+        在已有只读事务内按创建顺序读取工作流汇总列表。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param offset: 偏移条数。
+        :param limit: 返回条数上限。
+        :return: 汇总后的工作流元组。
         """
-        rows = legacy_read_conn(tx).execute(
-            f"SELECT {WORKFLOW_SUMMARY_DATA} FROM wf_workflows w ORDER BY w.rowid LIMIT ? OFFSET ?",
-            (limit, offset),
-        )
-        return tuple(load(Workflow, row[0]) for row in rows)
+        return self.store.list_workflow_summaries_slice(tx, offset=offset, limit=limit)
 
     def runs_in_tx(self, tx: ReadTx, *, status: str | None = None, offset: int = 0, limit: int = 50) -> tuple[Run, ...]:
         """
         在已有只读事务内按接纳倒序读取全部工作流的轮次列表。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param status: 可选轮次状态过滤；为空时返回全部状态。
+        :param offset: 偏移条数。
+        :param limit: 返回条数上限。
+        :return: 轮次元组。
         """
-        conn = legacy_read_conn(tx)
-        if status is None:
-            rows = conn.execute("SELECT data FROM wf_runs ORDER BY rowid DESC LIMIT ? OFFSET ?", (limit, offset))
-        else:
-            rows = conn.execute(
-                "SELECT data FROM wf_runs WHERE json_extract(data,'$.status')=? ORDER BY rowid DESC LIMIT ? OFFSET ?",
-                (status, limit, offset),
-            )
-        return tuple(load(Run, row[0]) for row in rows)
+        return self.store.list_runs_slice(tx, status=status, offset=offset, limit=limit)
 
     def list_workflows(self, offset: int = 0, limit: int = 50) -> Page[Workflow]:
         """
         分页列出工作流，包含可恢复的归档图。
         """
         with self.uow.read() as tx:
-            total = legacy_read_conn(tx).execute("SELECT count(*) FROM wf_workflows").fetchone()[0]
-            return Page(self.workflows_in_tx(tx, offset=offset, limit=limit), total, self.clock.now())
+            items, total = self.store.list_workflow_summaries(tx, offset=offset, limit=limit)
+            return Page(items, total, self.clock.now())
 
     def list_runs(self, wid: str, offset: int = 0, limit: int = 50) -> Page[Run]:
         """
         列出指定图的历史，最近接纳的轮次在前。
         """
         with self.uow.read() as tx:
-            workflow(tx, wid)
-            return self._page(tx, Run, "wf_runs WHERE workflow=?", (wid,), "rowid DESC", offset, limit)
+            self._require_workflow(tx, wid)
+            items, total = self.store.list_runs_page(tx, workflow_id=wid, offset=offset, limit=limit)
+            return Page(items, total, self.clock.now())
 
     def list_all_runs(self, status: str | None = None, offset: int = 0, limit: int = 50) -> Page[Run]:
         """
@@ -459,19 +447,17 @@ class WorkflowCommands:
         :return: 过滤后分页，total 为过滤后总数。
         """
         with self.uow.read() as tx:
-            if status is None:
-                return self._page(tx, Run, "wf_runs", (), "rowid DESC", offset, limit)
-            return self._page(
-                tx, Run, "wf_runs WHERE json_extract(data,'$.status')=?", (status,), "rowid DESC", offset, limit
-            )
+            items, total = self.store.list_runs_page(tx, status=status, offset=offset, limit=limit)
+            return Page(items, total, self.clock.now())
 
     def results(self, rid: str, offset: int = 0, limit: int = 50) -> Page[NodeResult]:
         """
         返回轮次节点结果，包括等待与失败节点。
         """
         with self.uow.read() as tx:
-            run_by_id(tx, rid)
-            return self._page(tx, NodeResult, "wf_results WHERE run=?", (rid,), "rowid", offset, limit)
+            self._require_run(tx, rid)
+            items, total = self.store.list_results_page(tx, rid, offset=offset, limit=limit)
+            return Page(items, total, self.clock.now())
 
     def members(
         self, result_id: str, offset: int = 0, limit: int = 50, *, rejected: bool = False, skipped: bool = False
@@ -480,19 +466,14 @@ class WorkflowCommands:
         分别读取有效、未通过或不可计算成员的持久化分页，不重新抓取或计算。
         """
         with self.uow.read() as tx:
-            state = result_by_id(tx, result_id)
+            state = self._require_result(tx, result_id)
             # 同次发布依次存输出、未通过、不可计算，各自保持原顺序。
             start = state.total + state.rejected_total if skipped else state.total if rejected else 0
             count = state.skipped_total if skipped else state.rejected_total if rejected else state.total
-            page = self._page(
-                tx,
-                Member,
-                "wf_members WHERE result=? AND ordinal>=? AND ordinal<?",
-                (result_id, start, start + count),
-                "ordinal",
-                offset,
-                limit,
+            items, total = self.store.list_members_page(
+                tx, result_id, start=start, count=count, offset=offset, limit=limit
             )
+            page = Page(items, total, self.clock.now())
         if all(m.name for m in page.items):
             return page
         enriched = []

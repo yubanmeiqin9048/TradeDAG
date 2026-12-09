@@ -14,6 +14,7 @@ from .formulas import FORMULAS_SCHEMA
 from .portfolio import PORTFOLIO_SCHEMA
 from .schema import SchemaComponent
 from .sources import SOURCES_SCHEMA
+from .workflows import WORKFLOWS_SCHEMA
 
 
 def _install_core_tables(conn: Connection) -> None:
@@ -33,6 +34,7 @@ SCHEMA_COMPONENTS: tuple[SchemaComponent, ...] = (
     CORE_SCHEMA,
     FORMULAS_SCHEMA,
     SOURCES_SCHEMA,
+    WORKFLOWS_SCHEMA,
     ACCOUNT_SCHEMA,
     PORTFOLIO_SCHEMA,
     *LEGACY_SCHEMA_COMPONENTS,
