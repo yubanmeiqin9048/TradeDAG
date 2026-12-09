@@ -45,6 +45,31 @@ it("首次连接不触发重复首查，连接可用时停止轮询，只按订�
   expect(result.current.data).toBe(1);
 });
 
+it("暂停的查询不读取也不响应变更，启用后立即读取并跟随变更", async () => {
+  const load = vi.fn(async () => 1);
+  const { result, rerender } = renderHook(
+    ({ enabled }) => usePoll(load, [], { enabled, topics: ["orders"] }),
+    { wrapper, initialProps: { enabled: false } },
+  );
+  const source = FakeEventSource.instances[0];
+  await act(async () => source.emit("open"));
+  await act(async () => source.emit("change", '["orders"]'));
+  expect(await result.current.reload()).toBe(false);
+  expect(load).not.toHaveBeenCalled();
+
+  rerender({ enabled: true });
+  await act(async () => {});
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(result.current.data).toBe(1);
+
+  await act(async () => source.emit("change", '["orders"]'));
+  expect(load).toHaveBeenCalledTimes(2);
+
+  rerender({ enabled: false });
+  await act(async () => source.emit("change", '["orders"]'));
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
 it("未声明 topics 的静态查询默认不轮询", async () => {
   vi.useFakeTimers();
   const load = vi.fn(async () => "static");

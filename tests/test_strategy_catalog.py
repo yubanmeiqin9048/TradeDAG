@@ -9,7 +9,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from contracts.common import Security
-from market import source_store
 from market.api import router
 from market.source_reader import ObservedMember, SourceObservation, SourceStrategy
 from market.source_service import SourcePublicationService
@@ -51,7 +50,7 @@ class _CatalogOnlyReader:
 
 
 def test_strategy_route_lists_catalog_without_triggering_reads() -> None:
-    db = MemoryUnitOfWork(source_store.create_tables, include_account_state=False)
+    db = MemoryUnitOfWork()
     sources = SourcePublicationService(
         Clock(),
         db,

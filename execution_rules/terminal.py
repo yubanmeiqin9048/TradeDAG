@@ -38,10 +38,10 @@ from contracts.common import Clock, Problem, Rejected, Security
 from contracts.execution import Fill, Order, OrderEvidence, Plan
 from contracts.ledger import AccountFreeze, AccountHolding, AccountSnapshot
 from contracts.runtime import UnitOfWork
+from storage.execution import ExecutionStore
 
 from .evidence import validate_amounts
 from .rules import BEIJING, cancellable, phase_end
-from .store import ORDERS, PLANS
 
 CENT = Decimal("0.01")
 
@@ -68,8 +68,16 @@ class WorkbenchTerminal:
     同一数据库的终端适配；会话随启动固定，原生调用串行及等待期限由宿主公共会话负责。
     """
 
-    def __init__(self, uow: UnitOfWork, clock: Clock, session: TerminalSession | None) -> None:
+    def __init__(
+        self,
+        uow: UnitOfWork,
+        clock: Clock,
+        session: TerminalSession | None,
+        *,
+        store: ExecutionStore | None = None,
+    ) -> None:
         self.uow, self.clock, self.session = uow, clock, session
+        self.store = store or ExecutionStore()
         self.observation: tuple[datetime, bool] | None = None
         self.submission_permit: Callable[[str, Plan], None] | None = None
         self.on_dispatch: Callable[[str], None] | None = None
@@ -110,20 +118,21 @@ class WorkbenchTerminal:
         if self._bound:
             return
         account_id = self._session().account_id
-        with self.uow.write() if establish else self.uow.read() as tx:
-            if establish:
-                tx.execute("INSERT OR IGNORE INTO ex_account VALUES (1,?)", (account_id,))
-            if tx.execute("SELECT account_id FROM ex_account WHERE id=1").fetchone() != (account_id,):
-                raise Rejected(Problem("blocked", "终端会话不属于本库已核验的账户"))
+        if establish:
+            with self.uow.write() as tx:
+                if self.store.bind_account_id(tx, account_id) != account_id:
+                    raise Rejected(Problem("blocked", "终端会话不属于本库已核验的账户"))
+        else:
+            with self.uow.read() as tx:
+                if self.store.get_bound_account_id(tx) != account_id:
+                    raise Rejected(Problem("blocked", "终端会话不属于本库已核验的账户"))
         self._bound = True
 
     def _origins(self) -> dict[tuple[date, str], tuple[str, Plan]]:
         with self.uow.read() as tx:
             return {
-                (date.fromisoformat(day), ext): (oid, PLANS.get(tx, ORDERS.get(tx, oid).plan_id))
-                for day, ext, oid in tx.execute(
-                    "SELECT day,external_id,id FROM ex_origin WHERE external_id IS NOT NULL"
-                )
+                (item.trading_date, item.external_order_id): (item.order_id, item.plan)
+                for item in self.store.list_bound_origins(tx)
             }
 
     def reconciliation(self, start: date, end: date, deadline: datetime) -> ReconciliationEvidence:
@@ -243,9 +252,8 @@ class WorkbenchTerminal:
     def _origin(self, order: Order) -> tuple[Plan, date]:
         self._binding()
         with self.uow.read() as tx:
-            plan = PLANS.get(tx, ORDERS.get(tx, order.order_id).plan_id)
-            (day,) = tx.execute("SELECT day FROM ex_origin WHERE id=?", (order.order_id,)).fetchone()
-            return plan, date.fromisoformat(day)
+            record = self.store.get_order_origin(tx, order.order_id)
+            return record.plan, record.trading_date
 
     def _request(self, plan: Plan, day: date) -> OrderRequest:
         return OrderRequest(

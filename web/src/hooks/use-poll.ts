@@ -16,6 +16,8 @@ import { useLive } from "./use-live";
 export const FALLBACK_POLL_MS = 5000;
 
 export interface PollOptions {
+  /** 关闭时不读取数据、不订阅变更；重新启用时立即读取。 */
+  enabled?: boolean;
   /** 当前 GET 成功并被接受时调用。 */
   onRead?: () => void;
   /**
@@ -78,9 +80,10 @@ export function usePoll<T>(
 
   const live = useLive();
   const subscribe = live.subscribe;
+  const enabled = options?.enabled ?? true;
   const topics = options?.topics;
   const topicsKey = topics?.join(",") ?? "";
-  const subscribed = topicsKey !== "";
+  const subscribed = enabled && topicsKey !== "";
   const topicsRef = useRef(topics);
   topicsRef.current = topics;
   const subscribedRef = useRef(subscribed);
@@ -102,6 +105,7 @@ export function usePoll<T>(
   );
 
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     let stopped = false;
     let initial = true;
@@ -255,9 +259,9 @@ export function usePoll<T>(
         document.removeEventListener("visibilitychange", handleVisibility);
       }
     };
-    // 只在业务依赖变化时重建请求；变更与连接状态通过订阅/ref 驱动，避免中断在途请求。
+    // 只在启停或业务依赖变化时重建请求；变更与连接状态通过订阅/ref 驱动，避免中断在途请求。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
+  }, [enabled, ...deps]);
 
   // 主题变更只通知相关查询；断线重连由 Provider 统一补读。
   useEffect(() => {

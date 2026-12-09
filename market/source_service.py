@@ -13,10 +13,9 @@ from uuid import uuid4
 from contracts.common import Clock, Problem, Rejected, Security, market_for
 from contracts.data import SourceResult, Strategy, StrategyGroup
 from contracts.runtime import UnitOfWork
+from storage.sources import Publication, PublicationKey, SourceStore
 
-from . import source_store
 from .source_reader import ObservedMember, SourceObservation, SourceReader
-from .source_store import Publication, PublicationKey
 
 BEIJING = timezone(timedelta(hours=8))
 
@@ -54,6 +53,7 @@ class SourcePublicationService:
         plugin_name: str | None = None,
         wait_seconds: float = _DEFAULT_WAIT_SECONDS,
         default_retry_seconds: float = _DEFAULT_RETRY_SECONDS,
+        store: SourceStore | None = None,
     ) -> None:
         """
         构造单个插件的宿主来源发布服务，构造阶段不发起任何外部读取。
@@ -66,12 +66,14 @@ class SourcePublicationService:
         :param plugin_name: 插件显示名称；缺省时回退为 `plugin_id`。
         :param wait_seconds: 单个调用者每次等待共享在途读取的最大切片秒数。
         :param default_retry_seconds: 原始读取未提供建议下次检查时刻时的默认等待秒数。
+        :param store: 类型化来源存储接口；缺省时使用默认 `SourceStore`。
         """
         self.clock = clock
         self.plugin_id = plugin_id
         self.plugin_name = plugin_name or plugin_id
         self._uow = uow
         self._reader = reader
+        self._store = store if store is not None else SourceStore()
         self._context = context
         self._wait_seconds = wait_seconds
         self._default_retry_seconds = default_retry_seconds
@@ -143,7 +145,7 @@ class SourcePublicationService:
             if self._closed:
                 raise Rejected(Problem("read_failed", "来源已经关闭。"))
             with self._uow.read() as tx:
-                state = source_store.read(tx, key)
+                state = self._store.get_publication(tx, key)
             now = self.clock.now()
             window_cutoff = state.cutoff if state and state.cutoff is not None and now < state.cutoff else None
             cutoff = min(caller_cutoff, window_cutoff) if window_cutoff is not None else caller_cutoff
@@ -248,9 +250,9 @@ class SourcePublicationService:
             next_read_at = observation.next_check_at or (now + timedelta(seconds=self._default_retry_seconds))
             late = now >= source_end or (observation.received_at is not None and observation.received_at >= source_end)
             with self._uow.write() as tx:
-                prior = source_store.read(tx, key) or Publication((), None, now, plugin_id=self.plugin_id)
+                prior = self._store.get_publication(tx, key) or Publication((), None, now, plugin_id=self.plugin_id)
                 state, health = self._apply(prior, observation, now, next_read_at, late)
-                source_store.save(tx, key, state)
+                self._store.save_publication(tx, key, state)
             with self._lock:
                 if health is not None:
                     self._observation = (now, health)
@@ -408,6 +410,7 @@ class MultiSourceService:
         *,
         wait_seconds: float = _DEFAULT_WAIT_SECONDS,
         default_retry_seconds: float = _DEFAULT_RETRY_SECONDS,
+        store: SourceStore | None = None,
     ) -> None:
         """
         装配零个或多个选股来源插件的发布服务；构造阶段不发起任何外部读取。
@@ -417,7 +420,9 @@ class MultiSourceService:
         :param entries: 按选择顺序排列的选股来源插件条目。
         :param wait_seconds: 单个调用者每次等待共享在途读取的最大切片秒数。
         :param default_retry_seconds: 原始读取未提供建议下次检查时刻时的默认等待秒数。
+        :param store: 类型化来源存储接口；缺省时由全部子来源共享一个默认 `SourceStore`。
         """
+        shared_store = store if store is not None else SourceStore()
         self._entries: tuple[SourcePluginEntry, ...] = tuple(entries)
         self._services: dict[str, SourcePublicationService] = {}
         self._unavailable: dict[str, SourcePluginEntry] = {}
@@ -432,6 +437,7 @@ class MultiSourceService:
                     context=entry.config_digest,
                     wait_seconds=wait_seconds,
                     default_retry_seconds=default_retry_seconds,
+                    store=shared_store,
                 )
             else:
                 self._unavailable[entry.plugin_id] = entry

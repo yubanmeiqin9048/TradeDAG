@@ -1,0 +1,844 @@
+"""
+工作流、修订、触发入口、调度记录、轮次、节点结果与成员的集中存储定义及类型化访问接口。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from sqlite3 import Connection
+from typing import Any
+
+from pydantic import ValidationError
+
+from contracts.common import Problem, Rejected
+from contracts.runtime import ReadTx, WriteTx
+from contracts.workflows import Member, NodeResult, Revision, Run, ScheduleSkip, TriggerNode, Workflow
+
+from ._codec import canonical_json as _dump
+from ._codec import load_json as _load
+from .change_tracking import ChangeRule
+from .schema import SchemaComponent
+from .tx import _read_conn, _write_conn
+
+_WORKFLOW_SUMMARY_DATA = (
+    "json_set(w.data, '$.authorized', json(CASE WHEN "
+    "EXISTS (SELECT 1 FROM wf_entries e WHERE e.workflow=w.id) AND NOT EXISTS "
+    "(SELECT 1 FROM wf_entries e WHERE e.workflow=w.id AND e.authorized=0) "
+    "THEN 'true' ELSE 'false' END))"
+)
+
+
+@dataclass(frozen=True)
+class EntryRecord:
+    """
+    工作流中单个触发入口的持久化控制状态与配置。
+    """
+
+    entry_id: str
+    name: str
+    paused: bool
+    authorized: bool
+    config: TriggerNode
+
+
+@dataclass(frozen=True)
+class SchedulableEntry:
+    """
+    当前可参与自动调度检查的触发入口及其所属工作流控制状态。
+    """
+
+    workflow: Workflow
+    entry_id: str
+    authorized: bool
+    config: TriggerNode
+
+
+@dataclass(frozen=True)
+class SubmissionGateState:
+    """
+    发送前许可复查所需的入口暂停、入口授权及本轮许可状态。
+    """
+
+    entry_paused: bool
+    entry_authorized: bool
+    run_permitted: bool
+
+
+def install_workflows_tables(conn: Connection) -> None:
+    """
+    在新工作台初始化事务内创建工作流、修订、入口、调度记录、轮次、节点结果与成员表及索引。
+
+    :param conn: 初始化事务内的底层 SQLite 连接；本函数不提交事务。
+    """
+    for sql in (
+        "CREATE TABLE wf_workflows (id TEXT PRIMARY KEY, revision TEXT NOT NULL, data TEXT NOT NULL)",
+        "CREATE TABLE wf_revisions (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), data TEXT NOT NULL)",
+        "CREATE TABLE wf_entries (workflow TEXT REFERENCES wf_workflows(id), entry TEXT, name TEXT NOT NULL, paused INTEGER NOT NULL, authorized INTEGER NOT NULL, config TEXT NOT NULL, PRIMARY KEY(workflow,entry))",
+        "CREATE TABLE wf_schedule_checks (workflow TEXT NOT NULL REFERENCES wf_workflows(id), entry TEXT NOT NULL, scheduled TEXT NOT NULL, skipped INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(workflow,entry,scheduled))",
+        "CREATE INDEX wf_skips ON wf_schedule_checks(workflow,entry,scheduled DESC) WHERE skipped=1",
+        "CREATE TABLE wf_runs (id TEXT PRIMARY KEY, workflow TEXT NOT NULL REFERENCES wf_workflows(id), revision TEXT NOT NULL REFERENCES wf_revisions(id), entry TEXT NOT NULL, trigger TEXT NOT NULL, active INTEGER NOT NULL, permitted INTEGER NOT NULL, data TEXT NOT NULL)",
+        "CREATE UNIQUE INDEX wf_trigger_once ON wf_runs(workflow,entry,trigger)",
+        "CREATE UNIQUE INDEX wf_one_active ON wf_runs(workflow,entry) WHERE active=1",
+        "CREATE TABLE wf_results (id TEXT PRIMARY KEY, run TEXT NOT NULL REFERENCES wf_runs(id), node TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(run,node))",
+        "CREATE TABLE wf_members (result TEXT NOT NULL REFERENCES wf_results(id), ordinal INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(result,ordinal))",
+    ):
+        conn.execute(sql)
+
+
+WORKFLOWS_SCHEMA = SchemaComponent(
+    name="workflows",
+    tables=(
+        "wf_workflows",
+        "wf_revisions",
+        "wf_entries",
+        "wf_schedule_checks",
+        "wf_runs",
+        "wf_results",
+        "wf_members",
+    ),
+    indexes=("wf_skips", "wf_trigger_once", "wf_one_active"),
+    install=install_workflows_tables,
+    change_rules=(
+        ChangeRule("wf_workflows", ("revision", "data"), ("workflows",)),
+        ChangeRule("wf_revisions", ("workflow", "data"), ("workflows",)),
+        ChangeRule("wf_entries", ("name", "paused", "authorized", "config"), ("workflows",)),
+        ChangeRule("wf_runs", ("data",), ("runs",)),
+        ChangeRule("wf_results", ("data",), ("runs",)),
+        ChangeRule("wf_schedule_checks", ("data",), ("runs",)),
+    ),
+)
+
+
+class WorkflowStore:
+    """
+    工作流业务的类型化存储接口；仅通过受限短事务句柄访问，不向外暴露表名、SQL 或底层连接。
+    """
+
+    def get_workflow(self, tx: ReadTx, workflow_id: str) -> Workflow | None:
+        """
+        读取工作流原始控制状态（不含入口授权汇总）。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :return: 找到时返回工作流对象，不存在时返回 None。
+        """
+        row = _read_conn(tx).execute("SELECT data FROM wf_workflows WHERE id=?", (workflow_id,)).fetchone()
+        return _load(Workflow, row[0]) if row is not None else None
+
+    def get_workflow_summary(self, tx: ReadTx, workflow_id: str) -> Workflow | None:
+        """
+        读取工作流对外汇总状态；`authorized` 汇总为至少有一个入口且全部入口均允许提交。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :return: 找到时返回汇总后的工作流对象，不存在时返回 None。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(f"SELECT {_WORKFLOW_SUMMARY_DATA} FROM wf_workflows w WHERE w.id=?", (workflow_id,))
+            .fetchone()
+        )
+        return _load(Workflow, row[0]) if row is not None else None
+
+    def list_workflow_summaries_slice(self, tx: ReadTx, *, offset: int = 0, limit: int = 50) -> tuple[Workflow, ...]:
+        """
+        按创建顺序读取工作流汇总列表切片，用于页面聚合的共享只读快照。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param offset: 偏移条数。
+        :param limit: 返回条数上限。
+        :return: 汇总后的工作流元组。
+        """
+        rows = _read_conn(tx).execute(
+            f"SELECT {_WORKFLOW_SUMMARY_DATA} FROM wf_workflows w ORDER BY w.rowid LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+        return tuple(_load(Workflow, row[0]) for row in rows)
+
+    def list_workflow_summaries(
+        self, tx: ReadTx, *, offset: int = 0, limit: int = 50
+    ) -> tuple[tuple[Workflow, ...], int]:
+        """
+        按创建顺序分页读取工作流汇总列表及总数（包含已归档工作流）。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param offset: 偏移条数。
+        :param limit: 返回条数上限。
+        :return: `(当前页工作流元组, 总数)`。
+        """
+        total = int(_read_conn(tx).execute("SELECT count(*) FROM wf_workflows").fetchone()[0])
+        return self.list_workflow_summaries_slice(tx, offset=offset, limit=limit), total
+
+    def list_all_workflows(self, tx: ReadTx) -> tuple[Workflow, ...]:
+        """
+        读取全部工作流的原始控制状态，供重启恢复时逐图处理。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :return: 工作流对象元组。
+        """
+        rows = _read_conn(tx).execute("SELECT data FROM wf_workflows ORDER BY rowid").fetchall()
+        return tuple(_load(Workflow, row[0]) for row in rows)
+
+    def insert_workflow(self, tx: WriteTx, workflow: Workflow) -> None:
+        """
+        写入新建的工作流主记录。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow: 待持久化的工作流控制状态。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO wf_workflows VALUES (?,?,?)",
+            (workflow.workflow_id, workflow.revision_id, _dump(workflow)),
+        )
+
+    def update_workflow(self, tx: WriteTx, workflow: Workflow) -> None:
+        """
+        更新工作流的当前修订标识与控制状态；未变更字段不会触发虚假变更通知。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow: 更新后的工作流控制状态。
+        """
+        _write_conn(tx).execute(
+            "UPDATE wf_workflows SET revision=?,data=? WHERE id=?",
+            (workflow.revision_id, _dump(workflow), workflow.workflow_id),
+        )
+
+    def get_revision(self, tx: ReadTx, workflow_id: str, revision_id: str) -> Revision | None:
+        """
+        读取属于指定工作流的不可变修订；内容损坏无法解析时抛出 `read_failed` 拒绝异常。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param revision_id: 修订标识。
+        :return: 找到时返回修订对象，不存在时返回 None。
+        :raises Rejected: 修订 JSON 无法按共享合同反序列化时抛出。
+        """
+        row = (
+            _read_conn(tx)
+            .execute("SELECT data FROM wf_revisions WHERE id=? AND workflow=?", (revision_id, workflow_id))
+            .fetchone()
+        )
+        if row is None:
+            return None
+        unreadable = Problem("read_failed", "工作流修订内容无法读取", workflow_id=workflow_id, revision_id=revision_id)
+        try:
+            return _load(Revision, row[0])
+        except ValidationError as exc:
+            raise Rejected(unreadable) from exc
+
+    def insert_revision(self, tx: WriteTx, revision: Revision) -> None:
+        """
+        追加不可变工作流修订记录。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param revision: 待保存的整图修订。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO wf_revisions VALUES (?,?,?)",
+            (revision.revision_id, revision.workflow_id, _dump(revision)),
+        )
+
+    def list_current_revisions(self, tx: ReadTx) -> tuple[tuple[Workflow, Revision], ...]:
+        """
+        按工作流标识升序返回每张工作流的当前控制状态及当前修订（不包含历史修订）。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :return: `(工作流, 当前修订)` 二元组序列。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT w.data, r.data FROM wf_workflows w JOIN wf_revisions r ON w.revision=r.id ORDER BY w.id"
+        )
+        return tuple((_load(Workflow, wf_data), _load(Revision, rev_data)) for wf_data, rev_data in rows)
+
+    def list_entry_ids(self, tx: ReadTx, workflow_id: str) -> set[str]:
+        """
+        返回指定工作流当前登记的全部触发入口标识集合。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :return: 入口标识集合。
+        """
+        rows = _read_conn(tx).execute("SELECT entry FROM wf_entries WHERE workflow=?", (workflow_id,))
+        return {row[0] for row in rows}
+
+    def get_entry(self, tx: ReadTx, workflow_id: str, entry_id: str) -> EntryRecord | None:
+        """
+        读取工作流中单个触发入口的控制状态和配置。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param entry_id: 入口标识。
+        :return: 找到时返回入口记录，不存在时返回 None。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT entry,name,paused,authorized,config FROM wf_entries WHERE workflow=? AND entry=?",
+                (workflow_id, entry_id),
+            )
+            .fetchone()
+        )
+        if row is None:
+            return None
+        return EntryRecord(row[0], row[1], bool(row[2]), bool(row[3]), _load(TriggerNode, row[4]))
+
+    def upsert_entry(self, tx: WriteTx, workflow_id: str, entry_id: str, config: TriggerNode) -> None:
+        """
+        新增或更新触发入口的名称与配置；新增入口默认暂停且不授权，既有入口保留原暂停与授权状态。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param entry_id: 稳定入口标识。
+        :param config: 入口节点配置。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO wf_entries (workflow,entry,name,paused,authorized,config) VALUES (?,?,?,1,0,?) "
+            "ON CONFLICT(workflow,entry) DO UPDATE SET name=excluded.name, config=excluded.config",
+            (workflow_id, entry_id, config.name, _dump(config)),
+        )
+
+    def delete_entry(self, tx: WriteTx, workflow_id: str, entry_id: str) -> None:
+        """
+        删除已从当前修订移除的触发入口记录。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param entry_id: 待删除入口标识。
+        """
+        _write_conn(tx).execute("DELETE FROM wf_entries WHERE workflow=? AND entry=?", (workflow_id, entry_id))
+
+    def list_entries_page(
+        self, tx: ReadTx, workflow_id: str, *, offset: int = 0, limit: int = 50
+    ) -> tuple[tuple[EntryRecord, ...], int]:
+        """
+        按创建顺序分页读取指定工作流的触发入口记录及总数。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param offset: 偏移条数。
+        :param limit: 返回条数上限。
+        :return: `(当前页入口记录元组, 总数)`。
+        """
+        conn = _read_conn(tx)
+        total = int(conn.execute("SELECT count(*) FROM wf_entries WHERE workflow=?", (workflow_id,)).fetchone()[0])
+        rows = conn.execute(
+            "SELECT entry,name,paused,authorized,config FROM wf_entries WHERE workflow=? ORDER BY rowid LIMIT ? OFFSET ?",
+            (workflow_id, limit, offset),
+        ).fetchall()
+        return (
+            tuple(
+                EntryRecord(eid, name, bool(paused), bool(authorized), _load(TriggerNode, cfg))
+                for eid, name, paused, authorized, cfg in rows
+            ),
+            total,
+        )
+
+    def set_entry_paused(self, tx: WriteTx, workflow_id: str, entry_id: str, paused: bool) -> None:
+        """
+        更新单个触发入口的暂停状态。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param entry_id: 入口标识。
+        :param paused: True 表示暂停，False 表示恢复。
+        """
+        _write_conn(tx).execute(
+            "UPDATE wf_entries SET paused=? WHERE workflow=? AND entry=?",
+            (int(paused), workflow_id, entry_id),
+        )
+
+    def set_entry_authorized(self, tx: WriteTx, workflow_id: str, entry_id: str, authorized: bool) -> None:
+        """
+        更新单个触发入口的提交授权状态。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param entry_id: 入口标识。
+        :param authorized: True 表示允许新轮提交，False 表示禁止。
+        """
+        _write_conn(tx).execute(
+            "UPDATE wf_entries SET authorized=? WHERE workflow=? AND entry=?",
+            (int(authorized), workflow_id, entry_id),
+        )
+
+    def set_workflow_entries_authorized(self, tx: WriteTx, workflow_id: str, authorized: bool) -> None:
+        """
+        批量设置指定工作流下所有入口的提交授权状态。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param authorized: 目标提交授权状态。
+        """
+        _write_conn(tx).execute(
+            "UPDATE wf_entries SET authorized=? WHERE workflow=?",
+            (int(authorized), workflow_id),
+        )
+
+    def reset_workflow_entries_on_restore(self, tx: WriteTx, workflow_id: str) -> None:
+        """
+        归档图恢复时将全部入口重置为暂停且未授权。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        """
+        _write_conn(tx).execute(
+            "UPDATE wf_entries SET paused=1,authorized=0 WHERE workflow=?",
+            (workflow_id,),
+        )
+
+    def clear_all_entries_authorized(self, tx: WriteTx) -> None:
+        """
+        重启恢复时撤销全部工作流入口的提交授权，保留入口暂停控制。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        """
+        _write_conn(tx).execute("UPDATE wf_entries SET authorized=0")
+
+    def list_schedulable_entries(self, tx: ReadTx) -> tuple[SchedulableEntry, ...]:
+        """
+        读取当前未暂停、所属工作流未暂停且未归档的非手动触发入口，按创建顺序返回。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :return: 可参与自动调度检查的入口元组。
+        """
+        rows = (
+            _read_conn(tx)
+            .execute(
+                "SELECT e.entry,e.config,e.authorized,w.data FROM wf_entries e "
+                "JOIN wf_workflows w ON w.id=e.workflow WHERE e.paused=0 "
+                "AND json_extract(e.config,'$.schedule.mode')!='manual' AND json_extract(w.data,'$.paused')=0 "
+                "AND json_extract(w.data,'$.archived')=0 ORDER BY e.rowid"
+            )
+            .fetchall()
+        )
+        return tuple(
+            SchedulableEntry(_load(Workflow, wf_data), eid, bool(authorized), _load(TriggerNode, cfg))
+            for eid, cfg, authorized, wf_data in rows
+        )
+
+    def has_schedule_check(self, tx: ReadTx, workflow_id: str, entry_id: str, scheduled_iso: str) -> bool:
+        """
+        判断指定入口在给定北京时间整秒格点是否已经执行过调度检查。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param entry_id: 入口标识。
+        :param scheduled_iso: 北京时间整秒 ISO 字符串。
+        :return: 已检查返回 True，否则返回 False。
+        """
+        return (
+            _read_conn(tx)
+            .execute(
+                "SELECT 1 FROM wf_schedule_checks WHERE workflow=? AND entry=? AND scheduled=?",
+                (workflow_id, entry_id, scheduled_iso),
+            )
+            .fetchone()
+            is not None
+        )
+
+    def record_schedule_admission(
+        self, tx: WriteTx, workflow_id: str, entry_id: str, scheduled_iso: str, run_id: str
+    ) -> None:
+        """
+        记录某入口在指定整秒格点成功接纳轮次的调度检查结果。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param entry_id: 入口标识。
+        :param scheduled_iso: 北京时间整秒 ISO 字符串。
+        :param run_id: 接纳产生的轮次标识。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO wf_schedule_checks VALUES (?,?,?,0,?)",
+            (workflow_id, entry_id, scheduled_iso, _dump(run_id)),
+        )
+
+    def record_schedule_skip(
+        self, tx: WriteTx, workflow_id: str, entry_id: str, scheduled_iso: str, skip: ScheduleSkip
+    ) -> None:
+        """
+        记录某入口在指定整秒格点跳过接纳的原因与依据。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param entry_id: 入口标识。
+        :param scheduled_iso: 北京时间整秒 ISO 字符串。
+        :param skip: 跳过记录对象。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO wf_schedule_checks VALUES (?,?,?,1,?)",
+            (workflow_id, entry_id, scheduled_iso, _dump(skip)),
+        )
+
+    def list_skips_page(
+        self, tx: ReadTx, workflow_id: str, entry_id: str, *, offset: int = 0, limit: int = 50
+    ) -> tuple[tuple[ScheduleSkip, ...], int]:
+        """
+        按预定时间倒序分页读取指定入口的实际跳过记录及总数。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param entry_id: 入口标识。
+        :param offset: 偏移条数。
+        :param limit: 返回条数上限。
+        :return: `(当前页跳过记录元组, 总数)`。
+        """
+        conn = _read_conn(tx)
+        total = int(
+            conn.execute(
+                "SELECT count(*) FROM wf_schedule_checks WHERE workflow=? AND entry=? AND skipped=1",
+                (workflow_id, entry_id),
+            ).fetchone()[0]
+        )
+        rows = conn.execute(
+            "SELECT data FROM wf_schedule_checks WHERE workflow=? AND entry=? AND skipped=1 "
+            "ORDER BY scheduled DESC LIMIT ? OFFSET ?",
+            (workflow_id, entry_id, limit, offset),
+        )
+        return tuple(_load(ScheduleSkip, row[0]) for row in rows), total
+
+    def get_run(self, tx: ReadTx, run_id: str) -> Run | None:
+        """
+        按轮次标识读取轮次当前状态。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param run_id: 轮次标识。
+        :return: 找到时返回轮次对象，不存在时返回 None。
+        """
+        row = _read_conn(tx).execute("SELECT data FROM wf_runs WHERE id=?", (run_id,)).fetchone()
+        return _load(Run, row[0]) if row is not None else None
+
+    def find_run_by_trigger(self, tx: ReadTx, workflow_id: str, entry_id: str, trigger_id: str) -> Run | None:
+        """
+        按 `(workflow_id, entry_id, trigger_id)` 查询已接纳轮次，用于手动触发幂等去重。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param entry_id: 入口标识。
+        :param trigger_id: 触发幂等标识。
+        :return: 已接纳时返回原轮次对象，否则返回 None。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT data FROM wf_runs WHERE workflow=? AND entry=? AND trigger=?",
+                (workflow_id, entry_id, trigger_id),
+            )
+            .fetchone()
+        )
+        return _load(Run, row[0]) if row is not None else None
+
+    def find_active_run_id(self, tx: ReadTx, workflow_id: str, entry_id: str) -> str | None:
+        """
+        查询指定入口当前活动的轮次标识（每入口至多存在一个活动轮次）。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param entry_id: 入口标识。
+        :return: 存在活动轮次时返回其 `run_id`，否则返回 None。
+        """
+        row = (
+            _read_conn(tx)
+            .execute("SELECT id FROM wf_runs WHERE workflow=? AND entry=? AND active=1", (workflow_id, entry_id))
+            .fetchone()
+        )
+        return str(row[0]) if row is not None else None
+
+    def list_active_runs(
+        self, tx: ReadTx, *, workflow_id: str | None = None, entry_id: str | None = None
+    ) -> tuple[Run, ...]:
+        """
+        查询活动轮次列表；可按工作流或入口缩小范围。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 可选工作流标识；为空时返回全局活动轮次。
+        :param entry_id: 可选入口标识；仅在同时提供 `workflow_id` 时按入口过滤。
+        :return: 活动轮次元组。
+        """
+        conn = _read_conn(tx)
+        if workflow_id is None:
+            rows = conn.execute("SELECT data FROM wf_runs WHERE active=1").fetchall()
+        elif entry_id is None:
+            rows = conn.execute("SELECT data FROM wf_runs WHERE workflow=? AND active=1", (workflow_id,)).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT data FROM wf_runs WHERE workflow=? AND entry=? AND active=1",
+                (workflow_id, entry_id),
+            ).fetchall()
+        return tuple(_load(Run, row[0]) for row in rows)
+
+    def insert_run(self, tx: WriteTx, run: Run, *, permitted: bool) -> None:
+        """
+        写入新接纳的活动轮次记录，并固定本轮提交许可初值。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param run: 新建轮次对象。
+        :param permitted: 接纳时入口是否允许提交。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO wf_runs VALUES (?,?,?,?,?,?,?,?)",
+            (
+                run.run_id,
+                run.workflow_id,
+                run.revision_id,
+                run.entry_id,
+                run.trigger_id,
+                1,
+                int(permitted),
+                _dump(run),
+            ),
+        )
+
+    def finish_run(self, tx: WriteTx, run: Run) -> None:
+        """
+        更新轮次终态并释放入口活动占用标记。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param run: 已设置终态与结束时间的轮次对象。
+        """
+        _write_conn(tx).execute(
+            "UPDATE wf_runs SET data=?,active=0 WHERE id=?",
+            (_dump(run), run.run_id),
+        )
+
+    def revoke_entry_runs(self, tx: WriteTx, workflow_id: str, entry_id: str) -> frozenset[str]:
+        """
+        撤销指定入口下所有尚具提交许可的轮次，并返回被撤销的轮次标识集合。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param entry_id: 入口标识。
+        :return: 本次由允许变为禁止提交的轮次标识集合。
+        """
+        rows = _write_conn(tx).execute(
+            "UPDATE wf_runs SET permitted=0 WHERE workflow=? AND entry=? AND permitted=1 RETURNING id",
+            (workflow_id, entry_id),
+        )
+        return frozenset(str(run_id) for (run_id,) in rows)
+
+    def revoke_workflow_runs(self, tx: WriteTx, workflow_id: str) -> None:
+        """
+        撤销指定工作流下全部轮次的提交许可。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        """
+        _write_conn(tx).execute("UPDATE wf_runs SET permitted=0 WHERE workflow=?", (workflow_id,))
+
+    def clear_all_runs_permitted(self, tx: WriteTx) -> None:
+        """
+        重启恢复时撤销全部轮次的提交许可。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        """
+        _write_conn(tx).execute("UPDATE wf_runs SET permitted=0")
+
+    def get_submission_gate_state(self, tx: ReadTx, workflow_id: str, run_id: str) -> SubmissionGateState | None:
+        """
+        读取发送前许可校验所需的入口控制与本轮许可快照。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 工作流标识。
+        :param run_id: 轮次标识。
+        :return: 找到关联入口与轮次时返回许可状态；入口已删除或轮次不匹配时返回 None。
+        """
+        row = (
+            _read_conn(tx)
+            .execute(
+                "SELECT e.paused,e.authorized,r.permitted FROM wf_runs r "
+                "JOIN wf_entries e ON e.workflow=r.workflow AND e.entry=r.entry "
+                "WHERE r.id=? AND r.workflow=?",
+                (run_id, workflow_id),
+            )
+            .fetchone()
+        )
+        if row is None:
+            return None
+        return SubmissionGateState(bool(row[0]), bool(row[1]), bool(row[2]))
+
+    def is_run_active_and_permitted(self, tx: ReadTx, run_id: str) -> bool:
+        """
+        检查指定轮次当前是否仍处于活动状态且持有提交许可。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param run_id: 轮次标识。
+        :return: 活动且允许提交时返回 True，否则返回 False。
+        """
+        row = _read_conn(tx).execute("SELECT active AND permitted FROM wf_runs WHERE id=?", (run_id,)).fetchone()
+        return bool(row[0]) if row is not None else False
+
+    @staticmethod
+    def _runs_where(*, workflow_id: str | None, status: str | None) -> tuple[str, tuple[Any, ...]]:
+        where_parts: list[str] = []
+        args: list[Any] = []
+        if workflow_id is not None:
+            where_parts.append("workflow=?")
+            args.append(workflow_id)
+        if status is not None:
+            where_parts.append("json_extract(data,'$.status')=?")
+            args.append(status)
+        where_sql = f" WHERE {' AND '.join(where_parts)}" if where_parts else ""
+        return where_sql, tuple(args)
+
+    def list_runs_slice(
+        self,
+        tx: ReadTx,
+        *,
+        workflow_id: str | None = None,
+        status: str | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> tuple[Run, ...]:
+        """
+        按接纳倒序读取轮次切片，供共享只读快照聚合使用。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 可选工作流标识。
+        :param status: 可选轮次状态过滤。
+        :param offset: 偏移条数。
+        :param limit: 返回条数上限。
+        :return: 符合条件的轮次元组。
+        """
+        conn = _read_conn(tx)
+        where_sql, args = self._runs_where(workflow_id=workflow_id, status=status)
+        rows = conn.execute(
+            f"SELECT data FROM wf_runs{where_sql} ORDER BY rowid DESC LIMIT ? OFFSET ?",
+            (*args, limit, offset),
+        )
+        return tuple(_load(Run, row[0]) for row in rows)
+
+    def list_runs_page(
+        self,
+        tx: ReadTx,
+        *,
+        workflow_id: str | None = None,
+        status: str | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> tuple[tuple[Run, ...], int]:
+        """
+        按接纳倒序分页读取轮次列表及过滤后总数。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param workflow_id: 可选工作流标识。
+        :param status: 可选轮次状态过滤。
+        :param offset: 偏移条数。
+        :param limit: 返回条数上限。
+        :return: `(当前页轮次元组, 过滤后总数)`。
+        """
+        conn = _read_conn(tx)
+        where_sql, args = self._runs_where(workflow_id=workflow_id, status=status)
+        total = int(conn.execute(f"SELECT count(*) FROM wf_runs{where_sql}", args).fetchone()[0])
+        return (
+            self.list_runs_slice(tx, workflow_id=workflow_id, status=status, offset=offset, limit=limit),
+            total,
+        )
+
+    def get_result(self, tx: ReadTx, result_id: str) -> NodeResult | None:
+        """
+        按节点结果标识读取节点状态，区分未找到与成功空集。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param result_id: 节点结果标识。
+        :return: 找到时返回节点结果对象，不存在时返回 None。
+        """
+        row = _read_conn(tx).execute("SELECT data FROM wf_results WHERE id=?", (result_id,)).fetchone()
+        return _load(NodeResult, row[0]) if row is not None else None
+
+    def insert_result(self, tx: WriteTx, result: NodeResult) -> None:
+        """
+        写入轮次初始化的节点结果占位记录。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param result: 节点结果对象。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO wf_results VALUES (?,?,?,?)",
+            (result.result_id, result.run_id, result.node_id, _dump(result)),
+        )
+
+    def update_result(self, tx: WriteTx, result: NodeResult) -> None:
+        """
+        更新节点结果状态、期限、输入依据或交接阻断原因。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param result: 更新后的节点结果对象。
+        """
+        _write_conn(tx).execute(
+            "UPDATE wf_results SET data=? WHERE id=?",
+            (_dump(result), result.result_id),
+        )
+
+    def list_run_results(self, tx: ReadTx, run_id: str) -> tuple[NodeResult, ...]:
+        """
+        读取指定轮次的全部节点结果，用于轮次结束时统一收口等待与运行中节点。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param run_id: 轮次标识。
+        :return: 节点结果元组。
+        """
+        rows = _read_conn(tx).execute("SELECT data FROM wf_results WHERE run=? ORDER BY rowid", (run_id,)).fetchall()
+        return tuple(_load(NodeResult, row[0]) for row in rows)
+
+    def list_results_page(
+        self, tx: ReadTx, run_id: str, *, offset: int = 0, limit: int = 50
+    ) -> tuple[tuple[NodeResult, ...], int]:
+        """
+        按节点拓扑登记顺序分页读取指定轮次的节点结果及总数。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param run_id: 轮次标识。
+        :param offset: 偏移条数。
+        :param limit: 返回条数上限。
+        :return: `(当前页节点结果元组, 总数)`。
+        """
+        conn = _read_conn(tx)
+        total = int(conn.execute("SELECT count(*) FROM wf_results WHERE run=?", (run_id,)).fetchone()[0])
+        rows = conn.execute(
+            "SELECT data FROM wf_results WHERE run=? ORDER BY rowid LIMIT ? OFFSET ?",
+            (run_id, limit, offset),
+        )
+        return tuple(_load(NodeResult, row[0]) for row in rows), total
+
+    def insert_members(self, tx: WriteTx, result_id: str, members: tuple[Member, ...]) -> None:
+        """
+        按顺序持久化节点的输出、未通过与不可计算成员切片。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param result_id: 所属节点结果标识。
+        :param members: 待按序写入的成员元组。
+        """
+        if not members:
+            return
+        _write_conn(tx).executemany(
+            "INSERT INTO wf_members VALUES (?,?,?)",
+            ((result_id, i, _dump(member)) for i, member in enumerate(members)),
+        )
+
+    def list_members_page(
+        self, tx: ReadTx, result_id: str, *, start: int, count: int, offset: int = 0, limit: int = 50
+    ) -> tuple[tuple[Member, ...], int]:
+        """
+        按持久化序号读取指定区间（有效、未通过或不可计算）的成员分页及区间总数。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param result_id: 节点结果标识。
+        :param start: 区间起始序号（含）。
+        :param count: 区间成员总数。
+        :param offset: 页内偏移条数。
+        :param limit: 返回条数上限。
+        :return: `(当前页成员元组, 区间内实际成员总数)`。
+        """
+        conn = _read_conn(tx)
+        end = start + count
+        total = int(
+            conn.execute(
+                "SELECT count(*) FROM wf_members WHERE result=? AND ordinal>=? AND ordinal<?",
+                (result_id, start, end),
+            ).fetchone()[0]
+        )
+        rows = conn.execute(
+            "SELECT data FROM wf_members WHERE result=? AND ordinal>=? AND ordinal<? ORDER BY ordinal LIMIT ? OFFSET ?",
+            (result_id, start, end, limit, offset),
+        )
+        return tuple(_load(Member, row[0]) for row in rows), total

@@ -2,10 +2,10 @@
  * 公式库辅助模块：参数预设卡片、新增预设弹窗、工作流引用卡片与结构化报错横幅。
  */
 import { ArrowUpRight, GitBranch, Plus, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, type Ref } from "react";
 
 import { newCommandKey, type ApiError } from "@/api/client";
-import { api, type Definition, type InputSpec, type Preset, type Reference } from "@/api/resources";
+import { api, type Definition, type InputSpec, type Page, type Preset, type Reference } from "@/api/resources";
 import { CountBadge } from "@/components/ui/count-badge";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +29,7 @@ import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { usePoll, type Poll } from "@/hooks/use-poll";
+import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { shortId } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -77,14 +78,16 @@ export function FormulaErrorBanner({ error, className }: { error: ApiError | und
 }
 
 export function PresetsCard({
+  cardRef,
   def,
   readOnly,
   presets,
   onApplyPreset,
 }: {
+  cardRef: Ref<HTMLElement>;
   def: Definition;
   readOnly: boolean;
-  presets: Poll<{ items: Preset[]; total: number; refreshed_at: string } | undefined>;
+  presets: Poll<Page<Preset>>;
   onApplyPreset: (preset: Preset) => void;
 }) {
   const remove = useAction(api.deletePreset);
@@ -94,12 +97,12 @@ export function PresetsCard({
   const canAdd = !readOnly && def.parameters.length > 0;
 
   return (
-    <Card className="flex flex-col overflow-hidden">
+    <Card ref={cardRef} className="flex flex-col overflow-hidden">
       <CardHeader
         title={
           <>
             参数预设
-            <CountBadge value={list.length} />
+            <CountBadge value={presets.data ? list.length : "—"} />
           </>
         }
         hint="节点引用时可直接选用，也可一键填入试算"
@@ -370,20 +373,25 @@ function AddPresetDialog({
 }
 
 export function ReferencesCard({ formulaId }: { formulaId: string }) {
+  const { ref, visible } = useVisibleOnce<HTMLElement>();
   const refs = usePoll((s) => api.references(formulaId, { limit: 100 }, s), [formulaId], {
+    enabled: visible,
     topics: ["formulas", "workflows"],
   });
-  const workflows = usePoll((s) => api.workflows({ limit: 200 }, s), [], { topics: ["workflows"] });
   const list: Reference[] = refs.data?.items ?? [];
+  const workflows = usePoll((s) => api.workflows({ limit: 200 }, s), [], {
+    enabled: list.length > 0,
+    topics: ["workflows"],
+  });
   const wfName = (id: string) => workflows.data?.items.find((w) => w.workflow_id === id)?.name ?? shortId(id, "W-");
 
   return (
-    <Card className="flex flex-col overflow-hidden">
+    <Card ref={ref} className="flex flex-col overflow-hidden">
       <CardHeader
         title={
           <>
             工作流引用
-            <CountBadge value={list.length} />
+            <CountBadge value={refs.data ? list.length : "—"} />
           </>
         }
         hint="哪些工作流修订的节点正在使用此公式"

@@ -5,7 +5,6 @@ P04 工作流、修订、轮次及完整节点结果的稳定合同。配置关�
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from sqlite3 import Connection
 from typing import Annotated, Literal, Protocol
 
 from pydantic import ConfigDict, Field, with_config
@@ -13,6 +12,7 @@ from pydantic import ConfigDict, Field, with_config
 from .common import EntryImpact, Problem, Subject
 from .data import Stamp
 from .formulas import FormulaUse
+from .runtime import ReadTx
 
 type BeijingTime = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")]
 
@@ -435,4 +435,4 @@ class WorkflowGate(Protocol):
     P04 供 P06 在发送前同一事务重验图、轮次、授权与依据期限；拒绝抛 Rejected。
     """
 
-    def require_submission(self, tx: Connection, workflow_id: str, run_id: str, now: datetime) -> None: ...
+    def require_submission(self, tx: ReadTx, workflow_id: str, run_id: str, now: datetime) -> None: ...

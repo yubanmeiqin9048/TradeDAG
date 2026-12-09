@@ -7,7 +7,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, OperationalError
+from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, OperationalError
 from threading import Event, Lock, Thread
 from typing import Literal
 
@@ -22,31 +22,18 @@ from app.plugin_api.sources import SOURCES_CAPABILITY_ID
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import CapabilityRegistry, PluginManager
 from contracts.common import Clock, Rejected
-from execution_rules.store import initialize_schema as execution_schema
 from execution_rules.terminal import WorkbenchTerminal
-from factors.service import initialize_tables
 from management.api import create_app
 from management.events import ChangeFeed
 from management.forms import ServiceStatus
 from management.web import mount_web
-from market import source_store
 from market.service import MarketService
 from market.source_service import MultiSourceService, SourcePluginEntry
-from portfolio.storage import initialize_schema as ledger_schema
-from scheduler.store import create_tables
 from storage.backups import Backups
-from storage.change_tracking import install_change_tracking
 from storage.database import FormatError, WorkbenchDatabase
+from storage.execution import ExecutionStore
 from storage.settings import Settings
-
-
-def _schema(tx: Connection) -> None:
-    initialize_tables(tx)
-    create_tables(tx)
-    ledger_schema(tx)
-    execution_schema(tx)
-    source_store.create_tables(tx)
-    install_change_tracking(tx)
+from storage.sources import SourceStore
 
 
 def _build_source_entries(plugin_manager: PluginManager) -> tuple[SourcePluginEntry, ...]:
@@ -112,10 +99,7 @@ def open_workbench(
         stack.callback(feed.close)
         if (directory / "manifest.json").exists():
             raise FormatError("备份不是运行现场，请先隔离恢复")
-        if any(directory.iterdir()):
-            db = WorkbenchDatabase.open(directory)
-        else:
-            db = WorkbenchDatabase.initialize(directory, _schema)
+        db = WorkbenchDatabase.open(directory) if any(directory.iterdir()) else WorkbenchDatabase.initialize(directory)
         db = replace(db, on_change=feed.publish, synchronous=synchronous)
         settings = Settings(db)
         plugin_manager = PluginManager(
@@ -126,7 +110,7 @@ def open_workbench(
             directory=plugin_directory,
         )
         stack.callback(plugin_manager.close)
-        sources = MultiSourceService(clock, db, _build_source_entries(plugin_manager))
+        sources = MultiSourceService(clock, db, _build_source_entries(plugin_manager), store=SourceStore())
         stack.callback(sources.close)
         stack.callback(plugin_manager.drain)
         stack.callback(sources.stop_accepting)
@@ -136,7 +120,9 @@ def open_workbench(
         else:
             market = MarketService(clock, reader=None, source="")
             stack.callback(market.drain)
-        terminal = WorkbenchTerminal(db, clock, plugin_manager.single_capability(TERMINAL_CAPABILITY_ID))
+        terminal = WorkbenchTerminal(
+            db, clock, plugin_manager.single_capability(TERMINAL_CAPABILITY_ID), store=ExecutionStore()
+        )
 
         def capability_observation(capability_id: str) -> tuple[datetime, bool] | None:
             if capability_id == SOURCES_CAPABILITY_ID:
@@ -149,7 +135,13 @@ def open_workbench(
 
         services = assemble(db, clock, sources, market, terminal)
         workflows, execution = services.workflows, services.execution
-        ledger, formulas, collection = services.ledger, services.formulas, services.collection
+        ledger, account, formulas, collection, orchestrator = (
+            services.ledger,
+            services.account,
+            services.formulas,
+            services.collection,
+            services.orchestrator,
+        )
         stack.callback(workflows.close)
         workflows.recover()
         execution.recover()
@@ -237,10 +229,10 @@ def open_workbench(
                 return "idle" if lifecycle is None else lifecycle.checked_at
             retry_first = tracking and execution.resource_retry_due(clock.now())
             if tracking and not retry_first:
-                collection.collect()
-            execution.retry_authorized_plans()
+                orchestrator.collect()
+            orchestrator.retry_authorized_plans()
             if retry_first:
-                collection.collect()
+                orchestrator.collect()
             return lifecycle.checked_at if lifecycle is not None else None
 
         for name, action, seconds in (
@@ -262,7 +254,9 @@ def open_workbench(
             workflows=workflows,
             formulas=formulas,
             ledger=ledger,
+            account=account,
             execution=execution,
+            orchestrator=orchestrator,
             sources=sources,
             market=market,
             backups=Backups(db, settings),

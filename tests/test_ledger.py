@@ -3,12 +3,13 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 from pathlib import Path
-from sqlite3 import Connection
 from typing import cast
+from weakref import WeakKeyDictionary
 
 import pytest
-from pydantic import TypeAdapter
 
+from account import AccountService
+from app.orchestration import WorkbenchOrchestrator
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
 from contracts.data import MarketData
 from contracts.execution import Fill, Order, OrderEvidence, Plan
@@ -17,18 +18,20 @@ from contracts.ledger import (
     AccountFreeze,
     AccountHolding,
     AccountReconciliation,
+    AccountResourceIssue,
     AccountSnapshot,
     FeeRule,
     ReconciliationCheck,
     ReconciliationChecks,
     UnitConfig,
 )
-from contracts.runtime import UnitOfWork
+from contracts.runtime import ReadTx, UnitOfWork
 from contracts.workflows import Pricing, TradeRule
 from management.forms import AllocateLot, Allocation
-from portfolio import WorkbenchLedger, initialize_schema
+from portfolio import WorkbenchLedger
 from storage.account_state import resource_revision
 from storage.database import WorkbenchDatabase
+from storage.portfolio import PortfolioStore
 from tests.memory_uow import MemoryUnitOfWork
 
 NOW = datetime(2026, 11, 23, 10, tzinfo=timezone(timedelta(hours=8)))
@@ -82,33 +85,45 @@ class Evidence:
 
 @pytest.fixture
 def desk():
-    db = MemoryUnitOfWork(initialize_schema)
+    db = MemoryUnitOfWork()
     facts = Evidence(db)
     ledger = WorkbenchLedger(db, cast(MarketData, facts), facts)
-    wire_fixture_reconciliation(ledger, lambda deadline: facts.account(deadline))
+    account = AccountService(db, ledger, facts)
+    wire_fixture_reconciliation(account, ledger, lambda deadline: facts.account(deadline))
     try:
-        yield ledger, db, facts
+        yield ledger, account, db, facts
     finally:
         db.close()
 
 
 @pytest.fixture
 def disk_desk(tmp_path: Path):
-    db = replace(WorkbenchDatabase.initialize(tmp_path / "ledger", initialize_schema), synchronous="OFF")
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "ledger"), synchronous="OFF")
     facts = Evidence(db)
     ledger = WorkbenchLedger(db, cast(MarketData, facts), facts)
-    wire_fixture_reconciliation(ledger, lambda deadline: facts.account(deadline))
-    return ledger, db, facts
+    account = AccountService(db, ledger, facts)
+    wire_fixture_reconciliation(account, ledger, lambda deadline: facts.account(deadline))
+    return ledger, account, db, facts
 
 
-def wire_fixture_reconciliation(ledger: WorkbenchLedger, read_account: Callable[[datetime], AccountSnapshot]) -> None:
+class FixtureAccountOrchestrator:
     """
-    为独立账本和执行测试装配完整核对的离线结果；生产采集由工作台 HTTP 场景覆盖。
+    仅供离线账本和存储单元测试使用的外层核对与归属编排替身，不向 AccountService 注入回调属性。
     """
 
-    def reconcile() -> AccountReconciliation:
-        now = ledger.clock.now()
-        snapshot = read_account(now + timedelta(seconds=5))
+    def __init__(
+        self,
+        account: AccountService,
+        ledger: WorkbenchLedger,
+        read_account: Callable[[datetime], AccountSnapshot],
+    ) -> None:
+        self.account = account
+        self.ledger = ledger
+        self.read_account = read_account
+
+    def refresh_account(self) -> AccountReconciliation:
+        now = self.ledger.clock.now()
+        snapshot = self.read_account(now + timedelta(seconds=5))
         day = now.date()
         verified = ReconciliationCheck("verified", None)
         cash = verified if snapshot.available_cash is not None else ReconciliationCheck("failed", "现金证据不可用")
@@ -116,43 +131,79 @@ def wire_fixture_reconciliation(ledger: WorkbenchLedger, read_account: Callable[
         result = AccountReconciliation(cash == verified, now, day, checks, snapshot)
         if not result.complete:
             return result
-        with ledger.uow.write() as tx:
-            ledger.save_reconciled_account(tx, snapshot)
-            ledger.establish_external_baseline(tx, snapshot)
-            ledger.save_account_baseline(
+        with self.ledger.uow.write() as tx:
+            self.account.save_reconciled_account(tx, snapshot)
+            self.ledger.establish_external_baseline(tx, snapshot)
+            self.account.save_account_baseline(
                 tx,
                 AccountBaseline(
                     snapshot.account_snapshot_id, snapshot.received_at, now, now, day, day, snapshot.resource_revision
                 ),
             )
-            tx.execute(
-                "INSERT OR REPLACE INTO wb_reconciliation VALUES(1,?)",
-                (TypeAdapter(AccountReconciliation).dump_json(result).decode(),),
-            )
+            self.account.save_reconciliation(tx, result)
         return result
 
-    ledger.reconcile_account = reconcile
-
-    def require_allocation(tx: Connection, result: AccountReconciliation) -> None:
+    def require_allocation(self, tx: ReadTx, result: AccountReconciliation) -> None:
         if not result.complete:
             raise Rejected(Problem("read_failed", result.checks.cash.reason or "账户证据不可用"))
         assert result.snapshot is not None
-        assert tx.execute("SELECT snapshot_id FROM wb_account_baseline").fetchone() == (
-            result.snapshot.account_snapshot_id,
-        )
+        assert self.account.basis_matches(tx, result.snapshot.account_snapshot_id)
 
-    ledger.require_account_allocation = require_allocation
+    def confirm_allocation(self, allocation_id: str):
+        view = self.account.get_allocation(allocation_id)
+        if view.status == "confirmed":
+            return view
+        result = self.refresh_account()
+        with self.ledger.uow.write() as tx:
+            view = self.account.get_allocation_in_tx(tx, allocation_id)
+            if view.status == "confirmed":
+                return view
+            self.require_allocation(tx, result)
+            assert result.snapshot is not None
+            return self.account.commit_confirmed_allocation(tx, allocation_id, result.snapshot.account_snapshot_id)
 
 
-def reconcile_fixture(ledger: WorkbenchLedger) -> AccountSnapshot:
-    assert ledger.reconcile_account is not None
-    result = ledger.reconcile_account()
+_FIXTURE_ORCHESTRATORS: WeakKeyDictionary[AccountService, FixtureAccountOrchestrator | WorkbenchOrchestrator] = (
+    WeakKeyDictionary()
+)
+
+
+def wire_fixture_reconciliation(
+    account: AccountService,
+    ledger: WorkbenchLedger,
+    read_account: Callable[[datetime], AccountSnapshot],
+) -> FixtureAccountOrchestrator:
+    """
+    为独立账本和执行测试登记离线外层编排替身；生产采集由工作台 HTTP 场景覆盖。
+    """
+    orchestrator = FixtureAccountOrchestrator(account, ledger, read_account)
+    _FIXTURE_ORCHESTRATORS[account] = orchestrator
+    return orchestrator
+
+
+def register_fixture_orchestrator(account: AccountService, orchestrator: WorkbenchOrchestrator) -> None:
+    """
+    为集成测试登记真实外层编排器，供 allocate/reconcile_fixture 复用而不触碰 AccountService 回调。
+    """
+    _FIXTURE_ORCHESTRATORS[account] = orchestrator
+
+
+def fixture_orchestrator(account: AccountService) -> FixtureAccountOrchestrator | WorkbenchOrchestrator:
+    return _FIXTURE_ORCHESTRATORS[account]
+
+
+def reconcile_fixture(account: AccountService) -> AccountSnapshot:
+    result = fixture_orchestrator(account).refresh_account()
     assert result.snapshot is not None
     return result.snapshot
 
 
+def confirm_allocation_fixture(account: AccountService, allocation_id: str):
+    return fixture_orchestrator(account).confirm_allocation(allocation_id)
+
+
 def test_unit_commands_persist_across_reopen(disk_desk):
-    ledger, db, facts = disk_desk
+    ledger, _account, db, facts = disk_desk
     first = ledger.create_unit(CONFIG)
     changed = ledger.edit_unit(first.unit_id, replace(CONFIG, max_holdings=3))
     reopened = WorkbenchLedger(replace(WorkbenchDatabase.open(db.directory), synchronous="OFF"), facts, facts)
@@ -161,12 +212,12 @@ def test_unit_commands_persist_across_reopen(disk_desk):
     assert reopened.archive_unit(first.unit_id).archived
 
 
-def allocate(ledger, uid, cash=0, lots=()):
-    snapshot = reconcile_fixture(ledger)
-    preview = ledger.preview_allocation(
+def allocate(account: AccountService, uid: str, cash=0, lots=()):
+    snapshot = reconcile_fixture(account)
+    preview = account.preview_allocation(
         Allocation(unit_id=uid, account_snapshot_id=snapshot.account_snapshot_id, cash=D(cash), lots=lots)
     )
-    return ledger.confirm_allocation(preview.allocation_id)
+    return confirm_allocation_fixture(account, preview.allocation_id)
 
 
 def lot(shares, bought, amount, fee):
@@ -174,26 +225,26 @@ def lot(shares, bought, amount, fee):
 
 
 def test_ownership_confirmation_rechecks_and_cannot_distribute_twice(desk):
-    ledger, db, facts = desk
+    ledger, account, db, facts = desk
     first = ledger.create_unit(CONFIG).unit_id
     second = ledger.create_unit(CONFIG).unit_id
     request = Allocation(
         unit_id=first,
-        account_snapshot_id=reconcile_fixture(ledger).account_snapshot_id,
+        account_snapshot_id=reconcile_fixture(account).account_snapshot_id,
         cash=D(6000),
         lots=(lot(200, date(2026, 11, 20), 2000, 5),),
     )
-    pending = ledger.preview_allocation(request)
-    competing = ledger.preview_allocation(request.model_copy(update={"unit_id": second}))
+    pending = account.preview_allocation(request)
+    competing = account.preview_allocation(request.model_copy(update={"unit_id": second}))
     facts.snapshot = replace(facts.snapshot, account_snapshot_id="s2", available_cash=None, frozen_cash=None)
     with pytest.raises(Rejected, match="现金证据"):
-        ledger.confirm_allocation(pending.allocation_id)
+        confirm_allocation_fixture(account, pending.allocation_id)
     facts.snapshot = replace(facts.snapshot, account_snapshot_id="s3", available_cash=D(8000), frozen_cash=D(0))
-    confirmed = ledger.confirm_allocation(pending.allocation_id)
-    assert ledger.confirm_allocation(confirmed.allocation_id) == confirmed
+    confirmed = confirm_allocation_fixture(account, pending.allocation_id)
+    assert confirm_allocation_fixture(account, confirmed.allocation_id) == confirmed
     with pytest.raises(Rejected):
-        ledger.confirm_allocation(competing.allocation_id)
-    unassigned = ledger.latest_unassigned()
+        confirm_allocation_fixture(account, competing.allocation_id)
+    unassigned = account.latest_unassigned()
     assert (unassigned.cash, unassigned.holdings) == (D(2000), (AccountHolding(STOCK, 100, 100),))
     with db.read() as tx:
         assert ledger.positions(tx, (second,)) == ()
@@ -228,24 +279,24 @@ def plan(uid: str, side: Side = "buy", *, shares: int = 300, fee: str = "6", sto
 
 
 def test_account_freeze_credit_requires_matching_order_and_never_borrows_unit_cash(desk):
-    ledger, db, facts = desk
+    ledger, account, db, facts = desk
     uid = ledger.create_unit(CONFIG).unit_id
     other = ledger.create_unit(CONFIG).unit_id
-    allocate(ledger, uid, 4000)
+    allocate(account, uid, 4000)
     p = plan(uid)
     with db.write() as tx:
-        ledger.reserve(tx, "o", p, ledger.account_resources(tx))
+        ledger.reserve(tx, "o", p, account.account_resources(tx))
         assert ledger.get_unit(tx, uid).reserved_cash == D(3006)
         assert ledger.get_unit(tx, uid).occupied_holding_quota == 1
     held = replace(facts.snapshot, account_snapshot_id="frozen", available_cash=D(5994), frozen_cash=D(4006))
     facts.snapshot = held
-    reconcile_fixture(ledger)
+    reconcile_fixture(account)
     with db.read() as tx:
-        assert ledger.account_resources(tx).available_cash == D(2988)
+        assert account.account_resources(tx).available_cash == D(2988)
     facts.snapshot = replace(held, account_snapshot_id="matched", order_freezes=(AccountFreeze("o", D(3006), 0),))
-    reconcile_fixture(ledger)
+    reconcile_fixture(account)
     with db.write() as tx:
-        matched = ledger.account_resources(tx)
+        matched = account.account_resources(tx)
         assert matched.available_cash == D(5994)
         with pytest.raises(Rejected):
             ledger.reserve(tx, "o2", replace(plan(other), plan_id="p2"), matched)
@@ -257,14 +308,14 @@ def test_account_freeze_credit_requires_matching_order_and_never_borrows_unit_ca
 
 
 def test_fixed_buy_fees_and_partial_fills(desk):
-    ledger, db, _ = desk
+    ledger, account, db, _ = desk
     uid = ledger.create_unit(CONFIG).unit_id
-    allocate(ledger, uid, 4000)
+    allocate(account, uid, 4000)
     rule = replace(RULE, transfer_fee_rate=D("0.00001"), stamp_tax_rate=D("0.0005"))
     p = replace(plan(uid, fee="6.03"), fee_rule=rule)
     ledger.set_fee_rule(rule)
     with db.write() as tx:
-        ledger.reserve(tx, "o", p, ledger.account_resources(tx))
+        ledger.reserve(tx, "o", p, account.account_resources(tx))
     ledger.set_fee_rule(replace(rule, minimum_commission=D(50)))
     one = Fill("f1", "o", "ext", NOW.date(), 100, D(900))
     two = Fill("f2", "o", "ext", NOW.date(), 200, D(1900))
@@ -280,7 +331,7 @@ def test_fixed_buy_fees_and_partial_fills(desk):
 
 
 def test_a_share_fees_round_each_component_before_adding(desk):
-    ledger, _, _ = desk
+    ledger, _, _, _ = desk
     rule = FeeRule(D("0.0000741"), D(5), D("0.00001"), D("0.0005"))
     assert ledger.cumulative_fee(rule, "sell", D(0)) == 0
     assert ledger.cumulative_fee(rule, "buy", D(499)) == D("5.00")
@@ -290,34 +341,34 @@ def test_a_share_fees_round_each_component_before_adding(desk):
 
 
 def test_fifo_after_partial_sale_uses_only_mature_lots_of_original_unit(desk):
-    ledger, db, facts = desk
+    ledger, account, db, facts = desk
     facts.snapshot = replace(facts.snapshot, holdings=(AccountHolding(STOCK, 350, 300),))
     a = ledger.create_unit(CONFIG).unit_id
     b = ledger.create_unit(CONFIG).unit_id
     allocate(
-        ledger,
+        account,
         a,
         lots=(lot(100, date(2026, 11, 16), 800, 4), lot(100, date(2026, 11, 20), 1200, 8), lot(50, NOW.date(), 600, 4)),
     )
-    allocate(ledger, b, lots=(lot(100, date(2026, 11, 19), 1100, 5),))
+    allocate(account, b, lots=(lot(100, date(2026, 11, 19), 1100, 5),))
     p = plan(a, "sell", shares=200, fee="7")
     with db.write() as tx:
         with pytest.raises(Rejected):
             ledger.reserve(
-                tx, "too_many", replace(p, shares=250, estimated_fee=D("7.50")), ledger.account_resources(tx)
+                tx, "too_many", replace(p, shares=250, estimated_fee=D("7.50")), account.account_resources(tx)
             )
         assert ledger.context(tx, p.position, NOW.date(), None).held_days == 5
-        ledger.reserve(tx, "sell", p, ledger.account_resources(tx))
-        assert ledger.account_resources(tx).holdings[0].sellable_shares == 100
+        ledger.reserve(tx, "sell", p, account.account_resources(tx))
+        assert account.account_resources(tx).holdings[0].sellable_shares == 100
     facts.snapshot = replace(
         facts.snapshot,
         account_snapshot_id="matched",
         holdings=(AccountHolding(STOCK, 350, 100),),
         order_freezes=(AccountFreeze("sell", D(0), 200),),
     )
-    reconcile_fixture(ledger)
+    reconcile_fixture(account)
     with db.write() as tx:
-        assert ledger.account_resources(tx).holdings[0].sellable_shares == 100
+        assert account.account_resources(tx).holdings[0].sellable_shares == 100
         ledger.apply_fill(tx, p, Fill("sf", "sell", "ext", NOW.date(), 125, D(1500)), 0, D(0))
         assert ledger.get_unit(tx, a).cash == D("1493.50")
         assert ledger.positions(tx, (a,))[0].reserved_shares == 75
@@ -335,23 +386,25 @@ def test_fifo_after_partial_sale_uses_only_mature_lots_of_original_unit(desk):
 
 
 def test_observed_difference_blocks_affected_unit_across_reopen_without_rewriting_assets(disk_desk):
-    ledger, db, facts = disk_desk
+    ledger, account, db, facts = disk_desk
     a = ledger.create_unit(CONFIG).unit_id
     b = ledger.create_unit(CONFIG).unit_id
-    allocate(ledger, a, lots=(lot(300, date(2026, 11, 20), 3000, 5),))
-    allocate(ledger, b, cash=4000)
+    allocate(account, a, lots=(lot(300, date(2026, 11, 20), 3000, 5),))
+    allocate(account, b, cash=4000)
     facts.snapshot = replace(facts.snapshot, account_snapshot_id="lost", holdings=(AccountHolding(STOCK, 250, 250),))
-    reconcile_fixture(ledger)
-    assert ledger.latest_unassigned().differences
-    reopened = WorkbenchLedger(replace(WorkbenchDatabase.open(db.directory), synchronous="OFF"), facts, facts)
-    wire_fixture_reconciliation(reopened, lambda deadline: facts.account(deadline))
+    reconcile_fixture(account)
+    assert account.latest_unassigned().differences
+    reopened_db = replace(WorkbenchDatabase.open(db.directory), synchronous="OFF")
+    reopened = WorkbenchLedger(reopened_db, facts, facts)
+    reopened_account = AccountService(reopened_db, reopened, facts)
+    wire_fixture_reconciliation(reopened_account, reopened, lambda deadline: facts.account(deadline))
     with db.write() as tx:
         assert reopened.get_unit(tx, a).blockers
         assert not reopened.get_unit(tx, b).blockers
         assert reopened.positions(tx, (a,))[0].shares == 300
         with pytest.raises(Rejected, match="差异"):
-            reopened.reserve(tx, "s", plan(a, "sell", shares=100, fee="6"), reopened.account_resources(tx))
-        reopened.reserve(tx, "b", plan(b, stock=Security("SZ", "000001")), reopened.account_resources(tx))
+            reopened.reserve(tx, "s", plan(a, "sell", shares=100, fee="6"), reopened_account.account_resources(tx))
+        reopened.reserve(tx, "b", plan(b, stock=Security("SZ", "000001")), reopened_account.account_resources(tx))
     previous = facts.snapshot
     facts.snapshot = replace(
         previous,
@@ -360,19 +413,19 @@ def test_observed_difference_blocks_affected_unit_across_reopen_without_rewritin
         holdings=(AccountHolding(STOCK, 300, 300),),
     )
     with pytest.raises(Rejected, match="早于"):
-        reconcile_fixture(reopened)
+        reconcile_fixture(reopened_account)
     facts.snapshot = replace(previous, account_snapshot_id="reconciled", holdings=(AccountHolding(STOCK, 300, 300),))
-    reconcile_fixture(reopened)
-    assert not reopened.latest_unassigned().differences
+    reconcile_fixture(reopened_account)
+    assert not reopened_account.latest_unassigned().differences
 
 
 def test_ownership_cannot_claim_another_units_unposted_buy_or_sell_proceeds(desk):
-    ledger, db, facts = desk
+    ledger, account, db, facts = desk
     trading = ledger.create_unit(CONFIG).unit_id
     other = ledger.create_unit(CONFIG).unit_id
-    allocate(ledger, trading, cash=4000)
+    allocate(account, trading, cash=4000)
     with db.write() as tx:
-        ledger.reserve(tx, "buy", plan(trading), ledger.account_resources(tx))
+        ledger.reserve(tx, "buy", plan(trading), account.account_resources(tx))
     facts.snapshot = replace(
         facts.snapshot,
         account_snapshot_id="bought",
@@ -380,31 +433,31 @@ def test_ownership_cannot_claim_another_units_unposted_buy_or_sell_proceeds(desk
         holdings=(AccountHolding(STOCK, 600, 300),),
     )
     with pytest.raises(Rejected, match="原单"):
-        allocate(ledger, other, lots=(lot(300, NOW.date(), 3000, 6),))
+        allocate(account, other, lots=(lot(300, NOW.date(), 3000, 6),))
     with db.write() as tx:
         ledger.release_remainder(tx, "buy")
     facts.snapshot = replace(
         facts.snapshot, account_snapshot_id="before_sale", holdings=(AccountHolding(STOCK, 300, 300),)
     )
-    allocate(ledger, trading, lots=(lot(300, date(2026, 11, 20), 3000, 6),))
+    allocate(account, trading, lots=(lot(300, date(2026, 11, 20), 3000, 6),))
     with db.write() as tx:
         ledger.reserve(
-            tx, "sell", replace(plan(trading, "sell", fee="9"), plan_id="selling"), ledger.account_resources(tx)
+            tx, "sell", replace(plan(trading, "sell", fee="9"), plan_id="selling"), account.account_resources(tx)
         )
     facts.snapshot = replace(facts.snapshot, account_snapshot_id="sold", available_cash=D(9990), holdings=())
     with pytest.raises(Rejected, match="原单"):
-        allocate(ledger, other, cash=5000)
+        allocate(account, other, cash=5000)
 
 
 def test_collection_does_not_hold_tx_or_allocate_from_snapshot_crossing_settlement(desk, monkeypatch):
-    ledger, db, facts = desk
+    ledger, account, db, facts = desk
     buyer = ledger.create_unit(CONFIG).unit_id
     other = ledger.create_unit(CONFIG).unit_id
-    allocate(ledger, buyer, cash=4000)
+    allocate(account, buyer, cash=4000)
     p = plan(buyer)
     with db.write() as tx:
-        ledger.reserve(tx, "o", p, ledger.account_resources(tx))
-    pending = ledger.preview_allocation(Allocation(unit_id=other, account_snapshot_id="s1", cash=D(5900), lots=()))
+        ledger.reserve(tx, "o", p, account.account_resources(tx))
+    pending = account.preview_allocation(Allocation(unit_id=other, account_snapshot_id="s1", cash=D(5900), lots=()))
 
     def stale_read(deadline):
         snapshot = facts.snapshot
@@ -414,21 +467,21 @@ def test_collection_does_not_hold_tx_or_allocate_from_snapshot_crossing_settleme
 
     monkeypatch.setattr(facts, "account", stale_read)
     with pytest.raises(Rejected, match="重新读取"):
-        ledger.confirm_allocation(pending.allocation_id)
+        confirm_allocation_fixture(account, pending.allocation_id)
     with db.read() as tx:
         assert ledger.get_unit(tx, other).cash == 0
         assert ledger.get_unit(tx, buyer).cash == 994
 
 
 def test_collection_adopts_latest_revision_captured_after_settlement(
-    desk: tuple[WorkbenchLedger, WorkbenchDatabase, Evidence], monkeypatch: pytest.MonkeyPatch
+    desk: tuple[WorkbenchLedger, AccountService, WorkbenchDatabase, Evidence], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ledger, db, facts = desk
+    ledger, account, db, facts = desk
     buyer = ledger.create_unit(CONFIG).unit_id
-    allocate(ledger, buyer, cash=4000)
+    allocate(account, buyer, cash=4000)
     p = plan(buyer)
     with db.write() as tx:
-        ledger.reserve(tx, "o", p, ledger.account_resources(tx))
+        ledger.reserve(tx, "o", p, account.account_resources(tx))
 
     def current_read(deadline: datetime) -> AccountSnapshot:
         with db.write() as tx:
@@ -443,21 +496,25 @@ def test_collection_adopts_latest_revision_captured_after_settlement(
         )
 
     monkeypatch.setattr(facts, "account", current_read)
-    snapshot = reconcile_fixture(ledger)
+    snapshot = reconcile_fixture(account)
     assert snapshot.account_snapshot_id == "after_fill"
-    assert ledger.latest_account() == snapshot
+    assert account.latest_account() == snapshot
 
 
 def test_management_router_serves_p05_contract_and_paginates_after_filter(desk):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    from account.api import router as account_router
     from portfolio.api import router
 
-    ledger, _, _ = desk
+    ledger, account, _, _ = desk
     app = FastAPI()
     app.state.ledger = ledger
+    app.state.account = account
+    app.state.orchestrator = fixture_orchestrator(account)
     app.include_router(router)
+    app.include_router(account_router)
     with TestClient(app) as client:
         prefix = "/api/workbench"
         config = {"name": "甲", "max_holdings": 1, "allocation": "remaining_holding_quota"}
@@ -465,7 +522,7 @@ def test_management_router_serves_p05_contract_and_paginates_after_filter(desk):
         uid = created["unit_id"]
         assert client.get(prefix + "/units/" + uid).json() == created
         assert client.get(prefix + "/units?limit=1&offset=1").json()["total"] == 1
-        snap = reconcile_fixture(ledger).account_snapshot_id
+        snap = reconcile_fixture(account).account_snapshot_id
         assert client.get(prefix + "/account").json()["account_snapshot_id"] == snap
         allocation = {"unit_id": uid, "account_snapshot_id": snap, "cash": "100.00", "lots": []}
         preview = client.post(prefix + "/allocations", json=allocation).json()
@@ -487,9 +544,9 @@ def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
     from management.forms import Trial
     from tests.market_fake import configure_batches
 
-    ledger, db, facts = desk
+    ledger, account, db, facts = desk
     uid = ledger.create_unit(CONFIG).unit_id
-    allocate(ledger, uid, lots=(lot(100, date(2026, 11, 20), 1000, 0),))
+    allocate(account, uid, lots=(lot(100, date(2026, 11, 20), 1000, 0),))
 
     def unknown(*args):
         raise Rejected(Problem("missing_input", "日历未知"))
@@ -549,27 +606,27 @@ def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
     ],
 )
 def test_account_asset_not_necessarily_eligible_for_allocation(desk, sec, allowed):
-    ledger, _, facts = desk
+    ledger, account, _, facts = desk
     facts.snapshot = replace(facts.snapshot, holdings=(AccountHolding(sec, 100, 100),))
-    reconcile_fixture(ledger)
-    assert ledger.latest_unassigned().holdings == facts.snapshot.holdings
+    reconcile_fixture(account)
+    assert account.latest_unassigned().holdings == facts.snapshot.holdings
     uid = ledger.create_unit(CONFIG).unit_id
     item = lot(100, date(2026, 11, 20), 1000, 0).model_copy(update={"security": sec})
     if allowed:
-        allocate(ledger, uid, lots=(item,))
-        assert not ledger.latest_unassigned().holdings
+        allocate(account, uid, lots=(item,))
+        assert not account.latest_unassigned().holdings
     else:
         with pytest.raises(Rejected):
-            allocate(ledger, uid, lots=(item,))
+            allocate(account, uid, lots=(item,))
 
 
 def test_return_unit_cash_allows_unreserved_cash_even_while_cash_blocked(desk):
-    ledger, db, _facts = desk
+    ledger, account, db, _facts = desk
     uid = ledger.create_unit(CONFIG).unit_id
-    allocate(ledger, uid, cash=8000)
+    allocate(account, uid, cash=8000)
     with db.write() as tx:
-        ledger.reserve(tx, "ord-1", plan(uid), ledger.account_resources(tx))
-        tx.execute("INSERT OR REPLACE INTO wb_collection_blocker VALUES('cash','','','现金亏空待恢复')")
+        ledger.reserve(tx, "ord-1", plan(uid), account.account_resources(tx))
+        account.upsert_blocker(tx, AccountResourceIssue("cash", None, "现金亏空待恢复"))
         before_rev = resource_revision(tx)
 
     with pytest.raises(Rejected, match="未预占"):
@@ -584,8 +641,8 @@ def test_return_unit_cash_allows_unreserved_cash_even_while_cash_blocked(desk):
     assert updated.reserved_cash == D(3006)
     with db.read() as tx:
         assert resource_revision(tx) > before_rev
-        assert D(tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0]) == D("3000.50")
-    assert ledger.latest_unassigned().cash == D("3000.50")
+        assert PortfolioStore().get_external_cash(tx) == D("3000.50")
+    assert account.latest_unassigned().cash == D("3000.50")
 
     archived = ledger.create_unit(replace(CONFIG, name="归档"))
     ledger.archive_unit(archived.unit_id)
@@ -594,9 +651,9 @@ def test_return_unit_cash_allows_unreserved_cash_even_while_cash_blocked(desk):
 
 
 def test_sync_unassigned_cash_updates_only_unassigned_and_records_delta(desk):
-    ledger, db, facts = desk
+    ledger, account, db, facts = desk
     uid = ledger.create_unit(CONFIG).unit_id
-    allocate(ledger, uid, cash=6000)
+    allocate(account, uid, cash=6000)
     synced_snapshot = replace(
         facts.snapshot,
         account_snapshot_id="s-sync",
@@ -613,8 +670,8 @@ def test_sync_unassigned_cash_updates_only_unassigned_and_records_delta(desk):
         assert sync.account_snapshot_id == "s-sync"
         assert sync.synced_at == NOW
         assert ledger.get_unit(tx, uid).cash == D(6000)
-        assert D(tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0]) == D("3999.98")
-        assert ledger.account_resources(tx).cash_sync == sync
+        assert PortfolioStore().get_external_cash(tx) == D("3999.98")
+        assert account.account_resources(tx).cash_sync == sync
 
     deficit_snapshot = replace(
         facts.snapshot,
@@ -624,4 +681,4 @@ def test_sync_unassigned_cash_updates_only_unassigned_and_records_delta(desk):
     )
     with db.write() as tx:
         assert ledger.sync_unassigned_cash(tx, deficit_snapshot, NOW) is None
-        assert D(tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0]) == D("3999.98")
+        assert PortfolioStore().get_external_cash(tx) == D("3999.98")

@@ -4,11 +4,11 @@ Windows 源码入口：在同一运行生命周期内恢复核心、开放本机
 
 import argparse
 import signal
-import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from socket import socket
+from sqlite3 import Error as SQLiteError
 from typing import NoReturn
 
 from contracts.errors import StorageUnavailable
@@ -70,7 +70,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(str(exc), file=sys.stderr)
     except PermissionError:
         print(f"无法写入工作台数据目录 {directory}，请检查目录和启动进程的写入权限。", file=sys.stderr)
-    except (OSError, sqlite3.Error, ValueError):
+    except (OSError, SQLiteError, ValueError):
         print("工作台启动失败，请核对目录、配对配置及端口。", file=sys.stderr)
     return 1
 

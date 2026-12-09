@@ -7,16 +7,25 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from sqlite3 import Connection
 from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
 from pydantic import ConfigDict, Field, with_config
 
-from .common import PositionKey, Security, Side
+from .common import PositionKey, Problem, Rejected, Security, Side
 from .formulas import PositionContext
+from .runtime import ReadTx, WriteTx
 
 if TYPE_CHECKING:
-    from .execution import Fill, Plan, PlanResources
+    from .execution import Fill, Plan
+
+
+class AccountRefreshNeeded(Rejected):
+    """
+    当前账户存在可重试的读取阻断，可在固定计划原期限内触发一次完整核对。
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(Problem("read_failed", reason))
 
 
 type DifferenceCode = Literal["cash_unavailable", "cash_deficit", "holding_shortfall"]
@@ -323,28 +332,25 @@ class Ledger(Protocol):
     只使用传入的事务和已采集的事实，不等待终端，不自行提交。
     """
 
-    def units(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]: ...
-    def positions(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Position, ...]: ...
-    def plan_resources(self, tx: Connection, plan: Plan) -> PlanResources:
-        """
-        在同一只读事务内按账户推算资源及当前单元账本展示计划资源。
-        """
-        ...
-
-    def reservations(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Reservation, ...]: ...
+    def units(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]: ...
+    def positions(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Position, ...]: ...
+    def reservations(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Reservation, ...]: ...
     def context(
-        self, tx: Connection, position: PositionKey, as_of: date, last: Decimal | None, *, need_held_days: bool = True
+        self, tx: ReadTx, position: PositionKey, as_of: date, last: Decimal | None, *, need_held_days: bool = True
     ) -> PositionContext: ...
-    def fee_rule(self, tx: Connection) -> FeeRule: ...
+    def fee_rule(self, tx: ReadTx) -> FeeRule: ...
     def cumulative_fee(self, rule: FeeRule, side: Literal["buy", "sell"], amount: Decimal) -> Decimal: ...
-    def reserve(self, tx: Connection, order_id: str, plan: Plan, account: AccountResources) -> Reservation: ...
-    def check_reserved_submission(self, tx: Connection, order_id: str, plan: Plan) -> AccountResources:
+    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources) -> Reservation: ...
+    def check_reserved_submission(
+        self, tx: ReadTx, order_id: str, plan: Plan, account: AccountResources
+    ) -> AccountResources:
         """
-        在同步原生发送前重验固定计划。返回扣除其他原单占用的资源；当前原单预占不符或资源不足时拒绝许可。
+        在同步原生发送前重验固定计划。调用方须先排除本原单占用再传入账户推算资源；
+        当前原单预占不符或资源不足时拒绝许可。
         """
         ...
 
     def apply_fill(
-        self, tx: Connection, plan: Plan, fill: Fill, previous_shares: int, previous_amount: Decimal
+        self, tx: WriteTx, plan: Plan, fill: Fill, previous_shares: int, previous_amount: Decimal
     ) -> None: ...
-    def release_remainder(self, tx: Connection, order_id: str) -> None: ...
+    def release_remainder(self, tx: WriteTx, order_id: str) -> None: ...

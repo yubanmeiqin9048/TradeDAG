@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from contracts.execution import Batch, Fill, OrderEvidence
 from execution_rules.api import router
-from execution_rules.store import EVIDENCE, ORDERS
+from storage.execution import ExecutionStore
 from tests.test_execution import Scene
 
 
@@ -162,9 +162,19 @@ def test_ex_command_prunes_reconciled_prior_day_orders_only(tmp_path: Path) -> N
         key="k-o3",
     )
 
+    store = ExecutionStore()
+    tracked_commands = (
+        (o1.order_id, "k-o1"),
+        (o2.order_id, "k-o2"),
+        (o2.order_id, "k-o2-done"),
+        (o3.order_id, "k-o3"),
+    )
+
     def command_targets() -> set[str]:
         with scene.db.read() as tx:
-            return {row[0] for row in tx.execute("SELECT target FROM ex_command").fetchall()}
+            return {
+                target for target, key in tracked_commands if store.find_evidence_command(tx, target, key) is not None
+            }
 
     scene.execution.recover()
     assert command_targets() == {o1.order_id, o2.order_id, o3.order_id}
@@ -217,15 +227,16 @@ def test_pruning_ex_command_preserves_manual_evidence_protection(tmp_path: Path)
 
     scene.clock.at += timedelta(days=1)
     scene.execution.recover()
+    store = ExecutionStore()
     with scene.db.read() as tx:
-        assert tx.execute("SELECT 1 FROM ex_command WHERE target=?", (order.order_id,)).fetchone() is None
+        assert store.find_evidence_command(tx, order.order_id, "k-manual") is None
 
     later = scene.clock.now()
     auto = replace(manual, evidence_id="ev-auto-later", observed_at=later)
     observed, conflict = scene.execution.observe_terminal(order.order_id, auto)
     assert not conflict and observed.reconciliation == "reconciled"
     with scene.db.read() as tx:
-        rows = EVIDENCE.select(tx, order_id=order.order_id)
+        rows = store.list_evidence(tx, order_id=order.order_id)
     assert rows == (manual, auto)
     assert scene.execution.reconcile_order(order.order_id, manual, key="k-manual").reconciliation == "reconciled"
 
@@ -280,8 +291,9 @@ def test_order_summary_counts_by_reconciliation_and_possibly_sent(tmp_path: Path
             OrderEvidence("ev-sum-2", o2.order_id, "ext-2", now, now.date(), "终端回执", "accepted", 0, None, ()),
             key="k-sum-2",
         )
+        store = ExecutionStore()
         with scene.db.write() as tx:
-            ORDERS.put(tx, o2.order_id, replace(ORDERS.get(tx, o2.order_id), send_state="possibly_sent"))
+            store.save_order(tx, replace(store.get_order(tx, o2.order_id), send_state="possibly_sent"))
         assert o3.reconciliation == "needs_evidence"
 
         summary = client.get("orders/summary").json()

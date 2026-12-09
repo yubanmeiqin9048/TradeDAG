@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from app.host import _schema, open_workbench
+from app.host import open_workbench
 from app.plugin_api import (
     FRAMEWORK_VERSION,
     ConfigField,
@@ -33,17 +33,19 @@ from app.plugin_api.sources import (
     SourceStrategy,
     StopSignal,
 )
-from storage.database import WorkbenchDatabase
+from storage.database import DATABASE_NAME, WorkbenchDatabase
 from storage.settings import Settings
+from storage.sources import SourceStore
 
 BASE = "http://127.0.0.1:9001"
 BJ = timezone(timedelta(hours=8))
 
 
-class _FixedClock:
+class _Clock:
     def __init__(self, at: datetime) -> None:
         self.at = at
         self._origin = at
+        self.scheduler_wake = Event()
 
     def now(self) -> datetime:
         return self.at
@@ -174,8 +176,9 @@ def _create_ready_workflow(
     return wid, saved["revision_id"]
 
 
-def _wait_run(http: TestClient, run_id: str, expected_status: str) -> dict:
-    deadline = monotonic() + 10.0
+def _wait_run(http: TestClient, clock: _Clock, run_id: str, expected_status: str) -> dict:
+    previous = monotonic()
+    deadline = previous + 10.0
     while monotonic() < deadline:
         run = _call(http, "GET", f"runs/{run_id}")
         assert isinstance(run, dict)
@@ -183,18 +186,22 @@ def _wait_run(http: TestClient, run_id: str, expected_status: str) -> dict:
             assert run["status"] == expected_status, (run, _call(http, "GET", f"runs/{run_id}/results"))
             return run
         sleep(0.01)
-    raise AssertionError(f"轮次 {run_id} 未在预期时间内结束")
+        current = monotonic()
+        clock.at += timedelta(seconds=current - previous)
+        clock.scheduler_wake.set()
+        previous = current
+    raise AssertionError((f"轮次 {run_id} 未在预期时间内结束", _call(http, "GET", f"runs/{run_id}/results")))
 
 
 def test_multiple_source_plugins_distinguish_same_strategy_and_record_plugin_id(tmp_path: Path) -> None:
     data_dir = tmp_path / "live"
-    db = replace(WorkbenchDatabase.initialize(data_dir, _schema), synchronous="OFF")
+    db = replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF")
     settings = Settings(db)
     settings.set_multiple_selection("sources", ("alpha_src", "beta_src"))
     settings.save_plugin_config("alpha_src", {"mode": "a", "token": "secret-a"})
     settings.save_plugin_config("beta_src", {"mode": "b", "token": "secret-b"})
 
-    clock = _FixedClock(datetime(2026, 11, 20, 9, 31, tzinfo=BJ))
+    clock = _Clock(datetime(2026, 11, 20, 9, 31, tzinfo=BJ))
     same_catalog = (SourceStrategy("top10", "精选十股"),)
     alpha = _make_source_plugin(
         "alpha_src",
@@ -224,6 +231,7 @@ def test_multiple_source_plugins_distinguish_same_strategy_and_record_plugin_id(
             data_dir,
             port=9001,
             clock=clock,
+            scheduler_wake=clock.scheduler_wake,
             plugins=(alpha, beta),
             synchronous="OFF",
         ) as app,
@@ -258,7 +266,7 @@ def test_multiple_source_plugins_distinguish_same_strategy_and_record_plugin_id(
         )
         run = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})
         assert isinstance(run, dict)
-        _wait_run(http, run["run_id"], "succeeded")
+        _wait_run(http, clock, run["run_id"], "succeeded")
 
         results = {item["node_id"]: item for item in _call(http, "GET", f"runs/{run['run_id']}/results")["items"]}
         assert results["src_a"]["inputs"][0]["source"] == "alpha_src"
@@ -276,19 +284,19 @@ def test_multiple_source_plugins_distinguish_same_strategy_and_record_plugin_id(
 
 def test_two_workflows_share_inflight_read_and_completed_snapshot_across_host(tmp_path: Path) -> None:
     data_dir = tmp_path / "live"
-    db = replace(WorkbenchDatabase.initialize(data_dir, _schema), synchronous="OFF")
+    db = replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF")
     settings = Settings(db)
     settings.set_multiple_selection("sources", ("alpha_src",))
     settings.save_plugin_config("alpha_src", {"mode": "fast", "token": "shared-secret"})
 
-    clock = _FixedClock(datetime(2026, 11, 20, 9, 31, tzinfo=BJ))
+    clock = _Clock(datetime(2026, 11, 20, 9, 31, tzinfo=BJ))
     entered, release = Event(), Event()
     calls: list[str] = []
 
     def blocking_read(sid, day, deadline, observed, cfg):
         calls.append(sid)
         entered.set()
-        assert release.wait(timeout=5.0)
+        assert release.wait(timeout=15.0)
         return SourceObservation(
             "complete",
             members=(Security("SZ", "000001"),),
@@ -303,6 +311,7 @@ def test_two_workflows_share_inflight_read_and_completed_snapshot_across_host(tm
             data_dir,
             port=9001,
             clock=clock,
+            scheduler_wake=clock.scheduler_wake,
             plugins=(alpha,),
             synchronous="OFF",
         ) as app,
@@ -315,19 +324,25 @@ def test_two_workflows_share_inflight_read_and_completed_snapshot_across_host(tm
             http, "流程二", {"src": {"kind": "source", "plugin_id": "alpha_src", "strategy_id": "top10"}}, []
         )
         r1 = _call(http, "POST", f"workflows/{w1}/entries/entry/runs", {"revision_id": rev1})["run_id"]
-        assert entered.wait(timeout=5.0)
-        r2 = _call(http, "POST", f"workflows/{w2}/entries/entry/runs", {"revision_id": rev2})["run_id"]
-        wait_deadline = monotonic() + 5.0
-        while app.state.sources.waiting_callers < 2 and monotonic() < wait_deadline:
-            sleep(0.005)
-        assert app.state.sources.waiting_callers == 2
-        release.set()
+        try:
+            assert entered.wait(timeout=5.0)
+            r2 = _call(http, "POST", f"workflows/{w2}/entries/entry/runs", {"revision_id": rev2})["run_id"]
+            clock.scheduler_wake.set()
+            sources = app.state.sources
+            wait_deadline = monotonic() + 4.0
+            while sources.waiting_callers != 2 and monotonic() < wait_deadline:
+                sleep(0.005)
+            assert sources.waiting_callers == 2, "两个轮次都应等待同一个未完成的来源读取"
+            assert calls == ["top10"]
+        finally:
+            release.set()
 
-        _wait_run(http, r1, "succeeded")
-        _wait_run(http, r2, "succeeded")
+        _wait_run(http, clock, r1, "succeeded")
+        _wait_run(http, clock, r2, "succeeded")
         res1 = _call(http, "GET", f"runs/{r1}/results")["items"][0]
         res2 = _call(http, "GET", f"runs/{r2}/results")["items"][0]
         assert len(calls) == 1
+        assert res1["result_id"] != res2["result_id"]
         assert res1["inputs"][0]["input_id"] == res2["inputs"][0]["input_id"]
         assert res1["inputs"][0]["source"] == "alpha_src"
 
@@ -336,12 +351,12 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
     tmp_path: Path,
 ) -> None:
     data_dir = tmp_path / "live"
-    db = replace(WorkbenchDatabase.initialize(data_dir, _schema), synchronous="OFF")
+    db = replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF")
     settings = Settings(db)
     settings.set_multiple_selection("sources", ("alpha_src",))
     settings.save_plugin_config("alpha_src", {"mode": "standard", "token": "TOP_SECRET_ALPHA_V1"})
 
-    clock = _FixedClock(datetime(2026, 11, 20, 9, 31, tzinfo=BJ))
+    clock = _Clock(datetime(2026, 11, 20, 9, 31, tzinfo=BJ))
     v1_calls: list[str] = []
     alpha_v1 = _make_source_plugin(
         "alpha_src",
@@ -359,6 +374,7 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
             data_dir,
             port=9001,
             clock=clock,
+            scheduler_wake=clock.scheduler_wake,
             plugins=(alpha_v1,),
             synchronous="OFF",
         ) as app,
@@ -371,17 +387,16 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
             [],
         )
         r1 = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
-        _wait_run(http, r1, "succeeded")
+        _wait_run(http, clock, r1, "succeeded")
         snap1 = _call(http, "GET", f"runs/{r1}/results")["items"][0]["inputs"][0]["input_id"]
         assert len(v1_calls) == 1
 
     with WorkbenchDatabase.open(data_dir).read() as tx:
-        raw_rows = tx.execute(
-            "SELECT plugin_id, context, trading_date, strategy, data FROM source_publications"
-        ).fetchall()
-    assert len(raw_rows) == 1
-    assert raw_rows[0][0] == "alpha_src"
-    assert "TOP_SECRET_ALPHA_V1" not in str(raw_rows)
+        publications = SourceStore().list_publications(tx)
+    assert len(publications) == 1
+    assert publications[0][0][0] == "alpha_src"
+    assert "TOP_SECRET_ALPHA_V1" not in str(publications)
+    assert b"TOP_SECRET_ALPHA_V1" not in (data_dir / DATABASE_NAME).read_bytes()
 
     v2_same_cfg_calls: list[str] = []
     alpha_v2 = _make_source_plugin(
@@ -400,13 +415,14 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
             data_dir,
             port=9001,
             clock=clock,
+            scheduler_wake=clock.scheduler_wake,
             plugins=(alpha_v2,),
             synchronous="OFF",
         ) as app,
         _http_client(app) as http,
     ):
         r2 = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
-        _wait_run(http, r2, "succeeded")
+        _wait_run(http, clock, r2, "succeeded")
         snap2 = _call(http, "GET", f"runs/{r2}/results")["items"][0]["inputs"][0]["input_id"]
         assert v2_same_cfg_calls == []
         assert snap2 == snap1
@@ -431,13 +447,14 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
             data_dir,
             port=9001,
             clock=clock,
+            scheduler_wake=clock.scheduler_wake,
             plugins=(alpha_v2_new,),
             synchronous="OFF",
         ) as app,
         _http_client(app) as http,
     ):
         r3 = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
-        _wait_run(http, r3, "succeeded")
+        _wait_run(http, clock, r3, "succeeded")
         snap3 = _call(http, "GET", f"runs/{r3}/results")["items"][0]["inputs"][0]["input_id"]
         assert len(v2_new_cfg_calls) == 1
         assert snap3 != snap1
@@ -445,12 +462,12 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
 
 def test_missing_or_failed_source_plugin_fails_node_explicitly_never_empty_list(tmp_path: Path) -> None:
     data_dir = tmp_path / "live"
-    db = replace(WorkbenchDatabase.initialize(data_dir, _schema), synchronous="OFF")
+    db = replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF")
     settings = Settings(db)
     settings.set_multiple_selection("sources", ("alpha_src",))
     settings.save_plugin_config("alpha_src", {"mode": "standard", "token": "ok"})
 
-    clock = _FixedClock(datetime(2026, 11, 20, 9, 31, tzinfo=BJ))
+    clock = _Clock(datetime(2026, 11, 20, 9, 31, tzinfo=BJ))
     alpha_ok = _make_source_plugin(
         "alpha_src",
         "来源甲",
@@ -465,6 +482,7 @@ def test_missing_or_failed_source_plugin_fails_node_explicitly_never_empty_list(
             data_dir,
             port=9001,
             clock=clock,
+            scheduler_wake=clock.scheduler_wake,
             plugins=(alpha_ok,),
             synchronous="OFF",
         ) as app,
@@ -480,7 +498,7 @@ def test_missing_or_failed_source_plugin_fails_node_explicitly_never_empty_list(
             [("src", "take")],
         )
         ok_run = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
-        _wait_run(http, ok_run, "succeeded")
+        _wait_run(http, clock, ok_run, "succeeded")
         historical_stamp = _call(http, "GET", f"runs/{ok_run}/results")["items"][0]["inputs"][0]
         assert historical_stamp["source"] == "alpha_src"
 
@@ -496,6 +514,7 @@ def test_missing_or_failed_source_plugin_fails_node_explicitly_never_empty_list(
             data_dir,
             port=9001,
             clock=clock,
+            scheduler_wake=clock.scheduler_wake,
             plugins=(alpha_broken,),
             synchronous="OFF",
         ) as app,
@@ -507,7 +526,7 @@ def test_missing_or_failed_source_plugin_fails_node_explicitly_never_empty_list(
         assert groups[0]["reason"] and "RAW_DRIVER_SECRET_XYZ" not in groups[0]["reason"]
 
         failed_run = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
-        _wait_run(http, failed_run, "failed")
+        _wait_run(http, clock, failed_run, "failed")
         by_node = {r["node_id"]: r for r in _call(http, "GET", f"runs/{failed_run}/results")["items"]}
         assert by_node["src"]["status"] == "read_failed"
         assert by_node["src"]["problem"]["code"] == "read_failed"
@@ -522,13 +541,14 @@ def test_missing_or_failed_source_plugin_fails_node_explicitly_never_empty_list(
             data_dir,
             port=9001,
             clock=clock,
+            scheduler_wake=clock.scheduler_wake,
             plugins=(),
             synchronous="OFF",
         ) as app,
         _http_client(app) as http,
     ):
         missing_run = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
-        _wait_run(http, missing_run, "failed")
+        _wait_run(http, clock, missing_run, "failed")
         by_node = {r["node_id"]: r for r in _call(http, "GET", f"runs/{missing_run}/results")["items"]}
         assert by_node["src"]["status"] == "read_failed"
         assert by_node["src"]["problem"]["code"] == "read_failed"

@@ -3,6 +3,5 @@
 """
 
 from .service import WorkbenchExecution
-from .store import initialize_schema
 
-__all__ = ["WorkbenchExecution", "initialize_schema"]
+__all__ = ["WorkbenchExecution"]

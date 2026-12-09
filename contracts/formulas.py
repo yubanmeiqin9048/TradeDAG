@@ -5,13 +5,13 @@ P03 当前公式及其对 P04 暴露的纯计算接口。实际参数由引用�
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from sqlite3 import Connection
 from typing import Annotated, Literal, Protocol
 
 from pydantic import ConfigDict, Field, with_config
 
 from .common import EntryImpact, PositionKey, Subject
 from .data import History, InputSpec, Quote, SecurityFacts
+from .runtime import ReadTx, WriteTx
 
 
 @dataclass(frozen=True)
@@ -144,7 +144,7 @@ class References(Protocol):
     P04 在 P03 给定事务内读取全部已保存引用，不自开事务。
     """
 
-    def references(self, tx: Connection, formula_id: str) -> tuple[Reference, ...]: ...
+    def references(self, tx: ReadTx, formula_id: str) -> tuple[Reference, ...]: ...
 
 
 class Formulas(Protocol):
@@ -152,8 +152,8 @@ class Formulas(Protocol):
     P03 供整图保存、轮次启动和公式节点调用；不可计算抛定位后的 Rejected。
     """
 
-    def validate_use(self, tx: Connection, use: FormulaUse, context: Literal["candidate", "position"]) -> None: ...
-    def snapshot(self, tx: Connection, run_id: str, use: FormulaUse) -> FormulaSnapshot: ...
+    def validate_use(self, tx: ReadTx, use: FormulaUse, context: Literal["candidate", "position"]) -> None: ...
+    def snapshot(self, tx: WriteTx, run_id: str, use: FormulaUse) -> FormulaSnapshot: ...
     def dependencies(self, definition: Definition, use: FormulaUse) -> Dependencies: ...
     def evaluate(self, snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, float]: ...
     def matches(self, snapshot: FormulaSnapshot, inputs: FormulaInputs) -> bool: ...

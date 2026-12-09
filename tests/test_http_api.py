@@ -100,6 +100,7 @@ def test_create_app_isolates_state_across_instances_while_reusing_routes() -> No
             workflows=Mock(),
             formulas=Mock(),
             ledger=Mock(),
+            account=Mock(),
             execution=Mock(),
             sources=sources,
             market=Mock(),

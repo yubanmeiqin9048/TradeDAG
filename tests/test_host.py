@@ -7,7 +7,7 @@ from typing import ClassVar
 from fastapi.testclient import TestClient
 
 from app.data_directory import DataDirectory
-from app.host import _schema, open_workbench
+from app.host import open_workbench
 from app.plugin_api import ConfigField, ConfigValue, Plugin, Problem, Rejected
 from app.plugin_api.sources import (
     ObservedMember,
@@ -177,7 +177,7 @@ def test_shutdown_signals_cooperative_stop_for_inflight_source_read_before_plugi
             events.append("plugin_closed")
 
     data_dir = tmp_path / "data"
-    db = WorkbenchDatabase.initialize(data_dir, _schema)
+    db = WorkbenchDatabase.initialize(data_dir)
     Settings(db).set_multiple_selection("sources", ["coop_src"])
     clock = FixedClock()
 

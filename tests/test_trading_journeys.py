@@ -4,6 +4,7 @@
 
 import asyncio
 import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
@@ -18,7 +19,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app.host import _schema, open_workbench
+from app.host import open_workbench
 from app.plugin_api import (
     FRAMEWORK_VERSION,
     Bar,
@@ -44,11 +45,12 @@ from app.plugin_api.sources import (
     SourcesCapability,
     SourceStrategy,
 )
-from execution_rules.store import PLANS
 from management.events import ChangeFeed
 from market.source_service import BEIJING
-from storage.database import WorkbenchDatabase
+from storage.database import DATABASE_NAME, WorkbenchDatabase
+from storage.execution import ExecutionStore
 from storage.settings import Settings
+from storage.sources import SourceStore
 from tests.terminal_fake import Control, OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_execution import Clock
 
@@ -265,7 +267,7 @@ class Scene:
         self.auction_codes = ["000001", "000002", "000001"]
         self.pending = set()
         self.requests = []
-        settings = Settings(replace(WorkbenchDatabase.initialize(path, _schema), synchronous="OFF"))
+        settings = Settings(replace(WorkbenchDatabase.initialize(path), synchronous="OFF"))
         settings.set_multiple_selection("sources", ("gushi",))
         settings.save_plugin_config("gushi", {"endpoint": "https://www.gushi.in/quant_api/v1/", "token": "offline"})
         settings.save_plugin_config("xiadan", {"path": str(path.parent / "xiadan.exe"), "account_id": "test"})
@@ -540,8 +542,9 @@ def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) 
         unit = s.setup_unit("到期测试", 6000)
         wid, rev = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
         s.run(wid, rev)
+        exec_store = ExecutionStore()
         with db.read() as tx:
-            plans = PLANS.select(tx, status="pending")
+            plans = exec_store.list_plans(tx, status="pending")
         assert plans
 
         async def observe_expiry() -> None:
@@ -556,7 +559,7 @@ def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) 
                 assert "plans" in topics
                 with db.read() as tx:
                     for plan in plans:
-                        saved = PLANS.get(tx, plan.plan_id)
+                        saved = exec_store.get_plan(tx, plan.plan_id)
                         assert (saved.status, saved.reason) == ("invalid", "固定计划已过期")
                 assert not s.window.commands
             finally:
@@ -1283,16 +1286,15 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
             return s.http.post("plans/" + plan["plan_id"] + "/confirm", headers={"Idempotency-Key": "race"})
 
         # 在隔离库强制真实 SQLite 写入失败，只通过 API 与窗口记录观察回滚结果。
-        db = WorkbenchDatabase.open(s.path)
-        with db.write() as tx:
-            tx.execute(
+        with sqlite3.connect(s.path / DATABASE_NAME) as conn:
+            conn.execute(
                 "CREATE TRIGGER reject_reservation AFTER INSERT ON wb_reservation BEGIN SELECT RAISE(ABORT,'offline failure'); END"
             )
         failed = confirm(plans[0])
         assert failed.status_code == 503 and failed.json()["code"] == "commit_unknown"
         assert not s.window.commands and s.call("GET", "orders")["total"] == s.call("GET", "reservations")["total"] == 0
-        with db.write() as tx:
-            tx.execute("DROP TRIGGER reject_reservation")
+        with sqlite3.connect(s.path / DATABASE_NAME) as conn:
+            conn.execute("DROP TRIGGER reject_reservation")
         with ThreadPoolExecutor(max_workers=2) as pool:
             responses = list(pool.map(confirm, plans))
         assert sorted(r.status_code for r in responses) == [200, 409]
@@ -1302,10 +1304,9 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
         assert len(s.window.commands) == 1
         original = s.call("GET", f"reservations?order_id={oid}")["items"]
         assert Decimal(original[0]["cash"]) == 5005
+        source_store = SourceStore()
         with WorkbenchDatabase.open(scene.path).read() as tx:
-            publications = tx.execute(
-                "SELECT * FROM source_publications ORDER BY plugin_id,context,trading_date,strategy"
-            ).fetchall()
+            publications = source_store.list_publications(tx)
         assert publications
         saved = s.call("POST", "backups")["backup_id"]
         copy = tmp_path / "restored"
@@ -1317,12 +1318,7 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
     for directory in [copy, scene.path]:
         with scene.open(directory) as s:
             with WorkbenchDatabase.open(directory).read() as tx:
-                assert (
-                    tx.execute(
-                        "SELECT * FROM source_publications ORDER BY plugin_id,context,trading_date,strategy"
-                    ).fetchall()
-                    == publications
-                )
+                assert source_store.list_publications(tx) == publications
             assert s.call("GET", f"runs/{wrun}")["status"] == "interrupted"
             runs = s.call("GET", f"workflows/{graph[0]}/runs")["items"]
             assert {r["run_id"] for r in runs if r["entry_id"] == "ready"} == {first}

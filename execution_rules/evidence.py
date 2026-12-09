@@ -5,17 +5,17 @@
 import json
 from collections import Counter
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal
-from sqlite3 import Connection, IntegrityError
 from uuid import NAMESPACE_URL, uuid5
 
 from contracts.common import Problem, Rejected
 from contracts.execution import BookedFill, Order, OrderEvidence, Plan
 from contracts.ledger import Ledger
+from contracts.runtime import WriteTx
+from storage.execution import ExecutionStore
 
 from .rules import BEIJING
-from .store import EVIDENCE, FILLS, ORDERS, PLANS, prune_commands
 
 
 def _check(condition: bool, message: str) -> None:
@@ -66,7 +66,8 @@ def same_observation(previous: OrderEvidence, current: OrderEvidence) -> bool:
 
 
 def apply_evidence(
-    tx: Connection,
+    tx: WriteTx,
+    store: ExecutionStore,
     ledger: Ledger,
     order_id: str,
     e: OrderEvidence,
@@ -78,26 +79,33 @@ def apply_evidence(
     """
     在调用方事务内核对并保存证据。冲突拒绝整份输入；确切成交可先入账，终结另验。
     自动观察可刷新相邻同事实的记录，但不覆盖带请求身份的补录。
+
+    :param tx: 调用方活动写事务句柄；成交、账本及余量释放均共享此事务。
+    :param store: 执行域类型化存储接口。
+    :param ledger: 资产账本接口。
+    :param order_id: 本地原单稳定身份。
+    :param e: 待核对的原单证据。
+    :param now: 当前时间。
+    :param key: 人工补录请求幂等键；自动观察时为空。
+    :param refresh_observation: 是否允许刷新相邻同事实自动观察的观察时点。
+    :return: 更新后的原单状态。
     """
-    order = ORDERS.get(tx, order_id)
+    order = store.get_order(tx, order_id)
     if key is not None:
-        body = EVIDENCE.adapter.dump_json(e).decode()
-        replay = tx.execute(
-            "SELECT body FROM ex_command WHERE action='evidence' AND target=? AND key=?", (order_id, key)
-        ).fetchone()
-        if replay:
-            if EVIDENCE.adapter.validate_json(replay[0]) != e:
+        replay = store.find_evidence_command(tx, order_id, key)
+        if replay is not None:
+            if replay != e:
                 raise Rejected(Problem("blocked", "同一核对请求身份不能更换证据"))
             return order
-        tx.execute("INSERT INTO ex_command VALUES ('evidence',?,?,?)", (order_id, key, body))
-    previous = EVIDENCE.find(tx, e.evidence_id)
-    if previous:
+        store.record_evidence_command(tx, order_id, key, e)
+    previous = store.find_evidence(tx, e.evidence_id)
+    if previous is not None:
         _check(previous == e and e.order_id == order_id, "证据身份已用于其他内容")
         if key is not None:
-            tx.execute("INSERT OR IGNORE INTO ex_manual_evidence(evidence_id) VALUES (?)", (e.evidence_id,))
+            store.mark_manual_evidence(tx, e.evidence_id)
         return order
-    plan = PLANS.get(tx, order.plan_id)
-    day = date.fromisoformat(tx.execute("SELECT day FROM ex_origin WHERE id=?", (order_id,)).fetchone()[0])
+    origin = store.get_order_origin(tx, order_id)
+    plan, day = origin.plan, origin.trading_date
     _check(
         e.order_id == order_id and bool(e.evidence_id.strip()) and bool(e.source_reference.strip()),
         "证据缺少稳定身份或来源",
@@ -128,22 +136,15 @@ def apply_evidence(
         e.fact not in ("rejected", "not_sent") or not e.fills and not cumulative and not cancelled,
         "未发或拒单与成交事实冲突",
     )
-    history = EVIDENCE.select(tx, order_id=order_id)
+    history = store.list_evidence(tx, order_id=order_id)
     if refresh_observation and key is None and history and same_observation(history[-1], e):
         last = history[-1]
-        manual = tx.execute(
-            "SELECT 1 FROM ex_manual_evidence WHERE evidence_id=?",
-            (last.evidence_id,),
-        ).fetchone()
-        if manual is None:
+        if not store.is_manual_evidence(tx, last.evidence_id):
             if e.observed_at > last.observed_at:
-                EVIDENCE.put(tx, last.evidence_id, replace(last, observed_at=e.observed_at))
+                store.save_evidence(tx, replace(last, observed_at=e.observed_at))
             return order
     if ext:
-        try:
-            tx.execute("UPDATE ex_origin SET external_id=? WHERE id=?", (ext, order_id))
-        except IntegrityError as exc:
-            raise Rejected(Problem("invalid", "外部原单已绑定到另一张本地原单")) from exc
+        store.bind_origin_external_id(tx, order_id, ext)
     reports = (*history, e)
     endings = {
         (r.fact, r.cumulative_shares or 0, r.cancelled_shares or 0)
@@ -177,13 +178,13 @@ def apply_evidence(
         )
         identity = uuid5(NAMESPACE_URL, json.dumps([order_id, day.isoformat(), f.fill_id])).hex
         booked = BookedFill(identity, order_id, f.external_order_id, day, f.shares, f.amount, f.fill_id)
-        old = FILLS.find(tx, identity)
-        if old:
+        old = store.find_fill(tx, identity)
+        if old is not None:
             _check(old == booked, "同一成交身份内容不一致")
             continue
         total += f.shares
         _check(total <= plan.shares and (not terminal or total <= terminal[1]), "逐笔成交超过原单或已确认终结数量")
-        FILLS.put(tx, identity, booked)
+        store.save_fill(tx, booked)
         ledger.apply_fill(tx, plan, booked, total - f.shares, amount)
         amount += f.amount
     # 只有完整明细才能作为一个累计点，部分明细不一定按成交先后到达。
@@ -238,10 +239,10 @@ def apply_evidence(
         result = replace(
             result, reconciliation="needs_evidence" if terminal or total < known or e.fact == "unknown" else "tracking"
         )
-    EVIDENCE.put(tx, e.evidence_id, e)
+    store.save_evidence(tx, e)
     if key is not None:
-        tx.execute("INSERT OR IGNORE INTO ex_manual_evidence(evidence_id) VALUES (?)", (e.evidence_id,))
-    ORDERS.put(tx, order_id, result)
+        store.mark_manual_evidence(tx, e.evidence_id)
+    store.save_order(tx, result)
     if complete:
-        prune_commands(tx, now.astimezone(BEIJING).date(), exclude=order_id)
+        store.prune_commands(tx, now.astimezone(BEIJING).date(), exclude_order_id=order_id)
     return result

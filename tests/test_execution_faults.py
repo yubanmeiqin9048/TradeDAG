@@ -62,7 +62,7 @@ def test_unconfirmed_commit_never_calls_terminal(tmp_path: Path, mode):
         assert (o.send_state, o.reconciliation) == ("possibly_sent", "needs_evidence")
         assert s.execution.confirm_plan(p.plan_id) == o
     with s.db.read() as tx:
-        assert tx.execute("SELECT count(*) FROM ledger_events").fetchone() == (int(mode == "after"),)
+        assert len(s.books.events(tx)) == int(mode == "after")
     assert not s.terminal.sent
 
 

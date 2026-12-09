@@ -1,13 +1,14 @@
 from dataclasses import replace
-from sqlite3 import Connection
 
 import pytest
 
 from contracts.common import Rejected
 from contracts.data import InputSpec
 from contracts.formulas import FormulaUse, Output, Reference
-from factors import FormulaService, initialize_tables
+from contracts.runtime import ReadTx
+from factors import FormulaService
 from factors.builtin_formulas import BUILTIN_FORMULAS
+from storage.account_state import resource_revision
 from storage.database import WorkbenchDatabase
 from tests.market_fake import configure_batches
 from tests.memory_uow import MemoryUnitOfWork
@@ -18,14 +19,14 @@ BREAKOUT = next(d for d in BUILTIN_FORMULAS if d.formula_id == "builtin-volume-b
 class ReferencesView:
     saved: tuple[Reference, ...] = ()
 
-    def references(self, tx: Connection, formula_id: str) -> tuple[Reference, ...]:
-        assert tx.in_transaction
+    def references(self, tx: ReadTx, formula_id: str) -> tuple[Reference, ...]:
+        assert resource_revision(tx) >= 0
         return tuple(r for r in self.saved if r.use.formula_id == formula_id)
 
 
 @pytest.fixture
 def library():
-    uow = MemoryUnitOfWork(initialize_tables, include_account_state=False)
+    uow = MemoryUnitOfWork()
     try:
         yield FormulaService(uow, ReferencesView())
     finally:
@@ -34,7 +35,7 @@ def library():
 
 @pytest.fixture
 def disk_library(tmp_path):
-    uow = replace(WorkbenchDatabase.initialize(tmp_path / "workbench", initialize_tables), synchronous="OFF")
+    uow = replace(WorkbenchDatabase.initialize(tmp_path / "workbench"), synchronous="OFF")
     return FormulaService(uow, ReferencesView())
 
 
@@ -297,3 +298,301 @@ def test_trial_returns_named_outputs_with_one_dependency_collection(library):
     market.history.assert_called_once()
     market.quote.assert_not_called()
     assert result.use.outputs == ("甲", "乙")
+
+
+@pytest.mark.parametrize("kind", ["memory", "disk"])
+def test_formula_store_typed_crud_and_tx_boundary(kind: str, tmp_path) -> None:
+    from typing import cast
+
+    from contracts.formulas import Definition, FormulaSnapshot, Output, Parameter
+    from contracts.runtime import TransactionError, UnitOfWork, WriteTx
+    from management.forms import Preset
+    from storage.formulas import FormulaStore
+
+    if kind == "disk":
+        uow: UnitOfWork = replace(WorkbenchDatabase.initialize(tmp_path / "workbench"), synchronous="OFF")
+        close = lambda: None
+    else:
+        mem = MemoryUnitOfWork()
+        uow = mem
+        close = mem.close
+
+    store = FormulaStore()
+    definition = Definition(
+        "custom-alpha",
+        "自定义因子",
+        "得分:C+K;",
+        (Parameter("K", "number", 1.0, 0.0, 10.0),),
+        (Output("得分", "number"),),
+    )
+    updated_definition = replace(definition, name="自定义因子修订", archived=True)
+    preset_b = Preset(preset_id="p-b", formula_id="custom-alpha", name="激进", parameters={"K": 3.0})
+    preset_a = Preset(preset_id="p-a", formula_id="custom-alpha", name="稳健", parameters={"K": 1.0})
+    use = FormulaUse("custom-alpha", ("得分",), {"K": 1.0}, InputSpec("day", "none", False, 5))
+    snap = FormulaSnapshot("snap-1", "run-1", definition, use)
+
+    try:
+        with uow.read() as rtx:
+            assert store.get_definition(rtx, "custom-alpha") is None
+            assert store.get_snapshot(rtx, "snap-1") is None
+            assert store.list_presets(rtx, "custom-alpha") == ()
+            with pytest.raises(TransactionError):
+                store.save_definition(cast(WriteTx, rtx), definition)
+            with pytest.raises(TransactionError):
+                store.save_preset(cast(WriteTx, rtx), preset_a)
+            with pytest.raises(TransactionError):
+                store.delete_preset(cast(WriteTx, rtx), "custom-alpha", "p-a")
+            with pytest.raises(TransactionError):
+                store.save_snapshot(cast(WriteTx, rtx), snap)
+
+        with pytest.raises(TransactionError):
+            store.get_definition(rtx, "custom-alpha")
+        with pytest.raises(TransactionError):
+            store.get_snapshot(rtx, "snap-1")
+        with pytest.raises(TransactionError):
+            store.list_presets(rtx, "custom-alpha")
+
+        with uow.write() as wtx:
+            store.save_definition(wtx, definition)
+            store.save_preset(wtx, preset_b)
+            store.save_preset(wtx, preset_a)
+            store.save_snapshot(wtx, snap)
+
+        with uow.read() as rtx:
+            assert store.get_definition(rtx, "custom-alpha") == definition
+            assert store.list_presets(rtx, "custom-alpha") == (preset_a, preset_b)
+            assert store.get_snapshot(rtx, "snap-1") == snap
+
+        with uow.write() as wtx:
+            store.save_definition(wtx, updated_definition)
+            deleted = store.delete_preset(wtx, "custom-alpha", "p-a")
+            missing = store.delete_preset(wtx, "custom-alpha", "p-a")
+        assert deleted == preset_a
+        assert missing is None
+
+        with uow.read() as rtx:
+            assert store.get_definition(rtx, "custom-alpha") == updated_definition
+            assert store.list_presets(rtx, "custom-alpha") == (preset_b,)
+            assert store.get_snapshot(rtx, "snap-1") == snap
+    finally:
+        close()
+
+
+@pytest.mark.parametrize("kind", ["memory", "disk"])
+def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications(kind: str, tmp_path) -> None:
+    from datetime import datetime, timedelta, timezone
+    from unittest.mock import create_autospec
+
+    from contracts.common import Clock
+    from contracts.data import MarketData, SourceResult, Sources, Strategy
+    from contracts.execution import Execution
+    from contracts.formulas import Definition, FormulaUse, Output, Parameter
+    from contracts.ledger import Ledger
+    from contracts.runtime import UnitOfWork
+    from contracts.workflows import Edge, Graph, ManualSchedule, Node, SortNode, SortTerm, SourceNode, TriggerNode
+    from management.forms import Preset
+    from scheduler.service import WorkflowService
+    from scheduler.store import WorkflowReferences
+    from storage.change_tracking import ChangeTopic
+    from storage.formulas import FormulaStore
+
+    observed: list[tuple[tuple[ChangeTopic, ...], Definition | None, tuple[Preset, ...]]] = []
+    service_ref: list[FormulaService] = []
+
+    def on_change(topics: tuple[ChangeTopic, ...]) -> None:
+        svc = service_ref[0]
+        if "formulas" in topics:
+            current_def = svc.get_formula("alpha")
+            current_presets = svc.presets("alpha")
+            observed.append((topics, current_def, current_presets))
+        else:
+            observed.append((topics, None, ()))
+
+    if kind == "disk":
+        uow: UnitOfWork = replace(
+            WorkbenchDatabase.initialize(tmp_path / "workbench"), synchronous="OFF", on_change=on_change
+        )
+        close = lambda: None
+    else:
+        mem = MemoryUnitOfWork(on_change=on_change)
+        uow = mem
+        close = mem.close
+
+    checked_tx_read_only: list[bool] = []
+    real_refs = WorkflowReferences()
+
+    class ObservingReferences:
+        def references(self, tx: ReadTx, formula_id: str) -> tuple[Reference, ...]:
+            checked_tx_read_only.append(tx.read_only)
+            return real_refs.references(tx, formula_id)
+
+    formulas = FormulaService(uow, ObservingReferences(), FormulaStore())
+    service_ref.append(formulas)
+
+    sources, market, ledger, execution, clock = (
+        create_autospec(t, instance=True) for t in (Sources, MarketData, Ledger, Execution, Clock)
+    )
+    clock.now.return_value = datetime(2026, 11, 20, 9, 30, tzinfo=timezone(timedelta(hours=8)))
+    sources.strategies.return_value = (Strategy("gushi", "s1", "策略1"),)
+    sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
+        p, s, d, "ready", (), clock.now(), deadline, snapshot_id="src-1"
+    )
+    market.trading_day.return_value = "open"
+    market.cached_name.return_value = None
+    configure_batches(market)
+    workflows = WorkflowService(uow, sources, market, formulas, ledger, execution, clock)
+
+    initial = Definition(
+        "alpha",
+        "动量因子",
+        "分数:C+K;",
+        (Parameter("K", "number", 1.0, 0.0, 10.0),),
+        (Output("分数", "number"),),
+    )
+
+    try:
+        saved = formulas.save_formula(initial)
+        assert saved.definition == initial
+        assert saved.affected_entries == ()
+        assert len(observed) == 1
+        assert observed[-1] == (("formulas",), initial, ())
+
+        # 预设保存：校验通过后提交并发布通知；非法参数失败回滚不发通知。
+        preset = Preset(preset_id="p1", formula_id="alpha", name="默认档", parameters={"K": 2.0})
+        formulas.save_preset(preset)
+        assert len(observed) == 2
+        assert observed[-1] == (("formulas",), initial, (preset,))
+
+        bad_preset = Preset(preset_id="p-bad", formula_id="alpha", name="越界", parameters={"K": 99.0})
+        with pytest.raises(Rejected) as bad:
+            formulas.save_preset(bad_preset)
+        assert bad.value.problem.code == "invalid"
+        assert len(observed) == 2
+        assert formulas.presets("alpha") == (preset,)
+
+        # 保存真实工作流节点并复制预设参数。
+        copied_use = FormulaUse("alpha", ("分数",), dict(preset.parameters), InputSpec("day", "none", False, 5))
+        wf = workflows.create("实盘策略")
+        graph = Graph(
+            nodes=(
+                Node("t1", 0.0, 0.0, True, TriggerNode("trigger", "早盘入口", ManualSchedule("manual"))),
+                Node("s1", 10.0, 0.0, True, SourceNode("source", "gushi", "s1")),
+                Node(
+                    "sort1",
+                    20.0,
+                    0.0,
+                    True,
+                    SortNode("sort", "single", (SortTerm(copied_use, "descending", 1.0),)),
+                ),
+            ),
+            edges=(Edge("e1", "t1", "s1", "start"), Edge("e2", "s1", "sort1", "data")),
+        )
+        rev = workflows.save(wf.workflow_id, wf.revision_id, graph)
+        observed.clear()
+        checked_tx_read_only.clear()
+
+        # 编辑或删除预设均发通知且绝不回写已保存工作流节点。
+        edited_preset = preset.model_copy(update={"parameters": {"K": 5.0}})
+        formulas.save_preset(edited_preset)
+        assert len(observed) == 1
+        assert observed[-1] == (("formulas",), initial, (edited_preset,))
+        # 原值重存预设不发虚假通知。
+        formulas.save_preset(edited_preset)
+        assert len(observed) == 1
+
+        assert formulas.delete_preset("alpha", "p1") == edited_preset
+        assert len(observed) == 2
+        assert observed[-1] == (("formulas",), initial, ())
+        with pytest.raises(Rejected) as missing_preset:
+            formulas.delete_preset("alpha", "p1")
+        assert missing_preset.value.problem.code == "not_found"
+        assert len(observed) == 2
+
+        sort_node = next(
+            n for n in workflows.get_revision(wf.workflow_id, rev.revision_id).graph.nodes if n.node_id == "sort1"
+        )
+        assert isinstance(sort_node.config, SortNode)
+        assert sort_node.config.terms[0].use.parameters == {"K": 2.0}
+
+        # 校验 references() 与 preview_impact() 通过同一受限只读事务协同 WorkflowReferences。
+        refs = formulas.references("alpha")
+        assert len(refs) == 1
+        assert (refs[0].workflow_id, refs[0].revision_id, refs[0].node_id) == (
+            wf.workflow_id,
+            rev.revision_id,
+            "sort1",
+        )
+        assert checked_tx_read_only == [True]
+        impact = formulas.preview_impact("alpha")
+        assert len(impact) == 1
+        assert impact[0].workflow_id == wf.workflow_id
+
+        # 保存公式与当前工作流引用校验共享同一个写事务；冲突时回滚且不发通知。
+        observed.clear()
+        checked_tx_read_only.clear()
+        incompatible = replace(initial, text="分数:持仓成本价+K;")
+        with pytest.raises(Rejected) as conflict:
+            formulas.save_formula(incompatible)
+        assert conflict.value.problem.code == "reference_conflict"
+        assert conflict.value.problem.workflow_id == wf.workflow_id
+        assert conflict.value.problem.current_revision_id == rev.revision_id
+        assert conflict.value.problem.node_id == "sort1"
+        assert checked_tx_read_only == [False]
+        assert observed == []
+        assert formulas.get_formula("alpha") == initial
+
+        # 合法修改与工作流引用共享同一写事务，返回受影响入口并在提交后可读新定义。
+        updated = replace(initial, text="分数:C+K*2;")
+        result = formulas.save_formula(updated)
+        assert result.definition == updated
+        assert len(result.affected_entries) == 1
+        assert result.affected_entries[0].workflow_id == wf.workflow_id
+        assert checked_tx_read_only == [False, False]
+        assert len(observed) == 1
+        assert observed[-1] == (("formulas",), updated, ())
+
+        # 原值重存公式不发虚假通知。
+        formulas.save_formula(updated)
+        assert len(observed) == 1
+
+        # 轮次公式快照：外层事务异常回滚、SAVEPOINT 局部回滚均撤销快照；快照本身不发 formulas 通知且后续修改不改变历史快照。
+        observed.clear()
+        with pytest.raises(RuntimeError), uow.write() as tx:
+            rolled_back = formulas.snapshot(tx, "run-rolled-back", copied_use)
+            raise RuntimeError("abort run admission")
+        with pytest.raises(Rejected) as gone:
+            formulas.get_snapshot(rolled_back.snapshot_id)
+        assert gone.value.problem.code == "not_found"
+        assert observed == []
+
+        with uow.write() as tx:
+            with pytest.raises(ValueError), tx.savepoint("snap_abort"):
+                sp_aborted = formulas.snapshot(tx, "run-sp-abort", copied_use)
+                raise ValueError("abort savepoint")
+            committed_snap = formulas.snapshot(tx, "run-committed", copied_use)
+        assert observed == []
+        with pytest.raises(Rejected) as sp_gone:
+            formulas.get_snapshot(sp_aborted.snapshot_id)
+        assert sp_gone.value.problem.code == "not_found"
+        assert formulas.get_snapshot(committed_snap.snapshot_id) == committed_snap
+
+        # 后续更新与归档均不影响历史快照，且重复归档不发虚假通知。
+        later = replace(updated, text="分数:C+K*3;")
+        formulas.save_formula(later)
+        archived = formulas.archive("alpha")
+        assert archived.archived is True
+        assert len(observed) == 2
+        formulas.archive("alpha")
+        assert len(observed) == 2
+        assert formulas.get_snapshot(committed_snap.snapshot_id).definition == updated
+
+        if kind == "disk":
+            reopened = FormulaService(
+                WorkbenchDatabase.open(tmp_path / "workbench"), WorkflowReferences(), FormulaStore()
+            )
+            assert reopened.get_formula("alpha") == archived
+            assert reopened.presets("alpha") == ()
+            assert reopened.get_snapshot(committed_snap.snapshot_id) == committed_snap
+    finally:
+        workflows.close()
+        close()

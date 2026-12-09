@@ -3,12 +3,14 @@
 """
 
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal as D
 from pathlib import Path
 
 import pytest
 
+from account import AccountCollection, AccountReadiness, AccountService
+from app.orchestration import WorkbenchOrchestrator
 from app.plugin_api.terminal import (
     AccountEvidence,
     ActivityEvidence,
@@ -27,12 +29,12 @@ from contracts.common import Rejected
 from contracts.execution import Batch
 from contracts.ledger import UnitConfig
 from execution_rules import WorkbenchExecution
-from execution_rules.collection import AccountCollection
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio.ledger import WorkbenchLedger
+from storage.account import AccountStore
 from tests.terminal_fake import OfflineTerminal, order_fact, position_fact
 from tests.test_execution import Scene
-from tests.test_ledger import RULE, allocate
+from tests.test_ledger import RULE, allocate, register_fixture_orchestrator
 
 
 class ActivityPlugin(OfflineTerminal):
@@ -73,6 +75,8 @@ def setup_collection(tmp_path: Path):
     plugin = ActivityPlugin({"account_id": "test"}, scene.clock)
     terminal = WorkbenchTerminal(scene.db, scene.clock, ManagedSession(plugin, scene.clock))
     ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
+    account = AccountService(scene.db, ledger, scene.clock)
+    readiness = AccountReadiness(account, scene.clock)
     ledger.set_fee_rule(RULE)
     unit = ledger.create_unit(UnitConfig("甲", 2, "equal_batch"))
     execution = WorkbenchExecution(
@@ -82,14 +86,83 @@ def setup_collection(tmp_path: Path):
         scene.market,
         terminal,
         scene.clock,
-        submission_resources=ledger.account_resources,
-        account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
+        submission_resources=account.account_resources,
+        account_submission_check=readiness.require_submission,
     )
-    collection = AccountCollection(execution, ledger, terminal)
-    ledger.reconcile_account = collection.reconcile
-    ledger.require_account_allocation = collection.require_allocation
-    allocate(ledger, unit.unit_id, 50000)
+    collection = AccountCollection(execution, ledger, terminal, account, readiness=readiness)
+    orchestrator = WorkbenchOrchestrator(scene.db, scene.clock, account, execution, collection)
+    register_fixture_orchestrator(account, orchestrator)
+    allocate(account, unit.unit_id, 50000)
     return scene, plugin, ledger, execution, collection, unit
+
+
+def test_failed_activity_backs_off_and_unchanged_success_resets_cadence(tmp_path: Path, monkeypatch) -> None:
+    scene, plugin, _ledger, execution, collection, unit = setup_collection(tmp_path)
+    collection.terminal.on_dispatch = execution.mark_dispatched
+    intent = scene.intent("600001", "n", 0)
+    intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
+    (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
+    order = execution.confirm_plan(plan.plan_id)
+    assert order.external_order_id is not None
+    sent = scene.clock.now()
+    plugin.control.orders = (
+        order_fact(
+            "600001",
+            "SH",
+            "买入",
+            order.external_order_id,
+            "20261120",
+            quantity=plan.shares,
+            filled=0,
+            price=plan.limit_price,
+            status="已报",
+            cancelled=0,
+            amount=0,
+        ),
+    )
+    activity_reads: list[datetime] = []
+    asset_reads: list[datetime] = []
+    activity_fails = True
+    original_activity, original_account = plugin.activity, plugin.account
+
+    def activity(start: date, end: date, context: CommandContext) -> ActivityEvidence:
+        activity_reads.append(scene.clock.now())
+        if activity_fails:
+            raise TimeoutError
+        return original_activity(start, end, context)
+
+    def account(context: CommandContext) -> AccountEvidence:
+        asset_reads.append(scene.clock.now())
+        return original_account(context)
+
+    monkeypatch.setattr(plugin, "activity", activity)
+    monkeypatch.setattr(plugin, "account", account)
+    scene.clock.at = sent + timedelta(seconds=1.9)
+    assert not collection.tracking_due(scene.clock.now())
+    # collect 返回后本轮退避已经登记；旧的 limited 状态不能证明当前后台轮次已结束。
+    for count, (due, early) in enumerate(((2, 5.9), (6, 13.9), (14, 29.9), (30, 45.9)), start=1):
+        scene.clock.at = sent + timedelta(seconds=due)
+        assert collection.tracking_due(scene.clock.now())
+        collection.collect()
+        assert len(activity_reads) == count
+        assert collection.status_evidence()[1] is not None
+        scene.clock.at = sent + timedelta(seconds=early)
+        assert not collection.tracking_due(scene.clock.now())
+        collection.collect()
+        assert len(activity_reads) == count
+
+    activity_fails = False
+    for due, count in ((46, 5), (48, 6)):
+        scene.clock.at = sent + timedelta(seconds=due)
+        assert collection.tracking_due(scene.clock.now())
+        collection.collect()
+        assert len(activity_reads) == count
+        assert collection.status_evidence() == (scene.clock.now(), None)
+        assert execution.get_order(order.order_id).acceptance == "accepted"
+        scene.clock.at += timedelta(seconds=1.9)
+        assert not collection.tracking_due(scene.clock.now())
+    assert activity_reads == [sent + timedelta(seconds=n) for n in (2, 6, 14, 30, 46, 48)]
+    assert asset_reads == []
 
 
 def test_cross_day_backfill_preserves_identity_and_never_reallocates(tmp_path: Path) -> None:
@@ -138,7 +211,7 @@ def test_incomplete_history_cannot_advance_coverage_after_restart(tmp_path: Path
     start = scene.clock.now().date()
     scene.clock.at += timedelta(days=4)
     plugin.complete = False
-    restarted = AccountCollection(execution, ledger, collection.terminal)
+    restarted = AccountCollection(execution, ledger, collection.terminal, collection.account)
     restarted.reconcile()
     plugin.complete = True
     scene.clock.at += timedelta(seconds=6)
@@ -232,7 +305,14 @@ def test_contradiction_after_reconciliation_blocks_only_affected_assets(tmp_path
     with scene.db.read() as tx:
         assert ledger.positions(tx, ()) == ()
         assert ledger.get_unit(tx, unit.unit_id).cash == 50000
-        scopes = set(tx.execute("SELECT scope,market,code FROM wb_collection_blocker"))
+        scopes = {
+            (
+                issue.scope,
+                issue.security.market if issue.security else "",
+                issue.security.code if issue.security else "",
+            )
+            for issue in AccountStore().list_blockers(tx)
+        }
     assert scopes == {("cash", "", ""), ("security", "SH", "600001")}
 
 
@@ -243,7 +323,7 @@ def test_cash_blocker_recovers_without_a_new_fill(tmp_path: Path) -> None:
     intent = replace(intent, position=replace(intent.position, unit_id=unit.unit_id))
     (plan,) = execution.plan_batch(Batch("b", "w", "r", (intent,)))
     plugin.cash_available = False
-    restarted = AccountCollection(execution, ledger, collection.terminal)
+    restarted = AccountCollection(execution, ledger, collection.terminal, collection.account)
     assert not restarted.reconcile().complete
     with scene.db.read() as tx, pytest.raises(Rejected):
         restarted.require_submission(tx, plan)
@@ -276,7 +356,14 @@ def test_asset_mismatch_keeps_rolled_back_trade_scopes(tmp_path: Path) -> None:
     collection.reconcile()
     with scene.db.read() as tx:
         assert ledger.external_trades(tx) == ()
-        scopes = set(tx.execute("SELECT scope,market,code FROM wb_collection_blocker"))
+        scopes = {
+            (
+                issue.scope,
+                issue.security.market if issue.security else "",
+                issue.security.code if issue.security else "",
+            )
+            for issue in AccountStore().list_blockers(tx)
+        }
         assert {("security", "SH", "600001"), ("security", "SH", "600002")} <= scopes
 
 
@@ -293,7 +380,7 @@ def test_transient_activity_read_failure_preserves_reason_and_schedules_retry(tm
     plugin.omit_activity = True
     plugin.omit_freezes = True
     plugin.activity_error = "当日委托读取失败：表格未复制成功（账户test）"
-    restarted = AccountCollection(execution, ledger, collection.terminal)
+    restarted = AccountCollection(execution, ledger, collection.terminal, collection.account)
 
     failed = restarted.run_lifecycle(scene.clock.now())
     assert failed is not None and not failed.complete
@@ -340,8 +427,16 @@ def test_history_read_failure_still_reconciles_today_order_and_retries(tmp_path:
             amount=0,
         ),
     )
+    account_store = AccountStore()
     with scene.db.write() as tx:
-        tx.execute("UPDATE wb_collection SET covered=? WHERE id=1", ((day - timedelta(days=1)).isoformat(),))
+        cov = account_store.get_coverage(tx)
+        assert cov.baseline_at is not None and cov.checked_at is not None
+        account_store.save_coverage(
+            tx,
+            baseline_at=cov.baseline_at,
+            covered_through=day - timedelta(days=1),
+            checked_at=cov.checked_at,
+        )
 
     current = ActivityEvidence(
         "test",
@@ -372,7 +467,7 @@ def test_history_read_failure_still_reconciles_today_order_and_retries(tmp_path:
         return ReconciliationEvidence(incomplete, account, activity_error="历史委托读取失败：表格未复制成功")
 
     plugin.reconciliation = reconciliation_with_history_read_error  # type: ignore[method-assign]
-    restarted = AccountCollection(execution, ledger, collection.terminal)
+    restarted = AccountCollection(execution, ledger, collection.terminal, collection.account)
     failed = restarted.run_lifecycle(scene.clock.now())
     assert failed is not None and not failed.complete
     assert failed.checks.activity.reason == "历史委托读取失败：表格未复制成功"

@@ -39,7 +39,7 @@ class BlockingAdapter(OfflineTerminal):
             context.before_send(self.dispatch)
         self.entered.set()
         try:
-            assert self.release.wait(3)
+            assert self.release.wait(10)
             if not self.after_send:
                 context.before_send(self.dispatch)
             return SendEvidence(SendStatus.ECHO, ExternalOrderReference("test", request.order_date, "0008"), "终端回显")
@@ -57,14 +57,17 @@ def request(clock: SystemClock) -> OrderRequest:
 def test_timeout_after_send_holds_slot_and_returns_late_reference_once() -> None:
     clock, adapter = SystemClock(), BlockingAdapter(True)
     session = ManagedSession(adapter, clock)
-    proof = session.send(request(clock), TerminalCall(clock.monotonic() + 0.1, request_id="first"))
-    try:
-        assert adapter.entered.is_set() and proof.status == SendStatus.UNKNOWN
-        blocked = session.send(request(clock), TerminalCall(clock.monotonic() + 0.02, request_id="second"))
-        assert blocked.status == SendStatus.NOT_SENT and adapter.sent == 1
-    finally:
-        adapter.release.set()
-        session.close()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(session.send, request(clock), TerminalCall(clock.monotonic() + 2, request_id="first"))
+        try:
+            assert adapter.entered.wait(1)
+            proof = pending.result(timeout=3)
+            assert proof.status == SendStatus.UNKNOWN and not adapter.finished.is_set()
+            blocked = session.send(request(clock), TerminalCall(clock.monotonic() + 0.02, request_id="second"))
+            assert blocked.status == SendStatus.NOT_SENT and adapter.sent == 1
+        finally:
+            adapter.release.set()
+            session.close()
     late = session.query(None, TerminalCall(clock.monotonic() + 1, request_id="first"))
     assert late.late_send is not None and late.late_send.status == SendStatus.ECHO
     assert late.late_send.reference is not None and late.late_send.reference.contract_number == "0008"
@@ -76,12 +79,15 @@ def test_timeout_after_send_holds_slot_and_returns_late_reference_once() -> None
 def test_timeout_before_send_revokes_permission_for_native_call() -> None:
     clock, adapter = SystemClock(), BlockingAdapter(False)
     session = ManagedSession(adapter, clock)
-    try:
-        proof = session.send(request(clock), TerminalCall(clock.monotonic() + 0.1))
-        assert proof.status == SendStatus.NOT_SENT
-    finally:
-        adapter.release.set()
-        session.close()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(session.send, request(clock), TerminalCall(clock.monotonic() + 2))
+        try:
+            assert adapter.entered.wait(1)
+            proof = pending.result(timeout=3)
+            assert proof.status == SendStatus.NOT_SENT and not adapter.finished.is_set()
+        finally:
+            adapter.release.set()
+            session.close()
     assert adapter.finished.is_set() and adapter.sent == 0
 
 
@@ -152,13 +158,17 @@ def test_cancel_timeout_keeps_original_identity_and_never_resends(after_send: bo
     session = ManagedSession(adapter, clock)
     original = request(clock)
     reference = ExternalOrderReference("test", original.order_date, "0008")
-    try:
-        result = session.cancel(original, reference, TerminalCall(clock.monotonic() + 0.1))
-        assert result.reference == reference
-        assert result.status == (SendStatus.UNKNOWN if after_send else SendStatus.NOT_SENT)
-    finally:
-        adapter.release.set()
-        session.close()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(session.cancel, original, reference, TerminalCall(clock.monotonic() + 2))
+        try:
+            assert adapter.entered.wait(1)
+            result = pending.result(timeout=3)
+            assert not adapter.finished.is_set()
+            assert result.reference == reference
+            assert result.status == (SendStatus.UNKNOWN if after_send else SendStatus.NOT_SENT)
+        finally:
+            adapter.release.set()
+            session.close()
     assert adapter.sent == int(after_send)
 
 

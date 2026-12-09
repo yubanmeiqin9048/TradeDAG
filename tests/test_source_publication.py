@@ -6,6 +6,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from threading import Event, Thread
 from typing import cast
 
@@ -13,10 +14,13 @@ import pytest
 
 from contracts.common import Problem, Rejected, Security
 from contracts.data import Strategy, StrategyGroup
-from market import source_store
+from contracts.runtime import TransactionError, UnitOfWork, WriteTx
 from market.source_reader import ObservedMember, SourceObservation, SourceStrategy
 from market.source_service import MultiSourceService, SourcePluginEntry, SourcePublicationService
 from storage.database import WorkbenchDatabase
+from storage.formulas import FormulaStore
+from storage.registry import SCHEMA_COMPONENTS, expected_tables
+from storage.sources import SOURCES_SCHEMA, Publication, PublicationKey, SourceStore
 from tests.memory_uow import MemoryUnitOfWork
 from tests.test_strategy_catalog import END, START, Clock
 
@@ -67,7 +71,7 @@ def names_for(*codes: str, label: str = "样本") -> dict[Security, str]:
 @pytest.fixture
 def setup():
     clock = Clock()
-    db = MemoryUnitOfWork(source_store.create_tables, include_account_state=False)
+    db = MemoryUnitOfWork()
     services = []
 
     def create(handler, *, plugin_id=PLUGIN_ID, context="ctx-default", catalog=STRATEGIES):
@@ -90,7 +94,7 @@ def setup():
 @pytest.fixture
 def disk_setup(tmp_path):
     clock = Clock()
-    db = replace(WorkbenchDatabase.initialize(tmp_path / "db", source_store.create_tables), synchronous="OFF")
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "db"), synchronous="OFF")
     services = []
 
     def create(handler, *, plugin_id=PLUGIN_ID, context="ctx-default", catalog=STRATEGIES, reopen=False):
@@ -475,7 +479,7 @@ def test_multi_source_service_separates_identical_strategies_records_plugin_id_a
 
     clock = Clock()
     clock.at = END
-    db = MemoryUnitOfWork(source_store.create_tables, include_account_state=False)
+    db = MemoryUnitOfWork()
     try:
         dup_catalog = (SourceStrategy("top10", "精选十股"),)
         reader_a = FakeSourceReader(
@@ -511,9 +515,10 @@ def test_multi_source_service_separates_identical_strategies_records_plugin_id_a
             assert res_b.plugin_id == "plugin_b" and res_b.members == securities("000002")
             assert res_a.snapshot_id != res_b.snapshot_id
 
+            store = SourceStore()
             with db.read() as tx:
-                pub_a = source_store.read(tx, ("plugin_a", "digest-same", START.date().isoformat(), "top10"))
-                pub_b = source_store.read(tx, ("plugin_b", "digest-same", START.date().isoformat(), "top10"))
+                pub_a = store.get_publication(tx, ("plugin_a", "digest-same", START.date().isoformat(), "top10"))
+                pub_b = store.get_publication(tx, ("plugin_b", "digest-same", START.date().isoformat(), "top10"))
             assert pub_a is not None and pub_a.plugin_id == "plugin_a"
             assert pub_b is not None and pub_b.plugin_id == "plugin_b"
 
@@ -548,7 +553,7 @@ def test_strategy_catalog_failure_isolated_and_candidates_rejected(
         pytest.fail("目录读取失败后不应读取候选")
 
     clock = Clock()
-    db = MemoryUnitOfWork(source_store.create_tables, include_account_state=False)
+    db = MemoryUnitOfWork()
     multi = MultiSourceService(
         clock,
         db,
@@ -590,7 +595,7 @@ def test_source_reader_system_exit_completes_future_and_allows_prompt_close() ->
     ) -> SourceObservation:
         raise SystemExit("CANARY_SOURCE_SYSTEM_EXIT")
 
-    db = MemoryUnitOfWork(source_store.create_tables, include_account_state=False)
+    db = MemoryUnitOfWork()
     source = SourcePublicationService(clock, db, FakeSourceReader(exiting_read), plugin_id=PLUGIN_ID, context="test")
     closed = Event()
 
@@ -609,3 +614,256 @@ def test_source_reader_system_exit_completes_future_and_allows_prompt_close() ->
         closer.join(timeout=2)
         db.close()
     assert closed.is_set()
+
+
+@pytest.mark.parametrize("kind", ["memory", "disk"])
+def test_source_store_typed_crud_registry_and_tx_boundaries(kind: str, tmp_path: Path) -> None:
+    assert SOURCES_SCHEMA in SCHEMA_COMPONENTS
+    assert all(component.name != "legacy_sources" for component in SCHEMA_COMPONENTS)
+    assert "source_publications" in expected_tables()
+
+    uow: UnitOfWork
+    close: Callable[[], None]
+    if kind == "disk":
+        db = replace(WorkbenchDatabase.initialize(tmp_path / "db"), synchronous="OFF")
+        uow, close = db, lambda: None
+    else:
+        mem = MemoryUnitOfWork()
+        uow, close = mem, mem.close
+
+    store = SourceStore()
+    key_a: PublicationKey = ("plugin_a", "ctx-1", START.date().isoformat(), "alpha")
+    key_b: PublicationKey = ("plugin_b", "ctx-1", START.date().isoformat(), "beta")
+    pending = Publication(
+        members=(ObservedMember(Security("SZ", "000001"), START, "样本"),),
+        received_at=START,
+        next_read_at=START + timedelta(seconds=10),
+        snapshot_id=None,
+        problem=Problem("read_failed", "临时故障"),
+        cutoff=END,
+        plugin_id="plugin_a",
+    )
+    complete_empty = Publication(
+        members=(),
+        received_at=END,
+        next_read_at=END,
+        snapshot_id="snap-empty",
+        problem=None,
+        cutoff=None,
+        plugin_id="plugin_b",
+    )
+    try:
+        with uow.read() as rtx:
+            assert store.get_publication(rtx, key_a) is None
+            assert store.list_publications(rtx) == ()
+            with pytest.raises(TransactionError):
+                store.save_publication(cast(WriteTx, rtx), key_a, pending)
+
+        with pytest.raises(TransactionError):
+            store.get_publication(rtx, key_a)
+
+        with uow.write() as wtx:
+            store.save_publication(wtx, key_b, complete_empty)
+            store.save_publication(wtx, key_a, pending)
+            with pytest.raises(ValueError), wtx.savepoint("discard_overwrite"):
+                store.save_publication(wtx, key_a, replace(pending, snapshot_id="discarded"))
+                raise ValueError("rollback savepoint")
+
+        with pytest.raises(TransactionError):
+            store.save_publication(wtx, key_a, pending)
+
+        with uow.read() as rtx:
+            assert store.get_publication(rtx, key_a) == pending
+            assert store.get_publication(rtx, key_b) == complete_empty
+            assert store.list_publications(rtx) == ((key_a, pending), (key_b, complete_empty))
+
+        updated_a = replace(pending, snapshot_id="snap-a", problem=None, cutoff=None)
+        with uow.write() as wtx:
+            store.save_publication(wtx, key_a, updated_a)
+
+        if kind == "disk":
+            reopened = replace(WorkbenchDatabase.open(tmp_path / "db"), synchronous="OFF")
+            with reopened.read() as rtx:
+                assert store.get_publication(rtx, key_a) == updated_a
+                assert store.get_publication(rtx, key_b) == complete_empty
+        else:
+            with uow.read() as rtx:
+                assert store.get_publication(rtx, key_a) == updated_a
+                assert store.get_publication(rtx, key_b) == complete_empty
+    finally:
+        close()
+
+
+@pytest.mark.parametrize("kind", ["memory", "disk"])
+def test_external_source_wait_keeps_database_available_and_runs_outside_transaction(kind: str, tmp_path: Path) -> None:
+    clock = Clock()
+    clock.at = END
+    uow: UnitOfWork
+    close: Callable[[], None]
+    if kind == "disk":
+        db = replace(WorkbenchDatabase.initialize(tmp_path / "live"), synchronous="OFF")
+        uow, close = db, lambda: None
+    else:
+        mem = MemoryUnitOfWork()
+        uow, close = mem, mem.close
+
+    store = SourceStore()
+    entered, release = Event(), Event()
+    same_thread_tx_ok = Event()
+
+    def blocking_read(
+        _strategy: str, _day: date, _deadline: datetime, _observed: tuple[ObservedMember, ...]
+    ) -> SourceObservation:
+        # 若外部读取位于数据库事务内，同线程再开只读事务会立刻触发 TransactionError。
+        with uow.read() as rtx:
+            assert store.get_publication(rtx, (PLUGIN_ID, "ctx-wait", START.date().isoformat(), "alpha")) is None
+        same_thread_tx_ok.set()
+        entered.set()
+        assert release.wait(timeout=5.0)
+        return SourceObservation(
+            "complete",
+            members=securities("000001"),
+            names=names_for("000001"),
+            received_at=clock.now(),
+        )
+
+    service = SourcePublicationService(
+        clock,
+        uow,
+        FakeSourceReader(blocking_read),
+        plugin_id=PLUGIN_ID,
+        context="ctx-wait",
+        store=store,
+    )
+    other_key: PublicationKey = ("other_plugin", "ctx-other", START.date().isoformat(), "beta")
+    other_pub = Publication((), END, END, snapshot_id="snap-other", plugin_id="other_plugin")
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            inflight = pool.submit(service.candidates, PLUGIN_ID, "alpha", START.date(), END + timedelta(minutes=1))
+            try:
+                assert entered.wait(timeout=5.0)
+                assert same_thread_tx_ok.is_set()
+                # 外部读取阻塞期间，同一数据库的并发读、写事务均须保持完全可用。
+                with uow.write() as wtx:
+                    store.save_publication(wtx, other_key, other_pub)
+                with uow.read() as rtx:
+                    assert store.get_publication(rtx, other_key) == other_pub
+                    assert len(FormulaStore().list_definitions(rtx)) > 0
+            finally:
+                release.set()
+            result = inflight.result(timeout=5.0)
+        assert result.status == "ready"
+        assert result.members == securities("000001")
+    finally:
+        service.close()
+        close()
+
+
+def test_complete_empty_snapshot_persists_across_reopen_without_reread(disk_setup) -> None:
+    clock, create = disk_setup
+    clock.at = END
+    first = create(lambda *_: SourceObservation("complete", members=(), received_at=clock.now()))
+    complete = first.candidates(PLUGIN_ID, "alpha", START.date(), END + timedelta(minutes=1))
+    assert complete.status == "ready" and complete.members == () and complete.snapshot_id is not None
+    first.close()
+
+    clock.at += timedelta(seconds=30)
+    reopened = create(lambda *_: pytest.fail("已持久化的合法空完整快照重开后不应重复读取"), reopen=True)
+    cached = reopened.candidates(PLUGIN_ID, "alpha", START.date(), END + timedelta(minutes=1))
+    assert cached == complete
+
+
+def test_duplicate_securities_and_empty_pending_do_not_increase_first_seen_batches(setup) -> None:
+    clock, create = setup
+    t0 = START
+    t1 = START + timedelta(seconds=10)
+    t2 = START + timedelta(seconds=20)
+    t3 = START + timedelta(seconds=30)
+    seen_observed: list[tuple[ObservedMember, ...]] = []
+    responses = [
+        SourceObservation(
+            "pending",
+            members=securities("000001", "000001", "000002"),
+            names=names_for("000001", "000002"),
+            received_at=t0,
+            next_check_at=t1,
+            cutoff=END,
+        ),
+        SourceObservation(
+            "pending",
+            members=(),
+            received_at=t1,
+            next_check_at=t2,
+            cutoff=END,
+        ),
+        SourceObservation(
+            "pending",
+            members=securities("000002", "000001"),
+            names=names_for("000001", "000002"),
+            received_at=t2,
+            next_check_at=t3,
+            cutoff=END,
+        ),
+        SourceObservation(
+            "complete",
+            members=securities("000002", "000003"),
+            names=names_for("000002", "000003"),
+            received_at=t3,
+            cutoff=END,
+        ),
+    ]
+
+    def read(_strategy, _day, _deadline, observed):
+        seen_observed.append(observed)
+        return responses.pop(0)
+
+    source = create(read)
+    for ts in (t0, t1, t2):
+        clock.at = ts
+        pending = source.candidates(PLUGIN_ID, "alpha", START.date(), END)
+        assert pending.status == "pending" and pending.members == () and pending.snapshot_id is None
+
+    clock.at = t3
+    complete = source.candidates(PLUGIN_ID, "alpha", START.date(), END)
+    assert complete.status == "ready"
+    assert complete.members == securities("000001", "000002", "000003")
+    # 重复证券、空响应与重复读取均不增加首次观测批数，最终仍只观察到 t0 一个先前批次。
+    assert seen_observed[1] == (
+        ObservedMember(Security("SZ", "000001"), t0, "样本"),
+        ObservedMember(Security("SZ", "000002"), t0, "样本"),
+    )
+    assert seen_observed[2] == seen_observed[1]
+    assert seen_observed[3] == seen_observed[1]
+    assert {member.first_seen_at for member in seen_observed[3]} == {t0}
+
+
+def test_legacy_market_source_store_removed_and_multi_source_accepts_store() -> None:
+    assert not (Path(__file__).resolve().parents[1] / "market" / "source_store.py").exists()
+    clock = Clock()
+    clock.at = END
+    db = MemoryUnitOfWork()
+    store = SourceStore()
+    multi = MultiSourceService(
+        clock,
+        db,
+        (
+            SourcePluginEntry(
+                PLUGIN_ID,
+                "来源甲",
+                reader=FakeSourceReader(
+                    lambda *_: SourceObservation("complete", members=securities("000001"), received_at=clock.now())
+                ),
+                config_digest="digest-store",
+            ),
+        ),
+        store=store,
+    )
+    try:
+        res = multi.candidates(PLUGIN_ID, "alpha", START.date(), END + timedelta(minutes=1))
+        assert res.status == "ready" and res.members == securities("000001")
+        with db.read() as tx:
+            saved = store.get_publication(tx, (PLUGIN_ID, "digest-store", START.date().isoformat(), "alpha"))
+        assert saved is not None and saved.snapshot_id == res.snapshot_id
+    finally:
+        multi.close()
+        db.close()

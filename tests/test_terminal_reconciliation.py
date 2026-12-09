@@ -8,17 +8,19 @@ from pathlib import Path
 
 import pytest
 
+from account import AccountCollection, AccountReadiness, AccountService
+from app.orchestration import WorkbenchOrchestrator
 from app.plugin_api.terminal import ManagedSession
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import FeeRule, UnitConfig
 from execution_rules import WorkbenchExecution
-from execution_rules.collection import AccountCollection
-from execution_rules.store import FILLS
 from execution_rules.terminal import WorkbenchTerminal
 from management.forms import Allocation
 from portfolio import WorkbenchLedger
+from storage.execution import ExecutionStore
 from tests.terminal_fake import Control, OfflineTerminal, fill_fact, order_fact, position_fact
 from tests.test_execution import Scene
+from tests.test_ledger import fixture_orchestrator, register_fixture_orchestrator
 
 
 def test_echo_not_acceptance_and_query_independent_fill_without_fee(tmp_path: Path):
@@ -146,6 +148,8 @@ def original(tmp_path):
         ManagedSession(OfflineTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
     )
     ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
+    account = AccountService(scene.db, ledger, scene.clock)
+    readiness = AccountReadiness(account, scene.clock)
     ex = WorkbenchExecution(
         scene.db,
         scene.gate,
@@ -153,27 +157,27 @@ def original(tmp_path):
         scene.market,
         terminal,
         scene.clock,
-        submission_resources=ledger.account_resources,
-        account_submission_check=lambda tx, plan: collection.require_submission(tx, plan),
+        submission_resources=account.account_resources,
+        account_submission_check=readiness.require_submission,
     )
-    collection = AccountCollection(ex, ledger, terminal)
-    ledger.reconcile_account = collection.reconcile
-    ledger.require_account_allocation = collection.require_allocation
+    collection = AccountCollection(ex, ledger, terminal, account, readiness=readiness)
+    orchestrator = WorkbenchOrchestrator(scene.db, scene.clock, account, ex, collection)
+    register_fixture_orchestrator(account, orchestrator)
     unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"))
     ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(0)))
     snapshot = collection.reconcile().snapshot
     assert snapshot is not None
     alloc = Allocation(unit_id=unit.unit_id, account_snapshot_id=snapshot.account_snapshot_id, cash=D(2005), lots=())
-    ledger.confirm_allocation(ledger.preview_allocation(alloc).allocation_id)
+    orchestrator.confirm_allocation(account.preview_allocation(alloc).allocation_id)
     i = scene.intent("600001", "n", 1)
     (p,) = ex.plan_batch(Batch("b", "w", "r", (replace(i, position=replace(i.position, unit_id=unit.unit_id)),)))
     assert p.shares == 200
-    return scene, control, ledger, ex, ex.confirm_plan(p.plan_id), unit
+    return scene, control, ledger, account, ex, ex.confirm_plan(p.plan_id), unit
 
 
 @pytest.mark.parametrize("manual_first", [True, False])
 def test_same_broker_fill_is_booked_once(original, manual_first):
-    scene, control, ledger, ex, order, unit = original
+    scene, control, ledger, _account, ex, order, unit = original
     control.orders += (
         order_fact(
             "600001",
@@ -224,7 +228,7 @@ def test_same_broker_fill_is_booked_once(original, manual_first):
         result = ex.reconcile_order(oid, proof)
     assert (result.filled_shares, result.filled_amount, result.termination) == (100, 995, "open")
     with scene.db.read() as tx:
-        (booked,) = FILLS.select(tx, order_id=oid)
+        (booked,) = ExecutionStore().list_fills(tx, order_id=oid)
         assert booked.broker_fill_id == "F1" and booked.fill_id != booked.broker_fill_id
         u = ledger.get_unit(tx, unit.unit_id)
         assert (u.cash, u.reserved_cash, ledger.positions(tx, ())[0].shares) == (1005, 1000, 100)
@@ -235,7 +239,7 @@ def test_same_broker_fill_is_booked_once(original, manual_first):
 def test_inconsistent_partial_amount_preserves_cash_and_reservation(original, manual):
     from contracts.common import Rejected
 
-    scene, control, ledger, ex, order, unit = original
+    scene, control, ledger, _account, ex, order, unit = original
     oid, now = order.order_id, scene.clock.now()
     if manual:
         proof = OrderEvidence(
@@ -297,7 +301,7 @@ def test_account_boundary_rejects_inconsistent_plugin_facts(original, monkeypatc
 
     from app.plugin_api.terminal import OrderFreeze
 
-    scene, control, ledger, *_ = original
+    scene, control, _ledger, account_svc, *_ = original
     scene.clock.at += timedelta(seconds=6)
     if case == "sellable_exceeds_total":
         control.holdings = (position_fact("600001", "SH", 100, 200),)
@@ -323,15 +327,14 @@ def test_account_boundary_rejects_inconsistent_plugin_facts(original, monkeypatc
             "account",
             lambda self, context: replace(account(self, context), freezes=(OrderFreeze(frozen, D(0), 100),)),
         )
-    assert ledger.reconcile_account is not None
-    result = ledger.reconcile_account()
+    result = fixture_orchestrator(account_svc).refresh_account()
     assert result.checks.holdings.reason == "账户证据时间、现金、持仓或冻结不一致"
 
 
 def test_cancelled_remainder_uses_final_quantity_money_and_deduplicated_details(original):
     from contracts.common import Rejected
 
-    scene, _, ledger, ex, order, unit = original
+    scene, _, ledger, _account, ex, order, unit = original
     oid, now = order.order_id, scene.clock.now()
     report = OrderEvidence("early", oid, "0007", now, now.date(), "历史累计", "accepted", 20, None, (), D(180))
     ex.reconcile_order(oid, report)
@@ -367,7 +370,7 @@ def test_cancelled_remainder_uses_final_quantity_money_and_deduplicated_details(
 def test_late_detail_cannot_close_order_against_known_cumulative_money(original):
     from contracts.common import Rejected
 
-    scene, _, ledger, ex, order, unit = original
+    scene, _, ledger, _account, ex, order, unit = original
     oid, now = order.order_id, scene.clock.now()
     a = Fill("F1", oid, "0007", now.date(), 100, D(900))
     cumulative = OrderEvidence(

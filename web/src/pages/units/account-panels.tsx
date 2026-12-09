@@ -28,6 +28,7 @@ import { toast } from "@/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
+import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { DEC, estimateFee, formatRateHint, isPositiveDecimal } from "@/lib/decimal";
 import { beijingDateTime, shares, yuan } from "@/lib/format";
@@ -199,18 +200,21 @@ export function UnassignedDetail({
 
 export function ExternalTrades({ units }: { units: Unit[] }) {
   const [offset, setOffset] = useState(0);
-  const trades = usePoll((signal) => api.externalTrades({ offset, limit: 50 }, signal), [offset], ACCOUNT_CHANGES);
+  const { ref, visible } = useVisibleOnce<HTMLElement>();
+  const trades = usePoll((signal) => api.externalTrades({ offset, limit: 50 }, signal), [offset], {
+    ...ACCOUNT_CHANGES, enabled: visible,
+  });
   const unitNameById = useMemo(() => new Map(units.map((u) => [u.unit_id, u.config.name])), [units]);
   const items = trades.data?.items ?? [];
   const total = trades.data?.total ?? 0;
 
   return (
-    <Card className="overflow-hidden">
+    <Card ref={ref} className="overflow-hidden">
       <CardHeader
         title={
           <>
             人工成交归属
-            <CountBadge value={total} />
+            {trades.data && <CountBadge value={total} />}
           </>
         }
         hint="费用按账户 A 股交易费用规则累计计算，非券商实际收费；每笔分摊入账后固定"

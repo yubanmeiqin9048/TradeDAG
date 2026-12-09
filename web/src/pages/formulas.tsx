@@ -55,6 +55,7 @@ import { useAction } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { navigateHash, useRoute } from "@/hooks/use-route";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
+import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { shortId } from "@/lib/format";
 import { analyzeFormula } from "@/lib/formula-language";
 import { cn } from "@/lib/utils";
@@ -624,10 +625,13 @@ function FormulaDetail({
   const trialRef = useRef<TrialCardHandle | null>(null);
 
   const preview = useCallback(() => api.formulaImpact(def.formula_id), [def.formula_id]);
+  const { ref: presetsRef, visible: presetsVisible } = useVisibleOnce<HTMLElement>();
+  const { ref: trialPresetsRef, visible: trialPresetsVisible } = useVisibleOnce<HTMLDivElement>();
+  // 试算快捷预设与预设卡片共享一次读取，任一入口可见时即可启用。
   const presets = usePoll(
-    (s) => (isNew ? Promise.resolve(undefined) : api.presets(def.formula_id, { limit: 100 }, s)),
-    [def.formula_id, isNew],
-    { topics: ["formulas"] },
+    (s) => api.presets(def.formula_id, { limit: 100 }, s),
+    [def.formula_id],
+    { enabled: !isNew && (presetsVisible || trialPresetsVisible), topics: ["formulas"] },
   );
   const remembered = useRef({ params: new Map<string, Param>(), outs: new Map<string, Out>() });
   const save = useAction(api.saveFormula);
@@ -952,11 +956,19 @@ function FormulaDetail({
             </div>
           </Card>
 
-          <TrialCard def={d} outputIssue={outputIssue} presets={presetsList} presetFill={trialPresetFill} trialRef={trialRef} />
+          <TrialCard
+            def={d}
+            outputIssue={outputIssue}
+            presets={presetsList}
+            presetsRef={isNew ? undefined : trialPresetsRef}
+            presetFill={trialPresetFill}
+            trialRef={trialRef}
+          />
 
           {!isNew && (
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
               <PresetsCard
+                cardRef={presetsRef}
                 def={def}
                 readOnly={!!def.archived}
                 presets={presets}

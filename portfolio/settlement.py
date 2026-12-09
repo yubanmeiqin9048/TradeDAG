@@ -4,16 +4,15 @@
 
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from sqlite3 import Connection
 from uuid import uuid4
-
-from pydantic import TypeAdapter
 
 from contracts.common import PositionKey, Problem, Rejected, Side
 from contracts.data import MarketData
 from contracts.execution import Fill, Plan
 from contracts.formulas import PositionContext
-from contracts.ledger import FeeRule
+from contracts.ledger import FeeRule, Lot
+from contracts.runtime import ReadTx, WriteTx
+from storage.portfolio import LotConsumption
 
 from .book import ZERO, Book
 
@@ -27,12 +26,13 @@ class Settlement(Book):
 
     market: MarketData
 
-    def apply_fill(
-        self, tx: Connection, plan: Plan, fill: Fill, previous_shares: int, previous_amount: Decimal
-    ) -> None:
+    def apply_fill(self, tx: WriteTx, plan: Plan, fill: Fill, previous_shares: int, previous_amount: Decimal) -> None:
         """
         在去重与原单进度的同一事务内按确认成交核算。费用取累计差额，不能按单笔重收最低佣金。
 
+        :param tx: 调用方提供的活动写事务句柄。
+        :param plan: 固定交易计划（含锁定费用规则与限价）。
+        :param fill: 已通过去重与校验的成交明细。
         :param previous_shares: 本笔之前原单已入账的累计成交股数，来自执行方原单进度。
         :param previous_amount: 本笔之前原单已入账的累计成交金额（元）。
         """
@@ -41,45 +41,37 @@ class Settlement(Book):
         total = previous_amount + fill.amount
         total_fee = self.cumulative_fee(plan.fee_rule, plan.side, total)
         fee = total_fee - self.cumulative_fee(plan.fee_rule, plan.side, previous_amount)
-        cash = Decimal(tx.execute("SELECT cash FROM wb_unit WHERE id=?", (pos.unit_id,)).fetchone()[0])
+        cash = self.store.get_unit_cash(tx, pos.unit_id)
         removed = reserved = ZERO
         reserved_shares = 0
+        new_lot: Lot | None = None
+        lot_consumptions: tuple[LotConsumption, ...] = ()
         if plan.side == "buy":
             cash -= fill.amount + fee
-            tx.execute(
-                "INSERT INTO wb_lot VALUES(?,?,?,?,?,?,?,?,?)",
-                (
-                    uuid4().hex,
-                    pos.unit_id,
-                    pos.security.market,
-                    pos.security.code,
-                    fill.trading_date.isoformat(),
-                    fill.shares,
-                    str(fill.amount),
-                    str(fee),
-                    fill.fill_id,
-                ),
-            )
+            new_lot = Lot(uuid4().hex, pos, fill.trading_date, fill.shares, fill.amount, fee, fill.fill_id)
             rest = plan.limit_price * remaining
             reserved = rest + self.cumulative_fee(plan.fee_rule, "buy", total + rest) - total_fee
         else:
-            removed = self._sell_lots(tx, plan, fill)
+            removed, lot_consumptions = self._plan_lot_consumptions(tx, pos, fill.shares, fill.trading_date)
             cash += fill.amount - fee
             reserved_shares = remaining
-        tx.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(cash), pos.unit_id))
-        tx.execute(
-            "INSERT INTO wb_posting VALUES(?,?,?,?,?)",
-            (fill.fill_id, fill.order_id, TypeAdapter(Fill).dump_json(fill).decode(), str(fee), str(removed)),
-        )
-        tx.execute(
-            "UPDATE wb_reservation SET cash=?,shares=?,status=? WHERE order_id=?",
-            (str(reserved), reserved_shares, "active" if remaining else "consumed", fill.order_id),
+        self.store.record_fill_settlement(
+            tx,
+            unit_id=pos.unit_id,
+            unit_cash=cash,
+            fill=fill,
+            fee=fee,
+            cost_removed=removed,
+            new_lot=new_lot,
+            lot_consumptions=lot_consumptions,
+            reserved_cash=reserved,
+            reserved_shares=reserved_shares,
+            reservation_status="active" if remaining else "consumed",
         )
 
-    def _sell_lots(self, tx: Connection, plan: Plan, fill: Fill) -> Decimal:
-        return self._consume_lots(tx, plan.position, fill.shares, fill.trading_date)
-
-    def _consume_lots(self, tx: Connection, position: PositionKey, shares: int, sold_on: date) -> Decimal:
+    def _plan_lot_consumptions(
+        self, tx: ReadTx, position: PositionKey, shares: int, sold_on: date
+    ) -> tuple[Decimal, tuple[LotConsumption, ...]]:
         eligible = [
             lot for lot in self.lots(tx, (position.unit_id,)) if lot.position == position and lot.trading_date < sold_on
         ]
@@ -87,6 +79,7 @@ class Settlement(Book):
             raise Rejected(Problem("insufficient_evidence", "成交日原单元没有足够可卖批次"))
         removed = ZERO
         needed = shares
+        updates: list[LotConsumption] = []
         for lot in eligible:
             take = min(needed, lot.remaining_shares)
             if not take:
@@ -103,16 +96,13 @@ class Settlement(Book):
                 if left
                 else lot.remaining_fee
             )
-            tx.execute(
-                "UPDATE wb_lot SET shares=?,amount=?,fee=? WHERE id=?",
-                (left, str(lot.remaining_amount - amount), str(lot.remaining_fee - fee), lot.lot_id),
-            )
+            updates.append(LotConsumption(lot.lot_id, left, lot.remaining_amount - amount, lot.remaining_fee - fee))
             needed -= take
             removed += amount + fee
-        return removed
+        return removed, tuple(updates)
 
     def context(
-        self, tx: Connection, position: PositionKey, as_of: date, last: Decimal | None, *, need_held_days: bool = True
+        self, tx: ReadTx, position: PositionKey, as_of: date, last: Decimal | None, *, need_held_days: bool = True
     ) -> PositionContext:
         """
         剩余含费成本和最早剩余批次对应的交易日数；无当前价时不伪造收益率。
@@ -150,12 +140,13 @@ class Settlement(Book):
             + stamp_tax.quantize(CENT, rounding=ROUND_HALF_UP)
         )
 
-    def release_remainder(self, tx: Connection, order_id: str) -> None:
+    def release_remainder(self, tx: WriteTx, order_id: str) -> None:
         """
         调用方已证实终结才释放未成交余量；不撤回任何已发生的收支或批次。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param order_id: 待释放余量的本地原单身份。
+        :raises Rejected: 找不到对应原单预占时抛出。
         """
-        row = tx.execute("SELECT status FROM wb_reservation WHERE order_id=?", (order_id,)).fetchone()
-        if not row:
+        if not self.store.release_reservation(tx, order_id):
             raise Rejected(Problem("not_found", "找不到原单预占"))
-        if row[0] == "active":
-            tx.execute("UPDATE wb_reservation SET cash='0',shares=0,status='released' WHERE order_id=?", (order_id,))

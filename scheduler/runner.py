@@ -28,7 +28,7 @@ from scheduler.calculation import BEIJING, CalculationCache, Evidence, calculate
 from scheduler.collections import combine, order_key
 from scheduler.commands import WorkflowCommands
 from scheduler.graph import Step
-from scheduler.store import dump, identity, run_by_id
+from scheduler.store import identity
 
 
 class _Interrupted(Exception):
@@ -223,7 +223,7 @@ class Round:
                 )
         if intents:
             with svc.uow.read() as tx:
-                permitted = tx.execute("SELECT active AND permitted FROM wf_runs WHERE id=?", (r.run_id,)).fetchone()[0]
+                permitted = svc.store.is_run_active_and_permitted(tx, r.run_id)
             if self.stop.is_set():
                 raise _Interrupted
             problem = None
@@ -249,18 +249,15 @@ class Round:
 
     def _finish(self, status) -> None:
         with self.service.uow.write() as tx:
-            if run_by_id(tx, self.run.run_id).status == "running":
+            if self.service._require_run(tx, self.run.run_id).status == "running":
                 self.service._end(tx, self.run, status)
 
     def _publish(self, state: NodeResult, rows: tuple[Member, ...]) -> None:
         with self.service.uow.write() as tx:
-            if self.stop.is_set() or run_by_id(tx, self.run.run_id).status != "running":
+            if self.stop.is_set() or self.service._require_run(tx, self.run.run_id).status != "running":
                 raise _Interrupted
-            if rows:
-                tx.executemany(
-                    "INSERT INTO wf_members VALUES (?,?,?)", ((state.result_id, i, dump(m)) for i, m in enumerate(rows))
-                )
-            tx.execute("UPDATE wf_results SET data=? WHERE id=?", (dump(state), state.result_id))
+            self.service.store.insert_members(tx, state.result_id, rows)
+            self.service.store.update_result(tx, state)
         self.states[state.node_id] = state
 
     def _check(self, e: Evidence) -> None:

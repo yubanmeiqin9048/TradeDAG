@@ -112,6 +112,7 @@ export function PluginsPage({
   const [checkingCapabilities, setCheckingCapabilities] = useState<ReadonlySet<string>>();
   const [configWrites, setConfigWrites] = useState<ReadonlyMap<string, ConfigWriteState>>(() => new Map());
   const overview = usePoll((signal) => api.listPlugins(signal), [], {
+    enabled: activeTab === "plugins",
     topics: ["status"],
     onRead: () => setCheckingCapabilities(undefined),
   });

@@ -1,35 +1,41 @@
 """
-集中构造工作台业务对象及必需的账户采集接线；宿主在装配完成后恢复和调度。
+集中构造工作台业务对象、账户采集及外层编排；宿主在装配完成后恢复和调度。
 """
 
 from dataclasses import dataclass
-from datetime import datetime
-from sqlite3 import Connection
 
+from account.reconciliation import AccountCollection, AccountReadiness
+from account.service import AccountService
+from app.orchestration import WorkbenchOrchestrator
 from contracts.common import Clock
 from contracts.data import MarketData, Sources
-from contracts.execution import Plan
-from contracts.runtime import UnitOfWork
-from execution_rules.collection import AccountCollection
+from contracts.runtime import ReadTx, UnitOfWork
 from execution_rules.service import WorkbenchExecution
 from execution_rules.terminal import WorkbenchTerminal
 from factors.service import FormulaService
 from portfolio.ledger import WorkbenchLedger
 from scheduler.service import WorkflowService
 from scheduler.store import SubmissionGate, WorkflowReferences
+from storage.account import AccountStore
+from storage.execution import ExecutionStore
+from storage.formulas import FormulaStore
+from storage.portfolio import PortfolioStore
+from storage.workflows import WorkflowStore
 
 
 @dataclass(frozen=True)
 class Workbench:
     """
-    已完成依赖接线的工作台；同一装配共享单库、时钟和有界外部资源。
+    已完成依赖接线的工作台；同一装配共享单库、时钟、有界外部资源与外层编排。
     """
 
     workflows: WorkflowService
     formulas: FormulaService
     ledger: WorkbenchLedger
+    account: AccountService
     execution: WorkbenchExecution
     collection: AccountCollection
+    orchestrator: WorkbenchOrchestrator
     sources: Sources
     market: MarketData
 
@@ -42,38 +48,34 @@ def assemble(
     terminal: WorkbenchTerminal,
 ) -> Workbench:
     """
-    使用已打开的工作单元和外部适配器构造业务对象；不启动线程或调用终端。
+    使用已打开的工作单元和外部适配器按单向依赖顺序构造业务对象与外层编排；不启动线程或调用终端。
     """
-    refs = WorkflowReferences()
-    formulas = FormulaService(uow, refs)
+    workflow_store = WorkflowStore()
+    execution_store = ExecutionStore()
+    refs = WorkflowReferences(workflow_store)
+    formulas = FormulaService(uow, refs, FormulaStore())
 
-    def references(tx: Connection, unit_id: str) -> tuple[str, ...]:
+    def references(tx: ReadTx, unit_id: str) -> tuple[str, ...]:
         return refs.unit_references(tx, unit_id) + execution.unit_references(tx, unit_id)
 
-    def require_submission(tx: Connection, plan: Plan) -> None:
-        collection.require_submission(tx, plan)
-
-    def check_resources(plan: Plan, deadline: datetime) -> None:
-        collection.check_resources(plan, deadline)
-
-    ledger = WorkbenchLedger(uow, market, clock, unit_references=references)
+    ledger = WorkbenchLedger(uow, market, clock, store=PortfolioStore(), unit_references=references)
+    account = AccountService(uow, ledger, clock, store=AccountStore())
+    readiness = AccountReadiness(account, clock)
     execution = WorkbenchExecution(
         uow,
-        SubmissionGate(),
+        SubmissionGate(workflow_store),
         ledger,
         market,
         terminal,
         clock,
-        account_submission_check=require_submission,
-        submission_resources=ledger.account_resources,
-        check_resources=check_resources,
+        store=execution_store,
+        account_submission_check=readiness.require_submission,
+        submission_resources=account.account_resources,
     )
-    collection = AccountCollection(execution, ledger, terminal)
-    execution.block_rejected_resource = collection.block_rejected_resource
-    ledger.reconcile_account = collection.reconcile
-    ledger.require_account_allocation = collection.require_allocation
+    collection = AccountCollection(execution, ledger, terminal, account, readiness=readiness)
+    orchestrator = WorkbenchOrchestrator(uow, clock, account, execution, collection)
     terminal.submission_permit = execution.permit_send
     terminal.on_dispatch = execution.mark_dispatched
-    terminal.account_identity_failed = collection.identity_failed
-    workflows = WorkflowService(uow, sources, market, formulas, ledger, execution, clock)
-    return Workbench(workflows, formulas, ledger, execution, collection, sources, market)
+    terminal.account_identity_failed = readiness.identity_failed
+    workflows = WorkflowService(uow, sources, market, formulas, ledger, execution, clock, store=workflow_store)
+    return Workbench(workflows, formulas, ledger, account, execution, collection, orchestrator, sources, market)

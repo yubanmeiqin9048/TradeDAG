@@ -1,5 +1,5 @@
 """
-纯内存 SQLite 工作单元替身；供单元测试在 I/O 边界跳过磁盘建库与落盘同步。
+纯内存 SQLite 工作单元替身；与 WorkbenchDatabase 共用同一显式存储登记及受限短事务运行时。
 """
 
 from __future__ import annotations
@@ -7,78 +7,122 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from threading import RLock
+from threading import Condition
+from uuid import uuid4
 
-from storage.account_state import initialize_account_state
-from storage.change_tracking import ChangeTopic, track_changes
+from contracts.runtime import ReadTx, WriteTx
+from storage.change_tracking import ChangeTopic
+from storage.registry import install_all
+from storage.tx import run_read_tx, run_write_tx
 
 
 class MemoryUnitOfWork:
     """
-    基于单连接内存 SQLite 的 UnitOfWork 实现；以可重入锁串行化读写并保持事务原子性。
+    基于共享缓存内存 SQLite 的 UnitOfWork 实现；支持多读并发与独占写串行，与生产库保持一致的受限短事务语义。
     """
 
     def __init__(
         self,
-        schema: Callable[[sqlite3.Connection], None] | None = None,
         *,
         on_change: Callable[[tuple[ChangeTopic, ...]], None] | None = None,
-        include_account_state: bool = True,
     ) -> None:
-        self._lock = RLock()
-        self._conn = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
-        self._conn.execute("PRAGMA foreign_keys=ON")
+        self._uri = f"file:trading_mem_{uuid4().hex}?mode=memory&cache=shared"
+        self._cond = Condition()
+        self._readers = 0
+        self._writer = False
+        self._keeper = sqlite3.connect(self._uri, uri=True, isolation_level=None, check_same_thread=False)
+        self._keeper.execute("PRAGMA foreign_keys=ON")
         self.on_change = on_change
-        with self.write() as tx:
-            if include_account_state:
-                initialize_account_state(tx)
-            if schema is not None:
-                schema(tx)
-
-    @contextmanager
-    def write(self) -> Generator[sqlite3.Connection]:
-        """
-        取得写锁并开启 IMMEDIATE 事务；正常退出提交，异常回滚。
-        """
-        change = self.on_change
-        topics: list[ChangeTopic] = []
-        with self._lock:
-            self._conn.execute("BEGIN IMMEDIATE")
+        self._acquire_write()
+        try:
+            self._keeper.execute("BEGIN IMMEDIATE")
             try:
-                if change is not None:
-                    with track_changes(self._conn) as topics:
-                        yield self._conn
-                else:
-                    yield self._conn
-                self._conn.execute("COMMIT")
+                install_all(self._keeper)
+                self._keeper.execute("COMMIT")
             except BaseException:
-                if self._conn.in_transaction:
-                    self._conn.execute("ROLLBACK")
+                if self._keeper.in_transaction:
+                    self._keeper.execute("ROLLBACK")
                 raise
-        if change is not None and topics:
-            change(tuple(topics))
+        finally:
+            self._release_write()
+
+    def _acquire_read(self) -> None:
+        with self._cond:
+            while self._writer:
+                self._cond.wait()
+            self._readers += 1
+
+    def _release_read(self) -> None:
+        with self._cond:
+            self._readers -= 1
+            if self._readers == 0:
+                self._cond.notify_all()
+
+    def _acquire_write(self) -> None:
+        with self._cond:
+            while self._writer or self._readers > 0:
+                self._cond.wait()
+            self._writer = True
+
+    def _release_write(self) -> None:
+        with self._cond:
+            self._writer = False
+            self._cond.notify_all()
 
     @contextmanager
-    def read(self) -> Generator[sqlite3.Connection]:
+    def write(self) -> Generator[WriteTx]:
         """
-        取得读锁并提供只读快照；退出后结束只读事务。
+        取得独占写权并开启受限写事务；正常退出提交并释放锁后发布变化主题，异常回滚，禁止同调用链隐式嵌套。
         """
-        with self._lock:
-            nested = self._conn.in_transaction
-            if not nested:
-                self._conn.execute("PRAGMA query_only=ON")
-                self._conn.execute("BEGIN")
+
+        def open_conn() -> sqlite3.Connection:
+            self._acquire_write()
             try:
-                yield self._conn
+                conn = sqlite3.connect(self._uri, uri=True, isolation_level=None)
+                conn.execute("PRAGMA foreign_keys=ON")
+                return conn
+            except BaseException:
+                self._release_write()
+                raise
+
+        def close_conn(conn: sqlite3.Connection) -> None:
+            try:
+                conn.close()
             finally:
-                if not nested:
-                    if self._conn.in_transaction:
-                        self._conn.execute("ROLLBACK")
-                    self._conn.execute("PRAGMA query_only=OFF")
+                self._release_write()
+
+        with run_write_tx(open_conn, close_conn, on_change=self.on_change) as tx:
+            yield tx
+
+    @contextmanager
+    def read(self) -> Generator[ReadTx]:
+        """
+        取得共享读权并提供受限只读快照；支持并发线程与协程同时读取，退出后使句柄失效，禁止同调用链隐式嵌套。
+        """
+
+        def open_conn() -> sqlite3.Connection:
+            self._acquire_read()
+            try:
+                return sqlite3.connect(self._uri, uri=True, isolation_level=None)
+            except BaseException:
+                self._release_read()
+                raise
+
+        def close_conn(conn: sqlite3.Connection) -> None:
+            try:
+                conn.close()
+            finally:
+                self._release_read()
+
+        with run_read_tx(open_conn, close_conn, query_only=True) as tx:
+            yield tx
 
     def close(self) -> None:
         """
-        关闭底层内存数据库连接。
+        关闭底层内存数据库保活连接以释放内存库资源。
         """
-        with self._lock:
-            self._conn.close()
+        self._acquire_write()
+        try:
+            self._keeper.close()
+        finally:
+            self._release_write()
