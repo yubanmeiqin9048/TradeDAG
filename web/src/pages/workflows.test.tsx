@@ -1206,3 +1206,198 @@ it("旧修订轮次上下文条采用可换行自适应布局，避免期限说�
   expect(screen.getByText(/旧修订 r-A40A/i)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "回到当前修订" })).toBeInTheDocument();
 });
+
+it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红，并按节点类型精简抽屉指标与分类栏", async () => {
+  const signalFormula: FormulaSnapshot["definition"] = {
+    formula_id: "f-sig",
+    name: "板块排除",
+    text: "OUT:1;",
+    parameters: [],
+    outputs: [{ name: "OUT", kind: "signal" }],
+    archived: false,
+  };
+  const signalSnap: FormulaSnapshot = {
+    snapshot_id: "snap-sig",
+    run_id: RUN.run_id,
+    definition: signalFormula,
+    use: {
+      formula_id: "f-sig",
+      outputs: ["OUT"],
+      parameters: {},
+      inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+    },
+  };
+  const filterNode: GraphNode = {
+    node_id: "n-filter-mix",
+    x: 0,
+    y: 0,
+    enabled: true,
+    config: {
+      kind: "filter",
+      combine: "any",
+      conditions: [
+        FILTER_NODE.config.kind === "filter" ? FILTER_NODE.config.conditions[0] : { kind: "scalar", value: "score", comparison: { operator: "gt", threshold: 0, upper: null } },
+        {
+          kind: "formula",
+          combine: "all",
+          use: signalSnap.use,
+          comparisons: { OUT: { operator: "eq", threshold: 1, upper: null } },
+        },
+      ],
+    },
+  };
+  const buyNode: GraphNode = {
+    node_id: "n-buy-clean",
+    x: 200,
+    y: 0,
+    enabled: true,
+    config: { kind: "buy", unit_id: "u1", rule: RULE },
+  };
+  const results: NodeResult[] = [
+    {
+      result_id: "res-filter-mix",
+      run_id: RUN.run_id,
+      node_id: filterNode.node_id,
+      status: "succeeded",
+      total: 2,
+      rejected_total: 0,
+      skipped_total: 0,
+      deadline: RUN.deadline,
+      inputs: [],
+      snapshot_ids: [SNAP.snapshot_id, signalSnap.snapshot_id],
+      problem: null,
+      submission_problem: null,
+    },
+    {
+      result_id: "res-buy-clean",
+      run_id: RUN.run_id,
+      node_id: buyNode.node_id,
+      status: "succeeded",
+      total: 1,
+      rejected_total: 0,
+      skipped_total: 0,
+      deadline: RUN.deadline,
+      inputs: [],
+      snapshot_ids: [signalSnap.snapshot_id],
+      problem: null,
+      submission_problem: null,
+    },
+  ];
+  const filterMembers: Member[] = [
+    {
+      subject: { market: "SH", code: "600059" },
+      name: "古越龙山",
+      source_ids: [],
+      outputs: { [SNAP.snapshot_id]: { 涨幅: 14.101 }, [signalSnap.snapshot_id]: { OUT: 1 } },
+      conditions: [true, true],
+      score: null,
+      rank: null,
+      sort_node_id: null,
+      shares: null,
+      problem: null,
+    },
+    {
+      subject: { market: "SH", code: "601919" },
+      name: "中远海控",
+      source_ids: [],
+      outputs: { [SNAP.snapshot_id]: { 涨幅: 1.5 }, [signalSnap.snapshot_id]: { OUT: 0 } },
+      conditions: [false, false],
+      score: null,
+      rank: null,
+      sort_node_id: null,
+      shares: null,
+      problem: null,
+    },
+  ];
+  const buyMembers: Member[] = [
+    {
+      subject: { market: "SH", code: "600059" },
+      name: "古越龙山",
+      source_ids: [],
+      outputs: { [signalSnap.snapshot_id]: { OUT: 1 } },
+      conditions: [],
+      score: 85.382,
+      rank: 1,
+      sort_node_id: "n-sort",
+      shares: null,
+      problem: null,
+    },
+  ];
+  const position: Plan["position"] = { unit_id: "u1", security: { market: "SH", code: "600059" } };
+
+  vi.spyOn(api, "runResults").mockResolvedValue({ items: results, total: results.length, refreshed_at: NOW });
+  vi.spyOn(api, "members").mockImplementation(async (rid) => ({
+    items: rid === "res-filter-mix" ? filterMembers : buyMembers,
+    total: rid === "res-filter-mix" ? filterMembers.length : buyMembers.length,
+    refreshed_at: NOW,
+  }));
+  vi.spyOn(api, "snapshot").mockImplementation(async (sid) => (sid === signalSnap.snapshot_id ? signalSnap : SNAP));
+  vi.spyOn(api, "batches").mockResolvedValue({
+    items: [{
+      batch_id: "b-clean",
+      workflow_id: RUN.workflow_id,
+      run_id: RUN.run_id,
+      plan_seconds: 60,
+      intents: [{
+        intent_id: "i-1",
+        result_id: "res-buy-clean",
+        node_id: buyNode.node_id,
+        sequence: 0,
+        position,
+        side: "buy",
+        rule: RULE,
+        deadline: RUN.deadline,
+      }],
+    }],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "batchSkips").mockResolvedValue({
+    items: [{ intent_id: "i-1", reason: "不在提交时段", blocking_plan_id: null, blocking_order_id: null }],
+    total: 1,
+    refreshed_at: NOW,
+  });
+
+  render(
+    <RunDetail
+      run={{ ...RUN, node_ids: [filterNode.node_id, buyNode.node_id] }}
+      graph={{ nodes: [filterNode, buyNode], edges: [] }}
+      kindName={(k) => ({ filter: "筛选", buy: "买入" }[k] ?? k)}
+      catalog={CATALOG}
+    />,
+  );
+
+  const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
+  fireEvent.click(pipeline.getByRole("button", { name: /筛选通过 2/ }));
+  const drawer = within(await screen.findByRole("dialog"));
+  await drawer.findByText("古越龙山");
+
+  // 通过条件与满足阈值的数值、信号不再使用绿色高饱和样式；未满足条件与阈值保留红色提示
+  const passIcon = drawer.getAllByLabelText("通过")[0];
+  expect(passIcon.className).not.toContain("bg-ok");
+  expect(passIcon.className).not.toContain("text-ok-fg");
+  const failIcon = drawer.getAllByLabelText("未通过")[0];
+  expect(failIcon.className).toContain("text-fail-fg");
+
+  const passNumCell = drawer.getByText("14.101").closest("td")!;
+  expect(passNumCell.className).not.toContain("text-ok-fg");
+  const failNumCell = drawer.getByText("1.5").closest("td")!;
+  expect(failNumCell.className).toContain("text-fail-fg");
+
+  const yesChip = drawer.getByText("是");
+  expect(yesChip.className).toContain("font-sans");
+  expect(yesChip.className).not.toContain("bg-ok");
+  expect(yesChip.className).not.toContain("text-ok-fg");
+  const noChip = drawer.getByText("否");
+  expect(noChip.className).toContain("text-fail-fg");
+
+  // 切换到买入节点：信号输出“是”保持无绿噪点，抽屉显示“执行跳过”而非无意义的“未通过”与单选项 Tab 栏
+  fireEvent.click(drawer.getByRole("button", { name: "下一节点" }));
+  await drawer.findByText("执行跳过");
+  expect(drawer.queryByRole("tablist", { name: "成员分类" })).not.toBeInTheDocument();
+  expect(drawer.queryByText("未通过")).not.toBeInTheDocument();
+  const buyYesChip = drawer.getByText("是");
+  expect(buyYesChip.className).not.toContain("bg-ok");
+  expect(buyYesChip.className).not.toContain("text-ok-fg");
+});

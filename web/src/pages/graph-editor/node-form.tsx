@@ -450,11 +450,11 @@ function Item({
 function AddButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   // 贴住检查器底部：条件或排序项较多时也随时可添加。
   return (
-    <div className="sticky -bottom-3 z-10 -mb-3 bg-gradient-to-t from-card via-card to-transparent pt-2 pb-3">
+    <div className="sticky -bottom-3.5 z-10 -mx-4 -mb-3.5 bg-gradient-to-t from-background via-background to-transparent px-4 pt-2 pb-3.5">
       <Button
         size="sm"
         variant="ghost"
-        className="w-full rounded-lg border-dashed border-input bg-card hover:border-primary/45 hover:bg-primary/[.04] hover:text-info"
+        className="w-full rounded-lg border-dashed border-input bg-card hover:border-foreground/35 hover:bg-accent/55 hover:text-foreground"
         onClick={onClick}
       >
         <Plus />
@@ -1483,7 +1483,7 @@ function FormulaPicker({
           <Button
             size="sm"
             variant="ghost"
-            className="w-full border-dashed bg-card"
+            className="w-full border-dashed border-input bg-card hover:border-foreground/35 hover:bg-accent/55 hover:text-foreground"
             disabled={!picked.length}
             onClick={() => {
               onAddOutputs(picked);

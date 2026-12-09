@@ -2378,7 +2378,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                 </td>
                 <td>
                   <span className="flex items-center gap-2">
-                    <Badge tone={meta.badgeTone} dot={meta.statusTone === "live"}>
+                    <Badge tone={meta.badgeTone} dot={meta.badgeTone === "live" || meta.badgeTone === "ok"}>
                       {meta.badgeLabel}
                     </Badge>
                     <span className="whitespace-nowrap font-mono text-2xs text-faint tabular-nums">截止 {beijingTime(r.deadline)}</span>
@@ -2427,12 +2427,13 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                         "block truncate",
                         meta.outcomeTone === "fail" && "font-medium text-fail-fg",
                         meta.outcomeTone === "warn" && "text-warn-fg",
-                        meta.outcomeTone === "ok" && "font-medium text-ok-fg",
-                        meta.outcomeTone === "info" && "font-medium text-info",
+                        meta.outcomeTone === "ok" && "inline-flex max-w-full items-center gap-1.5 font-medium text-body",
+                        meta.outcomeTone === "info" && "font-medium text-info-fg",
                         meta.outcomeTone === "mute" && "text-muted-foreground",
                       )}
                     >
-                      {meta.outcome ?? "—"}
+                      {meta.outcomeTone === "ok" && <StatusDot tone="ok" className="flex-none" />}
+                      <span className={cn(meta.outcomeTone === "ok" && "truncate")}>{meta.outcome ?? "—"}</span>
                     </span>
                   </Tip>
                   {meta.skips.map((skip) => {
@@ -2442,7 +2443,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                       <Tip key={skip.intent_id} content={`跳转到阻挡项 ${id}`}>
                         <a
                           href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
-                          className="mt-1 inline-flex items-center gap-1 rounded-md border border-info/25 bg-info/[.07] px-1.5 py-0.5 text-2xs text-info transition-colors hover:bg-info/15"
+                          className="mt-1 inline-flex items-center gap-1 rounded-md border border-info/25 bg-info/[.07] px-1.5 py-0.5 text-2xs font-medium text-info-fg transition-colors hover:bg-info/15"
                           onClick={(e) => e.stopPropagation()}
                           onKeyDown={(e) => e.stopPropagation()}
                         >
@@ -2594,7 +2595,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                     <KindIcon kind={drawerMeta.kind} className="size-7 rounded-lg" />
                   )}
                   <SheetTitle>{kindOf(drawerResult.node_id)} · 成员明细</SheetTitle>
-                  <Badge tone={drawerMeta.badgeTone} dot={drawerMeta.statusTone === "live"}>
+                  <Badge tone={drawerMeta.badgeTone} dot={drawerMeta.badgeTone === "live" || drawerMeta.badgeTone === "ok"}>
                     {drawerMeta.badgeLabel}
                   </Badge>
                 </div>
@@ -2603,10 +2604,10 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                   {drawerMeta.summary ? ` · ${drawerMeta.summary}` : ""}
                 </SheetDescription>
 
-                <div className="mt-3 grid grid-cols-3 gap-2">
-                  <div className="rounded-lg border border-border-soft bg-card px-3 py-1.5">
+                <div className="mt-3 flex flex-wrap items-center gap-y-2 rounded-lg border border-border-soft bg-card px-3.5 py-2">
+                  <div className="pr-5">
                     <span className="block text-2xs text-faint">输出成员</span>
-                    <b className="font-mono text-sm font-semibold tabular-nums">
+                    <b className="font-sans text-sm font-semibold text-foreground tabular-nums">
                       {drawerMeta.known
                         ? drawerMeta.kind
                           ? resultCountText(drawerMeta.kind, {
@@ -2618,39 +2619,64 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                         : "—"}
                     </b>
                   </div>
-                  <div className="rounded-lg border border-border-soft bg-card px-3 py-1.5">
-                    <span className="block text-2xs text-faint">未通过</span>
-                    <b className="font-mono text-sm font-semibold text-muted-foreground tabular-nums">
-                      {drawerResult.rejected_total ?? 0}
-                    </b>
-                  </div>
-                  <div className="rounded-lg border border-border-soft bg-card px-3 py-1.5">
-                    <span className="block text-2xs text-faint">不可计算 / 跳过</span>
-                    <b className={cn("font-mono text-sm font-semibold tabular-nums", (drawerResult.skipped_total ?? 0) > 0 ? "text-warn-fg" : "text-muted-foreground")}>
-                      {drawerResult.skipped_total ?? 0}
-                    </b>
+                  {(drawerMeta.kind === "filter" || (drawerResult.rejected_total ?? 0) > 0) && (
+                    <div className="border-l border-border-soft px-5">
+                      <span className="block text-2xs text-faint">未通过</span>
+                      <b className="font-mono text-sm font-semibold text-muted-foreground tabular-nums">
+                        {drawerResult.rejected_total ?? 0}
+                      </b>
+                    </div>
+                  )}
+                  {(drawerMeta.kind === "filter" || drawerMeta.kind === "sort" || (drawerResult.skipped_total ?? 0) > 0) && (
+                    <div className="border-l border-border-soft px-5">
+                      <span className="block text-2xs text-faint">不可计算</span>
+                      <b className={cn("font-mono text-sm font-semibold tabular-nums", (drawerResult.skipped_total ?? 0) > 0 ? "text-warn-fg" : "text-muted-foreground")}>
+                        {drawerResult.skipped_total ?? 0}
+                      </b>
+                    </div>
+                  )}
+                  {drawerMeta.trade && (
+                    <div className="border-l border-border-soft px-5">
+                      <span className="block text-2xs text-faint">执行跳过</span>
+                      <b className={cn("font-mono text-sm font-semibold tabular-nums", drawerMeta.skips.length > 0 ? "text-warn-fg" : "text-muted-foreground")}>
+                        {drawerMeta.skips.length}
+                      </b>
+                    </div>
+                  )}
+                  <div className="ml-auto text-right">
+                    <span className="block text-2xs text-faint">截止时刻</span>
+                    <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
+                      {beijingTime(drawerResult.deadline)}
+                    </span>
                   </div>
                 </div>
 
                 {(drawerMeta.outcome || drawerMeta.skips.length > 0) && (
                   <div className="mt-2.5 space-y-1.5">
                     {drawerMeta.outcome && (
-                      <Banner
-                        tone={
-                          drawerMeta.outcomeTone === "fail"
-                            ? "fail"
-                            : drawerMeta.outcomeTone === "warn"
-                              ? "warn"
-                              : drawerMeta.outcomeTone === "ok"
-                                ? "ok"
+                      drawerMeta.outcomeTone === "ok" ? (
+                        <Banner tone="mute" variant="inline" icon={false}>
+                          <span className="inline-flex items-center gap-1.5 font-medium text-body">
+                            <StatusDot tone="ok" />
+                            {drawerMeta.outcome}
+                          </span>
+                        </Banner>
+                      ) : (
+                        <Banner
+                          tone={
+                            drawerMeta.outcomeTone === "fail"
+                              ? "fail"
+                              : drawerMeta.outcomeTone === "warn"
+                                ? "warn"
                                 : drawerMeta.outcomeTone === "info"
                                   ? "info"
                                   : "mute"
-                        }
-                        variant="inline"
-                      >
-                        {drawerMeta.outcome}
-                      </Banner>
+                          }
+                          variant="inline"
+                        >
+                          {drawerMeta.outcome}
+                        </Banner>
+                      )
                     )}
                     {drawerMeta.skips.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
@@ -2661,7 +2687,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                             <a
                               key={skip.intent_id}
                               href={`#/${skip.blocking_plan_id ? "pending/plans" : "execution/orders"}/${encodeURIComponent(id)}`}
-                              className="inline-flex items-center gap-1 rounded-md border border-info/25 bg-info/[.07] px-2 py-1 text-2xs text-info transition-colors hover:bg-info/15"
+                              className="inline-flex items-center gap-1 rounded-md border border-info/25 bg-info/[.07] px-2 py-1 text-2xs font-medium text-info-fg transition-colors hover:bg-info/15"
                             >
                               <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>
                               <ArrowUpRight aria-hidden className="size-3 shrink-0" />
@@ -2872,68 +2898,80 @@ function Members({
         ? "排序值"
         : "得分";
 
+  const showTabs = tabs.length > 1;
+  const showSearch = rawList.length > 5;
+  const showToolbar = !inDrawer || showTabs || showSearch;
+
   return (
     <div className={cn("bg-card", inDrawer && "flex min-h-0 flex-1 flex-col")}>
       <ErrorBanner error={snaps.error} className="m-2.5" />
-      <div
-        className={cn(
-          "flex flex-wrap items-center gap-2 border-b border-border-soft bg-inset/40 px-4 py-2",
-          inDrawer && "flex-none bg-card",
-        )}
-      >
-        {!inDrawer && <span className="text-xs font-semibold text-foreground">{title} · 成员</span>}
-        <Tabs
-          value={kind}
-          onValueChange={(next) => {
-            setKind(next as "members" | "rejected-members" | "skipped-members");
-            setOffset(0);
-            setSearch("");
-          }}
-          className={cn(!inDrawer && "ml-1")}
+      {showToolbar && (
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-2 border-b border-border-soft bg-inset/40 px-4 py-2",
+            inDrawer && "flex-none bg-card",
+          )}
         >
-          <TabsList aria-label="成员分类">
-            {tabs.map((r) => (
-              <TabsTrigger key={r} value={r} className="h-6 py-0">
-                {memberTabLabel(nodeKind, r, result)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-        <div className="ml-auto flex items-center gap-2">
-          {rawList.length > 5 && (
-            <div className="relative w-44">
-              <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3 -translate-y-1/2 text-faint" />
-              <Input
-                aria-label="筛选证券名称或代码"
-                placeholder="搜名称或代码…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="h-6.5 pr-6 pl-7 text-2xs"
-              />
-              {search && (
-                <button
-                  type="button"
-                  aria-label="清除搜索"
-                  onClick={() => setSearch("")}
-                  className="absolute top-1/2 right-1.5 grid size-4 -translate-y-1/2 place-items-center rounded text-faint hover:text-foreground"
-                >
-                  <X className="size-3" />
-                </button>
-              )}
-            </div>
+          {!inDrawer && <span className="text-xs font-semibold text-foreground">{title} · 成员</span>}
+          {showTabs ? (
+            <Tabs
+              value={kind}
+              onValueChange={(next) => {
+                setKind(next as "members" | "rejected-members" | "skipped-members");
+                setOffset(0);
+                setSearch("");
+              }}
+              className={cn(!inDrawer && "ml-1")}
+            >
+              <TabsList aria-label="成员分类">
+                {tabs.map((r) => (
+                  <TabsTrigger key={r} value={r} className="h-6 py-0">
+                    {memberTabLabel(nodeKind, r, result)}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+          ) : (
+            <span className="text-2xs font-medium text-muted-foreground tabular-nums">
+              {memberTabLabel(nodeKind, kind, result)}
+            </span>
           )}
-          {onOpenDrawer && !inDrawer && (
-            <Button size="sm" variant="ghost" className="h-6.5 bg-card px-2" onClick={onOpenDrawer}>
-              <PanelRightOpen className="size-3" />
-              抽屉展开
-            </Button>
-          )}
+          <div className="ml-auto flex items-center gap-2">
+            {showSearch && (
+              <div className="relative w-44">
+                <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3 -translate-y-1/2 text-faint" />
+                <Input
+                  aria-label="筛选证券名称或代码"
+                  placeholder="搜名称或代码…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="h-6.5 pr-6 pl-7 text-2xs"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    aria-label="清除搜索"
+                    onClick={() => setSearch("")}
+                    className="absolute top-1/2 right-1.5 grid size-4 -translate-y-1/2 place-items-center rounded text-faint hover:text-foreground"
+                  >
+                    <X className="size-3" />
+                  </button>
+                )}
+              </div>
+            )}
+            {onOpenDrawer && !inDrawer && (
+              <Button size="sm" variant="ghost" className="h-6.5 bg-card px-2" onClick={onOpenDrawer}>
+                <PanelRightOpen className="size-3" />
+                抽屉展开
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
       {configDetails && (
         <div
           className={cn(
-            "flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border-soft bg-inset/25 px-4 py-2 text-2xs",
+            "flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border-soft bg-inset/35 px-4 py-2 text-2xs",
             inDrawer && "max-h-28 flex-none overflow-y-auto",
           )}
         >
@@ -2944,7 +2982,7 @@ function Members({
           {configDetails.items.map((item, idx) => (
             <span
               key={idx}
-              className="rounded-md border border-border-soft bg-card px-2 py-0.5 font-mono text-body"
+              className="rounded-md border border-border-soft bg-card px-2 py-0.5 font-sans text-body tabular-nums"
             >
               {item}
             </span>
@@ -2966,7 +3004,7 @@ function Members({
                 <th className="!text-left">证券</th>
                 {hasSources && <th className="!text-left">来源策略</th>}
                 {hasConditions && (
-                  <th>
+                  <th className="!text-center">
                     条件（{filterConfig?.combine === "any" ? "任一" : "全部"}）
                   </th>
                 )}
@@ -2976,7 +3014,7 @@ function Members({
                       <span>
                         {isSort ? "名次" : "原名次"}
                         {rankHint && (
-                          <span className="ml-1 rounded bg-overlay/[.05] px-1 py-0.5 font-mono text-2xs text-muted-foreground">
+                          <span className="ml-1 rounded border border-border-soft bg-card/80 px-1 py-0.5 font-mono text-2xs text-muted-foreground">
                             {rankHint}
                           </span>
                         )}
@@ -2990,7 +3028,7 @@ function Members({
                       <span>
                         {scoreHeading}
                         {scoreHint && (
-                          <span className="ml-1 rounded bg-overlay/[.05] px-1 py-0.5 font-mono text-2xs text-muted-foreground">
+                          <span className="ml-1 rounded border border-border-soft bg-card/80 px-1 py-0.5 font-mono text-2xs text-muted-foreground">
                             {scoreHint}
                           </span>
                         )}
@@ -3009,7 +3047,7 @@ function Members({
                         <span>
                           {label}
                           {hint && (
-                            <span className="ml-1 rounded bg-overlay/[.05] px-1 py-0.5 font-mono text-2xs text-muted-foreground">
+                            <span className="ml-1 rounded border border-border-soft bg-card/80 px-1 py-0.5 font-mono text-2xs text-muted-foreground">
                               {hint}
                             </span>
                           )}
@@ -3044,7 +3082,7 @@ function Members({
                     </td>
                   )}
                   {hasConditions && (
-                    <td className="font-mono">
+                    <td className="!text-center">
                       {m.conditions.length ? (
                         <Tip
                           content={
@@ -3058,30 +3096,35 @@ function Members({
                             </div>
                           }
                         >
-                          <span className="inline-flex items-center gap-1">
+                          <span className="inline-flex items-center justify-center gap-1">
                             {m.conditions.map((p, idx) => (
                               <span
                                 key={idx}
+                                aria-label={p ? "通过" : "未通过"}
                                 className={cn(
-                                  "inline-grid size-[18px] place-items-center rounded border text-2xs font-semibold",
+                                  "inline-grid size-5 place-items-center rounded-md border",
                                   p
-                                    ? "border-ok/30 bg-ok/12 text-ok-fg"
-                                    : "border-destructive/30 bg-destructive/12 text-fail-fg",
+                                    ? "border-border-soft bg-inset text-body"
+                                    : "border-destructive/25 bg-destructive/8 text-fail-fg",
                                 )}
                               >
-                                {p ? "✓" : "✗"}
+                                {p ? (
+                                  <Check aria-hidden className="size-3" strokeWidth={2.25} />
+                                ) : (
+                                  <X aria-hidden className="size-3" strokeWidth={2.25} />
+                                )}
                               </span>
                             ))}
                           </span>
                         </Tip>
                       ) : (
-                        "—"
+                        <span className="text-faint">—</span>
                       )}
                     </td>
                   )}
                   {hasRank && (
                     <td className="font-mono">
-                      {m.rank === null ? "—" : <RankNumber value={m.rank} />}
+                      {m.rank === null ? "—" : <RankNumber value={m.rank} muted={!isSort} />}
                     </td>
                   )}
                   {hasScore && (
@@ -3109,19 +3152,21 @@ function Members({
                       <td
                         key={`${o.id}:${o.name}`}
                         className={cn(
-                          "font-mono",
-                          matched === true && "font-medium text-ok-fg",
-                          matched === false && "text-fail-fg",
+                          "font-mono text-foreground",
+                          matched === true && "font-medium",
+                          matched === false && "font-medium text-fail-fg",
                         )}
                       >
                         <Tip content={tip}>
                           {isBoolSignal ? (
                             <span
                               className={cn(
-                                "inline-flex h-5 items-center rounded-md border px-1.5 text-2xs font-medium",
-                                v !== 0
-                                  ? "border-ok/30 bg-ok/10 text-ok-fg"
-                                  : "border-border-soft bg-overlay/[.03] text-faint",
+                                "inline-flex h-5 items-center rounded-md border px-1.5 font-sans text-2xs",
+                                matched === false
+                                  ? "border-destructive/25 bg-destructive/8 font-medium text-fail-fg"
+                                  : v !== 0
+                                    ? "border-border-soft bg-inset font-medium text-body"
+                                    : "border-border-soft/60 bg-transparent text-faint",
                               )}
                             >
                               {text}
@@ -3184,8 +3229,11 @@ function Members({
   );
 }
 
-/** 名次 / 顺位徽标：前 3 名以轻量胶囊突出层次。 */
-function RankNumber({ value }: { value: number }) {
+/** 名次 / 顺位徽标：主序前 3 名以轻量胶囊突出层次，上游参考原名次保持克制纯数字。 */
+function RankNumber({ value, muted = false }: { value: number; muted?: boolean }) {
+  if (muted) {
+    return <span className="text-muted-foreground">{value}</span>;
+  }
   if (value <= 3) {
     return (
       <span
@@ -3193,7 +3241,7 @@ function RankNumber({ value }: { value: number }) {
           "inline-grid h-5 min-w-5 place-items-center rounded-md px-1 font-mono text-2xs font-semibold",
           value === 1
             ? "bg-primary text-primary-foreground"
-            : "bg-muted text-foreground",
+            : "border border-border-soft bg-inset text-foreground",
         )}
       >
         {value}
