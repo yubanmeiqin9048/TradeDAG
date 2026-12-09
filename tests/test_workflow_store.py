@@ -1,0 +1,578 @@
+"""
+工作流集中存储与原子路径测试：覆盖 WorkflowStore 契约、保存冲突、触发去重、暂停/撤权竞态、历史依据不可变及同秒局部回滚。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+from contracts.common import Problem, Rejected, Security
+from contracts.workflows import (
+    DailySchedule,
+    Edge,
+    Graph,
+    ManualSchedule,
+    Member,
+    Node,
+    NodeResult,
+    Revision,
+    Run,
+    ScheduleSkip,
+    SourceNode,
+    TriggerNode,
+    Workflow,
+)
+from storage import _legacy_bridge
+from storage.change_tracking import ChangeTopic
+from storage.registry import SCHEMA_COMPONENTS
+from storage.workflows import WORKFLOWS_SCHEMA, WorkflowStore
+from tests.memory_uow import MemoryUnitOfWork
+
+BEIJING = timezone(timedelta(hours=8))
+NOW = datetime(2026, 11, 20, 9, 30, 0, tzinfo=BEIJING)
+
+
+def _sample_graph(entry_id: str = "entry-a") -> Graph:
+    return Graph(
+        nodes=(
+            Node(entry_id, 0, 0, True, TriggerNode("trigger", "早盘入口", ManualSchedule("manual"))),
+            Node("src", 10, 0, True, SourceNode("source", "gushi", "a")),
+        ),
+        edges=(Edge("e1", entry_id, "src", "start"),),
+    )
+
+
+def test_workflows_schema_is_registered_and_removed_from_legacy_bridge() -> None:
+    assert WORKFLOWS_SCHEMA in SCHEMA_COMPONENTS
+    assert all(component.name != "legacy_workflows" for component in _legacy_bridge.LEGACY_SCHEMA_COMPONENTS)
+
+
+def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_members() -> None:
+    published: list[tuple[ChangeTopic, ...]] = []
+    uow = MemoryUnitOfWork(on_change=published.append)
+    store = WorkflowStore()
+    try:
+        graph = _sample_graph()
+        wf = Workflow("wf-1", "测试图", "rev-1", paused=True, authorized=False, archived=False)
+        rev = Revision("wf-1", "rev-1", graph)
+        entry_cfg = TriggerNode("trigger", "早盘入口", DailySchedule("daily", "09:35:00"))
+
+        with uow.write() as tx:
+            store.insert_workflow(tx, wf)
+            store.insert_revision(tx, rev)
+            store.upsert_entry(tx, "wf-1", "entry-a", entry_cfg)
+
+        assert published == [("workflows",)]
+
+        # 原值覆写不应产生虚假通知。
+        with uow.write() as tx:
+            store.update_workflow(tx, wf)
+            store.set_entry_paused(tx, "wf-1", "entry-a", True)
+            store.set_entry_authorized(tx, "wf-1", "entry-a", False)
+
+        assert published == [("workflows",)]
+
+        # 汇总授权与入口分页。
+        with uow.write() as tx:
+            store.set_entry_authorized(tx, "wf-1", "entry-a", True)
+        with uow.read() as tx:
+            summary = store.get_workflow_summary(tx, "wf-1")
+            assert summary is not None and summary.authorized is True
+            items, total = store.list_workflow_summaries(tx, offset=0, limit=10)
+            assert total == 1 and items == (summary,)
+            revs = store.list_current_revisions(tx)
+            assert revs == ((wf, rev),)
+            entries, entry_total = store.list_entries_page(tx, "wf-1", offset=0, limit=10)
+            assert entry_total == 1 and entries[0].entry_id == "entry-a" and entries[0].authorized is True
+
+        # 轮次、跳过、节点结果与成员切片。
+        run = Run(
+            run_id="run-1",
+            workflow_id="wf-1",
+            revision_id="rev-1",
+            entry_id="entry-a",
+            node_ids=("src",),
+            run_seconds=300,
+            result_seconds=60,
+            plan_seconds=60,
+            trigger_id="trig-1",
+            started_at=NOW,
+            deadline=NOW + timedelta(seconds=300),
+            ended_at=None,
+            status="running",
+            scheduled_at=None,
+        )
+        result = NodeResult(
+            result_id="res-1",
+            run_id="run-1",
+            node_id="src",
+            status="partial",
+            total=1,
+            deadline=NOW + timedelta(seconds=60),
+            inputs=(),
+            snapshot_ids=(),
+            problem=None,
+            rejected_total=1,
+            skipped_total=1,
+        )
+        m_ok = Member(Security("SH", "600000"), ("gushi/a",), {}, (True,), None, None, None, None, name="浦发银行")
+        m_rej = Member(Security("SZ", "000001"), ("gushi/a",), {}, (False,), None, None, None, None, name="平安银行")
+        m_skip = Member(
+            Security("SZ", "000002"),
+            ("gushi/a",),
+            {},
+            (),
+            None,
+            None,
+            None,
+            None,
+            problem=Problem("missing_input", "缺价", subject=Security("SZ", "000002")),
+            name="万科A",
+        )
+        skip = ScheduleSkip("rev-1", NOW + timedelta(minutes=5), NOW + timedelta(minutes=5), "busy", "run-1")
+
+        with uow.write() as tx:
+            store.insert_run(tx, run, permitted=True)
+            store.insert_result(tx, result)
+            store.insert_members(tx, "res-1", (m_ok, m_rej, m_skip))
+            store.record_schedule_skip(tx, "wf-1", "entry-a", skip.scheduled_at.isoformat(), skip)
+
+        with uow.read() as tx:
+            assert store.find_run_by_trigger(tx, "wf-1", "entry-a", "trig-1") == run
+            assert store.find_active_run_id(tx, "wf-1", "entry-a") == "run-1"
+            assert store.is_run_active_and_permitted(tx, "run-1") is True
+            gate = store.get_submission_gate_state(tx, "wf-1", "run-1")
+            assert (
+                gate is not None
+                and gate.entry_paused is True
+                and gate.entry_authorized is True
+                and gate.run_permitted is True
+            )
+            skips, skip_total = store.list_skips_page(tx, "wf-1", "entry-a", offset=0, limit=10)
+            assert skip_total == 1 and skips == (skip,)
+            ok_page, ok_total = store.list_members_page(tx, "res-1", start=0, count=1, offset=0, limit=10)
+            rej_page, rej_total = store.list_members_page(tx, "res-1", start=1, count=1, offset=0, limit=10)
+            skip_page, skipped_total = store.list_members_page(tx, "res-1", start=2, count=1, offset=0, limit=10)
+            assert (ok_total, ok_page) == (1, (m_ok,))
+            assert (rej_total, rej_page) == (1, (m_rej,))
+            assert (skipped_total, skip_page) == (1, (m_skip,))
+    finally:
+        uow.close()
+
+
+def test_workflow_store_rejects_write_on_read_tx() -> None:
+    from contracts.runtime import TransactionError, WriteTx
+
+    uow = MemoryUnitOfWork()
+    store = WorkflowStore()
+    try:
+        wf = Workflow("wf-ro", "只读拒绝", "rev-1", paused=True, authorized=False, archived=False)
+        with uow.read() as tx, pytest.raises(TransactionError):
+            store.insert_workflow(cast(WriteTx, tx), wf)
+    finally:
+        uow.close()
+
+
+def test_workflow_store_rejects_corrupted_revision_json_as_read_failed(tmp_path: Path) -> None:
+    import sqlite3
+
+    from storage.database import DATABASE_NAME, WorkbenchDatabase
+
+    db = WorkbenchDatabase.initialize(tmp_path / "corrupt")
+    store = WorkflowStore()
+    with db.write() as tx:
+        store.insert_workflow(
+            tx, Workflow("wf-bad", "损坏测试", "rev-bad", paused=True, authorized=False, archived=False)
+        )
+    with sqlite3.connect(db.directory / DATABASE_NAME) as conn:
+        conn.execute("INSERT INTO wf_revisions VALUES ('rev-bad', 'wf-bad', '{\"broken\": true}')")
+    with db.read() as tx, pytest.raises(Rejected) as exc:
+        store.get_revision(tx, "wf-bad", "rev-bad")
+    assert exc.value.problem.code == "read_failed"
+    assert (exc.value.problem.workflow_id, exc.value.problem.revision_id) == ("wf-bad", "rev-bad")
+
+
+def test_scheduler_package_has_no_sqlite_ddl_or_legacy_bridge_imports() -> None:
+    import ast
+
+    scheduler_dir = Path(__file__).resolve().parent.parent / "scheduler"
+    violations: list[str] = []
+    for path in sorted(scheduler_dir.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                violations.extend(
+                    f"{path.name}: import {alias.name}"
+                    for alias in node.names
+                    if alias.name == "sqlite3" or alias.name.startswith("storage._legacy_bridge")
+                )
+            elif isinstance(node, ast.ImportFrom) and node.module in ("sqlite3", "storage._legacy_bridge"):
+                violations.append(f"{path.name}: from {node.module}")
+    assert violations == []
+
+
+def test_save_deleting_entry_rolls_back_atomically_when_execution_invalidation_fails(workflow_setup) -> None:
+    from contracts.workflows import DailySchedule
+
+    svc, db, _, _, _, _, execution, _ = workflow_setup
+    w = svc.create("原子回滚图")
+    wid = w.workflow_id
+    e1 = Node("e1", 0, 0, True, TriggerNode("trigger", "入口甲", ManualSchedule("manual")))
+    e2 = Node("e2", 0, 0, True, TriggerNode("trigger", "入口乙", DailySchedule("daily", "10:00:00")))
+    src = Node("src", 10, 0, True, SourceNode("source", "gushi", "a"))
+    first = svc.save(
+        wid, w.revision_id, Graph((e1, e2, src), (Edge("s1", "e1", "src", "start"), Edge("s2", "e2", "src", "start")))
+    )
+    svc.control(wid, "resume")
+    svc.control_entry(wid, "e1", "resume")
+    svc.authorize_entry(wid, "e1", True)
+    run = svc.trigger(wid, "e1", first.revision_id, "t-atom")
+
+    def fail_invalidate(tx, workflow_id, reason, *, run_ids=None):
+        assert workflow_id == wid and reason == "入口已删除" and run_ids == frozenset({run.run_id})
+        raise Rejected(Problem("busy", "模拟执行失效失败"))
+
+    execution.invalidate_unsent.side_effect = fail_invalidate
+    with pytest.raises(Rejected) as exc:
+        svc.save(wid, first.revision_id, Graph((e2, src), (Edge("s2", "e2", "src", "start"),)))
+    assert exc.value.problem.code == "busy"
+    assert svc.get_workflow(wid).revision_id == first.revision_id
+    assert {e.entry_id for e in svc.list_entries(wid).items} == {"e1", "e2"}
+    from scheduler.store import SubmissionGate
+
+    gate = SubmissionGate(svc.store)
+    with db.read() as tx:
+        gate.require_submission(tx, wid, run.run_id, run.started_at)
+
+
+def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_notification() -> None:
+    from unittest.mock import Mock, create_autospec
+
+    from contracts.common import Clock
+    from contracts.data import InputSpec, MarketData, SourceResult, Sources, Strategy
+    from contracts.execution import Execution
+    from contracts.formulas import Definition, FormulaUse, Output
+    from contracts.ledger import Ledger
+    from contracts.workflows import Comparison, FilterNode, FormulaCondition
+    from factors.service import FormulaService
+    from scheduler.service import WorkflowService
+    from scheduler.store import WorkflowReferences
+    from storage.formulas import FormulaStore
+    from tests.market_fake import configure_batches
+
+    published: list[tuple[ChangeTopic, ...]] = []
+    uow = MemoryUnitOfWork(on_change=published.append)
+    store = WorkflowStore()
+    formula_store = FormulaStore()
+    formulas = FormulaService(uow, WorkflowReferences(store), formula_store)
+    sources, market, ledger, execution, clock = (
+        create_autospec(t, instance=True) for t in (Sources, MarketData, Ledger, Execution, Clock)
+    )
+    start = datetime(2026, 11, 20, 9, 30, 0, tzinfo=BEIJING)
+    due = start + timedelta(seconds=5)
+    clock.now.return_value = start
+    sources.strategies.return_value = (Strategy("gushi", "a", "a"),)
+    sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
+        p, s, d, "ready", (), clock.now(), deadline, snapshot_id="src-snap"
+    )
+    market.trading_day.return_value = "open"
+    market.cached_name.return_value = None
+    configure_batches(market)
+
+    formulas.save_formula(Definition("f-ok", "正常公式", "out:1;", (), (Output("out", "number"),)))
+    formulas.save_formula(Definition("f-bad", "失败公式", "out:1;", (), (Output("out", "number"),)))
+
+    use_ok = FormulaUse("f-ok", ("out",), {}, InputSpec("day", "none", False, 10))
+    use_bad = FormulaUse("f-bad", ("out",), {}, InputSpec("day", "none", False, 10))
+    real_snapshot = formulas.snapshot
+    snap_calls: list[str] = []
+    reverted_snapshot_ids: list[str] = []
+
+    def flaky_snapshot(tx, run_id: str, use: FormulaUse):
+        snap_calls.append(use.formula_id)
+        if use.formula_id == "f-bad":
+            raise Rejected(Problem("not_found", "模拟第二公式快照失败"))
+        snap = real_snapshot(tx, run_id, use)
+        if len(snap_calls) == 1:
+            reverted_snapshot_ids.append(snap.snapshot_id)
+        return snap
+
+    formulas_proxy = Mock(wraps=formulas)
+    formulas_proxy.snapshot.side_effect = flaky_snapshot
+
+    svc = WorkflowService(uow, sources, market, formulas_proxy, ledger, execution, clock, store=store)
+    try:
+        # 情况 1：同一秒两个入口，入口 A 在生成第一个快照后第二个快照失败，入口 B 合法。
+        w = svc.create("同秒双入口")
+        wid = w.workflow_id
+        schedule = DailySchedule("daily", due.strftime("%H:%M:%S"))
+        bad_entry = Node("bad_entry", 0, 0, True, TriggerNode("trigger", "失败入口", schedule))
+        good_entry = Node("good_entry", 0, 0, True, TriggerNode("trigger", "正常入口", schedule))
+        src_bad = Node("src_bad", 10, 0, True, SourceNode("source", "gushi", "a"))
+        src_good = Node("src_good", 10, 10, True, SourceNode("source", "gushi", "a"))
+        flt_bad = Node(
+            "flt_bad",
+            20,
+            0,
+            True,
+            FilterNode(
+                "filter",
+                (
+                    FormulaCondition(use_ok, {"out": Comparison("ge", 0)}, "all"),
+                    FormulaCondition(use_bad, {"out": Comparison("ge", 0)}, "all"),
+                ),
+                "all",
+            ),
+        )
+        flt_good = Node(
+            "flt_good",
+            20,
+            10,
+            True,
+            FilterNode("filter", (FormulaCondition(use_ok, {"out": Comparison("ge", 0)}, "all"),), "all"),
+        )
+        graph = Graph(
+            (bad_entry, good_entry, src_bad, src_good, flt_bad, flt_good),
+            (
+                Edge("s1", "bad_entry", "src_bad", "start"),
+                Edge("s2", "good_entry", "src_good", "start"),
+                Edge("d1", "src_bad", "flt_bad", "data"),
+                Edge("d2", "src_good", "flt_good", "data"),
+            ),
+        )
+        svc.save(wid, w.revision_id, graph)
+        svc.control(wid, "resume")
+        svc.control_entry(wid, "bad_entry", "resume")
+        svc.control_entry(wid, "good_entry", "resume")
+        published.clear()
+
+        clock.now.return_value = due
+        svc.tick(due)
+
+        runs = svc.list_runs(wid).items
+        assert len(runs) == 1 and runs[0].entry_id == "good_entry"
+        # bad_entry 在快照失败前创建的第一个公式快照也必须随 SAVEPOINT 一起回滚。
+        assert len(reverted_snapshot_ids) == 1
+        with pytest.raises(Rejected) as missing_snap:
+            formulas.get_snapshot(reverted_snapshot_ids[0])
+        assert missing_snap.value.problem.code == "not_found"
+        with uow.read() as tx:
+            assert store.has_schedule_check(tx, wid, "bad_entry", due.isoformat()) is False
+            assert store.has_schedule_check(tx, wid, "good_entry", due.isoformat()) is True
+        assert any("runs" in topics for topics in published)
+
+        # 情况 2：下一秒仅有失败入口命中，SAVEPOINT 回滚后不得发出虚假 runs 通知。
+        due2 = due + timedelta(seconds=10)
+        bad_only = Node(
+            "bad_only",
+            0,
+            0,
+            True,
+            TriggerNode("trigger", "单独失败", DailySchedule("daily", due2.strftime("%H:%M:%S"))),
+        )
+        w2 = svc.create("单独失败图")
+        svc.save(
+            w2.workflow_id,
+            w2.revision_id,
+            Graph(
+                (bad_only, src_bad, flt_bad),
+                (Edge("s1", "bad_only", "src_bad", "start"), Edge("d1", "src_bad", "flt_bad", "data")),
+            ),
+        )
+        svc.control(w2.workflow_id, "resume")
+        svc.control_entry(w2.workflow_id, "bad_only", "resume")
+        # 等待 good_entry 跑完，清空通知，确保本次 tick 只有 bad_only 触发。
+        from tests.test_workflow_service import _finished
+
+        _finished(svc, runs[0].run_id)
+        published.clear()
+        clock.now.return_value = due2
+        svc.tick(due2)
+        assert svc.list_runs(w2.workflow_id).total == 0
+        assert published == []
+    finally:
+        svc.close()
+        uow.close()
+
+
+def test_shared_read_tx_query_interfaces_do_not_nest_transactions(workflow_setup) -> None:
+    from scheduler.store import SubmissionGate, WorkflowReferences
+
+    svc, db, _, _, _, ledger, _, clock = workflow_setup
+    from types import SimpleNamespace
+
+    ledger.units.return_value = (SimpleNamespace(unit_id="u-1", archived=False),)
+    from contracts.workflows import PositionsNode
+
+    w = svc.create("共享快照图")
+    wid = w.workflow_id
+    graph = Graph(
+        (
+            Node("entry", 0, 0, True, TriggerNode("trigger", "入口", ManualSchedule("manual"))),
+            Node("pos", 10, 0, True, PositionsNode("positions", ("u-1",))),
+        ),
+        (Edge("s1", "entry", "pos", "start"),),
+    )
+    rev = svc.save(wid, w.revision_id, graph).revision_id
+    svc.control(wid, "resume")
+    svc.control_entry(wid, "entry", "resume")
+    svc.authorize_entry(wid, "entry", True)
+    run = svc.trigger(wid, "entry", rev, "shared-read")
+    from tests.test_workflow_service import _finished
+
+    finished = _finished(svc, run.run_id)
+    refs = WorkflowReferences(svc.store)
+    gate = SubmissionGate(svc.store)
+
+    with db.read() as tx:
+        assert svc.get_workflow_in_tx(tx, wid).workflow_id == wid
+        assert svc.get_run_in_tx(tx, run.run_id).run_id == run.run_id
+        assert tuple(item.workflow_id for item in svc.workflows_in_tx(tx)) == (wid,)
+        assert tuple(item.run_id for item in svc.runs_in_tx(tx, status=finished.status)) == (run.run_id,)
+        assert refs.unit_references(tx, "u-1") == (wid,)
+        gate.require_submission(tx, wid, run.run_id, clock.now())
+
+
+def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tick(tmp_path: Path, monkeypatch) -> None:
+    from tests.test_trading_journeys import Scene, source, trade
+    from tests.test_workflow_entry_journeys import _wait_for_tick, edge, node
+
+    scene = Scene(tmp_path / "workbench-wf")
+    with scene.open() as s:
+        start = s.clock.at
+        unit = s.setup_unit("工作流集成单元", 6000)
+        use_ok = s.formula("1")
+        # 再保存第二个公式用于同秒 SAVEPOINT 故障注入。
+        bad_formula = {
+            "formula_id": "flaky_formula",
+            "name": "局部回滚公式",
+            "text": "值:3;",
+            "parameters": [],
+            "outputs": [{"name": "值", "kind": "number"}],
+            "archived": False,
+        }
+        assert s.http.put("formulas/flaky_formula", json=bad_formula).is_success
+        use_bad = {
+            "formula_id": "flaky_formula",
+            "outputs": ["值"],
+            "parameters": {},
+            "inputs": use_ok["inputs"],
+        }
+
+        w = s.call("POST", "workflows", {"name": "工作台原子路径"})
+        wid = w["workflow_id"]
+        path = f"workflows/{wid}"
+        due = start + timedelta(seconds=10)
+        schedule = {"mode": "daily", "at": due.strftime("%H:%M:%S")}
+        graph = {
+            "nodes": [
+                node("manual", {"kind": "trigger", "name": "手动下单"}),
+                node("auto_bad", {"kind": "trigger", "name": "同秒失败入口", "schedule": schedule}),
+                node("auto_good", {"kind": "trigger", "name": "同秒成功入口", "schedule": schedule}),
+                node("src_manual", source("morning_star")),
+                node("src_bad", source("morning_star")),
+                node("src_good", source("morning_star")),
+                node(
+                    "sort_manual",
+                    {
+                        "kind": "sort",
+                        "method": "single",
+                        "terms": [{"use": use_ok, "direction": "descending", "weight": 1}],
+                    },
+                ),
+                node(
+                    "sort_bad",
+                    {
+                        "kind": "sort",
+                        "method": "single",
+                        "terms": [{"use": use_bad, "direction": "descending", "weight": 1}],
+                    },
+                ),
+                node(
+                    "sort_good",
+                    {
+                        "kind": "sort",
+                        "method": "single",
+                        "terms": [{"use": use_ok, "direction": "descending", "weight": 1}],
+                    },
+                ),
+                node("buy", trade(unit)),
+            ],
+            "edges": [
+                edge("manual", "src_manual", "start"),
+                edge("auto_bad", "src_bad", "start"),
+                edge("auto_good", "src_good", "start"),
+                edge("src_manual", "sort_manual", "data"),
+                edge("sort_manual", "buy", "data"),
+                edge("src_bad", "sort_bad", "data"),
+                edge("src_good", "sort_good", "data"),
+            ],
+        }
+        saved = s.call("POST", path + "/revisions", {"expected_revision_id": w["revision_id"], "graph": graph})
+        rev1 = saved["revision_id"]
+
+        # 1. 保存冲突：使用过期预期修订必须被拒绝并返回 current_revision_id。
+        conflict = s.http.post(path + "/revisions", json={"expected_revision_id": w["revision_id"], "graph": graph})
+        assert conflict.status_code == 409
+        assert conflict.json()["code"] == "revision_conflict"
+        assert conflict.json()["current_revision_id"] == rev1
+
+        s.call("POST", path + "/resume")
+        for eid in ("manual", "auto_bad", "auto_good"):
+            s.call("POST", path + f"/entries/{eid}/resume")
+        s.call("PUT", path + "/entries/manual/authorization", {"authorized": True})
+
+        # 2. 重复触发幂等：同一 Idempotency-Key 返回原轮次。
+        first_resp = s.http.post(
+            path + "/entries/manual/runs", json={"revision_id": rev1}, headers={"Idempotency-Key": "dup-key"}
+        )
+        assert first_resp.is_success
+        run1 = first_resp.json()
+        dup_resp = s.http.post(
+            path + "/entries/manual/runs", json={"revision_id": rev1}, headers={"Idempotency-Key": "dup-key"}
+        )
+        assert dup_resp.is_success and dup_resp.json()["run_id"] == run1["run_id"]
+        s.wait_run(run1["run_id"], advance_clock=False)
+
+        # 3. 撤权与未发送计划协同失效，且重新授权不恢复旧计划或旧轮次。
+        (batch,) = s.call("GET", f"batches?run_id={run1['run_id']}")["items"]
+        (plan,) = s.call("GET", "plans?status=pending")["items"]
+        assert plan["batch_id"] == batch["batch_id"] and batch["workflow_id"] == wid
+        s.call("PUT", path + "/entries/manual/authorization", {"authorized": False})
+        assert s.call("GET", f"plans/{plan['plan_id']}")["status"] == "invalid"
+        s.call("PUT", path + "/entries/manual/authorization", {"authorized": True})
+        assert s.call("GET", f"plans/{plan['plan_id']}")["status"] == "invalid"
+
+        # 4. 修改公式定义并保存新修订，历史轮次的修订与公式快照仍保持原值。
+        s.formula("2")
+        run1_results = {item["node_id"]: item for item in s.call("GET", f"runs/{run1['run_id']}/results")["items"]}
+        (snap_id,) = run1_results["sort_manual"]["snapshot_ids"]
+        assert s.call("GET", f"snapshots/{snap_id}")["definition"]["text"] == "值:1;"
+
+        # 5. 模拟时钟推进至同秒并主动唤醒后台调度：auto_bad 快照失败触发 SAVEPOINT 回滚，auto_good 正常接纳并完成。
+        app = s.http.app
+        real_snapshot = app.state.formulas.snapshot
+
+        def fail_on_bad(tx, run_id: str, use):
+            if use.formula_id == "flaky_formula":
+                raise Rejected(Problem("not_found", "模拟同秒入口快照失败"))
+            return real_snapshot(tx, run_id, use)
+
+        monkeypatch.setattr(app.state.formulas, "snapshot", fail_on_bad)
+        _wait_for_tick(s, due)
+
+        runs = s.call("GET", path + "/runs")["items"]
+        auto_runs = [item for item in runs if item["entry_id"] != "manual"]
+        assert len(auto_runs) == 1 and auto_runs[0]["entry_id"] == "auto_good"
+        s.wait_run(auto_runs[0]["run_id"], advance_clock=False)
+        good_results = {
+            item["node_id"]: item for item in s.call("GET", f"runs/{auto_runs[0]['run_id']}/results")["items"]
+        }
+        (good_snap_id,) = good_results["sort_good"]["snapshot_ids"]
+        assert s.call("GET", f"snapshots/{good_snap_id}")["definition"]["text"] == "值:2;"
+        # 历史轮次仍保持原公式快照。
+        assert s.call("GET", f"snapshots/{snap_id}")["definition"]["text"] == "值:1;"

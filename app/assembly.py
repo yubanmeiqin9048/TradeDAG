@@ -17,6 +17,7 @@ from portfolio.ledger import WorkbenchLedger
 from scheduler.service import WorkflowService
 from scheduler.store import SubmissionGate, WorkflowReferences
 from storage.formulas import FormulaStore
+from storage.workflows import WorkflowStore
 
 
 @dataclass(frozen=True)
@@ -44,7 +45,8 @@ def assemble(
     """
     使用已打开的工作单元和外部适配器构造业务对象；不启动线程或调用终端。
     """
-    refs = WorkflowReferences()
+    workflow_store = WorkflowStore()
+    refs = WorkflowReferences(workflow_store)
     formulas = FormulaService(uow, refs, FormulaStore())
 
     def references(tx: ReadTx, unit_id: str) -> tuple[str, ...]:
@@ -59,7 +61,7 @@ def assemble(
     ledger = WorkbenchLedger(uow, market, clock, unit_references=references)
     execution = WorkbenchExecution(
         uow,
-        SubmissionGate(),
+        SubmissionGate(workflow_store),
         ledger,
         market,
         terminal,
@@ -75,5 +77,5 @@ def assemble(
     terminal.submission_permit = execution.permit_send
     terminal.on_dispatch = execution.mark_dispatched
     terminal.account_identity_failed = collection.identity_failed
-    workflows = WorkflowService(uow, sources, market, formulas, ledger, execution, clock)
+    workflows = WorkflowService(uow, sources, market, formulas, ledger, execution, clock, store=workflow_store)
     return Workbench(workflows, formulas, ledger, execution, collection, sources, market)

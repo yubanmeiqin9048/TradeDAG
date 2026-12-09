@@ -38,12 +38,6 @@ def legacy_write_conn(tx: WriteTx) -> sqlite3.Connection:
     return _write_conn(tx)
 
 
-def _install_legacy_workflows(conn: sqlite3.Connection) -> None:
-    from scheduler.store import create_tables
-
-    create_tables(conn)
-
-
 def _install_legacy_portfolio(conn: sqlite3.Connection) -> None:
     from portfolio.storage import initialize_schema
 
@@ -57,28 +51,6 @@ def _install_legacy_execution(conn: sqlite3.Connection) -> None:
 
 
 LEGACY_SCHEMA_COMPONENTS: tuple[SchemaComponent, ...] = (
-    SchemaComponent(
-        name="legacy_workflows",
-        tables=(
-            "wf_workflows",
-            "wf_revisions",
-            "wf_entries",
-            "wf_schedule_checks",
-            "wf_runs",
-            "wf_results",
-            "wf_members",
-        ),
-        indexes=("wf_skips", "wf_trigger_once", "wf_one_active"),
-        install=_install_legacy_workflows,
-        change_rules=(
-            ChangeRule("wf_workflows", ("revision", "data"), ("workflows",)),
-            ChangeRule("wf_revisions", ("workflow", "data"), ("workflows",)),
-            ChangeRule("wf_entries", ("name", "paused", "authorized", "config"), ("workflows",)),
-            ChangeRule("wf_runs", ("data",), ("runs",)),
-            ChangeRule("wf_results", ("data",), ("runs",)),
-            ChangeRule("wf_schedule_checks", ("data",), ("runs",)),
-        ),
-    ),
     SchemaComponent(
         name="legacy_account_state",
         tables=(

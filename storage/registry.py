@@ -12,6 +12,7 @@ from .change_tracking import install_change_table, install_change_triggers, trig
 from .formulas import FORMULAS_SCHEMA
 from .schema import SchemaComponent
 from .sources import SOURCES_SCHEMA
+from .workflows import WORKFLOWS_SCHEMA
 
 
 def _install_core_tables(conn: Connection) -> None:
@@ -31,6 +32,7 @@ SCHEMA_COMPONENTS: tuple[SchemaComponent, ...] = (
     CORE_SCHEMA,
     FORMULAS_SCHEMA,
     SOURCES_SCHEMA,
+    WORKFLOWS_SCHEMA,
     *LEGACY_SCHEMA_COMPONENTS,
 )
 
