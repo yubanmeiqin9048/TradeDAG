@@ -47,9 +47,10 @@ from app.plugin_api.sources import (
 from execution_rules.store import PLANS
 from management.events import ChangeFeed
 from market.source_service import BEIJING
-from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
+from storage._legacy_bridge import legacy_write_conn
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings
+from storage.sources import SourceStore
 from tests.terminal_fake import Control, OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_execution import Clock
 
@@ -1303,12 +1304,9 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
         assert len(s.window.commands) == 1
         original = s.call("GET", f"reservations?order_id={oid}")["items"]
         assert Decimal(original[0]["cash"]) == 5005
+        source_store = SourceStore()
         with WorkbenchDatabase.open(scene.path).read() as tx:
-            publications = (
-                legacy_read_conn(tx)
-                .execute("SELECT * FROM source_publications ORDER BY plugin_id,context,trading_date,strategy")
-                .fetchall()
-            )
+            publications = source_store.list_publications(tx)
         assert publications
         saved = s.call("POST", "backups")["backup_id"]
         copy = tmp_path / "restored"
@@ -1320,12 +1318,7 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
     for directory in [copy, scene.path]:
         with scene.open(directory) as s:
             with WorkbenchDatabase.open(directory).read() as tx:
-                assert (
-                    legacy_read_conn(tx)
-                    .execute("SELECT * FROM source_publications ORDER BY plugin_id,context,trading_date,strategy")
-                    .fetchall()
-                    == publications
-                )
+                assert source_store.list_publications(tx) == publications
             assert s.call("GET", f"runs/{wrun}")["status"] == "interrupted"
             runs = s.call("GET", f"workflows/{graph[0]}/runs")["items"]
             assert {r["run_id"] for r in runs if r["entry_id"] == "ready"} == {first}
