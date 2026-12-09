@@ -38,6 +38,7 @@ from contracts.common import Clock, Problem, Rejected, Security
 from contracts.execution import Fill, Order, OrderEvidence, Plan
 from contracts.ledger import AccountFreeze, AccountHolding, AccountSnapshot
 from contracts.runtime import UnitOfWork
+from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
 
 from .evidence import validate_amounts
 from .rules import BEIJING, cancellable, phase_end
@@ -110,18 +111,25 @@ class WorkbenchTerminal:
         if self._bound:
             return
         account_id = self._session().account_id
-        with self.uow.write() if establish else self.uow.read() as tx:
-            if establish:
-                tx.execute("INSERT OR IGNORE INTO ex_account VALUES (1,?)", (account_id,))
-            if tx.execute("SELECT account_id FROM ex_account WHERE id=1").fetchone() != (account_id,):
-                raise Rejected(Problem("blocked", "终端会话不属于本库已核验的账户"))
+        if establish:
+            with self.uow.write() as tx:
+                conn = legacy_write_conn(tx)
+                conn.execute("INSERT OR IGNORE INTO ex_account VALUES (1,?)", (account_id,))
+                if conn.execute("SELECT account_id FROM ex_account WHERE id=1").fetchone() != (account_id,):
+                    raise Rejected(Problem("blocked", "终端会话不属于本库已核验的账户"))
+        else:
+            with self.uow.read() as tx:
+                if legacy_read_conn(tx).execute("SELECT account_id FROM ex_account WHERE id=1").fetchone() != (
+                    account_id,
+                ):
+                    raise Rejected(Problem("blocked", "终端会话不属于本库已核验的账户"))
         self._bound = True
 
     def _origins(self) -> dict[tuple[date, str], tuple[str, Plan]]:
         with self.uow.read() as tx:
             return {
                 (date.fromisoformat(day), ext): (oid, PLANS.get(tx, ORDERS.get(tx, oid).plan_id))
-                for day, ext, oid in tx.execute(
+                for day, ext, oid in legacy_read_conn(tx).execute(
                     "SELECT day,external_id,id FROM ex_origin WHERE external_id IS NOT NULL"
                 )
             }
@@ -244,7 +252,7 @@ class WorkbenchTerminal:
         self._binding()
         with self.uow.read() as tx:
             plan = PLANS.get(tx, ORDERS.get(tx, order.order_id).plan_id)
-            (day,) = tx.execute("SELECT day FROM ex_origin WHERE id=?", (order.order_id,)).fetchone()
+            (day,) = legacy_read_conn(tx).execute("SELECT day FROM ex_origin WHERE id=?", (order.order_id,)).fetchone()
             return plan, date.fromisoformat(day)
 
     def _request(self, plan: Plan, day: date) -> OrderRequest:

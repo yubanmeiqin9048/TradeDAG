@@ -5,13 +5,13 @@ P06 同轮收拢、固定计划、可靠发送及结构化原单核对的输入�
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from sqlite3 import Connection
 from typing import Annotated, Literal, Protocol
 
 from pydantic import ConfigDict, Field, with_config
 
 from .common import PositionKey, Problem, Side
 from .ledger import AccountBaseline, AccountResourceIssue, FeeRule
+from .runtime import WriteTx
 from .workflows import TradeRule
 
 
@@ -200,7 +200,7 @@ class Execution(Protocol):
 
     def plan_batch(self, batch: Batch) -> tuple[Plan, ...]: ...
     def invalidate_unsent(
-        self, tx: Connection, workflow_id: str, reason: str, *, run_ids: frozenset[str] | None = None
+        self, tx: WriteTx, workflow_id: str, reason: str, *, run_ids: frozenset[str] | None = None
     ) -> None: ...
 
 

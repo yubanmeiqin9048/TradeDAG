@@ -6,7 +6,6 @@ import json
 from collections import Counter
 from datetime import datetime, timedelta
 from decimal import Decimal
-from sqlite3 import Connection
 from typing import Literal, cast
 from uuid import uuid4
 
@@ -16,6 +15,8 @@ from app.plugin_api.terminal import FillEvidence
 from app.plugin_api.terminal import Side as TerminalSide
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
 from contracts.ledger import AccountSnapshot, ExternalAllocation, ExternalTrade, FeeRule
+from contracts.runtime import ReadTx, WriteTx
+from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
 
 from .book import BEIJING, ZERO
 from .settlement import CENT, Settlement
@@ -60,12 +61,12 @@ class ExternalSettlement(Settlement):
     人工成交的资金来源、持仓去向和费用依据在调用方事务内一次固定。
     """
 
-    def external_trades(self, tx: Connection) -> tuple[ExternalTrade, ...]:
+    def external_trades(self, tx: ReadTx) -> tuple[ExternalTrade, ...]:
         """
         只读已入账记录，页面不重新采集或重新分配人工成交。
         """
         result = []
-        for identity, evidence, allocation in tx.execute(
+        for identity, evidence, allocation in legacy_read_conn(tx).execute(
             "SELECT id,evidence,allocation FROM wb_external_fill ORDER BY rowid DESC"
         ):
             fill = TypeAdapter(FillEvidence).validate_json(evidence)
@@ -84,33 +85,35 @@ class ExternalSettlement(Settlement):
             )
         return tuple(result)
 
-    def establish_external_fees(self, tx: Connection, fills: tuple[FillEvidence, ...]) -> None:
+    def establish_external_fees(self, tx: WriteTx, fills: tuple[FillEvidence, ...]) -> None:
         """
         基准前成交只固定同委托累计计费依据，不重复调整现金或份额。
         """
         if not fills:
             return
-        stored = tx.execute("SELECT rule FROM wb_fee_rule WHERE id=1").fetchone()
+        conn = legacy_write_conn(tx)
+        stored = conn.execute("SELECT rule FROM wb_fee_rule WHERE id=1").fetchone()
         if stored is None:
             raise Rejected(Problem("missing_input", "基准成交需要账户费用规则"))
         amounts: dict[str, Decimal] = {}
         for fill in fills:
             key = TypeAdapter(type(fill.reference)).dump_json(fill.reference).decode()
             amounts[key] = amounts.get(key, ZERO) + fill.amount
-        tx.executemany(
+        conn.executemany(
             "INSERT INTO wb_external_order VALUES(?,?,?)",
             ((key, str(amount), stored[0]) for key, amount in amounts.items()),
         )
 
-    def establish_external_baseline(self, tx: Connection, account: AccountSnapshot) -> None:
+    def establish_external_baseline(self, tx: WriteTx, account: AccountSnapshot) -> None:
         """
         核清既有归属后建立未分配资产基准；已有基准不能被余额覆盖。
         """
-        if tx.execute("SELECT 1 FROM wb_external_cash").fetchone():
+        conn = legacy_write_conn(tx)
+        if conn.execute("SELECT 1 FROM wb_external_cash").fetchone():
             return
         if account.available_cash is None or account.frozen_cash is None:
             raise Rejected(Problem("read_failed", "建立基准需要有效现金证据"))
-        owned_cash = sum((Decimal(row[0]) for row in tx.execute("SELECT cash FROM wb_unit")), ZERO)
+        owned_cash = sum((Decimal(row[0]) for row in conn.execute("SELECT cash FROM wb_unit")), ZERO)
         cash = account.available_cash + account.frozen_cash - owned_cash
         owned: Counter[Security] = Counter()
         mature: Counter[Security] = Counter()
@@ -122,7 +125,7 @@ class ExternalSettlement(Settlement):
         actual = {h.security: h for h in account.holdings}
         if cash < 0 or any(s not in actual or actual[s].shares < q for s, q in owned.items()):
             raise Rejected(Problem("blocked", "基准账户与既有归属不符，请先核对"))
-        tx.execute("INSERT INTO wb_external_cash VALUES(1,?)", (str(cash),))
+        conn.execute("INSERT INTO wb_external_cash VALUES(1,?)", (str(cash),))
         for holding in account.holdings:
             quantity = holding.shares - owned[holding.security]
             mature_total = holding.sellable_shares + holding.frozen_sell_shares
@@ -131,22 +134,23 @@ class ExternalSettlement(Settlement):
             sellable = min(quantity, mature_total - mature[holding.security])
             for shares, bought in ((sellable, today - timedelta(days=1)), (quantity - sellable, today)):
                 if shares:
-                    tx.execute(
+                    conn.execute(
                         "INSERT INTO wb_external_lot VALUES(?,?,?,?,?)",
                         (uuid4().hex, holding.security.market, holding.security.code, bought.isoformat(), shares),
                     )
 
-    def manual_fills_cash_delta(self, tx: Connection, fills: tuple[FillEvidence, ...]) -> Decimal:
+    def manual_fills_cash_delta(self, tx: ReadTx, fills: tuple[FillEvidence, ...]) -> Decimal:
         """
         按现有原单累计与账户费用规则计算一批新人工成交的规则现金净变动，不写入数据库。
 
-        :param tx: 调用方事务连接。
+        :param tx: 调用方事务句柄。
         :param fills: 按时间顺序排列的待入账外部人工成交。
         :return: 卖入减费与买入加费汇总后的现金净变动，单位元。
         :raises Rejected: 存在新原委托且尚未配置账户费用规则。
         """
         if not fills:
             return ZERO
+        conn = legacy_read_conn(tx)
         default_rule: FeeRule | None = None
         orders: dict[str, tuple[Decimal, FeeRule]] = {}
         delta = ZERO
@@ -154,12 +158,12 @@ class ExternalSettlement(Settlement):
             order_key = TypeAdapter(type(fill.reference)).dump_json(fill.reference).decode()
             state = orders.get(order_key)
             if state is None:
-                previous = tx.execute("SELECT amount,rule FROM wb_external_order WHERE id=?", (order_key,)).fetchone()
+                previous = conn.execute("SELECT amount,rule FROM wb_external_order WHERE id=?", (order_key,)).fetchone()
                 if previous:
                     state = Decimal(previous[0]), TypeAdapter(FeeRule).validate_json(previous[1])
                 else:
                     if default_rule is None:
-                        stored = tx.execute("SELECT rule FROM wb_fee_rule WHERE id=1").fetchone()
+                        stored = conn.execute("SELECT rule FROM wb_fee_rule WHERE id=1").fetchone()
                         if stored is None:
                             raise Rejected(Problem("missing_input", "人工成交归属需要账户费用规则"))
                         default_rule = TypeAdapter(FeeRule).validate_json(stored[0])
@@ -172,53 +176,55 @@ class ExternalSettlement(Settlement):
         return delta
 
     def stage_external_cash_for_fills(
-        self, tx: Connection, fills: tuple[FillEvidence, ...], measured_total_cash: Decimal
+        self, tx: WriteTx, fills: tuple[FillEvidence, ...], measured_total_cash: Decimal
     ) -> tuple[Decimal, Decimal]:
         """
         在分摊本轮新人工成交前，将区间现金同步差额先作用于未分配现金（最低归零），不修改已归属单元。
 
-        :param tx: 调用方核对写事务连接；后续失败时随事务回滚。
+        :param tx: 调用方核对写事务句柄；后续失败时随事务回滚。
         :param fills: 按时间顺序排列的本轮新外部人工成交。
         :param measured_total_cash: 终端实测总现金（可用加冻结），单位元。
         :return: 同步前未分配现金与本区间现金同步差额（元）。
         :raises Rejected: 尚未建立未分配资产基准或缺少费用规则。
         """
-        row = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
+        conn = legacy_write_conn(tx)
+        row = conn.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
         if row is None:
             raise Rejected(Problem("blocked", "尚未建立账户成交基准"))
         unassigned_before = Decimal(row[0])
-        owned_before = sum((Decimal(r[0]) for r in tx.execute("SELECT cash FROM wb_unit")), ZERO)
+        owned_before = sum((Decimal(r[0]) for r in conn.execute("SELECT cash FROM wb_unit")), ZERO)
         net_manual = self.manual_fills_cash_delta(tx, fills)
         sync_delta = measured_total_cash - (owned_before + unassigned_before + net_manual)
         staged = max(ZERO, unassigned_before + sync_delta)
         if staged != unassigned_before:
-            tx.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(staged),))
-            tx.execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
+            conn.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(staged),))
+            conn.execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
         return unassigned_before, sync_delta
 
-    def apply_external_fill(self, tx: Connection, fill: FillEvidence) -> tuple[ExternalAllocation, ...]:
+    def apply_external_fill(self, tx: WriteTx, fill: FillEvidence) -> tuple[ExternalAllocation, ...]:
         """
         按未预占资源分摊一笔新人工成交；缺资源或日期证据抛错，由调用方回滚并阻断新委托。
         调用方须已在同一写事务内去重，成交已由终端适配层校验身份、方向、数量、金额和市场。
         """
+        conn = legacy_write_conn(tx)
         identity = external_identity(fill)
-        row = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
+        row = conn.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
         if row is None:
             raise Rejected(Problem("blocked", "尚未建立账户成交基准"))
         unassigned = Decimal(row[0])
         order_key = TypeAdapter(type(fill.reference)).dump_json(fill.reference).decode()
-        previous = tx.execute("SELECT amount,rule FROM wb_external_order WHERE id=?", (order_key,)).fetchone()
+        previous = conn.execute("SELECT amount,rule FROM wb_external_order WHERE id=?", (order_key,)).fetchone()
         if previous:
             amount, rule = Decimal(previous[0]), TypeAdapter(FeeRule).validate_json(previous[1])
         else:
-            stored = tx.execute("SELECT rule FROM wb_fee_rule WHERE id=1").fetchone()
+            stored = conn.execute("SELECT rule FROM wb_fee_rule WHERE id=1").fetchone()
             if stored is None:
                 raise Rejected(Problem("missing_input", "人工成交归属需要账户费用规则"))
             amount, rule = ZERO, TypeAdapter(FeeRule).validate_json(stored[0])
         side = _side(fill)
         fee = self.cumulative_fee(rule, side, amount + fill.amount) - self.cumulative_fee(rule, side, amount)
         security = _security(fill)
-        units = {uid: Decimal(cash) for uid, cash in tx.execute("SELECT id,cash FROM wb_unit ORDER BY rowid")}
+        units = {uid: Decimal(cash) for uid, cash in conn.execute("SELECT id,cash FROM wb_unit ORDER BY rowid")}
         reservations = [r for r in self.reservations(tx, ()) if r.status == "active"]
         if side == "buy":
             total = int((fill.amount + fee) / CENT)
@@ -235,7 +241,7 @@ class ExternalSettlement(Settlement):
                 )
                 for uid, cents in funding.items()
             )
-            tx.execute(
+            conn.execute(
                 "INSERT INTO wb_external_lot VALUES(?,?,?,?,?)",
                 (identity, security.market, security.code, fill.fill_date.isoformat(), fill.quantity),
             )
@@ -249,7 +255,7 @@ class ExternalSettlement(Settlement):
                 )
                 reserved = sum(r.shares for r in reservations if r.position == PositionKey(uid, security))
                 available[uid] = max(0, quantity - reserved)
-            lots = tx.execute(
+            lots = conn.execute(
                 "SELECT id,shares FROM wb_external_lot WHERE market=? AND code=? AND bought<? AND shares>0 ORDER BY bought,rowid",
                 (security.market, security.code, fill.fill_date.isoformat()),
             ).fetchall()
@@ -266,24 +272,26 @@ class ExternalSettlement(Settlement):
             remaining = own
             for lid, quantity in lots:
                 take = min(remaining, quantity)
-                tx.execute("UPDATE wb_external_lot SET shares=shares-? WHERE id=?", (take, lid))
+                conn.execute("UPDATE wb_external_lot SET shares=shares-? WHERE id=?", (take, lid))
                 remaining -= take
             for uid, q in quantities.items():
                 if uid and q:
                     self._consume_lots(tx, PositionKey(uid, security), q, fill.fill_date)
         for allocation in allocations:
             if allocation.unit_id:
-                tx.execute(
+                conn.execute(
                     "UPDATE wb_unit SET cash=? WHERE id=?",
                     (str(units[allocation.unit_id] + allocation.cash_delta), allocation.unit_id),
                 )
             else:
-                tx.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(unassigned + allocation.cash_delta),))
-        tx.execute(
+                conn.execute(
+                    "UPDATE wb_external_cash SET cash=? WHERE id=1", (str(unassigned + allocation.cash_delta),)
+                )
+        conn.execute(
             "INSERT INTO wb_external_order VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET amount=excluded.amount",
             (order_key, str(amount + fill.amount), TypeAdapter(FeeRule).dump_json(rule).decode()),
         )
-        tx.execute(
+        conn.execute(
             "INSERT INTO wb_external_fill VALUES(?,?,?)",
             (
                 identity,
@@ -291,5 +299,5 @@ class ExternalSettlement(Settlement):
                 TypeAdapter(tuple[ExternalAllocation, ...]).dump_json(allocations).decode(),
             ),
         )
-        tx.execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
+        conn.execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
         return allocations

@@ -13,7 +13,7 @@ from typing import ClassVar
 import pytest
 from fastapi.testclient import TestClient
 
-from app.host import _schema, open_workbench
+from app.host import open_workbench
 from app.plugin_api import (
     FRAMEWORK_VERSION,
     ConfigField,
@@ -179,7 +179,7 @@ class Plugin(BasePlugin):
         encoding="utf-8",
     )
 
-    db = WorkbenchDatabase.initialize(data_dir, _schema)
+    db = WorkbenchDatabase.initialize(data_dir)
     settings = Settings(db)
     settings.set_single_selection("market", "ghost")
 
@@ -416,7 +416,7 @@ def test_plugin_config_read_validate_save_for_unselected_multi_capability_plugin
 
 def test_secret_preserved_on_omit_or_empty_and_cleared_only_explicitly(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
-    db = WorkbenchDatabase.initialize(data_dir, _schema)
+    db = WorkbenchDatabase.initialize(data_dir)
     settings = Settings(db)
     settings.save_plugin_config("dual", {"endpoint": "https://a.invalid", "token": "ORIGINAL_SECRET"})
     settings.set_single_selection("market", "dual")
@@ -620,7 +620,7 @@ def test_capability_selection_single_and_multiple_restart_and_single_instance(tm
 
 def test_multiple_capability_selection_keeps_configured_missing_plugin(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
-    settings = Settings(replace(WorkbenchDatabase.initialize(data_dir, _schema), synchronous="OFF"))
+    settings = Settings(replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF"))
     settings.set_multiple_selection("sources", ("missing",))
 
     with (
@@ -740,7 +740,7 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
         assert http.get("connections").status_code == 404
 
     active_dir = tmp_path / "active"
-    db = WorkbenchDatabase.initialize(active_dir, _schema)
+    db = WorkbenchDatabase.initialize(active_dir)
     settings = Settings(db)
     settings.save_plugin_config("xiadan", {"path": str(tmp_path / "xiadan.exe"), "account_id": "test"})
     settings.set_single_selection("terminal", "xiadan")
@@ -810,7 +810,7 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
         assert rows["market"]["state"] == "limited"
 
     degraded_dir = tmp_path / "degraded"
-    db2 = WorkbenchDatabase.initialize(degraded_dir, _schema)
+    db2 = WorkbenchDatabase.initialize(degraded_dir)
     settings2 = Settings(db2)
     settings2.save_plugin_config("dual", {"endpoint": "https://ok.invalid", "token": "t"})
     settings2.set_single_selection("market", "bad_market")
@@ -971,7 +971,7 @@ def test_open_workbench_isolates_corrupt_single_plugin_config_and_allows_api_rep
             return None
 
     data_dir = tmp_path / "data"
-    db = WorkbenchDatabase.initialize(data_dir, _schema)
+    db = WorkbenchDatabase.initialize(data_dir)
     config_path = db.directory / CONFIG_NAME
     doc = json.loads(config_path.read_text(encoding="utf-8"))
     doc["capabilities"] = {"market": "dual", "sources": ["healthy_src"]}
@@ -1047,7 +1047,7 @@ def test_plugins_api_reports_close_failed_when_startup_cleanup_close_fails(tmp_p
             raise RuntimeError("RAW_CLOSE_FAIL")
 
     data_dir = tmp_path / "data"
-    db = WorkbenchDatabase.initialize(data_dir, _schema)
+    db = WorkbenchDatabase.initialize(data_dir)
     Settings(db).set_single_selection("market", "broken_close")
 
     with (
@@ -1106,7 +1106,7 @@ def test_plugins_api_repairing_corrupt_int_bool_and_null_zero_field_config_marks
             return None
 
     data_dir = tmp_path / "data"
-    db = WorkbenchDatabase.initialize(data_dir, _schema)
+    db = WorkbenchDatabase.initialize(data_dir)
     config_path = db.directory / CONFIG_NAME
     doc = json.loads(config_path.read_text(encoding="utf-8"))
     doc["capabilities"] = {"market": "dual", "sources": ["zero_field_src"]}

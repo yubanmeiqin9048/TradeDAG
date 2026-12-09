@@ -29,6 +29,7 @@ from scheduler.collections import combine, order_key
 from scheduler.commands import WorkflowCommands
 from scheduler.graph import Step
 from scheduler.store import dump, identity, run_by_id
+from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
 
 
 class _Interrupted(Exception):
@@ -223,7 +224,11 @@ class Round:
                 )
         if intents:
             with svc.uow.read() as tx:
-                permitted = tx.execute("SELECT active AND permitted FROM wf_runs WHERE id=?", (r.run_id,)).fetchone()[0]
+                permitted = (
+                    legacy_read_conn(tx)
+                    .execute("SELECT active AND permitted FROM wf_runs WHERE id=?", (r.run_id,))
+                    .fetchone()[0]
+                )
             if self.stop.is_set():
                 raise _Interrupted
             problem = None
@@ -256,11 +261,12 @@ class Round:
         with self.service.uow.write() as tx:
             if self.stop.is_set() or run_by_id(tx, self.run.run_id).status != "running":
                 raise _Interrupted
+            conn = legacy_write_conn(tx)
             if rows:
-                tx.executemany(
+                conn.executemany(
                     "INSERT INTO wf_members VALUES (?,?,?)", ((state.result_id, i, dump(m)) for i, m in enumerate(rows))
                 )
-            tx.execute("UPDATE wf_results SET data=? WHERE id=?", (dump(state), state.result_id))
+            conn.execute("UPDATE wf_results SET data=? WHERE id=?", (dump(state), state.result_id))
         self.states[state.node_id] = state
 
     def _check(self, e: Evidence) -> None:

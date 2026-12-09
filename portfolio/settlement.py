@@ -4,7 +4,6 @@
 
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from sqlite3 import Connection
 from uuid import uuid4
 
 from pydantic import TypeAdapter
@@ -14,6 +13,8 @@ from contracts.data import MarketData
 from contracts.execution import Fill, Plan
 from contracts.formulas import PositionContext
 from contracts.ledger import FeeRule
+from contracts.runtime import ReadTx, WriteTx
+from storage._legacy_bridge import legacy_write_conn
 
 from .book import ZERO, Book
 
@@ -27,26 +28,25 @@ class Settlement(Book):
 
     market: MarketData
 
-    def apply_fill(
-        self, tx: Connection, plan: Plan, fill: Fill, previous_shares: int, previous_amount: Decimal
-    ) -> None:
+    def apply_fill(self, tx: WriteTx, plan: Plan, fill: Fill, previous_shares: int, previous_amount: Decimal) -> None:
         """
         在去重与原单进度的同一事务内按确认成交核算。费用取累计差额，不能按单笔重收最低佣金。
 
         :param previous_shares: 本笔之前原单已入账的累计成交股数，来自执行方原单进度。
         :param previous_amount: 本笔之前原单已入账的累计成交金额（元）。
         """
+        conn = legacy_write_conn(tx)
         remaining = plan.shares - previous_shares - fill.shares
         pos = plan.position
         total = previous_amount + fill.amount
         total_fee = self.cumulative_fee(plan.fee_rule, plan.side, total)
         fee = total_fee - self.cumulative_fee(plan.fee_rule, plan.side, previous_amount)
-        cash = Decimal(tx.execute("SELECT cash FROM wb_unit WHERE id=?", (pos.unit_id,)).fetchone()[0])
+        cash = Decimal(conn.execute("SELECT cash FROM wb_unit WHERE id=?", (pos.unit_id,)).fetchone()[0])
         removed = reserved = ZERO
         reserved_shares = 0
         if plan.side == "buy":
             cash -= fill.amount + fee
-            tx.execute(
+            conn.execute(
                 "INSERT INTO wb_lot VALUES(?,?,?,?,?,?,?,?,?)",
                 (
                     uuid4().hex,
@@ -66,20 +66,21 @@ class Settlement(Book):
             removed = self._sell_lots(tx, plan, fill)
             cash += fill.amount - fee
             reserved_shares = remaining
-        tx.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(cash), pos.unit_id))
-        tx.execute(
+        conn.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(cash), pos.unit_id))
+        conn.execute(
             "INSERT INTO wb_posting VALUES(?,?,?,?,?)",
             (fill.fill_id, fill.order_id, TypeAdapter(Fill).dump_json(fill).decode(), str(fee), str(removed)),
         )
-        tx.execute(
+        conn.execute(
             "UPDATE wb_reservation SET cash=?,shares=?,status=? WHERE order_id=?",
             (str(reserved), reserved_shares, "active" if remaining else "consumed", fill.order_id),
         )
 
-    def _sell_lots(self, tx: Connection, plan: Plan, fill: Fill) -> Decimal:
+    def _sell_lots(self, tx: WriteTx, plan: Plan, fill: Fill) -> Decimal:
         return self._consume_lots(tx, plan.position, fill.shares, fill.trading_date)
 
-    def _consume_lots(self, tx: Connection, position: PositionKey, shares: int, sold_on: date) -> Decimal:
+    def _consume_lots(self, tx: WriteTx, position: PositionKey, shares: int, sold_on: date) -> Decimal:
+        conn = legacy_write_conn(tx)
         eligible = [
             lot for lot in self.lots(tx, (position.unit_id,)) if lot.position == position and lot.trading_date < sold_on
         ]
@@ -103,7 +104,7 @@ class Settlement(Book):
                 if left
                 else lot.remaining_fee
             )
-            tx.execute(
+            conn.execute(
                 "UPDATE wb_lot SET shares=?,amount=?,fee=? WHERE id=?",
                 (left, str(lot.remaining_amount - amount), str(lot.remaining_fee - fee), lot.lot_id),
             )
@@ -112,7 +113,7 @@ class Settlement(Book):
         return removed
 
     def context(
-        self, tx: Connection, position: PositionKey, as_of: date, last: Decimal | None, *, need_held_days: bool = True
+        self, tx: ReadTx, position: PositionKey, as_of: date, last: Decimal | None, *, need_held_days: bool = True
     ) -> PositionContext:
         """
         剩余含费成本和最早剩余批次对应的交易日数；无当前价时不伪造收益率。
@@ -150,12 +151,13 @@ class Settlement(Book):
             + stamp_tax.quantize(CENT, rounding=ROUND_HALF_UP)
         )
 
-    def release_remainder(self, tx: Connection, order_id: str) -> None:
+    def release_remainder(self, tx: WriteTx, order_id: str) -> None:
         """
         调用方已证实终结才释放未成交余量；不撤回任何已发生的收支或批次。
         """
-        row = tx.execute("SELECT status FROM wb_reservation WHERE order_id=?", (order_id,)).fetchone()
+        conn = legacy_write_conn(tx)
+        row = conn.execute("SELECT status FROM wb_reservation WHERE order_id=?", (order_id,)).fetchone()
         if not row:
             raise Rejected(Problem("not_found", "找不到原单预占"))
         if row[0] == "active":
-            tx.execute("UPDATE wb_reservation SET cash='0',shares=0,status='released' WHERE order_id=?", (order_id,))
+            conn.execute("UPDATE wb_reservation SET cash='0',shares=0,status='released' WHERE order_id=?", (order_id,))

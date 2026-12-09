@@ -11,6 +11,7 @@ import pytest
 from app.plugin_api.terminal import Exchange, ExternalOrderReference, FillEvidence, Security, Side
 from contracts.common import Rejected
 from contracts.ledger import AccountHolding
+from storage._legacy_bridge import legacy_read_conn
 from tests.test_ledger import (
     CONFIG,
     NOW,
@@ -43,8 +44,9 @@ def test_manual_sale_splits_units(desk) -> None:
         None,
         NOW,
     )
+    snapshot = facts.snapshot
     with db.write() as tx:
-        ledger.establish_external_baseline(tx, facts.snapshot)
+        ledger.establish_external_baseline(tx, snapshot)
         ledger.apply_external_fill(tx, fill)
         assert [p.shares for p in ledger.positions(tx, ())] == [100, 100]
         assert [u.cash for u in ledger.units(tx, ())] == [D(497), D(497)]
@@ -68,8 +70,9 @@ def test_manual_buy_spends_unassigned_then_unreserved_cash(desk) -> None:
         None,
         NOW,
     )
+    snapshot = facts.snapshot
     with db.write() as tx:
-        ledger.establish_external_baseline(tx, facts.snapshot)
+        ledger.establish_external_baseline(tx, snapshot)
         ledger.reserve(tx, "pending", plan(a), ledger.account_resources(tx))
         result = ledger.apply_external_fill(tx, fill)
         assert sum(x.amount for x in result) == 3000
@@ -96,8 +99,9 @@ def test_historical_sale_cannot_use_lot_immature_on_fill_day(desk) -> None:
         None,
         NOW.replace(day=20),
     )
+    snapshot = facts.snapshot
     with db.write() as tx:
-        ledger.establish_external_baseline(tx, facts.snapshot)
+        ledger.establish_external_baseline(tx, snapshot)
     with pytest.raises(Rejected, match="不可卖"), db.write() as tx:
         ledger.apply_external_fill(tx, fill)
     with db.read() as tx:
@@ -118,8 +122,9 @@ def test_order_crossing_baseline_does_not_charge_minimum_twice(desk) -> None:
         None,
         NOW,
     )
+    snapshot = facts.snapshot
     with db.write() as tx:
-        ledger.establish_external_baseline(tx, facts.snapshot)
+        ledger.establish_external_baseline(tx, snapshot)
         ledger.establish_external_fees(tx, (before,))
         allocation = ledger.apply_external_fill(tx, replace(before, fill_id="after"))
         assert sum(a.calculated_fee for a in allocation) == 0
@@ -181,4 +186,4 @@ def test_manual_fills_cash_delta_computes_cumulative_rule_fees_without_mutating_
     with db.read() as tx:
         delta = ledger.manual_fills_cash_delta(tx, (buy_a, buy_b, sell))
         assert delta == -(D(3000) + D(6)) + (D(1000) - D(6))
-        assert tx.execute("SELECT COUNT(*) FROM wb_external_order").fetchone()[0] == 0
+        assert legacy_read_conn(tx).execute("SELECT COUNT(*) FROM wb_external_order").fetchone()[0] == 0

@@ -30,6 +30,7 @@ from contracts.workflows import (
 )
 from scheduler.calculation import Evidence, calculate
 from scheduler.store import WorkflowReferences, dump
+from storage.account_state import resource_revision
 from tests.test_execution import Clock
 from tests.test_workflow_service import _finished, _ready
 
@@ -39,7 +40,7 @@ SEC = Security("SH", "600000")
 
 
 def _snap(tx, r, u):
-    assert tx.in_transaction
+    assert resource_revision(tx) >= 0
     return FormulaSnapshot(
         r + u.formula_id, r, Definition(u.formula_id, "值", "out:1;", (), (Output("out", "number"),)), u
     )
@@ -371,11 +372,9 @@ def test_snapshot_failure_rolls_back_entire_trigger(workflow_setup):
 )
 def test_multi_output_condition_combines_before_other_conditions(workflow_setup, inner, outer, expected):
     from contracts.formulas import FormulaUse
-    from factors import FormulaService, initialize_tables
+    from factors import FormulaService
 
     svc, db, sources, market, _, _, _, clock = workflow_setup
-    with db.write() as tx:
-        initialize_tables(tx)
     formulas = FormulaService(db, WorkflowReferences())
     svc.formulas = formulas
     formulas.save_formula(
@@ -422,11 +421,9 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
     from unittest.mock import Mock
 
     from contracts.formulas import FormulaUse
-    from factors import FormulaService, initialize_tables
+    from factors import FormulaService
 
     svc, db, sources, _, _, _, _, clock = workflow_setup
-    with db.write() as tx:
-        initialize_tables(tx)
     formulas = FormulaService(db, WorkflowReferences())
     svc.formulas = Mock(wraps=formulas)
     formulas.save_formula(

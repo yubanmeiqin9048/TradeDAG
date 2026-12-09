@@ -16,7 +16,7 @@ from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse, Posit
 from contracts.workflows import Comparison, Condition, FilterNode, FormulaCondition, Member
 from factors.builtin_formulas import BUILTIN_FORMULAS
 from factors.engine import evaluate, matches
-from factors.service import FormulaService, initialize_tables
+from factors.service import FormulaService
 from factors.validation import dependencies, select, validate_definition
 from management.forms import Preset, Trial
 from scheduler.calculation import Evidence, calculate
@@ -219,7 +219,7 @@ def test_position_intraday_drawdown_includes_peak_profit_gate():
 
 
 def test_position_dependencies_and_context_validation(tmp_path):
-    db = WorkbenchDatabase.initialize(tmp_path / "db", initialize_tables)
+    db = WorkbenchDatabase.initialize(tmp_path / "db")
     library = FormulaService(db, ReferencesView())
     for key, output in (
         ("position-return", "收益率"),
@@ -497,7 +497,7 @@ def test_trial_collects_capital_and_reports_financial_evidence():
 
 
 def test_initialization_installs_builtins_and_reopen_preserves_edits_presets_and_snapshots(tmp_path):
-    db = replace(WorkbenchDatabase.initialize(tmp_path / "db", initialize_tables), synchronous="OFF")
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "db"), synchronous="OFF")
     library = FormulaService(db, ReferencesView())
     assert len(CATALOG) == 23 and len(library.list_formulas()) == 23
     assert all(definition.formula_id.startswith("builtin-") for definition in BUILTIN_FORMULAS)

@@ -25,10 +25,10 @@ from contracts.ledger import (
     Unit,
     UnitConfig,
 )
-from contracts.runtime import UnitOfWork
+from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workflows import Pricing, TradeRule
-from execution_rules import WorkbenchExecution, initialize_schema
-from portfolio import initialize_schema as ledger_schema
+from execution_rules import WorkbenchExecution
+from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
 from storage.account_state import resource_revision
 from storage.database import WorkbenchDatabase
 from tests.memory_uow import MemoryUnitOfWork
@@ -110,13 +110,16 @@ class Books(Ledger):
     cash = D(60000)
     fail_fill = False
 
-    def units(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
+    def __init__(self, *, record_events: bool = True) -> None:
+        self.record_events = record_events
+
+    def units(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
         return (Unit("u", self.config, False, self.cash, D(0), len(self.holdings), ()),)
 
-    def positions(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Position, ...]:
+    def positions(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Position, ...]:
         return self.holdings
 
-    def plan_resources(self, tx: Connection, plan: Plan) -> PlanResources:
+    def plan_resources(self, tx: ReadTx, plan: Plan) -> PlanResources:
         """
         本替身只验证规划和发送；展示接口由真实账本的 HTTP 旅程覆盖。
         """
@@ -125,41 +128,44 @@ class Books(Ledger):
     def context(self, *args, **kwargs):
         raise AssertionError("规划不应计算公式上下文")
 
-    def reservations(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Reservation, ...]:
+    def reservations(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Reservation, ...]:
         return ()
 
-    def fee_rule(self, tx: Connection) -> FeeRule:
+    def fee_rule(self, tx: ReadTx) -> FeeRule:
         return FeeRule(D(".001"), D(5), D(0), D(0))
 
     def cumulative_fee(self, rule: FeeRule, side: Side, amount: D) -> D:
         return max(D(5), (amount * D(".001")).quantize(D(".01"))) if amount else D(0)
 
-    def reserve(self, tx: Connection, order_id: str, plan: Plan, account: AccountResources) -> Reservation:
+    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources) -> Reservation:
         if plan.side == "buy" and account.available_cash is None:
             raise Rejected(Problem("read_failed", "现金证据不可用"))
         if plan.side == "buy" and plan.limit_price * plan.shares + plan.estimated_fee > min(
             self.cash, account.available_cash or D(0)
         ):
             raise Rejected(Problem("insufficient_assets", "账本替身拒绝资金不足的预占"))
-        tx.execute("INSERT INTO ledger_events VALUES (?,?)", (order_id, "预占"))
+        if self.record_events:
+            legacy_write_conn(tx).execute("INSERT INTO ledger_events VALUES (?,?)", (order_id, "预占"))
         return Reservation(order_id, order_id, plan.position, plan.limit_price * plan.shares, 0, "active")
 
-    def apply_fill(self, tx: Connection, plan: Plan, fill: Fill, previous_shares: int, previous_amount: D) -> None:
-        tx.execute("INSERT INTO ledger_events VALUES (?,?)", (fill.fill_id, "成交"))
+    def apply_fill(self, tx: WriteTx, plan: Plan, fill: Fill, previous_shares: int, previous_amount: D) -> None:
+        if self.record_events:
+            legacy_write_conn(tx).execute("INSERT INTO ledger_events VALUES (?,?)", (fill.fill_id, "成交"))
         if self.fail_fill:
             raise RuntimeError("模拟记账中断")
 
-    def check_reserved_submission(self, tx: Connection, order_id: str, plan: Plan) -> AccountResources:
+    def check_reserved_submission(self, tx: ReadTx, order_id: str, plan: Plan) -> AccountResources:
         return AccountResources(None, self.cash, (), ())
 
-    def release_remainder(self, tx: Connection, order_id: str) -> None:
-        tx.execute("INSERT INTO ledger_events VALUES (?,?)", (order_id, "释放"))
+    def release_remainder(self, tx: WriteTx, order_id: str) -> None:
+        if self.record_events:
+            legacy_write_conn(tx).execute("INSERT INTO ledger_events VALUES (?,?)", (order_id, "释放"))
 
 
 class Gate:
     authorized = True
 
-    def require_submission(self, tx: Connection, workflow_id: str, run_id: str, now: datetime) -> None:
+    def require_submission(self, tx: ReadTx, workflow_id: str, run_id: str, now: datetime) -> None:
         if not self.authorized:
             raise Rejected(Problem("unauthorized", "本轮未获授权"))
 
@@ -192,9 +198,7 @@ class Terminal:
         raise TimeoutError
 
 
-def _execution_schema(tx: Connection) -> None:
-    ledger_schema(tx)
-    initialize_schema(tx)
+def _ledger_events_table(tx: Connection) -> None:
     tx.execute("CREATE TABLE ledger_events(id TEXT, kind TEXT, PRIMARY KEY(id,kind))")
 
 
@@ -202,10 +206,10 @@ class Scene:
     def __init__(self, directory: Path | None = None, *, persistent: bool = False):
         if persistent:
             assert directory is not None
-            self.db: UnitOfWork = replace(WorkbenchDatabase.initialize(directory, _execution_schema), synchronous="OFF")
+            self.db: UnitOfWork = replace(WorkbenchDatabase.initialize(directory), synchronous="OFF")
         else:
-            self.db = MemoryUnitOfWork(_execution_schema)
-        self.clock, self.books, self.gate = Clock(), Books(), Gate()
+            self.db = MemoryUnitOfWork(_ledger_events_table)
+        self.clock, self.books, self.gate = Clock(), Books(record_events=not persistent), Gate()
         self.terminal, self.market = Terminal(self.clock, self.db), Market(self.clock)
         # 此场景专注执行规则，账户已完成统一核对；完整采集行为由统一采集和宿主旅程覆盖。
         self.execution = WorkbenchExecution(
@@ -219,7 +223,7 @@ class Scene:
             account_submission_check=lambda tx, plan: None,
         )
 
-    def submission_resources(self, tx: Connection) -> AccountResources:
+    def submission_resources(self, tx: ReadTx) -> AccountResources:
         snapshot = self.terminal.snapshot
         return AccountResources(
             None,
@@ -334,7 +338,7 @@ def test_atomic_late_fills_after_cancel_total_and_replay(scene):
             o.order_id, replace(later, evidence_id="wrong", fills=(replace(a, amount=D(100)),))
         )
     with scene.db.read() as tx:
-        assert tx.execute("SELECT kind FROM ledger_events ORDER BY rowid").fetchall() == [
+        assert legacy_read_conn(tx).execute("SELECT kind FROM ledger_events ORDER BY rowid").fetchall() == [
             ("预占",),
             ("成交",),
             ("成交",),

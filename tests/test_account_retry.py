@@ -3,13 +3,13 @@
 """
 
 from pathlib import Path
-from sqlite3 import Connection
 
 import pytest
 
 from contracts.common import Problem, Rejected
 from contracts.execution import Batch
 from contracts.ledger import AccountResources
+from contracts.runtime import ReadTx
 from execution_rules.planning import EXPIRED_REASON
 from tests.test_execution import Books, Scene
 
@@ -21,7 +21,7 @@ class IntermittentResources:
         self.scene = scene
         scene.execution.submission_resources = self.read
 
-    def read(self, tx: Connection) -> AccountResources:
+    def read(self, tx: ReadTx) -> AccountResources:
         if self.unavailable:
             raise Rejected(Problem("read_failed", "账户证据暂不可用"))
         return self.scene.submission_resources(tx)

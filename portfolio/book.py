@@ -5,10 +5,11 @@
 from collections import defaultdict
 from datetime import date, timedelta, timezone
 from decimal import Decimal
-from sqlite3 import Connection
 
 from contracts.common import Clock, PositionKey, Security
 from contracts.ledger import AccountSnapshot, Lot, Position, Reservation
+from contracts.runtime import ReadTx
+from storage._legacy_bridge import legacy_read_conn
 
 ZERO = Decimal(0)
 BEIJING = timezone(timedelta(hours=8))
@@ -21,7 +22,7 @@ class Book:
 
     clock: Clock
 
-    def lots(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Lot, ...]:
+    def lots(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Lot, ...]:
         """
         返回仍有份额的批次；已清仓批次不参与 FIFO 和持有日数。
         """
@@ -35,27 +36,25 @@ class Book:
                 Decimal(fee),
                 fill,
             )
-            for lid, uid, market, code, day, qty, amount, fee, fill in tx.execute(
+            for lid, uid, market, code, day, qty, amount, fee, fill in legacy_read_conn(tx).execute(
                 "SELECT id,unit_id,market,code,bought,shares,amount,fee,fill_id FROM wb_lot WHERE shares>0 ORDER BY bought,rowid"
             )
             if not unit_ids or uid in unit_ids
         )
 
-    def reservations(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Reservation, ...]:
+    def reservations(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Reservation, ...]:
         """
         返回全部状态供核对；只有 active 仍占用资产。
         """
         return tuple(
             Reservation(rid, order, PositionKey(uid, Security(market, code)), Decimal(cash), shares, status)
-            for rid, order, uid, market, code, cash, shares, status in tx.execute(
+            for rid, order, uid, market, code, cash, shares, status in legacy_read_conn(tx).execute(
                 "SELECT id,order_id,unit_id,market,code,cash,shares,status FROM wb_reservation ORDER BY rowid"
             )
             if not unit_ids or uid in unit_ids
         )
 
-    def positions(
-        self, tx: Connection, unit_ids: tuple[str, ...], *, as_of: date | None = None
-    ) -> tuple[Position, ...]:
+    def positions(self, tx: ReadTx, unit_ids: tuple[str, ...], *, as_of: date | None = None) -> tuple[Position, ...]:
         """
         同单元同股才合并；可卖量为昨日及以前的余量扣除活动卖单预占。
         :param as_of: 可卖量的北京时间日期，默认当天；预览可沿用保存依据的日期。
@@ -76,7 +75,7 @@ class Book:
             result.append(Position(position, shares, max(0, sellable - reserved[position]), reserved[position], cost))
         return tuple(result)
 
-    def _resources(self, tx: Connection, account: AccountSnapshot) -> tuple[Decimal, dict[Security, int]]:
+    def _resources(self, tx: ReadTx, account: AccountSnapshot) -> tuple[Decimal, dict[Security, int]]:
         # 快照只由终端适配层在采集边界校验一次；这里只用逐原单冻结抵扣本地预占。
         freezes = {f.order_id: f for f in account.order_freezes}
         cash = account.available_cash if account.available_cash is not None else ZERO

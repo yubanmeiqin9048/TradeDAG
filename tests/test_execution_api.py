@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from contracts.execution import Batch, Fill, OrderEvidence
 from execution_rules.api import router
 from execution_rules.store import EVIDENCE, ORDERS
+from storage._legacy_bridge import legacy_read_conn
 from tests.test_execution import Scene
 
 
@@ -164,7 +165,7 @@ def test_ex_command_prunes_reconciled_prior_day_orders_only(tmp_path: Path) -> N
 
     def command_targets() -> set[str]:
         with scene.db.read() as tx:
-            return {row[0] for row in tx.execute("SELECT target FROM ex_command").fetchall()}
+            return {row[0] for row in legacy_read_conn(tx).execute("SELECT target FROM ex_command").fetchall()}
 
     scene.execution.recover()
     assert command_targets() == {o1.order_id, o2.order_id, o3.order_id}
@@ -218,7 +219,10 @@ def test_pruning_ex_command_preserves_manual_evidence_protection(tmp_path: Path)
     scene.clock.at += timedelta(days=1)
     scene.execution.recover()
     with scene.db.read() as tx:
-        assert tx.execute("SELECT 1 FROM ex_command WHERE target=?", (order.order_id,)).fetchone() is None
+        assert (
+            legacy_read_conn(tx).execute("SELECT 1 FROM ex_command WHERE target=?", (order.order_id,)).fetchone()
+            is None
+        )
 
     later = scene.clock.now()
     auto = replace(manual, evidence_id="ev-auto-later", observed_at=later)

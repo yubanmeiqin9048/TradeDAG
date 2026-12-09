@@ -16,17 +16,10 @@ from contracts.execution import Execution
 from contracts.formulas import Formulas
 from contracts.ledger import Ledger
 from contracts.runtime import UnitOfWork
-from market import source_store
 from scheduler.service import WorkflowService
-from scheduler.store import create_tables
 from storage.database import WorkbenchDatabase
 from tests.market_fake import configure_batches
 from tests.memory_uow import MemoryUnitOfWork
-
-
-def _workflow_schema(tx) -> None:
-    create_tables(tx)
-    source_store.create_tables(tx)
 
 
 def _build_workflow_setup(
@@ -54,7 +47,7 @@ def workflow_setup() -> Iterator[tuple[WorkflowService, UnitOfWork, Mock, Mock, 
     """
     提供纯内存 SQLite 工作单元和依赖替身，避免单元测试落盘；测试结束后关闭服务与连接。
     """
-    db = MemoryUnitOfWork(_workflow_schema, include_account_state=False)
+    db = MemoryUnitOfWork()
     bundle = _build_workflow_setup(db)
     try:
         yield bundle
@@ -70,7 +63,7 @@ def disk_workflow_setup(
     """
     仅用于验证重开持久化与恢复的独立磁盘数据库夹具。
     """
-    db = replace(WorkbenchDatabase.initialize(tmp_path / "db", _workflow_schema), synchronous="OFF")
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "db"), synchronous="OFF")
     service, _, sources, market, formulas, ledger, execution, clock = _build_workflow_setup(db)
     try:
         yield service, db, sources, market, formulas, ledger, execution, clock

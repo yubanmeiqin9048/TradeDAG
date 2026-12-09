@@ -16,7 +16,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app.host import _schema, open_workbench
+from app.host import open_workbench
 from app.plugin_api import (
     FRAMEWORK_VERSION,
     Bar,
@@ -433,7 +433,7 @@ def test_missing_or_failed_market_plugin_starts_workbench_and_rejects_reads_with
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context, control=control)
 
-    settings = Settings(replace(WorkbenchDatabase.initialize(live, _schema), synchronous="OFF"))
+    settings = Settings(replace(WorkbenchDatabase.initialize(live), synchronous="OFF"))
     settings.set_multiple_selection(SOURCES_CAPABILITY_ID, ("gushi",))
     settings.save_plugin_config("xiadan", {"path": str(tmp_path / "xiadan.exe"), "account_id": "test"})
     settings.set_single_selection(TERMINAL_CAPABILITY_ID, "xiadan")
@@ -512,7 +512,7 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
     alpha_cls = _make_market_plugin("market_alpha", price=Decimal("10.50"))
     beta_cls = _make_market_plugin("market_beta", price=Decimal("12.25"))
 
-    settings = Settings(replace(WorkbenchDatabase.initialize(live, _schema), synchronous="OFF"))
+    settings = Settings(replace(WorkbenchDatabase.initialize(live), synchronous="OFF"))
     settings.set_multiple_selection(SOURCES_CAPABILITY_ID, ("gushi",))
     settings.save_plugin_config("xiadan", {"path": str(tmp_path / "xiadan.exe"), "account_id": "test"})
     settings.set_single_selection(TERMINAL_CAPABILITY_ID, "xiadan")
@@ -655,7 +655,7 @@ def test_multi_capability_plugin_constructs_once_and_drains_in_flight_market_bef
         def close(self) -> None:
             events.append("close")
 
-    settings = Settings(replace(WorkbenchDatabase.initialize(live, _schema), synchronous="OFF"))
+    settings = Settings(replace(WorkbenchDatabase.initialize(live), synchronous="OFF"))
     settings.set_single_selection(TERMINAL_CAPABILITY_ID, "combo_tm")
     settings.set_single_selection(MARKET_CAPABILITY_ID, "combo_tm")
 

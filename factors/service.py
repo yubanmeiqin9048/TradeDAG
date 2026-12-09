@@ -19,10 +19,11 @@ from contracts.formulas import (
     References,
     SavedFormula,
 )
-from contracts.runtime import UnitOfWork
+from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from management.forms import Preset
+from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
+from storage.formulas import FormulaStore, install_formulas_tables
 
-from .builtin_formulas import BUILTIN_FORMULAS
 from .engine import evaluate, matches
 from .validation import dependencies, select, validate_definition, validate_parameters
 
@@ -36,21 +37,13 @@ def _affected_entries(refs: tuple[Reference, ...]) -> tuple[EntryImpact, ...]:
 
 def initialize_tables(tx: Connection) -> None:
     """
-    在新库的初始化事务内创建公式表并写入内置公式；不提交事务。
+    在新库的初始化事务内创建公式表并写入内置公式；委托给集中存储定义，不提交事务。
     """
-    tx.execute("CREATE TABLE formula_definition(id TEXT PRIMARY KEY, body BLOB NOT NULL)")
-    tx.execute("CREATE TABLE formula_snapshot(id TEXT PRIMARY KEY, run_id TEXT NOT NULL, body BLOB NOT NULL)")
-    tx.execute(
-        "CREATE TABLE formula_preset(formula_id TEXT REFERENCES formula_definition(id), id TEXT, body BLOB NOT NULL, PRIMARY KEY(formula_id,id))"
-    )
-    tx.executemany(
-        "INSERT INTO formula_definition VALUES(?,?)",
-        ((d.formula_id, DEFINITION.dump_json(d)) for d in BUILTIN_FORMULAS),
-    )
+    install_formulas_tables(tx)
 
 
-def _definition(tx: Connection, formula_id: str) -> Definition:
-    row = tx.execute("SELECT body FROM formula_definition WHERE id=?", (formula_id,)).fetchone()
+def _definition(tx: ReadTx, formula_id: str) -> Definition:
+    row = legacy_read_conn(tx).execute("SELECT body FROM formula_definition WHERE id=?", (formula_id,)).fetchone()
     if row is None:
         raise Rejected(Problem("not_found", "当前公式不存在", formula_id=formula_id))
     return DEFINITION.validate_json(row[0])
@@ -74,29 +67,32 @@ def _validate(definition: Definition, use: FormulaUse, context: Literal["candida
 
 class FormulaService:
     """
-    实现 Formulas；由装配方注入同库工作单元及已保存图的引用视图。
+    实现 Formulas；由装配方注入同库工作单元、类型化公式存储及已保存图的引用视图。
     """
 
     evaluate = staticmethod(evaluate)
     matches = staticmethod(matches)
 
-    def __init__(self, uow: UnitOfWork, references: References):
+    def __init__(self, uow: UnitOfWork, references: References, store: FormulaStore | None = None):
         self.uow = uow
         self.references_view = references
+        self.store = store if store is not None else FormulaStore()
 
-    def validate_use(self, tx: Connection, use: FormulaUse, context: Literal["candidate", "position"]) -> None:
+    def validate_use(self, tx: ReadTx, use: FormulaUse, context: Literal["candidate", "position"]) -> None:
         """
         加入图保存事务，按该时点的定义校验所选引用。
         """
         _validate(_definition(tx, use.formula_id), use, context)
 
-    def snapshot(self, tx: Connection, run_id: str, use: FormulaUse) -> FormulaSnapshot:
+    def snapshot(self, tx: WriteTx, run_id: str, use: FormulaUse) -> FormulaSnapshot:
         """
         加入轮次接纳事务，复制当时的定义、实际参数、输出与输入规范。
         """
         definition = _definition(tx, use.formula_id)
         snap = FormulaSnapshot(uuid4().hex, run_id, definition, use)
-        tx.execute("INSERT INTO formula_snapshot VALUES(?,?,?)", (snap.snapshot_id, run_id, SNAPSHOT.dump_json(snap)))
+        legacy_write_conn(tx).execute(
+            "INSERT INTO formula_snapshot VALUES(?,?,?)", (snap.snapshot_id, run_id, SNAPSHOT.dump_json(snap))
+        )
         return snap
 
     def dependencies(self, definition: Definition, use: FormulaUse) -> Dependencies:
@@ -110,7 +106,9 @@ class FormulaService:
         读取历史依据，不按当前定义重建。
         """
         with self.uow.read() as tx:
-            row = tx.execute("SELECT body FROM formula_snapshot WHERE id=?", (snapshot_id,)).fetchone()
+            row = (
+                legacy_read_conn(tx).execute("SELECT body FROM formula_snapshot WHERE id=?", (snapshot_id,)).fetchone()
+            )
             if not row:
                 raise Rejected(Problem("not_found", "轮次公式快照不存在"))
             return SNAPSHOT.validate_json(row[0])
@@ -159,7 +157,7 @@ class FormulaService:
                                 node_id=ref.node_id,
                             )
                         ) from exc
-            tx.execute(
+            legacy_write_conn(tx).execute(
                 "INSERT INTO formula_definition VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
                 (definition.formula_id, DEFINITION.dump_json(definition)),
             )
@@ -173,7 +171,9 @@ class FormulaService:
             _definition(tx, formula_id)
             return tuple(
                 Preset.model_validate_json(row[0])
-                for row in tx.execute("SELECT body FROM formula_preset WHERE formula_id=? ORDER BY id", (formula_id,))
+                for row in legacy_read_conn(tx).execute(
+                    "SELECT body FROM formula_preset WHERE formula_id=? ORDER BY id", (formula_id,)
+                )
             )
 
     def save_preset(self, preset: Preset) -> Preset:
@@ -184,7 +184,7 @@ class FormulaService:
             raise Rejected(Problem("invalid", "预设名称和身份不能为空", formula_id=preset.formula_id))
         with self.uow.write() as tx:
             validate_parameters(_definition(tx, preset.formula_id), preset.parameters)
-            tx.execute(
+            legacy_write_conn(tx).execute(
                 "INSERT INTO formula_preset VALUES(?,?,?) ON CONFLICT(formula_id,id) DO UPDATE SET body=excluded.body",
                 (preset.formula_id, preset.preset_id, preset.model_dump_json()),
             )
@@ -195,22 +195,23 @@ class FormulaService:
         删除并返回原预设；已删除时返回 not_found。
         """
         with self.uow.write() as tx:
-            row = tx.execute(
-                "DELETE FROM formula_preset WHERE formula_id=? AND id=? RETURNING body", (formula_id, preset_id)
-            ).fetchone()
+            row = (
+                legacy_write_conn(tx)
+                .execute(
+                    "DELETE FROM formula_preset WHERE formula_id=? AND id=? RETURNING body", (formula_id, preset_id)
+                )
+                .fetchone()
+            )
             if not row:
                 raise Rejected(Problem("not_found", "预设不存在", formula_id=formula_id))
             return Preset.model_validate_json(row[0])
 
     def list_formulas(self) -> tuple[Definition, ...]:
         """
-        读取全部当前定义，归档状态显式返回，不删除仍被引用的公式。
+        经类型化公式存储读取全部当前定义，归档状态显式返回，不删除仍被引用的公式。
         """
         with self.uow.read() as tx:
-            return tuple(
-                DEFINITION.validate_json(row[0])
-                for row in tx.execute("SELECT body FROM formula_definition ORDER BY id")
-            )
+            return self.store.list_definitions(tx)
 
     def references(self, formula_id: str) -> tuple[Reference, ...]:
         """
@@ -226,7 +227,9 @@ class FormulaService:
         """
         with self.uow.write() as tx:
             updated = replace(_definition(tx, formula_id), archived=True)
-            tx.execute("UPDATE formula_definition SET body=? WHERE id=?", (DEFINITION.dump_json(updated), formula_id))
+            legacy_write_conn(tx).execute(
+                "UPDATE formula_definition SET body=? WHERE id=?", (DEFINITION.dump_json(updated), formula_id)
+            )
             return updated
 
     def preview_impact(self, formula_id: str) -> tuple[EntryImpact, ...]:

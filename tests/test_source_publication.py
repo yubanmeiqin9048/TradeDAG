@@ -67,7 +67,7 @@ def names_for(*codes: str, label: str = "样本") -> dict[Security, str]:
 @pytest.fixture
 def setup():
     clock = Clock()
-    db = MemoryUnitOfWork(source_store.create_tables, include_account_state=False)
+    db = MemoryUnitOfWork()
     services = []
 
     def create(handler, *, plugin_id=PLUGIN_ID, context="ctx-default", catalog=STRATEGIES):
@@ -90,7 +90,7 @@ def setup():
 @pytest.fixture
 def disk_setup(tmp_path):
     clock = Clock()
-    db = replace(WorkbenchDatabase.initialize(tmp_path / "db", source_store.create_tables), synchronous="OFF")
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "db"), synchronous="OFF")
     services = []
 
     def create(handler, *, plugin_id=PLUGIN_ID, context="ctx-default", catalog=STRATEGIES, reopen=False):
@@ -475,7 +475,7 @@ def test_multi_source_service_separates_identical_strategies_records_plugin_id_a
 
     clock = Clock()
     clock.at = END
-    db = MemoryUnitOfWork(source_store.create_tables, include_account_state=False)
+    db = MemoryUnitOfWork()
     try:
         dup_catalog = (SourceStrategy("top10", "精选十股"),)
         reader_a = FakeSourceReader(
@@ -548,7 +548,7 @@ def test_strategy_catalog_failure_isolated_and_candidates_rejected(
         pytest.fail("目录读取失败后不应读取候选")
 
     clock = Clock()
-    db = MemoryUnitOfWork(source_store.create_tables, include_account_state=False)
+    db = MemoryUnitOfWork()
     multi = MultiSourceService(
         clock,
         db,
@@ -590,7 +590,7 @@ def test_source_reader_system_exit_completes_future_and_allows_prompt_close() ->
     ) -> SourceObservation:
         raise SystemExit("CANARY_SOURCE_SYSTEM_EXIT")
 
-    db = MemoryUnitOfWork(source_store.create_tables, include_account_state=False)
+    db = MemoryUnitOfWork()
     source = SourcePublicationService(clock, db, FakeSourceReader(exiting_read), plugin_id=PLUGIN_ID, context="test")
     closed = Event()
 

@@ -5,7 +5,6 @@
 import logging
 from dataclasses import replace
 from datetime import datetime
-from sqlite3 import Connection
 from threading import Event, RLock, Thread
 from typing import Literal
 
@@ -14,7 +13,7 @@ from contracts.data import MarketData, Sources
 from contracts.execution import Execution
 from contracts.formulas import Formulas, FormulaSnapshot
 from contracts.ledger import Ledger
-from contracts.runtime import UnitOfWork
+from contracts.runtime import UnitOfWork, WriteTx
 from contracts.workflows import (
     Entry,
     Graph,
@@ -30,6 +29,7 @@ from scheduler.graph import analyze, entry_scopes, uses
 from scheduler.runner import Round
 from scheduler.schedules import BEIJING, slot_on_day
 from scheduler.store import dump, identity, load, revision, run_by_id, workflow
+from storage._legacy_bridge import legacy_write_conn
 
 
 class WorkflowService(WorkflowCommands):
@@ -61,27 +61,32 @@ class WorkflowService(WorkflowCommands):
             if self._closed:
                 raise Rejected(Problem("paused", "调度器已关闭"))
             with self.uow.write() as tx:
-                prior = tx.execute(
-                    "SELECT data FROM wf_runs WHERE workflow=? AND entry=? AND trigger=?",
-                    (workflow_id, entry_id, trigger_id),
-                ).fetchone()
+                prior = (
+                    legacy_write_conn(tx)
+                    .execute(
+                        "SELECT data FROM wf_runs WHERE workflow=? AND entry=? AND trigger=?",
+                        (workflow_id, entry_id, trigger_id),
+                    )
+                    .fetchone()
+                )
                 if prior:
                     return load(Run, prior[0])
                 runner = self._admit_manual(tx, workflow(tx, workflow_id), entry_id, revision_id, trigger_id)
             self._start(runner)
             return runner.run
 
-    def _admit_manual(self, tx: Connection, w: Workflow, entry_id: str, revision_id: str, trigger_id: str) -> Round:
+    def _admit_manual(self, tx: WriteTx, w: Workflow, entry_id: str, revision_id: str, trigger_id: str) -> Round:
+        conn = legacy_write_conn(tx)
         workflow_id = w.workflow_id
         _expected(w, revision_id)
-        entry = tx.execute(
+        entry = conn.execute(
             "SELECT paused, authorized FROM wf_entries WHERE workflow=? AND entry=?", (workflow_id, entry_id)
         ).fetchone()
         if entry is None:
             raise Rejected(Problem("not_found", "未找到入口", workflow_id, entry_id=entry_id))
         if w.archived or w.paused or entry[0]:
             raise Rejected(Problem("paused", "工作流或入口已暂停或归档", workflow_id, entry_id=entry_id))
-        active = tx.execute(
+        active = conn.execute(
             "SELECT id FROM wf_runs WHERE workflow=? AND entry=? AND active=1", (workflow_id, entry_id)
         ).fetchone()
         if active:
@@ -98,7 +103,7 @@ class WorkflowService(WorkflowCommands):
 
     def _new_round(
         self,
-        tx: Connection,
+        tx: WriteTx,
         w: Workflow,
         entry_id: str,
         trigger_id: str,
@@ -107,6 +112,7 @@ class WorkflowService(WorkflowCommands):
         scheduled_at: datetime | None = None,
         accepted_at: datetime | None = None,
     ) -> Round:
+        conn = legacy_write_conn(tx)
         workflow_id, revision_id = w.workflow_id, w.revision_id
         g = revision(tx, workflow_id, revision_id).graph
         entry, steps = entry_scopes(g, analyze(g))[entry_id]
@@ -130,7 +136,7 @@ class WorkflowService(WorkflowCommands):
         )
         snapshots: dict[str, FormulaSnapshot] = {}
         states: dict[str, NodeResult] = {}
-        tx.execute(
+        conn.execute(
             "INSERT INTO wf_runs VALUES (?,?,?,?,?,?,?,?)",
             (
                 rid,
@@ -153,7 +159,7 @@ class WorkflowService(WorkflowCommands):
             n = s.node.node_id
             state = NodeResult(identity(), rid, n, "waiting", 0, r.deadline, (), tuple(dict.fromkeys(keys)), None)
             states[n] = state
-            tx.execute("INSERT INTO wf_results VALUES (?,?,?,?)", (state.result_id, rid, n, dump(state)))
+            conn.execute("INSERT INTO wf_results VALUES (?,?,?,?)", (state.result_id, rid, n, dump(state)))
         return Round(self, r, steps, snapshots, states, Event())
 
     def _drive(self, runner: Round) -> None:
@@ -213,14 +219,15 @@ class WorkflowService(WorkflowCommands):
                 return
             pending: list[Round] = []
             with self.uow.write() as tx:
-                for (data,) in tx.execute("SELECT data FROM wf_runs WHERE active=1").fetchall():
+                conn = legacy_write_conn(tx)
+                for (data,) in conn.execute("SELECT data FROM wf_runs WHERE active=1").fetchall():
                     r = load(Run, data)
                     if now >= r.deadline:
                         self._end(tx, r, "timed_out")
                         if r.run_id in self._workers:
                             self._workers[r.run_id][1].request_stop()
 
-                rows = tx.execute(
+                rows = conn.execute(
                     "SELECT e.workflow,e.entry,e.config,e.authorized,w.data FROM wf_entries e "
                     "JOIN wf_workflows w ON w.id=e.workflow WHERE e.paused=0 "
                     "AND json_extract(e.config,'$.schedule.mode')!='manual' AND json_extract(w.data,'$.paused')=0 "
@@ -235,8 +242,9 @@ class WorkflowService(WorkflowCommands):
                 self._start(runner)
 
     def _scheduled_round(
-        self, tx: Connection, wid: str, eid: str, config: str, authorized: bool, data: str, at: datetime
+        self, tx: WriteTx, wid: str, eid: str, config: str, authorized: bool, data: str, at: datetime
     ) -> Round | None:
+        conn = legacy_write_conn(tx)
         if slot_on_day(load(TriggerNode, config).schedule, at) != at:
             return None
         day = self.market.trading_day(at.date())
@@ -244,10 +252,12 @@ class WorkflowService(WorkflowCommands):
         if day == "closed":
             return None
         slot = (wid, eid, at.isoformat())
-        if tx.execute("SELECT 1 FROM wf_schedule_checks WHERE workflow=? AND entry=? AND scheduled=?", slot).fetchone():
+        if conn.execute(
+            "SELECT 1 FROM wf_schedule_checks WHERE workflow=? AND entry=? AND scheduled=?", slot
+        ).fetchone():
             return None
         w = load(Workflow, data)
-        active = tx.execute("SELECT id FROM wf_runs WHERE workflow=? AND entry=? AND active=1", (wid, eid)).fetchone()
+        active = conn.execute("SELECT id FROM wf_runs WHERE workflow=? AND entry=? AND active=1", (wid, eid)).fetchone()
         if actual.astimezone(BEIJING).replace(microsecond=0) != at:
             skip = ScheduleSkip(w.revision_id, at, actual, "check_elapsed", None)
         elif day == "unknown":
@@ -256,18 +266,17 @@ class WorkflowService(WorkflowCommands):
             skip = ScheduleSkip(w.revision_id, at, actual, "busy", active[0])
         else:
             # 固定公式和修订按保存校验不会失败；仍局部撤回整轮，避免连累同秒其他入口。
-            tx.execute("SAVEPOINT entry_admission")
             try:
-                runner = self._new_round(tx, w, eid, identity(), bool(authorized), scheduled_at=at, accepted_at=actual)
+                with tx.savepoint("entry_admission"):
+                    runner = self._new_round(
+                        tx, w, eid, identity(), bool(authorized), scheduled_at=at, accepted_at=actual
+                    )
             except Rejected as exc:
-                tx.execute("ROLLBACK TO entry_admission")
-                tx.execute("RELEASE entry_admission")
                 logging.getLogger(__name__).warning("自动轮次接纳失败：%s %s %s", wid, eid, exc.problem.code)
                 return None
-            tx.execute("RELEASE entry_admission")
-            tx.execute("INSERT INTO wf_schedule_checks VALUES (?,?,?,0,?)", (*slot, dump(runner.run.run_id)))
+            conn.execute("INSERT INTO wf_schedule_checks VALUES (?,?,?,0,?)", (*slot, dump(runner.run.run_id)))
             return runner
-        tx.execute("INSERT INTO wf_schedule_checks VALUES (?,?,?,1,?)", (*slot, dump(skip)))
+        conn.execute("INSERT INTO wf_schedule_checks VALUES (?,?,?,1,?)", (*slot, dump(skip)))
         return None
 
     def recover(self) -> None:
@@ -275,15 +284,16 @@ class WorkflowService(WorkflowCommands):
         重启只恢复未来调度，重启所在整秒不补查；原单另由执行方核对。
         """
         with self._lock, self.uow.write() as tx:
-            for (data,) in tx.execute("SELECT data FROM wf_workflows").fetchall():
+            conn = legacy_write_conn(tx)
+            for (data,) in conn.execute("SELECT data FROM wf_workflows").fetchall():
                 w = load(Workflow, data)
                 self._interrupt(tx, w.workflow_id)
                 self.execution.invalidate_unsent(tx, w.workflow_id, "重启")
-                tx.execute(
+                conn.execute(
                     "UPDATE wf_workflows SET data=? WHERE id=?", (dump(replace(w, authorized=False)), w.workflow_id)
                 )
-            tx.execute("UPDATE wf_entries SET authorized=0")
-            tx.execute("UPDATE wf_runs SET permitted=0")
+            conn.execute("UPDATE wf_entries SET authorized=0")
+            conn.execute("UPDATE wf_runs SET permitted=0")
             self._last_tick = self.clock.now().astimezone(BEIJING).replace(microsecond=0)
 
     def close(self) -> None:

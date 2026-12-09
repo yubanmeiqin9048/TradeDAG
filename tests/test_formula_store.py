@@ -1,13 +1,14 @@
 from dataclasses import replace
-from sqlite3 import Connection
 
 import pytest
 
 from contracts.common import Rejected
 from contracts.data import InputSpec
 from contracts.formulas import FormulaUse, Output, Reference
-from factors import FormulaService, initialize_tables
+from contracts.runtime import ReadTx
+from factors import FormulaService
 from factors.builtin_formulas import BUILTIN_FORMULAS
+from storage.account_state import resource_revision
 from storage.database import WorkbenchDatabase
 from tests.market_fake import configure_batches
 from tests.memory_uow import MemoryUnitOfWork
@@ -18,14 +19,14 @@ BREAKOUT = next(d for d in BUILTIN_FORMULAS if d.formula_id == "builtin-volume-b
 class ReferencesView:
     saved: tuple[Reference, ...] = ()
 
-    def references(self, tx: Connection, formula_id: str) -> tuple[Reference, ...]:
-        assert tx.in_transaction
+    def references(self, tx: ReadTx, formula_id: str) -> tuple[Reference, ...]:
+        assert resource_revision(tx) >= 0
         return tuple(r for r in self.saved if r.use.formula_id == formula_id)
 
 
 @pytest.fixture
 def library():
-    uow = MemoryUnitOfWork(initialize_tables, include_account_state=False)
+    uow = MemoryUnitOfWork()
     try:
         yield FormulaService(uow, ReferencesView())
     finally:
@@ -34,7 +35,7 @@ def library():
 
 @pytest.fixture
 def disk_library(tmp_path):
-    uow = replace(WorkbenchDatabase.initialize(tmp_path / "workbench", initialize_tables), synchronous="OFF")
+    uow = replace(WorkbenchDatabase.initialize(tmp_path / "workbench"), synchronous="OFF")
     return FormulaService(uow, ReferencesView())
 
 

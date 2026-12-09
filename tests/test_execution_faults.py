@@ -18,6 +18,7 @@ from contracts.execution import Batch, Fill, OrderEvidence, PlanCancellationConf
 from contracts.workflows import Pricing, TradeRule
 from execution_rules import WorkbenchExecution
 from execution_rules.rules import phase_end, price_at
+from storage._legacy_bridge import legacy_read_conn
 from tests.test_execution import Clock, Market, Scene
 
 
@@ -62,7 +63,7 @@ def test_unconfirmed_commit_never_calls_terminal(tmp_path: Path, mode):
         assert (o.send_state, o.reconciliation) == ("possibly_sent", "needs_evidence")
         assert s.execution.confirm_plan(p.plan_id) == o
     with s.db.read() as tx:
-        assert tx.execute("SELECT count(*) FROM ledger_events").fetchone() == (int(mode == "after"),)
+        assert legacy_read_conn(tx).execute("SELECT count(*) FROM ledger_events").fetchone() == (int(mode == "after"),)
     assert not s.terminal.sent
 
 

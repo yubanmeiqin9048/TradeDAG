@@ -17,6 +17,7 @@ from contracts.common import Problem, Rejected
 from management.forms import Backup, BackupEntry, Restored
 from storage.database import BACKUP_FORMAT, CONFIG_NAME, DATABASE_NAME, WorkbenchDatabase
 from storage.settings import Settings
+from storage.tx import _read_conn
 
 FILES = (CONFIG_NAME, DATABASE_NAME)
 SQLITE_SIDECARS = (f"{DATABASE_NAME}-wal", f"{DATABASE_NAME}-shm", f"{DATABASE_NAME}-journal")
@@ -55,10 +56,11 @@ class Backups:
             candidate = WorkbenchDatabase.open(folder)
             Settings(candidate)
             with candidate.read() as tx:
+                conn = _read_conn(tx)
                 if (
                     candidate.store_id != self.db.store_id
-                    or tx.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
-                    or tx.execute("PRAGMA foreign_key_check").fetchone()
+                    or conn.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
+                    or conn.execute("PRAGMA foreign_key_check").fetchone()
                 ):
                     raise ValueError
         except (ValueError, OSError, sqlite3.DatabaseError) as exc:
@@ -76,7 +78,7 @@ class Backups:
                 copy = Path(stage) / "snapshot"
                 copy.mkdir()
                 with self.db.read() as source, closing(sqlite3.connect(copy / DATABASE_NAME)) as target:
-                    source.backup(target)
+                    _read_conn(source).backup(target)
                     shutil.copyfile(self.db.directory / CONFIG_NAME, copy / CONFIG_NAME)
                 manifest = {
                     "backup_id": identity,

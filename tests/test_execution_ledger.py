@@ -13,7 +13,7 @@ from contracts.common import Rejected, Side
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import AccountHolding, FeeRule, UnitConfig
 from execution_rules import WorkbenchExecution
-from execution_rules.store import EVIDENCE, FILLS
+from execution_rules.store import EVIDENCE, FILLS, ORDERS
 from management.forms import AllocateLot, Allocation
 from portfolio import WorkbenchLedger
 from tests.test_execution import Scene
@@ -80,7 +80,7 @@ def test_final_amount_constrains_partial_details_across_reports(
     def state():
         with scene.db.read() as tx:
             return (
-                execution.get_order(order.order_id),
+                ORDERS.get(tx, order.order_id),
                 ledger.get_unit(tx, unit.unit_id),
                 ledger.lots(tx, ()),
                 ledger.positions(tx, ()),

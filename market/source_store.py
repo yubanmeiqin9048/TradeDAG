@@ -9,6 +9,8 @@ from sqlite3 import Connection
 from pydantic import TypeAdapter
 
 from contracts.common import Problem
+from contracts.runtime import ReadTx, WriteTx
+from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
 
 from .source_reader import ObservedMember
 
@@ -44,30 +46,34 @@ def create_tables(tx: Connection) -> None:
     )
 
 
-def read(tx: Connection, key: PublicationKey) -> Publication | None:
+def read(tx: ReadTx, key: PublicationKey) -> Publication | None:
     """
     按 `(plugin_id, context, trading_date, strategy)` 读取发布进度；缺失表示尚未观测。
 
-    :param tx: 当前只读或写事务连接。
+    :param tx: 当前只读或写事务句柄。
     :param key: `(plugin_id, 配置摘要, 交易日 ISO, 策略标识)` 四元组。
     :return: 已保存的发布进度，或 None。
     """
-    row = tx.execute(
-        "SELECT data FROM source_publications WHERE plugin_id=? AND context=? AND trading_date=? AND strategy=?",
-        key,
-    ).fetchone()
+    row = (
+        legacy_read_conn(tx)
+        .execute(
+            "SELECT data FROM source_publications WHERE plugin_id=? AND context=? AND trading_date=? AND strategy=?",
+            key,
+        )
+        .fetchone()
+    )
     return _PUBLICATION.validate_json(row[0]) if row else None
 
 
-def save(tx: Connection, key: PublicationKey, value: Publication) -> None:
+def save(tx: WriteTx, key: PublicationKey, value: Publication) -> None:
     """
     在调用方短事务中保存完整发布进度，不提交、不接触其他业务线表。
 
-    :param tx: 当前写事务连接。
+    :param tx: 当前写事务句柄。
     :param key: `(plugin_id, 配置摘要, 交易日 ISO, 策略标识)` 四元组。
     :param value: 待保存的发布进度对象。
     """
-    tx.execute(
+    legacy_write_conn(tx).execute(
         "INSERT INTO source_publications VALUES (?,?,?,?,?) "
         "ON CONFLICT(plugin_id,context,trading_date,strategy) DO UPDATE SET data=excluded.data",
         (*key, _PUBLICATION.dump_json(value).decode("utf-8")),

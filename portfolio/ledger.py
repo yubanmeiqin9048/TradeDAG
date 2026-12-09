@@ -7,7 +7,6 @@ from collections import Counter, defaultdict
 from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
-from sqlite3 import Connection
 from uuid import uuid4
 
 from pydantic import TypeAdapter
@@ -33,8 +32,9 @@ from contracts.ledger import (
     difference_blocker,
     submission_blockers,
 )
-from contracts.runtime import UnitOfWork
+from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from management.forms import Allocation, AllocationView, Unassigned
+from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
 from storage.account_state import resource_revision
 
 from .book import BEIJING, ZERO
@@ -64,23 +64,24 @@ class WorkbenchLedger(ExternalSettlement):
         market: MarketData,
         clock: Clock,
         *,
-        unit_references: Callable[[Connection, str], tuple[str, ...]] | None = None,
+        unit_references: Callable[[ReadTx, str], tuple[str, ...]] | None = None,
     ) -> None:
         self.uow = uow
         self.market = market
         self.clock = clock
         self.unit_references = unit_references
         self.reconcile_account: Callable[[], AccountReconciliation] | None = None
-        self.require_account_allocation: Callable[[Connection, AccountReconciliation], None] | None = None
+        self.require_account_allocation: Callable[[ReadTx, AccountReconciliation], None] | None = None
 
-    def units(self, tx: Connection, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
+    def units(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
         """
         按稳定顺序返回单元；空筛选表示账户内全部单元。
         """
+        conn = legacy_read_conn(tx)
         holdings = defaultdict(set)
         reserved = defaultdict(lambda: ZERO)
         blockers: defaultdict[str, list[UnitBlocker]] = defaultdict(list)
-        for uid, code, market, security_code in tx.execute(
+        for uid, code, market, security_code in conn.execute(
             "SELECT unit_id,reason_code,market,security_code FROM wb_difference ORDER BY reason_code,market,security_code"
         ):
             blockers[uid].append(difference_blocker(code, Security(market, security_code) if market else None))
@@ -100,11 +101,13 @@ class WorkbenchLedger(ExternalSettlement):
                 len(holdings[uid]),
                 tuple(blockers[uid]),
             )
-            for uid, config, archived, cash in tx.execute("SELECT id,config,archived,cash FROM wb_unit ORDER BY rowid")
+            for uid, config, archived, cash in conn.execute(
+                "SELECT id,config,archived,cash FROM wb_unit ORDER BY rowid"
+            )
             if not unit_ids or uid in unit_ids
         )
 
-    def get_unit(self, tx: Connection, unit_id: str) -> Unit:
+    def get_unit(self, tx: ReadTx, unit_id: str) -> Unit:
         """
         读取单个稳定身份，不把未知单元作为空单元。
         """
@@ -120,7 +123,7 @@ class WorkbenchLedger(ExternalSettlement):
         _check_config(config)
         with self.uow.write() as tx:
             uid = uuid4().hex
-            tx.execute("INSERT INTO wb_unit VALUES(?,?,0,'0')", (uid, _json(config)))
+            legacy_write_conn(tx).execute("INSERT INTO wb_unit VALUES(?,?,0,'0')", (uid, _json(config)))
             return self.get_unit(tx, uid)
 
     def edit_unit(self, unit_id: str, config: UnitConfig) -> Unit:
@@ -132,7 +135,7 @@ class WorkbenchLedger(ExternalSettlement):
             unit = self.get_unit(tx, unit_id)
             if unit.archived or config.max_holdings < unit.occupied_holding_quota:
                 raise Rejected(Problem("blocked", "单元已归档或名额小于已有占用"))
-            tx.execute("UPDATE wb_unit SET config=? WHERE id=?", (_json(config), unit_id))
+            legacy_write_conn(tx).execute("UPDATE wb_unit SET config=? WHERE id=?", (_json(config), unit_id))
             return self.get_unit(tx, unit_id)
 
     def archive_unit(self, unit_id: str) -> Unit:
@@ -148,7 +151,7 @@ class WorkbenchLedger(ExternalSettlement):
                 reasons.extend(self.unit_references(tx, unit_id))
             if reasons:
                 raise Rejected(Problem("blocked", "不能归档：" + "；".join(reasons)))
-            tx.execute("UPDATE wb_unit SET archived=1 WHERE id=?", (unit_id,))
+            legacy_write_conn(tx).execute("UPDATE wb_unit SET archived=1 WHERE id=?", (unit_id,))
             return self.get_unit(tx, unit_id)
 
     def return_unit_cash(self, unit_id: str, amount: Decimal) -> Unit:
@@ -165,20 +168,21 @@ class WorkbenchLedger(ExternalSettlement):
         if amount % CENT:
             raise Rejected(Problem("invalid", "转回金额须精确到分"))
         with self.uow.write() as tx:
+            conn = legacy_write_conn(tx)
             unit = self.get_unit(tx, unit_id)
             if unit.archived:
                 raise Rejected(Problem("blocked", "单元已归档"))
             unreserved = max(ZERO, unit.cash - unit.reserved_cash)
             if amount > unreserved:
                 raise Rejected(Problem("insufficient_assets", "转回金额不能超过单元未预占现金"))
-            tx.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(unit.cash - amount), unit.unit_id))
-            external = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
+            conn.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(unit.cash - amount), unit.unit_id))
+            external = conn.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
             if external is not None:
-                tx.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(Decimal(external[0]) + amount),))
-            tx.execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
+                conn.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(Decimal(external[0]) + amount),))
+            conn.execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
             return self.get_unit(tx, unit_id)
 
-    def _assets(self, tx: Connection, account: AccountSnapshot) -> tuple[Unassigned, dict[str, list[UnitBlocker]]]:
+    def _assets(self, tx: ReadTx, account: AccountSnapshot) -> tuple[Unassigned, dict[str, list[UnitBlocker]]]:
         cash, sellable = self._resources(tx, account)
         units = self.units(tx, ())
         owned_cash = sum((u.cash for u in units), ZERO)
@@ -218,9 +222,10 @@ class WorkbenchLedger(ExternalSettlement):
         ), differences
 
     @staticmethod
-    def _store_differences(tx: Connection, differences: dict[str, list[UnitBlocker]]) -> None:
-        tx.execute("DELETE FROM wb_difference")
-        tx.executemany(
+    def _store_differences(tx: WriteTx, differences: dict[str, list[UnitBlocker]]) -> None:
+        conn = legacy_write_conn(tx)
+        conn.execute("DELETE FROM wb_difference")
+        conn.executemany(
             "INSERT OR IGNORE INTO wb_difference VALUES(?,?,?,?)",
             (
                 (uid, b.code, b.security.market if b.security else "", b.security.code if b.security else "")
@@ -229,21 +234,22 @@ class WorkbenchLedger(ExternalSettlement):
             ),
         )
 
-    def save_reconciled_account(self, tx: Connection, snapshot: AccountSnapshot) -> None:
+    def save_reconciled_account(self, tx: WriteTx, snapshot: AccountSnapshot) -> None:
         """
         在核对事务内保存实测快照和最新账本差异。
         """
+        conn = legacy_write_conn(tx)
         if snapshot.resource_revision != resource_revision(tx):
             raise Rejected(Problem("busy", "账户证据之后有资源变化，请重新读取"))
         _, differences = self._assets(tx, snapshot)
-        latest = tx.execute("SELECT snapshot FROM wb_account ORDER BY rowid DESC LIMIT 1").fetchone()
+        latest = conn.execute("SELECT snapshot FROM wb_account ORDER BY rowid DESC LIMIT 1").fetchone()
         if latest and TypeAdapter(AccountSnapshot).validate_json(latest[0]).received_at > snapshot.received_at:
             raise Rejected(Problem("busy", "账户证据早于已核对的快照，请重新读取"))
-        row = tx.execute("SELECT snapshot FROM wb_account WHERE id=?", (snapshot.account_snapshot_id,)).fetchone()
+        row = conn.execute("SELECT snapshot FROM wb_account WHERE id=?", (snapshot.account_snapshot_id,)).fetchone()
         if row and TypeAdapter(AccountSnapshot).validate_json(row[0]) != snapshot:
             raise Rejected(Problem("insufficient_evidence", "同一账户快照身份出现不同事实"))
         if not row:
-            tx.execute("INSERT INTO wb_account VALUES(?,?)", (snapshot.account_snapshot_id, _json(snapshot)))
+            conn.execute("INSERT INTO wb_account VALUES(?,?)", (snapshot.account_snapshot_id, _json(snapshot)))
         self._store_differences(tx, differences)
 
     def latest_account(self) -> AccountSnapshot:
@@ -256,11 +262,11 @@ class WorkbenchLedger(ExternalSettlement):
             raise Rejected(Problem("read_failed", "尚无账户快照，请主动刷新"))
         return account
 
-    def _latest_account(self, tx: Connection) -> AccountSnapshot | None:
-        row = tx.execute("SELECT snapshot FROM wb_account ORDER BY rowid DESC LIMIT 1").fetchone()
+    def _latest_account(self, tx: ReadTx) -> AccountSnapshot | None:
+        row = legacy_read_conn(tx).execute("SELECT snapshot FROM wb_account ORDER BY rowid DESC LIMIT 1").fetchone()
         return TypeAdapter(AccountSnapshot).validate_json(row[0]) if row else None
 
-    def plan_resources(self, tx: Connection, plan: Plan) -> PlanResources:
+    def plan_resources(self, tx: ReadTx, plan: Plan) -> PlanResources:
         """
         返回固定计划金额及当前单元和账户可用资源，注明推算依据和影响该计划的证据范围。
         """
@@ -298,30 +304,31 @@ class WorkbenchLedger(ExternalSettlement):
         with self.uow.read() as tx:
             return self._latest_reconciliation(tx)
 
-    def _latest_reconciliation(self, tx: Connection) -> AccountReconciliation | None:
-        row = tx.execute("SELECT result FROM wb_reconciliation WHERE id=1").fetchone()
+    def _latest_reconciliation(self, tx: ReadTx) -> AccountReconciliation | None:
+        row = legacy_read_conn(tx).execute("SELECT result FROM wb_reconciliation WHERE id=1").fetchone()
         return TypeAdapter(AccountReconciliation).validate_json(row[0]) if row else None
 
-    def account_resources(self, tx: Connection) -> AccountResources:
+    def account_resources(self, tx: ReadTx) -> AccountResources:
         """
         在同一只读事务内从最近核对基准和本地预占推算账户资源。
         """
         return self._project_resources(tx, saved_basis=False)
 
-    def _latest_cash_sync(self, tx: Connection) -> CashSync | None:
-        row = tx.execute("SELECT body FROM wb_cash_sync ORDER BY id DESC LIMIT 1").fetchone()
+    def _latest_cash_sync(self, tx: ReadTx) -> CashSync | None:
+        row = legacy_read_conn(tx).execute("SELECT body FROM wb_cash_sync ORDER BY id DESC LIMIT 1").fetchone()
         return TypeAdapter(CashSync).validate_json(row[0]) if row else None
 
     def _project_resources(
-        self, tx: Connection, *, saved_basis: bool, exclude_order_id: str | None = None
+        self, tx: ReadTx, *, saved_basis: bool, exclude_order_id: str | None = None
     ) -> AccountResources:
-        row = tx.execute(
+        conn = legacy_read_conn(tx)
+        row = conn.execute(
             """SELECT body,snapshot,cash,holdings,reservations
                FROM wb_account_baseline JOIN wb_account ON wb_account.id=snapshot_id"""
         ).fetchone()
         issues = tuple(
             AccountResourceIssue(scope, Security(market, code) if scope == "security" else None, reason)
-            for scope, market, code, reason in tx.execute(
+            for scope, market, code, reason in conn.execute(
                 "SELECT scope,market,code,reason FROM wb_collection_blocker ORDER BY scope,market,code"
             )
         )
@@ -401,17 +408,18 @@ class WorkbenchLedger(ExternalSettlement):
                 projected[security] = ProjectedAccountHolding(security, shares, min(shares, max(0, sellable)))
         return (None if available is None else max(ZERO, available)), projected
 
-    def _account_book(self, tx: Connection, day: date) -> tuple[Decimal, dict[Security, AccountHolding]]:
+    def _account_book(self, tx: ReadTx, day: date) -> tuple[Decimal, dict[Security, AccountHolding]]:
+        conn = legacy_read_conn(tx)
         cash = sum(
             (
                 Decimal(row[0])
-                for row in tx.execute("SELECT cash FROM wb_unit UNION ALL SELECT cash FROM wb_external_cash")
+                for row in conn.execute("SELECT cash FROM wb_unit UNION ALL SELECT cash FROM wb_external_cash")
             ),
             ZERO,
         )
         shares: Counter[Security] = Counter()
         sellable: Counter[Security] = Counter()
-        for market, code, bought, quantity in tx.execute(
+        for market, code, bought, quantity in conn.execute(
             "SELECT market,code,bought,shares FROM wb_lot WHERE shares>0 UNION ALL "
             "SELECT market,code,bought,shares FROM wb_external_lot WHERE shares>0"
         ):
@@ -421,39 +429,41 @@ class WorkbenchLedger(ExternalSettlement):
                 sellable[security] += quantity
         return cash, {s: AccountHolding(s, total, sellable[s]) for s, total in shares.items()}
 
-    def save_account_baseline(self, tx: Connection, baseline: AccountBaseline) -> None:
+    def save_account_baseline(self, tx: WriteTx, baseline: AccountBaseline) -> None:
         """
         与本轮已覆盖活动、实测快照及最新账本一并提交推算基准。
         """
         # 固定本轮已包含的账本余额和未终结原单；后续累计差额由幂等账本求得，与成交到达顺序无关。
         cash, holdings = self._account_book(tx, baseline.covered_through)
         active = tuple(r for r in self.reservations(tx, ()) if r.status == "active")
-        tx.execute(
+        legacy_write_conn(tx).execute(
             """INSERT INTO wb_account_baseline VALUES(1,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                body=excluded.body,snapshot_id=excluded.snapshot_id,cash=excluded.cash,
                holdings=excluded.holdings,reservations=excluded.reservations""",
             (_json(baseline), baseline.account_snapshot_id, str(cash), _json(tuple(holdings.values())), _json(active)),
         )
 
-    def basis_matches(self, tx: Connection, snapshot_id: str) -> bool:
+    def basis_matches(self, tx: ReadTx, snapshot_id: str) -> bool:
         """
         在调用方事务内核验指定实测快照仍对应当前推算基准。
         """
-        return tx.execute("SELECT snapshot_id FROM wb_account_baseline WHERE id=1").fetchone() == (snapshot_id,)
+        return legacy_read_conn(tx).execute("SELECT snapshot_id FROM wb_account_baseline WHERE id=1").fetchone() == (
+            snapshot_id,
+        )
 
-    def cash_shortfall(self, tx: Connection, account: AccountSnapshot) -> tuple[Decimal, Decimal] | None:
+    def cash_shortfall(self, tx: ReadTx, account: AccountSnapshot) -> tuple[Decimal, Decimal] | None:
         """
         检查实测总现金是否少于已归属单元现金合计；存在亏空时返回 (实测总现金, 已归属单元现金合计)。
         """
         if account.available_cash is None or account.frozen_cash is None:
             return None
         measured_total = account.available_cash + account.frozen_cash
-        owned_cash = sum((Decimal(row[0]) for row in tx.execute("SELECT cash FROM wb_unit")), ZERO)
+        owned_cash = sum((Decimal(row[0]) for row in legacy_read_conn(tx).execute("SELECT cash FROM wb_unit")), ZERO)
         return (measured_total, owned_cash) if measured_total < owned_cash else None
 
     def sync_unassigned_cash(
         self,
-        tx: Connection,
+        tx: WriteTx,
         account: AccountSnapshot,
         synced_at: datetime,
         *,
@@ -464,7 +474,7 @@ class WorkbenchLedger(ExternalSettlement):
         """
         以实测总现金同步未分配现金，不修改任何交易单元现金；实测少于已归属单元现金合计或尚未建基准时返回空。
 
-        :param tx: 调用方核对写事务连接。
+        :param tx: 调用方核对写事务句柄。
         :param account: 已核验可用与冻结金额的账户快照。
         :param synced_at: 本次同步完成时间。
         :param previous_unassigned: 存在本轮人工成交预同步时传入同步前的未分配现金。
@@ -474,11 +484,12 @@ class WorkbenchLedger(ExternalSettlement):
         """
         if account.available_cash is None or account.frozen_cash is None:
             return None
-        row = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
+        conn = legacy_write_conn(tx)
+        row = conn.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
         if row is None:
             return None
         measured_total = account.available_cash + account.frozen_cash
-        owned_cash = sum((Decimal(r[0]) for r in tx.execute("SELECT cash FROM wb_unit")), ZERO)
+        owned_cash = sum((Decimal(r[0]) for r in conn.execute("SELECT cash FROM wb_unit")), ZERO)
         if measured_total < owned_cash:
             return None
         current_unassigned = Decimal(row[0])
@@ -486,14 +497,14 @@ class WorkbenchLedger(ExternalSettlement):
         prev = current_unassigned if previous_unassigned is None else previous_unassigned
         delta = (new_unassigned - current_unassigned) if delta_override is None else delta_override
         if new_unassigned != current_unassigned:
-            tx.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(new_unassigned),))
-            tx.execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
+            conn.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(new_unassigned),))
+            conn.execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
         sync = CashSync(prev, measured_total, new_unassigned, delta, account.account_snapshot_id, synced_at)
         if record_zero or delta != ZERO:
-            tx.execute("INSERT INTO wb_cash_sync(body) VALUES(?)", (_json(sync),))
+            conn.execute("INSERT INTO wb_cash_sync(body) VALUES(?)", (_json(sync),))
         return sync
 
-    def account_totals_match(self, tx: Connection, account: AccountSnapshot) -> tuple[bool, set[Security]]:
+    def account_totals_match(self, tx: ReadTx, account: AccountSnapshot) -> tuple[bool, set[Security]]:
         """
         核对实测总现金是否覆盖已归属单元现金合计，以及持仓总股数是否与成交账本逐股相等。
         调用方按独立读取状态决定是否使用对应结果；可卖量使用实测值。
@@ -512,7 +523,7 @@ class WorkbenchLedger(ExternalSettlement):
             if expected.get(security, 0) != actual.get(security, 0)
         }
 
-    def unconfirmed_holdings(self, tx: Connection, account: AccountSnapshot) -> set[Security]:
+    def unconfirmed_holdings(self, tx: ReadTx, account: AccountSnapshot) -> set[Security]:
         """
         全量归属无法提交时，找出新持仓总量不符或可卖量低于当前推算的证券。
         比较可卖量时统一扣除本地仍在途的预占。
@@ -543,7 +554,7 @@ class WorkbenchLedger(ExternalSettlement):
         with self.uow.read() as tx:
             return self._saved_unassigned(tx)
 
-    def _saved_unassigned(self, tx: Connection) -> Unassigned:
+    def _saved_unassigned(self, tx: ReadTx) -> Unassigned:
         account = self._project_resources(tx, saved_basis=True)
         if account.baseline is None:
             snapshot = self._latest_account(tx)
@@ -579,7 +590,7 @@ class WorkbenchLedger(ExternalSettlement):
             differences=tuple(sorted(differences)),
         )
 
-    def _check_allocation(self, tx: Connection, assets: Unassigned, request: Allocation, *, day: date) -> None:
+    def _check_allocation(self, tx: ReadTx, assets: Unassigned, request: Allocation, *, day: date) -> None:
         unit = self.get_unit(tx, request.unit_id)
         if unit.archived:
             raise Rejected(Problem("blocked", "单元已归档"))
@@ -639,18 +650,22 @@ class WorkbenchLedger(ExternalSettlement):
                 snapshot_received_at=assets.snapshot_received_at,
                 status="preview",
             )
-            tx.execute(
+            legacy_write_conn(tx).execute(
                 "INSERT INTO wb_allocation VALUES(?,?,?,NULL)",
                 (result.allocation_id, allocation.model_dump_json(), result.status),
             )
             return result
 
-    def _allocation(self, tx: Connection, aid: str) -> AllocationView:
-        row = tx.execute(
-            "SELECT body,status,snapshot FROM wb_allocation JOIN wb_account "
-            "ON wb_account.id=json_extract(wb_allocation.body,'$.account_snapshot_id') WHERE wb_allocation.id=?",
-            (aid,),
-        ).fetchone()
+    def _allocation(self, tx: ReadTx, aid: str) -> AllocationView:
+        row = (
+            legacy_read_conn(tx)
+            .execute(
+                "SELECT body,status,snapshot FROM wb_allocation JOIN wb_account "
+                "ON wb_account.id=json_extract(wb_allocation.body,'$.account_snapshot_id') WHERE wb_allocation.id=?",
+                (aid,),
+            )
+            .fetchone()
+        )
         if not row:
             raise Rejected(Problem("not_found", "找不到归属预览"))
         return AllocationView(
@@ -672,6 +687,7 @@ class WorkbenchLedger(ExternalSettlement):
             raise Rejected(Problem("unsupported", "工作台未装配完整账户核对"))
         result = self.reconcile_account()
         with self.uow.write() as tx:
+            conn = legacy_write_conn(tx)
             view = self._allocation(tx, allocation_id)
             if view.status == "confirmed":
                 return view
@@ -682,9 +698,9 @@ class WorkbenchLedger(ExternalSettlement):
             request = view.allocation
             self._check_allocation(tx, self._saved_unassigned(tx), request, day=today)
             unit = self.get_unit(tx, request.unit_id)
-            tx.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(unit.cash + request.cash), unit.unit_id))
+            conn.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(unit.cash + request.cash), unit.unit_id))
             for lot in request.lots:
-                tx.execute(
+                conn.execute(
                     "INSERT INTO wb_lot VALUES(?,?,?,?,?,?,?,?,NULL)",
                     (
                         uuid4().hex,
@@ -698,41 +714,42 @@ class WorkbenchLedger(ExternalSettlement):
                     ),
                 )
             self._consume_unassigned(tx, request, today)
-            tx.execute(
+            conn.execute(
                 "UPDATE wb_allocation SET status='confirmed',confirmed_snapshot=? WHERE id=?",
                 (fresh.account_snapshot_id, allocation_id),
             )
             return self._allocation(tx, allocation_id)
 
-    def _consume_unassigned(self, tx: Connection, request: Allocation, day: date) -> None:
-        row = tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
+    def _consume_unassigned(self, tx: WriteTx, request: Allocation, day: date) -> None:
+        conn = legacy_write_conn(tx)
+        row = conn.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()
         if row is None:
             raise Rejected(Problem("read_failed", "归属未确认：缺少已核对的未分配资产账本"))
         remaining_cash = Decimal(row[0]) - request.cash
         if remaining_cash < 0:
             raise Rejected(Problem("insufficient_assets", "未分配现金不足"))
-        tx.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(remaining_cash),))
+        conn.execute("UPDATE wb_external_cash SET cash=? WHERE id=1", (str(remaining_cash),))
         for lot in request.lots:
             remaining = lot.shares
-            rows = tx.execute(
+            rows = conn.execute(
                 "SELECT id,shares FROM wb_external_lot WHERE market=? AND code=? AND (bought<?)=? "
                 "AND shares>0 ORDER BY bought,rowid",
                 (lot.security.market, lot.security.code, day.isoformat(), int(lot.bought < day)),
             ).fetchall()
             for lid, quantity in rows:
                 take = min(remaining, quantity)
-                tx.execute("UPDATE wb_external_lot SET shares=shares-? WHERE id=?", (take, lid))
+                conn.execute("UPDATE wb_external_lot SET shares=shares-? WHERE id=?", (take, lid))
                 remaining -= take
                 if remaining == 0:
                     break
             if remaining:
                 raise Rejected(Problem("insufficient_assets", "未分配持仓或可卖量已变化"))
 
-    def fee_rule(self, tx: Connection) -> FeeRule:
+    def fee_rule(self, tx: ReadTx) -> FeeRule:
         """
         读取用户明确设置的费用规则；新库尚未设置时不能按零费用规划。
         """
-        row = tx.execute("SELECT rule FROM wb_fee_rule WHERE id=1").fetchone()
+        row = legacy_read_conn(tx).execute("SELECT rule FROM wb_fee_rule WHERE id=1").fetchone()
         if row is None:
             raise Rejected(Problem("missing_input", "尚未配置账户费用规则"))
         return TypeAdapter(FeeRule).validate_json(row[0])
@@ -742,12 +759,12 @@ class WorkbenchLedger(ExternalSettlement):
         保存后续计划用的账户规则，不改写已有计划或原单。非负约束由 FeeRule 字段在接口边界校验。
         """
         with self.uow.write() as tx:
-            tx.execute(
+            legacy_write_conn(tx).execute(
                 "INSERT INTO wb_fee_rule VALUES(1,?) ON CONFLICT(id) DO UPDATE SET rule=excluded.rule", (_json(rule),)
             )
         return rule
 
-    def reserve(self, tx: Connection, order_id: str, plan: Plan, account: AccountResources) -> Reservation:
+    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources) -> Reservation:
         """
         在发送方事务中按最新账本重验资产约束，再按本地原单身份预占，不自行提交。
         计划的价格、数量、证券和预估费用已在规划时固定，调用方保证同一计划只预占一次。
@@ -756,29 +773,33 @@ class WorkbenchLedger(ExternalSettlement):
         key = pos.unit_id
         cash, shares = self._check_submission(tx, plan, account)
         rid = uuid4().hex
-        tx.execute(
+        legacy_write_conn(tx).execute(
             "INSERT INTO wb_reservation VALUES(?,?,?,?,?,?,?,?,?,'active')",
             (rid, order_id, plan.plan_id, _json(plan), key, pos.security.market, pos.security.code, str(cash), shares),
         )
         return Reservation(rid, order_id, pos, cash, shares, "active")
 
-    def check_reserved_submission(self, tx: Connection, order_id: str, plan: Plan) -> AccountResources:
+    def check_reserved_submission(self, tx: ReadTx, order_id: str, plan: Plan) -> AccountResources:
         """
         复查已预占的固定计划。其他原单的占用仍须扣除，本原单占用须与原计划相符。
         """
         account = self._project_resources(tx, saved_basis=False, exclude_order_id=order_id)
         cash, shares = self._check_submission(tx, plan, account, order_id=order_id)
-        reserved = tx.execute(
-            "SELECT cash,shares FROM wb_reservation WHERE order_id=? AND plan_id=? AND status='active'",
-            (order_id, plan.plan_id),
-        ).fetchone()
+        reserved = (
+            legacy_read_conn(tx)
+            .execute(
+                "SELECT cash,shares FROM wb_reservation WHERE order_id=? AND plan_id=? AND status='active'",
+                (order_id, plan.plan_id),
+            )
+            .fetchone()
+        )
         if not reserved or (Decimal(reserved[0]), reserved[1]) != (cash, shares):
             raise Rejected(Problem("blocked", "原单的固定资源预占已变化"))
         return account
 
     def _check_submission(
         self,
-        tx: Connection,
+        tx: ReadTx,
         plan: Plan,
         account: AccountResources,
         *,

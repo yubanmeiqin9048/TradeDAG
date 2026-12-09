@@ -14,8 +14,10 @@ from pydantic_core import to_jsonable_python
 
 from contracts.common import EntryImpact, Problem, Rejected
 from contracts.formulas import Reference
+from contracts.runtime import ReadTx
 from contracts.workflows import NodeResult, Revision, Run, Workflow
 from scheduler.graph import analyze, entry_scopes, unit_ids, uses
+from storage._legacy_bridge import legacy_read_conn
 
 
 def create_tables(tx: Connection) -> None:
@@ -65,17 +67,17 @@ def load[T](model: type[T], data: str) -> T:
     return _adapter(model).validate_json(data)
 
 
-def one[T](tx: Connection, model: type[T], sql: str, args: tuple) -> T:
+def one[T](tx: ReadTx, model: type[T], sql: str, args: tuple) -> T:
     """
     读取一项资源，不存在时拒绝而不是返回空页。
     """
-    row = tx.execute(sql, args).fetchone()
+    row = legacy_read_conn(tx).execute(sql, args).fetchone()
     if row is None:
         raise Rejected(Problem("not_found", "未找到指定工作流资源"))
     return load(model, row[0])
 
 
-def workflow(tx: Connection, wid: str) -> Workflow:
+def workflow(tx: ReadTx, wid: str) -> Workflow:
     """
     读取当前控制状态。
     """
@@ -90,18 +92,18 @@ WORKFLOW_SUMMARY_DATA = (
 )
 
 
-def workflow_summary(tx: Connection, wid: str) -> Workflow:
+def workflow_summary(tx: ReadTx, wid: str) -> Workflow:
     """
     读取对外状态；提交许可汇总为非空且所有入口均允许。
     """
     return one(tx, Workflow, f"SELECT {WORKFLOW_SUMMARY_DATA} FROM wf_workflows w WHERE w.id=?", (wid,))
 
 
-def revision(tx: Connection, wid: str, rid: str) -> Revision:
+def revision(tx: ReadTx, wid: str, rid: str) -> Revision:
     """
     读取属于指定图的不可变修订。缺失和无法解析分别返回可定位的拒绝原因。
     """
-    row = tx.execute("SELECT data FROM wf_revisions WHERE id=? AND workflow=?", (rid, wid)).fetchone()
+    row = legacy_read_conn(tx).execute("SELECT data FROM wf_revisions WHERE id=? AND workflow=?", (rid, wid)).fetchone()
     if row is None:
         raise Rejected(Problem("not_found", "未找到指定工作流的修订", workflow_id=wid, revision_id=rid))
     unreadable = Problem("read_failed", "工作流修订内容无法读取", workflow_id=wid, revision_id=rid)
@@ -111,22 +113,24 @@ def revision(tx: Connection, wid: str, rid: str) -> Revision:
         raise Rejected(unreadable) from exc
 
 
-def run_by_id(tx: Connection, rid: str) -> Run:
+def run_by_id(tx: ReadTx, rid: str) -> Run:
     """
     读取轮次当前进度。
     """
     return one(tx, Run, "SELECT data FROM wf_runs WHERE id=?", (rid,))
 
 
-def result_by_id(tx: Connection, rid: str) -> NodeResult:
+def result_by_id(tx: ReadTx, rid: str) -> NodeResult:
     """
     读取节点状态，区分未找到与成功空集。
     """
     return one(tx, NodeResult, "SELECT data FROM wf_results WHERE id=?", (rid,))
 
 
-def _current(tx: Connection):
-    for (data,) in tx.execute("SELECT r.data FROM wf_workflows w JOIN wf_revisions r ON w.revision=r.id ORDER BY w.id"):
+def _current(tx: ReadTx):
+    for (data,) in legacy_read_conn(tx).execute(
+        "SELECT r.data FROM wf_workflows w JOIN wf_revisions r ON w.revision=r.id ORDER BY w.id"
+    ):
         yield load(Revision, data)
 
 
@@ -135,7 +139,7 @@ class WorkflowReferences:
     P03/P05 在自己的事务读取当前整图（含禁用节点），不包含历史修订。
     """
 
-    def references(self, tx: Connection, formula_id: str) -> tuple[Reference, ...]:
+    def references(self, tx: ReadTx, formula_id: str) -> tuple[Reference, ...]:
         """
         返回所有保存引用，归档不删除公式依据。
         """
@@ -159,7 +163,7 @@ class WorkflowReferences:
             )
         return tuple(references)
 
-    def unit_references(self, tx: Connection, unit_id: str) -> tuple[str, ...]:
+    def unit_references(self, tx: ReadTx, unit_id: str) -> tuple[str, ...]:
         """
         列出有效单元引用的图；归档图恢复前重新校验。
         """
@@ -175,7 +179,7 @@ class SubmissionGate:
     发送事务中校验控制状态及本轮许可；保存新修订不撤销旧轮。
     """
 
-    def require_submission(self, tx: Connection, workflow_id: str, run_id: str, now: datetime) -> None:
+    def require_submission(self, tx: ReadTx, workflow_id: str, run_id: str, now: datetime) -> None:
         """
         关闭授权后再开启不恢复任何旧轮；计划自身期限由执行方另行校验。
         """
@@ -183,12 +187,16 @@ class SubmissionGate:
         r = run_by_id(tx, run_id)
         if w.archived or w.paused:
             raise Rejected(Problem("paused", "工作流已暂停或归档"))
-        entry = tx.execute(
-            "SELECT e.paused,e.authorized,r.permitted FROM wf_runs r "
-            "JOIN wf_entries e ON e.workflow=r.workflow AND e.entry=r.entry "
-            "WHERE r.id=? AND r.workflow=?",
-            (run_id, workflow_id),
-        ).fetchone()
+        entry = (
+            legacy_read_conn(tx)
+            .execute(
+                "SELECT e.paused,e.authorized,r.permitted FROM wf_runs r "
+                "JOIN wf_entries e ON e.workflow=r.workflow AND e.entry=r.entry "
+                "WHERE r.id=? AND r.workflow=?",
+                (run_id, workflow_id),
+            )
+            .fetchone()
+        )
         if entry is None or not entry[1] or not entry[2]:
             raise Rejected(Problem("unauthorized", "本轮未获提交授权", workflow_id, entry_id=r.entry_id))
         if entry[0]:

@@ -7,7 +7,6 @@ from collections.abc import Iterable
 from dataclasses import replace
 from datetime import datetime
 from json import dumps
-from sqlite3 import Connection
 from threading import Lock
 from uuid import uuid4
 
@@ -15,8 +14,9 @@ from contracts.common import Clock, PositionKey, Problem, Rejected, Security, Si
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.execution import Batch, Intent, Plan, TradingTerminal
 from contracts.ledger import Ledger
-from contracts.runtime import UnitOfWork
+from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workflows import WorkflowGate
+from storage._legacy_bridge import legacy_write_conn
 
 from .rules import BEIJING, buy_quantity, phase_end, price_at, sell_quantity
 from .store import BATCHES, ORDERS, PLANS
@@ -79,7 +79,7 @@ class Planner:
 
     def _allocate(
         self,
-        tx: Connection,
+        tx: WriteTx,
         batch: Batch,
         inputs: dict[Security, tuple[Quote, SecurityFacts] | Problem],
     ) -> tuple[Plan, ...]:
@@ -197,21 +197,21 @@ class Planner:
         return tuple(plans)
 
     def _record_decision(
-        self, tx: Connection, batch: Batch, sources: Iterable[Intent], reason: str, basis: str = "{}"
+        self, tx: WriteTx, batch: Batch, sources: Iterable[Intent], reason: str, basis: str = "{}"
     ) -> None:
-        tx.executemany(
+        legacy_write_conn(tx).executemany(
             "INSERT INTO ex_decision(batch_id,intent_id,reason,basis) VALUES (?,?,?,?)",
             ((batch.batch_id, intent.intent_id, reason, basis) for intent in sources),
         )
 
-    def _expire(self, tx: Connection, now: datetime) -> None:
+    def _expire(self, tx: WriteTx, now: datetime) -> None:
         for status in ("pending", "authorized"):
             for p in PLANS.select(tx, status=status):
                 if p.deadline <= now:
                     PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason=EXPIRED_REASON))
 
     def invalidate_unsent(
-        self, tx: Connection, workflow_id: str, reason: str, *, run_ids: frozenset[str] | None = None
+        self, tx: WriteTx, workflow_id: str, reason: str, *, run_ids: frozenset[str] | None = None
     ) -> None:
         """
         与暂停、关闭授权同事务失效；不影响已经持久化的原单。
@@ -221,7 +221,7 @@ class Planner:
             if batch.workflow_id == workflow_id and (run_ids is None or batch.run_id in run_ids):
                 PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason=reason))
 
-    def unit_references(self, tx: Connection, unit_id: str) -> tuple[str, ...]:
+    def unit_references(self, tx: ReadTx, unit_id: str) -> tuple[str, ...]:
         """
         返回当前仍阻止归档该单元的计划或原单稳定身份。
         """

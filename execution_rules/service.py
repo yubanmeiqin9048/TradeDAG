@@ -7,7 +7,7 @@ from concurrent.futures import Future
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from sqlite3 import Connection, DatabaseError
+from sqlite3 import DatabaseError
 from threading import Lock
 from uuid import uuid4
 
@@ -16,8 +16,9 @@ from contracts.common import Clock, Problem, Rejected
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.execution import Batch, Order, OrderEvidence, Plan, PlanCancellationConflict, TradingTerminal
 from contracts.ledger import AccountResources, Ledger
-from contracts.runtime import UnitOfWork
+from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workflows import WorkflowGate
+from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
 from storage.account_state import resource_revision
 
 from .evidence import apply_evidence
@@ -44,7 +45,7 @@ class WorkbenchExecution(Planner):
     """
 
     notify_authorized_plans: Callable[[], None] | None = None
-    block_rejected_resource: Callable[[Connection, Plan], None] | None = None
+    block_rejected_resource: Callable[[WriteTx, Plan], None] | None = None
 
     def __init__(
         self,
@@ -55,8 +56,8 @@ class WorkbenchExecution(Planner):
         terminal: TradingTerminal,
         clock: Clock,
         *,
-        account_submission_check: Callable[[Connection, Plan], None],
-        submission_resources: Callable[[Connection], AccountResources],
+        account_submission_check: Callable[[ReadTx, Plan], None],
+        submission_resources: Callable[[ReadTx], AccountResources],
         check_resources: Callable[[Plan, datetime], None] | None = None,
     ) -> None:
         super().__init__(uow, gate, ledger, market, terminal, clock)
@@ -205,12 +206,12 @@ class WorkbenchExecution(Planner):
         """
         with self.uow.read() as tx:
             order = ORDERS.get(tx, order_id)
-            (day,) = tx.execute("SELECT day FROM ex_origin WHERE id=?", (order_id,)).fetchone()
+            (day,) = legacy_read_conn(tx).execute("SELECT day FROM ex_origin WHERE id=?", (order_id,)).fetchone()
             return PLANS.get(tx, order.plan_id), date.fromisoformat(day)
 
     def _require(
         self,
-        tx: Connection,
+        tx: ReadTx,
         p: Plan,
         account: AccountResources,
         data: tuple[Quote, SecurityFacts],
@@ -399,7 +400,7 @@ class WorkbenchExecution(Planner):
                 )
                 self.ledger.reserve(tx, order.order_id, p, account)
                 ORDERS.put(tx, order.order_id, order)
-                tx.execute(
+                legacy_write_conn(tx).execute(
                     "INSERT INTO ex_origin(id,day) VALUES (?,?)",
                     (order.order_id, now.astimezone(BEIJING).date().isoformat()),
                 )
@@ -466,20 +467,17 @@ class WorkbenchExecution(Planner):
             order = ORDERS.get(tx, order_id)
             if activity_started is not None and not self.activity_covers(order_id, activity_started):
                 return order, False, resource_revision(tx)
-            tx.execute("SAVEPOINT terminal_observation")
             try:
-                observed = apply_evidence(
-                    tx, self.ledger, order_id, evidence, self.clock.now(), None, refresh_observation=True
-                )
-                self._request_rejection_check(tx, observed, evidence)
-                return observed, False, resource_revision(tx)
+                with tx.savepoint("terminal_observation"):
+                    observed = apply_evidence(
+                        tx, self.ledger, order_id, evidence, self.clock.now(), None, refresh_observation=True
+                    )
+                    self._request_rejection_check(tx, observed, evidence)
+                    return observed, False, resource_revision(tx)
             except Rejected as exc:
                 if exc.problem.code != "invalid" or order.reconciliation != "reconciled":
                     raise
-                tx.execute("ROLLBACK TO terminal_observation")
                 return order, True, resource_revision(tx)
-            finally:
-                tx.execute("RELEASE terminal_observation")
 
     def reconcile_order(self, order_id: str, evidence: OrderEvidence, key: str | None = None) -> Order:
         """
@@ -498,13 +496,15 @@ class WorkbenchExecution(Planner):
             self._check_rejection(order_id, request)
         return result
 
-    def _request_rejection_check(self, tx: Connection, result: Order, evidence: OrderEvidence) -> Plan | None:
+    def _request_rejection_check(self, tx: WriteTx, result: Order, evidence: OrderEvidence) -> Plan | None:
         if self.check_resources is None or not evidence.resource_rejected or result.termination != "rejected":
             return None
         plan = PLANS.get(tx, result.plan_id)
-        inserted = tx.execute(
-            "INSERT OR IGNORE INTO ex_resource_rejection VALUES (?, 'pending')", (result.order_id,)
-        ).rowcount
+        inserted = (
+            legacy_write_conn(tx)
+            .execute("INSERT OR IGNORE INTO ex_resource_rejection VALUES (?, 'pending')", (result.order_id,))
+            .rowcount
+        )
         if not inserted:
             return None
         if self.block_rejected_resource is not None:
@@ -515,9 +515,14 @@ class WorkbenchExecution(Planner):
         if self.check_resources is None:
             return
         with self.uow.write() as tx:
-            if not tx.execute(
-                "UPDATE ex_resource_rejection SET state='checking' WHERE order_id=? AND state='pending'", (order_id,)
-            ).rowcount:
+            if not (
+                legacy_write_conn(tx)
+                .execute(
+                    "UPDATE ex_resource_rejection SET state='checking' WHERE order_id=? AND state='pending'",
+                    (order_id,),
+                )
+                .rowcount
+            ):
                 return
         try:
             self.check_resources(plan, self.clock.now() + timedelta(seconds=5))
@@ -526,7 +531,9 @@ class WorkbenchExecution(Planner):
         else:
             state = "checked"
         with self.uow.write() as tx:
-            tx.execute("UPDATE ex_resource_rejection SET state=? WHERE order_id=?", (state, order_id))
+            legacy_write_conn(tx).execute(
+                "UPDATE ex_resource_rejection SET state=? WHERE order_id=?", (state, order_id)
+            )
 
     def query_order(self, order_id: str, key: str | None = None, *, deadline: datetime | None = None) -> Order:
         """
@@ -536,9 +543,11 @@ class WorkbenchExecution(Planner):
         end = deadline or self.clock.now() + timedelta(seconds=5)
         if key is not None:
             with self.uow.write() as tx:
-                if not tx.execute(
-                    "INSERT OR IGNORE INTO ex_command VALUES ('query',?,?, '')", (order_id, key)
-                ).rowcount:
+                if not (
+                    legacy_write_conn(tx)
+                    .execute("INSERT OR IGNORE INTO ex_command VALUES ('query',?,?, '')", (order_id, key))
+                    .rowcount
+                ):
                     return ORDERS.get(tx, order_id)
             try:
                 try:
@@ -556,7 +565,9 @@ class WorkbenchExecution(Planner):
                     raise
                 # 已知未保存新证据，允许网络重试沿用同一查询键再次读取。
                 with self.uow.write() as tx:
-                    tx.execute("DELETE FROM ex_command WHERE action='query' AND target=? AND key=?", (order_id, key))
+                    legacy_write_conn(tx).execute(
+                        "DELETE FROM ex_command WHERE action='query' AND target=? AND key=?", (order_id, key)
+                    )
                 raise Rejected(replace(exc.problem, message=f"{exc.problem.message}；本次未更新原单")) from exc
         try:
             evidence = self.terminal.query(order, end)
@@ -585,8 +596,9 @@ class WorkbenchExecution(Planner):
         _, day = self.origin(order_id)
         open_day = self.market.trading_day(now.astimezone(BEIJING).date()) == "open"
         with self.uow.write() as tx:
+            conn = legacy_write_conn(tx)
             order = ORDERS.get(tx, order_id)
-            if tx.execute(
+            if conn.execute(
                 "SELECT 1 FROM ex_command WHERE action='cancel' AND target=? AND key=?", (order_id, key)
             ).fetchone():
                 return order
@@ -600,7 +612,7 @@ class WorkbenchExecution(Planner):
                 raise Rejected(Problem("blocked", "当前时段、原单状态或身份不支持撤单"))
             if order.cancel_state in ("unknown", "requested", "confirmed"):
                 return order
-            tx.execute("INSERT INTO ex_command VALUES ('cancel',?,?, '')", (order_id, key))
+            conn.execute("INSERT INTO ex_command VALUES ('cancel',?,?, '')", (order_id, key))
             order = replace(order, cancel_state="requested")
             ORDERS.put(tx, order_id, order)
             self._start_order_action(order_id)
@@ -629,7 +641,9 @@ class WorkbenchExecution(Planner):
             waiting = PLANS.select(tx, status="authorized")
             rejections = tuple(
                 (oid, PLANS.get(tx, ORDERS.get(tx, oid).plan_id))
-                for (oid,) in tx.execute("SELECT order_id FROM ex_resource_rejection WHERE state='pending'")
+                for (oid,) in legacy_write_conn(tx).execute(
+                    "SELECT order_id FROM ex_resource_rejection WHERE state='pending'"
+                )
             )
         for order_id, plan in rejections:
             self._check_rejection(order_id, plan)
@@ -647,7 +661,9 @@ class WorkbenchExecution(Planner):
         with self.uow.read() as tx:
             return bool(
                 PLANS.select(tx, status="authorized")
-                or tx.execute("SELECT 1 FROM ex_resource_rejection WHERE state='pending' LIMIT 1").fetchone()
+                or legacy_read_conn(tx)
+                .execute("SELECT 1 FROM ex_resource_rejection WHERE state='pending' LIMIT 1")
+                .fetchone()
             )
 
     def recover(self) -> None:
@@ -656,7 +672,7 @@ class WorkbenchExecution(Planner):
         """
         with self.uow.write() as tx:
             prune_commands(tx, self.clock.now().astimezone(BEIJING).date())
-            tx.execute("UPDATE ex_resource_rejection SET state='pending' WHERE state='checking'")
+            legacy_write_conn(tx).execute("UPDATE ex_resource_rejection SET state='pending' WHERE state='checking'")
             for status in ("pending", "authorized"):
                 for p in PLANS.select(tx, status=status):
                     PLANS.put(tx, p.plan_id, replace(p, status="invalid", reason="重启后原计划失效"))

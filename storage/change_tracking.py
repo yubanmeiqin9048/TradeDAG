@@ -1,102 +1,92 @@
 """
-记录并追踪工作台查询的变化主题；仅在事务提交后发布，回滚不通知。
+记录并追踪工作台查询的变化主题；全部 7 类主题均通过 SQLite 触发器写入持久化版本表，仅在事务提交后发布，回滚及局部 SAVEPOINT 回滚均自动撤销。
 """
 
-import sqlite3
+from __future__ import annotations
+
 from collections.abc import Generator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from sqlite3 import Connection
 from typing import Literal
 
 type ChangeTopic = Literal["plans", "orders", "runs", "account", "workflows", "formulas", "status"]
 
 TOPICS: tuple[ChangeTopic, ...] = ("plans", "orders", "runs", "account", "workflows", "formulas", "status")
-REVISION_TOPICS: tuple[ChangeTopic, ...] = ("plans", "orders", "runs")
-
-_WRITE_ACTIONS = (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE)
-
-TABLE_TOPICS: dict[str, tuple[ChangeTopic, ...]] = {
-    "wb_unit": ("account",),
-    "wb_lot": ("account",),
-    "wb_reservation": ("account",),
-    "wb_posting": ("account",),
-    "wb_fee_rule": ("account",),
-    "wb_account": ("account",),
-    "wb_account_baseline": ("account",),
-    "wb_difference": ("account",),
-    "wb_allocation": ("account",),
-    "wb_external_cash": ("account",),
-    "wb_external_lot": ("account",),
-    "wb_external_fill": ("account",),
-    "wb_external_order": ("account",),
-    "wb_collection": ("account", "status"),
-    "wb_reconciliation": ("account", "status"),
-    "wb_cash_sync": ("account",),
-    "wb_collection_blocker": ("account", "status"),
-    "ex_account": ("account",),
-    "wf_workflows": ("workflows",),
-    "wf_revisions": ("workflows",),
-    "wf_entries": ("workflows",),
-    "formula_definition": ("formulas",),
-    "formula_preset": ("formulas",),
-}
 
 
-def install_change_tracking(tx: Connection) -> None:
+@dataclass(frozen=True)
+class ChangeRule:
     """
-    在全部业务表建好后的初始化事务内，按固定顺序安装查询版本表与触发器。
+    单张持久化表对应的变更主题触发规则。
     """
-    tx.execute("CREATE TABLE wb_change_revision(topic TEXT PRIMARY KEY, value INTEGER NOT NULL)")
-    tx.executemany("INSERT INTO wb_change_revision VALUES (?,0)", ((topic,) for topic in REVISION_TOPICS))
-    for table, column, topic in (
-        ("ex_plan", "body", "plans"),
-        ("ex_order", "body", "orders"),
-        ("ex_fill", "body", "orders"),
-        ("ex_evidence", "body", "orders"),
-        ("ex_batch", "body", "runs"),
-        ("wf_runs", "data", "runs"),
-        ("wf_results", "data", "runs"),
-        ("wf_schedule_checks", "data", "runs"),
-    ):
-        for event, condition in (("INSERT", "1"), ("UPDATE", f"NEW.{column} IS NOT OLD.{column}"), ("DELETE", "1")):
-            tx.execute(
-                f"CREATE TRIGGER {table}_change_{event.lower()} AFTER {event} ON {table} WHEN {condition} "
-                f"BEGIN UPDATE wb_change_revision SET value=value+1 WHERE topic='{topic}'; END"
+
+    table: str
+    columns: tuple[str, ...]
+    topics: tuple[ChangeTopic, ...]
+
+
+def trigger_names_for(rules: tuple[ChangeRule, ...]) -> tuple[str, ...]:
+    """
+    返回给定规则集应安装的全部变更跟踪触发器名称。
+
+    :param rules: 业务存储登记的变更规则。
+    :return: 按 INSERT、UPDATE、DELETE 顺序排列的触发器名称元组。
+    """
+    return tuple(f"{rule.table}_change_{event}" for rule in rules for event in ("insert", "update", "delete"))
+
+
+def install_change_table(conn: Connection) -> None:
+    """
+    在新库初始化事务内创建主题版本表并写入全部 7 类主题的初始版本 0。
+
+    :param conn: 初始化事务内的底层 SQLite 连接。
+    """
+    conn.execute("CREATE TABLE wb_change_revision(topic TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+    conn.executemany("INSERT INTO wb_change_revision VALUES (?,0)", ((topic,) for topic in TOPICS))
+
+
+def install_change_triggers(conn: Connection, rules: tuple[ChangeRule, ...]) -> None:
+    """
+    在全部业务表建好后，按规则集安装变更主题触发器；原值覆盖不推进版本。
+
+    :param conn: 初始化事务内的底层 SQLite 连接。
+    :param rules: 业务存储登记的变更规则集合。
+    """
+    for rule in rules:
+        if len(rule.topics) == 1:
+            where = f"topic='{rule.topics[0]}'"
+        else:
+            joined = ",".join(f"'{topic}'" for topic in rule.topics)
+            where = f"topic IN ({joined})"
+        update_condition = " OR ".join(f"NEW.{column} IS NOT OLD.{column}" for column in rule.columns)
+        for event, condition in (("INSERT", "1"), ("UPDATE", update_condition), ("DELETE", "1")):
+            conn.execute(
+                f"CREATE TRIGGER {rule.table}_change_{event.lower()} AFTER {event} ON {rule.table} WHEN {condition} "
+                f"BEGIN UPDATE wb_change_revision SET value=value+1 WHERE {where}; END"
             )
 
 
-def change_revisions(tx: Connection) -> dict[ChangeTopic, int]:
+def change_revisions(conn: Connection) -> dict[ChangeTopic, int]:
     """
-    返回当前事务可见的各查询版本。
+    返回当前事务可见的各查询主题版本。
+
+    :param conn: 当前事务内的底层 SQLite 连接。
+    :return: 主题到整数版本号的映射。
     """
-    return dict(tx.execute("SELECT topic,value FROM wb_change_revision"))
+    return dict(conn.execute("SELECT topic, value FROM wb_change_revision"))
 
 
 @contextmanager
-def track_changes(tx: Connection) -> Generator[list[ChangeTopic]]:
+def track_changes(conn: Connection) -> Generator[list[ChangeTopic]]:
     """
-    在单次写事务内收集受影响的查询主题；核心交易表依赖持久化版本触发器，其余业务表通过 SQLite 授权器捕获且要求实际改动行数大于零。
+    在单次写事务内对比事务前后的主题版本；回滚与 SAVEPOINT 局部回滚由 SQLite 原生撤销版本变化。
 
-    :param tx: 已开启写事务的 SQLite 连接。
-    :return: 正常退出时填充好的有序主题列表，供调用方在事务提交后发布。
+    :param conn: 已开启写事务的底层 SQLite 连接。
+    :return: 正常退出时填充好的有序变化主题列表，供调用方在事务提交后发布。
     """
-    before = change_revisions(tx)
-    before_changes = tx.total_changes
-    touched: set[ChangeTopic] = set()
-
-    def authorizer(action: int, arg1: str | None, arg2: str | None, dbname: str | None, source: str | None) -> int:
-        if action in _WRITE_ACTIONS and arg1 in TABLE_TOPICS:
-            touched.update(TABLE_TOPICS[arg1])
-        return sqlite3.SQLITE_OK
-
+    before = change_revisions(conn)
     changed: list[ChangeTopic] = []
-    tx.set_authorizer(authorizer)
-    try:
-        yield changed
-        after = change_revisions(tx)
-        topics: set[ChangeTopic] = {topic for topic, revision in after.items() if revision != before[topic]}
-        if tx.total_changes > before_changes:
-            topics.update(touched)
-        changed.extend(topic for topic in TOPICS if topic in topics)
-    finally:
-        tx.set_authorizer(None)
+    yield changed
+    after = change_revisions(conn)
+    changed.extend(topic for topic in TOPICS if after[topic] != before[topic])

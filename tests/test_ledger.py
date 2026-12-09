@@ -3,7 +3,6 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 from pathlib import Path
-from sqlite3 import Connection
 from typing import cast
 
 import pytest
@@ -23,10 +22,11 @@ from contracts.ledger import (
     ReconciliationChecks,
     UnitConfig,
 )
-from contracts.runtime import UnitOfWork
+from contracts.runtime import ReadTx, UnitOfWork
 from contracts.workflows import Pricing, TradeRule
 from management.forms import AllocateLot, Allocation
-from portfolio import WorkbenchLedger, initialize_schema
+from portfolio import WorkbenchLedger
+from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
 from storage.account_state import resource_revision
 from storage.database import WorkbenchDatabase
 from tests.memory_uow import MemoryUnitOfWork
@@ -82,7 +82,7 @@ class Evidence:
 
 @pytest.fixture
 def desk():
-    db = MemoryUnitOfWork(initialize_schema)
+    db = MemoryUnitOfWork()
     facts = Evidence(db)
     ledger = WorkbenchLedger(db, cast(MarketData, facts), facts)
     wire_fixture_reconciliation(ledger, lambda deadline: facts.account(deadline))
@@ -94,7 +94,7 @@ def desk():
 
 @pytest.fixture
 def disk_desk(tmp_path: Path):
-    db = replace(WorkbenchDatabase.initialize(tmp_path / "ledger", initialize_schema), synchronous="OFF")
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "ledger"), synchronous="OFF")
     facts = Evidence(db)
     ledger = WorkbenchLedger(db, cast(MarketData, facts), facts)
     wire_fixture_reconciliation(ledger, lambda deadline: facts.account(deadline))
@@ -125,7 +125,7 @@ def wire_fixture_reconciliation(ledger: WorkbenchLedger, read_account: Callable[
                     snapshot.account_snapshot_id, snapshot.received_at, now, now, day, day, snapshot.resource_revision
                 ),
             )
-            tx.execute(
+            legacy_write_conn(tx).execute(
                 "INSERT OR REPLACE INTO wb_reconciliation VALUES(1,?)",
                 (TypeAdapter(AccountReconciliation).dump_json(result).decode(),),
             )
@@ -133,11 +133,11 @@ def wire_fixture_reconciliation(ledger: WorkbenchLedger, read_account: Callable[
 
     ledger.reconcile_account = reconcile
 
-    def require_allocation(tx: Connection, result: AccountReconciliation) -> None:
+    def require_allocation(tx: ReadTx, result: AccountReconciliation) -> None:
         if not result.complete:
             raise Rejected(Problem("read_failed", result.checks.cash.reason or "账户证据不可用"))
         assert result.snapshot is not None
-        assert tx.execute("SELECT snapshot_id FROM wb_account_baseline").fetchone() == (
+        assert legacy_read_conn(tx).execute("SELECT snapshot_id FROM wb_account_baseline").fetchone() == (
             result.snapshot.account_snapshot_id,
         )
 
@@ -569,7 +569,9 @@ def test_return_unit_cash_allows_unreserved_cash_even_while_cash_blocked(desk):
     allocate(ledger, uid, cash=8000)
     with db.write() as tx:
         ledger.reserve(tx, "ord-1", plan(uid), ledger.account_resources(tx))
-        tx.execute("INSERT OR REPLACE INTO wb_collection_blocker VALUES('cash','','','现金亏空待恢复')")
+        legacy_write_conn(tx).execute(
+            "INSERT OR REPLACE INTO wb_collection_blocker VALUES('cash','','','现金亏空待恢复')"
+        )
         before_rev = resource_revision(tx)
 
     with pytest.raises(Rejected, match="未预占"):
@@ -584,7 +586,9 @@ def test_return_unit_cash_allows_unreserved_cash_even_while_cash_blocked(desk):
     assert updated.reserved_cash == D(3006)
     with db.read() as tx:
         assert resource_revision(tx) > before_rev
-        assert D(tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0]) == D("3000.50")
+        assert D(legacy_read_conn(tx).execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0]) == D(
+            "3000.50"
+        )
     assert ledger.latest_unassigned().cash == D("3000.50")
 
     archived = ledger.create_unit(replace(CONFIG, name="归档"))
@@ -613,7 +617,9 @@ def test_sync_unassigned_cash_updates_only_unassigned_and_records_delta(desk):
         assert sync.account_snapshot_id == "s-sync"
         assert sync.synced_at == NOW
         assert ledger.get_unit(tx, uid).cash == D(6000)
-        assert D(tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0]) == D("3999.98")
+        assert D(legacy_read_conn(tx).execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0]) == D(
+            "3999.98"
+        )
         assert ledger.account_resources(tx).cash_sync == sync
 
     deficit_snapshot = replace(
@@ -624,4 +630,6 @@ def test_sync_unassigned_cash_updates_only_unassigned_and_records_delta(desk):
     )
     with db.write() as tx:
         assert ledger.sync_unassigned_cash(tx, deficit_snapshot, NOW) is None
-        assert D(tx.execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0]) == D("3999.98")
+        assert D(legacy_read_conn(tx).execute("SELECT cash FROM wb_external_cash WHERE id=1").fetchone()[0]) == D(
+            "3999.98"
+        )

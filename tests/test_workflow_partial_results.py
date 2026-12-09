@@ -26,6 +26,7 @@ from factors.validation import dependencies, select
 from scheduler.calculation import Evidence, calculate
 from scheduler.collections import combine
 from scheduler.store import dump, load
+from storage._legacy_bridge import legacy_read_conn
 from tests.market_fake import configure_batches
 from tests.test_formula_engine import NOW, expression
 from tests.test_workflow_calculation import SEC, _filters, _n, _snap
@@ -150,9 +151,11 @@ def test_difference_does_not_reintroduce_skipped_member_and_api_keeps_reason(wor
     # 重新从数据库反序列化仍保留原因。
     db = workflow_setup[1]
     with db.read() as tx:
-        raw = tx.execute(
-            "SELECT data FROM wf_members WHERE result=? ORDER BY ordinal DESC", (states["first"].result_id,)
-        ).fetchone()[0]
+        raw = (
+            legacy_read_conn(tx)
+            .execute("SELECT data FROM wf_members WHERE result=? ORDER BY ordinal DESC", (states["first"].result_id,))
+            .fetchone()[0]
+        )
     problem = load(Member, raw).problem
     assert problem is not None and problem.subject == BAD
 

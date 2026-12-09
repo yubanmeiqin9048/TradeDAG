@@ -7,12 +7,14 @@ from collections import Counter
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
-from sqlite3 import Connection, IntegrityError
+from sqlite3 import IntegrityError
 from uuid import NAMESPACE_URL, uuid5
 
 from contracts.common import Problem, Rejected
 from contracts.execution import BookedFill, Order, OrderEvidence, Plan
 from contracts.ledger import Ledger
+from contracts.runtime import WriteTx
+from storage._legacy_bridge import legacy_write_conn
 
 from .rules import BEIJING
 from .store import EVIDENCE, FILLS, ORDERS, PLANS, prune_commands
@@ -66,7 +68,7 @@ def same_observation(previous: OrderEvidence, current: OrderEvidence) -> bool:
 
 
 def apply_evidence(
-    tx: Connection,
+    tx: WriteTx,
     ledger: Ledger,
     order_id: str,
     e: OrderEvidence,
@@ -79,25 +81,26 @@ def apply_evidence(
     在调用方事务内核对并保存证据。冲突拒绝整份输入；确切成交可先入账，终结另验。
     自动观察可刷新相邻同事实的记录，但不覆盖带请求身份的补录。
     """
+    conn = legacy_write_conn(tx)
     order = ORDERS.get(tx, order_id)
     if key is not None:
         body = EVIDENCE.adapter.dump_json(e).decode()
-        replay = tx.execute(
+        replay = conn.execute(
             "SELECT body FROM ex_command WHERE action='evidence' AND target=? AND key=?", (order_id, key)
         ).fetchone()
         if replay:
             if EVIDENCE.adapter.validate_json(replay[0]) != e:
                 raise Rejected(Problem("blocked", "同一核对请求身份不能更换证据"))
             return order
-        tx.execute("INSERT INTO ex_command VALUES ('evidence',?,?,?)", (order_id, key, body))
+        conn.execute("INSERT INTO ex_command VALUES ('evidence',?,?,?)", (order_id, key, body))
     previous = EVIDENCE.find(tx, e.evidence_id)
     if previous:
         _check(previous == e and e.order_id == order_id, "证据身份已用于其他内容")
         if key is not None:
-            tx.execute("INSERT OR IGNORE INTO ex_manual_evidence(evidence_id) VALUES (?)", (e.evidence_id,))
+            conn.execute("INSERT OR IGNORE INTO ex_manual_evidence(evidence_id) VALUES (?)", (e.evidence_id,))
         return order
     plan = PLANS.get(tx, order.plan_id)
-    day = date.fromisoformat(tx.execute("SELECT day FROM ex_origin WHERE id=?", (order_id,)).fetchone()[0])
+    day = date.fromisoformat(conn.execute("SELECT day FROM ex_origin WHERE id=?", (order_id,)).fetchone()[0])
     _check(
         e.order_id == order_id and bool(e.evidence_id.strip()) and bool(e.source_reference.strip()),
         "证据缺少稳定身份或来源",
@@ -131,7 +134,7 @@ def apply_evidence(
     history = EVIDENCE.select(tx, order_id=order_id)
     if refresh_observation and key is None and history and same_observation(history[-1], e):
         last = history[-1]
-        manual = tx.execute(
+        manual = conn.execute(
             "SELECT 1 FROM ex_manual_evidence WHERE evidence_id=?",
             (last.evidence_id,),
         ).fetchone()
@@ -141,7 +144,7 @@ def apply_evidence(
             return order
     if ext:
         try:
-            tx.execute("UPDATE ex_origin SET external_id=? WHERE id=?", (ext, order_id))
+            conn.execute("UPDATE ex_origin SET external_id=? WHERE id=?", (ext, order_id))
         except IntegrityError as exc:
             raise Rejected(Problem("invalid", "外部原单已绑定到另一张本地原单")) from exc
     reports = (*history, e)
@@ -240,7 +243,7 @@ def apply_evidence(
         )
     EVIDENCE.put(tx, e.evidence_id, e)
     if key is not None:
-        tx.execute("INSERT OR IGNORE INTO ex_manual_evidence(evidence_id) VALUES (?)", (e.evidence_id,))
+        conn.execute("INSERT OR IGNORE INTO ex_manual_evidence(evidence_id) VALUES (?)", (e.evidence_id,))
     ORDERS.put(tx, order_id, result)
     if complete:
         prune_commands(tx, now.astimezone(BEIJING).date(), exclude=order_id)

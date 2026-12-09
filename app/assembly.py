@@ -4,12 +4,11 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from sqlite3 import Connection
 
 from contracts.common import Clock
 from contracts.data import MarketData, Sources
 from contracts.execution import Plan
-from contracts.runtime import UnitOfWork
+from contracts.runtime import ReadTx, UnitOfWork
 from execution_rules.collection import AccountCollection
 from execution_rules.service import WorkbenchExecution
 from execution_rules.terminal import WorkbenchTerminal
@@ -17,6 +16,7 @@ from factors.service import FormulaService
 from portfolio.ledger import WorkbenchLedger
 from scheduler.service import WorkflowService
 from scheduler.store import SubmissionGate, WorkflowReferences
+from storage.formulas import FormulaStore
 
 
 @dataclass(frozen=True)
@@ -45,12 +45,12 @@ def assemble(
     使用已打开的工作单元和外部适配器构造业务对象；不启动线程或调用终端。
     """
     refs = WorkflowReferences()
-    formulas = FormulaService(uow, refs)
+    formulas = FormulaService(uow, refs, FormulaStore())
 
-    def references(tx: Connection, unit_id: str) -> tuple[str, ...]:
+    def references(tx: ReadTx, unit_id: str) -> tuple[str, ...]:
         return refs.unit_references(tx, unit_id) + execution.unit_references(tx, unit_id)
 
-    def require_submission(tx: Connection, plan: Plan) -> None:
+    def require_submission(tx: ReadTx, plan: Plan) -> None:
         collection.require_submission(tx, plan)
 
     def check_resources(plan: Plan, deadline: datetime) -> None:

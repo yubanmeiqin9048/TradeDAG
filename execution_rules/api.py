@@ -19,6 +19,7 @@ from contracts.execution import (
     PlanResources,
 )
 from management.http import Key
+from storage._legacy_bridge import legacy_read_conn
 
 from .planning import EXPIRED_REASON, PLANNED_REASON
 from .service import WorkbenchExecution
@@ -62,7 +63,7 @@ def batch_skips(execution: ExecutionDep, batch_id: str, offset: Offset = 0, limi
     """
     with execution.uow.read() as tx:
         BATCHES.get(tx, batch_id)
-        rows = tx.execute(
+        rows = legacy_read_conn(tx).execute(
             "SELECT intent_id,reason,json_extract(basis,'$.blocking_plan_id'),"
             "json_extract(basis,'$.blocking_order_id') FROM ex_decision "
             "WHERE batch_id=? AND reason<>? ORDER BY rowid",
@@ -146,16 +147,20 @@ def order_summary(execution: ExecutionDep) -> OrderSummary:
     统计各核对状态及发送结果未知的原单计数，供执行与核对页单次读取筛选标签角标。
     """
     with execution.uow.read() as tx:
-        row = tx.execute(
-            "SELECT "
-            "COUNT(*),"
-            "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='tracking' THEN 1 ELSE 0 END), 0),"
-            "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='needs_evidence' THEN 1 ELSE 0 END), 0),"
-            "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='reconciled' THEN 1 ELSE 0 END), 0),"
-            "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='tracking' "
-            "AND json_extract(body,'$.send_state')='possibly_sent' THEN 1 ELSE 0 END), 0) "
-            "FROM ex_order"
-        ).fetchone()
+        row = (
+            legacy_read_conn(tx)
+            .execute(
+                "SELECT "
+                "COUNT(*),"
+                "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='tracking' THEN 1 ELSE 0 END), 0),"
+                "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='needs_evidence' THEN 1 ELSE 0 END), 0),"
+                "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='reconciled' THEN 1 ELSE 0 END), 0),"
+                "COALESCE(SUM(CASE WHEN json_extract(body,'$.reconciliation')='tracking' "
+                "AND json_extract(body,'$.send_state')='possibly_sent' THEN 1 ELSE 0 END), 0) "
+                "FROM ex_order"
+            )
+            .fetchone()
+        )
         total, tracking, needs_evidence, reconciled, possibly_sent = row if row is not None else (0, 0, 0, 0, 0)
         return OrderSummary(
             total=int(total),

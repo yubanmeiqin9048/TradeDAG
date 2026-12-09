@@ -30,6 +30,7 @@ from execution_rules import WorkbenchExecution
 from execution_rules.collection import AccountCollection
 from execution_rules.terminal import WorkbenchTerminal
 from portfolio.ledger import WorkbenchLedger
+from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
 from tests.terminal_fake import OfflineTerminal, order_fact, position_fact
 from tests.test_execution import Scene
 from tests.test_ledger import RULE, allocate
@@ -301,7 +302,7 @@ def test_contradiction_after_reconciliation_blocks_only_affected_assets(tmp_path
     with scene.db.read() as tx:
         assert ledger.positions(tx, ()) == ()
         assert ledger.get_unit(tx, unit.unit_id).cash == 50000
-        scopes = set(tx.execute("SELECT scope,market,code FROM wb_collection_blocker"))
+        scopes = set(legacy_read_conn(tx).execute("SELECT scope,market,code FROM wb_collection_blocker"))
     assert scopes == {("cash", "", ""), ("security", "SH", "600001")}
 
 
@@ -345,7 +346,7 @@ def test_asset_mismatch_keeps_rolled_back_trade_scopes(tmp_path: Path) -> None:
     collection.reconcile()
     with scene.db.read() as tx:
         assert ledger.external_trades(tx) == ()
-        scopes = set(tx.execute("SELECT scope,market,code FROM wb_collection_blocker"))
+        scopes = set(legacy_read_conn(tx).execute("SELECT scope,market,code FROM wb_collection_blocker"))
         assert {("security", "SH", "600001"), ("security", "SH", "600002")} <= scopes
 
 
@@ -410,7 +411,9 @@ def test_history_read_failure_still_reconciles_today_order_and_retries(tmp_path:
         ),
     )
     with scene.db.write() as tx:
-        tx.execute("UPDATE wb_collection SET covered=? WHERE id=1", ((day - timedelta(days=1)).isoformat(),))
+        legacy_write_conn(tx).execute(
+            "UPDATE wb_collection SET covered=? WHERE id=1", ((day - timedelta(days=1)).isoformat(),)
+        )
 
     current = ActivityEvidence(
         "test",

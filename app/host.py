@@ -7,7 +7,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, OperationalError
+from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, OperationalError
 from threading import Event, Lock, Thread
 from typing import Literal
 
@@ -22,31 +22,16 @@ from app.plugin_api.sources import SOURCES_CAPABILITY_ID
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import CapabilityRegistry, PluginManager
 from contracts.common import Clock, Rejected
-from execution_rules.store import initialize_schema as execution_schema
 from execution_rules.terminal import WorkbenchTerminal
-from factors.service import initialize_tables
 from management.api import create_app
 from management.events import ChangeFeed
 from management.forms import ServiceStatus
 from management.web import mount_web
-from market import source_store
 from market.service import MarketService
 from market.source_service import MultiSourceService, SourcePluginEntry
-from portfolio.storage import initialize_schema as ledger_schema
-from scheduler.store import create_tables
 from storage.backups import Backups
-from storage.change_tracking import install_change_tracking
 from storage.database import FormatError, WorkbenchDatabase
 from storage.settings import Settings
-
-
-def _schema(tx: Connection) -> None:
-    initialize_tables(tx)
-    create_tables(tx)
-    ledger_schema(tx)
-    execution_schema(tx)
-    source_store.create_tables(tx)
-    install_change_tracking(tx)
 
 
 def _build_source_entries(plugin_manager: PluginManager) -> tuple[SourcePluginEntry, ...]:
@@ -112,10 +97,7 @@ def open_workbench(
         stack.callback(feed.close)
         if (directory / "manifest.json").exists():
             raise FormatError("备份不是运行现场，请先隔离恢复")
-        if any(directory.iterdir()):
-            db = WorkbenchDatabase.open(directory)
-        else:
-            db = WorkbenchDatabase.initialize(directory, _schema)
+        db = WorkbenchDatabase.open(directory) if any(directory.iterdir()) else WorkbenchDatabase.initialize(directory)
         db = replace(db, on_change=feed.publish, synchronous=synchronous)
         settings = Settings(db)
         plugin_manager = PluginManager(

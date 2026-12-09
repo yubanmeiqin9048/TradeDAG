@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from app.host import _schema, open_workbench
+from app.host import open_workbench
 from app.plugin_api import (
     FRAMEWORK_VERSION,
     ConfigField,
@@ -33,6 +33,7 @@ from app.plugin_api.sources import (
     SourceStrategy,
     StopSignal,
 )
+from storage._legacy_bridge import legacy_read_conn
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings
 
@@ -194,7 +195,7 @@ def _wait_run(http: TestClient, clock: _Clock, run_id: str, expected_status: str
 
 def test_multiple_source_plugins_distinguish_same_strategy_and_record_plugin_id(tmp_path: Path) -> None:
     data_dir = tmp_path / "live"
-    db = replace(WorkbenchDatabase.initialize(data_dir, _schema), synchronous="OFF")
+    db = replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF")
     settings = Settings(db)
     settings.set_multiple_selection("sources", ("alpha_src", "beta_src"))
     settings.save_plugin_config("alpha_src", {"mode": "a", "token": "secret-a"})
@@ -283,7 +284,7 @@ def test_multiple_source_plugins_distinguish_same_strategy_and_record_plugin_id(
 
 def test_two_workflows_share_inflight_read_and_completed_snapshot_across_host(tmp_path: Path) -> None:
     data_dir = tmp_path / "live"
-    db = replace(WorkbenchDatabase.initialize(data_dir, _schema), synchronous="OFF")
+    db = replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF")
     settings = Settings(db)
     settings.set_multiple_selection("sources", ("alpha_src",))
     settings.save_plugin_config("alpha_src", {"mode": "fast", "token": "shared-secret"})
@@ -351,7 +352,7 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
     tmp_path: Path,
 ) -> None:
     data_dir = tmp_path / "live"
-    db = replace(WorkbenchDatabase.initialize(data_dir, _schema), synchronous="OFF")
+    db = replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF")
     settings = Settings(db)
     settings.set_multiple_selection("sources", ("alpha_src",))
     settings.save_plugin_config("alpha_src", {"mode": "standard", "token": "TOP_SECRET_ALPHA_V1"})
@@ -392,9 +393,11 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
         assert len(v1_calls) == 1
 
     with WorkbenchDatabase.open(data_dir).read() as tx:
-        raw_rows = tx.execute(
-            "SELECT plugin_id, context, trading_date, strategy, data FROM source_publications"
-        ).fetchall()
+        raw_rows = (
+            legacy_read_conn(tx)
+            .execute("SELECT plugin_id, context, trading_date, strategy, data FROM source_publications")
+            .fetchall()
+        )
     assert len(raw_rows) == 1
     assert raw_rows[0][0] == "alpha_src"
     assert "TOP_SECRET_ALPHA_V1" not in str(raw_rows)
@@ -463,7 +466,7 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
 
 def test_missing_or_failed_source_plugin_fails_node_explicitly_never_empty_list(tmp_path: Path) -> None:
     data_dir = tmp_path / "live"
-    db = replace(WorkbenchDatabase.initialize(data_dir, _schema), synchronous="OFF")
+    db = replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF")
     settings = Settings(db)
     settings.set_multiple_selection("sources", ("alpha_src",))
     settings.save_plugin_config("alpha_src", {"mode": "standard", "token": "ok"})

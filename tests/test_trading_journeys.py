@@ -18,7 +18,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app.host import _schema, open_workbench
+from app.host import open_workbench
 from app.plugin_api import (
     FRAMEWORK_VERSION,
     Bar,
@@ -47,6 +47,7 @@ from app.plugin_api.sources import (
 from execution_rules.store import PLANS
 from management.events import ChangeFeed
 from market.source_service import BEIJING
+from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings
 from tests.terminal_fake import Control, OfflinePlugin, fill_fact, order_fact, position_fact
@@ -265,7 +266,7 @@ class Scene:
         self.auction_codes = ["000001", "000002", "000001"]
         self.pending = set()
         self.requests = []
-        settings = Settings(replace(WorkbenchDatabase.initialize(path, _schema), synchronous="OFF"))
+        settings = Settings(replace(WorkbenchDatabase.initialize(path), synchronous="OFF"))
         settings.set_multiple_selection("sources", ("gushi",))
         settings.save_plugin_config("gushi", {"endpoint": "https://www.gushi.in/quant_api/v1/", "token": "offline"})
         settings.save_plugin_config("xiadan", {"path": str(path.parent / "xiadan.exe"), "account_id": "test"})
@@ -1285,14 +1286,14 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
         # 在隔离库强制真实 SQLite 写入失败，只通过 API 与窗口记录观察回滚结果。
         db = WorkbenchDatabase.open(s.path)
         with db.write() as tx:
-            tx.execute(
+            legacy_write_conn(tx).execute(
                 "CREATE TRIGGER reject_reservation AFTER INSERT ON wb_reservation BEGIN SELECT RAISE(ABORT,'offline failure'); END"
             )
         failed = confirm(plans[0])
         assert failed.status_code == 503 and failed.json()["code"] == "commit_unknown"
         assert not s.window.commands and s.call("GET", "orders")["total"] == s.call("GET", "reservations")["total"] == 0
         with db.write() as tx:
-            tx.execute("DROP TRIGGER reject_reservation")
+            legacy_write_conn(tx).execute("DROP TRIGGER reject_reservation")
         with ThreadPoolExecutor(max_workers=2) as pool:
             responses = list(pool.map(confirm, plans))
         assert sorted(r.status_code for r in responses) == [200, 409]
@@ -1303,9 +1304,11 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
         original = s.call("GET", f"reservations?order_id={oid}")["items"]
         assert Decimal(original[0]["cash"]) == 5005
         with WorkbenchDatabase.open(scene.path).read() as tx:
-            publications = tx.execute(
-                "SELECT * FROM source_publications ORDER BY plugin_id,context,trading_date,strategy"
-            ).fetchall()
+            publications = (
+                legacy_read_conn(tx)
+                .execute("SELECT * FROM source_publications ORDER BY plugin_id,context,trading_date,strategy")
+                .fetchall()
+            )
         assert publications
         saved = s.call("POST", "backups")["backup_id"]
         copy = tmp_path / "restored"
@@ -1318,9 +1321,9 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
         with scene.open(directory) as s:
             with WorkbenchDatabase.open(directory).read() as tx:
                 assert (
-                    tx.execute(
-                        "SELECT * FROM source_publications ORDER BY plugin_id,context,trading_date,strategy"
-                    ).fetchall()
+                    legacy_read_conn(tx)
+                    .execute("SELECT * FROM source_publications ORDER BY plugin_id,context,trading_date,strategy")
+                    .fetchall()
                     == publications
                 )
             assert s.call("GET", f"runs/{wrun}")["status"] == "interrupted"
