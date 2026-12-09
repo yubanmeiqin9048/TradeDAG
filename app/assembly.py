@@ -5,6 +5,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 
+from account.service import AccountService
 from contracts.common import Clock
 from contracts.data import MarketData, Sources
 from contracts.execution import Plan
@@ -16,6 +17,7 @@ from factors.service import FormulaService
 from portfolio.ledger import WorkbenchLedger
 from scheduler.service import WorkflowService
 from scheduler.store import SubmissionGate, WorkflowReferences
+from storage.account import AccountStore
 from storage.execution import ExecutionStore
 from storage.formulas import FormulaStore
 from storage.portfolio import PortfolioStore
@@ -31,6 +33,7 @@ class Workbench:
     workflows: WorkflowService
     formulas: FormulaService
     ledger: WorkbenchLedger
+    account: AccountService
     execution: WorkbenchExecution
     collection: AccountCollection
     sources: Sources
@@ -61,6 +64,7 @@ def assemble(
         collection.check_resources(plan, deadline)
 
     ledger = WorkbenchLedger(uow, market, clock, store=PortfolioStore(), unit_references=references)
+    account = AccountService(uow, ledger, clock, store=AccountStore())
     execution = WorkbenchExecution(
         uow,
         SubmissionGate(workflow_store),
@@ -70,15 +74,15 @@ def assemble(
         clock,
         store=ExecutionStore(),
         account_submission_check=require_submission,
-        submission_resources=ledger.account_resources,
+        submission_resources=account.account_resources,
         check_resources=check_resources,
     )
-    collection = AccountCollection(execution, ledger, terminal)
+    collection = AccountCollection(execution, ledger, terminal, account)
     execution.block_rejected_resource = collection.block_rejected_resource
-    ledger.reconcile_account = collection.reconcile
-    ledger.require_account_allocation = collection.require_allocation
+    account.reconcile_account = collection.reconcile
+    account.require_account_allocation = collection.require_allocation
     terminal.submission_permit = execution.permit_send
     terminal.on_dispatch = execution.mark_dispatched
     terminal.account_identity_failed = collection.identity_failed
     workflows = WorkflowService(uow, sources, market, formulas, ledger, execution, clock, store=workflow_store)
-    return Workbench(workflows, formulas, ledger, execution, collection, sources, market)
+    return Workbench(workflows, formulas, ledger, account, execution, collection, sources, market)

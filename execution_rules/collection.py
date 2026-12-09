@@ -9,10 +9,9 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from threading import Lock
-from typing import cast
+from typing import Literal, cast
 
-from pydantic import TypeAdapter
-
+from account.service import AccountService
 from app.plugin_api.terminal import (
     ActivityEvidence,
     ExternalOrderReference,
@@ -20,11 +19,12 @@ from app.plugin_api.terminal import (
     QueryEvidence,
     ReconciliationEvidence,
 )
-from contracts.common import Problem, Rejected
+from contracts.common import Problem, Rejected, Security
 from contracts.execution import Order, Plan
 from contracts.ledger import (
     AccountBaseline,
     AccountReconciliation,
+    AccountResourceIssue,
     AccountSnapshot,
     CashSync,
     ReconciliationCheck,
@@ -33,7 +33,7 @@ from contracts.ledger import (
 from contracts.runtime import ReadTx, WriteTx
 from portfolio.external import external_identity
 from portfolio.ledger import WorkbenchLedger
-from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
+from storage._legacy_bridge import legacy_read_conn
 from storage.account_state import resource_revision
 
 from .rules import BEIJING
@@ -69,6 +69,20 @@ def _activity_sort_key(item: FillEvidence) -> tuple[datetime, str]:
     return cast(datetime, item.occurred_at), external_identity(item)
 
 
+def _issue_key(issue: AccountResourceIssue) -> tuple[str, str, str]:
+    return (
+        issue.scope,
+        issue.security.market if issue.security is not None else "",
+        issue.security.code if issue.security is not None else "",
+    )
+
+
+def _make_issue(scope: tuple[str, str, str], reason: str) -> AccountResourceIssue:
+    kind = cast(Literal["all", "cash", "holdings", "security"], scope[0])
+    security = Security(cast(Literal["SH", "SZ"], scope[1]), scope[2]) if kind == "security" else None
+    return AccountResourceIssue(kind, security, reason)
+
+
 @dataclass
 class _FullRound:
     identity: ReconciliationCheck = _UNVERIFIED
@@ -81,26 +95,22 @@ class _FullRound:
     needs_review: bool = False
     activity_error: Rejected | None = None
 
-    def save(self, tx: WriteTx, checked_at: datetime) -> AccountReconciliation:
-        conn = legacy_write_conn(tx)
+    def save(self, tx: WriteTx, account: AccountService, checked_at: datetime) -> AccountReconciliation:
         checks = ReconciliationChecks(self.identity, self.activity, self.cash, self.holdings, self.freezes)
         complete = all(
             check.state == "verified"
             for check in (self.identity, self.activity, self.cash, self.holdings, self.freezes)
         )
-        row = conn.execute("SELECT covered FROM wb_collection WHERE id=1").fetchone()
+        coverage = account.get_coverage(tx)
         result = AccountReconciliation(
             complete,
             checked_at,
-            date.fromisoformat(row[0]) if row and row[0] else None,
+            coverage.covered_through,
             checks,
             self.snapshot,
             self.cash_sync,
         )
-        conn.execute(
-            "INSERT INTO wb_reconciliation VALUES(1,?) ON CONFLICT(id) DO UPDATE SET result=excluded.result",
-            (TypeAdapter(AccountReconciliation).dump_json(result).decode(),),
-        )
+        account.save_reconciliation(tx, result)
         return result
 
 
@@ -109,8 +119,14 @@ class AccountCollection:
     同一账户一轮只读一次整表；失败不推进水位，不解除未知原单预占。
     """
 
-    def __init__(self, execution: WorkbenchExecution, ledger: WorkbenchLedger, terminal: WorkbenchTerminal) -> None:
-        self.execution, self.ledger, self.terminal = execution, ledger, terminal
+    def __init__(
+        self,
+        execution: WorkbenchExecution,
+        ledger: WorkbenchLedger,
+        terminal: WorkbenchTerminal,
+        account: AccountService,
+    ) -> None:
+        self.execution, self.ledger, self.terminal, self.account = execution, ledger, terminal, account
         self.uow, self.clock = execution.uow, execution.clock
         self._lock = Lock()
         self._full_lock = Lock()
@@ -125,23 +141,21 @@ class AccountCollection:
         self._manual: tuple[FillEvidence, ...] = ()
         self._observed: datetime | None = None
         with self.uow.write() as tx:
-            legacy_write_conn(tx).execute(
-                "UPDATE wb_collection SET checked=NULL,reason='重启后等待连续补采和账户核对' WHERE id=1"
-            )
+            self.account.mark_restart_pending(tx, "重启后等待连续补采和账户核对")
 
     def require_submission(self, tx: ReadTx, plan: Plan) -> None:
         """
         使用当前连接的同日核对基准与计划相关的阻断证据决定准入。
         """
         self._require_basis(tx)
-        blockers = legacy_read_conn(tx).execute("SELECT scope,market,code,reason FROM wb_collection_blocker").fetchall()
+        blockers = self.account.list_blockers(tx)
         relevant = [
-            ((scope, market, code), reason)
-            for scope, market, code, reason in blockers
-            if scope == "all"
-            or (scope == "cash" and plan.side == "buy")
-            or (scope == "holdings" and plan.side == "sell")
-            or (scope == "security" and (market, code) == (plan.position.security.market, plan.position.security.code))
+            (_issue_key(issue), issue.reason)
+            for issue in blockers
+            if issue.scope == "all"
+            or (issue.scope == "cash" and plan.side == "buy")
+            or (issue.scope == "holdings" and plan.side == "sell")
+            or (issue.scope == "security" and issue.security == plan.position.security)
         ]
         if relevant:
             reason = "；".join(sorted({text for _, text in relevant}))
@@ -165,12 +179,9 @@ class AccountCollection:
             reason = "；".join(reasons) or "等待当日完整账户核对"
             raise Rejected(Problem("read_failed", f"归属未确认：{reason}"))
         self._require_basis(tx)
-        if not self.ledger.basis_matches(tx, result.snapshot.account_snapshot_id):
+        if not self.account.basis_matches(tx, result.snapshot.account_snapshot_id):
             raise Rejected(Problem("read_failed", "账户核对基准已更新，请重新核对后确认归属"))
-        reasons = [
-            row[0]
-            for row in legacy_read_conn(tx).execute("SELECT DISTINCT reason FROM wb_collection_blocker ORDER BY reason")
-        ]
+        reasons = self.account.list_blocker_reasons(tx)
         if reasons:
             raise Rejected(Problem("read_failed", f"归属未确认：{'；'.join(reasons)}"))
 
@@ -178,8 +189,8 @@ class AccountCollection:
         with self._full_lock:
             reason = self._basis_wait_reason(self.clock.now())
         if reason:
-            row = legacy_read_conn(tx).execute("SELECT reason FROM wb_collection WHERE id=1").fetchone()
-            raise Rejected(Problem("read_failed", row[0] if row and row[0] else reason))
+            coverage = self.account.get_coverage(tx)
+            raise Rejected(Problem("read_failed", coverage.reason or reason))
 
     def basis_wait_reason(self, now: datetime) -> str | None:
         """
@@ -328,9 +339,7 @@ class AccountCollection:
 
     def _block(self, scope: tuple[str, str, str], reason: str, *, retryable: bool = False) -> None:
         with self.uow.write() as tx:
-            legacy_write_conn(tx).execute(
-                "INSERT OR REPLACE INTO wb_collection_blocker VALUES(?,?,?,?)", (*scope, reason)
-            )
+            self.account.upsert_blocker(tx, _make_issue(scope, reason))
         with self._full_lock:
             if retryable:
                 self._retryable_scopes.add(scope)
@@ -351,14 +360,7 @@ class AccountCollection:
         """
         security = plan.position.security
         scope = ("cash", "", "") if plan.side == "buy" else ("security", security.market, security.code)
-        inserted = (
-            legacy_write_conn(tx)
-            .execute(
-                "INSERT OR IGNORE INTO wb_collection_blocker VALUES(?,?,?,?)",
-                (*scope, "终端资源不足拒单，等待相关资源核对"),
-            )
-            .rowcount
-        )
+        inserted = self.account.insert_blocker_if_absent(tx, _make_issue(scope, "终端资源不足拒单，等待相关资源核对"))
         if inserted:
             with self._full_lock:
                 self._retryable_scopes.add(scope)
@@ -368,11 +370,9 @@ class AccountCollection:
         返回保存的活动核对时间和当前限制原因，供宿主展示。
         """
         with self.uow.read() as tx:
-            conn = legacy_read_conn(tx)
-            row = conn.execute("SELECT checked,reason FROM wb_collection WHERE id=1").fetchone()
-            blockers = [r[0] for r in conn.execute("SELECT DISTINCT reason FROM wb_collection_blocker ORDER BY reason")]
-        checked_at = datetime.fromisoformat(row[0]) if row and row[0] else None
-        return checked_at, (row[1] if row else None) or "；".join(blockers) or self.basis_wait_reason(self.clock.now())
+            coverage = self.account.get_coverage(tx)
+            blockers = self.account.list_blocker_reasons(tx)
+        return coverage.checked_at, coverage.reason or "；".join(blockers) or self.basis_wait_reason(self.clock.now())
 
     def tracking_due(self, now: datetime) -> bool:
         """
@@ -439,7 +439,6 @@ class AccountCollection:
                 )
             )
             with self.uow.write() as tx:
-                conn = legacy_write_conn(tx)
                 if (
                     full is not None
                     and not full.activity.reason
@@ -447,10 +446,7 @@ class AccountCollection:
                     and exc.problem.code in ("read_failed", "timeout", "busy")
                 ):
                     full.activity = _failed(reason)
-                conn.execute(
-                    "INSERT INTO wb_collection(id,reason) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET reason=excluded.reason",
-                    (reason,),
-                )
+                self.account.record_collection_reason(tx, reason)
                 scopes = (
                     {
                         ("cash", "", ""),
@@ -462,9 +458,8 @@ class AccountCollection:
                 if isinstance(exc, AccountDifference):
                     scopes = exc.scopes | (scopes if self._manual else set())
                 if tracking_read_failed:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO wb_collection_blocker VALUES('all','','',?)",
-                        (f"{_TRACKING_READ_FAILURE}{reason}",),
+                    self.account.insert_blocker_if_absent(
+                        tx, _make_issue(("all", "", ""), f"{_TRACKING_READ_FAILURE}{reason}")
                     )
                     with self._full_lock:
                         self._retryable_scopes.add(("all", "", ""))
@@ -475,11 +470,8 @@ class AccountCollection:
                         and full.cash.state == "verified"
                         and ("cash", "", "") not in scopes
                     ):
-                        conn.execute("DELETE FROM wb_collection_blocker WHERE scope='cash'")
-                    conn.executemany(
-                        "INSERT OR REPLACE INTO wb_collection_blocker VALUES(?,?,?,?)",
-                        ((*scope, reason) for scope in scopes),
-                    )
+                        self.account.clear_cash_blockers(tx)
+                    self.account.upsert_blockers(tx, tuple(_make_issue(scope, reason) for scope in scopes))
                     with self._full_lock:
                         if retryable:
                             self._retryable_scopes.update(scopes)
@@ -498,9 +490,9 @@ class AccountCollection:
                         for check in (full.identity, full.activity, full.cash, full.holdings, full.freezes)
                     ):
                         full.activity = _failed(reason)
-                    return (), full.save(tx, self.clock.now()), False
+                    return (), full.save(tx, self.account, self.clock.now()), False
                 if self._observed is not None:
-                    conn.execute("UPDATE wb_collection SET checked=? WHERE id=1", (self._observed.isoformat(),))
+                    self.account.update_checked_at(tx, self._observed)
             return (), None, False
 
     def _reset_round(self) -> None:
@@ -518,12 +510,14 @@ class AccountCollection:
         today = started.astimezone(BEIJING).date()
         generation = self._generation if generation is None else generation
         with self.uow.read() as tx:
-            conn = legacy_read_conn(tx)
-            row = conn.execute("SELECT baseline,covered FROM wb_collection WHERE id=1").fetchone()
+            coverage = self.account.get_coverage(tx)
             local = ORDERS.select(tx)
-            origins = {oid: date.fromisoformat(day) for oid, day in conn.execute("SELECT id,day FROM ex_origin")}
-        baseline = datetime.fromisoformat(row[0]) if row and row[0] else None
-        start = date.fromisoformat(row[1]) if row and row[1] else today
+            origins = {
+                oid: date.fromisoformat(day)
+                for oid, day in legacy_read_conn(tx).execute("SELECT id,day FROM ex_origin")
+            }
+        baseline = coverage.baseline_at
+        start = coverage.covered_through or today
         unresolved = tuple(o for o in local if o.reconciliation != "reconciled")
         if unresolved:
             start = min(start, *(origins[o.order_id] for o in unresolved))
@@ -575,13 +569,11 @@ class AccountCollection:
         if activity_error is not None:
             raise activity_error
         with self.uow.read() as tx:
-            conn = legacy_read_conn(tx)
             remaining = tuple(o for o in ORDERS.select(tx) if o.reconciliation == "needs_evidence")
             unseen = tuple(
                 f
                 for f in activity.fills
-                if f.reference not in known
-                and not conn.execute("SELECT 1 FROM wb_activity_seen WHERE id=?", (external_identity(f),)).fetchone()
+                if f.reference not in known and not self.account.has_seen_activity(tx, external_identity(f))
             )
             revision = resource_revision(tx)
             if revision_before_capture is not None and revision_before_capture != revision:
@@ -598,9 +590,7 @@ class AccountCollection:
             raise Rejected(Problem("read_failed", "原单累计与逐笔尚未核清，等待有效证据"))
         if full is not None and account is None:
             raise Rejected(Problem("read_failed", "未取得资产核对证据"))
-        adapter = TypeAdapter(FillEvidence)
         with self.uow.write() as tx:
-            conn = legacy_write_conn(tx)
             if generation != self._generation:
                 raise Rejected(Problem("busy", "核对期间已重连，等待当前账户核对"))
             if resource_revision(tx) != revision:
@@ -610,12 +600,10 @@ class AccountCollection:
             manual = [f for f in activity.fills if f.reference not in known]
             fresh = []
             for fill in manual:
-                seen = conn.execute(
-                    "SELECT evidence FROM wb_activity_seen WHERE id=?", (external_identity(fill),)
-                ).fetchone()
+                seen = self.account.get_seen_activity(tx, external_identity(fill))
                 if seen is None:
                     fresh.append(fill)
-                elif adapter.validate_json(seen[0]) != fill:
+                elif seen != fill:
                     raise Rejected(Problem("insufficient_evidence", "历史成交身份出现矛盾事实"))
             if fresh and any(
                 o.external_order_id is None and o.send_state != "not_sent" and o.reconciliation != "reconciled"
@@ -682,8 +670,8 @@ class AccountCollection:
                     )
                 full.snapshot = replace(account, resource_revision=resource_revision(tx))
                 if not blockers:
-                    self.ledger.save_reconciled_account(tx, full.snapshot)
-                    self.ledger.save_account_baseline(
+                    self.account.save_reconciled_account(tx, full.snapshot)
+                    self.account.save_account_baseline(
                         tx,
                         AccountBaseline(
                             full.snapshot.account_snapshot_id,
@@ -695,38 +683,22 @@ class AccountCollection:
                             full.snapshot.resource_revision,
                         ),
                     )
-            for fill in activity.fills:
-                conn.execute(
-                    "INSERT OR IGNORE INTO wb_activity_seen VALUES(?,?)",
-                    (external_identity(fill), adapter.dump_json(fill).decode()),
-                )
+            self.account.record_seen_activities(tx, tuple((external_identity(fill), fill) for fill in activity.fills))
             if (full is not None and not blockers) or (full is None and self._completed == (today, generation)):
-                conn.execute(
-                    "INSERT INTO wb_collection VALUES(1,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET baseline=excluded.baseline,covered=excluded.covered,checked=excluded.checked,reason=NULL",
-                    (baseline.isoformat(), today.isoformat(), checked_at.isoformat()),
-                )
+                self.account.save_coverage(tx, baseline_at=baseline, covered_through=today, checked_at=checked_at)
             else:
-                conn.execute("UPDATE wb_collection SET checked=? WHERE id=1", (checked_at.isoformat(),))
+                self.account.update_checked_at(tx, checked_at)
             if full is not None:
-                conn.execute("DELETE FROM wb_collection_blocker")
-                conn.executemany(
-                    "INSERT INTO wb_collection_blocker VALUES(?,?,?,?)",
-                    ((*key, reason) for key, reason in blockers.items()),
-                )
+                self.account.replace_blockers(tx, tuple(_make_issue(key, reason) for key, reason in blockers.items()))
                 with self._full_lock:
                     self._retryable_scopes = set(retryable_blockers)
                 if blockers:
-                    conn.execute(
-                        "UPDATE wb_collection SET reason=? WHERE id=1", ("；".join(dict.fromkeys(blockers.values())),)
-                    )
+                    self.account.update_reason(tx, "；".join(dict.fromkeys(blockers.values())))
             else:
-                conn.execute(
-                    "DELETE FROM wb_collection_blocker WHERE scope='all' AND reason LIKE ?",
-                    (f"{_TRACKING_READ_FAILURE}%",),
-                )
+                self.account.clear_tracking_read_failure_blockers(tx, _TRACKING_READ_FAILURE)
                 with self._full_lock:
                     self._retryable_scopes.discard(("all", "", ""))
-            result = full.save(tx, checked_at) if full is not None else None
+            result = full.save(tx, self.account, checked_at) if full is not None else None
         return tuple(results), result, False
 
     def _measure(
@@ -820,7 +792,7 @@ class AccountCollection:
         missing = {scope for scope, check in checks.items() if check.state != "verified"}
         if missing:
             if tx is not None and account is not None and full.holdings == _VERIFIED:
-                missing.update(("security", s.market, s.code) for s in self.ledger.unconfirmed_holdings(tx, account))
+                missing.update(("security", s.market, s.code) for s in self.account.unconfirmed_holdings(tx, account))
             reason = "；".join(check.reason for check in checks.values() if check.reason)
             raise AccountDifference(missing, reason, retryable=True)
 
@@ -864,7 +836,7 @@ class AccountCollection:
             full.needs_review = True
             blockers.update({("security", s.market, s.code): reason for s in mismatched_securities})
         if blockers and holdings_read_ok:
-            sellable_dropped = self.ledger.unconfirmed_holdings(tx, account) - mismatched_securities
+            sellable_dropped = self.account.unconfirmed_holdings(tx, account) - mismatched_securities
             if sellable_dropped:
                 drop_reason = "证券可卖量已低于当前基准，等待完整账户核对"
                 all_retryable = set(blockers) == retryable

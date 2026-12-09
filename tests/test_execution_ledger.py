@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from account import AccountService
 from contracts.common import Rejected, Side
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import AccountHolding, FeeRule, UnitConfig
@@ -30,7 +31,8 @@ def test_final_amount_constrains_partial_details_across_reports(
     """
     scene = Scene(tmp_path / "db")
     ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)
-    wire_fixture_reconciliation(ledger, scene.terminal.account)
+    account = AccountService(scene.db, ledger, scene.clock)
+    wire_fixture_reconciliation(account, ledger, scene.terminal.account)
     execution = WorkbenchExecution(
         scene.db,
         scene.gate,
@@ -38,7 +40,7 @@ def test_final_amount_constrains_partial_details_across_reports(
         scene.market,
         scene.terminal,
         scene.clock,
-        submission_resources=ledger.account_resources,
+        submission_resources=account.account_resources,
         account_submission_check=lambda tx, plan: None,
     )
     unit = ledger.create_unit(UnitConfig("测试", 1, "equal_batch"))
@@ -58,7 +60,7 @@ def test_final_amount_constrains_partial_details_across_reports(
                 bought=scene.clock.now().date() - timedelta(days=1),
             ),
         )
-    allocate(ledger, unit.unit_id, cash=0 if side == "sell" else 2005, lots=lots)
+    allocate(account, unit.unit_id, cash=0 if side == "sell" else 2005, lots=lots)
     (plan,) = execution.plan_batch(Batch("batch", "workflow", "run", (intent,)))
     assert (plan.shares, plan.limit_price) == (200, 10)
     order = execution.confirm_plan(plan.plan_id)
@@ -103,7 +105,8 @@ def test_final_amount_constrains_partial_details_across_reports(
 def test_isolated_ledger_execution_commit_and_late_remainder(tmp_path: Path, monkeypatch):
     s = Scene(tmp_path / "db")
     ledger = WorkbenchLedger(s.db, s.market, s.clock)
-    wire_fixture_reconciliation(ledger, s.terminal.account)
+    account = AccountService(s.db, ledger, s.clock)
+    wire_fixture_reconciliation(account, ledger, s.terminal.account)
     ex = WorkbenchExecution(
         s.db,
         s.gate,
@@ -111,17 +114,17 @@ def test_isolated_ledger_execution_commit_and_late_remainder(tmp_path: Path, mon
         s.market,
         s.terminal,
         s.clock,
-        submission_resources=ledger.account_resources,
+        submission_resources=account.account_resources,
         account_submission_check=lambda tx, plan: None,
     )
     u = ledger.create_unit(UnitConfig("测试单元", 2, "equal_batch"))
     ledger.set_fee_rule(FeeRule(D(".001"), D(5), D(0), D(".001")))
-    preview = ledger.preview_allocation(
+    preview = account.preview_allocation(
         Allocation(
-            unit_id=u.unit_id, account_snapshot_id=reconcile_fixture(ledger).account_snapshot_id, cash=D(6000), lots=()
+            unit_id=u.unit_id, account_snapshot_id=reconcile_fixture(account).account_snapshot_id, cash=D(6000), lots=()
         )
     )
-    ledger.confirm_allocation(preview.allocation_id)
+    account.confirm_allocation(preview.allocation_id)
     i = s.intent("600001", "n", 1)
     (p,) = ex.plan_batch(Batch("b", "w", "r", (replace(i, position=replace(i.position, unit_id=u.unit_id)),)))
     assert (p.shares, p.estimated_fee) == (500, D("5.00"))

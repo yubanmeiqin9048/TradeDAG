@@ -14,6 +14,7 @@ from typing import Literal, cast
 
 import pytest
 
+from account import AccountService
 from app.plugin_api.terminal import (
     AccountEvidence,
     CommandContext,
@@ -361,7 +362,8 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
         wf_store = WorkflowStore()
         exec_store = ExecutionStore()
         ledger = WorkbenchLedger(uow, cast(MarketData, market), clock)
-        wire_fixture_reconciliation(ledger, terminal.account)
+        account = AccountService(uow, ledger, clock)
+        wire_fixture_reconciliation(account, ledger, terminal.account)
         execution = WorkbenchExecution(
             uow,
             SubmissionGate(wf_store),
@@ -370,12 +372,12 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
             terminal,
             clock,
             store=exec_store,
-            submission_resources=ledger.account_resources,
+            submission_resources=account.account_resources,
             account_submission_check=lambda tx, plan: None,
         )
         unit = ledger.create_unit(UnitConfig("主单元", 2, "remaining_holding_quota"))
         ledger.set_fee_rule(FEE)
-        allocate(ledger, unit.unit_id, cash=40000)
+        allocate(account, unit.unit_id, cash=40000)
 
         # 未授权轮次接纳失败时整体回滚，不残留批次、计划或决策。
         _seed_authorized_run(
@@ -439,7 +441,15 @@ def _build_offline_stack(
     control: Control | None = None,
     bind_account: bool = True,
 ) -> tuple[
-    Clock, Market, WorkflowStore, ExecutionStore, WorkbenchLedger, WorkbenchTerminal, WorkbenchExecution, Control
+    Clock,
+    Market,
+    WorkflowStore,
+    ExecutionStore,
+    WorkbenchLedger,
+    AccountService,
+    WorkbenchTerminal,
+    WorkbenchExecution,
+    Control,
 ]:
     clock = Clock()
     market = Market(clock)
@@ -451,8 +461,9 @@ def _build_offline_stack(
     session = ManagedSession(offline, clock)
     terminal = WorkbenchTerminal(uow, clock, session, store=exec_store)
     ledger = WorkbenchLedger(uow, cast(MarketData, market), clock)
+    account = AccountService(uow, ledger, clock)
     account_stub = Terminal(clock, uow)
-    wire_fixture_reconciliation(ledger, account_stub.account)
+    wire_fixture_reconciliation(account, ledger, account_stub.account)
     execution = WorkbenchExecution(
         uow,
         SubmissionGate(wf_store),
@@ -461,7 +472,7 @@ def _build_offline_stack(
         terminal,
         clock,
         store=exec_store,
-        submission_resources=ledger.account_resources,
+        submission_resources=account.account_resources,
         account_submission_check=lambda tx, plan: None,
     )
     terminal.submission_permit = execution.permit_send
@@ -471,16 +482,16 @@ def _build_offline_stack(
             AccountEvidence(account_id, clock.now(), D(60000), D(0), (), ()),
             0,
         )
-    return clock, market, wf_store, exec_store, ledger, terminal, execution, ctrl
+    return clock, market, wf_store, exec_store, ledger, account, terminal, execution, ctrl
 
 
 def test_confirm_stage_rollback_and_commit_unknown_never_call_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     uow = MemoryUnitOfWork()
     try:
-        clock, market, wf_store, exec_store, ledger, terminal, execution, ctrl = _build_offline_stack(uow)
+        clock, market, wf_store, exec_store, ledger, account, terminal, execution, ctrl = _build_offline_stack(uow)
         unit = ledger.create_unit(UnitConfig("主单元", 2, "remaining_holding_quota"))
         ledger.set_fee_rule(FEE)
-        allocate(ledger, unit.unit_id, cash=40000)
+        allocate(account, unit.unit_id, cash=40000)
         _seed_authorized_run(uow, wf_store, run_id="run-1")
         intent = Intent(
             "i-1", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3)
@@ -511,7 +522,7 @@ def test_confirm_stage_rollback_and_commit_unknown_never_call_terminal(monkeypat
             terminal,
             clock,
             store=exec_store,
-            submission_resources=ledger.account_resources,
+            submission_resources=account.account_resources,
             account_submission_check=lambda tx, plan: None,
         )
         with pytest.raises(Rejected) as err:
@@ -531,7 +542,7 @@ def test_confirm_stage_rollback_and_commit_unknown_never_call_terminal(monkeypat
             terminal,
             clock,
             store=exec_store,
-            submission_resources=ledger.account_resources,
+            submission_resources=account.account_resources,
             account_submission_check=lambda tx, plan: None,
         )
         recovered = faulty_after.confirm_plan(plan.plan_id)
@@ -553,10 +564,10 @@ def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revo
     uow = MemoryUnitOfWork()
     try:
         tx_closed_during_dispatch: list[bool] = []
-        _clock, _market, wf_store, _exec_store, ledger, _terminal, execution, ctrl = _build_offline_stack(uow)
+        _clock, _market, wf_store, _exec_store, ledger, account, _terminal, execution, ctrl = _build_offline_stack(uow)
         unit = ledger.create_unit(UnitConfig("主单元", 2, "remaining_holding_quota"))
         ledger.set_fee_rule(FEE)
-        allocate(ledger, unit.unit_id, cash=40000)
+        allocate(account, unit.unit_id, cash=40000)
 
         # 场景 1：正常发送时，原生 dispatch 阶段 permit_send 的 ReadTx 已退出，允许并发/同链新事务。
         _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
@@ -593,7 +604,7 @@ def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revo
         # 场景 2：在 _stage 提交后、permit_send 最终许可复核前撤销工作流授权，阻止原生发送并释放预占。
         _seed_authorized_run(uow, wf_store, workflow_id="wf-2", run_id="run-2")
         unit2 = ledger.create_unit(UnitConfig("二号单元", 2, "equal_batch"))
-        allocate(ledger, unit2.unit_id, cash=20000)
+        allocate(account, unit2.unit_id, cash=20000)
         intent2 = Intent(
             "i-2", "r-2", "n-1", 0, PositionKey(unit2.unit_id, STOCK_B), "buy", RULE, NOW + timedelta(minutes=3)
         )
@@ -618,10 +629,10 @@ def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revo
 def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants() -> None:
     uow = MemoryUnitOfWork()
     try:
-        _clock, market, wf_store, _exec_store, ledger, _terminal, execution, ctrl = _build_offline_stack(uow)
+        _clock, market, wf_store, _exec_store, ledger, account, _terminal, execution, ctrl = _build_offline_stack(uow)
         unit = ledger.create_unit(UnitConfig("主单元", 2, "remaining_holding_quota"))
         ledger.set_fee_rule(FEE)
-        allocate(ledger, unit.unit_id, cash=40000)
+        allocate(account, unit.unit_id, cash=40000)
 
         # 1. 发送阶段抛出未知异常：保留原单身份与活动预占，重复确认返回同一原单不重发。
         _seed_authorized_run(uow, wf_store, workflow_id="wf-1", run_id="run-1")
@@ -686,12 +697,12 @@ def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants(
 def test_terminal_account_binding_and_disk_reopen_persistence(tmp_path: Path) -> None:
     db_dir = tmp_path / "workbench"
     db = replace(WorkbenchDatabase.initialize(db_dir), synchronous="OFF")
-    clock, _market, wf_store, exec_store, ledger, terminal, execution, ctrl = _build_offline_stack(
+    clock, _market, wf_store, exec_store, ledger, account, terminal, execution, ctrl = _build_offline_stack(
         db, account_id="acct-A", bind_account=False
     )
     unit = ledger.create_unit(UnitConfig("实盘单元", 2, "equal_batch"))
     ledger.set_fee_rule(FEE)
-    allocate(ledger, unit.unit_id, cash=20000)
+    allocate(account, unit.unit_id, cash=20000)
     _seed_authorized_run(db, wf_store, workflow_id="wf-1", run_id="run-1")
     intent = Intent("i-1", "r-1", "n-1", 0, PositionKey(unit.unit_id, STOCK_A), "buy", RULE, NOW + timedelta(minutes=3))
     (plan_unbound,) = execution.plan_batch(Batch("batch-unbound", "wf-1", "run-1", (intent,)))

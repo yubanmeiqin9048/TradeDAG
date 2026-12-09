@@ -1,5 +1,5 @@
 """
-单账户下各交易单元的资产与原单占用。管理命令开启短事务，执行侧与账户侧参与者显式共享传入的受限事务句柄。
+单账户下各交易单元的资产归属、账本记账与原单占用。管理命令开启短事务，执行侧与账户侧参与者显式共享传入的受限事务句柄。
 """
 
 from collections import Counter, defaultdict
@@ -10,19 +10,15 @@ from uuid import uuid4
 
 from contracts.common import Clock, PositionKey, Problem, Rejected, Security, market_for
 from contracts.data import MarketData
-from contracts.execution import Plan, PlanResources
+from contracts.execution import Plan
 from contracts.ledger import (
-    AccountBaseline,
     AccountHolding,
-    AccountReconciliation,
-    AccountResourceIssue,
     AccountResources,
     AccountSnapshot,
     CashSync,
     DifferenceCode,
     FeeRule,
     Lot,
-    ProjectedAccountHolding,
     Reservation,
     Unit,
     UnitBlocker,
@@ -32,8 +28,7 @@ from contracts.ledger import (
 )
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from management.forms import Allocation, AllocationView, Unassigned
-from storage._legacy_bridge import LegacyAccountBridge
-from storage.account_state import bump_resource_revision, resource_revision
+from storage.account_state import bump_resource_revision
 from storage.portfolio import ExternalLotDeduction, PortfolioStore
 
 from .book import BEIJING, ZERO
@@ -50,7 +45,7 @@ class WorkbenchLedger(ExternalSettlement):
     """
     日历与类型化账本存储由组装方注入；构造时不访问数据库。
     管理命令直接写入，不保存请求收据：创建类重试至多多出可见的重复资源，
-    归属确认按预览身份天然幂等。
+    归属确认按预览身份天然幂等。账本不依赖账户核对模块或账户域表。
     """
 
     def __init__(
@@ -61,16 +56,12 @@ class WorkbenchLedger(ExternalSettlement):
         *,
         store: PortfolioStore | None = None,
         unit_references: Callable[[ReadTx, str], tuple[str, ...]] | None = None,
-        account_bridge: LegacyAccountBridge | None = None,
     ) -> None:
         self.uow = uow
         self.market = market
         self.clock = clock
         self.store = store or PortfolioStore()
         self.unit_references = unit_references
-        self._account_bridge = account_bridge or LegacyAccountBridge()
-        self.reconcile_account: Callable[[], AccountReconciliation] | None = None
-        self.require_account_allocation: Callable[[ReadTx, AccountReconciliation], None] | None = None
 
     def units(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
         """
@@ -208,6 +199,16 @@ class WorkbenchLedger(ExternalSettlement):
             differences=tuple(sorted({b.message for blockers in differences.values() for b in blockers})),
         ), differences
 
+    def unassigned_from_snapshot(self, tx: ReadTx, snapshot: AccountSnapshot) -> Unassigned:
+        """
+        在尚无滚动推算基准时，在同一事务内依据已采集账户快照与当前单元账本计算未分配资产视图。
+
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param snapshot: 最近保存的实测账户快照。
+        :return: 对应的 Unassigned 视图。
+        """
+        return self._assets(tx, snapshot)[0]
+
     def replace_unit_differences(self, tx: WriteTx, snapshot: AccountSnapshot) -> None:
         """
         在同一写事务内按已采集账户快照重新计算并替换各交易单元的账本差异阻断，供账户核对模块调用。
@@ -217,83 +218,6 @@ class WorkbenchLedger(ExternalSettlement):
         """
         _, differences = self._assets(tx, snapshot)
         self.store.replace_unit_differences(tx, differences)
-
-    def save_reconciled_account(self, tx: WriteTx, snapshot: AccountSnapshot) -> None:
-        """
-        在核对事务内保存实测快照和最新账本差异（账户快照存储将在 #228 迁入账户核对模块）。
-        """
-        if snapshot.resource_revision != resource_revision(tx):
-            raise Rejected(Problem("busy", "账户证据之后有资源变化，请重新读取"))
-        _, differences = self._assets(tx, snapshot)
-        latest = self._account_bridge.latest_account(tx)
-        if latest and latest.received_at > snapshot.received_at:
-            raise Rejected(Problem("busy", "账户证据早于已核对的快照，请重新读取"))
-        existing = self._account_bridge.get_account(tx, snapshot.account_snapshot_id)
-        if existing is not None and existing != snapshot:
-            raise Rejected(Problem("insufficient_evidence", "同一账户快照身份出现不同事实"))
-        if existing is None:
-            self._account_bridge.insert_account(tx, snapshot)
-        self.store.replace_unit_differences(tx, differences)
-
-    def latest_account(self) -> AccountSnapshot:
-        """
-        页面只读最近保存的证据，未采集时明确返回缺失，不触发终端。
-        """
-        with self.uow.read() as tx:
-            account = self._latest_account(tx)
-        if account is None:
-            raise Rejected(Problem("read_failed", "尚无账户快照，请主动刷新"))
-        return account
-
-    def _latest_account(self, tx: ReadTx) -> AccountSnapshot | None:
-        return self._account_bridge.latest_account(tx)
-
-    def plan_resources(self, tx: ReadTx, plan: Plan) -> PlanResources:
-        """
-        返回固定计划金额及当前单元和账户可用资源，注明推算依据和影响该计划的证据范围。
-        """
-        pos = plan.position
-        unit = self.get_unit(tx, pos.unit_id)
-        holding = next((p for p in self.positions(tx, (pos.unit_id,)) if p.position == pos), None)
-        account = self.account_resources(tx)
-        account_holding = next((h for h in account.holdings if h.security == pos.security), None)
-        holdings_unknown = account.baseline is None or any(
-            issue.scope in ("all", "holdings") for issue in account.issues
-        )
-        relevant = tuple(
-            issue
-            for issue in account.issues
-            if issue.scope == "all"
-            or (issue.scope == "cash" and plan.side == "buy")
-            or (issue.scope == "holdings" and plan.side == "sell")
-            or issue.security == pos.security
-        )
-        return PlanResources(
-            plan.limit_price * plan.shares,
-            max(ZERO, unit.cash - unit.reserved_cash),
-            holding.sellable_shares if holding else 0,
-            max(0, unit.config.max_holdings - unit.occupied_holding_quota),
-            account.baseline,
-            relevant,
-            account.available_cash,
-            None if holdings_unknown else account_holding.sellable_shares if account_holding else 0,
-        )
-
-    def latest_reconciliation(self) -> AccountReconciliation | None:
-        """
-        仅返回已保存的最近一次完整核对结果（含失败项）。
-        """
-        with self.uow.read() as tx:
-            return self._latest_reconciliation(tx)
-
-    def _latest_reconciliation(self, tx: ReadTx) -> AccountReconciliation | None:
-        return self._account_bridge.latest_reconciliation(tx)
-
-    def account_resources(self, tx: ReadTx) -> AccountResources:
-        """
-        在同一只读事务内从最近核对基准和本地预占推算账户资源。
-        """
-        return self._project_resources(tx, saved_basis=False)
 
     def latest_cash_sync(self, tx: ReadTx) -> CashSync | None:
         """
@@ -313,106 +237,6 @@ class WorkbenchLedger(ExternalSettlement):
         :return: (账本总现金元, 证券到 AccountHolding 的映射)。
         """
         return self.store.account_book(tx, day)
-
-    def _project_resources(
-        self, tx: ReadTx, *, saved_basis: bool, exclude_order_id: str | None = None
-    ) -> AccountResources:
-        record = self._account_bridge.get_account_baseline(tx)
-        issues = self._account_bridge.list_collection_blockers(tx)
-        cash_sync = self.latest_cash_sync(tx)
-        if record is None:
-            return AccountResources(
-                None,
-                None,
-                (),
-                issues or (AccountResourceIssue("all", None, "尚无账户核对基准"),),
-                cash_sync,
-            )
-        baseline = record.baseline
-        snapshot = record.snapshot
-        today = self.clock.now().astimezone(BEIJING).date()
-        if baseline.covered_through != today and not any(issue.scope == "all" for issue in issues):
-            issues += (AccountResourceIssue("all", None, "等待当日账户核对"),)
-        scopes = set() if saved_basis else {issue.scope for issue in issues}
-        blocked_securities = {issue.security for issue in issues if issue.security is not None and not saved_basis}
-        cash, holdings = self.account_book(tx, baseline.covered_through)
-        active = self.active_reservations(tx, exclude_order_id=exclude_order_id)
-        available, projected = self._project(
-            snapshot,
-            record.cash_at_read,
-            record.holdings_at_read,
-            record.reservations_at_read,
-            cash,
-            holdings,
-            active,
-        )
-        for security in projected.keys() | blocked_securities:
-            if security in blocked_securities or scopes & {"all", "holdings"}:
-                projected[security] = ProjectedAccountHolding(security, None, None)
-        return AccountResources(
-            baseline,
-            None if scopes & {"all", "cash"} else available,
-            tuple(sorted(projected.values(), key=lambda h: (h.security.market, h.security.code))),
-            issues,
-            cash_sync,
-        )
-
-    @staticmethod
-    def _project(
-        snapshot: AccountSnapshot,
-        cash_at_read: Decimal,
-        holdings_at_read: tuple[AccountHolding, ...],
-        reservations_at_read: tuple[Reservation, ...],
-        cash: Decimal,
-        holdings: dict[Security, AccountHolding],
-        active: tuple[Reservation, ...],
-    ) -> tuple[Decimal | None, dict[Security, ProjectedAccountHolding]]:
-        covered_holdings = {h.security: h for h in holdings_at_read}
-        covered_reservations = {r.order_id: r for r in reservations_at_read}
-        # 实测已经扣除了对应的冻结；还原基准已匹配的部分，然后用原单当前余额统一扣减。
-        freezes = {f.order_id: f for f in snapshot.order_freezes if f.order_id in covered_reservations}
-        frozen_shares: Counter[Security] = Counter()
-        for order_id, freeze in freezes.items():
-            frozen_shares[covered_reservations[order_id].position.security] += freeze.shares
-        available = snapshot.available_cash
-        if available is not None:
-            available += sum((f.cash for f in freezes.values()), ZERO) + cash - cash_at_read
-        reserved_shares: Counter[Security] = Counter()
-        for reservation in active:
-            freeze = freezes.get(reservation.order_id)
-            covered = covered_reservations.get(reservation.order_id)
-            if available is not None:
-                available -= reservation.cash + (max(ZERO, freeze.cash - covered.cash) if freeze and covered else ZERO)
-            reserved_shares[reservation.position.security] += reservation.shares + (
-                max(0, freeze.shares - covered.shares) if freeze and covered else 0
-            )
-        measured = {h.security: h for h in snapshot.holdings}
-        projected = {}
-        for security in measured.keys() | holdings.keys():
-            actual = measured.get(security, AccountHolding(security, 0, 0))
-            covered_holding = covered_holdings.get(security, AccountHolding(security, 0, 0))
-            current = holdings.get(security, AccountHolding(security, 0, 0))
-            shares = actual.shares + current.shares - covered_holding.shares
-            sellable = actual.sellable_shares + frozen_shares[security] + current.sellable_shares
-            sellable -= covered_holding.sellable_shares + reserved_shares[security]
-            if shares > 0:
-                projected[security] = ProjectedAccountHolding(security, shares, min(shares, max(0, sellable)))
-        return (None if available is None else max(ZERO, available)), projected
-
-    def save_account_baseline(self, tx: WriteTx, baseline: AccountBaseline) -> None:
-        """
-        与本轮已覆盖活动、实测快照及最新账本一并提交推算基准（将在 #228 迁入账户核对模块）。
-        """
-        # 固定本轮已包含的账本余额和未终结原单；后续累计差额由幂等账本求得，与成交到达顺序无关。
-        cash, holdings = self.account_book(tx, baseline.covered_through)
-        active = self.active_reservations(tx)
-        self._account_bridge.save_account_baseline(tx, baseline, cash, tuple(holdings.values()), active)
-
-    def basis_matches(self, tx: ReadTx, snapshot_id: str) -> bool:
-        """
-        在调用方事务内核验指定实测快照仍对应当前推算基准（将在 #228 迁入账户核对模块）。
-        """
-        return self._account_bridge.baseline_snapshot_id(tx) == snapshot_id
 
     def cash_shortfall(self, tx: ReadTx, account: AccountSnapshot) -> tuple[Decimal, Decimal] | None:
         """
@@ -484,71 +308,6 @@ class WorkbenchLedger(ExternalSettlement):
             if expected.get(security, 0) != actual.get(security, 0)
         }
 
-    def unconfirmed_holdings(self, tx: ReadTx, account: AccountSnapshot) -> set[Security]:
-        """
-        全量归属无法提交时，找出新持仓总量不符或可卖量低于当前推算的证券。
-        比较可卖量时统一扣除本地仍在途的预占。
-        """
-        _, mismatched = self.account_totals_match(tx, account)
-        day = account.received_at.astimezone(BEIJING).date()
-        cash, holdings = self.account_book(tx, day)
-        reservations = self.active_reservations(tx)
-        _, measured = self._project(account, cash, tuple(holdings.values()), reservations, cash, holdings, reservations)
-        previous = self._project_resources(tx, saved_basis=True)
-        mismatched.update(
-            holding.security
-            for holding in previous.holdings
-            if holding.sellable_shares
-            and (
-                holding.security not in measured
-                or (measured[holding.security].sellable_shares or 0) < holding.sellable_shares
-            )
-        )
-        return mismatched
-
-    def latest_unassigned(self) -> Unassigned:
-        """
-        在同一事务内读取未分配归属和已核对的账户资源，保留差异提示。
-        """
-        with self.uow.read() as tx:
-            return self._saved_unassigned(tx)
-
-    def _saved_unassigned(self, tx: ReadTx) -> Unassigned:
-        account = self._project_resources(tx, saved_basis=True)
-        if account.baseline is None:
-            snapshot = self._latest_account(tx)
-            if snapshot is None:
-                raise Rejected(Problem("read_failed", "尚无账户快照，请主动刷新"))
-            return self._assets(tx, snapshot)[0]
-        units = self.units(tx, ())
-        unit_cash = sum((unit.cash - unit.reserved_cash for unit in units), ZERO)
-        cash = None if account.available_cash is None else max(ZERO, account.available_cash - unit_cash)
-        owned: Counter[Security] = Counter()
-        sellable: Counter[Security] = Counter()
-        for position in self.positions(tx, (), as_of=account.baseline.covered_through):
-            owned[position.position.security] += position.shares
-            sellable[position.position.security] += position.sellable_shares
-        holdings = []
-        for holding in account.holdings:
-            security = holding.security
-            assert holding.shares is not None and holding.sellable_shares is not None
-            if holding.shares > owned[security]:
-                remaining = holding.shares - owned[security]
-                holdings.append(
-                    AccountHolding(
-                        security, remaining, min(remaining, max(0, holding.sellable_shares - sellable[security]))
-                    )
-                )
-        differences = {blocker.message for unit in units for blocker in unit.blockers}
-        differences.update(issue.reason for issue in account.issues)
-        return Unassigned(
-            account_snapshot_id=account.baseline.account_snapshot_id,
-            snapshot_received_at=account.baseline.snapshot_received_at,
-            cash=cash,
-            holdings=tuple(holdings),
-            differences=tuple(sorted(differences)),
-        )
-
     def _check_allocation(self, tx: ReadTx, assets: Unassigned, request: Allocation, *, day: date) -> None:
         unit = self.get_unit(tx, request.unit_id)
         if unit.archived:
@@ -595,28 +354,47 @@ class WorkbenchLedger(ExternalSettlement):
             ):
                 raise Rejected(Problem("insufficient_assets", "拟归属批次与未分配持仓或可卖量不符"))
 
-    def preview_allocation(self, request: Allocation) -> AllocationView:
+    def get_allocation(self, tx: ReadTx, allocation_id: str) -> AllocationView:
         """
-        按本地保存的归属和占用固定预览内容与依据，不采集或预占资产。
-        """
-        with self.uow.write() as tx:
-            assets = self._saved_unassigned(tx)
-            self._check_allocation(tx, assets, request, day=self.clock.now().astimezone(BEIJING).date())
-            allocation = request.model_copy(update={"account_snapshot_id": assets.account_snapshot_id})
-            result = AllocationView(
-                allocation_id=uuid4().hex,
-                allocation=allocation,
-                snapshot_received_at=assets.snapshot_received_at,
-                status="preview",
-            )
-            self.store.create_allocation_preview(tx, result)
-            return result
+        在调用方事务内读取指定资产归属预览或已确认视图。
 
-    def _allocation(self, tx: ReadTx, aid: str) -> AllocationView:
-        view = self.store.get_allocation(tx, aid)
+        :param tx: 调用方提供的活动只读或写事务句柄。
+        :param allocation_id: 归属预览稳定身份。
+        :return: AllocationView。
+        :raises Rejected: 找不到归属预览时抛出 not_found。
+        """
+        view = self.store.get_allocation(tx, allocation_id)
         if view is None:
             raise Rejected(Problem("not_found", "找不到归属预览"))
         return view
+
+    def preview_allocation_in_tx(
+        self,
+        tx: WriteTx,
+        assets: Unassigned,
+        request: Allocation,
+        *,
+        day: date,
+    ) -> AllocationView:
+        """
+        在调用方写事务内按当前未分配资产校验并保存资产归属预览，不采集外部终端或预占资产。
+
+        :param tx: 调用方提供的活动写事务句柄。
+        :param assets: 同一事务内由账户模块计算得到的未分配资产视图。
+        :param request: 归属预览请求。
+        :param day: 北京时间当日日期。
+        :return: 已落盘的 preview 状态 AllocationView。
+        """
+        self._check_allocation(tx, assets, request, day=day)
+        allocation = request.model_copy(update={"account_snapshot_id": assets.account_snapshot_id})
+        result = AllocationView(
+            allocation_id=uuid4().hex,
+            allocation=allocation,
+            snapshot_received_at=assets.snapshot_received_at,
+            status="preview",
+        )
+        self.store.create_allocation_preview(tx, result)
+        return result
 
     def commit_allocation(
         self,
@@ -637,7 +415,7 @@ class WorkbenchLedger(ExternalSettlement):
         :param day: 北京时间当日日期。
         :return: 确认后的 AllocationView。
         """
-        view = self._allocation(tx, allocation_id)
+        view = self.get_allocation(tx, allocation_id)
         if view.status == "confirmed":
             return view
         request = view.allocation
@@ -666,34 +444,7 @@ class WorkbenchLedger(ExternalSettlement):
             new_external_cash=new_external_cash,
             external_lot_deductions=external_lot_deductions,
         )
-        return self._allocation(tx, allocation_id)
-
-    def confirm_allocation(self, allocation_id: str) -> AllocationView:
-        """
-        完整核对后在写锁内重验最新的归属和占用；同一预览重复确认只分配一次。
-        """
-        with self.uow.read() as tx:
-            view = self._allocation(tx, allocation_id)
-        if view.status == "confirmed":
-            return view
-        if self.reconcile_account is None or self.require_account_allocation is None:
-            raise Rejected(Problem("unsupported", "工作台未装配完整账户核对"))
-        result = self.reconcile_account()
-        with self.uow.write() as tx:
-            view = self._allocation(tx, allocation_id)
-            if view.status == "confirmed":
-                return view
-            self.require_account_allocation(tx, result)
-            fresh = result.snapshot
-            assert fresh is not None
-            today = self.clock.now().astimezone(BEIJING).date()
-            return self.commit_allocation(
-                tx,
-                allocation_id,
-                self._saved_unassigned(tx),
-                fresh.account_snapshot_id,
-                day=today,
-            )
+        return self.get_allocation(tx, allocation_id)
 
     def _plan_unassigned_consumption(
         self, tx: ReadTx, request: Allocation, day: date
@@ -761,7 +512,7 @@ class WorkbenchLedger(ExternalSettlement):
         tx: ReadTx,
         order_id: str,
         plan: Plan,
-        account: AccountResources | None = None,
+        account: AccountResources,
     ) -> AccountResources:
         """
         复查已预占的固定计划。其他原单的占用仍须扣除，本原单占用须与原计划相符。
@@ -769,19 +520,14 @@ class WorkbenchLedger(ExternalSettlement):
         :param tx: 调用方提供的活动只读或写事务句柄。
         :param order_id: 本地原单身份。
         :param plan: 固定交易计划。
-        :param account: 可选的外部账户推算资源（已排除本原单自身占用）；为空时由过渡账户桥接计算。
+        :param account: 由账户模块在同一事务内推算并已排除本原单自身占用的账户资源。
         :return: 参与本次复查的账户推算资源。
         """
-        resolved = (
-            account
-            if account is not None
-            else self._project_resources(tx, saved_basis=False, exclude_order_id=order_id)
-        )
-        cash, shares = self._check_submission(tx, plan, resolved, order_id=order_id)
+        cash, shares = self._check_submission(tx, plan, account, order_id=order_id)
         reserved = self.store.get_active_reservation_for_plan(tx, order_id, plan.plan_id)
         if reserved is None or reserved != (cash, shares):
             raise Rejected(Problem("blocked", "原单的固定资源预占已变化"))
-        return resolved
+        return account
 
     def _check_submission(
         self,

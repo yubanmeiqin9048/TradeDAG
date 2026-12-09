@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from sqlite3 import DatabaseError
 from threading import Lock
+from typing import Protocol
 from uuid import uuid4
 
 from app.plugin_api.terminal import BeforeSendError
@@ -55,6 +56,14 @@ class AccountRefreshNeeded(Rejected):
         super().__init__(Problem("read_failed", reason))
 
 
+class SubmissionResources(Protocol):
+    """
+    在同一只读或写事务内按最新核对基准推算发送准入所需账户资源；复查已预占原单时可排除本原单自身占用。
+    """
+
+    def __call__(self, tx: ReadTx, *, exclude_order_id: str | None = None) -> AccountResources: ...
+
+
 class WorkbenchExecution(Planner):
     """
     同一实例处理账户内批次与原单；原单及预占先提交，最终发送许可在只读事务内复核，原生命令在事务外发送。
@@ -74,7 +83,7 @@ class WorkbenchExecution(Planner):
         *,
         store: ExecutionStore | None = None,
         account_submission_check: Callable[[ReadTx, Plan], None],
-        submission_resources: Callable[[ReadTx], AccountResources],
+        submission_resources: SubmissionResources,
         check_resources: Callable[[Plan, datetime], None] | None = None,
     ) -> None:
         super().__init__(uow, gate, ledger, market, terminal, clock, store=store)
@@ -589,7 +598,8 @@ class WorkbenchExecution(Planner):
                 self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now)
                 self.account_submission_check(tx, plan)
                 phase_end(now, plan.rule)
-                account = self.ledger.check_reserved_submission(tx, order_id, plan)
+                account = self.submission_resources(tx, exclude_order_id=order_id)
+                account = self.ledger.check_reserved_submission(tx, order_id, plan, account)
                 self._require_quantity(plan, account)
         except (Rejected, DatabaseError) as exc:
             raise BeforeSendError("发送许可已失效，未发送") from exc

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BUSINESS_PACKAGES = ("factors", "execution_rules", "portfolio", "scheduler", "market")
+BUSINESS_PACKAGES = ("account", "factors", "execution_rules", "portfolio", "scheduler", "market")
 NON_ASSEMBLY_PACKAGES = (*BUSINESS_PACKAGES, "storage", "management", "contracts")
 FORBIDDEN_BUSINESS_PREFIXES = ("plugins", "examples", "terminals", "app.plugins", "app.host")
 FORBIDDEN_PLUGIN_LOADER_NAMES = frozenset({"PluginManager", "load_plugin", "load_plugin_class", "PluginContext"})
@@ -80,6 +80,7 @@ def test_plugin_loading_and_instantiation_confined_to_host_assembly() -> None:
 def test_no_legacy_terminal_api_or_terminal_plugins_imports_remain() -> None:
     violations: list[str] = []
     scan_dirs = (
+        "account",
         "app",
         "contracts",
         "execution_rules",
@@ -108,6 +109,7 @@ def test_no_gushi_protocol_module_or_imports_remain_in_host() -> None:
     assert not (ROOT / "market" / "sources.py").exists()
     violations: list[str] = []
     scan_dirs = (
+        "account",
         "app",
         "contracts",
         "execution_rules",
@@ -139,6 +141,7 @@ def test_no_gushi_protocol_module_or_imports_remain_in_host() -> None:
 def test_no_eltdx_imports_or_host_dependency_remain() -> None:
     violations: list[str] = []
     scan_dirs = (
+        "account",
         "app",
         "contracts",
         "execution_rules",
@@ -180,6 +183,7 @@ def test_no_legacy_connection_or_terminal_config_symbols_remain() -> None:
     )
     violations: list[str] = []
     scan_dirs = (
+        "account",
         "app",
         "contracts",
         "execution_rules",

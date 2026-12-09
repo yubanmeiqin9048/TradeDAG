@@ -14,6 +14,7 @@ from typing import cast
 
 import pytest
 
+from account import AccountService
 from app.plugin_api.terminal import Exchange, ExternalOrderReference, FillEvidence
 from app.plugin_api.terminal import Security as TerminalSecurity
 from app.plugin_api.terminal import Side as TerminalSide
@@ -56,12 +57,13 @@ def _make_ledger(
     *,
     store: PortfolioStore | None = None,
     on_change: list[tuple[ChangeTopic, ...]] | None = None,
-) -> tuple[WorkbenchLedger, MemoryUnitOfWork, Evidence]:
+) -> tuple[WorkbenchLedger, AccountService, MemoryUnitOfWork, Evidence]:
     uow = MemoryUnitOfWork(on_change=on_change.append if on_change is not None else None)
     facts = Evidence(uow)
     ledger = WorkbenchLedger(uow, cast(MarketData, facts), facts, store=store)
-    wire_fixture_reconciliation(ledger, lambda deadline: facts.account(deadline))
-    return ledger, uow, facts
+    account = AccountService(uow, ledger, facts)
+    wire_fixture_reconciliation(account, ledger, lambda deadline: facts.account(deadline))
+    return ledger, account, uow, facts
 
 
 def _manual_fill(
@@ -108,10 +110,10 @@ def test_portfolio_package_contains_no_raw_sql_or_legacy_connections() -> None:
                     assert alias.name != "sqlite3", f"{path.name} 不应导入 sqlite3"
             elif isinstance(node, ast.ImportFrom) and node.module:
                 assert node.module != "sqlite3", f"{path.name} 不应导入 sqlite3"
-                if node.module == "storage._legacy_bridge":
-                    imported = {alias.name for alias in node.names}
-                    assert path.name == "ledger.py", f"仅 ledger.py 可使用过渡账户桥接，发现于 {path.name}"
-                    assert imported <= {"LegacyAccountBridge"}, f"不允许使用未封装的原始连接过渡函数：{imported}"
+                assert node.module != "storage._legacy_bridge", f"{path.name} 不应依赖 storage._legacy_bridge"
+                assert node.module != "account" and not node.module.startswith("account."), (
+                    f"{path.name} 不应反向依赖 account 模块"
+                )
             elif isinstance(node, ast.Constant) and isinstance(node.value, str):
                 upper = node.value.lstrip().upper()
                 assert not any(upper.startswith(prefix) for prefix in sql_prefixes), (
@@ -147,18 +149,18 @@ def test_portfolio_store_enforces_tx_contract_and_stores_allocation_without_acco
 
 
 def test_ledger_exposes_same_tx_account_and_execution_facts() -> None:
-    ledger, uow, facts = _make_ledger()
+    ledger, account, uow, facts = _make_ledger()
     try:
         uid = ledger.create_unit(CONFIG).unit_id
         allocate(
-            ledger,
+            account,
             uid,
             cash=4000,
             lots=(AllocateLot(security=STOCK, shares=200, bought=date(2026, 11, 20), amount=D(2000), fee=D(5)),),
         )
         p = plan(uid, "sell", shares=100, fee="6")
         with uow.write() as tx:
-            ledger.reserve(tx, "ord-sell", p, ledger.account_resources(tx))
+            ledger.reserve(tx, "ord-sell", p, account.account_resources(tx))
 
         with uow.read() as tx:
             total_cash, holdings = ledger.account_book(tx, NOW.date())
@@ -169,9 +171,9 @@ def test_ledger_exposes_same_tx_account_and_execution_facts() -> None:
             assert ledger.active_reservations(tx, exclude_order_id="ord-sell") == ()
             assert ledger.latest_cash_sync(tx) is None
 
-            # 发送前复查可显式传入由账户层推算好的资源（排除本原单占用），不触发嵌套事务。
-            explicit_account = ledger.check_reserved_submission(tx, "ord-sell", p)
-            assert ledger.check_reserved_submission(tx, "ord-sell", p, account=explicit_account) == explicit_account
+            # 发送前复查显式传入由账户模块推算并排除本原单占用的资源，不触发嵌套事务也不反向依赖账户模块。
+            explicit_account = account.account_resources(tx, exclude_order_id="ord-sell")
+            assert ledger.check_reserved_submission(tx, "ord-sell", p, explicit_account) == explicit_account
 
         # 通过 replace_unit_differences 在同一写事务内独立更新单元差异。
         shortfall_snap = replace(
@@ -202,18 +204,20 @@ def test_fault_injection_rolls_back_fill_settlement_and_allocation_without_notif
                 raise RuntimeError("归属确认后接口级故障")
 
     store = FaultyStore()
-    ledger, uow, _facts = _make_ledger(store=store, on_change=published)
+    ledger, account, uow, _facts = _make_ledger(store=store, on_change=published)
     try:
         uid = ledger.create_unit(CONFIG).unit_id
-        snap_id = reconcile_fixture(ledger).account_snapshot_id
-        preview = ledger.preview_allocation(Allocation(unit_id=uid, account_snapshot_id=snap_id, cash=D(4000), lots=()))
+        snap_id = reconcile_fixture(account).account_snapshot_id
+        preview = account.preview_allocation(
+            Allocation(unit_id=uid, account_snapshot_id=snap_id, cash=D(4000), lots=())
+        )
         with uow.read() as tx:
             rev_before_confirm = resource_revision(tx)
         published.clear()
 
         store.fail_confirm = True
         with pytest.raises(RuntimeError, match="归属确认后接口级故障"):
-            ledger.confirm_allocation(preview.allocation_id)
+            account.confirm_allocation(preview.allocation_id)
         store.fail_confirm = False
 
         # confirm_allocation 内 reconcile_fixture 可能提交过账户快照，但归属本身的写入必须全部回滚。
@@ -223,14 +227,14 @@ def test_fault_injection_rolls_back_fill_settlement_and_allocation_without_notif
             assert saved is not None and saved.status == "preview"
             assert resource_revision(tx) == rev_before_confirm
 
-        confirmed = ledger.confirm_allocation(preview.allocation_id)
+        confirmed = account.confirm_allocation(preview.allocation_id)
         assert confirmed.status == "confirmed"
         with uow.read() as tx:
             assert resource_revision(tx) == rev_before_confirm + 1
 
         p = plan(uid, "buy", shares=300, fee="6")
         with uow.write() as tx:
-            ledger.reserve(tx, "ord-buy", p, ledger.account_resources(tx))
+            ledger.reserve(tx, "ord-buy", p, account.account_resources(tx))
             rev_before_fill = resource_revision(tx)
         published.clear()
 
@@ -259,10 +263,10 @@ def test_fault_injection_rolls_back_fill_settlement_and_allocation_without_notif
 def test_external_fill_duplicate_and_cash_shortfall_rollback_revert_cash_lots_revision_and_notifications() -> None:
     published: list[tuple[ChangeTopic, ...]] = []
     store = PortfolioStore()
-    ledger, uow, facts = _make_ledger(store=store, on_change=published)
+    ledger, account, uow, facts = _make_ledger(store=store, on_change=published)
     try:
         uid = ledger.create_unit(CONFIG).unit_id
-        allocate(ledger, uid, cash=6000)
+        allocate(account, uid, cash=6000)
         ledger.set_fee_rule(RULE)
         with uow.read() as tx:
             rev_before = resource_revision(tx)
@@ -332,14 +336,14 @@ def test_external_fill_duplicate_and_cash_shortfall_rollback_revert_cash_lots_re
 
 def test_noop_writes_do_not_bump_revision_or_emit_spurious_notifications() -> None:
     published: list[tuple[ChangeTopic, ...]] = []
-    ledger, uow, facts = _make_ledger(on_change=published)
+    ledger, account, uow, facts = _make_ledger(on_change=published)
     try:
         uid = ledger.create_unit(CONFIG).unit_id
         ledger.set_fee_rule(RULE)
-        allocate(ledger, uid, cash=4000)
+        allocate(account, uid, cash=4000)
         p = plan(uid, "buy", shares=100, fee="5")
         with uow.write() as tx:
-            ledger.reserve(tx, "ord-1", p, ledger.account_resources(tx))
+            ledger.reserve(tx, "ord-1", p, account.account_resources(tx))
             ledger.release_remainder(tx, "ord-1")
             rev = resource_revision(tx)
         published.clear()
@@ -363,19 +367,21 @@ def test_allocation_snapshot_received_at_persists_across_disk_reopen(tmp_path: P
     facts = Evidence(db)
     store = PortfolioStore()
     ledger = WorkbenchLedger(db, cast(MarketData, facts), facts, store=store)
-    wire_fixture_reconciliation(ledger, lambda deadline: facts.account(deadline))
+    account = AccountService(db, ledger, facts)
+    wire_fixture_reconciliation(account, ledger, lambda deadline: facts.account(deadline))
 
     uid = ledger.create_unit(CONFIG).unit_id
-    snap = reconcile_fixture(ledger)
-    preview = ledger.preview_allocation(
+    snap = reconcile_fixture(account)
+    preview = account.preview_allocation(
         Allocation(unit_id=uid, account_snapshot_id=snap.account_snapshot_id, cash=D(500), lots=())
     )
     assert preview.snapshot_received_at == snap.received_at
 
     reopened_db = replace(WorkbenchDatabase.open(db.directory), synchronous="OFF")
     reopened_ledger = WorkbenchLedger(reopened_db, cast(MarketData, facts), facts, store=store)
-    wire_fixture_reconciliation(reopened_ledger, lambda deadline: facts.account(deadline))
-    confirmed = reopened_ledger.confirm_allocation(preview.allocation_id)
+    reopened_account = AccountService(reopened_db, reopened_ledger, facts)
+    wire_fixture_reconciliation(reopened_account, reopened_ledger, lambda deadline: facts.account(deadline))
+    confirmed = reopened_account.confirm_allocation(preview.allocation_id)
     assert confirmed.status == "confirmed"
     assert confirmed.snapshot_received_at == snap.received_at
     with reopened_db.read() as tx:

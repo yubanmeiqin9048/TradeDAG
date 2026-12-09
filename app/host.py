@@ -135,7 +135,12 @@ def open_workbench(
 
         services = assemble(db, clock, sources, market, terminal)
         workflows, execution = services.workflows, services.execution
-        ledger, formulas, collection = services.ledger, services.formulas, services.collection
+        ledger, account, formulas, collection = (
+            services.ledger,
+            services.account,
+            services.formulas,
+            services.collection,
+        )
         stack.callback(workflows.close)
         workflows.recover()
         execution.recover()
@@ -248,6 +253,7 @@ def open_workbench(
             workflows=workflows,
             formulas=formulas,
             ledger=ledger,
+            account=account,
             execution=execution,
             sources=sources,
             market=market,
