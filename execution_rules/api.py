@@ -2,7 +2,7 @@
 P06 管理路由。路径已包含工作台前缀，业务拒绝由 P08 统一映射为 Problem 正文。
 """
 
-from typing import Annotated, cast
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -20,7 +20,6 @@ from contracts.execution import (
     PlanResources,
 )
 from management.http import Key
-from storage.execution import PlanStatus
 
 from .service import WorkbenchExecution
 
@@ -80,9 +79,11 @@ def list_plans(
     expired: bool = False,
 ) -> Page[Plan]:
     execution.expire_due_plans(execution.clock.now())
-    if not expired and status is not None and status not in ("pending", "authorized", "invalid", "submitted"):
-        return _page(execution, (), offset, limit)
-    plan_status = cast(PlanStatus | None, status)
+    plan_status: Literal["pending", "authorized", "invalid", "submitted"] | None = None
+    if not expired and status is not None:
+        if status not in ("pending", "authorized", "invalid", "submitted"):
+            return _page(execution, (), offset, limit)
+        plan_status = status
     with execution.uow.read() as tx:
         plans = execution.plans_in_tx(tx, batch_id=batch_id, unit_id=unit_id, status=plan_status, expired=expired)
         return _page(execution, plans, offset, limit)

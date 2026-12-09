@@ -44,11 +44,11 @@ from app.plugin_api.sources import (
     SourcesCapability,
     SourceStrategy,
 )
-from execution_rules.store import PLANS
 from management.events import ChangeFeed
 from market.source_service import BEIJING
 from storage._legacy_bridge import legacy_write_conn
 from storage.database import WorkbenchDatabase
+from storage.execution import ExecutionStore
 from storage.settings import Settings
 from storage.sources import SourceStore
 from tests.terminal_fake import Control, OfflinePlugin, fill_fact, order_fact, position_fact
@@ -542,8 +542,9 @@ def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) 
         unit = s.setup_unit("到期测试", 6000)
         wid, rev = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
         s.run(wid, rev)
+        exec_store = ExecutionStore()
         with db.read() as tx:
-            plans = PLANS.select(tx, status="pending")
+            plans = exec_store.list_plans(tx, status="pending")
         assert plans
 
         async def observe_expiry() -> None:
@@ -558,7 +559,7 @@ def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) 
                 assert "plans" in topics
                 with db.read() as tx:
                     for plan in plans:
-                        saved = PLANS.get(tx, plan.plan_id)
+                        saved = exec_store.get_plan(tx, plan.plan_id)
                         assert (saved.status, saved.reason) == ("invalid", "固定计划已过期")
                 assert not s.window.commands
             finally:
