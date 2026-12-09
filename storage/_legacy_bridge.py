@@ -38,12 +38,6 @@ def legacy_write_conn(tx: WriteTx) -> sqlite3.Connection:
     return _write_conn(tx)
 
 
-def _install_legacy_sources(conn: sqlite3.Connection) -> None:
-    from market.source_store import create_tables
-
-    create_tables(conn)
-
-
 def _install_legacy_workflows(conn: sqlite3.Connection) -> None:
     from scheduler.store import create_tables
 
@@ -63,12 +57,6 @@ def _install_legacy_execution(conn: sqlite3.Connection) -> None:
 
 
 LEGACY_SCHEMA_COMPONENTS: tuple[SchemaComponent, ...] = (
-    SchemaComponent(
-        name="legacy_sources",
-        tables=("source_publications",),
-        indexes=(),
-        install=_install_legacy_sources,
-    ),
     SchemaComponent(
         name="legacy_workflows",
         tables=(

@@ -32,6 +32,7 @@ from market.source_service import MultiSourceService, SourcePluginEntry
 from storage.backups import Backups
 from storage.database import FormatError, WorkbenchDatabase
 from storage.settings import Settings
+from storage.sources import SourceStore
 
 
 def _build_source_entries(plugin_manager: PluginManager) -> tuple[SourcePluginEntry, ...]:
@@ -108,7 +109,7 @@ def open_workbench(
             directory=plugin_directory,
         )
         stack.callback(plugin_manager.close)
-        sources = MultiSourceService(clock, db, _build_source_entries(plugin_manager))
+        sources = MultiSourceService(clock, db, _build_source_entries(plugin_manager), store=SourceStore())
         stack.callback(sources.close)
         stack.callback(plugin_manager.drain)
         stack.callback(sources.stop_accepting)

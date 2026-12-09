@@ -11,6 +11,7 @@ from .account_state import install_resource_revision_table, install_resource_tri
 from .change_tracking import install_change_table, install_change_triggers, trigger_names_for
 from .formulas import FORMULAS_SCHEMA
 from .schema import SchemaComponent
+from .sources import SOURCES_SCHEMA
 
 
 def _install_core_tables(conn: Connection) -> None:
@@ -29,6 +30,7 @@ CORE_SCHEMA = SchemaComponent(
 SCHEMA_COMPONENTS: tuple[SchemaComponent, ...] = (
     CORE_SCHEMA,
     FORMULAS_SCHEMA,
+    SOURCES_SCHEMA,
     *LEGACY_SCHEMA_COMPONENTS,
 )
 

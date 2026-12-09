@@ -33,9 +33,9 @@ from app.plugin_api.sources import (
     SourceStrategy,
     StopSignal,
 )
-from storage._legacy_bridge import legacy_read_conn
-from storage.database import WorkbenchDatabase
+from storage.database import DATABASE_NAME, WorkbenchDatabase
 from storage.settings import Settings
+from storage.sources import SourceStore
 
 BASE = "http://127.0.0.1:9001"
 BJ = timezone(timedelta(hours=8))
@@ -344,6 +344,7 @@ def test_two_workflows_share_inflight_read_and_completed_snapshot_across_host(tm
         res1 = _call(http, "GET", f"runs/{r1}/results")["items"][0]
         res2 = _call(http, "GET", f"runs/{r2}/results")["items"][0]
         assert len(calls) == 1
+        assert res1["result_id"] != res2["result_id"]
         assert res1["inputs"][0]["input_id"] == res2["inputs"][0]["input_id"]
         assert res1["inputs"][0]["source"] == "alpha_src"
 
@@ -393,14 +394,11 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
         assert len(v1_calls) == 1
 
     with WorkbenchDatabase.open(data_dir).read() as tx:
-        raw_rows = (
-            legacy_read_conn(tx)
-            .execute("SELECT plugin_id, context, trading_date, strategy, data FROM source_publications")
-            .fetchall()
-        )
-    assert len(raw_rows) == 1
-    assert raw_rows[0][0] == "alpha_src"
-    assert "TOP_SECRET_ALPHA_V1" not in str(raw_rows)
+        publications = SourceStore().list_publications(tx)
+    assert len(publications) == 1
+    assert publications[0][0][0] == "alpha_src"
+    assert "TOP_SECRET_ALPHA_V1" not in str(publications)
+    assert b"TOP_SECRET_ALPHA_V1" not in (data_dir / DATABASE_NAME).read_bytes()
 
     v2_same_cfg_calls: list[str] = []
     alpha_v2 = _make_source_plugin(

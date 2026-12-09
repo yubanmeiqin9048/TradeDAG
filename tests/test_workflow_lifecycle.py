@@ -354,3 +354,43 @@ def test_source_cutoff_does_not_switch_waiting_round_to_after_window_read(workfl
         assert svc.results(new.run_id).items[0].total == 1 and len(calls) == 2
     finally:
         source.close()
+
+
+def test_rounds_reusing_persisted_source_snapshot_produce_independent_results_and_plans(workflow_setup):
+    from types import SimpleNamespace
+
+    from contracts.workflows import BuyNode, Pricing, TradeRule
+
+    svc, db, _, _, _, ledger, execution, clock = workflow_setup
+    now = clock.now()
+    clock.monotonic.side_effect = lambda: (clock.now() - now).total_seconds()
+    ledger.units.return_value = (SimpleNamespace(unit_id="u", archived=False),)
+    calls = []
+    source = _batched_source_service(clock, db, calls, lambda _n: ["000001", "000002"])
+    # 推进至发布窗结束后，使单次观测直接产出并持久化完整快照。
+    clock.now.return_value = now + timedelta(minutes=3)
+    svc.sources = source
+    try:
+        buy = Node("buy", 0, 0, True, BuyNode("buy", "u", TradeRule(0, Pricing("ask", rank=1))))
+        wid, rev = _ready(svc, Graph((_node("src", "auction_long"), buy), (Edge("e1", "src", "buy", "data"),)))
+        svc.authorize_entry(wid, "entry", True)
+
+        first = svc.trigger(wid, "entry", rev, "round-1")
+        assert _finished(svc, first.run_id).status == "succeeded"
+        clock.now.return_value = now + timedelta(minutes=3, seconds=10)
+        second = svc.trigger(wid, "entry", rev, "round-2")
+        assert _finished(svc, second.run_id).status == "succeeded"
+
+        assert len(calls) == 1
+        first_results = {item.node_id: item for item in svc.results(first.run_id).items}
+        second_results = {item.node_id: item for item in svc.results(second.run_id).items}
+        assert first_results["src"].inputs == second_results["src"].inputs
+        assert first_results["src"].result_id != second_results["src"].result_id
+        assert first_results["buy"].result_id != second_results["buy"].result_id
+        assert execution.plan_batch.call_count == 2
+        batches = [call.args[0] for call in execution.plan_batch.call_args_list]
+        assert [batch.run_id for batch in batches] == [first.run_id, second.run_id]
+        assert batches[0].batch_id != batches[1].batch_id
+        assert {i.intent_id for i in batches[0].intents}.isdisjoint({i.intent_id for i in batches[1].intents})
+    finally:
+        source.close()
