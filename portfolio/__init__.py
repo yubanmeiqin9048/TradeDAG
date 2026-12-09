@@ -3,6 +3,5 @@
 """
 
 from .ledger import WorkbenchLedger
-from .storage import initialize_schema
 
-__all__ = ["WorkbenchLedger", "initialize_schema"]
+__all__ = ["WorkbenchLedger"]
