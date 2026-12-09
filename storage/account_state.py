@@ -8,19 +8,8 @@ from sqlite3 import Connection
 
 from contracts.runtime import ReadTx, WriteTx
 
+from .schema import ResourceTrigger
 from .tx import _read_conn, _write_conn
-
-# 各业务表上使资源版本递增的触发条件；新增预占继续由最新账本扣减，无需使快照失效。
-RESOURCE_TRIGGERS: dict[str, tuple[str, str]] = {
-    "wb_posting": ("INSERT", "1"),
-    # 部分成交由 wb_posting 插入推进版本，预占只在状态变化（消耗或释放）时推进。
-    "wb_reservation": ("UPDATE", "NEW.status != OLD.status"),
-    "wb_allocation": ("UPDATE", "NEW.status != OLD.status"),
-    "ex_order": (
-        "UPDATE",
-        "json_extract(NEW.body,'$.termination') IN ('rejected','not_sent','filled','remainder_cancelled') AND NEW.body != OLD.body",
-    ),
-}
 
 
 def install_resource_revision_table(conn: Connection) -> None:
@@ -52,26 +41,15 @@ def bump_resource_revision(tx: WriteTx) -> None:
     _write_conn(tx).execute("UPDATE wb_account_revision SET value=value+1 WHERE id=1")
 
 
-def resource_trigger_names(*tables: str) -> tuple[str, ...]:
-    """
-    返回给定业务表对应的资源版本触发器名称。
-
-    :param tables: 需要安装资源版本触发器的表名。
-    :return: 触发器名称元组。
-    """
-    return tuple(f"{table}_account_revision" for table in tables)
-
-
-def install_resource_triggers(conn: Connection, *tables: str) -> None:
+def install_resource_triggers(conn: Connection, triggers: tuple[ResourceTrigger, ...]) -> None:
     """
     在全部业务表就绪后，按登记顺序为指定业务表安装资源版本触发器。
 
     :param conn: 初始化事务内的底层 SQLite 连接。
-    :param tables: 需要安装触发器的表名，须为 wb_posting、wb_reservation、wb_allocation 或 ex_order。
+    :param triggers: 业务存储登记的资源版本推进条件。
     """
-    for table in tables:
-        event, condition = RESOURCE_TRIGGERS[table]
+    for trigger in triggers:
         conn.execute(
-            f"CREATE TRIGGER {table}_account_revision AFTER {event} ON {table} "
-            f"WHEN {condition} BEGIN UPDATE wb_account_revision SET value=value+1 WHERE id=1; END"
+            f"CREATE TRIGGER {trigger.name} AFTER {trigger.event} ON {trigger.table} "
+            f"WHEN {trigger.condition} BEGIN UPDATE wb_account_revision SET value=value+1 WHERE id=1; END"
         )

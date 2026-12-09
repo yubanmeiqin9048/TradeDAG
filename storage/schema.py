@@ -7,8 +7,27 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from sqlite3 import Connection
+from typing import Literal
 
 from .change_tracking import ChangeRule
+
+
+@dataclass(frozen=True)
+class ResourceTrigger:
+    """
+    业务存储声明的账户资源版本推进条件。
+    """
+
+    table: str
+    event: Literal["INSERT", "UPDATE", "DELETE"]
+    condition: str
+
+    @property
+    def name(self) -> str:
+        """
+        返回初始化与格式校验共用的触发器名称。
+        """
+        return f"{self.table}_account_revision"
 
 
 @dataclass(frozen=True)
@@ -21,5 +40,5 @@ class SchemaComponent:
     tables: tuple[str, ...]
     indexes: tuple[str, ...]
     install: Callable[[Connection], None]
-    resource_triggers: tuple[str, ...] = ()
+    resource_triggers: tuple[ResourceTrigger, ...] = ()
     change_rules: tuple[ChangeRule, ...] = ()

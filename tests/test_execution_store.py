@@ -181,7 +181,7 @@ def test_execution_schema_registered_with_expected_tables_and_triggers() -> None
     assert EXECUTION_SCHEMA in SCHEMA_COMPONENTS
     assert EXECUTION_SCHEMA.tables == EXPECTED_EXECUTION_TABLES
     assert EXECUTION_SCHEMA.indexes == ("ex_one_batch", "ex_one_order")
-    assert EXECUTION_SCHEMA.resource_triggers == ("ex_order",)
+    assert tuple(trigger.table for trigger in EXECUTION_SCHEMA.resource_triggers) == ("ex_order",)
     assert {rule.table: rule.topics for rule in EXECUTION_SCHEMA.change_rules} == {
         "ex_batch": ("runs",),
         "ex_plan": ("plans",),

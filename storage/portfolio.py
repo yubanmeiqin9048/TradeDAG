@@ -36,7 +36,7 @@ from management.forms import Allocation, AllocationView
 
 from ._codec import canonical_json
 from .change_tracking import ChangeRule
-from .schema import SchemaComponent
+from .schema import ResourceTrigger, SchemaComponent
 from .tx import _read_conn, _write_conn
 
 _ZERO = Decimal(0)
@@ -173,7 +173,12 @@ PORTFOLIO_SCHEMA = SchemaComponent(
     ),
     indexes=(),
     install=install_portfolio_tables,
-    resource_triggers=("wb_posting", "wb_reservation", "wb_allocation"),
+    resource_triggers=(
+        ResourceTrigger("wb_posting", "INSERT", "1"),
+        # 部分成交由 wb_posting 插入推进；新增预占由最新账本扣减，存量预占只在消耗或释放时推进。
+        ResourceTrigger("wb_reservation", "UPDATE", "NEW.status != OLD.status"),
+        ResourceTrigger("wb_allocation", "UPDATE", "NEW.status != OLD.status"),
+    ),
     change_rules=(
         ChangeRule("wb_unit", ("config", "archived", "cash"), ("account",)),
         ChangeRule(
@@ -197,6 +202,17 @@ PORTFOLIO_SCHEMA = SchemaComponent(
         ChangeRule("wb_cash_sync", ("body",), ("account",)),
     ),
 )
+
+
+def _save_lot_consumptions(conn: Connection, consumptions: tuple[LotConsumption, ...]) -> None:
+    if consumptions:
+        conn.executemany(
+            "UPDATE wb_lot SET shares=?,amount=?,fee=? WHERE id=?",
+            (
+                (item.remaining_shares, str(item.remaining_amount), str(item.remaining_fee), item.lot_id)
+                for item in consumptions
+            ),
+        )
 
 
 class PortfolioStore:
@@ -449,14 +465,7 @@ class PortfolioStore:
                     new_lot.fill_id,
                 ),
             )
-        if lot_consumptions:
-            conn.executemany(
-                "UPDATE wb_lot SET shares=?,amount=?,fee=? WHERE id=?",
-                (
-                    (item.remaining_shares, str(item.remaining_amount), str(item.remaining_fee), item.lot_id)
-                    for item in lot_consumptions
-                ),
-            )
+        _save_lot_consumptions(conn, lot_consumptions)
         conn.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(unit_cash), unit_id))
         conn.execute(
             "INSERT INTO wb_posting VALUES(?,?,?,?,?)",
@@ -815,14 +824,7 @@ class PortfolioStore:
                 "UPDATE wb_external_lot SET shares=shares-? WHERE id=?",
                 ((item.deduct_shares, item.lot_id) for item in external_lot_deductions),
             )
-        if unit_lot_consumptions:
-            conn.executemany(
-                "UPDATE wb_lot SET shares=?,amount=?,fee=? WHERE id=?",
-                (
-                    (item.remaining_shares, str(item.remaining_amount), str(item.remaining_fee), item.lot_id)
-                    for item in unit_lot_consumptions
-                ),
-            )
+        _save_lot_consumptions(conn, unit_lot_consumptions)
         if unit_cash_updates:
             conn.executemany(
                 "UPDATE wb_unit SET cash=? WHERE id=?",

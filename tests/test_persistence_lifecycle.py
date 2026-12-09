@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
@@ -60,6 +61,18 @@ def _mutate_corrupted_sqlite_bytes(directory: Path) -> None:
     (directory / DATABASE_NAME).write_bytes(b"not a valid sqlite3 database file \x00\xff")
 
 
+def _mutate_corrupted_unused_table_page(directory: Path) -> None:
+    path = directory / DATABASE_NAME
+    with closing(sqlite3.connect(path)) as conn:
+        (page_size,) = conn.execute("PRAGMA page_size").fetchone()
+        (root_page,) = conn.execute("SELECT rootpage FROM sqlite_schema WHERE name='source_publications'").fetchone()
+    assert root_page > 1
+    with path.open("r+b") as file:
+        # 损坏业务表的页类型字节，保留数据库头、目录、身份与种子行。
+        file.seek((root_page - 1) * page_size)
+        file.write(b"\x00")
+
+
 def _mutate_missing_config(directory: Path) -> None:
     (directory / CONFIG_NAME).unlink()
 
@@ -105,6 +118,7 @@ def _mutate_missing_change_topic_seed(directory: Path) -> None:
         ("store_id_mismatch", _mutate_store_id_mismatch),
         ("wrong_application_id", _mutate_wrong_application_id),
         ("corrupted_sqlite_bytes", _mutate_corrupted_sqlite_bytes),
+        ("corrupted_unused_table_page", _mutate_corrupted_unused_table_page),
         ("missing_config", _mutate_missing_config),
         ("missing_database", _mutate_missing_database),
         ("tampered_table_definition", _mutate_tampered_table_definition),

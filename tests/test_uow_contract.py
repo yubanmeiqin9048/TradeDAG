@@ -260,6 +260,36 @@ def test_concurrent_threads_and_asyncio_tasks_do_not_trigger_false_nesting(uow_p
     assert asyncio.run(run_async()) == [len(BUILTIN_FORMULAS), len(BUILTIN_FORMULAS) + 1]
 
 
+@pytest.mark.parametrize("parent_active", [True, False], ids=["overlapping-read", "write-after-parent-exit"])
+def test_independent_asyncio_task_can_open_transaction_after_creation_inside_read(
+    uow_pair: tuple[str, UnitOfWork], parent_active: bool
+) -> None:
+    _, uow = uow_pair
+
+    async def run() -> int:
+        released = asyncio.Event()
+
+        async def child() -> int:
+            if parent_active:
+                with uow.read() as tx:
+                    with pytest.raises(TransactionError), uow.read():
+                        pass
+                    return resource_revision(tx)
+            await released.wait()
+            with uow.write() as tx:
+                bump_resource_revision(tx)
+                return resource_revision(tx)
+
+        with uow.read():
+            pending = asyncio.create_task(child())
+            if parent_active:
+                return await pending
+        released.set()
+        return await pending
+
+    assert asyncio.run(run()) == (0 if parent_active else 1)
+
+
 @pytest.mark.parametrize("kind", ["memory", "disk"])
 def test_exception_rolls_back_data_resource_revision_and_notifications(kind: str, tmp_path: Path) -> None:
     published: list[tuple[ChangeTopic, ...]] = []

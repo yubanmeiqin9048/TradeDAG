@@ -327,15 +327,13 @@ def test_two_workflows_share_inflight_read_and_completed_snapshot_across_host(tm
         try:
             assert entered.wait(timeout=5.0)
             r2 = _call(http, "POST", f"workflows/{w2}/entries/entry/runs", {"revision_id": rev2})["run_id"]
-            wait_deadline = monotonic() + 10.0
-            while monotonic() < wait_deadline:
-                results = [_call(http, "GET", f"runs/{rid}/results")["items"] for rid in (r1, r2)]
-                if all(rows and rows[0]["status"] == "waiting" for rows in results):
-                    break
+            clock.scheduler_wake.set()
+            sources = app.state.sources
+            wait_deadline = monotonic() + 4.0
+            while sources.waiting_callers != 2 and monotonic() < wait_deadline:
                 sleep(0.005)
-            else:
-                raise AssertionError("两个轮次都应等待同一个未完成的来源读取")
-            assert len(calls) == 1
+            assert sources.waiting_callers == 2, "两个轮次都应等待同一个未完成的来源读取"
+            assert calls == ["top10"]
         finally:
             release.set()
 

@@ -42,6 +42,8 @@ def _verify_identity(connection: sqlite3.Connection, store_id: UUID) -> None:
     ):
         raise FormatError("数据库格式或配对身份不符")
     verify_schema(connection)
+    if connection.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+        raise FormatError("数据库完整性校验失败")
 
 
 @dataclass(frozen=True)
@@ -104,12 +106,12 @@ class WorkbenchDatabase:
     @classmethod
     def open(cls, directory: Path) -> WorkbenchDatabase:
         """
-        验证双端身份与显式存储登记结构；不创建缺失文件，不根据文件名推断格式。
+        验证双端身份、显式存储登记结构与数据库页完整性；不创建缺失文件，不根据文件名推断格式。
         以可写连接打开，使崩溃残留的 hot journal 在校验前被回滚；只读连接无法回滚而会误报格式无效。
 
         :param directory: 已初始化的隔离数据目录。
         :return: 通过校验的数据库句柄。
-        :raises FormatError: 配置、库身份或表/索引/触发器结构不符时抛出。
+        :raises FormatError: 配置、库身份、存储结构不符或数据库损坏时抛出。
         """
         try:
             config = json.loads((directory / CONFIG_NAME).read_text(encoding="utf-8"))

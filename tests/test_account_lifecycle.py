@@ -5,14 +5,24 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
 from typing import Any
 
 from app.plugin_api import ConfigValue, PluginContext
-from app.plugin_api.terminal import ActivityEvidence, CommandContext, ReconciliationEvidence
-from tests.terminal_fake import OfflinePlugin, order_fact
+from app.plugin_api.terminal import (
+    ActivityEvidence,
+    CommandContext,
+    Exchange,
+    ExternalOrderReference,
+    FillEvidence,
+    ReconciliationEvidence,
+    Security,
+    Side,
+)
+from tests.terminal_fake import OfflinePlugin, order_fact, position_fact
 from tests.test_trading_journeys import Scene, source, trade
 
 
@@ -225,6 +235,99 @@ def test_reconnect_after_capture_started_requires_new_round_and_blocks_admission
         assert _reconciliation(s, "2026-11-20")["snapshot"] != initial["snapshot"]
         assert s.call("POST", allocation_path)["status"] == "confirmed"
         assert s.call("POST", path)["plan_id"] == plan["plan_id"]
+        assert len(scene.window.commands) == 1
+
+
+def test_reconnect_rejects_fill_from_obsolete_full_capture_before_booking(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001"]
+    pause, old_captured, release_old, new_captured, release_new = (Event() for _ in range(5))
+
+    class PausedPlugin(OfflinePlugin):
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context, control=scene.window)
+
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
+            evidence = super().reconciliation(start_date, end_date, context)
+            if pause.is_set() and not old_captured.is_set():
+                old_captured.set()
+                assert release_old.wait(5)
+            elif pause.is_set() and not new_captured.is_set():
+                new_captured.set()
+                assert release_new.wait(5)
+            return evidence
+
+    scene.plugin = PausedPlugin
+    with scene.open() as s, ThreadPoolExecutor(max_workers=2) as pool:
+        _reconciliation(s, "2026-11-20")
+        unit = s.setup_unit("重连隔离成交", 6000)
+        run = s.run(*s.graph({"s": source("auction_long"), "b": trade(unit)}, [("s", "b")]))
+        (plan,) = s.call("GET", f"plans?run_id={run}")["items"]
+        order = s.call("POST", f"plans/{plan['plan_id']}/confirm")
+        order_path = f"orders/{order['order_id']}"
+        reservations_path = f"reservations?order_id={order['order_id']}"
+        assert order["reconciliation"] == "tracking"
+        assert s.call("GET", reservations_path)["items"][0]["status"] == "active"
+
+        now = scene.clock.now()
+        shares = plan["shares"]
+        amount = Decimal(plan["limit_price"]) * shares
+        scene.window.orders = (
+            order_fact(
+                "000001",
+                "SZ",
+                "买入",
+                order["external_order_id"],
+                now.strftime("%Y%m%d"),
+                quantity=shares,
+                filled=shares,
+                price=plan["limit_price"],
+                status="已成",
+                cancelled=0,
+                amount=amount,
+            ),
+        )
+        scene.window.fills = (
+            FillEvidence(
+                ExternalOrderReference("test", now.date(), order["external_order_id"]),
+                now.date(),
+                "reconnect-fill",
+                Security(Exchange.SZ, "000001"),
+                Side.BUY,
+                shares,
+                amount,
+                None,
+                now,
+            ),
+        )
+        scene.window.holdings = (position_fact("000001", "SZ", shares, 0),)
+        scene.window.available_cash -= amount + max(Decimal(5), amount * Decimal("0.001"))
+
+        pause.set()
+        old_refresh = pool.submit(s.call, "POST", "account/refresh")
+        try:
+            assert old_captured.wait(2)
+            reconnect = pool.submit(s.call, "POST", "terminal/connect")
+            deadline = monotonic() + 2
+            while monotonic() < deadline:
+                status = next(r for r in s.call("GET", "status") if r["service"] == "reconciliation")
+                if "重连" in (status["reason"] or ""):
+                    break
+            else:
+                raise AssertionError("工作台未登记新的连接核对需求")
+            release_old.set()
+            assert new_captured.wait(2)
+            stale = old_refresh.result(timeout=2)
+            assert not stale["complete"] and "重连" in stale["checks"]["activity"]["reason"]
+            assert s.call("GET", order_path)["filled_shares"] == 0
+            assert s.call("GET", reservations_path)["items"][0]["status"] == "active"
+            assert s.call("GET", f"units/{unit}")["cash"] == "6000"
+        finally:
+            release_old.set()
+            release_new.set()
+        assert reconnect.result(timeout=2)["state"] == "available"
+        assert s.call("GET", order_path)["filled_shares"] == shares
+        assert s.call("GET", reservations_path)["items"][0]["status"] == "consumed"
         assert len(scene.window.commands) == 1
 
 

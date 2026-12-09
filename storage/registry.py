@@ -10,7 +10,7 @@ from functools import lru_cache
 from sqlite3 import Connection
 
 from .account import ACCOUNT_SCHEMA
-from .account_state import install_resource_revision_table, install_resource_triggers, resource_trigger_names
+from .account_state import install_resource_revision_table, install_resource_triggers
 from .change_tracking import TOPICS, install_change_table, install_change_triggers, trigger_names_for
 from .execution import EXECUTION_SCHEMA
 from .formulas import FORMULAS_SCHEMA
@@ -62,12 +62,7 @@ def expected_triggers() -> frozenset[str]:
     """
     返回显式登记中的全部资源版本与变更通知触发器名集合。
     """
-    resource = (
-        name
-        for component in SCHEMA_COMPONENTS
-        if component.resource_triggers
-        for name in resource_trigger_names(*component.resource_triggers)
-    )
+    resource = (trigger.name for component in SCHEMA_COMPONENTS for trigger in component.resource_triggers)
     change = (
         name
         for component in SCHEMA_COMPONENTS
@@ -87,7 +82,7 @@ def install_all(conn: Connection) -> None:
         component.install(conn)
     for component in SCHEMA_COMPONENTS:
         if component.resource_triggers:
-            install_resource_triggers(conn, *component.resource_triggers)
+            install_resource_triggers(conn, component.resource_triggers)
     for component in SCHEMA_COMPONENTS:
         if component.change_rules:
             install_change_triggers(conn, component.change_rules)

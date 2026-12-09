@@ -6,17 +6,41 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from asyncio import Task, current_task
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, nullcontext
-from contextvars import ContextVar
-from typing import Literal
+from threading import local
 
 from contracts.runtime import ReadTx, TransactionError, WriteTx
 
 from .change_tracking import ChangeTopic, track_changes
 
 _SAVEPOINT_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_ACTIVE_TX: ContextVar[Literal["read", "write"] | None] = ContextVar("storage_active_tx", default=None)
+
+
+class _ActiveTransactions(local):
+    def __init__(self) -> None:
+        self.owners: set[Task[object] | None] = set()
+
+
+_active_transactions = _ActiveTransactions()
+
+
+@contextmanager
+def _claim_transaction() -> Generator[None]:
+    # 每个线程按实际任务登记；创建子任务时复制的上下文不带走事务所有权。
+    try:
+        owner = current_task()
+    except RuntimeError:
+        owner = None
+    owners = _active_transactions.owners
+    if owner in owners:
+        raise TransactionError("同一调用链已持有活动事务，禁止隐式嵌套")
+    owners.add(owner)
+    try:
+        yield
+    finally:
+        owners.remove(owner)
 
 
 def _deny_transaction_control(
@@ -153,10 +177,7 @@ def run_read_tx(
     :return: 活动只读事务句柄。
     :raises TransactionError: 当前调用链已持有活动事务时抛出。
     """
-    if _ACTIVE_TX.get() is not None:
-        raise TransactionError("同一调用链已持有活动事务，禁止隐式嵌套")
-    token = _ACTIVE_TX.set("read")
-    try:
+    with _claim_transaction():
         conn = open_conn()
         try:
             if query_only:
@@ -173,8 +194,6 @@ def run_read_tx(
                     conn.execute("PRAGMA query_only=OFF")
         finally:
             close_conn(conn)
-    finally:
-        _ACTIVE_TX.reset(token)
 
 
 @contextmanager
@@ -193,12 +212,9 @@ def run_write_tx(
     :return: 活动可写事务句柄。
     :raises TransactionError: 当前调用链已持有活动事务时抛出。
     """
-    if _ACTIVE_TX.get() is not None:
-        raise TransactionError("同一调用链已持有活动事务，禁止隐式嵌套")
     topics: list[ChangeTopic] = []
     committed = False
-    token = _ACTIVE_TX.set("write")
-    try:
+    with _claim_transaction():
         conn = open_conn()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -217,7 +233,5 @@ def run_write_tx(
                 raise
         finally:
             close_conn(conn)
-    finally:
-        _ACTIVE_TX.reset(token)
     if committed and on_change is not None and topics:
         on_change(tuple(topics))

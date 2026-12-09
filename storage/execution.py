@@ -18,7 +18,7 @@ from contracts.execution import Batch, BookedFill, Order, OrderEvidence, OrderSu
 from contracts.runtime import ReadTx, WriteTx
 
 from .change_tracking import ChangeRule
-from .schema import SchemaComponent
+from .schema import ResourceTrigger, SchemaComponent
 from .tx import _read_conn, _write_conn
 
 type PlanStatus = Literal["pending", "authorized", "invalid", "submitted"]
@@ -123,7 +123,13 @@ EXECUTION_SCHEMA = SchemaComponent(
     ),
     indexes=("ex_one_batch", "ex_one_order"),
     install=install_execution_tables,
-    resource_triggers=("ex_order",),
+    resource_triggers=(
+        ResourceTrigger(
+            "ex_order",
+            "UPDATE",
+            "json_extract(NEW.body,'$.termination') IN ('rejected','not_sent','filled','remainder_cancelled') AND NEW.body != OLD.body",
+        ),
+    ),
     change_rules=(
         ChangeRule("ex_batch", ("body",), ("runs",)),
         ChangeRule("ex_plan", ("body",), ("plans",)),
@@ -760,6 +766,26 @@ class ExecutionStore:
             "DELETE FROM ex_command WHERE action='query' AND target=? AND key=?",
             (order_id, key),
         )
+
+    def complete_query_command(self, tx: WriteTx, order_id: str, key: str, evidence_id: str) -> None:
+        """
+        在提交终端观察的事务中登记查询结果身份，包括与既有记录合并的观察。
+        """
+        _write_conn(tx).execute(
+            "UPDATE ex_command SET body=? WHERE action='query' AND target=? AND key=?",
+            (evidence_id, order_id, key),
+        )
+
+    def query_result_identity(self, tx: ReadTx, order_id: str, key: str) -> str | None:
+        """
+        读取已提交的查询结果身份；未完成或旧命令未记录结果身份时返回 None。
+        """
+        row = (
+            _read_conn(tx)
+            .execute("SELECT body FROM ex_command WHERE action='query' AND target=? AND key=?", (order_id, key))
+            .fetchone()
+        )
+        return row[0] or None if row is not None else None
 
     def has_cancel_command(self, tx: ReadTx, order_id: str, key: str) -> bool:
         """

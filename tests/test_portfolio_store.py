@@ -98,7 +98,11 @@ def _manual_fill(
 def test_portfolio_schema_is_registered_and_owns_all_twelve_tables() -> None:
     assert PORTFOLIO_SCHEMA in SCHEMA_COMPONENTS
     assert PORTFOLIO_SCHEMA.tables == EXPECTED_PORTFOLIO_TABLES
-    assert PORTFOLIO_SCHEMA.resource_triggers == ("wb_posting", "wb_reservation", "wb_allocation")
+    assert tuple(trigger.table for trigger in PORTFOLIO_SCHEMA.resource_triggers) == (
+        "wb_posting",
+        "wb_reservation",
+        "wb_allocation",
+    )
     assert {rule.table for rule in PORTFOLIO_SCHEMA.change_rules} == set(EXPECTED_PORTFOLIO_TABLES)
     assert all(rule.topics == ("account",) for rule in PORTFOLIO_SCHEMA.change_rules)
 

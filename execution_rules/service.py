@@ -772,16 +772,27 @@ class WorkbenchExecution(Planner):
         except (Rejected, DatabaseError) as exc:
             raise BeforeSendError("发送许可已失效，未发送") from exc
 
-    def observe_terminal(self, order_id: str, evidence: OrderEvidence) -> tuple[Order, bool]:
+    def observe_terminal(
+        self, order_id: str, evidence: OrderEvidence, query_key: str | None = None
+    ) -> tuple[Order, bool]:
         """
         保存外部直接查询取得的终端观察；已核清原单出现矛盾证据时不入账、不保存，原单保持已核清。
         本方法不回调账户阻断或完整核对；外层编排需通过 observe_collection_in_tx 接收拒单核对需求。
 
         :param order_id: 本地原单稳定身份。
         :param evidence: 结构化原单证据。
+        :param query_key: 已登记的手动查询键；用于复核丢失的提交回执。
         :return: 当前原单，以及本次观察是否与已核清事实矛盾。
         """
-        observation = self.observe_collection(order_id, evidence, None)
+        try:
+            with self.uow.write() as tx:
+                observation = self.observe_collection_in_tx(tx, order_id, evidence, None, query_key=query_key)
+        except DatabaseError as exc:
+            with self.uow.read() as tx:
+                recovered = self.recover_committed_evidence_in_tx(tx, order_id, evidence, query_key=query_key)
+            if recovered is None:
+                raise Rejected(Problem("commit_unknown", "原单查询证据提交未确认")) from exc
+            return recovered, False
         return observation.order, observation.conflict
 
     def observe_collection_in_tx(
@@ -792,6 +803,7 @@ class WorkbenchExecution(Planner):
         expected_revision: int | None,
         *,
         activity_started: datetime | None = None,
+        query_key: str | None = None,
     ) -> CollectionObservation:
         """
         在调用方写事务内以 SAVEPOINT 应用单笔原单观察并返回当前资源版本及潜在资源拒单核对需求；
@@ -802,6 +814,7 @@ class WorkbenchExecution(Planner):
         :param evidence: 终端活动或单笔查询得到的结构化原单证据。
         :param expected_revision: 可选预期资源版本；不一致时拒绝以避免并发变动覆盖。
         :param activity_started: 可选本轮活动读取开始时点，用于忽略读取开始后发起的新动作。
+        :param query_key: 已登记的手动查询键；存在时同事务保存查询结果身份。
         :return: 包含更新后原单、冲突标记、当前资源版本与可选资源拒单核对需求的结构化结果。
         """
         if expected_revision is not None and resource_revision(tx) != expected_revision:
@@ -822,6 +835,8 @@ class WorkbenchExecution(Planner):
                     refresh_observation=True,
                 )
                 demand = self._record_resource_rejection(tx, observed, evidence)
+                if query_key is not None:
+                    self.store.complete_query_command(tx, order_id, query_key, evidence.evidence_id)
                 return CollectionObservation(observed, False, resource_revision(tx), demand)
         except Rejected as exc:
             if exc.problem.code != "invalid" or order.reconciliation != "reconciled":
@@ -900,57 +915,48 @@ class WorkbenchExecution(Planner):
         demand = self._record_resource_rejection(tx, result, evidence) if key is None else None
         return result, demand
 
-    def recover_committed_evidence_in_tx(self, tx: ReadTx, order_id: str, evidence: OrderEvidence) -> Order | None:
-        """
-        提交异常后在只读事务内按稳定证据身份复核该证据是否已落盘，避免盲目重复记账。
-
-        :param tx: 调用方活动只读事务句柄。
-        :param order_id: 本地原单稳定身份。
-        :param evidence: 待复核的结构化原单证据。
-        :return: 若证据已原样提交则返回当前原单，否则返回 None。
-        """
-        if self.store.find_evidence(tx, evidence.evidence_id) == evidence:
-            return self.store.get_order(tx, order_id)
-        return None
-
-    def commit_order_evidence(
+    def recover_committed_evidence_in_tx(
         self,
+        tx: ReadTx,
         order_id: str,
         evidence: OrderEvidence,
         *,
         key: str | None = None,
-        on_rejection_in_tx: Callable[[WriteTx, ResourceRejectionDemand], None] | None = None,
-    ) -> tuple[Order, ResourceRejectionDemand | None]:
+        query_key: str | None = None,
+    ) -> Order | None:
         """
-        在单次短写事务内应用原单证据与可选拒单阻断钩子；提交回执丢失时按稳定证据身份只读复核，
-        复核确认已提交时保留拒单需求供调用方补登记内存重试标记并执行后续核对。
+        提交异常后在只读事务内复核证据或查询结果身份，避免盲目重复记账。
 
+        :param tx: 调用方活动只读事务句柄。
         :param order_id: 本地原单稳定身份。
-        :param evidence: 结构化原单证据。
-        :param key: 可选人工补录幂等键。
-        :param on_rejection_in_tx: 产生终端资源拒单时在同一写事务内执行的回调。
-        :return: (更新后的原单, 可选的资源拒单核对需求)。
+        :param evidence: 待复核的结构化原单证据。
+        :param key: 可选人工补录幂等键；提供时核验该命令的收据。
+        :param query_key: 可选手动查询键；提供时核验该查询是否已提交此观察。
+        :return: 已确认提交时返回当前原单，否则返回 None。
         """
-        demand: ResourceRejectionDemand | None = None
-        try:
-            with self.uow.write() as tx:
-                result, demand = self.apply_order_evidence_in_tx(tx, order_id, evidence, key=key)
-                if demand is not None and on_rejection_in_tx is not None:
-                    on_rejection_in_tx(tx, demand)
-        except DatabaseError as exc:
-            with self.uow.read() as tx:
-                recovered = self.recover_committed_evidence_in_tx(tx, order_id, evidence)
-            if recovered is None:
-                raise Rejected(Problem("commit_unknown", "原单证据提交未确认，未盲目重复记账")) from exc
-            result = recovered
-        return result, demand
+        if query_key is not None:
+            committed = self.store.query_result_identity(tx, order_id, query_key) == evidence.evidence_id
+        elif key is not None:
+            committed = self.store.find_evidence_command(tx, order_id, key) == evidence
+        else:
+            committed = self.store.find_evidence(tx, evidence.evidence_id) == evidence
+        return self.store.get_order(tx, order_id) if committed else None
 
     def reconcile_order(self, order_id: str, evidence: OrderEvidence, key: str | None = None) -> Order:
         """
         将结构化原单证据、成交、预占和账本变化作为单个事务提交；
         提交异常后按稳定证据身份只读复核，不盲目重复记账，且不回调账户核对。
         """
-        return self.commit_order_evidence(order_id, evidence, key=key)[0]
+        try:
+            with self.uow.write() as tx:
+                result, _ = self.apply_order_evidence_in_tx(tx, order_id, evidence, key=key)
+        except DatabaseError as exc:
+            with self.uow.read() as tx:
+                recovered = self.recover_committed_evidence_in_tx(tx, order_id, evidence, key=key)
+            if recovered is None:
+                raise Rejected(Problem("commit_unknown", "原单证据提交未确认，未盲目重复记账")) from exc
+            result = recovered
+        return result
 
     def _record_resource_rejection(
         self, tx: WriteTx, result: Order, evidence: OrderEvidence
@@ -997,7 +1003,7 @@ class WorkbenchExecution(Planner):
         key: str | None = None,
         *,
         deadline: datetime | None = None,
-        observe: Callable[[str, OrderEvidence], tuple[Order, bool]] | None = None,
+        observe: Callable[[str, OrderEvidence, str | None], tuple[Order, bool]] | None = None,
     ) -> Order:
         """
         在数据库事务之外查询单笔原单证据并通过观察回调落盘；手动查询失败仅回滚查询键并提示，不新增券商证据。
@@ -1018,7 +1024,7 @@ class WorkbenchExecution(Planner):
                 return order
             try:
                 evidence = self._fetch_query_evidence(order, end, manual=True)
-                result, conflict = apply_observation(order_id, evidence)
+                result, conflict = apply_observation(order_id, evidence, key)
                 if conflict:
                     raise Rejected(Problem("insufficient_evidence", "新证据与已核对结果冲突，请人工核对"))
                 return result
@@ -1030,7 +1036,7 @@ class WorkbenchExecution(Planner):
                 raise Rejected(replace(exc.problem, message=f"{exc.problem.message}；本次未更新原单")) from exc
         order = self.get_order(order_id)
         evidence = self._fetch_query_evidence(order, end, manual=False)
-        return apply_observation(order_id, evidence)[0]
+        return apply_observation(order_id, evidence, None)[0]
 
     def query_order(self, order_id: str, key: str | None = None, *, deadline: datetime | None = None) -> Order:
         """

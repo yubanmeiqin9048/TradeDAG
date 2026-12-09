@@ -6,14 +6,15 @@ from __future__ import annotations
 
 from concurrent.futures import Future
 from datetime import datetime
+from sqlite3 import DatabaseError
 from threading import Lock
 
-from account.reconciliation import AccountCollection, ScopeKey
+from account.reconciliation import AccountCollection
 from account.service import AccountService
 from contracts.common import Clock, Problem, Rejected
 from contracts.execution import Order, OrderEvidence
 from contracts.ledger import AccountReconciliation
-from contracts.runtime import UnitOfWork, WriteTx
+from contracts.runtime import UnitOfWork
 from execution_rules.planning import EXPIRED_REASON
 from execution_rules.service import ResourceCheckDemand, ResourceRejectionDemand, StagedOrder, WorkbenchExecution
 from management.forms import AllocationView
@@ -131,36 +132,44 @@ class WorkbenchOrchestrator:
         :param key: 可选幂等键；人工补录证据时提供，不触发终端资源拒单补查。
         :return: 更新后的原单。
         """
-        inserted_scope: ScopeKey | None = None
-
-        def record_blocker(tx: WriteTx, demand: ResourceRejectionDemand) -> None:
-            nonlocal inserted_scope
-            inserted_scope = self.collection.block_rejected_resource_in_tx(tx, demand.plan)
-
-        result, demand = self.execution.commit_order_evidence(
-            order_id, evidence, key=key, on_rejection_in_tx=record_blocker
-        )
-        if inserted_scope is not None:
-            self.collection.mark_scope_retryable(inserted_scope)
+        demand: ResourceRejectionDemand | None = None
+        try:
+            with self.uow.write() as tx:
+                result, demand = self.execution.apply_order_evidence_in_tx(tx, order_id, evidence, key=key)
+                if demand is not None:
+                    self.collection.block_rejected_resource_in_tx(tx, demand.plan)
+        except DatabaseError as exc:
+            with self.uow.read() as tx:
+                recovered = self.execution.recover_committed_evidence_in_tx(tx, order_id, evidence, key=key)
+            if recovered is None:
+                raise Rejected(Problem("commit_unknown", "原单证据提交未确认，未盲目重复记账")) from exc
+            result = recovered
         if demand is not None:
             self.collection.resolve_resource_rejection(demand.order_id, demand.plan)
         return result
 
-    def observe_terminal(self, order_id: str, evidence: OrderEvidence) -> tuple[Order, bool]:
+    def observe_terminal(
+        self, order_id: str, evidence: OrderEvidence, query_key: str | None = None
+    ) -> tuple[Order, bool]:
         """
         在短写事务内保存直接查询取得的终端观察、潜在拒单阻断与待核对拒单；不同步触发完整账户采集。
 
         :param order_id: 本地原单稳定身份。
         :param evidence: 结构化原单证据。
+        :param query_key: 已登记的手动查询键；用于复核丢失的提交回执。
         :return: (更新后的原单, 本次观察是否与已核清事实矛盾)。
         """
-        inserted_scope: ScopeKey | None = None
-        with self.uow.write() as tx:
-            observation = self.execution.observe_collection_in_tx(tx, order_id, evidence, None)
-            if observation.rejection_demand is not None:
-                inserted_scope = self.collection.block_rejected_resource_in_tx(tx, observation.rejection_demand.plan)
-        if inserted_scope is not None:
-            self.collection.mark_scope_retryable(inserted_scope)
+        try:
+            with self.uow.write() as tx:
+                observation = self.execution.observe_collection_in_tx(tx, order_id, evidence, None, query_key=query_key)
+                if observation.rejection_demand is not None:
+                    self.collection.block_rejected_resource_in_tx(tx, observation.rejection_demand.plan)
+        except DatabaseError as exc:
+            with self.uow.read() as tx:
+                recovered = self.execution.recover_committed_evidence_in_tx(tx, order_id, evidence, query_key=query_key)
+            if recovered is None:
+                raise Rejected(Problem("commit_unknown", "原单查询证据提交未确认")) from exc
+            return recovered, False
         return observation.order, observation.conflict
 
     def query_order(self, order_id: str, key: str | None = None, *, deadline: datetime | None = None) -> Order:
