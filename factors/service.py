@@ -1,13 +1,10 @@
 """
-当前定义与轮次快照的仓储及服务。定义保存和整图保存竞争同一 SQLite 写事务。
+当前公式定义、命名预设与轮次公式快照的服务层；持久化访问全部经类型化 FormulaStore 完成，并与整图保存共享外层短事务。
 """
 
 from dataclasses import replace
-from sqlite3 import Connection
 from typing import Literal
 from uuid import uuid4
-
-from pydantic import TypeAdapter
 
 from contracts.common import EntryImpact, Problem, Rejected
 from contracts.formulas import (
@@ -21,32 +18,14 @@ from contracts.formulas import (
 )
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from management.forms import Preset
-from storage._legacy_bridge import legacy_read_conn, legacy_write_conn
-from storage.formulas import FormulaStore, install_formulas_tables
+from storage.formulas import FormulaStore
 
 from .engine import evaluate, matches
 from .validation import dependencies, select, validate_definition, validate_parameters
 
-DEFINITION = TypeAdapter(Definition)
-SNAPSHOT = TypeAdapter(FormulaSnapshot)
-
 
 def _affected_entries(refs: tuple[Reference, ...]) -> tuple[EntryImpact, ...]:
     return tuple(dict.fromkeys(entry for ref in refs for entry in ref.entries))
-
-
-def initialize_tables(tx: Connection) -> None:
-    """
-    在新库的初始化事务内创建公式表并写入内置公式；委托给集中存储定义，不提交事务。
-    """
-    install_formulas_tables(tx)
-
-
-def _definition(tx: ReadTx, formula_id: str) -> Definition:
-    row = legacy_read_conn(tx).execute("SELECT body FROM formula_definition WHERE id=?", (formula_id,)).fetchone()
-    if row is None:
-        raise Rejected(Problem("not_found", "当前公式不存在", formula_id=formula_id))
-    return DEFINITION.validate_json(row[0])
 
 
 def _validate(definition: Definition, use: FormulaUse, context: Literal["candidate", "position"]) -> None:
@@ -78,21 +57,36 @@ class FormulaService:
         self.references_view = references
         self.store = store if store is not None else FormulaStore()
 
+    def _require_definition(self, tx: ReadTx, formula_id: str) -> Definition:
+        definition = self.store.get_definition(tx, formula_id)
+        if definition is None:
+            raise Rejected(Problem("not_found", "当前公式不存在", formula_id=formula_id))
+        return definition
+
     def validate_use(self, tx: ReadTx, use: FormulaUse, context: Literal["candidate", "position"]) -> None:
         """
         加入图保存事务，按该时点的定义校验所选引用。
+
+        :param tx: 调用方提供的活动只读或可写短事务句柄。
+        :param use: 待校验的公式引用配置。
+        :param context: 引用所在的候选或持仓上下文。
+        :raises Rejected: 公式不存在、参数非法或候选上下文使用了持仓字段时抛出。
         """
-        _validate(_definition(tx, use.formula_id), use, context)
+        _validate(self._require_definition(tx, use.formula_id), use, context)
 
     def snapshot(self, tx: WriteTx, run_id: str, use: FormulaUse) -> FormulaSnapshot:
         """
-        加入轮次接纳事务，复制当时的定义、实际参数、输出与输入规范。
+        加入轮次接纳事务，复制当时的定义、实际参数、输出与输入规范并写入不可变快照。
+
+        :param tx: 调用方提供的活动可写短事务句柄。
+        :param run_id: 所属工作流轮次标识。
+        :param use: 轮次启动时固定的公式引用。
+        :return: 已持久化的轮次公式快照。
+        :raises Rejected: 所引用公式不存在时抛出。
         """
-        definition = _definition(tx, use.formula_id)
+        definition = self._require_definition(tx, use.formula_id)
         snap = FormulaSnapshot(uuid4().hex, run_id, definition, use)
-        legacy_write_conn(tx).execute(
-            "INSERT INTO formula_snapshot VALUES(?,?,?)", (snap.snapshot_id, run_id, SNAPSHOT.dump_json(snap))
-        )
+        self.store.save_snapshot(tx, snap)
         return snap
 
     def dependencies(self, definition: Definition, use: FormulaUse) -> Dependencies:
@@ -104,32 +98,42 @@ class FormulaService:
     def get_snapshot(self, snapshot_id: str) -> FormulaSnapshot:
         """
         读取历史依据，不按当前定义重建。
+
+        :param snapshot_id: 轮次公式快照标识。
+        :return: 历史轮次固定的公式快照。
+        :raises Rejected: 指定快照不存在时抛出。
         """
         with self.uow.read() as tx:
-            row = (
-                legacy_read_conn(tx).execute("SELECT body FROM formula_snapshot WHERE id=?", (snapshot_id,)).fetchone()
-            )
-            if not row:
+            snap = self.store.get_snapshot(tx, snapshot_id)
+            if snap is None:
                 raise Rejected(Problem("not_found", "轮次公式快照不存在"))
-            return SNAPSHOT.validate_json(row[0])
+            return snap
 
     def get_formula(self, formula_id: str) -> Definition:
         """
         按稳定身份读取当前定义，包括归档公式。
+
+        :param formula_id: 公式稳定标识。
+        :return: 当前保存的公式定义。
+        :raises Rejected: 公式不存在时抛出。
         """
         with self.uow.read() as tx:
-            return _definition(tx, formula_id)
+            return self._require_definition(tx, formula_id)
 
     def save_formula(self, definition: Definition) -> SavedFormula:
         """
-        全部已保存引用在更新所在的短事务内校验；任一不兼容则保留原定义。
+        全部已保存引用在更新所在的同一写事务内通过工作流引用接口复核；任一不兼容则回滚并保留原定义。
+
+        :param definition: 待保存的公式定义。
+        :return: 已保存定义及受影响的入口列表。
+        :raises Rejected: 语法校验失败或与现有工作流引用冲突时抛出。
         """
         validate_definition(definition)
         with self.uow.write() as tx:
             refs = self.references_view.references(tx, definition.formula_id)
             affected = ()
             if refs:
-                old = _definition(tx, definition.formula_id)
+                old = self._require_definition(tx, definition.formula_id)
                 if old != definition:
                     affected = _affected_entries(refs)
                 old_types = {o.name: o.kind for o in old.outputs}
@@ -157,54 +161,50 @@ class FormulaService:
                                 node_id=ref.node_id,
                             )
                         ) from exc
-            legacy_write_conn(tx).execute(
-                "INSERT INTO formula_definition VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
-                (definition.formula_id, DEFINITION.dump_json(definition)),
-            )
+            self.store.save_definition(tx, definition)
             return SavedFormula(definition, affected)
 
     def presets(self, formula_id: str) -> tuple[Preset, ...]:
         """
-        返回命名参数副本；运行时不读取此表。
+        返回指定公式下的命名参数预设副本；运行时不读取此表。
+
+        :param formula_id: 公式稳定标识。
+        :return: 按 preset_id 排序的命名参数预设元组。
+        :raises Rejected: 公式不存在时抛出。
         """
         with self.uow.read() as tx:
-            _definition(tx, formula_id)
-            return tuple(
-                Preset.model_validate_json(row[0])
-                for row in legacy_read_conn(tx).execute(
-                    "SELECT body FROM formula_preset WHERE formula_id=? ORDER BY id", (formula_id,)
-                )
-            )
+            self._require_definition(tx, formula_id)
+            return self.store.list_presets(tx, formula_id)
 
     def save_preset(self, preset: Preset) -> Preset:
         """
-        用当前参数规范校验实际值并保存，不更新任何节点。
+        用当前参数规范校验实际值并保存，不更新任何既有工作流节点。
+
+        :param preset: 待保存的参数预设。
+        :return: 已保存的参数预设。
+        :raises Rejected: 标识或名称为空、公式不存在或参数不符合约束时抛出。
         """
         if not preset.name.strip() or not preset.preset_id.strip():
             raise Rejected(Problem("invalid", "预设名称和身份不能为空", formula_id=preset.formula_id))
         with self.uow.write() as tx:
-            validate_parameters(_definition(tx, preset.formula_id), preset.parameters)
-            legacy_write_conn(tx).execute(
-                "INSERT INTO formula_preset VALUES(?,?,?) ON CONFLICT(formula_id,id) DO UPDATE SET body=excluded.body",
-                (preset.formula_id, preset.preset_id, preset.model_dump_json()),
-            )
+            validate_parameters(self._require_definition(tx, preset.formula_id), preset.parameters)
+            self.store.save_preset(tx, preset)
             return preset
 
     def delete_preset(self, formula_id: str, preset_id: str) -> Preset:
         """
-        删除并返回原预设；已删除时返回 not_found。
+        删除并返回原预设；目标不存在时返回 not_found。
+
+        :param formula_id: 所属公式稳定标识。
+        :param preset_id: 待删除预设的稳定标识。
+        :return: 删除前的参数预设。
+        :raises Rejected: 指定预设不存在时抛出。
         """
         with self.uow.write() as tx:
-            row = (
-                legacy_write_conn(tx)
-                .execute(
-                    "DELETE FROM formula_preset WHERE formula_id=? AND id=? RETURNING body", (formula_id, preset_id)
-                )
-                .fetchone()
-            )
-            if not row:
+            deleted = self.store.delete_preset(tx, formula_id, preset_id)
+            if deleted is None:
                 raise Rejected(Problem("not_found", "预设不存在", formula_id=formula_id))
-            return Preset.model_validate_json(row[0])
+            return deleted
 
     def list_formulas(self) -> tuple[Definition, ...]:
         """
@@ -216,20 +216,26 @@ class FormulaService:
     def references(self, formula_id: str) -> tuple[Reference, ...]:
         """
         仅返回当前已保存图中的引用位置。
+
+        :param formula_id: 公式稳定标识。
+        :return: 当前工作流修订中引用该公式的全部位置。
+        :raises Rejected: 公式不存在时抛出。
         """
         with self.uow.read() as tx:
-            _definition(tx, formula_id)
+            self._require_definition(tx, formula_id)
             return self.references_view.references(tx, formula_id)
 
     def archive(self, formula_id: str) -> Definition:
         """
         归档只改变标记，不使旧引用或历史快照失效。
+
+        :param formula_id: 公式稳定标识。
+        :return: 归档后的公式定义。
+        :raises Rejected: 公式不存在时抛出。
         """
         with self.uow.write() as tx:
-            updated = replace(_definition(tx, formula_id), archived=True)
-            legacy_write_conn(tx).execute(
-                "UPDATE formula_definition SET body=? WHERE id=?", (DEFINITION.dump_json(updated), formula_id)
-            )
+            updated = replace(self._require_definition(tx, formula_id), archived=True)
+            self.store.save_definition(tx, updated)
             return updated
 
     def preview_impact(self, formula_id: str) -> tuple[EntryImpact, ...]:
