@@ -1,6 +1,6 @@
-# 本机 A 股交易工作台
+# TradeDAG
 
-Windows 单账户工作台。按[工作台规格 #116](https://github.com/yubanmeiqin9048/trading/issues/116)，从外部策略候选或交易单元持仓出发，保存工作流、观察轮次和公式快照，再核对固定计划、原单、逐笔成交和预占。**空本地库不代表空账户；新图没有提交授权。**
+本机 A 股交易工作台（Windows 单账户）。按[工作台规格 #116](https://github.com/yubanmeiqin9048/TradeDAG/issues/116)，从外部策略候选或交易单元持仓出发，保存工作流、观察轮次和公式快照，再核对固定计划、原单、逐笔成交和预占。**空本地库不代表空账户；新图没有提交授权。**
 
 ## 安装与启动
 
@@ -9,16 +9,16 @@ Windows、Python 3.12 或更新版本。在源码根目录的 PowerShell 中运�
 ```powershell
 py -3 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e .
-.\start-trading.cmd
+.\start-tradedag.cmd
 ```
 
 只启动工作台不需要安装任何外部插件。需要接入交易终端、选股来源或行情来源时，先按[通用插件安装与开发指南](docs/plugin-development.md#安装更新与离线检查)准备本机 `plugins/<plugin_id>/` 插件源码和依赖，再启动工作台。
 
-在浏览器中打开 <http://127.0.0.1:8765>。默认数据目录是 `%USERPROFILE%\.config\tradingworkbench`。启动脚本固定使用源码根目录的 `.venv`。如果程序目录被 Windows 标为低完整性，项目虚拟环境无法写入用户数据目录，可用其他位置虚拟环境的 `python.exe main.py` 按同一入口启动。
+在浏览器中打开 <http://127.0.0.1:8765>。默认数据目录是 `%USERPROFILE%\.config\tradedag`。启动脚本固定使用源码根目录的 `.venv`。如果程序目录被 Windows 标为低完整性，项目虚拟环境无法写入用户数据目录，可用其他位置虚拟环境的 `python.exe main.py` 按同一入口启动。
 
 可用 `--data-dir` 指定本机数据目录，用 `--port` 选择未占用的回环监听端口。已有 `web/static` 产物，无需启动 Node。调试或使用其他虚拟环境时，可用其 `python.exe main.py` 进入同一正式入口。退出使用 `Ctrl+C`，等待进程结束。不要删除目录同级的 `.目录名.workbench.lock`，锁随进程退出释放。
 
-首次从空目录启动时会创建配对的 `workbench.json` 和 `workbench.sqlite3`，重启时继续使用这一对文件。已有数据可用 `--data-dir` 指定原目录，例如 PowerShell 命令 `.\start-trading.cmd --data-dir (Join-Path $PWD 'config')`。入口工作流使用新的数据库格式。打开旧整图数据库或其备份会报格式错误并保留原文件。需要试用新版时，用 `--data-dir` 指向另一个空目录。恢复当前格式的备份时，选择独立的空目录；完成后可用同一启动命令指定该目录。
+首次从空目录启动时会创建配对的 `workbench.json` 和 `workbench.sqlite3`，重启时继续使用这一对文件。已有数据可用 `--data-dir` 指定原目录，例如 PowerShell 命令 `.\start-tradedag.cmd --data-dir (Join-Path $PWD 'config')`。入口工作流使用新的数据库格式。打开旧整图数据库或其备份会报格式错误并保留原文件。需要试用新版时，用 `--data-dir` 指向另一个空目录。恢复当前格式的备份时，选择独立的空目录；完成后可用同一启动命令指定该目录。
 
 ## 从设置到核对
 

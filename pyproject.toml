@@ -3,9 +3,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "local-trading"
+name = "tradedag"
 version = "0.1.0"
-description = "单账户本机交易管理核心"
+description = "TradeDAG 本机交易工作台核心"
 requires-python = ">=3.12"
 license-files = ["third_party/*.txt"]
 dependencies = [

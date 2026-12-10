@@ -55,8 +55,8 @@ export interface LiveLockManager {
 
 const defaultSource: EventSourceFactory = (url) => new EventSource(url);
 
-const CHANNEL_NAME = "trading-workbench-live";
-const LEADER_LOCK_NAME = "trading-workbench-sse-leader";
+const CHANNEL_NAME = "tradedag-live";
+const LEADER_LOCK_NAME = "tradedag-sse-leader";
 
 interface Registration {
   topics: readonly ChangeTopic[];

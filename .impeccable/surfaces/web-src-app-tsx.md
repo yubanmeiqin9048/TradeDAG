@@ -5,7 +5,7 @@ primary_target: "web/src/App.tsx"
 related_targets: ["web/src/index.css","web/src/components/shell.tsx","web/src/pages/pending.tsx","web/src/pages/workflows.tsx","web/src/pages/formulas.tsx","web/src/pages/units.tsx","web/src/pages/execution.tsx","web/src/pages/plugins.tsx"]
 ---
 
-# Surface Brief: 本机交易工作台（全站重塑）
+# Surface Brief: TradeDAG（全站重塑）
 
 - **Scope & Mode:** Full web workbench (`web/src/App.tsx` and all workspaces) · `operate` mode.
 - **Audience & Job:** Single A-share individual operator on Windows widescreen (1920px+ and half-screen alongside broker terminal) executing call-auction/intraday plan confirmations, intraday exception checks, post-close reconciliation, and pre-market workflow/formula authoring.

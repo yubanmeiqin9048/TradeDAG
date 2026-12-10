@@ -47,7 +47,7 @@ def test_source_entry_parses_without_runtime_dependencies(tmp_path: Path) -> Non
     禁用 site-packages 后，同一入口的单次隔离进程即可探测帮助与非法端口参数，不创建数据目录。
     """
     cases = (
-        (("--help",), 0, "启动本机交易工作台"),
+        (("--help",), 0, "启动 TradeDAG 本机交易工作台"),
         (("--port", "0"), 2, "参数非法"),
         (("--port", "65536"), 2, "参数非法"),
     )
@@ -97,7 +97,7 @@ def test_source_launcher_checks_existing_venv_and_forwards_data_directory(tmp_pa
     """
     source = tmp_path / "source checkout"
     source.mkdir()
-    launcher = source / "start-trading.cmd"
+    launcher = source / "start-tradedag.cmd"
     shutil.copyfile(ROOT / launcher.name, launcher)
     stub = (
         "import os, sys\nfrom pathlib import Path\n"
@@ -151,7 +151,7 @@ def test_source_launcher_keeps_failure_visible_until_input(tmp_path: Path) -> No
     """
     缺少虚拟环境时保留错误并等待按键，确认后仍返回原失败码。
     """
-    launcher = tmp_path / "start-trading.cmd"
+    launcher = tmp_path / "start-tradedag.cmd"
     shutil.copyfile(ROOT / launcher.name, launcher)
     output = tmp_path / "launcher.log"
     with (

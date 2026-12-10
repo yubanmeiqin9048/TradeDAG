@@ -247,7 +247,7 @@ export function Shell({
               {!collapsed && (
                 <div className="min-w-0">
                   <b className="block truncate text-[13px] leading-tight font-semibold tracking-[-0.01em] text-foreground">
-                    本机交易工作台
+                    TradeDAG
                   </b>
                   <span className="block truncate text-2xs text-faint">A 股 · 单账户</span>
                 </div>
@@ -311,7 +311,7 @@ export function Shell({
                   <TrendingUp className="size-3.5" strokeWidth={2.2} />
                 </div>
                 <div className="min-w-0">
-                  <SheetTitle className="truncate text-[13px] leading-tight">本机交易工作台</SheetTitle>
+                  <SheetTitle className="truncate text-[13px] leading-tight">TradeDAG</SheetTitle>
                   <SheetDescription className="mt-0 truncate">A 股 · 单账户</SheetDescription>
                 </div>
               </div>

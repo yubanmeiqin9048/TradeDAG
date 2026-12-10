@@ -21,7 +21,7 @@ def test_real_socket_singleton_static_and_shutdown(tmp_path: Path) -> None:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     home = tmp_path / "user profile"
-    directory = home / ".config" / "tradingworkbench"
+    directory = home / ".config" / "tradedag"
     args = ["--port", str(port)]
     env = {**os.environ, "PYTHONUTF8": "1", "USERPROFILE": str(home), "LOCALAPPDATA": str(home / "AppData/Local")}
     harness = """

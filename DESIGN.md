@@ -1,5 +1,5 @@
 ---
-name: 本机交易工作台
+name: TradeDAG
 description: 面向个人 A 股单账户操作者的瑞士清算白纸桌面执行台（Swiss Clearing Sheet）
 colors:
   primary: "#222226"
@@ -161,13 +161,13 @@ components:
     height: "36px"
 ---
 
-# Design System: 本机交易工作台
+# Design System: TradeDAG
 
 ## Overview
 
 **Creative North Star: "Swiss Clearing Sheet"**
 
-本机交易工作台采用无色系骨架、微浮内嵌画布与单一克制交互强调色的现代桌面执行台体系（Operate 模式）。浅色模式对标 Linear Light：清润铂灰外框（`#efeff0`）托起低眩光柔雪主画布（`#f9f9fa`）与微浮纯白卡片（`#ffffff`）；深色模式对标 Linear Magic Blue：深靛外轨（`#13131c`）托起沉稳暮蓝主画布（`#191a23`）与微抬升靛灰卡片（`#21222c`），兼顾全天盯盘舒适度与工艺深度。
+TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调色的现代桌面执行台体系（Operate 模式）。浅色模式对标 Linear Light：清润铂灰外框（`#efeff0`）托起低眩光柔雪主画布（`#f9f9fa`）与微浮纯白卡片（`#ffffff`）；深色模式对标 Linear Magic Blue：深靛外轨（`#13131c`）托起沉稳暮蓝主画布（`#191a23`）与微抬升靛灰卡片（`#21222c`），兼顾全天盯盘舒适度与工艺深度。
 
 主操作与导航框架采用高对比墨黑/柔白反色，开关、复选框与焦点环使用单一克制的 Linear 靛蓝强调色，彻底退让大面积装饰性品牌铺色，使 A 股红买、绿卖与琥珀未知警示成为界面上最具穿透力的语义信号。工作台按个人操盘任务收敛为 3 个核心工作区（盘中执行、策略编排、账户账本）与侧栏底部固定「设置」，明确拒绝老式蓝灰后台、卡片套卡片的重边框堆叠，以及一侧竖条装饰。
 

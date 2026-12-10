@@ -25,10 +25,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     只启动新格式工作台；退出 HTTP 和后台任务后才释放数据锁。
     """
-    parser = _Parser(description="启动本机交易工作台", allow_abbrev=False)
-    parser.add_argument(
-        "--data-dir", type=Path, help="新格式本机数据目录，默认使用用户目录下的 .config/tradingworkbench"
-    )
+    parser = _Parser(description="启动 TradeDAG 本机交易工作台", allow_abbrev=False)
+    parser.add_argument("--data-dir", type=Path, help="新格式本机数据目录，默认使用用户目录下的 .config/tradedag")
     parser.add_argument("--port", type=int, default=8765, help="本机回环监听端口，默认 8765")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
@@ -48,7 +46,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             feed.close()
             await super().shutdown(sockets)
 
-    directory = args.data_dir or Path.home() / ".config" / "tradingworkbench"
+    directory = args.data_dir or Path.home() / ".config" / "tradedag"
     try:
         with open_workbench(directory, port=args.port, change_feed=feed) as app:
             server = _Server(

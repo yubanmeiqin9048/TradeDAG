@@ -165,7 +165,7 @@ def test_no_eltdx_imports_or_host_dependency_remain() -> None:
             )
     assert violations == []
     assert "eltdx" not in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert "eltdx" not in (ROOT / "start-trading.cmd").read_text(encoding="utf-8")
+    assert "eltdx" not in (ROOT / "start-tradedag.cmd").read_text(encoding="utf-8")
 
 
 def test_no_legacy_connection_or_terminal_config_symbols_remain() -> None:
