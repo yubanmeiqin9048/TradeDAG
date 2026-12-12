@@ -9,6 +9,8 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
+  Check as CheckIcon,
+  ChevronDown,
   ChevronRight,
   Clock,
   Layers,
@@ -16,7 +18,7 @@ import {
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { Definition, StrategyGroup, Unit } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
@@ -26,6 +28,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NumberInput } from "@/components/ui/number-input";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Select as SelectPrimitive,
@@ -983,9 +986,7 @@ function FilterForm({
       ...c,
       conditions: c.conditions.map((x, j) => (j === i ? cond : x)),
     });
-  const [open, setOpen] = useState<number | null>(
-    c.conditions.length === 1 ? 0 : null,
-  );
+  const [open, setOpen] = useState<number | null>(null);
   return (
     <>
       {c.conditions.length > 1 && (
@@ -1344,6 +1345,205 @@ function SortForm({
   );
 }
 
+/** 可输入搜索的公式选择器：点击或聚焦弹出候选下拉菜单，可手选也可键入按名称/ID/输出过滤。 */
+function FormulaCombobox({
+  value,
+  formulas,
+  onChange,
+  placeholder = "选择公式",
+  ariaLabel = "公式",
+}: {
+  value: string;
+  formulas: Definition[];
+  onChange: (id: string) => void;
+  placeholder?: string;
+  ariaLabel?: string;
+}) {
+  const listId = useId();
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const selected = formulas.find((f) => f.formula_id === value);
+  const selectedLabel = selected ? selected.name : value ? `${value}（不可用）` : "";
+
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  const items = useMemo(() => {
+    const base: { id: string; label: string; hay: string; unavailable?: boolean }[] = [];
+    if (value && !selected) {
+      base.push({
+        id: value,
+        label: `${value}（不可用）`,
+        hay: value.toLowerCase(),
+        unavailable: true,
+      });
+    }
+    for (const f of formulas) {
+      base.push({
+        id: f.formula_id,
+        label: f.name,
+        hay: [f.name, f.formula_id, ...f.outputs.map((o) => o.name)].join(" ").toLowerCase(),
+      });
+    }
+    const needle = (query ?? "").trim().toLowerCase();
+    return needle ? base.filter((item) => item.hay.includes(needle)) : base;
+  }, [formulas, query, selected, value]);
+
+  useEffect(() => {
+    if (!open) return;
+    const idx = items.findIndex((item) => item.id === value);
+    setActiveIndex(idx >= 0 ? idx : 0);
+  }, [open, items, value]);
+
+  const close = () => {
+    setOpen(false);
+    setQuery(null);
+  };
+
+  const commit = (id: string) => {
+    onChange(id);
+    close();
+  };
+
+  const displayValue = query ?? selectedLabel;
+  const activeItem = items[activeIndex];
+
+  return (
+    <Popover
+      open={open}
+      modal={false}
+      onOpenChange={(next) => {
+        if (!next) close();
+      }}
+    >
+      <PopoverAnchor asChild>
+        <div ref={anchorRef} className="relative flex w-full min-w-0 items-center">
+          <input
+            ref={inputRef}
+            type="text"
+            role="combobox"
+            aria-label={ariaLabel}
+            aria-autocomplete="list"
+            aria-expanded={open}
+            aria-controls={open ? listId : undefined}
+            aria-activedescendant={open && activeItem ? `${listId}-${activeIndex}` : undefined}
+            value={displayValue}
+            placeholder={placeholder}
+            className="h-8 w-full min-w-0 rounded-md border border-input bg-card pr-7 pl-2.5 text-xs text-foreground shadow-control placeholder:text-faint transition-[border-color,box-shadow] duration-150 outline-none hover:border-ring/50 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:cursor-not-allowed disabled:opacity-45"
+            onClick={() => {
+              if (!open) setOpen(true);
+            }}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              if (!open) setOpen(true);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                if (!open) {
+                  setOpen(true);
+                } else if (items.length > 0) {
+                  setActiveIndex((prev) => (prev + 1) % items.length);
+                }
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                if (!open) {
+                  setOpen(true);
+                } else if (items.length > 0) {
+                  setActiveIndex((prev) => (prev - 1 + items.length) % items.length);
+                }
+              } else if (e.key === "Enter" && open) {
+                if (activeItem && !activeItem.unavailable) {
+                  e.preventDefault();
+                  commit(activeItem.id);
+                }
+              } else if (e.key === "Escape" && open) {
+                e.preventDefault();
+                close();
+              } else if (e.key === "Tab" && open) {
+                close();
+              }
+            }}
+          />
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={`展开${ariaLabel}列表`}
+            className="absolute right-0 flex h-8 w-7 items-center justify-center text-faint hover:text-foreground"
+            onMouseDown={(e) => {
+              // 保持输入框焦点，切换下拉开关。
+              e.preventDefault();
+              inputRef.current?.focus();
+              if (open) close();
+              else setOpen(true);
+            }}
+          >
+            <ChevronDown aria-hidden className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-180")} />
+          </button>
+        </div>
+      </PopoverAnchor>
+      <PopoverContent
+        align="start"
+        sideOffset={4}
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => e.preventDefault()}
+        onInteractOutside={(e) => {
+          if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
+        }}
+        className="z-50 w-[var(--radix-popover-trigger-width)] min-w-[8rem] p-1"
+      >
+        {items.length > 0 ? (
+          <ul
+            id={listId}
+            role="listbox"
+            aria-label={ariaLabel}
+            className="m-0 max-h-64 list-none overflow-y-auto"
+          >
+            {items.map((item, index) => {
+              const checked = item.id === value;
+              const active = index === activeIndex;
+              return (
+                <li
+                  key={item.id}
+                  id={`${listId}-${index}`}
+                  role="option"
+                  aria-selected={checked}
+                  aria-disabled={item.unavailable || undefined}
+                  className={cn(
+                    "relative flex w-full cursor-pointer items-center rounded-md py-1.5 pr-7 pl-2 text-xs text-body outline-none select-none transition-colors",
+                    active && "bg-overlay/[.06] text-foreground",
+                    checked && "font-medium text-foreground",
+                    item.unavailable && "pointer-events-none opacity-45",
+                  )}
+                  onMouseEnter={() => setActiveIndex(index)}
+                  onMouseDown={(e) => {
+                    // 阻止输入框失焦，直接确认选中。
+                    e.preventDefault();
+                    if (!item.unavailable) commit(item.id);
+                  }}
+                  onClick={() => {
+                    if (!item.unavailable) commit(item.id);
+                  }}
+                >
+                  <span className="truncate">{item.label}</span>
+                  {checked && (
+                    <span className="pointer-events-none absolute right-2 flex size-3.5 items-center justify-center text-info">
+                      <CheckIcon className="size-3.5" strokeWidth={2.2} />
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <div className="px-2 py-3 text-center text-2xs text-faint">没有匹配的公式</div>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 /** 筛选可直接用条件或勾选多个命名输出；排序只能用命名输出。参数与 K 线输入由引用共用。 */
 function FormulaPicker({
   use,
@@ -1408,11 +1608,11 @@ function FormulaPicker({
             )
           }
         >
-          <Select
+          <FormulaCombobox
             ariaLabel="公式"
             value={!forFilter && filterOnly ? "" : use.formula_id}
             placeholder="选择公式"
-            options={selectable.map((f) => [f.formula_id, f.name])}
+            formulas={selectable}
             onChange={pick}
           />
         </Field>

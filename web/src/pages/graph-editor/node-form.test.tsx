@@ -26,6 +26,7 @@ it("一个条件内各输出分别设置阈值和范围，保留参数及组合�
     return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
   }
   render(<Editor />);
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   fireEvent.click(screen.getByLabelText("DEA"));
   fireEvent.click(screen.getByLabelText("柱值"));
   fireEvent.click(within(screen.getByRole("radiogroup", { name: "输出组合" })).getByRole("radio", { name: "任一满足" }));
@@ -84,6 +85,7 @@ it.each([
     return <NodeForm config={config} catalog={{ ...catalog, formulas: [...catalog.formulas, formula] }} inputs={[]} onChange={setConfig} />;
   }
   render(<Editor />);
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   selectRadixOption(screen.getByRole("combobox", { name: "公式" }), formula.name);
   expect(saved).toEqual({
     kind: "filter", combine: "all", conditions: [{
@@ -121,6 +123,7 @@ it("筛选节点选择仅筛选公式时直接判断条件，不配置命名输�
     return <NodeForm config={config} catalog={{ ...catalog, formulas: [...catalog.formulas, boardFilter] }} inputs={[]} onChange={setConfig} />;
   }
   render(<Editor />);
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   selectRadixOption(screen.getByRole("combobox", { name: "公式" }), /板块排除/);
   expect(saved!).toEqual({
     kind: "filter", combine: "any", conditions: [{
@@ -195,6 +198,7 @@ it("保存后重开保留各输出规则，切换公式时清除旧规则", () =
   const persisted = JSON.stringify(saved);
   cleanup();
   render(<Editor config={JSON.parse(persisted)} />);
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   expect(screen.getByLabelText("DIF 下限")).toHaveValue("-2");
   expect(screen.getByLabelText("DEA 阈值")).toHaveValue("5");
   selectRadixOption(screen.getByRole("combobox", { name: "公式" }), "另一公式");
@@ -260,4 +264,73 @@ it("来源节点按插件分组选择同名策略并提示缺失插件状态", (
   fireEvent.click(within(betaGroup).getByRole("option", { name: "精选十股" }));
   expect(saved).toEqual({ kind: "source", plugin_id: "beta_src", strategy_id: "top10" });
   expect(screen.queryByText(/缺失或未启用/)).not.toBeInTheDocument();
+});
+
+it("筛选条件初始统一折叠（仅一条时也折叠），仅点击添加条件时新条件展开", () => {
+  function Editor() {
+    const [config, setConfig] = useState<NodeConfig>({
+      kind: "filter",
+      combine: "all",
+      conditions: [{
+        kind: "formula",
+        combine: "all",
+        use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 12 } },
+        comparisons: { DIF: { operator: "gt", threshold: 0, upper: null } },
+      }],
+    });
+    return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
+  }
+  render(<Editor />);
+  expect(screen.getByRole("button", { name: /条件 1/ })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("combobox", { name: "公式" })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "添加条件" }));
+  expect(screen.getByRole("button", { name: /条件 1/ })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByRole("button", { name: /条件 2/ })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("combobox", { name: "公式" })).toBeInTheDocument();
+});
+
+it("公式选择器点击弹出下拉菜单手选，且支持输入关键词搜索过滤", () => {
+  let saved: NodeConfig;
+  const formulas = [...catalog.formulas, singleSignal, boardFilter];
+  function Editor() {
+    const [config, setConfig] = useState<NodeConfig>({
+      kind: "filter",
+      combine: "all",
+      conditions: [{
+        kind: "formula",
+        combine: "all",
+        use: emptyUse(),
+        comparisons: {},
+      }],
+    });
+    saved = config;
+    return <NodeForm config={config} catalog={{ ...catalog, formulas }} inputs={[]} onChange={setConfig} />;
+  }
+  render(<Editor />);
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+  const combo = screen.getByRole("combobox", { name: "公式" });
+
+  // 点击弹出全部候选，可手选
+  fireEvent.click(combo);
+  expect(screen.getByRole("option", { name: "MACD" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "均线金叉" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: /板块排除/ })).toBeInTheDocument();
+
+  // 输入搜索过滤候选并回车选中
+  fireEvent.change(combo, { target: { value: "金叉" } });
+  expect(screen.queryByRole("option", { name: "MACD" })).not.toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "均线金叉" })).toBeInTheDocument();
+  fireEvent.keyDown(combo, { key: "Enter" });
+  expect(saved!).toMatchObject({ conditions: [{ use: { formula_id: singleSignal.formula_id } }] });
+  expect(combo).toHaveValue("均线金叉");
+
+  // 再次点击弹出完整列表（未残留搜索词）并可手选其他公式；输入无匹配时提示且 Escape 还原显示
+  fireEvent.click(combo);
+  expect(screen.getByRole("option", { name: "MACD" })).toBeInTheDocument();
+  fireEvent.change(combo, { target: { value: "不存在的公式" } });
+  expect(screen.getByText("没有匹配的公式")).toBeInTheDocument();
+  fireEvent.keyDown(combo, { key: "Escape" });
+  expect(combo).toHaveValue("均线金叉");
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 });
