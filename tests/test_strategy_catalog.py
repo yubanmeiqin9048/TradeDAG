@@ -8,8 +8,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from api.sources import router
 from contracts.common import Security
-from market.api import router
 from market.source_reader import ObservedMember, SourceObservation, SourceStrategy
 from market.source_service import SourcePublicationService
 from tests.memory_uow import MemoryUnitOfWork

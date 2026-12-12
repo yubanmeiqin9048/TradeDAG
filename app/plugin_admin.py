@@ -12,7 +12,7 @@ from typing import Any, Literal
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import CapabilitySpec, PluginManager, PluginRecord
 from contracts.common import Problem, Rejected
-from management.forms import (
+from contracts.workbench import (
     CapabilitySummaryView,
     MultipleCapabilitySelection,
     PluginCapabilityView,

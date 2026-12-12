@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUSINESS_PACKAGES = ("account", "factors", "execution_rules", "portfolio", "scheduler", "market")
-NON_ASSEMBLY_PACKAGES = (*BUSINESS_PACKAGES, "storage", "management", "contracts")
+NON_ASSEMBLY_PACKAGES = (*BUSINESS_PACKAGES, "storage", "api", "contracts")
 FORBIDDEN_BUSINESS_PREFIXES = ("plugins", "examples", "terminals", "app.plugins", "app.host")
 FORBIDDEN_PLUGIN_LOADER_NAMES = frozenset({"PluginManager", "load_plugin", "load_plugin_class", "PluginContext"})
 
@@ -85,7 +85,7 @@ def test_no_legacy_terminal_api_or_terminal_plugins_imports_remain() -> None:
         "contracts",
         "execution_rules",
         "factors",
-        "management",
+        "api",
         "market",
         "portfolio",
         "scheduler",
@@ -112,7 +112,7 @@ def test_no_eltdx_imports_or_host_dependency_remain() -> None:
         "contracts",
         "execution_rules",
         "factors",
-        "management",
+        "api",
         "market",
         "portfolio",
         "scheduler",
@@ -154,7 +154,7 @@ def test_no_legacy_connection_or_terminal_config_symbols_remain() -> None:
         "contracts",
         "execution_rules",
         "factors",
-        "management",
+        "api",
         "market",
         "portfolio",
         "scheduler",

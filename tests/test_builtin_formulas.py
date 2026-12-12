@@ -10,15 +10,16 @@ from unittest.mock import Mock
 
 import pytest
 
+from api.forms import Trial
 from contracts.common import PositionKey, Rejected
 from contracts.data import InputSpec, MarketData, Quote, SecurityFacts
 from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse, PositionContext
+from contracts.workbench import Preset
 from contracts.workflows import Comparison, Condition, FilterNode, FormulaCondition, Member
 from factors.builtin_formulas import BUILTIN_FORMULAS
 from factors.engine import evaluate, matches
 from factors.service import FormulaService
 from factors.validation import dependencies, select, validate_definition
-from management.forms import Preset, Trial
 from scheduler.calculation import Evidence, calculate
 from scheduler.collections import evaluate_conditions
 from scheduler.commands import WorkflowCommands
@@ -479,7 +480,7 @@ def test_workflow_collects_selected_name_or_capital_dependencies(key, output, fi
 
 
 def test_trial_collects_capital_and_reports_financial_evidence():
-    from factors.api import trial_formula
+    from api.factors import trial_formula
 
     snapshot, inputs = prepared("range", "总市值")
     market = Mock(spec_set=MarketData)

@@ -30,7 +30,7 @@ include = [
   "factors", "factors.*", "market", "market.*",
   "portfolio", "portfolio.*", "execution_rules", "execution_rules.*",
   "storage", "storage.*",
-  "scheduler", "scheduler.*", "management", "management.*", "app", "app.*", "web",
+  "scheduler", "scheduler.*", "api", "api.*", "app", "app.*", "web",
 ]
 namespaces = false
 

@@ -6,6 +6,7 @@ from typing import ClassVar
 
 from fastapi.testclient import TestClient
 
+from api.application import openapi_contract
 from app.data_directory import DataDirectory
 from app.host import open_workbench
 from app.plugin_api import ConfigField, ConfigValue, Plugin, Problem, Rejected
@@ -17,7 +18,6 @@ from app.plugin_api.sources import (
     StopSignal,
 )
 from contracts.data import Sources
-from management.api import openapi_contract
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings
 

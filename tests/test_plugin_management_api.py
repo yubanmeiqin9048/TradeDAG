@@ -13,6 +13,8 @@ from typing import ClassVar
 import pytest
 from fastapi.testclient import TestClient
 
+from api.application import openapi_contract
+from app.events import ChangeFeed
 from app.host import open_workbench
 from app.plugin_api import (
     FRAMEWORK_VERSION,
@@ -22,8 +24,6 @@ from app.plugin_api import (
     PluginContext,
 )
 from app.plugins import CapabilityRegistry, CapabilitySpec, ManagedCapability, terminal_capability_spec
-from management.api import openapi_contract
-from management.events import ChangeFeed
 from storage.change_tracking import ChangeTopic
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings

@@ -312,9 +312,9 @@ def test_quote_rejects_expired_stamp_or_book_stamp_from_slow_reader() -> None:
 
 @pytest.mark.parametrize("failure", ["limits", "depth"])
 def test_dynainfo_trial_preserves_quote_failures_after_cache_reuse(failure: str) -> None:
-    from factors.api import trial_formula
+    from api.factors import trial_formula
+    from api.forms import Trial
     from factors.engine import evaluate
-    from management.forms import Trial
     from tests.test_formula_engine import expression
 
     clock = Clock()
@@ -716,9 +716,9 @@ def test_quote_many_and_facts_many_cache_checks_field_coverage() -> None:
 
 
 def test_fixed_previous_close_recomputes_change_pct_and_dynainfo_14() -> None:
-    from factors.api import trial_formula
+    from api.factors import trial_formula
+    from api.forms import Trial
     from factors.engine import evaluate
-    from management.forms import Trial
     from tests.test_formula_engine import expression
 
     clock = Clock()

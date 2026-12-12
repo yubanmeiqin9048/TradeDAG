@@ -13,29 +13,32 @@ from typing import Any
 from fastapi import FastAPI
 from starlette.routing import BaseRoute
 
-from account.api import router as account_router
 from account.service import AccountService
+from api.account import router as account_router
+from api.backups import router as backups_router
+from api.dependencies import AdminState
+from api.events import router as events_router
+from api.execution import router as execution_router
+from api.factors import router as formula_router
+from api.http import create_http_app, create_http_shell
+from api.pending import router as pending_router
+from api.plugins import router as plugins_router
+from api.portfolio import router as ledger_router
+from api.sources import router as source_router
+from api.status import router as status_router
+from api.terminal import router as terminal_router
+from api.workflows import router as workflow_router
+from app.events import ChangeFeed
 from app.orchestration import WorkbenchOrchestrator
 from app.plugin_admin import PluginAdmin
 from contracts.common import Clock
 from contracts.data import MarketData, Sources
 from contracts.ledger import AccountReconciliation
-from execution_rules.api import router as execution_router
+from contracts.workbench import ServiceStatus
 from execution_rules.service import WorkbenchExecution
-from factors.api import router as formula_router
 from factors.service import FormulaService
-from management.admin import AdminState
-from management.admin import router as admin_router
-from management.events import ChangeFeed
-from management.events import router as events_router
-from management.forms import ServiceStatus
-from management.http import create_http_app, create_http_shell
-from management.pending import router as pending_router
-from market.api import router as source_router
 from market.calendar import XshgCalendar
-from portfolio.api import router as ledger_router
 from portfolio.ledger import WorkbenchLedger
-from scheduler.api import router as workflow_router
 from scheduler.service import WorkflowService
 from storage.backups import Backups
 
@@ -47,7 +50,10 @@ def _shared_template() -> tuple[tuple[BaseRoute, ...], dict[str, Any]]:
     """
     template = create_http_app(
         (
-            admin_router,
+            plugins_router,
+            terminal_router,
+            status_router,
+            backups_router,
             pending_router,
             source_router,
             formula_router,

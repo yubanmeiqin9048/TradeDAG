@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from api.forms import Name, NodeType, Permission, SaveGraph, Trigger, Validation
+from api.http import Key
 from contracts.common import EntryImpact, Page
 from contracts.workflows import (
     Entry,
@@ -19,8 +21,6 @@ from contracts.workflows import (
     ScheduleSkip,
     Workflow,
 )
-from management.forms import Name, NodeType, Permission, SaveGraph, Trigger, Validation
-from management.http import Key
 from scheduler.service import WorkflowService
 
 type Offset = Annotated[int, Query(ge=0)]

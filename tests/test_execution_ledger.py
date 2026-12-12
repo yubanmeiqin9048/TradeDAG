@@ -13,8 +13,8 @@ from account import AccountService
 from contracts.common import Rejected, Side
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import AccountHolding, FeeRule, UnitConfig
+from contracts.workbench import AllocateLot, Allocation
 from execution_rules import WorkbenchExecution
-from management.forms import AllocateLot, Allocation
 from portfolio import WorkbenchLedger
 from storage.execution import ExecutionStore
 from tests.test_execution import Scene

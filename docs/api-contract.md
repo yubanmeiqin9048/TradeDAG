@@ -1,13 +1,13 @@
 # 工作台接口使用
 
-接入客户端或修改跨模块接口时，以[共享类型](../contracts/)、[HTTP 合同](../management/api.py)和[请求与响应模型](../management/forms.py)为准。字段、签名和路由直接从这些定义读取；修改接口时同步检查生产方、消费方、替身及合同测试。
+接入客户端或修改跨模块接口时，以[共享类型](../contracts/)、[HTTP 合同](../api/application.py)和[请求与响应模型](../api/forms.py)为准。字段、签名和路由直接从这些定义读取；修改接口时同步检查生产方、消费方、替身及合同测试。
 
 ## 取得 HTTP 合同
 
 在项目根目录执行：
 
 ```powershell
-.\.venv\Scripts\python.exe -m management.api
+.\.venv\Scripts\python.exe -m api.application
 ```
 
 命令向标准输出提供 OpenAPI JSON，不启动服务或连接终端。客户端按 `operationId` 和请求、响应 schema 接入；联调步骤与开发检查见 [README](../README.md#本地开发)。

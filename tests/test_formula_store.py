@@ -84,7 +84,7 @@ def test_referenced_filter_only_formula_cannot_change_to_named_output(library):
 
 
 def test_preset_edit_and_delete_never_change_copied_use(library):
-    from management.forms import Preset
+    from contracts.workbench import Preset
 
     original = Preset(preset_id="p", formula_id="builtin-volume-breakout", name="短线", parameters={"N": 5, "MULT": 2})
     copied = library.save_preset(original).parameters.copy()
@@ -106,8 +106,8 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(library):
     from fastapi.testclient import TestClient
     from pydantic import TypeAdapter
 
+    from api.factors import router
     from contracts.formulas import Definition
-    from factors.api import router
 
     class Clock:
         def now(self):
@@ -178,12 +178,12 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(library, age, 
     from decimal import Decimal
     from unittest.mock import Mock
 
+    from api.factors import trial_formula
+    from api.forms import Trial
     from contracts.common import Clock, PositionKey, Problem, Security
     from contracts.data import MarketData, Quote, Stamp
     from contracts.formulas import Definition, Output, PositionContext
     from contracts.ledger import Ledger
-    from factors.api import trial_formula
-    from management.forms import Trial
 
     now = datetime(2026, 11, 20, 6, tzinfo=UTC)
     sec = Security("SZ", "000001")
@@ -276,9 +276,9 @@ def test_multiple_output_references_protect_all_names_and_restore_snapshot(disk_
 def test_trial_returns_named_outputs_with_one_dependency_collection(library):
     from unittest.mock import Mock
 
+    from api.factors import trial_formula
+    from api.forms import Trial
     from contracts.formulas import Definition, Output
-    from factors.api import trial_formula
-    from management.forms import Trial
     from tests.test_formula_engine import NOW, fixture
 
     definition = Definition(
@@ -306,7 +306,7 @@ def test_formula_store_typed_crud_and_tx_boundary(kind: str, tmp_path) -> None:
 
     from contracts.formulas import Definition, FormulaSnapshot, Output, Parameter
     from contracts.runtime import TransactionError, UnitOfWork, WriteTx
-    from management.forms import Preset
+    from contracts.workbench import Preset
     from storage.formulas import FormulaStore
 
     if kind == "disk":
@@ -389,8 +389,8 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
     from contracts.formulas import Definition, FormulaUse, Output, Parameter
     from contracts.ledger import Ledger
     from contracts.runtime import UnitOfWork
+    from contracts.workbench import Preset
     from contracts.workflows import Edge, Graph, ManualSchedule, Node, SortNode, SortTerm, SourceNode, TriggerNode
-    from management.forms import Preset
     from scheduler.service import WorkflowService
     from scheduler.store import WorkflowReferences
     from storage.change_tracking import ChangeTopic

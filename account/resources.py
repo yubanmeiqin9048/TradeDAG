@@ -20,7 +20,7 @@ from contracts.ledger import (
     Unit,
 )
 from contracts.runtime import ReadTx, WriteTx
-from management.forms import Allocation, AllocationView, Unassigned
+from contracts.workbench import Allocation, AllocationView, Unassigned
 
 ZERO = Decimal(0)
 BEIJING = timezone(timedelta(hours=8))

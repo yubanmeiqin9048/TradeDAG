@@ -10,8 +10,8 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from api.execution import router
 from contracts.execution import Batch, Fill, OrderEvidence
-from execution_rules.api import router
 from storage.execution import ExecutionStore
 from tests.test_execution import Scene
 

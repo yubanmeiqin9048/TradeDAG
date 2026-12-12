@@ -218,7 +218,7 @@ def test_management_routes_use_contract(workflow_setup):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from scheduler.api import router
+    from api.workflows import router
 
     service, *_ = workflow_setup
     app = FastAPI()

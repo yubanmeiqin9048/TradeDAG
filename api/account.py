@@ -6,11 +6,10 @@ from typing import Annotated, Protocol
 
 from fastapi import APIRouter, Depends, Request
 
+from account.service import AccountService
 from contracts.common import Problem, Rejected
 from contracts.ledger import AccountReconciliation, AccountResources, AccountSnapshot
-from management.forms import Allocation, AllocationView, Unassigned
-
-from .service import AccountService
+from contracts.workbench import Allocation, AllocationView, Unassigned
 
 
 class AccountOrchestration(Protocol):

@@ -19,7 +19,7 @@ from contracts.ledger import (
     ProjectedAccountHolding,
 )
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
-from management.forms import Allocation, AllocationView, Unassigned
+from contracts.workbench import Allocation, AllocationView, Unassigned
 from storage.account import AccountStore
 from storage.account_state import resource_revision
 

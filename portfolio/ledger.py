@@ -27,7 +27,7 @@ from contracts.ledger import (
     submission_blockers,
 )
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
-from management.forms import Allocation, AllocationView, Unassigned
+from contracts.workbench import Allocation, AllocationView, Unassigned
 from storage.account_state import bump_resource_revision
 from storage.portfolio import ExternalLotDeduction, PortfolioStore
 

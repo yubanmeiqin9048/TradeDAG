@@ -1,5 +1,5 @@
 """
-工作台管理表单及专用视图。业务资源直接使用 contracts，插件敏感配置只可写不可读。
+工作台服务、存储和接口共用的命令与视图。
 """
 
 from datetime import date, datetime
@@ -8,12 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
-from contracts.common import Problem, Security, Subject
-from contracts.data import Stamp
-from contracts.execution import Order, Plan
-from contracts.formulas import Definition, FormulaUse
-from contracts.ledger import AccountHolding, Unit
-from contracts.workflows import Graph, Run, Workflow
+from contracts.common import Problem, Security
+from contracts.ledger import AccountHolding
 
 
 class Form(BaseModel):
@@ -22,57 +18,6 @@ class Form(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
-
-
-class SaveGraph(Form):
-    """
-    预期修订与整份草稿；保存时在同一事务校验修订身份。
-    """
-
-    expected_revision_id: str = Field(description="客户端编辑时依据的修订身份")
-    graph: Graph = Field(description="准备校验或保存的完整工作流草稿")
-
-
-class Name(Form):
-    """
-    创建、复制或重命名资源所用的展示名称。
-    """
-
-    name: str = Field(min_length=1, description="展示名称")
-
-
-class Permission(Form):
-    """
-    单图显式切换真实提交许可。
-    """
-
-    authorized: bool = Field(description="是否允许从新轮次提交")
-
-
-class Trigger(Form):
-    """
-    手动运行明确显示的保存修订；修订已变更则拒绝。
-    """
-
-    revision_id: str = Field(description="界面展示的已保存修订，不接受草稿")
-
-
-class NodeType(Form):
-    """
-    节点目录；具体字段和取值见 Graph 中同 kind 的配置模式。
-    """
-
-    kind: str = Field(description="节点类型，对应 Node.config.kind")
-    name: str = Field(description="节点类型中文名")
-    input_types: tuple[str, ...] = Field(description="允许的集合类型")
-
-
-class Validation(Form):
-    """
-    校验通过的结果；不通过返回带定位的 Problem。
-    """
-
-    valid: Literal[True] = Field(description="整份输入合法，尚未保存或提交")
 
 
 class Preset(Form):
@@ -84,27 +29,6 @@ class Preset(Form):
     formula_id: str = Field(description="当前公式身份")
     name: str = Field(description="预设名称")
     parameters: dict[str, float] = Field(description="实际参数值，不引用节点")
-
-
-class Trial(Form):
-    """
-    当前编辑定义的单对象试算，不产生轮次或计划。
-    """
-
-    definition: Definition = Field(description="整份待试算的公式文本、参数和输出定义")
-    use: FormulaUse = Field(description="选定输出、参数、周期及窗口")
-    subject: Subject = Field(description="一只证券或指定单元的一份持仓")
-
-
-class TrialValue(Form):
-    """
-    试算使用的实际口径和采集依据。
-    """
-
-    outputs: dict[str, float] = Field(description="选定输出名到双精度计算值；信号只能为零或一")
-    use: FormulaUse = Field(description="本次实际输入规范及参数")
-    inputs: tuple[Stamp, ...] = Field(description="已固定输入的采集依据")
-    matched: bool | None = Field(default=None, description="仅筛选公式是否通过；命名输出试算不适用")
 
 
 class AllocateLot(Form):
@@ -128,14 +52,6 @@ class Allocation(Form):
     account_snapshot_id: str = Field(description="用于预览的账户证据")
     cash: Decimal = Field(ge=0, description="拟分配现金，元")
     lots: tuple[AllocateLot, ...] = Field(description="拟归属的已有持仓批次")
-
-
-class ReturnCash(Form):
-    """
-    将交易单元内未预占现金转回未分配现金，不依赖完整现金核对通过。
-    """
-
-    amount: Decimal = Field(gt=0, description="拟转回未分配的现金金额，单位元，须精确到分")
 
 
 class AllocationView(Form):
@@ -282,16 +198,6 @@ class PluginConfigView(Form):
     restart_required: bool = Field(description="该插件配置或选用状态相对启动时是否已变更，需要重启后生效")
 
 
-class PluginConfigUpdate(Form):
-    """
-    更新单个插件的共享配置；未包含或留空的 secret 字段保留原已保存值。
-    """
-
-    values: dict[str, StrictStr | StrictInt | StrictBool] = Field(
-        description="按插件声明字段提交的配置键值；secret 字段留空或省略时保留原值"
-    )
-
-
 class SingleCapabilitySelection(Form):
     """
     单选能力的插件选择提交体；传空值表示取消选用。
@@ -306,21 +212,6 @@ class MultipleCapabilitySelection(Form):
     """
 
     plugin_ids: list[StrictStr] = Field(description="选用的插件标识列表，按顺序去重保存")
-
-
-class TerminalRuntimeView(Form):
-    """
-    终端运行区所需的精简会话状态；终端插件选择与配置统一由通用插件接口管理。
-    """
-
-    plugin_id: str | None = Field(description="本次启动生效的终端插件标识；未选用时为空")
-    plugin_name: str | None = Field(description="本次启动生效的终端插件展示名称；未选用或未发现时为空")
-    plugin_version: str | None = Field(description="本次启动生效的终端插件版本号；未加载时为空")
-    session_ready: bool = Field(description="本次启动是否已建立可用终端会话，可发起连接或重连")
-    state: Literal["available", "limited", "failed", "unknown"] = Field(description="最近连接核验结果")
-    reason: str | None = Field(description="受限原因或操作说明")
-    checked_at: datetime | None = Field(description="最近账户核验时间")
-    restart_required: bool = Field(description="已保存的终端插件选择或配置与本次启动配置是否不同")
 
 
 class Backup(Form):
@@ -359,21 +250,3 @@ class Restored(RestoreTarget):
 
     backup_id: str = Field(description="源备份身份")
     store_id: str = Field(description="已恢复库身份")
-
-
-class PendingOverview(Form):
-    """
-    待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次及关联目录，消除跨接口撕裂。
-    """
-
-    pending_plans: tuple[Plan, ...] = Field(description="待确认固定计划，按截止时间升序，最多 200 条")
-    authorized_plans: tuple[Plan, ...] = Field(description="等待账户证据的已授权计划，按截止时间升序，最多 200 条")
-    invalid_plans: tuple[Plan, ...] = Field(description="最近失效固定计划，按原截止时间倒序，最多 6 条")
-    unknown_orders: tuple[Order, ...] = Field(description="发送结果未知的在途原单，最多 200 条")
-    evidence_orders: tuple[Order, ...] = Field(description="需补充证据的原单，最多 200 条")
-    failed_runs: tuple[Run, ...] = Field(description="最近失败轮次，最近接纳在前，最多 50 条")
-    timed_out_runs: tuple[Run, ...] = Field(description="最近超时轮次，最近接纳在前，最多 50 条")
-    recent_runs: tuple[Run, ...] = Field(description="最近接纳的轮次，最多 6 条")
-    units: tuple[Unit, ...] = Field(description="单元目录，供首屏展示名称与活跃单元资金，最多 200 条")
-    workflows: tuple[Workflow, ...] = Field(description="工作流目录，供首屏展示名称，最多 200 条")
-    refreshed_at: datetime = Field(description="本份快照的读取时刻")
