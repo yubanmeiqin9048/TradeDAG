@@ -640,6 +640,7 @@ const LAYOUT_X0 = 248;
 const LAYOUT_Y0 = 48;
 const LAYOUT_COL_GAP = 224;
 const LAYOUT_ROW_GAP = 88;
+const LAYOUT_COMPONENT_GAP = 32;
 const LAYOUT_GRID = 8;
 
 function snapGrid(value: number): number {
@@ -649,14 +650,88 @@ function snapGrid(value: number): number {
 function baseStageColumn(kind: NodeKind): number {
   if (kind === "trigger") return 0;
   if (isStart(kind)) return 1;
-  if (isTerminal(kind)) return 3;
   return 2;
+}
+
+export interface RunBranch {
+  /** 稳定分支标识（末端节点 ID；无数据边退化时为 "__all__"）。 */
+  id: string;
+  /** 该分支的末端节点 ID。 */
+  leafNodeId: string;
+  /** 该分支包含的节点 ID，按 runNodeIds 拓扑序排列。 */
+  nodeIds: string[];
+}
+
+/**
+ * 将一次运行覆盖的拓扑节点序列按数据边拆分为多条可独立阅读的分支链路。
+ * 每条链路以一个出度为 0 的末端节点为终点，包含其全部上游祖先节点（保序）；
+ * 买卖终点链路优先排在前面。若图上不存在有效数据边，则退化为单条完整序列。
+ */
+export function extractRunBranches(
+  runNodeIds: readonly string[],
+  nodes: readonly Pick<DraftNode, "node_id" | "config">[],
+  edges: readonly Edge[],
+): RunBranch[] {
+  if (runNodeIds.length === 0) return [];
+  const covered = new Set(runNodeIds);
+  const parents = new Map<string, string[]>(runNodeIds.map((id) => [id, []]));
+  const children = new Map<string, string[]>(runNodeIds.map((id) => [id, []]));
+  let dataEdgeCount = 0;
+
+  for (const e of edges) {
+    if (e.kind === "start") continue;
+    if (!covered.has(e.source_node_id) || !covered.has(e.target_node_id) || e.source_node_id === e.target_node_id) {
+      continue;
+    }
+    parents.get(e.target_node_id)!.push(e.source_node_id);
+    children.get(e.source_node_id)!.push(e.target_node_id);
+    dataEdgeCount += 1;
+  }
+
+  if (dataEdgeCount === 0) {
+    return [{ id: "__all__", leafNodeId: runNodeIds[runNodeIds.length - 1], nodeIds: [...runNodeIds] }];
+  }
+
+  const leaves = runNodeIds.filter((id) => (children.get(id)?.length ?? 0) === 0);
+  if (leaves.length === 0) {
+    return [{ id: "__all__", leafNodeId: runNodeIds[runNodeIds.length - 1], nodeIds: [...runNodeIds] }];
+  }
+
+  const kindById = new Map(nodes.map((n) => [n.node_id, n.config.kind]));
+  const orderedLeaves = [...leaves].sort((a, b) => {
+    const ta = kindById.get(a);
+    const tb = kindById.get(b);
+    const aTerm = ta ? (isTerminal(ta) ? 0 : 1) : 1;
+    const bTerm = tb ? (isTerminal(tb) ? 0 : 1) : 1;
+    return aTerm - bTerm;
+  });
+
+  return orderedLeaves.map((leaf) => {
+    const ancestors = new Set<string>([leaf]);
+    const stack = [leaf];
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      for (const p of parents.get(cur) ?? []) {
+        if (!ancestors.has(p)) {
+          ancestors.add(p);
+          stack.push(p);
+        }
+      }
+    }
+    return {
+      id: leaf,
+      leafNodeId: leaf,
+      nodeIds: runNodeIds.filter((id) => ancestors.has(id)),
+    };
+  });
 }
 
 /**
  * DAG 拓扑分层一键自动排版：
- * - 按 `trigger (0)` → `source / positions (1)` → 中间处理链路 `(2..k)` → `buy / sell (末列)` 从左到右分层；
- * - 同列节点按上游父节点纵向重心排序，减少连线交叉，并统一对齐 8px 画布网格。
+ * - 先按弱连通分量分离独立流程（如买入入口链与卖出入口链），各自成块纵向排布，互不穿插；
+ * - 组内按 `trigger (0)` → `source / positions (1)` → 下游处理与终端节点按最长路径从左到右分层；
+ * - 为跨列长边补虚拟占位节点，先按 DFS 分支聚合初排、再经双向重心扫描减少连线交叉；
+ * - 纵坐标左右双遍对齐，让每条分支尽量保持平直水平泳道，并统一对齐 8px 画布网格。
  */
 export function autoLayoutGraph(g: Graph): Graph {
   if (g.nodes.length === 0) return g;
@@ -673,6 +748,7 @@ export function autoLayoutGraph(g: Graph): Graph {
     outgoing.get(e.source_node_id)!.push(e.target_node_id);
   }
 
+  // 1. 按最长路径计算全局列号（保留 trigger=0 / source&positions=1 的左对齐语义，不再强行把短链路终点拉到最右）
   const indeg = new Map([...incoming].map(([id, parents]) => [id, parents.length]));
   const queue = g.nodes.filter((n) => (indeg.get(n.node_id) ?? 0) === 0).map((n) => n.node_id);
   const depth = new Map<string, number>();
@@ -696,56 +772,194 @@ export function autoLayoutGraph(g: Graph): Graph {
     }
   }
 
-  // 若草稿中暂时存在环，未入队节点按语义基础列兜底
   for (const n of g.nodes) {
     if (!visited.has(n.node_id) && !depth.has(n.node_id)) {
       depth.set(n.node_id, baseStageColumn(n.config.kind));
     }
   }
 
-  // 将所有终点（buy/sell）统一对齐到最右侧或各自上游 + 1 的整洁收尾列
-  const maxNonTerminal = Math.max(
-    1,
-    ...g.nodes.filter((n) => !isTerminal(n.config.kind)).map((n) => depth.get(n.node_id) ?? 0),
-  );
-  for (const n of g.nodes) {
-    if (isTerminal(n.config.kind)) {
-      const parents = incoming.get(n.node_id) ?? [];
-      const parentMax = parents.length > 0 ? Math.max(...parents.map((p) => depth.get(p) ?? 1)) : maxNonTerminal;
-      depth.set(n.node_id, Math.max(parentMax + 1, maxNonTerminal + 1));
-    }
-  }
-
   // 压缩空列编号为连续 0..C-1
   const uniqueCols = [...new Set(depth.values())].sort((a, b) => a - b);
   const colIndex = new Map(uniqueCols.map((c, idx) => [c, idx]));
-
-  const columns = new Map<number, DraftNode[]>();
+  const nodeCol = new Map<string, number>();
   for (const n of g.nodes) {
-    const col = colIndex.get(depth.get(n.node_id) ?? 0) ?? 0;
-    const list = columns.get(col) ?? [];
-    list.push(n);
-    columns.set(col, list);
+    nodeCol.set(n.node_id, colIndex.get(depth.get(n.node_id) ?? 0) ?? 0);
   }
 
-  const assignedY = new Map<string, number>();
+  // 2. 拆分弱连通分量，按原画布自上而下顺序排列各独立流程
+  const seenComp = new Set<string>();
+  const components: DraftNode[][] = [];
+  for (const n of g.nodes) {
+    if (seenComp.has(n.node_id)) continue;
+    const comp: DraftNode[] = [];
+    const bfs = [n.node_id];
+    seenComp.add(n.node_id);
+    while (bfs.length > 0) {
+      const cur = bfs.shift()!;
+      comp.push(byId.get(cur)!);
+      for (const nb of [...(incoming.get(cur) ?? []), ...(outgoing.get(cur) ?? [])]) {
+        if (!seenComp.has(nb)) {
+          seenComp.add(nb);
+          bfs.push(nb);
+        }
+      }
+    }
+    components.push(comp);
+  }
+
+  components.sort((a, b) => {
+    const minYA = Math.min(...a.map((n) => n.y));
+    const minYB = Math.min(...b.map((n) => n.y));
+    if (minYA !== minYB) return minYA - minYB;
+    return Math.min(...a.map((n) => n.x)) - Math.min(...b.map((n) => n.x));
+  });
+
   const assignedX = new Map<string, number>();
+  const assignedY = new Map<string, number>();
+  let yOffset = LAYOUT_Y0;
 
-  for (const col of [...columns.keys()].sort((a, b) => a - b)) {
-    const bucket = columns.get(col)!;
-    bucket.sort((a, b) => {
-      const pa = (incoming.get(a.node_id) ?? []).map((id) => assignedY.get(id)).filter((v): v is number => v !== undefined);
-      const pb = (incoming.get(b.node_id) ?? []).map((id) => assignedY.get(id)).filter((v): v is number => v !== undefined);
-      const baryA = pa.length > 0 ? pa.reduce((s, v) => s + v, 0) / pa.length : a.y;
-      const baryB = pb.length > 0 ? pb.reduce((s, v) => s + v, 0) / pb.length : b.y;
-      if (baryA !== baryB) return baryA - baryB;
-      return a.y - b.y || a.x - b.x;
-    });
+  for (const comp of components) {
+    const compIds = new Set(comp.map((n) => n.node_id));
+    const vLayer = new Map<string, number>();
+    const vIncoming = new Map<string, string[]>();
+    const vOutgoing = new Map<string, string[]>();
+    const origPos = new Map<string, { x: number; y: number }>();
 
-    bucket.forEach((n, row) => {
+    for (const n of comp) {
+      vLayer.set(n.node_id, nodeCol.get(n.node_id) ?? 0);
+      vIncoming.set(n.node_id, []);
+      vOutgoing.set(n.node_id, []);
+      origPos.set(n.node_id, { x: n.x, y: n.y });
+    }
+
+    // 为跨列边插入虚拟占位节点，防止其他分支穿越长边
+    let dummySeq = 0;
+    for (const n of comp) {
+      const u = n.node_id;
+      const cu = nodeCol.get(u) ?? 0;
+      for (const v of outgoing.get(u) ?? []) {
+        if (!compIds.has(v)) continue;
+        const cv = nodeCol.get(v) ?? 0;
+        if (cv <= cu) continue;
+        if (cv === cu + 1) {
+          vOutgoing.get(u)!.push(v);
+          vIncoming.get(v)!.push(u);
+        } else {
+          let prev = u;
+          const targetOrig = origPos.get(v)!;
+          for (let c = cu + 1; c < cv; c++) {
+            const dummyId = `__dummy_${dummySeq++}`;
+            vLayer.set(dummyId, c);
+            vIncoming.set(dummyId, [prev]);
+            vOutgoing.set(dummyId, []);
+            origPos.set(dummyId, { x: targetOrig.x, y: targetOrig.y });
+            vOutgoing.get(prev)!.push(dummyId);
+            prev = dummyId;
+          }
+          vOutgoing.get(prev)!.push(v);
+          vIncoming.get(v)!.push(prev);
+        }
+      }
+    }
+
+    const cmpOrig = (a: string, b: string) => {
+      const pa = origPos.get(a)!;
+      const pb = origPos.get(b)!;
+      return pa.y - pb.y || pa.x - pb.x || a.localeCompare(b);
+    };
+
+    // 按 DFS 分支聚合初始化同列顺序，使同一条变体分支天然相邻
+    const layerBuckets = new Map<number, string[]>();
+    const dfsVisited = new Set<string>();
+    const pushToLayer = (id: string) => {
+      const c = vLayer.get(id) ?? 0;
+      const arr = layerBuckets.get(c) ?? [];
+      arr.push(id);
+      layerBuckets.set(c, arr);
+    };
+    const dfs = (id: string) => {
+      if (dfsVisited.has(id)) return;
+      dfsVisited.add(id);
+      pushToLayer(id);
+      const children = [...(vOutgoing.get(id) ?? [])].sort(cmpOrig);
+      for (const ch of children) dfs(ch);
+    };
+
+    const roots = [...vLayer.keys()].filter((id) => (vIncoming.get(id)?.length ?? 0) === 0).sort(cmpOrig);
+    for (const r of roots) dfs(r);
+    for (const id of [...vLayer.keys()].sort(cmpOrig)) {
+      if (!dfsVisited.has(id)) dfs(id);
+    }
+
+    const layers = [...layerBuckets.keys()].sort((a, b) => a - b);
+
+    // 双向重心扫描消除合流/分叉处的连线交叉
+    const sortLayerByNeighbors = (layer: number, neighborsOf: (id: string) => string[], refLayer: number) => {
+      const ref = layerBuckets.get(refLayer);
+      const cur = layerBuckets.get(layer);
+      if (!ref || !cur || cur.length <= 1) return;
+      const refPos = new Map(ref.map((id, idx) => [id, idx]));
+      const curPos = new Map(cur.map((id, idx) => [id, idx]));
+      cur.sort((a, b) => {
+        const na = neighborsOf(a).map((id) => refPos.get(id)).filter((v): v is number => v !== undefined);
+        const nb = neighborsOf(b).map((id) => refPos.get(id)).filter((v): v is number => v !== undefined);
+        const ba = na.length > 0 ? na.reduce((s, v) => s + v, 0) / na.length : curPos.get(a)!;
+        const bb = nb.length > 0 ? nb.reduce((s, v) => s + v, 0) / nb.length : curPos.get(b)!;
+        if (ba !== bb) return ba - bb;
+        return curPos.get(a)! - curPos.get(b)!;
+      });
+    };
+
+    for (let pass = 0; pass < 4; pass++) {
+      for (let i = 1; i < layers.length; i++) {
+        sortLayerByNeighbors(layers[i], (id) => vIncoming.get(id) ?? [], layers[i - 1]);
+      }
+      for (let i = layers.length - 2; i >= 0; i--) {
+        sortLayerByNeighbors(layers[i], (id) => vOutgoing.get(id) ?? [], layers[i + 1]);
+      }
+    }
+
+    // 纵坐标双遍分配：左→右承接父节点泳道，右→左回拉对齐分叉后的直链
+    const rowOf = new Map<string, number>();
+    for (const layer of layers) {
+      const bucket = layerBuckets.get(layer)!;
+      let prevRow = -1;
+      for (const id of bucket) {
+        const pRows = (vIncoming.get(id) ?? []).map((p) => rowOf.get(p)).filter((v): v is number => v !== undefined);
+        const ideal = pRows.length > 0 ? Math.round(pRows.reduce((s, v) => s + v, 0) / pRows.length) : prevRow + 1;
+        const row = Math.max(ideal, prevRow + 1);
+        rowOf.set(id, row);
+        prevRow = row;
+      }
+    }
+
+    for (let i = layers.length - 2; i >= 0; i--) {
+      const bucket = layerBuckets.get(layers[i])!;
+      for (let j = bucket.length - 1; j >= 0; j--) {
+        const id = bucket[j];
+        const cRows = (vOutgoing.get(id) ?? []).map((c) => rowOf.get(c)).filter((v): v is number => v !== undefined);
+        if (cRows.length === 0) continue;
+        const target = Math.min(...cRows);
+        const cur = rowOf.get(id) ?? 0;
+        if (target > cur) {
+          const maxAllowed = j < bucket.length - 1 ? (rowOf.get(bucket[j + 1]) ?? Infinity) - 1 : Infinity;
+          rowOf.set(id, Math.min(target, maxAllowed));
+        }
+      }
+    }
+
+    const realRows = comp.map((n) => rowOf.get(n.node_id) ?? 0);
+    const minRow = Math.min(...realRows);
+    const maxRow = Math.max(...realRows);
+
+    for (const n of comp) {
+      const col = nodeCol.get(n.node_id) ?? 0;
+      const row = (rowOf.get(n.node_id) ?? 0) - minRow;
       assignedX.set(n.node_id, snapGrid(LAYOUT_X0 + col * LAYOUT_COL_GAP));
-      assignedY.set(n.node_id, snapGrid(LAYOUT_Y0 + row * LAYOUT_ROW_GAP));
-    });
+      assignedY.set(n.node_id, snapGrid(yOffset + row * LAYOUT_ROW_GAP));
+    }
+
+    yOffset = snapGrid(yOffset + (maxRow - minRow + 1) * LAYOUT_ROW_GAP + LAYOUT_COMPONENT_GAP);
   }
 
   return {

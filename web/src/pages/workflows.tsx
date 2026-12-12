@@ -40,7 +40,7 @@ import {
   Workflow as WorkflowIcon,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { ApiError } from "@/api/client";
 import {
@@ -100,7 +100,7 @@ import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { navigateHash, useRoute } from "@/hooks/use-route";
 import { beijingDateTime, beijingTime, shares, shortId } from "@/lib/format";
-import { reachableNodes, type Comparison, type FormulaUse } from "@/lib/graph";
+import { extractRunBranches, reachableNodes, type Comparison, type FormulaUse, type RunBranch } from "@/lib/graph";
 import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, type SummaryCatalog } from "@/lib/node-summary";
 import {
   pipelineStepLabel,
@@ -2044,6 +2044,15 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
   const [selected, setSelected] = useState<string>();
   const byNode = new Map(results.data?.items.map(r => [r.node_id, r]));
   const list = run.node_ids.flatMap(id => byNode.get(id) ?? []);
+  const branches = useMemo(
+    () => extractRunBranches(run.node_ids, nodes, graph.edges),
+    [run.node_ids, nodes, graph.edges],
+  );
+  const [activeBranchId, setActiveBranchId] = useState<string>();
+  const activeBranch = branches.find((b) => b.id === activeBranchId) ?? branches[0];
+  const branchList = activeBranch
+    ? activeBranch.nodeIds.flatMap((id) => byNode.get(id) ?? [])
+    : list;
   const covered = new Set(run.node_ids);
   const overlay = new Map<string, Overlay>();
   for (const n of nodes) {
@@ -2086,12 +2095,43 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
   const resultsRef = useRef<HTMLDivElement>(null);
   const toggle = (rid: string) =>
     setSelected(rid === selected ? undefined : rid);
+  const branchLabel = (branch: RunBranch, idx: number) => {
+    const leaf = nodeOf(branch.leafNodeId);
+    const kind = leaf?.config.kind;
+    if (kind === "buy" || kind === "sell") {
+      const sameKindCount = branches.filter((b) => nodeOf(b.leafNodeId)?.config.kind === kind).length;
+      const base = kind === "buy" ? "买入链路" : "卖出链路";
+      return sameKindCount > 1 ? `${base} ${idx + 1}` : base;
+    }
+    return `分支 ${idx + 1} · ${kindOf(branch.leafNodeId)}`;
+  };
+  const selectBranch = (branchId: string) => {
+    setActiveBranchId(branchId);
+    const nextBranch = branches.find((b) => b.id === branchId);
+    if (!nextBranch || !drawerResultId) return;
+    const cur = list.find((r) => r.result_id === drawerResultId);
+    if (!cur || !nextBranch.nodeIds.includes(cur.node_id)) {
+      const nextResults = nextBranch.nodeIds.flatMap((id) => byNode.get(id) ?? []);
+      const target = nextResults[nextResults.length - 1] ?? nextResults[0];
+      if (target) {
+        setSelected(target.result_id);
+        setDrawerResultId(target.result_id);
+      }
+    }
+  };
   const openDrawerFor = (rid: string) => {
+    const target = list.find((r) => r.result_id === rid);
+    if (target && branches.length > 1 && !activeBranch?.nodeIds.includes(target.node_id)) {
+      const matched = branches.find((b) => b.nodeIds.includes(target.node_id));
+      if (matched) setActiveBranchId(matched.id);
+    }
     setSelected(rid);
     setDrawerResultId(rid);
   };
-  const drawerIndex = list.findIndex((r) => r.result_id === drawerResultId);
-  const drawerResult = drawerIndex >= 0 ? list[drawerIndex] : undefined;
+  const drawerIndex = branchList.findIndex((r) => r.result_id === drawerResultId);
+  const drawerResult = drawerIndex >= 0 ? branchList[drawerIndex] : list.find((r) => r.result_id === drawerResultId);
+  const activeBranchIndex = activeBranch ? branches.findIndex((b) => b.id === activeBranch.id) : -1;
+  const activeBranchName = activeBranch && activeBranchIndex >= 0 ? branchLabel(activeBranch, activeBranchIndex) : undefined;
   // 从画布或管线定位节点时，若底部汇总表已展开则同步滚动到可见区。
   useEffect(() => {
     if (!selected || !resultsOpen) return;
@@ -2224,7 +2264,24 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
               <span className="font-mono text-2xs text-faint tabular-nums">{ok}/{list.length}</span>
             </div>
           )}
-          {list.length > 0 && (
+          {branches.length > 1 && activeBranch && (
+            <div className="flex flex-none items-center gap-1">
+              <GitBranch aria-hidden className="size-3 text-faint" />
+              <select
+                aria-label="切换管线分支"
+                value={activeBranch.id}
+                onChange={(e) => selectBranch(e.target.value)}
+                className="h-6.5 max-w-[148px] truncate rounded-md border border-border-soft bg-card px-1.5 text-2xs text-foreground outline-none hover:border-input focus:border-foreground/45"
+              >
+                {branches.map((b, idx) => (
+                  <option key={b.id} value={b.id}>
+                    {branchLabel(b, idx)} ({b.nodeIds.length})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {branchList.length > 0 && (
             <nav
               aria-label="管线节点结果"
               onWheel={(e) => {
@@ -2234,7 +2291,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
               }}
               className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto pl-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
-              {list.map((r, idx) => {
+              {branchList.map((r, idx) => {
                 const meta = describeResult(r);
                 const active = r.result_id === drawerResultId || r.result_id === selected;
                 const dotTone: Tone = meta.outcomeTone === "fail" ? "fail" : meta.attention ? "warn" : meta.statusTone;
@@ -2510,10 +2567,27 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
           {drawerResult && drawerMeta && (
             <>
               <SheetHeader className="bg-inset/45 pb-3.5">
-                {list.length > 1 && (
+                {(branchList.length > 1 || branches.length > 1) && (
                   <div className="mb-3 flex items-center gap-1.5 border-b border-border-soft pb-2.5">
+                    {branches.length > 1 && activeBranch && (
+                      <div className="flex flex-none items-center gap-1 pr-1">
+                        <GitBranch aria-hidden className="size-3 text-faint" />
+                        <select
+                          aria-label="切换抽屉分支"
+                          value={activeBranch.id}
+                          onChange={(e) => selectBranch(e.target.value)}
+                          className="h-6.5 max-w-[148px] truncate rounded-md border border-border-soft bg-card px-1.5 text-2xs text-foreground outline-none hover:border-input focus:border-foreground/45"
+                        >
+                          {branches.map((b, idx) => (
+                            <option key={b.id} value={b.id}>
+                              {branchLabel(b, idx)} ({b.nodeIds.length})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                     <nav aria-label="抽屉步骤切换" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-                      {list.map((r, idx) => {
+                      {branchList.map((r, idx) => {
                         const active = r.result_id === drawerResult.result_id;
                         const itemMeta = describeResult(r);
                         const dotTone: Tone = itemMeta.outcomeTone === "fail" ? "fail" : itemMeta.attention ? "warn" : itemMeta.statusTone;
@@ -2565,7 +2639,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                           className="h-6.5 w-6.5 bg-card p-0"
                           aria-label="上一节点"
                           disabled={drawerIndex <= 0}
-                          onClick={() => drawerIndex > 0 && openDrawerFor(list[drawerIndex - 1].result_id)}
+                          onClick={() => drawerIndex > 0 && openDrawerFor(branchList[drawerIndex - 1].result_id)}
                         >
                           <ArrowLeft />
                         </Button>
@@ -2576,11 +2650,11 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                           variant="ghost"
                           className="h-6.5 w-6.5 bg-card p-0"
                           aria-label="下一节点"
-                          disabled={drawerIndex < 0 || drawerIndex >= list.length - 1}
+                          disabled={drawerIndex < 0 || drawerIndex >= branchList.length - 1}
                           onClick={() =>
                             drawerIndex >= 0 &&
-                            drawerIndex < list.length - 1 &&
-                            openDrawerFor(list[drawerIndex + 1].result_id)
+                            drawerIndex < branchList.length - 1 &&
+                            openDrawerFor(branchList[drawerIndex + 1].result_id)
                           }
                         >
                           <ArrowRight />
@@ -2600,7 +2674,8 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                   </Badge>
                 </div>
                 <SheetDescription>
-                  步骤 {String(drawerIndex + 1).padStart(2, "0")}/{String(list.length).padStart(2, "0")} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(drawerResult.deadline)}
+                  {branches.length > 1 && activeBranchName ? `${activeBranchName} · ` : ""}
+                  步骤 {String(Math.max(drawerIndex, 0) + 1).padStart(2, "0")}/{String(branchList.length).padStart(2, "0")} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(drawerResult.deadline)}
                   {drawerMeta.summary ? ` · ${drawerMeta.summary}` : ""}
                 </SheetDescription>
 

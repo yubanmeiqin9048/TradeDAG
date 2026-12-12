@@ -4,6 +4,7 @@ import {
   blankGraph,
   defaultConfig,
   emptyUse,
+  extractRunBranches,
   reachableNodes,
   removeEdge,
   removeNode,
@@ -292,5 +293,96 @@ it("autoLayoutGraph 按拓扑数据流分层排列节点并对齐 8px 网格", (
     expect(n.x % 8).toBe(0);
     expect(n.y % 8).toBe(0);
   }
+});
+
+it("autoLayoutGraph 将多分支与独立流程分块平直排布，不把短链路终点拉到最右", () => {
+  const g: Graph = {
+    nodes: [
+      { ...node("buy-trg", defaultConfig("trigger")), x: 0, y: 0 },
+      { ...node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }), x: 100, y: 0 },
+      // 分支 A（5 步长链）
+      { ...node("a1", defaultConfig("filter")), x: 200, y: 0 },
+      { ...node("a2", defaultConfig("sort")), x: 300, y: 0 },
+      { ...node("a3", defaultConfig("take")), x: 400, y: 0 },
+      { ...node("a4", defaultConfig("filter")), x: 500, y: 0 },
+      { ...node("buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig), x: 600, y: 0 },
+      // 分支 B（短 2 步变体）
+      { ...node("b1", defaultConfig("sort")), x: 200, y: 120 },
+      { ...node("b2", defaultConfig("take")), x: 300, y: 120 },
+      // 分支 C（长 4 步变体，不应在分支 B 结束后被顶到上一行）
+      { ...node("c1", defaultConfig("filter")), x: 200, y: 240 },
+      { ...node("c2", defaultConfig("sort")), x: 300, y: 240 },
+      { ...node("c3", defaultConfig("take")), x: 400, y: 240 },
+      { ...node("c4", defaultConfig("filter")), x: 500, y: 240 },
+      // 独立卖出流程（短链）
+      { ...node("sell-trg", defaultConfig("trigger")), x: 0, y: 400 },
+      { ...node("pos", { kind: "positions", unit_ids: ["u1"] }), x: 100, y: 400 },
+      { ...node("s1", defaultConfig("filter")), x: 200, y: 400 },
+      { ...node("sell", defaultConfig("sell")), x: 300, y: 400 },
+    ],
+    edges: [
+      edge("buy-trg", "src", "start"),
+      edge("src", "a1"),
+      edge("a1", "a2"),
+      edge("a2", "a3"),
+      edge("a3", "a4"),
+      edge("a4", "buy"),
+      edge("src", "b1"),
+      edge("b1", "b2"),
+      edge("src", "c1"),
+      edge("c1", "c2"),
+      edge("c2", "c3"),
+      edge("c3", "c4"),
+      edge("sell-trg", "pos", "start"),
+      edge("pos", "s1"),
+      edge("s1", "sell"),
+    ],
+  };
+
+  const laid = autoLayoutGraph(g);
+  const byId = new Map(laid.nodes.map((n) => [n.node_id, n]));
+
+  // 每条非分叉变体分支各自保持平直水平泳道
+  expect(byId.get("a1")!.y).toBe(byId.get("buy")!.y);
+  expect(byId.get("b1")!.y).toBe(byId.get("b2")!.y);
+  expect(byId.get("c1")!.y).toBe(byId.get("c4")!.y);
+  expect(byId.get("a1")!.y).toBeLessThan(byId.get("b1")!.y);
+  expect(byId.get("b1")!.y).toBeLessThan(byId.get("c1")!.y);
+
+  // 独立卖出流程完整位于买入流程下方且平直排布，sell 紧随 s1 而不被拉到 buy 同列
+  const buyMaxY = Math.max(...["buy-trg", "src", "a1", "b1", "c1", "buy"].map((id) => byId.get(id)!.y));
+  const sellMinY = Math.min(...["sell-trg", "pos", "s1", "sell"].map((id) => byId.get(id)!.y));
+  expect(sellMinY).toBeGreaterThan(buyMaxY);
+  expect(byId.get("sell-trg")!.y).toBe(byId.get("sell")!.y);
+  expect(byId.get("sell")!.x).toBeLessThan(byId.get("buy")!.x);
+  expect(byId.get("sell")!.x - byId.get("s1")!.x).toBe(224);
+});
+
+it("extractRunBranches 按数据边拆分多分支并优先排列买卖终点链路", () => {
+  const nodes: DraftNode[] = [
+    node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
+    node("var-sort", defaultConfig("sort")),
+    node("var-take", defaultConfig("take")),
+    node("main-flt", defaultConfig("filter")),
+    node("main-buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig),
+  ];
+  const edges = [
+    edge("src", "var-sort"),
+    edge("var-sort", "var-take"),
+    edge("src", "main-flt"),
+    edge("main-flt", "main-buy"),
+  ];
+  const runNodeIds = ["src", "var-sort", "main-flt", "var-take", "main-buy"];
+
+  const branches = extractRunBranches(runNodeIds, nodes, edges);
+  expect(branches).toEqual([
+    { id: "main-buy", leafNodeId: "main-buy", nodeIds: ["src", "main-flt", "main-buy"] },
+    { id: "var-take", leafNodeId: "var-take", nodeIds: ["src", "var-sort", "var-take"] },
+  ]);
+
+  // 无数据边时退化为完整序列
+  expect(extractRunBranches(runNodeIds, nodes, [])).toEqual([
+    { id: "__all__", leafNodeId: "main-buy", nodeIds: runNodeIds },
+  ]);
 });
 

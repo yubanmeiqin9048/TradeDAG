@@ -1018,6 +1018,71 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
   expect(bodyRows[0]).toHaveTextContent("82.284");
 });
 
+it("多分支运行结果按分支链路展示步骤条，并支持在底栏与抽屉中切换分支", async () => {
+  const nodes: GraphNode[] = [
+    { node_id: "n-source", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
+    { ...FILTER_NODE, node_id: "n-main-flt" },
+    { node_id: "n-buy", x: 300, y: 0, enabled: true, config: { kind: "buy", unit_id: "u1", rule: RULE } },
+    { ...SORT_NODE, node_id: "n-var-sort" },
+    { node_id: "n-var-take", x: 300, y: 120, enabled: true, config: { kind: "take", count: 2 } },
+  ];
+  const edges = [
+    { edge_id: "e1", kind: "data" as const, source_node_id: "n-source", target_node_id: "n-main-flt" },
+    { edge_id: "e2", kind: "data" as const, source_node_id: "n-main-flt", target_node_id: "n-buy" },
+    { edge_id: "e3", kind: "data" as const, source_node_id: "n-source", target_node_id: "n-var-sort" },
+    { edge_id: "e4", kind: "data" as const, source_node_id: "n-var-sort", target_node_id: "n-var-take" },
+  ];
+  // 模拟后端 BFS 拓扑序交错排列两个分支的节点
+  const runNodeIds = ["n-source", "n-var-sort", "n-main-flt", "n-var-take", "n-buy"];
+  const counts: Record<string, number> = { "n-source": 8, "n-var-sort": 8, "n-main-flt": 4, "n-var-take": 2, "n-buy": 2 };
+  const results: NodeResult[] = runNodeIds.map((node_id) => ({
+    result_id: `res-${node_id}`,
+    run_id: RUN.run_id,
+    node_id,
+    status: "succeeded",
+    total: counts[node_id],
+    rejected_total: 0,
+    skipped_total: 0,
+    deadline: RUN.deadline,
+    inputs: [],
+    snapshot_ids: [SNAP.snapshot_id],
+    problem: null,
+    submission_problem: null,
+  }));
+
+  vi.spyOn(api, "runResults").mockResolvedValue({ items: results, total: results.length, refreshed_at: NOW });
+  vi.spyOn(api, "batches").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "members").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "snapshot").mockResolvedValue(SNAP);
+
+  render(
+    <RunDetail
+      run={{ ...RUN, node_ids: runNodeIds }}
+      graph={{ nodes, edges }}
+      kindName={(k) => ({ source: "选股来源", filter: "筛选", sort: "排序", take: "截取", buy: "买入" }[k] ?? k)}
+      catalog={CATALOG}
+    />,
+  );
+
+  const stepText = (btn: HTMLElement) => Array.from(btn.querySelectorAll("span"), (el) => el.textContent).join(" ");
+  const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
+  // 默认优先展示买入链路，不混入另一条变体的排序/截取节点
+  expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "筛选通过 4", "买入意图 2"]);
+
+  // 点开买入节点抽屉：仅显示买入链路 3 步
+  fireEvent.click(pipeline.getByRole("button", { name: /买入意图 2/ }));
+  const drawer = await screen.findByRole("dialog");
+  const drawerSteps = within(within(drawer).getByRole("navigation", { name: "抽屉步骤切换" }));
+  expect(drawerSteps.getAllByRole("button").map(stepText)).toEqual(["候选 8", "筛选通过 4", "买入意图 2"]);
+  expect(drawer).toHaveTextContent("买入链路 · 步骤 03/03");
+
+  // 在抽屉中切换到仅排序变体分支
+  const drawerSelect = within(drawer).getByRole("combobox", { name: "切换抽屉分支" });
+  fireEvent.change(drawerSelect, { target: { value: "n-var-take" } });
+  expect(drawerSteps.getAllByRole("button").map(stepText)).toEqual(["候选 8", "已排序 8", "保留 2"]);
+  expect(drawer).toHaveTextContent("分支 2 · 截取 · 步骤 03/03");
+});
+
 it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草稿", async () => {
   const wf = { workflow_id: "w", name: "草稿检查", revision_id: "r", paused: false, authorized: false, archived: false };
   const revision = { workflow_id: "w", revision_id: "r", graph: { nodes: [], edges: [] } };
