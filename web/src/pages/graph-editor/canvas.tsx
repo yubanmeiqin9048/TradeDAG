@@ -1,8 +1,10 @@
 /**
- * 图画布：拖动节点改坐标，从右侧端口拖到另一节点建立连线，点击节点或连线选中。
- * 拖动空白处平移，Ctrl+滚轮或右下角按钮缩放，「适应」把整张图收进视口。
- * 只读时（无拖动与连线回调）画布按图的包围盒收紧并在视口内居中。
- * 坐标只用于展示，不决定执行次序或优先级。
+ * 无限图画布：基于单一相机变换 (x, y, zoom) 驱动世界坐标与动态点阵网格。
+ * - 平移：拖动空白处、中键任意位置拖动、或按住 Space 拖动。
+ * - 缩放：滚轮以鼠标为中心缩放，或使用右下角缩放条与「适应」按钮。
+ * - 编排：拖动节点（支持 Shift 点击/框选多选整体拖动）、边缘自动平移、从端口拖线连线或拖到空白处就地建节点、
+ *   点击节点右侧「+」快捷追加下游、从左侧面板拖入画布、右键菜单与可折叠小地图。
+ * - 只读模式（无编辑回调）保留平移、缩放、适应与点选查看，并在容器尺寸变化时自动适应。
  */
 import {
   ArrowDownRight,
@@ -11,6 +13,7 @@ import {
   Database,
   Funnel,
   ListOrdered,
+  Map as MapIcon,
   Maximize,
   Merge,
   Minus,
@@ -19,25 +22,65 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type DragEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent,
+} from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Tip } from "@/components/ui/tooltip";
-import { connectionKind, isTerminal, type Graph } from "@/lib/graph";
+import { connectionKind, isTerminal, type Graph, type NodeKind } from "@/lib/graph";
 import type { Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 export const NODE_W = 172;
 export const NODE_H = 56;
-const GRID = 8;
-const PAD = 160;
-/** 只读画布在图包围盒四周留的边距（px），容纳节点上方的结果徽标。 */
-const MARGIN = 32;
-const MIN_ZOOM = 0.4;
-const MAX_ZOOM = 1.5;
+export const NODE_DRAG_MIME = "application/x-tradedag-node-kind";
 
-export type Selection = { node: string } | { edge: string } | undefined;
+const GRID = 8;
+/** 适应窗口时在图包围盒四周留的边距（px），容纳节点上方的结果徽标与右侧快捷按钮。 */
+const MARGIN = 48;
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 2;
+const AUTOPAN_EDGE = 48;
+const AUTOPAN_MAX_SPEED = 14;
+const MINIMAP_W = 168;
+const MINIMAP_H = 104;
+
+export type Selection =
+  | { node: string }
+  | { nodes: string[] }
+  | { edge: string }
+  | undefined;
+
+export function selectedNodeIds(sel: Selection): string[] {
+  if (!sel) return [];
+  if ("node" in sel) return [sel.node];
+  if ("nodes" in sel) return sel.nodes;
+  return [];
+}
+
+export function isNodeSelected(sel: Selection, id: string): boolean {
+  if (!sel) return false;
+  if ("node" in sel) return sel.node === id;
+  if ("nodes" in sel) return sel.nodes.includes(id);
+  return false;
+}
+
+export function normalizeNodeSelection(ids: Iterable<string>): Selection {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return undefined;
+  if (unique.length === 1) return { node: unique[0]! };
+  return { nodes: unique };
+}
 
 /** 在节点右上角标记参与状态；quiet 为静默微字（如未参与本轮），避免满屏贴纸噪声。 */
 export type Overlay = {
@@ -49,9 +92,29 @@ export type Overlay = {
   quiet?: boolean;
 };
 
-/** 按 8px 网格对齐；允许负图坐标，避免居中偏移后画布上半/左半区域拖不上去。 */
+export type CanvasContextMenuEvent =
+  | { kind: "node"; nodeId: string; clientX: number; clientY: number; worldX: number; worldY: number }
+  | { kind: "canvas"; clientX: number; clientY: number; worldX: number; worldY: number };
+
+export interface CanvasHandle {
+  getViewportCenter(): { x: number; y: number };
+  screenToWorld(clientX: number, clientY: number): { x: number; y: number };
+  fit(): void;
+  focusNode(nodeId: string): void;
+  zoomIn(): void;
+  zoomOut(): void;
+  resetZoom(): void;
+}
+
+interface Camera {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+/** 按 8px 网格对齐；无限画布支持任意正负图坐标。 */
 const snap = (v: number) => Math.round(v / GRID) * GRID;
-const clamp = (z: number) =>
+const clampZoom = (z: number) =>
   Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(z * 100) / 100));
 
 const NEUTRAL = "bg-inset text-muted-foreground";
@@ -90,17 +153,12 @@ function curve(x1: number, y1: number, x2: number, y2: number) {
   return `M${x1},${y1} C${x1 + d},${y1} ${x2 - d},${y2} ${x2},${y2}`;
 }
 
-export function Canvas({
-  graph,
-  kindName,
-  summary,
-  selection,
-  flagged,
-  overlay,
-  onSelect,
-  onMove,
-  onConnect,
-}: {
+function isEditableTarget(el: EventTarget | null): boolean {
+  const t = el as HTMLElement | null;
+  return Boolean(t && (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable));
+}
+
+export interface CanvasProps {
   graph: Graph;
   kindName: (kind: string) => string;
   summary: (nodeId: string) => string;
@@ -111,526 +169,1134 @@ export function Canvas({
   overlay?: Map<string, Overlay>;
   onSelect?: (s: Selection) => void;
   onMove?: (id: string, x: number, y: number) => void;
+  /** 多选节点整体移动回调；未提供时逐个回退到 onMove。 */
+  onMoveNodes?: (moves: Array<{ id: string; x: number; y: number }>) => void;
   onConnect?: (source: string, target: string) => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  /** 外层容器：尺寸不受滚动条影响，作为适应与铺底的视口尺寸来源。 */
-  const frameRef = useRef<HTMLDivElement>(null);
-  const [zoom, setZoom] = useState(1);
+  /** 从端口拖线到空白处松手，用于就地弹出兼容节点选择器。 */
+  onDropLink?: (sourceId: string, worldPos: { x: number; y: number }, screenPos: { x: number; y: number }) => void;
+  /** 点击节点右侧「+」按钮，快捷追加下游节点。 */
+  onQuickAddFrom?: (sourceId: string, screenPos: { x: number; y: number }) => void;
+  /** 空白处双击，在指针处就地弹出快捷添加浮层。 */
+  onQuickAddAt?: (worldPos: { x: number; y: number }, screenPos: { x: number; y: number }) => void;
+  /** 从左侧节点面板拖入画布并松手。 */
+  onDropNodeKind?: (kind: NodeKind, worldPos: { x: number; y: number }) => void;
+  /** 右键节点或画布空白处。 */
+  onContextMenu?: (event: CanvasContextMenuEvent) => void;
+}
+
+export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
+  {
+    graph,
+    kindName,
+    summary,
+    selection,
+    flagged,
+    overlay,
+    onSelect,
+    onMove,
+    onMoveNodes,
+    onConnect,
+    onDropLink,
+    onQuickAddFrom,
+    onQuickAddAt,
+    onDropNodeKind,
+    onContextMenu,
+  },
+  ref,
+) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const [camera, setCamera] = useState<Camera>({ x: MARGIN, y: MARGIN, zoom: 1 });
+  const cameraRef = useRef(camera);
+  cameraRef.current = camera;
+
+  const [view, setView] = useState({ w: 0, h: 0 });
+  const [spaceDown, setSpaceDown] = useState(false);
+  const [showMinimap, setShowMinimap] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
+
   const [drag, setDrag] = useState<{
-    id: string;
+    anchorId: string;
+    shiftKey: boolean;
+    startWorldX: number;
+    startWorldY: number;
+    cx: number;
+    cy: number;
     dx: number;
     dy: number;
+    origins: Map<string, { x: number; y: number }>;
+    moved: boolean;
+  }>();
+  const [press, setPress] = useState<{
+    target: Exclude<Selection, undefined>;
+    shiftKey: boolean;
+    cx: number;
+    cy: number;
+    moved: boolean;
+  }>();
+  const [link, setLink] = useState<{
+    from: string;
     x: number;
     y: number;
     cx: number;
     cy: number;
     moved: boolean;
   }>();
-  const [press, setPress] = useState<{
-    target: Exclude<Selection, undefined>;
-    cx: number;
-    cy: number;
-    moved: boolean;
-  }>();
-  const [link, setLink] = useState<{ from: string; x: number; y: number }>();
   const [pan, setPan] = useState<{
     cx: number;
     cy: number;
-    sl: number;
-    st: number;
+    camX: number;
+    camY: number;
+    clearOnClick: boolean;
     moved: boolean;
   }>();
-  const readOnly = !onMove && !onConnect;
-  const xs = graph.nodes.map(n => n.x);
-  const ys = graph.nodes.map(n => n.y);
-  const minX = xs.length ? Math.min(...xs) : 0;
-  const minY = ys.length ? Math.min(...ys) : 0;
-  const boxW = xs.length ? Math.max(...xs) + NODE_W - minX : 0;
-  const boxH = ys.length ? Math.max(...ys) + NODE_H - minY : 0;
-  // 视图偏移只影响显示：渲染坐标 = 图坐标 + origin，保存的坐标不变。
-  // 查看与编辑共用同一套偏移与适应规则，切换模式时图的位置和缩放保持一致。
-  const [origin, setOrigin] = useState(() => ({ x: MARGIN - minX, y: MARGIN - minY }));
-  const [view, setView] = useState({ w: 0, h: 0 });
-  // 拖动期间在画布内本地覆写该节点坐标，松手时再提交给父组件，避免 60fps 触发整图校验与重绘。
-  const nodes = graph.nodes.map((n) => {
-    const gx = drag && drag.id === n.node_id ? drag.x : n.x;
-    const gy = drag && drag.id === n.node_id ? drag.y : n.y;
-    return { ...n, x: gx + origin.x, y: gy + origin.y };
-  });
-  const byId = new Map(nodes.map((n) => [n.node_id, n]));
-  // 平时只在最远节点外留边距并至少铺满视口；拖动节点时临时多留空间，便于往右下拖出。
-  const room = drag ? PAD : MARGIN;
-  const width = Math.max(Math.floor(view.w / zoom), ...nodes.map((n) => n.x + NODE_W + room));
-  const height = Math.max(Math.floor(view.h / zoom), ...nodes.map((n) => n.y + NODE_H + room));
+  const [marquee, setMarquee] = useState<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    additive: boolean;
+    moved: boolean;
+  }>();
 
-  /** 指针位置换算为渲染坐标（已除去缩放与滚动）。 */
-  const atView = (e: PointerEvent) => {
-    const el = ref.current!;
+  const pointerPosRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  const manualZoom = useRef(false);
+  const lastSize = useRef({ w: 0, h: 0 });
+  const graphRef = useRef(graph);
+  graphRef.current = graph;
+
+  const readOnly = !onMove && !onMoveNodes && !onConnect;
+  const canMove = Boolean(onMove || onMoveNodes);
+
+  const clientToWorld = useCallback((clientX: number, clientY: number, cam = cameraRef.current) => {
+    const el = viewportRef.current;
+    if (!el) return { x: 0, y: 0 };
     const r = el.getBoundingClientRect();
     return {
-      x: (e.clientX - r.left + el.scrollLeft) / zoom,
-      y: (e.clientY - r.top + el.scrollTop) / zoom,
+      x: (clientX - r.left - cam.x) / cam.zoom,
+      y: (clientY - r.top - cam.y) / cam.zoom,
     };
-  };
-  /** 指针位置换算为图坐标。 */
-  const at = (e: PointerEvent) => {
-    const p = atView(e);
-    return { x: p.x - origin.x, y: p.y - origin.y };
-  };
+  }, []);
 
-  /** 以视口内 (cx, cy) 为中心缩放，保持该点下的内容不动。 */
-  const zoomAt = (next: number, cx?: number, cy?: number) => {
-    const el = ref.current;
-    const z = clamp(next);
-    if (!el || z === zoom) return;
+  const zoomAt = useCallback((nextZoom: number, vx?: number, vy?: number) => {
+    const el = viewportRef.current;
+    const cam = cameraRef.current;
+    const z = clampZoom(nextZoom);
+    if (!el || z === cam.zoom) return;
     manualZoom.current = true;
-    const px = cx ?? el.clientWidth / 2;
-    const py = cy ?? el.clientHeight / 2;
-    const gx = (el.scrollLeft + px) / zoom;
-    const gy = (el.scrollTop + py) / zoom;
-    setZoom(z);
-    requestAnimationFrame(() => el.scrollTo(gx * z - px, gy * z - py));
-  };
+    const px = vx ?? el.clientWidth / 2;
+    const py = vy ?? el.clientHeight / 2;
+    const wx = (px - cam.x) / cam.zoom;
+    const wy = (py - cam.y) / cam.zoom;
+    const next: Camera = {
+      x: px - wx * z,
+      y: py - wy * z,
+      zoom: z,
+    };
+    cameraRef.current = next;
+    setCamera(next);
+  }, []);
 
-  /**
-   * 适应：缩放到整张图放得下（不放大超过 100%），并把图的包围盒放在视口正中。
-   * 视口尺寸取外层容器而不是滚动区：滚动条出现或消失会改变滚动区可用宽高，
-   * 若以它为准会形成「适应 → 出现滚动条 → 尺寸变化 → 再适应」的循环抖动。
-   * 缩放比与偏移都向下取整，保证内容不超出视口、不产生滚动条。
-   */
-  const fit = () => {
-    const box = frameRef.current;
-    const el = ref.current;
-    if (!box || !el || !box.clientWidth || !box.clientHeight) return;
-    const vw = box.clientWidth;
-    const vh = box.clientHeight;
+  const fit = useCallback(() => {
+    const el = viewportRef.current;
+    if (!el || !el.clientWidth || !el.clientHeight) return;
+    const vw = el.clientWidth;
+    const vh = el.clientHeight;
     lastSize.current = { w: vw, h: vh };
     setView({ w: vw, h: vh });
-    if (!graph.nodes.length) return;
+    const list = graphRef.current.nodes;
+    if (!list.length) {
+      const reset: Camera = { x: vw / 2 - 240, y: vh / 2 - 80, zoom: 1 };
+      cameraRef.current = reset;
+      setCamera(reset);
+      return;
+    }
+    const xs = list.map((n) => n.x);
+    const ys = list.map((n) => n.y);
+    const minX = Math.min(...xs);
+    const minY = Math.min(...ys);
+    const boxW = Math.max(...xs) + NODE_W - minX;
+    const boxH = Math.max(...ys) + NODE_H - minY;
     const ratio = Math.min(vw / (boxW + 2 * MARGIN), vh / (boxH + 2 * MARGIN));
     const z = Math.min(1, Math.max(MIN_ZOOM, Math.floor(ratio * 100) / 100));
-    const x = Math.floor(Math.max(MARGIN, (vw / z - boxW) / 2) - minX);
-    const y = Math.floor(Math.max(MARGIN, (vh / z - boxH) / 2) - minY);
-    setZoom(z);
-    setOrigin((o) => (o.x === x && o.y === y ? o : { x, y }));
-    requestAnimationFrame(() => el.scrollTo(0, 0));
-  };
-  const fitRef = useRef(fit);
-  fitRef.current = fit;
-  // 用户手动缩放后不再自动适应，避免打断查看。
-  const manualZoom = useRef(false);
-  // 上次适应时的外层尺寸；尺寸没变的通知直接忽略。
-  const lastSize = useRef({ w: 0, h: 0 });
+    const x = Math.round((vw - boxW * z) / 2 - minX * z);
+    const y = Math.round((vh - boxH * z) / 2 - minY * z);
+    const next: Camera = { x, y, zoom: z };
+    cameraRef.current = next;
+    setCamera(next);
+  }, []);
 
-  // 打开时若整张图放不下，先缩到能看全（不会放大），并居中。
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(fit, []);
+  const focusNode = useCallback((nodeId: string) => {
+    const el = viewportRef.current;
+    const target = graphRef.current.nodes.find((n) => n.node_id === nodeId);
+    if (!el || !target) return;
+    const vw = el.clientWidth || view.w;
+    const vh = el.clientHeight || view.h;
+    if (!vw || !vh) return;
+    const z = Math.max(cameraRef.current.zoom, 0.85);
+    const next: Camera = {
+      x: Math.round(vw / 2 - (target.x + NODE_W / 2) * z),
+      y: Math.round(vh / 2 - (target.y + NODE_H / 2) * z),
+      zoom: z,
+    };
+    manualZoom.current = true;
+    cameraRef.current = next;
+    setCamera(next);
+  }, [view.h, view.w]);
 
-  // 外层尺寸变化（如展开或收起结果抽屉、窗口缩放）时：查看模式重新适应；
-  // 编辑模式只更新铺底尺寸，不移动正在编辑的图。
+  useImperativeHandle(
+    ref,
+    () => ({
+      getViewportCenter() {
+        const el = viewportRef.current;
+        const cam = cameraRef.current;
+        const vw = el?.clientWidth || view.w || 800;
+        const vh = el?.clientHeight || view.h || 600;
+        return {
+          x: (vw / 2 - cam.x) / cam.zoom - NODE_W / 2,
+          y: (vh / 2 - cam.y) / cam.zoom - NODE_H / 2,
+        };
+      },
+      screenToWorld(clientX: number, clientY: number) {
+        return clientToWorld(clientX, clientY);
+      },
+      fit() {
+        manualZoom.current = false;
+        fit();
+      },
+      focusNode,
+      zoomIn() {
+        zoomAt(cameraRef.current.zoom * 1.2);
+      },
+      zoomOut() {
+        zoomAt(cameraRef.current.zoom / 1.2);
+      },
+      resetZoom() {
+        zoomAt(1);
+      },
+    }),
+    [clientToWorld, fit, focusNode, view.h, view.w, zoomAt],
+  );
+
+  // 打开时适应整张图并居中。
   useEffect(() => {
-    const box = frameRef.current;
-    if (!box || typeof ResizeObserver === "undefined") return;
+    fit();
+  }, [fit]);
+
+  // 外层尺寸变化时：只读模式自动重新适应；编辑模式只记录新视口尺寸，不打断当前视野。
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      const w = box.clientWidth;
-      const h = box.clientHeight;
+      const w = el.clientWidth;
+      const h = el.clientHeight;
       if (!w || !h || (w === lastSize.current.w && h === lastSize.current.h)) return;
       lastSize.current = { w, h };
-      if (readOnly && !manualZoom.current) fitRef.current();
+      if (readOnly && !manualZoom.current) fit();
       else setView({ w, h });
     });
-    observer.observe(box);
+    observer.observe(el);
     return () => observer.disconnect();
-  }, [readOnly]);
+  }, [fit, readOnly]);
 
-  // Ctrl+滚轮缩放；需要非被动监听才能阻止浏览器整页缩放。
-  const zoomRef = useRef(zoomAt);
-  zoomRef.current = zoomAt;
+  // 滚轮直接以鼠标为中心缩放（兼容触控板捏合与普通滚轮）；非被动监听以阻止页面滚动/整页缩放。
   useEffect(() => {
-    const el = ref.current;
+    const el = viewportRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
       const r = el.getBoundingClientRect();
-      zoomRef.current(
-        zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1),
-        e.clientX - r.left,
-        e.clientY - r.top,
-      );
+      const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
+      zoomAt(cameraRef.current.zoom * factor, e.clientX - r.left, e.clientY - r.top);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [zoom]);
+  }, [zoomAt]);
 
-  const finishPointer = () => {
-    if (pan && !pan.moved) onSelect?.(undefined);
-    if (drag) {
-      if (drag.moved) onMove?.(drag.id, drag.x, drag.y);
-      else onSelect?.({ node: drag.id });
+  // Space 按住进入全局抓手平移模式。
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === "Space" && !e.repeat && !isEditableTarget(e.target)) {
+        e.preventDefault();
+        setSpaceDown(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") setSpaceDown(false);
+    };
+    const onBlur = () => setSpaceDown(false);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  // 拖拽节点、拉连线或框选时，指针靠近视口边缘自动平滑平移（Auto-pan）。
+  // 仅当指针实际处于边缘区内时才持续调度下一帧，避免中间区域空转。
+  const autoPanRafRef = useRef<number>(0);
+  const autoPanActiveRef = useRef(false);
+  autoPanActiveRef.current = Boolean((drag && drag.moved) || link || (marquee && marquee.moved));
+
+  const stopAutoPan = useCallback(() => {
+    if (autoPanRafRef.current) {
+      cancelAnimationFrame(autoPanRafRef.current);
+      autoPanRafRef.current = 0;
     }
-    if (press && !press.moved) onSelect?.(press.target);
+  }, []);
+
+  const scheduleAutoPan = useCallback(() => {
+    if (autoPanRafRef.current || !autoPanActiveRef.current) return;
+    const el = viewportRef.current;
+    const ptr = pointerPosRef.current;
+    if (!el || !ptr) return;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const lx = ptr.clientX - r.left;
+    const ly = ptr.clientY - r.top;
+    const inEdge =
+      lx < AUTOPAN_EDGE ||
+      lx > r.width - AUTOPAN_EDGE ||
+      ly < AUTOPAN_EDGE ||
+      ly > r.height - AUTOPAN_EDGE;
+    if (!inEdge) return;
+
+    const tick = () => {
+      autoPanRafRef.current = 0;
+      if (!autoPanActiveRef.current) return;
+      const box = viewportRef.current;
+      const p = pointerPosRef.current;
+      if (!box || !p) return;
+      const rect = box.getBoundingClientRect();
+      const px = p.clientX - rect.left;
+      const py = p.clientY - rect.top;
+      let vx = 0;
+      let vy = 0;
+      if (px < AUTOPAN_EDGE) vx = ((AUTOPAN_EDGE - px) / AUTOPAN_EDGE) * AUTOPAN_MAX_SPEED;
+      else if (px > rect.width - AUTOPAN_EDGE) vx = -((px - (rect.width - AUTOPAN_EDGE)) / AUTOPAN_EDGE) * AUTOPAN_MAX_SPEED;
+      if (py < AUTOPAN_EDGE) vy = ((AUTOPAN_EDGE - py) / AUTOPAN_EDGE) * AUTOPAN_MAX_SPEED;
+      else if (py > rect.height - AUTOPAN_EDGE) vy = -((py - (rect.height - AUTOPAN_EDGE)) / AUTOPAN_EDGE) * AUTOPAN_MAX_SPEED;
+      if (vx === 0 && vy === 0) return;
+
+      const prev = cameraRef.current;
+      const next: Camera = { x: prev.x + vx, y: prev.y + vy, zoom: prev.zoom };
+      cameraRef.current = next;
+      setCamera(next);
+      const world = clientToWorld(p.clientX, p.clientY, next);
+      setDrag((d) =>
+        d && d.moved
+          ? { ...d, dx: snap(world.x - d.startWorldX), dy: snap(world.y - d.startWorldY) }
+          : d,
+      );
+      setLink((l) => (l ? { ...l, x: world.x, y: world.y } : l));
+      setMarquee((m) => (m ? { ...m, x2: world.x, y2: world.y } : m));
+      autoPanRafRef.current = requestAnimationFrame(tick);
+    };
+    autoPanRafRef.current = requestAnimationFrame(tick);
+  }, [clientToWorld]);
+
+  useEffect(() => stopAutoPan, [stopAutoPan]);
+
+  // 拖动期间在画布内本地覆写被拖节点坐标，松手时再统一提交给父组件。
+  const nodes = graph.nodes.map((n) => {
+    if (drag && drag.moved) {
+      const orig = drag.origins.get(n.node_id);
+      if (orig) return { ...n, x: orig.x + drag.dx, y: orig.y + drag.dy };
+    }
+    return n;
+  });
+  const byId = new Map(nodes.map((n) => [n.node_id, n]));
+
+  const commitDrag = (d: NonNullable<typeof drag>) => {
+    const moves: Array<{ id: string; x: number; y: number }> = [];
+    for (const [id, orig] of d.origins) {
+      const nx = orig.x + d.dx;
+      const ny = orig.y + d.dy;
+      if (nx !== orig.x || ny !== orig.y) moves.push({ id, x: nx, y: ny });
+    }
+    if (!moves.length) return;
+    if (onMoveNodes) {
+      onMoveNodes(moves);
+    } else if (onMove) {
+      for (const m of moves) onMove(m.id, m.x, m.y);
+    }
+  };
+
+  const toggleNodeSelect = (nodeId: string, additive: boolean) => {
+    if (!onSelect) return;
+    if (!additive || !canMove) {
+      onSelect({ node: nodeId });
+      return;
+    }
+    const current = new Set(selectedNodeIds(selection));
+    if (current.has(nodeId)) current.delete(nodeId);
+    else current.add(nodeId);
+    onSelect(normalizeNodeSelection(current));
+  };
+
+  const finishPointer = (e?: PointerEvent) => {
+    if (pan && !pan.moved && pan.clearOnClick) {
+      onSelect?.(undefined);
+    }
+    if (marquee) {
+      if (marquee.moved && onSelect) {
+        const minX = Math.min(marquee.x1, marquee.x2);
+        const maxX = Math.max(marquee.x1, marquee.x2);
+        const minY = Math.min(marquee.y1, marquee.y2);
+        const maxY = Math.max(marquee.y1, marquee.y2);
+        const hit = graph.nodes
+          .filter(
+            (n) =>
+              n.x + NODE_W >= minX &&
+              n.x <= maxX &&
+              n.y + NODE_H >= minY &&
+              n.y <= maxY,
+          )
+          .map((n) => n.node_id);
+        if (marquee.additive) {
+          onSelect(normalizeNodeSelection([...selectedNodeIds(selection), ...hit]));
+        } else {
+          onSelect(normalizeNodeSelection(hit));
+        }
+      } else if (!marquee.moved && !marquee.additive) {
+        onSelect?.(undefined);
+      }
+    }
+    if (drag) {
+      if (drag.moved) commitDrag(drag);
+      else toggleNodeSelect(drag.anchorId, drag.shiftKey);
+    }
+    if (press && !press.moved) {
+      if ("node" in press.target) toggleNodeSelect(press.target.node, press.shiftKey);
+      else onSelect?.(press.target);
+    }
+    if (link && link.moved && onDropLink && e) {
+      const world = clientToWorld(e.clientX, e.clientY);
+      onDropLink(link.from, world, { x: e.clientX, y: e.clientY });
+    }
     setDrag(undefined);
     setPress(undefined);
     setLink(undefined);
     setPan(undefined);
+    setMarquee(undefined);
+    pointerPosRef.current = null;
+    stopAutoPan();
   };
 
   const cancelPointer = () => {
-    if (drag && drag.moved) onMove?.(drag.id, drag.x, drag.y);
+    if (drag && drag.moved) commitDrag(drag);
     setDrag(undefined);
     setPress(undefined);
     setLink(undefined);
     setPan(undefined);
+    setMarquee(undefined);
+    pointerPosRef.current = null;
+    stopAutoPan();
   };
 
+  // 动态无限点阵网格：随相机同步平移与缩放，缩放过小时自动增大网格步距防视觉噪点。
+  const gridStep = (camera.zoom < 0.5 ? 44 : 22) * camera.zoom;
+  const gridOffsetX = ((camera.x % gridStep) + gridStep) % gridStep;
+  const gridOffsetY = ((camera.y % gridStep) + gridStep) % gridStep;
+  const dotRadius = camera.zoom < 0.5 ? 0.8 : 0.95;
+
+  const handleDragOver = (e: DragEvent) => {
+    if (!onDropNodeKind) return;
+    if (!e.dataTransfer.types.includes(NODE_DRAG_MIME)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    if (!dropActive) setDropActive(true);
+  };
+
+  const handleDrop = (e: DragEvent) => {
+    setDropActive(false);
+    if (!onDropNodeKind) return;
+    const kind = e.dataTransfer.getData(NODE_DRAG_MIME) as NodeKind;
+    if (!kind) return;
+    e.preventDefault();
+    const world = clientToWorld(e.clientX, e.clientY);
+    onDropNodeKind(kind, { x: snap(world.x - NODE_W / 2), y: snap(world.y - NODE_H / 2) });
+  };
+
+  const handleBlankDoubleClick = (e: ReactMouseEvent) => {
+    if (!onQuickAddAt) return;
+    if ((e.target as HTMLElement).closest("[data-canvas-node],[data-canvas-ui]")) return;
+    const world = clientToWorld(e.clientX, e.clientY);
+    onQuickAddAt(world, { x: e.clientX, y: e.clientY });
+  };
+
+  const handleBlankContextMenu = (e: ReactMouseEvent) => {
+    if (!onContextMenu) return;
+    if ((e.target as HTMLElement).closest("[data-canvas-node],[data-canvas-ui]")) return;
+    e.preventDefault();
+    const world = clientToWorld(e.clientX, e.clientY);
+    onContextMenu({
+      kind: "canvas",
+      clientX: e.clientX,
+      clientY: e.clientY,
+      worldX: world.x,
+      worldY: world.y,
+    });
+  };
+
+  const selectedCount = selectedNodeIds(selection).length;
+
   return (
-    <div ref={frameRef} className="relative h-full min-h-0 overflow-hidden">
-      <div
-        ref={ref}
-        className={cn(
-          "h-full overflow-auto bg-inset [background-image:radial-gradient(var(--border)_0.9px,transparent_0.9px)] [background-size:22px_22px]",
-          pan?.moved && "cursor-grabbing",
-        )}
-        onPointerMove={(e) => {
-          if (pan) {
-            const dx = e.clientX - pan.cx;
-            const dy = e.clientY - pan.cy;
-            if (!pan.moved && Math.abs(dx) + Math.abs(dy) > 3)
-              setPan({ ...pan, moved: true });
-            ref.current!.scrollTo(pan.sl - dx, pan.st - dy);
-            return;
-          }
-          if (drag) {
-            if (!drag.moved && Math.abs(e.clientX - drag.cx) + Math.abs(e.clientY - drag.cy) <= 3) {
-              return;
-            }
-            const p = at(e);
-            // 允许自由拖到可视画布的上半与左半区域，仅确保渲染坐标保留顶部/左侧边距不跑出画布外。
-            const minGraphX = Math.ceil((MARGIN - origin.x) / GRID) * GRID;
-            const minGraphY = Math.ceil((MARGIN - origin.y) / GRID) * GRID;
-            const x = Math.max(snap(p.x - drag.dx), minGraphX);
-            const y = Math.max(snap(p.y - drag.dy), minGraphY);
-            if (!drag.moved || x !== drag.x || y !== drag.y) {
-              setDrag({ ...drag, x, y, moved: true });
-            }
-          } else if (press) {
-            if (!press.moved && Math.abs(e.clientX - press.cx) + Math.abs(e.clientY - press.cy) > 4) {
-              setPress({ ...press, moved: true });
-            }
-          } else if (link) setLink({ ...link, ...atView(e) });
-        }}
-        onPointerUp={finishPointer}
-        onPointerLeave={cancelPointer}
-        onPointerCancel={cancelPointer}
-        // 节点、端口与连线都会阻止冒泡，能到这里的只有空白处：拖动平移，单击取消选中。
-        onPointerDown={(e) =>
-          e.button === 0 &&
+    <div
+      ref={viewportRef}
+      data-canvas-viewport
+      style={{
+        backgroundImage: `radial-gradient(var(--border) ${dotRadius}px, transparent ${dotRadius}px)`,
+        backgroundSize: `${gridStep}px ${gridStep}px`,
+        backgroundPosition: `${gridOffsetX}px ${gridOffsetY}px`,
+      }}
+      className={cn(
+        "relative h-full min-h-0 w-full overflow-hidden bg-inset select-none",
+        (pan?.moved || (spaceDown && pan)) && "cursor-grabbing",
+        spaceDown && !pan && "cursor-grab",
+        marquee && "cursor-crosshair",
+        dropActive && "ring-2 ring-inset ring-primary/40",
+      )}
+      onDragOver={handleDragOver}
+      onDragLeave={() => setDropActive(false)}
+      onDrop={handleDrop}
+      onDoubleClick={handleBlankDoubleClick}
+      onContextMenu={handleBlankContextMenu}
+      onPointerDown={(e) => {
+        if ((e.target as HTMLElement).closest("[data-canvas-ui]")) return;
+        pointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
+        // 中键或 Space+左键：在任意位置（含节点上方）直接拖动画布。
+        if (e.button === 1 || (e.button === 0 && spaceDown)) {
+          e.preventDefault();
           setPan({
             cx: e.clientX,
             cy: e.clientY,
-            sl: ref.current!.scrollLeft,
-            st: ref.current!.scrollTop,
+            camX: cameraRef.current.x,
+            camY: cameraRef.current.y,
+            clearOnClick: false,
             moved: false,
-          })
+          });
+          return;
         }
+        if (e.button && e.button !== 0) return;
+        // 编辑模式下 Shift + 空白处拖拽进入框选。
+        if (e.shiftKey && canMove) {
+          const p = clientToWorld(e.clientX, e.clientY);
+          setMarquee({ x1: p.x, y1: p.y, x2: p.x, y2: p.y, additive: true, moved: false });
+          return;
+        }
+        setPan({
+          cx: e.clientX,
+          cy: e.clientY,
+          camX: cameraRef.current.x,
+          camY: cameraRef.current.y,
+          clearOnClick: true,
+          moved: false,
+        });
+      }}
+      onPointerMove={(e) => {
+        pointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
+        if (pan) {
+          const dx = e.clientX - pan.cx;
+          const dy = e.clientY - pan.cy;
+          if (!pan.moved && Math.abs(dx) + Math.abs(dy) > 3) {
+            setPan({ ...pan, moved: true });
+          }
+          const next: Camera = {
+            x: pan.camX + dx,
+            y: pan.camY + dy,
+            zoom: cameraRef.current.zoom,
+          };
+          cameraRef.current = next;
+          setCamera(next);
+          return;
+        }
+        if (marquee) {
+          const p = clientToWorld(e.clientX, e.clientY);
+          const moved = marquee.moved || Math.abs(p.x - marquee.x1) + Math.abs(p.y - marquee.y1) > 4;
+          setMarquee({ ...marquee, x2: p.x, y2: p.y, moved });
+          if (moved) scheduleAutoPan();
+          return;
+        }
+        if (drag) {
+          if (!drag.moved && Math.abs(e.clientX - drag.cx) + Math.abs(e.clientY - drag.cy) <= 3) {
+            return;
+          }
+          const p = clientToWorld(e.clientX, e.clientY);
+          const dx = snap(p.x - drag.startWorldX);
+          const dy = snap(p.y - drag.startWorldY);
+          if (!drag.moved || dx !== drag.dx || dy !== drag.dy) {
+            setDrag({ ...drag, dx, dy, moved: true });
+          }
+          scheduleAutoPan();
+          return;
+        }
+        if (press) {
+          if (!press.moved && Math.abs(e.clientX - press.cx) + Math.abs(e.clientY - press.cy) > 4) {
+            setPress({ ...press, moved: true });
+          }
+          return;
+        }
+        if (link) {
+          const p = clientToWorld(e.clientX, e.clientY);
+          const moved = link.moved || Math.abs(e.clientX - link.cx) + Math.abs(e.clientY - link.cy) > 8;
+          setLink({ ...link, x: p.x, y: p.y, moved });
+          if (moved) scheduleAutoPan();
+        }
+      }}
+      onPointerUp={(e) => finishPointer(e)}
+      onPointerLeave={cancelPointer}
+      onPointerCancel={cancelPointer}
+    >
+      {/* 世界坐标层：单一 GPU 合成 transform，支持任意正负坐标的无限画布 */}
+      <div
+        style={{
+          transform: `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})`,
+          transformOrigin: "0 0",
+        }}
+        className="pointer-events-none absolute top-0 left-0 h-0 w-0"
       >
-        <div
-          style={{ width: width * zoom, height: height * zoom }}
-          className="relative"
+        <svg
+          width="1"
+          height="1"
+          className="pointer-events-none absolute top-0 left-0 overflow-visible"
         >
-          <div
-            style={{
-              width,
-              height,
-              transform: `scale(${zoom})`,
-              transformOrigin: "0 0",
-            }}
-            className="absolute top-0 left-0"
-          >
-            <svg
-              width={width}
-              height={height}
-              className="pointer-events-none absolute top-0 left-0 overflow-visible"
-            >
-              <defs>
-                <marker id="edge-arrow-data" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
-                  <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-muted-foreground/65" />
-                </marker>
-                <marker id="edge-arrow-start" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
-                  <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-faint/75" />
-                </marker>
-                <marker id="edge-arrow-active" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
-                  <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-primary" />
-                </marker>
-                <marker id="edge-arrow-bad" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
-                  <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-destructive" />
-                </marker>
-              </defs>
-              {graph.edges.map((e) => {
-                const a = byId.get(e.source_node_id);
-                const b = byId.get(e.target_node_id);
-                if (!a || !b) return null;
-                const on =
-                  selection && "edge" in selection && selection.edge === e.edge_id;
-                const bad = flagged?.has(e.edge_id);
-                const startEdge = e.kind === "start";
-                const d = curve(a.x + NODE_W, a.y + NODE_H / 2, b.x - 2, b.y + NODE_H / 2);
-                const marker = bad
-                  ? "url(#edge-arrow-bad)"
-                  : on
-                    ? "url(#edge-arrow-active)"
-                    : startEdge
-                      ? "url(#edge-arrow-start)"
-                      : "url(#edge-arrow-data)";
-                return (
-                  <g
-                    key={e.edge_id}
-                    className={onConnect ? "pointer-events-auto cursor-pointer" : undefined}
-                    onPointerDown={(ev) => {
-                      ev.stopPropagation();
-                      if ((!ev.button || ev.button === 0) && onSelect) {
-                        setPress({ target: { edge: e.edge_id }, cx: ev.clientX ?? 0, cy: ev.clientY ?? 0, moved: false });
-                      }
-                    }}
-                  >
-                    <path d={d} stroke="transparent" strokeWidth={14} fill="none" />
-                    <path
-                      d={d}
-                      fill="none"
-                      strokeLinecap="round"
-                      strokeWidth={on ? 2.5 : 1.75}
-                      strokeDasharray={startEdge ? "5 4" : undefined}
-                      markerEnd={marker}
-                      className={cn(
-                        "transition-colors",
-                        bad
-                          ? "stroke-destructive"
-                          : on
-                            ? "stroke-primary"
-                            : startEdge
-                              ? "stroke-faint/65"
-                              : "stroke-muted-foreground/55",
-                      )}
-                    />
-                  </g>
-                );
-              })}
-              {link &&
-                (() => {
-                  const a = byId.get(link.from)!;
-                  return (
-                    <path
-                      d={curve(a.x + NODE_W, a.y + NODE_H / 2, link.x, link.y)}
-                      fill="none"
-                      strokeWidth={2}
-                      strokeDasharray="4 3"
-                      markerEnd="url(#edge-arrow-active)"
-                      className="stroke-primary"
-                    />
-                  );
-                })()}
-            </svg>
-            {nodes.map((n) => {
-              const kind = n.config.kind;
-              const on =
-                selection && "node" in selection && selection.node === n.node_id;
-              const bad = flagged?.has(n.node_id);
-              const res = overlay?.get(n.node_id);
-              const muted = res?.quiet ?? (res?.tone === "mute" && !res.count && !res.label);
-              return (
-                <div
-                  key={n.node_id}
-                  style={{ left: n.x, top: n.y, width: NODE_W, height: NODE_H }}
+          <defs>
+            <marker id="edge-arrow-data" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-muted-foreground/65" />
+            </marker>
+            <marker id="edge-arrow-start" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-faint/75" />
+            </marker>
+            <marker id="edge-arrow-active" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-primary" />
+            </marker>
+            <marker id="edge-arrow-bad" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M1,1.5 L7,4 L1,6.5 z" className="fill-destructive" />
+            </marker>
+          </defs>
+          {graph.edges.map((e) => {
+            const a = byId.get(e.source_node_id);
+            const b = byId.get(e.target_node_id);
+            if (!a || !b) return null;
+            const on = selection && "edge" in selection && selection.edge === e.edge_id;
+            const bothSelected =
+              selectedCount > 1 &&
+              isNodeSelected(selection, e.source_node_id) &&
+              isNodeSelected(selection, e.target_node_id);
+            const bad = flagged?.has(e.edge_id);
+            const startEdge = e.kind === "start";
+            const d = curve(a.x + NODE_W, a.y + NODE_H / 2, b.x - 2, b.y + NODE_H / 2);
+            const marker = bad
+              ? "url(#edge-arrow-bad)"
+              : on || bothSelected
+                ? "url(#edge-arrow-active)"
+                : startEdge
+                  ? "url(#edge-arrow-start)"
+                  : "url(#edge-arrow-data)";
+            return (
+              <g
+                key={e.edge_id}
+                className={onConnect ? "pointer-events-auto cursor-pointer" : undefined}
+                onPointerDown={(ev) => {
+                  if (spaceDown || ev.button === 1) return;
+                  ev.stopPropagation();
+                  if ((!ev.button || ev.button === 0) && onSelect) {
+                    setPress({
+                      target: { edge: e.edge_id },
+                      shiftKey: ev.shiftKey,
+                      cx: ev.clientX ?? 0,
+                      cy: ev.clientY ?? 0,
+                      moved: false,
+                    });
+                  }
+                }}
+              >
+                <path d={d} stroke="transparent" strokeWidth={14} fill="none" />
+                <path
+                  d={d}
+                  fill="none"
+                  strokeLinecap="round"
+                  strokeWidth={on || bothSelected ? 2.5 : 1.75}
+                  strokeDasharray={startEdge ? "5 4" : undefined}
+                  markerEnd={marker}
                   className={cn(
-                    "absolute flex touch-none items-center gap-2.5 rounded-xl border bg-card pr-3 pl-3 shadow-node transition-[border-color,box-shadow,transform] select-none",
-                    onSelect && "cursor-pointer hover:border-input hover:shadow-node-hover",
-                    onMove && "cursor-grab active:cursor-grabbing",
-                    !n.enabled && "border-dashed opacity-55",
-                    muted && "border-border-soft opacity-50 shadow-none",
-                    bad && "border-destructive/75 ring-2 ring-destructive/15",
-                    res?.tone === "fail" && !bad && "border-destructive/55",
-                    res?.tone === "warn" && !bad && "border-warn/50",
-                    res?.tone === "live" && !on && "border-info/50",
-                    on && "border-foreground/60 ring-2 ring-foreground/10",
-                    link && link.from !== n.node_id && connectionKind(byId.get(link.from)!.config.kind, kind) && "border-foreground/50 ring-2 ring-foreground/10",
+                    "transition-colors",
+                    bad
+                      ? "stroke-destructive"
+                      : on || bothSelected
+                        ? "stroke-primary"
+                        : startEdge
+                          ? "stroke-faint/65"
+                          : "stroke-muted-foreground/55",
                   )}
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    if (e.button && e.button !== 0) return;
-                    if (onMove) {
-                      const p = at(e);
-                      const gx = n.x - origin.x;
-                      const gy = n.y - origin.y;
-                      setDrag({
-                        id: n.node_id,
-                        dx: p.x - gx,
-                        dy: p.y - gy,
-                        x: gx,
-                        y: gy,
-                        cx: e.clientX ?? 0,
-                        cy: e.clientY ?? 0,
-                        moved: false,
-                      });
-                    } else if (onSelect) {
-                      setPress({
-                        target: { node: n.node_id },
-                        cx: e.clientX ?? 0,
-                        cy: e.clientY ?? 0,
-                        moved: false,
-                      });
-                    }
-                  }}
-                  onPointerUp={() => {
-                    if (link && link.from !== n.node_id) {
-                      onConnect?.(link.from, n.node_id);
-                      setLink(undefined);
-                    }
-                  }}
-                >
-                  {kind !== "trigger" && (
-                    <span className="absolute top-1/2 -left-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 border-input bg-card" />
-                  )}
-                  <KindIcon kind={kind} />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="flex items-center gap-1.5 text-xs leading-tight font-semibold">
-                      {kindName(kind)}
-                      {!n.enabled && (
-                        <span className="text-2xs font-normal text-faint">已停用</span>
-                      )}
-                    </span>
-                    <span className="truncate text-2xs leading-tight text-muted-foreground">
-                      {summary(n.node_id)}
-                    </span>
-                  </span>
-                  {res && (
-                    <Tip content={res.title}>
-                      <span
-                        className={cn(
-                          "absolute -top-2.5 right-2 flex items-center gap-1",
-                          !res.title && "pointer-events-none",
-                        )}
-                      >
-                        {res.quiet ? (
-                          res.label && (
-                            <span className="rounded bg-inset/95 px-1.5 text-[10px] leading-4 text-faint">
-                              {res.label}
-                            </span>
-                          )
-                        ) : (
-                          <>
-                            {res.count && (
-                              <span className="inline-flex h-[19px] items-center gap-1 rounded-[5px] border border-border bg-card px-1.5 font-mono text-2xs leading-none text-foreground shadow-control tabular-nums">
-                                {!res.label && (
-                                  <i
-                                    aria-hidden
-                                    className={cn(
-                                      "size-[5px] rounded-full",
-                                      res.tone === "ok"
-                                        ? "bg-ok"
-                                        : res.tone === "warn"
-                                          ? "bg-warn"
-                                          : res.tone === "fail"
-                                            ? "bg-destructive"
-                                            : res.tone === "live"
-                                              ? "bg-info"
-                                              : "bg-faint",
-                                    )}
-                                  />
-                                )}
-                                {res.count}
-                              </span>
-                            )}
-                            {res.label && (
-                              <span className="rounded-[5px] bg-card shadow-control">
-                                <Badge tone={res.tone} dot={res.tone === "live"}>
-                                  {res.label}
-                                </Badge>
-                              </span>
-                            )}
-                          </>
-                        )}
-                      </span>
-                    </Tip>
-                  )}
-                  {!onConnect && !isTerminal(kind) && (
-                    <span className="absolute top-1/2 -right-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 border-input bg-card" />
-                  )}
-                  {onConnect && !isTerminal(kind) && (
-                    <Tip content={kind === "trigger" ? "拖到来源或持仓建立启动连线" : "拖到下游节点建立数据连线"}>
-                      <span
-                        aria-label={kind === "trigger" ? "拖到来源或持仓建立启动连线" : "拖到下游节点建立数据连线"}
-                        // 与查看模式的端口同一外观，悬停时放大并变为主色；伪元素扩大可点区域。
-                        className="absolute top-1/2 -right-[5px] size-2.5 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-input bg-card transition-transform before:absolute before:-inset-2 before:content-[''] hover:scale-150 hover:border-primary hover:bg-primary"
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          const p = atView(e);
-                          setLink({ from: n.node_id, x: p.x, y: p.y });
-                        }}
-                      />
-                    </Tip>
-                  )}
-                </div>
+                />
+              </g>
+            );
+          })}
+          {link &&
+            (() => {
+              const a = byId.get(link.from);
+              if (!a) return null;
+              return (
+                <path
+                  d={curve(a.x + NODE_W, a.y + NODE_H / 2, link.x, link.y)}
+                  fill="none"
+                  strokeWidth={2}
+                  strokeDasharray="4 3"
+                  markerEnd="url(#edge-arrow-active)"
+                  className="stroke-primary"
+                />
               );
-            })}
-          </div>
+            })()}
+          {marquee && marquee.moved && (
+            <rect
+              x={Math.min(marquee.x1, marquee.x2)}
+              y={Math.min(marquee.y1, marquee.y2)}
+              width={Math.abs(marquee.x2 - marquee.x1)}
+              height={Math.abs(marquee.y2 - marquee.y1)}
+              rx={4}
+              className="fill-primary/10 stroke-primary"
+              strokeWidth={1.25 / camera.zoom}
+              strokeDasharray={`${4 / camera.zoom} ${3 / camera.zoom}`}
+            />
+          )}
+        </svg>
+
+        {nodes.map((n) => {
+          const kind = n.config.kind;
+          const on = isNodeSelected(selection, n.node_id);
+          const bad = flagged?.has(n.node_id);
+          const res = overlay?.get(n.node_id);
+          const muted = res?.quiet ?? (res?.tone === "mute" && !res.count && !res.label);
+          const linkTargetValid = Boolean(
+            link &&
+              link.from !== n.node_id &&
+              byId.get(link.from) &&
+              connectionKind(byId.get(link.from)!.config.kind, kind),
+          );
+          return (
+            <div
+              key={n.node_id}
+              data-canvas-node={n.node_id}
+              style={{ left: n.x, top: n.y, width: NODE_W, height: NODE_H }}
+              className={cn(
+                "group/node pointer-events-auto absolute flex touch-none items-center gap-2.5 rounded-xl border bg-card pr-3 pl-3 shadow-node transition-[border-color,box-shadow] select-none",
+                onSelect && !spaceDown && "cursor-pointer hover:border-input hover:shadow-node-hover",
+                canMove && !spaceDown && "cursor-grab active:cursor-grabbing",
+                spaceDown && "cursor-grab",
+                !n.enabled && "border-dashed opacity-55",
+                muted && "border-border-soft opacity-50 shadow-none",
+                bad && "border-destructive/75 ring-2 ring-destructive/15",
+                res?.tone === "fail" && !bad && "border-destructive/55",
+                res?.tone === "warn" && !bad && "border-warn/50",
+                res?.tone === "live" && !on && "border-info/50",
+                on && "border-foreground/60 ring-2 ring-foreground/15",
+                linkTargetValid && "border-primary ring-2 ring-primary/20",
+              )}
+              onContextMenu={(e) => {
+                if (!onContextMenu) return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (!isNodeSelected(selection, n.node_id)) {
+                  onSelect?.({ node: n.node_id });
+                }
+                const world = clientToWorld(e.clientX, e.clientY);
+                onContextMenu({
+                  kind: "node",
+                  nodeId: n.node_id,
+                  clientX: e.clientX,
+                  clientY: e.clientY,
+                  worldX: world.x,
+                  worldY: world.y,
+                });
+              }}
+              onPointerDown={(e) => {
+                if (spaceDown || e.button === 1) return;
+                e.stopPropagation();
+                if (e.button && e.button !== 0) return;
+                pointerPosRef.current = { clientX: e.clientX ?? 0, clientY: e.clientY ?? 0 };
+                if (canMove) {
+                  const p = clientToWorld(e.clientX ?? 0, e.clientY ?? 0);
+                  const activeIds =
+                    isNodeSelected(selection, n.node_id) && !e.shiftKey
+                      ? selectedNodeIds(selection)
+                      : [n.node_id];
+                  const origins = new Map<string, { x: number; y: number }>();
+                  for (const id of activeIds) {
+                    const target = graph.nodes.find((item) => item.node_id === id);
+                    if (target) origins.set(id, { x: target.x, y: target.y });
+                  }
+                  if (!origins.has(n.node_id)) origins.set(n.node_id, { x: n.x, y: n.y });
+                  setDrag({
+                    anchorId: n.node_id,
+                    shiftKey: e.shiftKey,
+                    startWorldX: p.x,
+                    startWorldY: p.y,
+                    cx: e.clientX ?? 0,
+                    cy: e.clientY ?? 0,
+                    dx: 0,
+                    dy: 0,
+                    origins,
+                    moved: false,
+                  });
+                } else if (onSelect) {
+                  setPress({
+                    target: { node: n.node_id },
+                    shiftKey: e.shiftKey,
+                    cx: e.clientX ?? 0,
+                    cy: e.clientY ?? 0,
+                    moved: false,
+                  });
+                }
+              }}
+              onPointerUp={(e) => {
+                if (link && link.from !== n.node_id) {
+                  e.stopPropagation();
+                  onConnect?.(link.from, n.node_id);
+                  setLink(undefined);
+                }
+              }}
+            >
+              {kind !== "trigger" && (
+                <span className="absolute top-1/2 -left-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 border-input bg-card" />
+              )}
+              <KindIcon kind={kind} />
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="flex items-center gap-1.5 text-xs leading-tight font-semibold">
+                  {kindName(kind)}
+                  {!n.enabled && (
+                    <span className="text-2xs font-normal text-faint">已停用</span>
+                  )}
+                </span>
+                <span className="truncate text-2xs leading-tight text-muted-foreground">
+                  {summary(n.node_id)}
+                </span>
+              </span>
+              {res && (
+                <Tip content={res.title}>
+                  <span
+                    className={cn(
+                      "absolute -top-2.5 right-2 flex items-center gap-1",
+                      !res.title && "pointer-events-none",
+                    )}
+                  >
+                    {res.quiet ? (
+                      res.label && (
+                        <span className="rounded bg-inset/95 px-1.5 text-[10px] leading-4 text-faint">
+                          {res.label}
+                        </span>
+                      )
+                    ) : (
+                      <>
+                        {res.count && (
+                          <span className="inline-flex h-[19px] items-center gap-1 rounded-[5px] border border-border bg-card px-1.5 font-mono text-2xs leading-none text-foreground shadow-control tabular-nums">
+                            {!res.label && (
+                              <i
+                                aria-hidden
+                                className={cn(
+                                  "size-[5px] rounded-full",
+                                  res.tone === "ok"
+                                    ? "bg-ok"
+                                    : res.tone === "warn"
+                                      ? "bg-warn"
+                                      : res.tone === "fail"
+                                        ? "bg-destructive"
+                                        : res.tone === "live"
+                                          ? "bg-info"
+                                          : "bg-faint",
+                                )}
+                              />
+                            )}
+                            {res.count}
+                          </span>
+                        )}
+                        {res.label && (
+                          <span className="rounded-[5px] bg-card shadow-control">
+                            <Badge tone={res.tone} dot={res.tone === "live"}>
+                              {res.label}
+                            </Badge>
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </span>
+                </Tip>
+              )}
+              {!onConnect && !isTerminal(kind) && (
+                <span className="absolute top-1/2 -right-[5px] size-2.5 -translate-y-1/2 rounded-full border-2 border-input bg-card" />
+              )}
+              {onConnect && !isTerminal(kind) && (
+                <>
+                  <Tip content={kind === "trigger" ? "拖到来源/持仓连线，或拖到空白处直接建节点" : "拖到下游节点连线，或拖到空白处直接建节点"}>
+                    <span
+                      aria-label={kind === "trigger" ? "拖到来源或持仓建立启动连线" : "拖到下游节点建立数据连线"}
+                      className="absolute top-1/2 -right-[5px] size-2.5 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-input bg-card transition-transform before:absolute before:-inset-2 before:content-[''] hover:scale-150 hover:border-primary hover:bg-primary"
+                      onPointerDown={(e) => {
+                        if (spaceDown || (e.button && e.button !== 0)) return;
+                        e.stopPropagation();
+                        pointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
+                        const p = clientToWorld(e.clientX, e.clientY);
+                        setLink({
+                          from: n.node_id,
+                          x: p.x,
+                          y: p.y,
+                          cx: e.clientX,
+                          cy: e.clientY,
+                          moved: false,
+                        });
+                      }}
+                    />
+                  </Tip>
+                  {onQuickAddFrom && !link && (
+                    <Tip content="在右侧快捷追加下游节点">
+                      <button
+                        type="button"
+                        aria-label={`在「${kindName(kind)}」右侧追加下游节点`}
+                        className={cn(
+                          "absolute top-1/2 -right-7 grid size-5 -translate-y-1/2 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-control transition-opacity hover:border-primary hover:bg-primary hover:text-primary-foreground",
+                          on ? "opacity-100" : "opacity-0 group-hover/node:opacity-100 focus-visible:opacity-100",
+                        )}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                          onQuickAddFrom(n.node_id, { x: rect.right + 6, y: rect.top + rect.height / 2 });
+                        }}
+                      >
+                        <Plus className="size-3" />
+                      </button>
+                    </Tip>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {!graph.nodes.length && onConnect && (
+        <div className="pointer-events-none absolute inset-0 grid place-items-center">
+          <p className="flex flex-col items-center gap-1 text-center text-xs text-faint">
+            <span className="font-medium text-muted-foreground">空白画布</span>
+            从左侧面板点击或拖入节点，双击空白处也可快捷添加
+          </p>
         </div>
-        {!graph.nodes.length && onConnect && (
-          <div className="pointer-events-none absolute inset-0 grid place-items-center">
-            <p className="flex flex-col items-center gap-1 text-center text-xs text-faint">
-              <span className="font-medium text-muted-foreground">空白画布</span>
-              从左侧节点面板添加「触发入口」和起点，再从节点右侧端口拖线连接
-            </p>
-          </div>
+      )}
+
+      {/* 右下角：可折叠小地图 + 缩放与适应工具条 */}
+      <div
+        data-canvas-ui
+        className="absolute right-3 bottom-3 z-10 flex flex-col items-end gap-2"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {showMinimap && graph.nodes.length > 0 && (
+          <Minimap
+            nodes={nodes}
+            edges={graph.edges}
+            selection={selection}
+            camera={camera}
+            viewW={view.w || viewportRef.current?.clientWidth || 800}
+            viewH={view.h || viewportRef.current?.clientHeight || 600}
+            onNavigate={(wx, wy) => {
+              const vw = viewportRef.current?.clientWidth || view.w || 800;
+              const vh = viewportRef.current?.clientHeight || view.h || 600;
+              const next: Camera = {
+                x: vw / 2 - wx * cameraRef.current.zoom,
+                y: vh / 2 - wy * cameraRef.current.zoom,
+                zoom: cameraRef.current.zoom,
+              };
+              manualZoom.current = true;
+              cameraRef.current = next;
+              setCamera(next);
+            }}
+          />
         )}
+        <div className="flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-control">
+          <Tip content="缩小（滚轮向下）">
+            <button
+              type="button"
+              aria-label="缩小"
+              className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+              disabled={camera.zoom <= MIN_ZOOM}
+              onClick={() => zoomAt(camera.zoom / 1.2)}
+            >
+              <Minus className="size-3.5" />
+            </button>
+          </Tip>
+          <Tip content="恢复 100%">
+            <button
+              type="button"
+              aria-label="恢复 100%"
+              className="h-6 w-11 rounded-md font-mono text-2xs text-body tabular-nums hover:bg-accent"
+              onClick={() => zoomAt(1)}
+            >
+              {Math.round(camera.zoom * 100)}%
+            </button>
+          </Tip>
+          <Tip content="放大（滚轮向上）">
+            <button
+              type="button"
+              aria-label="放大"
+              className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+              disabled={camera.zoom >= MAX_ZOOM}
+              onClick={() => zoomAt(camera.zoom * 1.2)}
+            >
+              <Plus className="size-3.5" />
+            </button>
+          </Tip>
+          <Separator orientation="vertical" className="mx-0.5 h-3.5" />
+          <Tip content="适应窗口：把整张图居中收进视口（F）">
+            <button
+              type="button"
+              className="flex h-6 items-center gap-1 rounded-md px-2 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+              disabled={!graph.nodes.length}
+              onClick={() => {
+                manualZoom.current = false;
+                fit();
+              }}
+            >
+              <Maximize className="size-3" />
+              适应
+            </button>
+          </Tip>
+          <Tip content={showMinimap ? "隐藏小地图" : "显示小地图"}>
+            <button
+              type="button"
+              aria-label={showMinimap ? "隐藏小地图" : "显示小地图"}
+              aria-pressed={showMinimap}
+              disabled={!graph.nodes.length}
+              className={cn(
+                "grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40",
+                showMinimap && "bg-accent text-foreground",
+              )}
+              onClick={() => setShowMinimap((v) => !v)}
+            >
+              <MapIcon className="size-3.5" />
+            </button>
+          </Tip>
+        </div>
       </div>
-      <div className="absolute right-3 bottom-3 flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-control">
-        <Tip content="缩小（Ctrl+滚轮）">
-          <button
-            type="button"
-            aria-label="缩小"
-            className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
-            disabled={zoom <= MIN_ZOOM}
-            onClick={() => zoomAt(zoom / 1.2)}
-          >
-            <Minus className="size-3.5" />
-          </button>
-        </Tip>
-        <Tip content="恢复 100%">
-          <button
-            type="button"
-            aria-label="恢复 100%"
-            className="h-6 w-11 rounded-md font-mono text-2xs text-body tabular-nums hover:bg-accent"
-            onClick={() => zoomAt(1)}
-          >
-            {Math.round(zoom * 100)}%
-          </button>
-        </Tip>
-        <Tip content="放大（Ctrl+滚轮）">
-          <button
-            type="button"
-            aria-label="放大"
-            className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
-            disabled={zoom >= MAX_ZOOM}
-            onClick={() => zoomAt(zoom * 1.2)}
-          >
-            <Plus className="size-3.5" />
-          </button>
-        </Tip>
-        <Separator orientation="vertical" className="mx-0.5 h-3.5" />
-        <Tip content="适应窗口：把整张图收进视口">
-          <button
-            type="button"
-            className="flex h-6 items-center gap-1 rounded-md px-2 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
-            disabled={!graph.nodes.length}
-            onClick={() => ((manualZoom.current = false), fit())}
-          >
-            <Maximize className="size-3" />
-            适应
-          </button>
-        </Tip>
-      </div>
+    </div>
+  );
+});
+
+function Minimap({
+  nodes,
+  edges,
+  selection,
+  camera,
+  viewW,
+  viewH,
+  onNavigate,
+}: {
+  nodes: Graph["nodes"];
+  edges: Graph["edges"];
+  selection: Selection;
+  camera: Camera;
+  viewW: number;
+  viewH: number;
+  onNavigate: (worldX: number, worldY: number) => void;
+}) {
+  const dragging = useRef(false);
+  const byId = new Map(nodes.map((n) => [n.node_id, n]));
+
+  const viewLeft = -camera.x / camera.zoom;
+  const viewTop = -camera.y / camera.zoom;
+  const viewRight = viewLeft + viewW / camera.zoom;
+  const viewBottom = viewTop + viewH / camera.zoom;
+
+  const pad = 120;
+  const minX = Math.min(viewLeft, ...nodes.map((n) => n.x)) - pad;
+  const minY = Math.min(viewTop, ...nodes.map((n) => n.y)) - pad;
+  const maxX = Math.max(viewRight, ...nodes.map((n) => n.x + NODE_W)) + pad;
+  const maxY = Math.max(viewBottom, ...nodes.map((n) => n.y + NODE_H)) + pad;
+  const spanW = Math.max(1, maxX - minX);
+  const spanH = Math.max(1, maxY - minY);
+  const scale = Math.min(MINIMAP_W / spanW, MINIMAP_H / spanH);
+  const offsetX = (MINIMAP_W - spanW * scale) / 2;
+  const offsetY = (MINIMAP_H - spanH * scale) / 2;
+
+  const toMiniX = (wx: number) => offsetX + (wx - minX) * scale;
+  const toMiniY = (wy: number) => offsetY + (wy - minY) * scale;
+
+  const jump = (e: PointerEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const mx = e.clientX - r.left;
+    const my = e.clientY - r.top;
+    const wx = minX + (mx - offsetX) / scale;
+    const wy = minY + (my - offsetY) / scale;
+    onNavigate(wx, wy);
+  };
+
+  return (
+    <div
+      aria-label="画布小地图"
+      className="overflow-hidden rounded-lg border border-border bg-card/95 p-1 shadow-control backdrop-blur-xs"
+    >
+      <svg
+        width={MINIMAP_W}
+        height={MINIMAP_H}
+        className="block cursor-pointer rounded bg-inset/80"
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          dragging.current = true;
+          jump(e);
+        }}
+        onPointerMove={(e) => {
+          if (!dragging.current) return;
+          e.stopPropagation();
+          jump(e);
+        }}
+        onPointerUp={() => {
+          dragging.current = false;
+        }}
+        onPointerLeave={() => {
+          dragging.current = false;
+        }}
+      >
+        {edges.map((e) => {
+          const a = byId.get(e.source_node_id);
+          const b = byId.get(e.target_node_id);
+          if (!a || !b) return null;
+          return (
+            <line
+              key={e.edge_id}
+              x1={toMiniX(a.x + NODE_W)}
+              y1={toMiniY(a.y + NODE_H / 2)}
+              x2={toMiniX(b.x)}
+              y2={toMiniY(b.y + NODE_H / 2)}
+              className="stroke-muted-foreground/45"
+              strokeWidth={1}
+            />
+          );
+        })}
+        {nodes.map((n) => {
+          const active = isNodeSelected(selection, n.node_id);
+          return (
+            <rect
+              key={n.node_id}
+              x={toMiniX(n.x)}
+              y={toMiniY(n.y)}
+              width={Math.max(4, NODE_W * scale)}
+              height={Math.max(3, NODE_H * scale)}
+              rx={1.5}
+              className={active ? "fill-primary" : "fill-muted-foreground/60"}
+            />
+          );
+        })}
+        <rect
+          x={toMiniX(viewLeft)}
+          y={toMiniY(viewTop)}
+          width={Math.max(6, (viewRight - viewLeft) * scale)}
+          height={Math.max(6, (viewBottom - viewTop) * scale)}
+          rx={2}
+          className="fill-primary/10 stroke-primary/70"
+          strokeWidth={1}
+        />
+      </svg>
     </div>
   );
 }

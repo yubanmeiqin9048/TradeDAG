@@ -105,3 +105,52 @@ it("支持自动排版、撤销/重做（Ctrl+Z/Ctrl+Y）与 Ctrl+S 快捷保存
   expect(trg.x).toBeLessThan(src.x);
   expect(screen.getByRole("button", { name: "撤销" })).toBeDisabled();
 });
+
+it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量克隆", async () => {
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "formulas").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "revisionImpact").mockResolvedValue([]);
+
+  const types: NodeType[] = [
+    ...NODE_TYPES,
+    { kind: "filter", name: "筛选", input_types: ["candidate"] },
+    { kind: "take", name: "截取", input_types: ["candidate"] },
+  ];
+
+  const branchRev: Revision = {
+    workflow_id: "wf-1",
+    revision_id: "rev-1",
+    graph: {
+      nodes: [
+        { node_id: "n-src", x: 100, y: 100, enabled: true, config: { kind: "source", plugin_id: "gushi", strategy_id: "s1" } },
+        { node_id: "n-flt", x: 320, y: 100, enabled: true, config: { kind: "filter", combine: "all", conditions: [] } },
+        { node_id: "n-take", x: 540, y: 100, enabled: true, config: { kind: "take", count: 2 } },
+      ],
+      edges: [
+        { kind: "data", edge_id: "e-1", source_node_id: "n-src", target_node_id: "n-flt" },
+        { kind: "data", edge_id: "e-2", source_node_id: "n-flt", target_node_id: "n-take" },
+      ],
+    },
+  };
+
+  render(
+    <TooltipProvider>
+      <GraphEditor wf={WF} revision={branchRev} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+
+  // 右键「筛选」节点 → 克隆为新分支：复制 筛选→截取 整条子链，并自动接到 选股来源 上
+  const filterNode = document.querySelector("[data-canvas-node='n-flt']") as HTMLElement;
+  fireEvent.contextMenu(filterNode, { clientX: 300, clientY: 120 });
+  fireEvent.click(screen.getByRole("menuitem", { name: "克隆为新分支" }));
+
+  // 原本 3 节点 2 连线 -> 克隆 2 节点 + 1 条内部连线 + 1 条接回原上游的连线 = 5 节点 4 连线
+  expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
+  // 克隆后自动选中新分支的 2 个节点，顶部出现多选浮动条
+  expect(screen.getByText("已选 2 个节点")).toBeInTheDocument();
+
+  // Ctrl+D 再次克隆当前多选的 2 个节点（保留内部连线）-> 7 节点 5 连线
+  fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+  expect(screen.getByText(/7 节点 · 5 连线/)).toBeInTheDocument();
+});

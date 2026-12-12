@@ -64,7 +64,7 @@ it("编辑画布允许将节点拖入居中偏移后的上半区，且仅在松�
   const { container } = render(
     <Canvas graph={single} kindName={(k) => k} summary={() => "策略A"} selection={undefined} onMove={onMove} />,
   );
-  const scroller = container.querySelector(".overflow-auto") as HTMLElement;
+  const scroller = container.querySelector("[data-canvas-viewport]") as HTMLElement;
   vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({
     left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0, toJSON: () => {},
   });
@@ -125,7 +125,7 @@ it("运行与编辑画布点选节点仅在松手后触发选中，按下或拖�
       onMove={onMove}
     />,
   );
-  const scroller = container.querySelector(".overflow-auto") as HTMLElement;
+  const scroller = container.querySelector("[data-canvas-viewport]") as HTMLElement;
   vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({
     left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0, toJSON: () => {},
   });
@@ -144,4 +144,73 @@ it("运行与编辑画布点选节点仅在松手后触发选中，按下或拖�
   expect(onSelectEdit).not.toHaveBeenCalled();
   fireEvent.pointerUp(editNode, { button: 0, clientX: 350, clientY: 220 });
   expect(onSelectEdit).toHaveBeenCalledWith({ node: "a" });
+});
+
+it("无限画布支持滚轮缩放、Shift 框选、多选整体拖动、拖线建节点与小地图开关", () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => (cb(0), 0));
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+
+  const pair = {
+    nodes: [
+      { node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "gushi", strategy_id: "s" } },
+      { node_id: "b", x: 240, y: 0, enabled: true, config: { kind: "take", count: 2 } },
+    ],
+    edges: [{ kind: "data", edge_id: "e1", source_node_id: "a", target_node_id: "b" }],
+  } as unknown as Graph;
+
+  const onSelect = vi.fn();
+  const onMoveNodes = vi.fn();
+  const onDropLink = vi.fn();
+  const onQuickAddFrom = vi.fn();
+
+  const { container } = render(
+    <Canvas
+      graph={pair}
+      kindName={(k) => k}
+      summary={(id) => (id === "a" ? "起点A" : "截取B")}
+      selection={{ nodes: ["a", "b"] }}
+      onSelect={onSelect}
+      onMoveNodes={onMoveNodes}
+      onConnect={vi.fn()}
+      onDropLink={onDropLink}
+      onQuickAddFrom={onQuickAddFrom}
+    />,
+  );
+
+  const viewport = container.querySelector("[data-canvas-viewport]") as HTMLElement;
+  vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue({
+    left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0, toJSON: () => {},
+  });
+
+  // 滚轮直接放大
+  fireEvent.wheel(viewport, { deltaY: -100, clientX: 400, clientY: 300 });
+  expect(screen.getByRole("button", { name: "恢复 100%" }).textContent).toBe("110%");
+
+  // 多选状态下拖动其中一个节点，松手时一次性提交两个节点的新坐标
+  const nodeA = screen.getByText("起点A");
+  fireEvent.pointerDown(nodeA, { button: 0, clientX: 200, clientY: 200 });
+  fireEvent.pointerMove(viewport, { clientX: 288, clientY: 244 });
+  fireEvent.pointerUp(viewport, { clientX: 288, clientY: 244 });
+  expect(onMoveNodes).toHaveBeenCalledTimes(1);
+  expect(onMoveNodes.mock.calls[0][0]).toHaveLength(2);
+
+  // 从端口拖线到空白处松手触发 onDropLink
+  const port = screen.getAllByLabelText("拖到下游节点建立数据连线")[0]!;
+  fireEvent.pointerDown(port, { button: 0, clientX: 200, clientY: 200 });
+  fireEvent.pointerMove(viewport, { clientX: 380, clientY: 220 });
+  fireEvent.pointerUp(viewport, { clientX: 380, clientY: 220 });
+  expect(onDropLink).toHaveBeenCalledTimes(1);
+  expect(onDropLink.mock.calls[0][0]).toBe("a");
+
+  // 点击节点右侧「+」按钮触发 onQuickAddFrom
+  fireEvent.click(screen.getByRole("button", { name: "在「source」右侧追加下游节点" }));
+  expect(onQuickAddFrom).toHaveBeenCalledTimes(1);
+  expect(onQuickAddFrom.mock.calls[0][0]).toBe("a");
+
+  // 小地图可切换展开/隐藏
+  expect(screen.queryByLabelText("画布小地图")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "显示小地图" }));
+  expect(screen.getByLabelText("画布小地图")).toBeInTheDocument();
 });

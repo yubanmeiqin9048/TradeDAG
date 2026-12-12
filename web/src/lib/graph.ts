@@ -131,20 +131,157 @@ export function isStart(kind: NodeKind): boolean {
   return kind === "source" || kind === "positions";
 }
 
-/** 删除节点及其连线，并清掉差集对它的主输入引用。 */
-export function removeNode(g: Graph, id: string): Graph {
+/** 批量删除节点及其关联连线，并清掉差集对它们的引用。 */
+export function removeNodes(g: Graph, ids: Iterable<string>): Graph {
+  const drop = new Set(ids);
+  if (drop.size === 0) return g;
   return {
     ...g,
     nodes: g.nodes
-      .filter((n) => n.node_id !== id)
+      .filter((n) => !drop.has(n.node_id))
       .map((n) =>
-        n.config.kind === "set" && n.config.primary_node_id === id
+        n.config.kind === "set" && n.config.primary_node_id && drop.has(n.config.primary_node_id)
           ? { ...n, config: { ...n.config, primary_node_id: null } }
           : n,
       ),
     edges: g.edges.filter(
-      (e) => e.source_node_id !== id && e.target_node_id !== id,
+      (e) => !drop.has(e.source_node_id) && !drop.has(e.target_node_id),
     ),
+  };
+}
+
+/** 删除节点及其连线，并清掉差集对它的主输入引用。 */
+export function removeNode(g: Graph, id: string): Graph {
+  return removeNodes(g, [id]);
+}
+
+/** 沿出边收集从指定节点出发的整条下游分支（包含起点自身）。 */
+export function downstreamNodes(g: Pick<Graph, "nodes" | "edges">, startId: string): string[] {
+  const exists = new Set(g.nodes.map((n) => n.node_id));
+  if (!exists.has(startId)) return [];
+  const out = new Map<string, string[]>();
+  for (const e of g.edges) {
+    if (!exists.has(e.source_node_id) || !exists.has(e.target_node_id)) continue;
+    const list = out.get(e.source_node_id) ?? [];
+    list.push(e.target_node_id);
+    out.set(e.source_node_id, list);
+  }
+  const visited = new Set<string>([startId]);
+  const queue = [startId];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const next of out.get(cur) ?? []) {
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return [...visited];
+}
+
+const SNAP_GRID = 8;
+const PLACE_NODE_W = 172;
+const PLACE_NODE_H = 56;
+const snapCoord = (v: number) => Math.round(v / SNAP_GRID) * SNAP_GRID;
+
+/** 为新节点找一个不与现有节点重叠的落位坐标（按 8px 网格对齐）。 */
+export function placeNewNode(
+  nodes: ReadonlyArray<Pick<DraftNode, "x" | "y">>,
+  preferred: { x: number; y: number },
+  stepX = 32,
+  stepY = 88,
+): { x: number; y: number } {
+  let x = snapCoord(preferred.x);
+  let y = snapCoord(preferred.y);
+  const collides = (cx: number, cy: number) =>
+    nodes.some((n) => Math.abs(n.x - cx) < PLACE_NODE_W - 12 && Math.abs(n.y - cy) < PLACE_NODE_H - 8);
+  let guard = 0;
+  while (collides(x, y) && guard < 40) {
+    x = snapCoord(x + stepX);
+    y = snapCoord(y + stepY);
+    guard++;
+  }
+  return { x, y };
+}
+
+/** 为某上游节点的新下游分支计算落位：默认在其右侧，若已有下游则向下顺延一行。 */
+export function placeBranchChild(g: Pick<Graph, "nodes" | "edges">, sourceId: string): { x: number; y: number } {
+  const source = g.nodes.find((n) => n.node_id === sourceId);
+  if (!source) return placeNewNode(g.nodes, { x: 248, y: 48 });
+  const children = g.edges
+    .filter((e) => e.source_node_id === sourceId)
+    .map((e) => g.nodes.find((n) => n.node_id === e.target_node_id))
+    .filter((n): n is DraftNode => !!n);
+  const preferred =
+    children.length > 0
+      ? { x: Math.max(source.x + 224, ...children.map((c) => c.x)), y: Math.max(...children.map((c) => c.y)) + 88 }
+      : { x: source.x + 224, y: source.y };
+  return placeNewNode(g.nodes, preferred, 0, 88);
+}
+
+/**
+ * 克隆一组节点及其之间的全部内部连线，生成新 ID 并按偏移量错位落位。
+ * 若指定 connectParentsOf，则同时把该起点节点来自未选中上游的入边复制到新副本上，便于一键克隆分支。
+ */
+export function cloneSubgraph(
+  g: Graph,
+  nodeIds: Iterable<string>,
+  offset: { dx: number; dy: number },
+  opts?: { connectParentsOf?: string },
+): { graph: Graph; newIds: string[] } {
+  const picked = new Set(nodeIds);
+  const sourceNodes = g.nodes.filter((n) => picked.has(n.node_id));
+  if (sourceNodes.length === 0) return { graph: g, newIds: [] };
+
+  const idMap = new Map<string, string>();
+  for (const n of sourceNodes) idMap.set(n.node_id, newId("n"));
+
+  const clonedNodes: DraftNode[] = sourceNodes.map((n) => {
+    const config = structuredClone(n.config);
+    if (config.kind === "trigger") {
+      config.name = `${config.name} 副本`;
+    } else if (config.kind === "set" && config.primary_node_id) {
+      config.primary_node_id = idMap.get(config.primary_node_id) ?? null;
+    }
+    return {
+      ...n,
+      node_id: idMap.get(n.node_id)!,
+      x: snapCoord(n.x + offset.dx),
+      y: snapCoord(n.y + offset.dy),
+      config,
+    };
+  });
+
+  const clonedEdges: Edge[] = g.edges
+    .filter((e) => idMap.has(e.source_node_id) && idMap.has(e.target_node_id))
+    .map((e) => ({
+      ...e,
+      edge_id: newId("e"),
+      source_node_id: idMap.get(e.source_node_id)!,
+      target_node_id: idMap.get(e.target_node_id)!,
+    }));
+
+  if (opts?.connectParentsOf && idMap.has(opts.connectParentsOf)) {
+    const newRootId = idMap.get(opts.connectParentsOf)!;
+    for (const e of g.edges) {
+      if (e.target_node_id === opts.connectParentsOf && !idMap.has(e.source_node_id)) {
+        clonedEdges.push({
+          ...e,
+          edge_id: newId("e"),
+          target_node_id: newRootId,
+        });
+      }
+    }
+  }
+
+  return {
+    graph: {
+      ...g,
+      nodes: [...g.nodes, ...clonedNodes],
+      edges: [...g.edges, ...clonedEdges],
+    },
+    newIds: clonedNodes.map((n) => n.node_id),
   };
 }
 

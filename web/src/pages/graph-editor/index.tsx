@@ -8,8 +8,12 @@ import {
   Check,
   CircleExclamationPoint,
   CircleHelp,
+  ClipboardPaste,
   Copy,
+  GitBranch,
   LayoutGrid,
+  Maximize,
+  Network,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -46,16 +50,21 @@ import { shortId } from "@/lib/format";
 import {
   autoLayoutGraph,
   blankGraph,
+  cloneSubgraph,
   connectionKind,
   defaultConfig,
+  downstreamNodes,
   isStart,
   isTerminal,
   newId,
+  placeBranchChild,
+  placeNewNode,
   reachableNodes,
   removeEdge,
-  removeNode,
+  removeNodes,
   validate,
   type DraftNode,
+  type Edge,
   type Graph,
   type NodeConfig,
   type NodeKind,
@@ -63,7 +72,17 @@ import {
 import { nodeSummary } from "@/lib/node-summary";
 import { cn } from "@/lib/utils";
 
-import { Canvas, KindIcon, type Overlay, type Selection } from "./canvas";
+import {
+  Canvas,
+  KindIcon,
+  NODE_DRAG_MIME,
+  normalizeNodeSelection,
+  selectedNodeIds,
+  type CanvasContextMenuEvent,
+  type CanvasHandle,
+  type Overlay,
+  type Selection,
+} from "./canvas";
 import { NodeForm, type Catalog } from "./node-form";
 
 const MAX_HISTORY = 50;
@@ -135,7 +154,16 @@ export function GraphEditor({
     [wf.workflow_id, revId, structure],
   );
 
+  const canvasRef = useRef<CanvasHandle>(null);
+  const clipboardRef = useRef<{ nodes: DraftNode[]; edges: Edge[]; pasteCount: number } | null>(null);
   const [sel, setSel] = useState<Selection>();
+  const [quickAdd, setQuickAdd] = useState<{
+    screenX: number;
+    screenY: number;
+    worldPos?: { x: number; y: number };
+    sourceId?: string;
+  } | null>(null);
+  const [contextMenu, setContextMenu] = useState<CanvasContextMenuEvent | null>(null);
   const [checked, setChecked] = useState<string>();
   const [paletteOpen, setPaletteOpen] = useState(true);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
@@ -233,17 +261,49 @@ export function GraphEditor({
     return c ? nodeSummary(c, catalog) : "";
   };
 
-  const addNode = (kind: NodeKind) => {
-    const i = graph.nodes.length;
-    const node = {
+  const createNodeAt = (
+    kind: NodeKind,
+    pos: { x: number; y: number },
+    opts?: { connectFrom?: string; avoidOverlap?: boolean },
+  ) => {
+    const current = graphRef.current;
+    const coord = opts?.avoidOverlap === false ? pos : placeNewNode(current.nodes, pos);
+    const node: DraftNode = {
       node_id: newId("n"),
-      x: 248 + (i % 3) * 208,
-      y: 40 + Math.floor(i / 3) * 96,
+      x: coord.x,
+      y: coord.y,
       enabled: true,
       config: defaultConfig(kind),
     };
-    update({ ...graph, nodes: [...graph.nodes, node] });
+    const nextEdges = [...current.edges];
+    if (opts?.connectFrom) {
+      const source = current.nodes.find((n) => n.node_id === opts.connectFrom);
+      const edgeKind = source && connectionKind(source.config.kind, kind);
+      if (edgeKind) {
+        nextEdges.push({
+          kind: edgeKind,
+          edge_id: newId("e"),
+          source_node_id: opts.connectFrom,
+          target_node_id: node.node_id,
+        });
+      }
+    }
+    update({ ...current, nodes: [...current.nodes, node], edges: nextEdges });
     setSel({ node: node.node_id });
+  };
+
+  /** 面板点击添加：若当前单选节点与新类型兼容，放在其右侧并自动连线；否则落在当前视口中心并避让重叠。 */
+  const addNode = (kind: NodeKind) => {
+    const current = graphRef.current;
+    const activeId = sel && "node" in sel ? sel.node : undefined;
+    const activeNode = activeId ? current.nodes.find((n) => n.node_id === activeId) : undefined;
+    if (activeNode && connectionKind(activeNode.config.kind, kind)) {
+      const pos = placeBranchChild(current, activeNode.node_id);
+      createNodeAt(kind, pos, { connectFrom: activeNode.node_id, avoidOverlap: false });
+      return;
+    }
+    const center = canvasRef.current?.getViewportCenter() ?? { x: 248, y: 48 };
+    createNodeAt(kind, center);
   };
 
   const copyEntry = (node: DraftNode) => {
@@ -261,6 +321,114 @@ export function GraphEditor({
     update({ nodes: [...graph.nodes, copy], edges: [...graph.edges, ...starts] });
     setSel({ node: copy.node_id });
     toast.info("已复制触发入口", copy.config.name);
+  };
+
+  const copyNodesToClipboard = (ids: string[]) => {
+    const current = graphRef.current;
+    const picked = new Set(ids);
+    const pickedNodes = current.nodes.filter((n) => picked.has(n.node_id));
+    if (!pickedNodes.length) return;
+    const pickedEdges = current.edges.filter(
+      (e) => picked.has(e.source_node_id) && picked.has(e.target_node_id),
+    );
+    clipboardRef.current = {
+      nodes: structuredClone(pickedNodes),
+      edges: structuredClone(pickedEdges),
+      pasteCount: 0,
+    };
+    toast.info(
+      pickedNodes.length > 1 ? `已复制 ${pickedNodes.length} 个节点` : `已复制「${kindName(pickedNodes[0]!.config.kind)}」`,
+      pickedEdges.length > 0 ? `含 ${pickedEdges.length} 条内部连线，按 Ctrl+V 粘贴` : "按 Ctrl+V 粘贴",
+    );
+  };
+
+  const pasteClipboard = (targetWorld?: { x: number; y: number }) => {
+    const clip = clipboardRef.current;
+    if (!clip || !clip.nodes.length) return;
+    const current = graphRef.current;
+    clip.pasteCount += 1;
+    let dx = 32 * clip.pasteCount;
+    let dy = 88 * clip.pasteCount;
+    if (targetWorld) {
+      const minX = Math.min(...clip.nodes.map((n) => n.x));
+      const minY = Math.min(...clip.nodes.map((n) => n.y));
+      dx = targetWorld.x - minX;
+      dy = targetWorld.y - minY;
+    }
+    const synthetic: Graph = {
+      nodes: [...current.nodes, ...clip.nodes.map((n) => ({ ...n, node_id: `__clip_${n.node_id}` }))],
+      edges: [
+        ...current.edges,
+        ...clip.edges.map((e) => ({
+          ...e,
+          edge_id: `__clip_${e.edge_id}`,
+          source_node_id: `__clip_${e.source_node_id}`,
+          target_node_id: `__clip_${e.target_node_id}`,
+        })),
+      ],
+    };
+    const clipIds = clip.nodes.map((n) => `__clip_${n.node_id}`);
+    const { graph: withClones, newIds } = cloneSubgraph(synthetic, clipIds, { dx, dy });
+    const addedNodes = withClones.nodes.filter((n) => newIds.includes(n.node_id));
+    const addedEdges = withClones.edges.filter(
+      (e) => newIds.includes(e.source_node_id) && newIds.includes(e.target_node_id),
+    );
+    update({
+      ...current,
+      nodes: [...current.nodes, ...addedNodes],
+      edges: [...current.edges, ...addedEdges],
+    });
+    setSel(normalizeNodeSelection(newIds));
+  };
+
+  const duplicateNodes = (ids: string[]) => {
+    if (!ids.length) return;
+    const current = graphRef.current;
+    const picked = current.nodes.filter((n) => ids.includes(n.node_id));
+    if (!picked.length) return;
+    const minY = Math.min(...picked.map((n) => n.y));
+    const maxY = Math.max(...picked.map((n) => n.y));
+    const dy = maxY - minY + 88;
+    const { graph: next, newIds } = cloneSubgraph(current, ids, { dx: 0, dy });
+    update(next);
+    setSel(normalizeNodeSelection(newIds));
+    toast.info(newIds.length > 1 ? `已克隆 ${newIds.length} 个节点` : "已克隆节点");
+  };
+
+  const selectDownstreamBranch = (nodeId: string) => {
+    const ids = downstreamNodes(graphRef.current, nodeId);
+    if (!ids.length) return;
+    setSel(normalizeNodeSelection(ids));
+    toast.info(`已选中下游分支（${ids.length} 个节点）`, "可整体拖动、Ctrl+D 克隆或 Delete 删除");
+  };
+
+  const cloneDownstreamBranch = (nodeId: string) => {
+    const current = graphRef.current;
+    const ids = downstreamNodes(current, nodeId);
+    if (!ids.length) return;
+    const picked = current.nodes.filter((n) => ids.includes(n.node_id));
+    const minY = Math.min(...picked.map((n) => n.y));
+    const maxY = Math.max(...picked.map((n) => n.y));
+    const dy = maxY - minY + 88;
+    const { graph: next, newIds } = cloneSubgraph(current, ids, { dx: 0, dy }, { connectParentsOf: nodeId });
+    update(next);
+    setSel(normalizeNodeSelection(newIds));
+    toast.info(`已克隆新分支（${newIds.length} 个节点）`, "已自动连接到原上游端口");
+  };
+
+  const moveNodes = (moves: Array<{ id: string; x: number; y: number }>) => {
+    const current = graphRef.current;
+    const patch = new Map(moves.map((m) => [m.id, m]));
+    let changed = false;
+    const nextNodes = current.nodes.map((n) => {
+      const m = patch.get(n.node_id);
+      if (!m || (n.x === m.x && n.y === m.y)) return n;
+      changed = true;
+      return { ...n, x: m.x, y: m.y };
+    });
+    if (!changed) return;
+    pushHistory(current);
+    setGraph({ ...current, nodes: nextNodes });
   };
 
   const connect = (a: string, b: string) => {
@@ -282,7 +450,11 @@ export function GraphEditor({
 
   const removeSelected = () => {
     if (!sel) return;
-    update("node" in sel ? removeNode(graph, sel.node) : removeEdge(graph, sel.edge));
+    if ("edge" in sel) {
+      update(removeEdge(graph, sel.edge));
+    } else {
+      update(removeNodes(graph, selectedNodeIds(sel)));
+    }
     setSel(undefined);
   };
 
@@ -322,22 +494,67 @@ export function GraphEditor({
       );
       const mod = e.ctrlKey || e.metaKey;
 
-      if (mod && e.key.toLowerCase() === "s") {
+      const key = e.key.toLowerCase();
+
+      if (mod && key === "s") {
         e.preventDefault();
         void runSave();
         return;
       }
       if (inField) return;
 
-      if (mod && e.key.toLowerCase() === "z") {
+      if (e.key === "Escape") {
+        if (quickAdd || contextMenu) {
+          setQuickAdd(null);
+          setContextMenu(null);
+        } else if (sel) {
+          setSel(undefined);
+        }
+        return;
+      }
+
+      if (mod && key === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
         else undo();
         return;
       }
-      if (mod && e.key.toLowerCase() === "y") {
+      if (mod && key === "y") {
         e.preventDefault();
         redo();
+        return;
+      }
+      if (mod && key === "a") {
+        e.preventDefault();
+        setSel(normalizeNodeSelection(graphRef.current.nodes.map((n) => n.node_id)));
+        return;
+      }
+      if (mod && key === "c") {
+        const ids = selectedNodeIds(sel);
+        if (ids.length) {
+          e.preventDefault();
+          copyNodesToClipboard(ids);
+        }
+        return;
+      }
+      if (mod && key === "v") {
+        if (clipboardRef.current?.nodes.length) {
+          e.preventDefault();
+          pasteClipboard();
+        }
+        return;
+      }
+      if (mod && key === "d") {
+        const ids = selectedNodeIds(sel);
+        if (ids.length) {
+          e.preventDefault();
+          duplicateNodes(ids);
+        }
+        return;
+      }
+      if (!mod && !e.altKey && key === "f") {
+        e.preventDefault();
+        canvasRef.current?.fit();
         return;
       }
       if (e.key === "Delete" || e.key === "Backspace") {
@@ -367,8 +584,28 @@ export function GraphEditor({
     };
   });
 
+  const selectedIds = selectedNodeIds(sel);
   const node = sel && "node" in sel ? graph.nodes.find((n) => n.node_id === sel.node) : undefined;
   const edge = sel && "edge" in sel ? graph.edges.find((e) => e.edge_id === sel.edge) : undefined;
+
+  // 点击浮层外部时关闭快捷添加菜单与右键菜单。
+  useEffect(() => {
+    if (!quickAdd && !contextMenu) return;
+    const closeMenus = (e: MouseEvent) => {
+      if ((e.target as HTMLElement | null)?.closest("[data-editor-popover]")) return;
+      setQuickAdd(null);
+      setContextMenu(null);
+    };
+    window.addEventListener("pointerdown", closeMenus);
+    return () => window.removeEventListener("pointerdown", closeMenus);
+  }, [contextMenu, quickAdd]);
+
+  const quickAddSource = quickAdd?.sourceId
+    ? graph.nodes.find((n) => n.node_id === quickAdd.sourceId)
+    : undefined;
+  const quickAddTypes = quickAddSource
+    ? nodeTypes.filter((t) => Boolean(connectionKind(quickAddSource.config.kind, t.kind as NodeKind)))
+    : nodeTypes;
   const label = (id: string) => {
     const n = graph.nodes.find((x) => x.node_id === id);
     return n ? `${kindName(n.config.kind)} · ${summary(id)}` : id;
@@ -541,11 +778,16 @@ export function GraphEditor({
                 <div key={group} className="flex flex-col gap-0.5">
                   <h3 className="px-2 pb-1 text-2xs font-medium tracking-[.06em] text-faint">{group}</h3>
                   {types.map((t) => (
-                    <Tip key={t.kind} side="right" content={`点击添加「${t.name}」节点到画布`}>
+                    <Tip key={t.kind} side="right" content={`点击添加或拖入画布：${t.name}`}>
                       <button
                         type="button"
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData(NODE_DRAG_MIME, t.kind);
+                          e.dataTransfer.effectAllowed = "copy";
+                        }}
                         onClick={() => addNode(t.kind as NodeKind)}
-                        className="group flex h-8 items-center gap-2 rounded-lg px-1.5 text-left text-xs text-body transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        className="group flex h-8 cursor-grab items-center gap-2 rounded-lg px-1.5 text-left text-xs text-body transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:cursor-grabbing"
                       >
                         <KindIcon kind={t.kind} className="size-6" />
                         <span className="min-w-0 flex-1 truncate">{t.name}</span>
@@ -556,33 +798,99 @@ export function GraphEditor({
                 </div>
               ))}
             </div>
-            <p className="flex-none border-t border-border-soft bg-inset/60 px-3 py-2 text-[10.5px] whitespace-nowrap text-faint">
-              拖端口连线 · Del 删除 · Ctrl+Z 撤销
+            <p className="flex-none border-t border-border-soft bg-inset/60 px-3 py-2 text-[10.5px] leading-snug text-faint">
+              拖端口建节点 · Shift 框选 · Ctrl+D 克隆 · 滚轮缩放
             </p>
           </nav>
         )}
 
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <Canvas
+            ref={canvasRef}
             graph={graph}
             kindName={kindName}
             summary={summary}
             selection={sel}
             flagged={flagged}
             overlay={overlay}
-            onSelect={setSel}
-            onMove={(id, x, y) => {
-              const current = graphRef.current;
-              const existing = current.nodes.find((n) => n.node_id === id);
-              if (!existing || (existing.x === x && existing.y === y)) return;
-              pushHistory(current);
-              setGraph((g) => ({
-                ...g,
-                nodes: g.nodes.map((n) => (n.node_id === id ? { ...n, x, y } : n)),
-              }));
+            onSelect={(next) => {
+              setSel(next);
+              setQuickAdd(null);
+              setContextMenu(null);
             }}
+            onMoveNodes={moveNodes}
             onConnect={connect}
+            onDropLink={(sourceId, worldPos, screenPos) => {
+              setContextMenu(null);
+              setQuickAdd({
+                sourceId,
+                worldPos,
+                screenX: screenPos.x,
+                screenY: screenPos.y,
+              });
+            }}
+            onQuickAddFrom={(sourceId, screenPos) => {
+              setContextMenu(null);
+              setQuickAdd({
+                sourceId,
+                screenX: screenPos.x,
+                screenY: screenPos.y,
+              });
+            }}
+            onQuickAddAt={(worldPos, screenPos) => {
+              setContextMenu(null);
+              setQuickAdd({
+                worldPos,
+                screenX: screenPos.x,
+                screenY: screenPos.y,
+              });
+            }}
+            onDropNodeKind={(kind, worldPos) => {
+              createNodeAt(kind, worldPos, { avoidOverlap: false });
+            }}
+            onContextMenu={(ev) => {
+              setQuickAdd(null);
+              setContextMenu(ev);
+            }}
           />
+
+          {selectedIds.length > 1 && (
+            <div
+              data-canvas-ui
+              className="absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-lg border border-border bg-card/95 px-2.5 py-1 shadow-control backdrop-blur-xs"
+            >
+              <span className="px-1 text-2xs font-medium text-foreground">
+                已选 {selectedIds.length} 个节点
+              </span>
+              <span className="h-3.5 w-px bg-border-soft" aria-hidden />
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 px-2 text-2xs"
+                onClick={() => duplicateNodes(selectedIds)}
+              >
+                <Copy className="size-3" />
+                克隆
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 px-2 text-2xs hover:text-fail-fg"
+                onClick={removeSelected}
+              >
+                <Trash2 className="size-3" />
+                删除
+              </Button>
+              <button
+                type="button"
+                aria-label="取消多选"
+                className="grid size-6 place-items-center rounded-md text-faint hover:bg-accent hover:text-foreground"
+                onClick={() => setSel(undefined)}
+              >
+                <X className="size-3" />
+              </button>
+            </div>
+          )}
 
           {!paletteOpen && (
             <div className="absolute top-3 left-3 z-20">
@@ -745,7 +1053,14 @@ export function GraphEditor({
                 <button
                   type="button"
                   className={cn("text-left text-2xs text-fail-fg", (i.node_id || i.edge_id) && "hover:underline")}
-                  onClick={() => (i.node_id ? setSel({ node: i.node_id }) : i.edge_id && setSel({ edge: i.edge_id }))}
+                  onClick={() => {
+                    if (i.node_id) {
+                      setSel({ node: i.node_id });
+                      canvasRef.current?.focusNode(i.node_id);
+                    } else if (i.edge_id) {
+                      setSel({ edge: i.edge_id });
+                    }
+                  }}
                 >
                   {i.node_id ? `${label(i.node_id)}：` : i.edge_id ? "连线：" : ""}
                   {i.message}
@@ -754,6 +1069,197 @@ export function GraphEditor({
             ))}
           </ul>
         </section>
+      )}
+
+      {quickAdd && (
+        <div
+          data-editor-popover
+          role="menu"
+          aria-label="快捷添加节点"
+          style={{
+            left: Math.max(8, Math.min(quickAdd.screenX, (typeof window !== "undefined" ? window.innerWidth : 1200) - 216)),
+            top: Math.max(8, Math.min(quickAdd.screenY, (typeof window !== "undefined" ? window.innerHeight : 800) - 300)),
+          }}
+          className="fixed z-50 flex max-h-72 w-52 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-lg"
+        >
+          <div className="border-b border-border-soft bg-inset px-3 py-1.5 text-2xs font-semibold text-muted-foreground">
+            {quickAddSource ? `连接到「${kindName(quickAddSource.config.kind)}」下游` : "在此添加节点"}
+          </div>
+          <div className="flex flex-col gap-0.5 overflow-y-auto p-1.5">
+            {quickAddTypes.map((t) => (
+              <button
+                key={t.kind}
+                type="button"
+                role="menuitem"
+                className="flex h-8 items-center gap-2 rounded-lg px-2 text-left text-xs text-body transition-colors hover:bg-muted"
+                onClick={() => {
+                  const kind = t.kind as NodeKind;
+                  if (quickAdd.sourceId) {
+                    const pos = quickAdd.worldPos ?? placeBranchChild(graphRef.current, quickAdd.sourceId);
+                    createNodeAt(kind, pos, { connectFrom: quickAdd.sourceId, avoidOverlap: false });
+                  } else {
+                    const pos = quickAdd.worldPos ?? canvasRef.current?.getViewportCenter() ?? { x: 248, y: 48 };
+                    createNodeAt(kind, pos, { avoidOverlap: false });
+                  }
+                  setQuickAdd(null);
+                }}
+              >
+                <KindIcon kind={t.kind} className="size-5" />
+                <span className="truncate">{t.name}</span>
+              </button>
+            ))}
+            {quickAddTypes.length === 0 && (
+              <p className="px-2 py-2 text-2xs text-faint">该节点没有可用的下游类型</p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {contextMenu && (
+        <div
+          data-editor-popover
+          role="menu"
+          aria-label="画布快捷菜单"
+          style={{
+            left: Math.max(8, Math.min(contextMenu.clientX, (typeof window !== "undefined" ? window.innerWidth : 1200) - 208)),
+            top: Math.max(8, Math.min(contextMenu.clientY, (typeof window !== "undefined" ? window.innerHeight : 800) - 240)),
+          }}
+          className="fixed z-50 flex w-48 flex-col gap-0.5 rounded-xl border border-border bg-card p-1.5 shadow-lg"
+        >
+          {contextMenu.kind === "node" ? (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted"
+                onClick={() => {
+                  const ids = selectedIds.includes(contextMenu.nodeId) ? selectedIds : [contextMenu.nodeId];
+                  copyNodesToClipboard(ids);
+                  setContextMenu(null);
+                }}
+              >
+                <Copy className="size-3.5 text-muted-foreground" />
+                <span className="flex-1">复制</span>
+                <span className="font-mono text-[10px] text-faint">Ctrl+C</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted"
+                onClick={() => {
+                  const ids = selectedIds.includes(contextMenu.nodeId) ? selectedIds : [contextMenu.nodeId];
+                  duplicateNodes(ids);
+                  setContextMenu(null);
+                }}
+              >
+                <Copy className="size-3.5 text-muted-foreground" />
+                <span className="flex-1">克隆</span>
+                <span className="font-mono text-[10px] text-faint">Ctrl+D</span>
+              </button>
+              <div className="my-0.5 h-px bg-border-soft" />
+              <button
+                type="button"
+                role="menuitem"
+                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted"
+                onClick={() => {
+                  selectDownstreamBranch(contextMenu.nodeId);
+                  setContextMenu(null);
+                }}
+              >
+                <Network className="size-3.5 text-muted-foreground" />
+                <span>选中下游分支</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted"
+                onClick={() => {
+                  cloneDownstreamBranch(contextMenu.nodeId);
+                  setContextMenu(null);
+                }}
+              >
+                <GitBranch className="size-3.5 text-muted-foreground" />
+                <span>克隆为新分支</span>
+              </button>
+              <div className="my-0.5 h-px bg-border-soft" />
+              <button
+                type="button"
+                role="menuitem"
+                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-fail-fg hover:bg-destructive/10"
+                onClick={() => {
+                  const ids = selectedIds.includes(contextMenu.nodeId) ? selectedIds : [contextMenu.nodeId];
+                  update(removeNodes(graphRef.current, ids));
+                  setSel(undefined);
+                  setContextMenu(null);
+                }}
+              >
+                <Trash2 className="size-3.5" />
+                <span className="flex-1">删除</span>
+                <span className="font-mono text-[10px] opacity-70">Del</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted"
+                onClick={() => {
+                  setQuickAdd({
+                    screenX: contextMenu.clientX,
+                    screenY: contextMenu.clientY,
+                    worldPos: { x: contextMenu.worldX, y: contextMenu.worldY },
+                  });
+                  setContextMenu(null);
+                }}
+              >
+                <Plus className="size-3.5 text-muted-foreground" />
+                <span>在此添加节点…</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!clipboardRef.current?.nodes.length}
+                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted disabled:opacity-40"
+                onClick={() => {
+                  pasteClipboard({ x: contextMenu.worldX, y: contextMenu.worldY });
+                  setContextMenu(null);
+                }}
+              >
+                <ClipboardPaste className="size-3.5 text-muted-foreground" />
+                <span className="flex-1">粘贴</span>
+                <span className="font-mono text-[10px] text-faint">Ctrl+V</span>
+              </button>
+              <div className="my-0.5 h-px bg-border-soft" />
+              <button
+                type="button"
+                role="menuitem"
+                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted"
+                onClick={() => {
+                  canvasRef.current?.fit();
+                  setContextMenu(null);
+                }}
+              >
+                <Maximize className="size-3.5 text-muted-foreground" />
+                <span className="flex-1">适应画布</span>
+                <span className="font-mono text-[10px] text-faint">F</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!graph.nodes.length}
+                className="flex h-7 items-center gap-2 rounded-md px-2 text-left text-xs text-body hover:bg-muted disabled:opacity-40"
+                onClick={() => {
+                  handleAutoLayout();
+                  setContextMenu(null);
+                }}
+              >
+                <LayoutGrid className="size-3.5 text-muted-foreground" />
+                <span>自动排版</span>
+              </button>
+            </>
+          )}
+        </div>
       )}
 
       <ConfirmDialog
