@@ -225,8 +225,8 @@ def _make_source_plugin(codes: list[str]) -> type[Plugin]:
             )
 
     class _SourcePlugin(Plugin):
-        plugin_id: ClassVar[str] = "gushi"
-        name: ClassVar[str] = "Gushi"
+        plugin_id: ClassVar[str] = "niulai"
+        name: ClassVar[str] = "Niulai"
         version: ClassVar[str] = "1.0.0"
         framework_version: ClassVar[int] = FRAMEWORK_VERSION
         capabilities: ClassVar[dict[str, int]] = {SOURCES_CAPABILITY_ID: SOURCES_API_VERSION}
@@ -371,7 +371,7 @@ def _create_workflow(http: TestClient, unit_id: str, *, with_sort: bool = True) 
             "x": 1,
             "y": 0,
             "enabled": True,
-            "config": {"kind": "source", "plugin_id": "gushi", "strategy_id": "morning_star"},
+            "config": {"kind": "source", "plugin_id": "niulai", "strategy_id": "morning_star"},
         },
         {
             "node_id": "buy",
@@ -434,7 +434,7 @@ def test_missing_or_failed_market_plugin_starts_workbench_and_rejects_reads_with
             super().__init__(config, context, control=control)
 
     settings = Settings(replace(WorkbenchDatabase.initialize(live), synchronous="OFF"))
-    settings.set_multiple_selection(SOURCES_CAPABILITY_ID, ("gushi",))
+    settings.set_multiple_selection(SOURCES_CAPABILITY_ID, ("niulai",))
     settings.save_plugin_config("xiadan", {"path": str(tmp_path / "xiadan.exe"), "account_id": "test"})
     settings.set_single_selection(TERMINAL_CAPABILITY_ID, "xiadan")
 
@@ -513,7 +513,7 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
     beta_cls = _make_market_plugin("market_beta", price=Decimal("12.25"))
 
     settings = Settings(replace(WorkbenchDatabase.initialize(live), synchronous="OFF"))
-    settings.set_multiple_selection(SOURCES_CAPABILITY_ID, ("gushi",))
+    settings.set_multiple_selection(SOURCES_CAPABILITY_ID, ("niulai",))
     settings.save_plugin_config("xiadan", {"path": str(tmp_path / "xiadan.exe"), "account_id": "test"})
     settings.set_single_selection(TERMINAL_CAPABILITY_ID, "xiadan")
     settings.set_single_selection(MARKET_CAPABILITY_ID, "market_alpha")

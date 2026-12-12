@@ -12,7 +12,7 @@ afterEach(() => {
 
 const GRAPH = {
   nodes: [
-    { node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "gushi", strategy_id: "s" } },
+    { node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
     { node_id: "b", x: 1200, y: 0, enabled: true, config: { kind: "take", count: 2 } },
   ],
   edges: [],
@@ -57,7 +57,7 @@ it("编辑画布允许将节点拖入居中偏移后的上半区，且仅在松�
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
   const onMove = vi.fn();
   const single = {
-    nodes: [{ node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "gushi", strategy_id: "s" } }],
+    nodes: [{ node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } }],
     edges: [],
   } as unknown as Graph;
 
@@ -90,7 +90,7 @@ it("运行与编辑画布点选节点仅在松手后触发选中，按下或拖�
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
   const single = {
-    nodes: [{ node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "gushi", strategy_id: "s" } }],
+    nodes: [{ node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } }],
     edges: [],
   } as unknown as Graph;
 
@@ -154,7 +154,7 @@ it("无限画布支持滚轮缩放、Shift 框选、多选整体拖动、拖线�
 
   const pair = {
     nodes: [
-      { node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "gushi", strategy_id: "s" } },
+      { node_id: "a", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s" } },
       { node_id: "b", x: 240, y: 0, enabled: true, config: { kind: "take", count: 2 } },
     ],
     edges: [{ kind: "data", edge_id: "e1", source_node_id: "a", target_node_id: "b" }],

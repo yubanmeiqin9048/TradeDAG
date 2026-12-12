@@ -41,7 +41,7 @@ def test_initialize_creates_plugin_settings_and_persists_selections(tmp_path: Pa
 @pytest.mark.parametrize(
     "legacy_key,value",
     [
-        ("connections", {"gushi": {"endpoint": "https://example.invalid/", "secret": ""}}),
+        ("connections", {"niulai": {"endpoint": "https://example.invalid/", "secret": ""}}),
         ("terminal", {"plugin_id": "xiadan", "values": {}}),
     ],
 )

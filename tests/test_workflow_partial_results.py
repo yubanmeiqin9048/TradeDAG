@@ -101,7 +101,7 @@ def _prepare(workflow_setup):
     svc, _, sources, _, formulas, *_, clock = workflow_setup
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "gushi", "s", clock.now().date(), "ready", (SEC, BAD), clock.now(), snapshot_id="source-snapshot"
+        "niulai", "s", clock.now().date(), "ready", (SEC, BAD), clock.now(), snapshot_id="source-snapshot"
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)

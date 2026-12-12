@@ -40,7 +40,7 @@ def _sample_graph(entry_id: str = "entry-a") -> Graph:
     return Graph(
         nodes=(
             Node(entry_id, 0, 0, True, TriggerNode("trigger", "早盘入口", ManualSchedule("manual"))),
-            Node("src", 10, 0, True, SourceNode("source", "gushi", "a")),
+            Node("src", 10, 0, True, SourceNode("source", "niulai", "a")),
         ),
         edges=(Edge("e1", entry_id, "src", "start"),),
     )
@@ -118,11 +118,11 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
             rejected_total=1,
             skipped_total=1,
         )
-        m_ok = Member(Security("SH", "600000"), ("gushi/a",), {}, (True,), None, None, None, None, name="浦发银行")
-        m_rej = Member(Security("SZ", "000001"), ("gushi/a",), {}, (False,), None, None, None, None, name="平安银行")
+        m_ok = Member(Security("SH", "600000"), ("niulai/a",), {}, (True,), None, None, None, None, name="浦发银行")
+        m_rej = Member(Security("SZ", "000001"), ("niulai/a",), {}, (False,), None, None, None, None, name="平安银行")
         m_skip = Member(
             Security("SZ", "000002"),
-            ("gushi/a",),
+            ("niulai/a",),
             {},
             (),
             None,
@@ -203,7 +203,7 @@ def test_save_deleting_entry_rolls_back_atomically_when_execution_invalidation_f
     wid = w.workflow_id
     e1 = Node("e1", 0, 0, True, TriggerNode("trigger", "入口甲", ManualSchedule("manual")))
     e2 = Node("e2", 0, 0, True, TriggerNode("trigger", "入口乙", DailySchedule("daily", "10:00:00")))
-    src = Node("src", 10, 0, True, SourceNode("source", "gushi", "a"))
+    src = Node("src", 10, 0, True, SourceNode("source", "niulai", "a"))
     first = svc.save(
         wid, w.revision_id, Graph((e1, e2, src), (Edge("s1", "e1", "src", "start"), Edge("s2", "e2", "src", "start")))
     )
@@ -255,7 +255,7 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
     start = datetime(2026, 11, 20, 9, 30, 0, tzinfo=BEIJING)
     due = start + timedelta(seconds=5)
     clock.now.return_value = start
-    sources.strategies.return_value = (Strategy("gushi", "a", "a"),)
+    sources.strategies.return_value = (Strategy("niulai", "a", "a"),)
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
         p, s, d, "ready", (), clock.now(), deadline, snapshot_id="src-snap"
     )
@@ -292,8 +292,8 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
         schedule = DailySchedule("daily", due.strftime("%H:%M:%S"))
         bad_entry = Node("bad_entry", 0, 0, True, TriggerNode("trigger", "失败入口", schedule))
         good_entry = Node("good_entry", 0, 0, True, TriggerNode("trigger", "正常入口", schedule))
-        src_bad = Node("src_bad", 10, 0, True, SourceNode("source", "gushi", "a"))
-        src_good = Node("src_good", 10, 10, True, SourceNode("source", "gushi", "a"))
+        src_bad = Node("src_bad", 10, 0, True, SourceNode("source", "niulai", "a"))
+        src_good = Node("src_good", 10, 10, True, SourceNode("source", "niulai", "a"))
         flt_bad = Node(
             "flt_bad",
             20,

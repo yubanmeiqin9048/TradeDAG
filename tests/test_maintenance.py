@@ -25,8 +25,8 @@ def test_legacy_connections_and_terminal_config_endpoints_are_gone(tmp_path: Pat
     ):
         assert http.get("connections").status_code == 404
         assert http.put("connections/eltdx", json={"endpoint": ""}).status_code in (404, 405)
-        assert http.put("connections/gushi/credential", json={"secret": "private-input"}).status_code in (404, 405)
-        assert http.delete("connections/gushi/credential").status_code in (404, 405)
+        assert http.put("connections/niulai/credential", json={"secret": "private-input"}).status_code in (404, 405)
+        assert http.delete("connections/niulai/credential").status_code in (404, 405)
         assert http.put("terminal", json={"plugin_id": "xiadan", "values": {}}).status_code == 405
         status = next(row for row in http.get("status").json() if row["service"] == "market")
         assert status["state"] == "limited" and status["plugin_state"] == "unselected"

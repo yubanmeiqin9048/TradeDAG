@@ -220,10 +220,10 @@ def test_full_domain_persistence_lifecycle_empty_init_reopen_backup_and_restore(
         assert s.call("GET", "workflows")["total"] == 0
         s.call(
             "PUT",
-            "plugins/gushi/config",
+            "plugins/niulai/config",
             {"values": {"endpoint": "https://www.gushi.in/quant_api/v1/", "token": "offline"}},
         )
-        s.call("PUT", "plugins/capabilities/sources", {"plugin_ids": ["gushi"]})
+        s.call("PUT", "plugins/capabilities/sources", {"plugin_ids": ["niulai"]})
         s.call(
             "PUT",
             "plugins/xiadan/config",

@@ -233,8 +233,8 @@ class Scene:
                 return scene_ref.source(strategy_id, trading_date, deadline, observed)
 
         class SceneSourcesPlugin(Plugin):
-            plugin_id = "gushi"
-            name = "Gushi"
+            plugin_id = "niulai"
+            name = "Niulai"
             version = "1.0.0"
             framework_version = FRAMEWORK_VERSION
             capabilities: ClassVar[dict[str, int]] = {SOURCES_CAPABILITY_ID: SOURCES_API_VERSION}
@@ -268,8 +268,8 @@ class Scene:
         self.pending = set()
         self.requests = []
         settings = Settings(replace(WorkbenchDatabase.initialize(path), synchronous="OFF"))
-        settings.set_multiple_selection("sources", ("gushi",))
-        settings.save_plugin_config("gushi", {"endpoint": "https://www.gushi.in/quant_api/v1/", "token": "offline"})
+        settings.set_multiple_selection("sources", ("niulai",))
+        settings.save_plugin_config("niulai", {"endpoint": "https://www.gushi.in/quant_api/v1/", "token": "offline"})
         settings.save_plugin_config("xiadan", {"path": str(path.parent / "xiadan.exe"), "account_id": "test"})
         settings.set_single_selection("terminal", "xiadan")
         settings.save_plugin_config("offline_market", {})
@@ -448,7 +448,7 @@ class Scene:
         }
 
 
-def source(key, plugin_id="gushi"):
+def source(key, plugin_id="niulai"):
     return {"kind": "source", "plugin_id": plugin_id, "strategy_id": key}
 
 
@@ -1057,7 +1057,7 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
         states = {v["node_id"]: v for v in s.call("GET", f"runs/{rid}/results")["items"]}
         ranked = s.call("GET", "results/" + states["sort"]["result_id"] + "/members")["items"]
         assert [(v["subject"]["code"], v["rank"], v["score"]) for v in ranked] == [("000002", 1, 11), ("000001", 2, 10)]
-        assert set(ranked[0]["source_ids"]) == {"gushi/auction_long", "gushi/morning_star"}
+        assert set(ranked[0]["source_ids"]) == {"niulai/auction_long", "niulai/morning_star"}
         (batch,) = s.call("GET", f"batches?run_id={rid}")["items"]
         (plan,) = s.call("GET", "plans?batch_id=" + batch["batch_id"])["items"]
         assert plan["main_node_id"] == "manual" and len(plan["intent_ids"]) == 2

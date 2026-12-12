@@ -39,11 +39,11 @@ const RUN: Run = {
 const CATALOG: NodeCatalog = {
   strategies: [
     {
-      plugin_id: "gushi",
-      plugin_name: "Gushi",
+      plugin_id: "niulai",
+      plugin_name: "Niulai",
       available: true,
       reason: null,
-      strategies: [{ plugin_id: "gushi", strategy_id: "auction_long", name: "竞价长龙" }],
+      strategies: [{ plugin_id: "niulai", strategy_id: "auction_long", name: "竞价长龙" }],
     },
   ],
   units: [
@@ -141,7 +141,7 @@ function historyPage() {
     x: 280,
     y: 40,
     enabled: true,
-    config: { kind: "source", plugin_id: "gushi", strategy_id: "auction_long" },
+    config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" },
   };
   const entry = (id: string, name: string, y: number): GraphNode => ({
     node_id: id, x: 16, y, enabled: true,
@@ -564,7 +564,7 @@ const RULE: Plan["rule"] = {
 
 it("轮次详情按实际截止显示来源超时原因和本轮固定期限", async () => {
   const node: GraphNode = {
-    node_id: "source", x: 0, y: 0, enabled: true, config: {kind: "source", plugin_id: "gushi", strategy_id: "auction_long"},
+    node_id: "source", x: 0, y: 0, enabled: true, config: {kind: "source", plugin_id: "niulai", strategy_id: "auction_long"},
   };
   const run: Run = {...RUN, status: "failed", run_seconds: 180, result_seconds: 41, plan_seconds: 19,
     started_at: "2026-11-29T01:29:00Z", deadline: "2026-11-29T01:32:00Z", node_ids: [node.node_id]};
@@ -700,7 +700,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
 
 it("从画布连接一个新入口，保存后手动运行并查看归属", async () => {
   const wf = {workflow_id:"graph", name:"同图检查", revision_id:"r1", paused:false, authorized:false, archived:false};
-  const source: GraphNode = {node_id:"src", x:280, y:40, enabled:true, config:{kind:"source",plugin_id:"gushi",strategy_id:"auction_long"}};
+  const source: GraphNode = {node_id:"src", x:280, y:40, enabled:true, config:{kind:"source",plugin_id:"niulai",strategy_id:"auction_long"}};
   const page = <T,>(items: T[]) => ({items,total:items.length,refreshed_at:NOW});
   let rev: Awaited<ReturnType<typeof api.revision>> = {workflow_id:wf.workflow_id,revision_id:"r1",graph:{nodes:[source],edges:[]}};
   let control: EntryOverview[] = [];
@@ -771,7 +771,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   expect(screen.getByRole("button",{name:"保存为新修订"})).toBeDisabled();
   const port=screen.getByLabelText("拖到来源或持仓建立启动连线");
   fireEvent.pointerDown(port);
-  fireEvent.pointerUp(screen.getByText("Gushi · 竞价长龙",{exact:true}));
+  fireEvent.pointerUp(screen.getByText("Niulai · 竞价长龙",{exact:true}));
   const confirm = vi.spyOn(window, "confirm");
   fireEvent.click(screen.getByRole("button",{name:"保存为新修订"}));
   expect(await screen.findByText(/后端：来源策略不在目录中/)).toBeInTheDocument();
@@ -824,7 +824,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
 it("复制入口并删除原入口时，在同一次保存前说明两者的运行影响", async () => {
   const wf = { workflow_id: "w", name: "盘中", revision_id: "r", paused: false, authorized: true, archived: false };
   const source: GraphNode = { node_id: "src", x: 240, y: 0, enabled: true,
-    config: { kind: "source", plugin_id: "gushi", strategy_id: "auction_long" } };
+    config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } };
   const entry: GraphNode = { node_id: "original", x: 0, y: 0, enabled: true,
     config: { kind: "trigger", name: "观察", schedule: { mode: "manual" }, run_seconds: 300, result_seconds: 60, plan_seconds: 60 } };
   const edge = { edge_id: "start", kind: "start" as const, source_node_id: "original", target_node_id: "src" };
@@ -932,7 +932,7 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
 
 it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动容器 top-0 吸顶不压住首行", async () => {
   const nodes: GraphNode[] = [
-    { node_id: "n-source", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "gushi", strategy_id: "auction_long" } },
+    { node_id: "n-source", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
     { ...FILTER_NODE, node_id: "n-filter-1" },
     { ...SORT_NODE, node_id: "n-sort" },
     { node_id: "n-take", x: 200, y: 0, enabled: true, config: { kind: "take", count: 2 } },

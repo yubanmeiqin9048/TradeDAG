@@ -12,7 +12,7 @@ from storage.database import WorkbenchDatabase
 from tests.test_workflow_service import _entry_graph, _finished, _ready
 
 
-def _node(key, strategy, plugin_id="gushi"):
+def _node(key, strategy, plugin_id="niulai"):
     return Node(key, 0, 0, True, SourceNode("source", plugin_id, strategy))
 
 
@@ -266,7 +266,7 @@ def _batched_source_service(clock, db, calls, members_per_call):
         clock,
         db,
         _FakeBatchedReader(),
-        plugin_id="gushi",
+        plugin_id="niulai",
         plugin_name="替身来源",
         context="ctx-lifecycle",
     )

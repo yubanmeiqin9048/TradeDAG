@@ -319,7 +319,7 @@ def _seed_authorized_run(
     graph = Graph(
         nodes=(
             Node(entry_id, 0, 0, True, trigger),
-            Node("src", 10, 0, True, SourceNode("source", "gushi", "s1")),
+            Node("src", 10, 0, True, SourceNode("source", "niulai", "s1")),
         ),
         edges=(Edge("e1", entry_id, "src", "start"),),
     )

@@ -145,7 +145,7 @@ def _filters():
         "filter", (FormulaCondition(USE, {name: Comparison("ge", 0, None) for name in USE.outputs}, "all"),), "all"
     )
     return Graph(
-        (_n("src", SourceNode("source", "gushi", "s")), _n("first", config), _n("again", config)),
+        (_n("src", SourceNode("source", "niulai", "s")), _n("first", config), _n("again", config)),
         (Edge("a", "src", "first", "data"), Edge("b", "first", "again", "data")),
     )
 
@@ -173,7 +173,7 @@ def test_member_failure_continues_and_records_evidence(workflow_setup, code):
     bad = Security("SZ", "000001")
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "gushi", "s", clock.now().date(), "ready", (SEC, bad), clock.now(), snapshot_id="source-snapshot"
+        "niulai", "s", clock.now().date(), "ready", (SEC, bad), clock.now(), snapshot_id="source-snapshot"
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
@@ -208,7 +208,7 @@ def test_all_members_incomputable_blocks_downstream(workflow_setup):
     svc, _, sources, _, formulas, *_, clock = workflow_setup
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "gushi", "s", clock.now().date(), "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
+        "niulai", "s", clock.now().date(), "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
@@ -394,7 +394,7 @@ def test_multi_output_condition_combines_before_other_conditions(workflow_setup,
         outer,
     )
     graph = Graph(
-        (_n("src", SourceNode("source", "gushi", "s")), _n("filter", config)), (Edge("e", "src", "filter", "data"),)
+        (_n("src", SourceNode("source", "niulai", "s")), _n("filter", config)), (Edge("e", "src", "filter", "data"),)
     )
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
         p, s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
@@ -446,7 +446,7 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
         "all",
     )
     graph = Graph(
-        (_n("src", SourceNode("source", "gushi", "s")), _n("first", config), _n("again", config)),
+        (_n("src", SourceNode("source", "niulai", "s")), _n("first", config), _n("again", config)),
         (Edge("a", "src", "first", "data"), Edge("b", "first", "again", "data")),
     )
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(

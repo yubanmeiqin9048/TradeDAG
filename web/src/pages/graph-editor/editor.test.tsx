@@ -48,7 +48,7 @@ const REV: Revision = {
         x: 80,
         y: 80,
         enabled: true,
-        config: { kind: "source", plugin_id: "gushi", strategy_id: "s1" },
+        config: { kind: "source", plugin_id: "niulai", strategy_id: "s1" },
       },
     ],
     edges: [{ kind: "start", edge_id: "e-1", source_node_id: "n-trg", target_node_id: "n-src" }],
@@ -123,7 +123,7 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
     revision_id: "rev-1",
     graph: {
       nodes: [
-        { node_id: "n-src", x: 100, y: 100, enabled: true, config: { kind: "source", plugin_id: "gushi", strategy_id: "s1" } },
+        { node_id: "n-src", x: 100, y: 100, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s1" } },
         { node_id: "n-flt", x: 320, y: 100, enabled: true, config: { kind: "filter", combine: "all", conditions: [] } },
         { node_id: "n-take", x: 540, y: 100, enabled: true, config: { kind: "take", count: 2 } },
       ],

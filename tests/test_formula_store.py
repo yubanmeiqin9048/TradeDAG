@@ -433,7 +433,7 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
         create_autospec(t, instance=True) for t in (Sources, MarketData, Ledger, Execution, Clock)
     )
     clock.now.return_value = datetime(2026, 11, 20, 9, 30, tzinfo=timezone(timedelta(hours=8)))
-    sources.strategies.return_value = (Strategy("gushi", "s1", "策略1"),)
+    sources.strategies.return_value = (Strategy("niulai", "s1", "策略1"),)
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
         p, s, d, "ready", (), clock.now(), deadline, snapshot_id="src-1"
     )
@@ -476,7 +476,7 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
         graph = Graph(
             nodes=(
                 Node("t1", 0.0, 0.0, True, TriggerNode("trigger", "早盘入口", ManualSchedule("manual"))),
-                Node("s1", 10.0, 0.0, True, SourceNode("source", "gushi", "s1")),
+                Node("s1", 10.0, 0.0, True, SourceNode("source", "niulai", "s1")),
                 Node(
                     "sort1",
                     20.0,

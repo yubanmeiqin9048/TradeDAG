@@ -125,15 +125,15 @@ describe("能力插件选择状态与提交组装", () => {
 
   it("多选能力支持增量勾选、取消勾选、去重与显式清空为空列表", () => {
     let selected: string[] = [];
-    selected = toggleMultipleCapability(selected, "gushi", true);
-    expect(selected).toEqual(["gushi"]);
-    selected = toggleMultipleCapability(selected, "gushi", true);
-    expect(selected).toEqual(["gushi"]);
+    selected = toggleMultipleCapability(selected, "niulai", true);
+    expect(selected).toEqual(["niulai"]);
+    selected = toggleMultipleCapability(selected, "niulai", true);
+    expect(selected).toEqual(["niulai"]);
     selected = toggleMultipleCapability(selected, "alt_source", true);
-    expect(selected).toEqual(["gushi", "alt_source"]);
-    expect(buildCapabilitySelectionBody("multiple", selected)).toEqual({ plugin_ids: ["gushi", "alt_source"] });
+    expect(selected).toEqual(["niulai", "alt_source"]);
+    expect(buildCapabilitySelectionBody("multiple", selected)).toEqual({ plugin_ids: ["niulai", "alt_source"] });
 
-    selected = toggleMultipleCapability(selected, "gushi", false);
+    selected = toggleMultipleCapability(selected, "niulai", false);
     expect(selected).toEqual(["alt_source"]);
 
     selected = toggleMultipleCapability(selected, "alt_source", false);
@@ -176,12 +176,12 @@ describe("能力插件选择状态与提交组装", () => {
   });
 
   it("仅忽略全空白 ID，保留带前导空格的已选插件", () => {
-    const pluginId = " gushi";
+    const pluginId = " niulai";
     expect(buildCapabilitySelectionBody("single", selectSingleCapability(pluginId))).toEqual({ plugin_id: pluginId });
-    const selected = toggleMultipleCapability(["gushi"], pluginId, true);
-    expect(buildCapabilitySelectionBody("multiple", [...selected, " ", pluginId])).toEqual({ plugin_ids: ["gushi", pluginId] });
-    expect(isCapabilitySelectionDirty(["gushi"], [pluginId], "multiple")).toBe(true);
-    expect(toggleMultipleCapability(selected, "gushi", false)).toEqual([pluginId]);
+    const selected = toggleMultipleCapability(["niulai"], pluginId, true);
+    expect(buildCapabilitySelectionBody("multiple", [...selected, " ", pluginId])).toEqual({ plugin_ids: ["niulai", pluginId] });
+    expect(isCapabilitySelectionDirty(["niulai"], [pluginId], "multiple")).toBe(true);
+    expect(toggleMultipleCapability(selected, "niulai", false)).toEqual([pluginId]);
   });
 
   it("按能力筛出可选插件时排除框架不兼容、加载失败与单项能力不兼容插件", () => {
@@ -270,11 +270,11 @@ describe("插件与能力状态文案及汇总辅助", () => {
 
   it("格式化能力选择摘要时明确区分空选择与已选插件名", () => {
     const names = new Map([
-      ["gushi", "Gushi 选股"],
+      ["niulai", "Niulai 选股"],
       ["alt", "备用来源"],
     ]);
     expect(formatSelectionSummary([], names)).toBe("未选择");
-    expect(formatSelectionSummary(["gushi", "missing_id"], names)).toBe("Gushi 选股、missing_id");
+    expect(formatSelectionSummary(["niulai", "missing_id"], names)).toBe("Niulai 选股、missing_id");
   });
 
   it("服务状态汇总区分插件启动状态与外部读取可达性", () => {

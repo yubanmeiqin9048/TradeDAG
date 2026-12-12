@@ -30,7 +30,7 @@ def _build_workflow_setup(
     )
     clock.now.return_value = datetime(2026, 11, 20, 9, 27, tzinfo=timezone(timedelta(hours=8)))
     sources.strategies.return_value = tuple(
-        Strategy("gushi", k, k) for k in ["first", "a", "b", "s", "wait", "once", "late", "fast", "slow", "observer"]
+        Strategy("niulai", k, k) for k in ["first", "a", "b", "s", "wait", "once", "late", "fast", "slow", "observer"]
     )
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
         p, s, d, "ready", (), clock.now(), deadline, snapshot_id=f"source-{p}-{s}"
