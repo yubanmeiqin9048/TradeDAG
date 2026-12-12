@@ -1,10 +1,83 @@
 # TradeDAG
 
-本机 A 股交易工作台（Windows 单账户）。按[工作台规格 #116](https://github.com/yubanmeiqin9048/TradeDAG/issues/116)，从外部策略候选或交易单元持仓出发，保存工作流、观察轮次和公式快照，再核对固定计划、原单、逐笔成交和预占。**空本地库不代表空账户；新图没有提交授权。**
+以有向无环图（DAG）编排选股、通达信因子计算与买卖策略，在外部选股来源与券商终端之间提供可追溯的计划、原单与交易单元账本管理。
 
-## 安装与启动
+`Windows` · `Python 3.12+` · `FastAPI + React` · `100% 本机回环离线运行`
 
-Windows、Python 3.12 或更新版本。在源码根目录的 PowerShell 中运行：
+[核心特性](#核心特性) · [架构概览](#架构概览) · [快速开始](#快速开始) · [插件机制](#插件机制) · [文档导航](#文档导航) · [本地开发](#本地开发)
+
+---
+
+> **定位与安全边界**
+>
+> TradeDAG 既不是行情软件，也不是券商下单终端，而是位于外部选股来源与券商终端之间的**可追溯执行台**。
+>
+> - **空本地库不代表空账户**：本地账本基于终端核对基准、已确认成交与原单预占推算，不把未知当作零。
+> - **默认保守授权**：新建或复制的触发入口默认暂停且禁止提交；工作台重启后所有入口自动恢复禁止提交。
+> - **未知即未知**：发送超时不重发，撤单回显不释放预占，结果未知（`commit_unknown`）按原单身份持续核对。
+
+## 核心特性
+
+- **DAG 策略编排与调度**：以触发入口驱动外部选股来源、持仓、集合、过滤、排序、截取与买卖节点；支持交易日指定时刻或窗口内固定间隔调度（北京时间对齐）、修订影响预览及历史轮次快照回放。
+- **通达信公式库**：内置 23 份基础筛选、行情技术、形态信号与持仓条件公式，支持自定义编辑、语法速查、多输出试算（不保存、不下单）与引用核查。
+- **全链路可追溯执行**：每笔交易保持稳定身份链（`工作流 → 修订 → 轮次 → 节点结果 → 意图 → 批次 → 固定计划 → 原单 → 成交／证据`），支持节点级人工确认或自动提交。
+- **独立交易单元账本**：按资金分配规则与持股名额隔离多个交易单元，相同证券跨单元不合并；区分本地推算决策口径与终端实测基准，支持外部人工成交归属与未分配资产核对。
+- **统一源码目录插件框架**：终端接入（`terminal`）、选股来源（`sources`）与行情来源（`market`）全部解耦为独立源码插件，单插件异常隔离，零插件亦可启动工作台。
+- **本机优先与防误操作**：仅监听 `127.0.0.1`，所有前端资源自托管、零外网依赖；写操作强制校验同源 `Origin`，交易命令强制 `Idempotency-Key` 幂等，插件敏感凭据只写不读。
+
+## 架构概览
+
+```text
+                    +-------------------------------------------------------+
+                    |              Web 工作台 (127.0.0.1:8765)              |
+                    |     盘中执行  |  策略编排  |  账户账本  |  设置       |
+                    +---------------------------+---------------------------+
+                                                | HTTP (/api/workbench) + SSE
+                    +---------------------------v---------------------------+
+                    |               TradeDAG 核心宿主 (Python)              |
+                    |  management   scheduler   execution_rules   factors   |
+                    |  portfolio    account     market            storage   |
+                    +---------------------------+---------------------------+
+                                                | app.plugin_api (v1)
+                       +------------------------+------------------------+
+                       |                        |                        |
+             +---------v---------+    +---------v---------+    +---------v---------+
+             | plugins/<id>/     |    | plugins/<id>/     |    | plugins/<id>/     |
+             | terminal (v8)     |    | sources (v1)      |    | market (v1)       |
+             +-------------------+    +-------------------+    +-------------------+
+```
+
+<details>
+<summary>目录结构说明</summary>
+
+| 目录 / 文件 | 职责 |
+| --- | --- |
+| `main.py` / `start-tradedag.cmd` | Windows 正式启动入口与脚本 |
+| `app/` | 宿主生命周期装配、通用插件加载框架与 `app.plugin_api` 公开契约 |
+| `contracts/` | 跨模块共享领域模型、数值与错误定义 |
+| `factors/` | 通达信公式解析、试算引擎与 23 份内置公式定义 |
+| `scheduler/` | DAG 工作流编译、触发入口调度与轮次执行 |
+| `execution_rules/` | 交易意图、批次、固定计划、原单状态机与冲突裁决 |
+| `portfolio/` | 交易单元、持股名额、费率规则与持仓批次账本 |
+| `account/` | 账户核对、双口径资源推算与外部人工成交归属 |
+| `market/` | 行情与选股来源共享观测服务 |
+| `storage/` | SQLite + JSON 配对存储、显式短事务与本机备份恢复 |
+| `management/` | FastAPI 路由、请求校验、OpenAPI 导出与 SSE 变更通知 |
+| `web/` | React + TypeScript + Tailwind CSS 前端源码与 `web/static` 产物 |
+| `plugins/` | 本地安装的外部插件目录（`.gitignore` 忽略，宿主零内置依赖） |
+
+</details>
+
+## 快速开始
+
+### 环境要求
+
+- Windows，Python **3.12** 或更新版本
+- 仓库已内置 `web/static` 静态构建产物，日常运行**无需**安装 Node.js
+
+### 安装与启动
+
+在源码根目录的 PowerShell 中执行：
 
 ```powershell
 py -3 -m venv .venv
@@ -12,54 +85,70 @@ py -3 -m venv .venv
 .\start-tradedag.cmd
 ```
 
-只启动工作台不需要安装任何外部插件。需要接入交易终端、选股来源或行情来源时，先按[通用插件安装与开发指南](docs/plugin-development.md#安装更新与离线检查)准备本机 `plugins/<plugin_id>/` 插件源码和依赖，再启动工作台。
+启动后在浏览器打开 <http://127.0.0.1:8765>。
 
-在浏览器中打开 <http://127.0.0.1:8765>。默认数据目录是 `%USERPROFILE%\.config\tradedag`。启动脚本固定使用源码根目录的 `.venv`。如果程序目录被 Windows 标为低完整性，项目虚拟环境无法写入用户数据目录，可用其他位置虚拟环境的 `python.exe main.py` 按同一入口启动。
+- 默认数据目录为 `%USERPROFILE%\.config\tradedag`，可用 `--data-dir` 与 `--port` 指定自定义路径和本机回环端口：
+  ```powershell
+  .\start-tradedag.cmd --data-dir (Join-Path $PWD 'config') --port 8765
+  ```
+- 退出请使用 `Ctrl+C` 并等待进程正常结束，切勿手动删除目录同级的 `.workbench.lock` 锁文件。
+- 完整的盘前配置、工作流编排、提交核对与并行人工交易说明见 **[使用指南](docs/user-guide.md)**。
 
-可用 `--data-dir` 指定本机数据目录，用 `--port` 选择未占用的回环监听端口。已有 `web/static` 产物，无需启动 Node。调试或使用其他虚拟环境时，可用其 `python.exe main.py` 进入同一正式入口。退出使用 `Ctrl+C`，等待进程结束。不要删除目录同级的 `.目录名.workbench.lock`，锁随进程退出释放。
+## 插件机制
 
-首次从空目录启动时会创建配对的 `workbench.json` 和 `workbench.sqlite3`，重启时继续使用这一对文件。已有数据可用 `--data-dir` 指定原目录，例如 PowerShell 命令 `.\start-tradedag.cmd --data-dir (Join-Path $PWD 'config')`。入口工作流使用新的数据库格式。打开旧整图数据库或其备份会报格式错误并保留原文件。需要试用新版时，用 `--data-dir` 指向另一个空目录。恢复当前格式的备份时，选择独立的空目录；完成后可用同一启动命令指定该目录。
+TradeDAG 通过 `app.plugin_api` 统一发现并管理 `plugins/<plugin_id>/` 目录下的外部插件。本仓库不内置也不绑定任何外部接入实现；未安装任何插件时工作台仍可正常启动，对应能力如实显示为“未选择／不可用”。
 
-## 从设置到核对
+| 能力 ID | 能力名称 | 接口主版本 | 选择策略 | 契约子包 |
+| --- | --- | --- | --- | --- |
+| `terminal` | 终端接入 | `8` | 单选 | `app.plugin_api.terminal` |
+| `sources` | 选股来源 | `1` | 多选 | `app.plugin_api.sources` |
+| `market` | 行情来源 | `1` | 单选 | `app.plugin_api.market` |
 
-1. **插件与终端运行**：在左侧导航的 **插件** 页面查看已发现插件及其状态，按插件编辑一份共享配置表单（敏感项如令牌只写不读，留空保留原值，清空须显式操作），并为 **终端接入**（单选）、**选股来源**（多选）、**行情来源**（单选）选用插件。保存配置、切换选择或更新插件代码后重启工作台生效。人工启动并登录终端后，在 **系统** 页面的“交易终端运行”区点击 **连接／重新连接**（可先开工作台再登录终端，无需再次重启）。连接成功继续核对未决原单，不补发未知操作。状态栏与系统页服务体检按能力区分插件启动状态与外部可达证据；终端连接按钮才主动核验账户。
-2. **交易单元**：读取真实账户证据后，先设账户费用规则（未设不当作零），再创建单元、选择名额和资金分配规则。现金与持仓批次从未分配资产预览并确认归属。相同证券的不同单元不合并，不把其他单元的现金或可卖量当作本单元的资产。
-3. **公式与工作流**：公式库初始化时从 `factors/builtin_formulas.py` 写入 5 个基础筛选、13 个行情技术、2 个形态信号、3 个持仓条件公式，共 23 份内置定义，可试算或复制为自定义公式。因子规则全部使用通达信公式，已有库打开时不自动重写定义。试算不保存、不下单。在画布中添加触发入口，用启动连线连接来源或持仓，再以数据连线连接集合、过滤、排序、截取和买卖节点。汇合所需的全部输入须由同一入口覆盖。保存时核对受影响入口；活动轮次保留接纳时的修订和公式快照。
-4. **运行**：新入口默认暂停，恢复后可立即运行，也可设置交易日指定时刻或窗口内固定间隔。按北京时间对齐每个窗口的起点，忙时跳过，错过的触发不补跑。各入口分别设置最长轮次、实时结果和计划有效期，默认依次为 300、60、60 秒。入口总览查看下一次触发和当前轮次，选择历史轮次可查看当时的画布和结果。
-5. **提交与计划**：每个入口独立决定是否允许新轮提交。顶栏可一次允许或禁止当前所有入口，不另设整图授权。新建或复制的入口默认禁止提交。禁止提交不会停止计算，但会使该范围内未发送的计划失效；重新允许只对新轮生效。暂停入口还会中断该入口的活动轮次。交易节点仍可选择人工确认或自动提交；待确认计划不预占资源，发送前重新核验。遇到重复或反向意图，可从跳过原因查看已有计划或未决原单。
-6. **执行与账本**：人工确认针对一张有效的固定计划，也可取消单张未发送计划。已生成原单时，按原单身份核对或申请撤单。发送超时后继续核对，撤单回显和缺失成交明细均保留相应预占。重启后旧轮中断、未发送计划失效，所有入口恢复为禁止提交，可按整图或单入口重新允许。
-
-## 外部插件
-
-终端接入（`terminal`）、选股来源（`sources`）和行情来源（`market`）全部采用统一源码目录插件机制：各外部插件作为独立仓库维护，安装时放入工作台根目录的 `plugins/<plugin_id>/`，工作台启动时统一发现并校验。本仓库忽略 `/plugins/` 且不内置任何外部实现；未安装任何插件时也能正常启动，对应能力显示为“未选择/不可用”。安装、离线检查（`python -m app.plugin_api check`）与开发规范见[通用插件安装与开发指南](docs/plugin-development.md)和 [ADR-0012](docs/adr/0012-generic-plugin-framework.md)。
-
-插件与工作台在同一进程运行；每个被选中的插件只构造一次实例、启动一次并在排空全部能力包装后关闭一次。单个插件导入或启动失败只影响其自身能力，不阻塞工作台或其他插件；终端插件缺失或失败时仅限制终端功能，保留未决委托和预占。各插件的外部协议细节、依赖和现场限制以对应 `plugins/<plugin_id>/README.md` 为准。
-
-## API 与开发
-
-正式路径前缀 `/api/workbench`。接入步骤和决策索引见[接口使用说明](docs/api-contract.md)；`python -m management.api` 输出当前 OpenAPI 合同。通用插件管理接口为 `GET /plugins`、`PUT /plugins/capabilities/{capability_id}`、`GET/PUT /plugins/{plugin_id}/config`、`DELETE /plugins/{plugin_id}/secrets/{field_key}`；终端运行状态与重连接口为 `GET /terminal`、`POST /terminal/connect`。写操作需同源 `Origin`；交易命令（确认/取消计划、查询/撤销原单、补录证据）和手动触发另需非空 `Idempotency-Key`，失败直接返回 `Problem`。
+安装外部插件源码到 `plugins/<plugin_id>/` 后，可在启动前执行离线契约检查：
 
 ```powershell
+.\.venv\Scripts\python.exe -m pip install plugins\<plugin_id>
+.\.venv\Scripts\python.exe -m app.plugin_api check plugins\<plugin_id>
+```
+
+单个插件导入或启动失败仅隔离该插件自身，不阻塞宿主或其他插件；终端插件不可用时保留未决委托与预占。完整的安装、生命周期与能力接口规范见 **[通用插件安装与开发指南](docs/plugin-development.md)**，最小离线示例见 [终端接入](examples/terminal_plugins/demo/__init__.py)、[选股来源](examples/source_plugins/demo/__init__.py) 与 [行情来源](examples/market_plugins/demo/__init__.py)。
+
+## 文档导航
+
+| 文档 | 内容 |
+| --- | --- |
+| [使用指南](docs/user-guide.md) | 启动选项、数据目录与备份、从插件配置到原单核对的完整操作、账户采集与并行人工交易 |
+| [通用插件安装与开发指南](docs/plugin-development.md) | 插件安装、离线检查、生命周期、发送许可事务边界与三类能力契约 |
+| [工作台接口使用](docs/api-contract.md) | `/api/workbench` 调用规范、幂等键策略、SSE 变更通知与公式写法迁移 |
+| [领域术语表](GLOSSARY.md) | 交易单元、固定计划、原单、预占、结果未知等核心概念定义 |
+| [架构决策记录（ADR）](docs/adr/) | 终端解耦、事务边界、触发入口、按需采集、通用插件框架与集中存储等关键决策 |
+
+## 本地开发
+
+后端 API 前缀为 `/api/workbench`，执行 `.\.venv\Scripts\python.exe -m management.api` 可直接输出当前 OpenAPI JSON 合同。
+
+### 安装开发依赖与运行检查
+
+```powershell
+# 后端依赖、静态检查与测试
 .\.venv\Scripts\python.exe -m pip install -e '.[dev]'
-$targets = 'app contracts execution_rules factors management market portfolio scheduler storage web/__init__.py main.py tests'.Split(' ')
+$targets = 'account app contracts execution_rules factors management market portfolio scheduler storage web/__init__.py main.py tests'.Split(' ')
 .\.venv\Scripts\ruff.exe check @targets
 .\.venv\Scripts\ruff.exe format --check @targets
 .\.venv\Scripts\ty.exe check --python .\.venv\Scripts\python.exe @targets
 .\.venv\Scripts\python.exe -m pytest -q
+
+# 前端依赖、类型检查、测试与构建（同步更新 web/static）
 npm --prefix web ci
 npm --prefix web run check
 npm --prefix web test
 npm --prefix web run build
 ```
 
-外部插件在各自独立仓库中另行运行协议/驱动测试、Ruff 和类型检查，参见对应插件 README。工作台的离线测试只使用内存替身插件，CI 无需检出任何外部插件或安装外部驱动。
+修改后端 HTTP 接口后，运行 `npm --prefix web run contract` 同步刷新 `web/openapi.json` 与 `web/src/api/schema.ts`。
 
-[三条离线主线](tests/test_trading_journeys.py)通过 API 驱动真实业务和 SQLite，只替换时钟与内存替身插件。[Windows 进程测试](tests/test_windows_process.py)使用真实套接字和静态文件。离线验证不等于证明真实券商的窗口布局、历史查询、预提交或跨日撤单能力。
+### 测试边界说明
 
-## 账户采集与并行人工交易
-
-启动、重连和交易日北京时间 09:00 完整核对账户，同日已经成功的启动或重连核对可满足每日要求。页面、工作流计算和计划预览读取保存结果。账户推算资源由核对基准、已确认成交和预占推算，实测快照保留终端采集时间。主动刷新和确认资产归属都会完整核对账户。
-
-发单或撤单后约 2 秒开始核对原单，后续每轮结束后间隔 2 秒。账户内多笔原单共享委托和成交读取。人工交易请使用手机或另一个客户端，确认的人工成交按归属规则入账，可在未分配资产页查看分摊和规则计算费用。[按交易需求采集账户事实](docs/adr/0010-demand-driven-account-collection.md) · [外部人工成交归属](docs/adr/0003-external-manual-trade-attribution.md)
-
-宿主在账户活动证据完整覆盖中断区间且核对成功后恢复相关新委托。历史真实券商终端只读核对验收记录见[账户取证与适配验收](docs/validation/2026-12-05-xiadan-account-evidence.md)。
+- 工作台离线测试仅使用内存替身插件，CI 无需检出任何外部插件或安装外部驱动。
+- [三条离线主线](tests/test_trading_journeys.py)通过真实 HTTP API 驱动业务层与 SQLite，仅替换时钟与内存替身插件；[Windows 进程测试](tests/test_windows_process.py)验证真实回环套接字、静态文件与启动入口。
+- 离线验证不替代真实券商终端的窗口布局、历史查询、预提交或跨日撤单能力验证；外部插件的协议与驱动测试在各自仓库独立运行。

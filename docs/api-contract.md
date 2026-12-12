@@ -10,7 +10,7 @@
 .\.venv\Scripts\python.exe -m management.api
 ```
 
-命令向标准输出提供 OpenAPI JSON，不启动服务或连接终端。客户端按 `operationId` 和请求、响应 schema 接入；联调步骤与开发检查见 [README](../README.md#api-与开发)。
+命令向标准输出提供 OpenAPI JSON，不启动服务或连接终端。客户端按 `operationId` 和请求、响应 schema 接入；联调步骤与开发检查见 [README](../README.md#本地开发)。
 
 更新 Web 合同时执行 `npm --prefix web run contract`，该命令先从同一套真实路由重新导出 `web/openapi.json`，再生成 `web/src/api/schema.ts`。默认使用项目 `.venv` 中的 Python；共用其他虚拟环境时可通过 `WORKBENCH_PYTHON` 指定解释器绝对路径。
 
@@ -60,5 +60,6 @@
 - [按交易需求采集账户事实](adr/0010-demand-driven-account-collection.md)
 - [只有交易命令保留请求身份](adr/0011-idempotency-only-for-trading-commands.md)
 - [统一外部插件框架，能力类型由宿主定义](adr/0012-generic-plugin-framework.md)
+- [按业务职责集中存储，共享显式短事务](adr/0013-centralized-storage-with-explicit-transactions.md)
 
 安装、更新或开发外部插件时，参见[通用插件安装与开发指南](plugin-development.md)。
