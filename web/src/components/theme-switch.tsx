@@ -31,14 +31,14 @@ export function ThemeSwitch({
       onValueChange={(next) => {
         if (next) onChange(next as ThemePreference);
       }}
-      className={cn("grid grid-cols-3 gap-0.5 rounded-lg bg-sidebar-inset p-0.5", className)}
+      className={cn("grid grid-cols-3 bg-sidebar-inset", className)}
     >
       {OPTIONS.map(({ value: option, label, title, icon: Icon }) => (
         <Tip key={option} content={title}>
           <ToggleGroupItem
             value={option}
             aria-label={title}
-            className="flex h-6 items-center justify-center gap-1 rounded px-0 py-0 text-2xs"
+            className="h-6 px-0 py-0"
           >
             <Icon className="size-3" strokeWidth={1.8} />
             {label}
