@@ -58,6 +58,7 @@ const REV: Revision = {
 afterEach(() => {
   cleanup();
   toast.clear();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -107,6 +108,7 @@ it("支持自动排版、撤销/重做（Ctrl+Z/Ctrl+Y）与 Ctrl+S 快捷保存
 });
 
 it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量克隆", async () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
   vi.spyOn(api, "strategies").mockResolvedValue([]);
   vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
   vi.spyOn(api, "formulas").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
@@ -153,4 +155,23 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
   // Ctrl+D 再次克隆当前多选的 2 个节点（保留内部连线）-> 7 节点 5 连线
   fireEvent.keyDown(window, { key: "d", ctrlKey: true });
   expect(screen.getByText(/7 节点 · 5 连线/)).toBeInTheDocument();
+
+  // Ctrl+C 复制单节点后，移动光标到指定位置按 Ctrl+V，新节点应跟随光标落位
+  const viewport = document.querySelector("[data-canvas-viewport]") as HTMLElement;
+  vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue({
+    left: 0, top: 0, right: 1000, bottom: 700, width: 1000, height: 700, x: 0, y: 0, toJSON: () => {},
+  });
+  fireEvent.pointerDown(filterNode, { button: 0, clientX: 300, clientY: 120 });
+  fireEvent.pointerUp(filterNode, { button: 0, clientX: 300, clientY: 120 });
+  fireEvent.keyDown(window, { key: "c", ctrlKey: true });
+
+  fireEvent.pointerMove(viewport, { clientX: 700, clientY: 500 });
+  fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+  expect(screen.getByText(/8 节点 · 5 连线/)).toBeInTheDocument();
+  const pastedNodes = [...document.querySelectorAll("[data-canvas-node]")];
+  const lastNode = pastedNodes[pastedNodes.length - 1] as HTMLElement;
+  const pastedLeft = parseFloat(lastNode.style.left);
+  const pastedTop = parseFloat(lastNode.style.top);
+  expect(pastedLeft).toBeGreaterThan(450);
+  expect(pastedTop).toBeGreaterThan(300);
 });

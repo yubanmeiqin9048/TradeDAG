@@ -98,6 +98,7 @@ export type CanvasContextMenuEvent =
 
 export interface CanvasHandle {
   getViewportCenter(): { x: number; y: number };
+  getPointerWorldPos(): { x: number; y: number } | null;
   screenToWorld(clientX: number, clientY: number): { x: number; y: number };
   fit(): void;
   focusNode(nodeId: string): void;
@@ -259,6 +260,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   }>();
 
   const pointerPosRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  const hoverPointerRef = useRef<{ clientX: number; clientY: number } | null>(null);
   const manualZoom = useRef(false);
   const lastSize = useRef({ w: 0, h: 0 });
   const graphRef = useRef(graph);
@@ -355,6 +357,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           x: (vw / 2 - cam.x) / cam.zoom - NODE_W / 2,
           y: (vh / 2 - cam.y) / cam.zoom - NODE_H / 2,
         };
+      },
+      getPointerWorldPos() {
+        const ptr = hoverPointerRef.current;
+        if (!ptr) return null;
+        return clientToWorld(ptr.clientX, ptr.clientY);
       },
       screenToWorld(clientX: number, clientY: number) {
         return clientToWorld(clientX, clientY);
@@ -698,6 +705,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       }}
       onPointerMove={(e) => {
         pointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
+        if (Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
+          hoverPointerRef.current = { clientX: e.clientX, clientY: e.clientY };
+        }
         if (pan) {
           const dx = e.clientX - pan.cx;
           const dy = e.clientY - pan.cy;
@@ -747,7 +757,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
         }
       }}
       onPointerUp={(e) => finishPointer(e)}
-      onPointerLeave={cancelPointer}
+      onPointerLeave={() => {
+        hoverPointerRef.current = null;
+        cancelPointer();
+      }}
       onPointerCancel={cancelPointer}
     >
       {/* 世界坐标层：单一 GPU 合成 transform，支持任意正负坐标的无限画布 */}

@@ -76,6 +76,8 @@ import {
   Canvas,
   KindIcon,
   NODE_DRAG_MIME,
+  NODE_H,
+  NODE_W,
   normalizeNodeSelection,
   selectedNodeIds,
   type CanvasContextMenuEvent,
@@ -347,14 +349,40 @@ export function GraphEditor({
     if (!clip || !clip.nodes.length) return;
     const current = graphRef.current;
     clip.pasteCount += 1;
-    let dx = 32 * clip.pasteCount;
-    let dy = 88 * clip.pasteCount;
-    if (targetWorld) {
-      const minX = Math.min(...clip.nodes.map((n) => n.x));
-      const minY = Math.min(...clip.nodes.map((n) => n.y));
-      dx = targetWorld.x - minX;
-      dy = targetWorld.y - minY;
+
+    // 优先粘贴到显式位置（右键）或当前光标所在的画布世界坐标；光标不在画布内时退回到视口中心。
+    const anchor =
+      targetWorld ??
+      canvasRef.current?.getPointerWorldPos() ??
+      (() => {
+        const c = canvasRef.current?.getViewportCenter() ?? { x: 248, y: 48 };
+        return { x: c.x + NODE_W / 2, y: c.y + NODE_H / 2 };
+      })();
+
+    const minX = Math.min(...clip.nodes.map((n) => n.x));
+    const maxX = Math.max(...clip.nodes.map((n) => n.x + NODE_W));
+    const minY = Math.min(...clip.nodes.map((n) => n.y));
+    const maxY = Math.max(...clip.nodes.map((n) => n.y + NODE_H));
+    const boxCenterX = (minX + maxX) / 2;
+    const boxCenterY = (minY + maxY) / 2;
+
+    let dx = anchor.x - boxCenterX;
+    let dy = anchor.y - boxCenterY;
+
+    // 连续在同一位置粘贴时，若与现有节点几乎完全重合则自动向右下错位避让。
+    const overlapsExisting = (ox: number, oy: number) =>
+      clip.nodes.some((cn) =>
+        current.nodes.some(
+          (en) => Math.abs(en.x - (cn.x + ox)) < 16 && Math.abs(en.y - (cn.y + oy)) < 16,
+        ),
+      );
+    let guard = 0;
+    while (overlapsExisting(dx, dy) && guard < 20) {
+      dx += 24;
+      dy += 24;
+      guard++;
     }
+
     const synthetic: Graph = {
       nodes: [...current.nodes, ...clip.nodes.map((n) => ({ ...n, node_id: `__clip_${n.node_id}` }))],
       edges: [
