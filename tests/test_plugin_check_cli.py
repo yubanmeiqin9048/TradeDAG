@@ -704,3 +704,31 @@ class Plugin(Plugin):
     assert ok_v is False
     assert "插件专属校验" in msg_v
     assert "CANARY_SYS_EXIT_VALIDATE" not in msg_v
+
+
+def test_builtin_example_plugins_pass_offline_check_and_lifecycle() -> None:
+    from app.plugin_api import PluginContext, SystemClock, load_plugin, normalize_config
+    from app.plugin_api.market import MarketCapability
+    from app.plugin_api.sources import SourcesCapability
+    from app.plugin_api.terminal import TerminalCapability
+
+    examples_root = Path(__file__).resolve().parent.parent / "examples"
+    cases: tuple[tuple[Path, str, dict[str, str | int | bool], type], ...] = (
+        (examples_root / "terminal_plugins" / "demo", "terminal", {"account_id": "DEMO-001"}, TerminalCapability),
+        (examples_root / "source_plugins" / "demo", "sources", {}, SourcesCapability),
+        (examples_root / "market_plugins" / "demo", "market", {}, MarketCapability),
+    )
+    for plugin_dir, capability_id, config, expected_type in cases:
+        ok, message = check_plugin(plugin_dir)
+        assert ok is True, f"{plugin_dir} 检查失败：{message}"
+        assert f"{capability_id}:" in message
+
+        plugin_cls = load_plugin(plugin_dir)
+        normalized = normalize_config(plugin_cls, config)
+        instance = plugin_cls(normalized, PluginContext(clock=SystemClock()))
+        instance.start()
+        try:
+            capability = instance.capability(capability_id)
+            assert isinstance(capability, expected_type)
+        finally:
+            instance.close()

@@ -100,7 +100,7 @@ TradeDAG 通过 `app.plugin_api` 统一发现并管理 `plugins/<plugin_id>/` �
 
 | 能力 ID | 能力名称 | 接口主版本 | 选择策略 | 契约子包 |
 | --- | --- | --- | --- | --- |
-| `terminal` | 终端接入 | `8` | 单选 | `app.plugin_api.terminal` |
+| `terminal` | 终端接入 | `1` | 单选 | `app.plugin_api.terminal` |
 | `sources` | 选股来源 | `1` | 多选 | `app.plugin_api.sources` |
 | `market` | 行情来源 | `1` | 单选 | `app.plugin_api.market` |
 
@@ -119,7 +119,7 @@ TradeDAG 通过 `app.plugin_api` 统一发现并管理 `plugins/<plugin_id>/` �
 | --- | --- |
 | [使用指南](docs/user-guide.md) | 启动选项、数据目录与备份、从插件配置到原单核对的完整操作、账户采集与并行人工交易 |
 | [通用插件安装与开发指南](docs/plugin-development.md) | 插件安装、离线检查、生命周期、发送许可事务边界与三类能力契约 |
-| [工作台接口使用](docs/api-contract.md) | `/api/workbench` 调用规范、幂等键策略、SSE 变更通知与公式写法迁移 |
+| [工作台接口使用](docs/api-contract.md) | `/api/workbench` 调用规范、幂等键策略、SSE 变更通知与公式约定 |
 | [领域术语表](GLOSSARY.md) | 交易单元、固定计划、原单、预占、结果未知等核心概念定义 |
 | [架构决策记录（ADR）](docs/adr/) | 终端解耦、事务边界、触发入口、按需采集、通用插件框架与集中存储等关键决策 |
 

@@ -22,10 +22,10 @@
    .\.venv\Scripts\python.exe -m app.plugin_api check plugins\<plugin_id> --config C:\本机配置\<plugin_id>.json
    ```
 
-3. 启动工作台，在左侧导航打开 **插件** 页面（`#/plugins`）：
+3. 启动工作台，在左侧导航底部打开 **设置 → 插件与终端**（`#/plugins`）：
    - 按插件编辑一份跨能力共享的配置表单（保存时立即调用插件校验；`secret` 敏感项保存后仅显示“已设置/未设置”，留空或未提交保留原值，清空须显式操作）；
    - 按能力选择策略为 `terminal`（单选）、`sources`（多选）、`market`（单选）选用插件。
-4. 插件代码、能力选择或插件配置的变化均在 **重启工作台后生效**（不支持热重载）。交易终端在人工登录后，可在 **系统** 页面的“交易终端运行”区单击 **连接／重新连接**，无需再次重启。
+4. 插件代码、能力选择或插件配置的变化均在 **重启工作台后生效**（不支持热重载）。交易终端在人工登录后，可在 **设置 → 插件与终端** 的“交易终端运行”区单击 **连接／重新连接**，无需再次重启。
 
 在独立仓库切换或更新版本前先停止工作台并保留回退版本；使用交付目录时，先移出旧目录再放入完整新目录。框架主版本或某项能力接口主版本变化时需同步升级对应插件。
 
@@ -44,7 +44,7 @@
 
 ## 插件容器与生命周期
 
-插件只能从 `app.plugin_api` 及其子包（`app.plugin_api.terminal`、`app.plugin_api.sources`、`app.plugin_api.market`）导入契约与公共数据模型（含重新导出的 `Security`、`Problem`、`Rejected`、`contracts.data` 模型等），不得导入宿主内部业务、存储或管理模块。可从[最小离线示例](../examples/terminal_plugins/demo/__init__.py)起步。
+插件只能从 `app.plugin_api` 及其子包（`app.plugin_api.terminal`、`app.plugin_api.sources`、`app.plugin_api.market`）导入契约与公共数据模型（含重新导出的 `Security`、`Problem`、`Rejected`、`contracts.data` 模型等），不得导入宿主内部业务、存储或管理模块。可从对应能力的最小离线示例起步：[终端接入](../examples/terminal_plugins/demo/__init__.py)、[选股来源](../examples/source_plugins/demo/__init__.py)、[行情来源](../examples/market_plugins/demo/__init__.py)。
 
 ### 零副作用导入与惰性加载
 
@@ -84,7 +84,7 @@
 
 - 能力标识：`TERMINAL_CAPABILITY_ID = "terminal"`，接口主版本：`1`（单选）。
 - 插件通过 `Plugin.capability("terminal")` 返回 `app.plugin_api.terminal.TerminalCapability` 子类实例。插件管理器创建并排空受管会话，宿主在构造 `WorkbenchTerminal` 时传入该会话。插件资源由 `Plugin.close()` 释放，用户的交易终端程序继续运行。
-- 插件页面、状态栏和系统页的终端运行区使用同一份终端能力汇总。终端运行区同时显示本次启动生效的插件和会话就绪状态，连接前检查是否有待重启生效的选择或配置。
+- 插件与终端页面及状态栏使用同一份终端能力汇总。终端运行区同时显示本次启动生效的插件和会话就绪状态，连接前检查是否有待重启生效的选择或配置。
 - 交易职责与数据保留遵循 [ADR-0001](adr/0001-extract-terminal-access.md)，按需采集策略遵循 [ADR-0010](adr/0010-demand-driven-account-collection.md)。
 
 #### 发送许可时序与事务边界
