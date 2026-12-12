@@ -16,7 +16,7 @@
 
 ## 调用与恢复
 
-- 写请求携带同源 `Origin`。只有交易命令必须携带非空 `Idempotency-Key`：`POST /plans/{plan_id}/confirm`、`POST /plans/{plan_id}/cancel`、`POST /orders/{order_id}/query`、`POST /orders/{order_id}/cancel`、`POST /orders/{order_id}/evidence` 和手动触发 `POST /workflows/{workflow_id}/entries/{entry_id}/runs`。因响应丢失重试这些命令时，沿用原键和原内容。其余写请求不读取该头、直接写入：结果未知时先重新读取核对，再决定是否重发；新建类请求重发可能产生重复资源，按资源 id 的 `PUT`（公式、参数预设）和按预览 id 的确认分配天然幂等。取舍见 [ADR-0011](adr/0011-idempotency-only-for-trading-commands.md)。收到修订冲突后先重新读取资源，再决定新的修改。
+- 写请求携带同源 `Origin`。只有需要按命令收据去重的原单命令和手动触发必须携带非空 `Idempotency-Key`：`POST /orders/{order_id}/query`、`POST /orders/{order_id}/cancel`、`POST /orders/{order_id}/evidence` 和 `POST /workflows/{workflow_id}/entries/{entry_id}/runs`。因响应丢失重试这些命令时，沿用原键和原内容。确认与取消固定计划（`POST /plans/{plan_id}/confirm`、`POST /plans/{plan_id}/cancel`）按 `plan_id` 天然幂等，其余写请求同样不读取该头、直接写入：结果未知时先重新读取核对，再决定是否重发；新建类请求重发可能产生重复资源，按资源 id 的 `PUT`（公式、参数预设）和按预览 id 的确认分配天然幂等。取舍见 [ADR-0011](adr/0011-idempotency-only-for-trading-commands.md)。收到修订冲突后先重新读取资源，再决定新的修改。
 - 编辑整图时，用 `preview_revision_impact` 将草稿与预期修订比较。编辑公式时，用 `preview_formula_impact` 查询当前引用它的入口。保存回执的 `affected_entries` 给出提交时的工作流、入口和变更类型；保存整图结果未知时重新读取工作流，已保存的修订会使原预期修订的重发返回修订冲突。公式试算只返回本次计算结果和输入采集信息，不返回过期状态。
 - `PUT /workflows/{workflow_id}/authorization` 批量设置当前全部触发入口的提交许可，`PUT /workflows/{workflow_id}/entries/{entry_id}/authorization` 只设置指定入口。`Workflow.authorized` 仅汇总是否有入口且全部允许提交，不参与判断；新轮只取发起入口的许可。禁止提交使对应未发送计划失效但不停止计算；重新允许不恢复旧轮或计划。
 - 最终发送许可复查通过后，并发暂停、撤销授权或重连不保证阻止本次发送。这些操作成功不表示原单未发送或已撤销；原单及预占继续按既定流程核对，处理时沿用原单身份。发送许可与事务边界见[通用插件开发指南](plugin-development.md#发送许可时序与事务边界)与 [ADR-0012](adr/0012-generic-plugin-framework.md)。
@@ -30,23 +30,10 @@
 
 同源客户端可在 `GET /api/workbench/events` 打开一条 SSE 连接。`change` 事件的 `data` 是 JSON 数组，例如 `["orders", "plans"]`。`plans` 表示固定计划变化（含后台到期），`orders` 表示原单、成交或核对证据变化，`runs` 表示轮次、节点结果、调度记录或交易批次变化。通知只在事务提交后发送，可合并，不包含交易内容，不保证重放。客户端收到通知后按主题调用现有查询。首次连接或重连时重新读取所有已订阅查询，连接不可用时回退到轮询。通知不会触发终端查询，成交发现仍依赖后台核对。
 
-## 已有公式的调整
+## 公式约定
 
-编辑已有公式前，先试算并核对阈值单位。旧文本中的即时行情名称按下表改写；保存当前定义不会改写旧修订或历史快照。
-
-| 已有写法 | 当前写法 |
-| --- | --- |
-| `当前最新价` | `DYNAINFO(7)` |
-| `当日实际开盘价` | `DYNAINFO(4)` |
-| `有效昨收` | `DYNAINFO(3)` |
-| `当日涨跌幅` | `(DYNAINFO(14)*100)`，保持原百分数阈值及运算顺序 |
-| `LAST_VALUE(X)` | `CONST(X)` |
-
-`DYNAINFO(14)` 的 `0.05` 表示 5%，持仓收益率的 `5` 表示 5%；混用前须统一口径。即时快照与历史指标组合时，先用 `CONST` 固定历史窗口末值。累计指标以本次配置的历史窗口为界，扩大窗口后应重新试算，不能将其当作上市以来的累计值。
-
-## 仅筛选公式
-
-仅筛选公式（如内置的「板块排除」「排除 ST 与退市」）不声明命名输出，文本以未命名条件表达式结尾，前面可用 `:=` 定义中间变量。结果为 `1` 时通过、`0` 时不通过，不可计算不等于未通过。筛选节点引用时设 `use.outputs: []`、`comparisons: {}`、`combine: "all"`，不配置数值比较，也不能用于排序。试算返回 `matched` 表示通过与否，`outputs` 仍为空。已有库的内置定义和已保存引用不会自动改写。
+- **口径与窗口边界**：`DYNAINFO(14)` 的 `0.05` 表示 5%，持仓收益率的 `5` 表示 5%，混用前须统一口径。即时快照与历史指标组合时，先用 `CONST` 固定历史窗口末值。累计指标以本次配置的历史窗口为界，扩大窗口后应重新试算，不能将其当作上市以来的累计值。
+- **仅筛选公式**：仅筛选公式（如内置的「板块排除」「排除 ST 与退市」）不声明命名输出，文本以未命名条件表达式结尾，前面可用 `:=` 定义中间变量。结果为 `1` 时通过、`0` 时不通过，不可计算不等于未通过。筛选节点引用时设 `use.outputs: []`、`comparisons: {}`、`combine: "all"`，不配置数值比较，也不能用于排序。试算返回 `matched` 表示通过与否，`outputs` 仍为空。
 
 ## 决策依据
 
