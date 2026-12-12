@@ -15,9 +15,9 @@ from contracts.common import Clock, Problem, Rejected
 from contracts.execution import Order, OrderEvidence
 from contracts.ledger import AccountReconciliation
 from contracts.runtime import UnitOfWork
+from contracts.workbench import AllocationView
 from execution_rules.planning import EXPIRED_REASON
 from execution_rules.service import ResourceCheckDemand, ResourceRejectionDemand, StagedOrder, WorkbenchExecution
-from management.forms import AllocationView
 
 
 class WorkbenchOrchestrator:

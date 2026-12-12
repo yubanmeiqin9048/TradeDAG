@@ -1,3 +1,7 @@
+## HTTP 接口归属
+
+新增 HTTP 路由放在 `api/` 对应业务文件，新路由组在 `api/application.py` 注册。业务、存储和共享契约不导入 HTTP 层。参见 [ADR-0016](docs/adr/0016-centralized-http-api.md)。
+
 ## 宿主测试约定
 
 - 仅初始化、重开持久化、备份恢复、生命周期装配与宿主集成契约测试按需调用真实 `WorkbenchDatabase`、`open_workbench()` 或启动独立进程；非插件发现用例传入 `plugins=()`，临时测试库传入 `synchronous="OFF"`。
@@ -7,7 +11,7 @@
 
 ## 验证
 
-- 修改宿主 Python 代码后，在项目虚拟环境中运行 `ruff check account app contracts execution_rules factors management market portfolio scheduler storage web/__init__.py main.py tests`、相同目标的 `ruff format --check` 和 `ty check`；工作树共用虚拟环境时为 ty 显式指定 `--python`。优先修正类型和接口，必要的检查豁免须说明具体原因。
+- 修改宿主 Python 代码后，在项目虚拟环境中运行 `ruff check account app contracts execution_rules factors api market portfolio scheduler storage web/__init__.py main.py tests`、相同目标的 `ruff format --check` 和 `ty check`；工作树共用虚拟环境时为 ty 显式指定 `--python`。优先修正类型和接口，必要的检查豁免须说明具体原因。
 - 修改插件加载框架或 `app.plugin_api` 时，查看[通用插件安装与开发指南](docs/plugin-development.md)，并在宿主根目录对本地插件运行 `python -m app.plugin_api check plugins/<id>`。
 - 行为变更运行相关 `pytest` 测试；影响共享模型、成交规则、存储或任务生命周期时，运行完整测试 `pytest -q`。
 - Web 修改运行 `npm --prefix web run check`、`npm --prefix web test`、`npm --prefix web run build`，提交 `web/static` 产物；Vite 清理范围只限 static。

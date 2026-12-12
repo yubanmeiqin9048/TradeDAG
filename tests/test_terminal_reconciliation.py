@@ -13,9 +13,9 @@ from app.orchestration import WorkbenchOrchestrator
 from app.plugin_api.terminal import ManagedSession
 from contracts.execution import Batch, Fill, OrderEvidence
 from contracts.ledger import FeeRule, UnitConfig
+from contracts.workbench import Allocation
 from execution_rules import WorkbenchExecution
 from execution_rules.terminal import WorkbenchTerminal
-from management.forms import Allocation
 from portfolio import WorkbenchLedger
 from storage.execution import ExecutionStore
 from tests.terminal_fake import Control, OfflineTerminal, fill_fact, order_fact, position_fact

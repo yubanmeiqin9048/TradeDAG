@@ -22,7 +22,7 @@ from contracts.data import MarketData
 from contracts.execution import Fill
 from contracts.ledger import AccountHolding, FeeRule, UnitConfig
 from contracts.runtime import TransactionError, WriteTx
-from management.forms import AllocateLot, Allocation, AllocationView
+from contracts.workbench import AllocateLot, Allocation, AllocationView
 from portfolio import WorkbenchLedger
 from storage.account_state import resource_revision
 from storage.change_tracking import ChangeTopic

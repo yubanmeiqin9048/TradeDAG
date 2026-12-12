@@ -8,6 +8,7 @@ from typing import Annotated, Literal, Protocol
 from fastapi import APIRouter, Depends, Query, Request
 
 from account.service import AccountService
+from api.http import Key
 from contracts.common import Page
 from contracts.execution import (
     Batch,
@@ -20,9 +21,7 @@ from contracts.execution import (
     PlanningSkip,
     PlanResources,
 )
-from management.http import Key
-
-from .service import WorkbenchExecution
+from execution_rules.service import WorkbenchExecution
 
 type Offset = Annotated[int, Query(ge=0)]
 type Limit = Annotated[int, Query(ge=1)]

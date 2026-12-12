@@ -17,7 +17,7 @@ PRODUCTION_DIRS = (
     "contracts",
     "execution_rules",
     "factors",
-    "management",
+    "api",
     "market",
     "portfolio",
     "scheduler",
@@ -50,7 +50,7 @@ ALLOWED_STORAGE_IMPORTS: dict[str, frozenset[str]] = {
     "contracts": frozenset(),
     "execution_rules": frozenset({"storage.execution", "storage.account_state"}),
     "factors": frozenset({"storage.formulas"}),
-    "management": frozenset({"storage.backups", "storage.change_tracking"}),
+    "api": frozenset({"storage.backups", "storage.change_tracking"}),
     "market": frozenset({"storage.sources"}),
     "portfolio": frozenset({"storage.portfolio", "storage.account_state"}),
     "scheduler": frozenset({"storage.workflows"}),
@@ -74,12 +74,12 @@ FORBIDDEN_LEGACY_CALLBACK_ATTRS = frozenset(
     }
 )
 API_MODULES_WITHOUT_DIRECT_STORAGE = (
-    "account/api.py",
-    "execution_rules/api.py",
-    "factors/api.py",
-    "market/api.py",
-    "portfolio/api.py",
-    "scheduler/api.py",
+    "api/account.py",
+    "api/execution.py",
+    "api/factors.py",
+    "api/sources.py",
+    "api/portfolio.py",
+    "api/workflows.py",
 )
 
 

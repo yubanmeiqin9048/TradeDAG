@@ -260,8 +260,8 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
     from contracts.data import MarketData
     from contracts.execution import Plan
     from contracts.ledger import AccountFreeze, FeeRule, UnitConfig
+    from contracts.workbench import AllocateLot, Allocation
     from contracts.workflows import Pricing, TradeRule
-    from management.forms import AllocateLot, Allocation
     from portfolio import WorkbenchLedger
 
     stock_b = Security("SZ", "000001")
@@ -502,9 +502,9 @@ def test_permit_send_excludes_own_reservation_through_account_service_and_reject
     from app.plugin_api.terminal import BeforeSendError, ManagedSession
     from contracts.execution import Batch
     from contracts.ledger import FeeRule, UnitConfig
+    from contracts.workbench import AllocateLot, Allocation
     from execution_rules import WorkbenchExecution
     from execution_rules.terminal import WorkbenchTerminal
-    from management.forms import AllocateLot, Allocation
     from portfolio import WorkbenchLedger
     from tests.terminal_fake import Control, OfflineTerminal, position_fact
     from tests.test_execution import Scene

@@ -112,7 +112,7 @@ def test_difference_does_not_reintroduce_skipped_member_and_api_keeps_reason(wor
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from scheduler.api import router
+    from api.workflows import router
 
     svc, formulas = _prepare(workflow_setup)
 

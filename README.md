@@ -35,7 +35,7 @@
                                                 | HTTP (/api/workbench) + SSE
                     +---------------------------v---------------------------+
                     |               TradeDAG 核心宿主 (Python)              |
-                    |  management   scheduler   execution_rules   factors   |
+                    |  api          scheduler   execution_rules   factors   |
                     |  portfolio    account     market            storage   |
                     +---------------------------+---------------------------+
                                                 | app.plugin_api (v1)
@@ -62,7 +62,7 @@
 | `account/` | 账户核对、双口径资源推算与外部人工成交归属 |
 | `market/` | 行情与选股来源共享观测服务 |
 | `storage/` | SQLite + JSON 配对存储、显式短事务与本机备份恢复 |
-| `management/` | FastAPI 路由、请求校验、OpenAPI 导出与 SSE 变更通知 |
+| `api/` | FastAPI 路由、请求校验、OpenAPI 导出与 SSE 变更通知 |
 | `web/` | React + TypeScript + Tailwind CSS 前端源码与 `web/static` 产物 |
 | `plugins/` | 本地安装的外部插件目录（`.gitignore` 忽略，宿主零内置依赖） |
 
@@ -125,14 +125,14 @@ TradeDAG 通过 `app.plugin_api` 统一发现并管理 `plugins/<plugin_id>/` �
 
 ## 本地开发
 
-后端 API 前缀为 `/api/workbench`，执行 `.\.venv\Scripts\python.exe -m management.api` 可直接输出当前 OpenAPI JSON 合同。
+后端 API 前缀为 `/api/workbench`，执行 `.\.venv\Scripts\python.exe -m api.application` 可直接输出当前 OpenAPI JSON 合同。
 
 ### 安装开发依赖与运行检查
 
 ```powershell
 # 后端依赖、静态检查与测试
 .\.venv\Scripts\python.exe -m pip install -e '.[dev]'
-$targets = 'account app contracts execution_rules factors management market portfolio scheduler storage web/__init__.py main.py tests'.Split(' ')
+$targets = 'account app contracts execution_rules factors api market portfolio scheduler storage web/__init__.py main.py tests'.Split(' ')
 .\.venv\Scripts\ruff.exe check @targets
 .\.venv\Scripts\ruff.exe format --check @targets
 .\.venv\Scripts\ty.exe check --python .\.venv\Scripts\python.exe @targets

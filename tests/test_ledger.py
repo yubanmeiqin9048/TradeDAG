@@ -26,8 +26,8 @@ from contracts.ledger import (
     UnitConfig,
 )
 from contracts.runtime import ReadTx, UnitOfWork
+from contracts.workbench import AllocateLot, Allocation
 from contracts.workflows import Pricing, TradeRule
-from management.forms import AllocateLot, Allocation
 from portfolio import WorkbenchLedger
 from storage.account_state import resource_revision
 from storage.database import WorkbenchDatabase
@@ -505,8 +505,8 @@ def test_management_router_serves_p05_contract_and_paginates_after_filter(desk):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from account.api import router as account_router
-    from portfolio.api import router
+    from api.account import router as account_router
+    from api.portfolio import router
 
     ledger, account, _, _ = desk
     app = FastAPI()
@@ -536,12 +536,12 @@ def test_management_router_serves_p05_contract_and_paginates_after_filter(desk):
 def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
     from unittest.mock import Mock
 
+    from api.factors import trial_formula
+    from api.forms import Trial
     from contracts.common import Problem
     from contracts.data import InputSpec, Quote, Stamp
     from contracts.formulas import Definition, FormulaUse, Output
-    from factors.api import trial_formula
     from factors.service import FormulaService
-    from management.forms import Trial
     from tests.market_fake import configure_batches
 
     ledger, account, db, facts = desk

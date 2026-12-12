@@ -32,7 +32,7 @@ from contracts.ledger import (
     difference_blocker,
 )
 from contracts.runtime import ReadTx, WriteTx
-from management.forms import Allocation, AllocationView
+from contracts.workbench import Allocation, AllocationView
 
 from ._codec import canonical_json
 from .change_tracking import ChangeRule

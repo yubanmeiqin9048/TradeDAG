@@ -56,9 +56,9 @@ def test_factor_quote_does_not_satisfy_execution_book_and_limit_dependencies() -
 
 @pytest.mark.parametrize("failure", ["limits_error", "depth", "missing_limit"])
 def test_dynainfo_trial_preserves_required_quote_failure_after_cache_reuse(failure: str) -> None:
-    from factors.api import trial_formula
+    from api.factors import trial_formula
+    from api.forms import Trial
     from factors.engine import evaluate
-    from management.forms import Trial
     from tests.test_formula_engine import expression
 
     clock = Clock()

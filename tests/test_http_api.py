@@ -6,9 +6,9 @@ import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
+from api.application import create_app, openapi_contract
+from api.http import create_http_app
 from contracts.data import Strategy, StrategyGroup
-from management.api import create_app, openapi_contract
-from management.http import create_http_app
 
 
 @pytest.fixture(scope="module")

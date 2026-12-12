@@ -35,8 +35,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     # 帮助与非法参数不加载服务、行情 SDK 和交易日历依赖。
     import uvicorn
 
+    from app.events import ChangeFeed
     from app.host import open_workbench
-    from management.events import ChangeFeed
 
     feed = ChangeFeed()
 

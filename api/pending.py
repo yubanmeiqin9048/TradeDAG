@@ -6,9 +6,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 
+from api.forms import PendingOverview
 from contracts.common import Clock
 from execution_rules.service import WorkbenchExecution
-from management.forms import PendingOverview
 from portfolio.ledger import WorkbenchLedger
 from scheduler.service import WorkflowService
 

@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from app.data_directory import DataDirectory
 from contracts.common import Problem, Rejected
-from management.forms import Backup, BackupEntry, Restored
+from contracts.workbench import Backup, BackupEntry, Restored
 from storage.database import BACKUP_FORMAT, CONFIG_NAME, DATABASE_NAME, WorkbenchDatabase
 from storage.settings import Settings
 from storage.tx import _read_conn

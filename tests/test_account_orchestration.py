@@ -38,6 +38,7 @@ from contracts.data import Sources
 from contracts.execution import Batch, Intent
 from contracts.ledger import AccountRefreshNeeded, FeeRule, UnitConfig
 from contracts.runtime import UnitOfWork
+from contracts.workbench import Allocation
 from contracts.workflows import (
     Edge,
     Graph,
@@ -53,7 +54,6 @@ from contracts.workflows import (
 )
 from execution_rules.service import ResourceCheckDemand
 from execution_rules.terminal import WorkbenchTerminal
-from management.forms import Allocation
 from storage.database import WorkbenchDatabase
 from storage.workflows import WorkflowStore
 from tests.memory_uow import MemoryUnitOfWork

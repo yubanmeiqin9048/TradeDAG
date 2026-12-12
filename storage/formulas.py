@@ -10,7 +10,7 @@ from pydantic import TypeAdapter
 
 from contracts.formulas import Definition, FormulaSnapshot
 from contracts.runtime import ReadTx, WriteTx
-from management.forms import Preset
+from contracts.workbench import Preset
 
 from .change_tracking import ChangeRule
 from .schema import SchemaComponent

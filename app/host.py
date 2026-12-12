@@ -13,8 +13,11 @@ from typing import Literal
 
 from fastapi import FastAPI
 
+from api.application import create_app
+from api.web import mount_web
 from app.assembly import assemble
 from app.data_directory import DataDirectory
+from app.events import ChangeFeed
 from app.plugin_admin import PluginAdmin
 from app.plugin_api import Plugin, SystemClock
 from app.plugin_api.market import MARKET_CAPABILITY_ID
@@ -22,11 +25,8 @@ from app.plugin_api.sources import SOURCES_CAPABILITY_ID
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import CapabilityRegistry, PluginManager
 from contracts.common import Clock, Rejected
+from contracts.workbench import ServiceStatus
 from execution_rules.terminal import WorkbenchTerminal
-from management.api import create_app
-from management.events import ChangeFeed
-from management.forms import ServiceStatus
-from management.web import mount_web
 from market.service import MarketService
 from market.source_service import MultiSourceService, SourcePluginEntry
 from storage.backups import Backups

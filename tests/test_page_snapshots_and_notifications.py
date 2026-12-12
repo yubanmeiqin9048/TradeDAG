@@ -18,13 +18,14 @@ from typing import Any, cast
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from api.events import event_stream
+from api.pending import INVALID_LIMIT
+from app.events import ChangeFeed
 from app.host import open_workbench
 from app.plugin_api import ConfigValue, PluginContext
 from app.plugin_api.terminal import AccountEvidence, CommandContext
 from contracts.execution import Fill, OrderEvidence
 from contracts.runtime import ReadTx
-from management.events import ChangeFeed
-from management.pending import INVALID_LIMIT
 from storage.execution import ExecutionStore
 from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_trading_journeys import BASE, Scene, source, trade
@@ -141,7 +142,7 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
             tx_events.clear()
 
             async def observe_expiry_on_pending_get() -> dict[str, Any]:
-                stream = feed.stream(heartbeat_seconds=0.15)
+                stream = event_stream(feed, heartbeat_seconds=0.15)
                 try:
                     assert await anext(stream) == ": connected\n\n"
                     result = s.call("GET", "pending")
@@ -420,7 +421,7 @@ def test_notification_feed_post_commit_visibility_across_topics(tmp_path: Path) 
         base_unit = s.setup_unit("基准单元", 6000)
 
         async def verify_all_topics() -> None:
-            stream = feed.stream(heartbeat_seconds=0.15)
+            stream = event_stream(feed, heartbeat_seconds=0.15)
             try:
                 assert await anext(stream) == ": connected\n\n"
 
@@ -546,7 +547,7 @@ def test_noop_writes_full_rollbacks_and_savepoint_rollbacks_emit_zero_notificati
         unit_before = s.call("GET", f"units/{unit}")
 
         async def verify_zero_spurious_notifications() -> None:
-            stream = feed.stream(heartbeat_seconds=0.15)
+            stream = event_stream(feed, heartbeat_seconds=0.15)
             try:
                 assert await anext(stream) == ": connected\n\n"
 

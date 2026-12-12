@@ -17,7 +17,7 @@ from contracts.formulas import (
     SavedFormula,
 )
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
-from management.forms import Preset
+from contracts.workbench import Preset
 from storage.formulas import FormulaStore
 
 from .engine import evaluate, matches

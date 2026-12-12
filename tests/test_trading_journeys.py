@@ -19,6 +19,8 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from api.events import event_stream
+from app.events import ChangeFeed
 from app.host import open_workbench
 from app.plugin_api import (
     FRAMEWORK_VERSION,
@@ -45,7 +47,6 @@ from app.plugin_api.sources import (
     SourcesCapability,
     SourceStrategy,
 )
-from management.events import ChangeFeed
 from market.source_service import BEIJING
 from storage.database import DATABASE_NAME, WorkbenchDatabase
 from storage.execution import ExecutionStore
@@ -548,7 +549,7 @@ def test_background_plan_expiry_notifies_without_a_plan_request(tmp_path: Path) 
         assert plans
 
         async def observe_expiry() -> None:
-            stream = feed.stream()
+            stream = event_stream(feed)
             try:
                 assert await anext(stream) == ": connected\n\n"
                 s.clock.at = max(plan.deadline for plan in plans)
@@ -1362,7 +1363,7 @@ def test_pending_overview_returns_single_snapshot_and_status_changes_notify_sse(
         assert [p["plan_id"] for p in after_cancel["invalid_plans"]] == [plan_id]
 
         async def observe_status() -> None:
-            stream = feed.stream()
+            stream = event_stream(feed)
             try:
                 assert await anext(stream) == ": connected\n\n"
                 s.call("POST", "status/refresh")
