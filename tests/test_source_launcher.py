@@ -7,7 +7,6 @@ import os
 import shutil
 import subprocess
 import sys
-import sysconfig
 from pathlib import Path
 from time import monotonic, sleep
 from venv import EnvBuilder
@@ -93,7 +92,7 @@ print(json.dumps(results, ensure_ascii=False))
 
 def test_source_launcher_checks_existing_venv_and_forwards_data_directory(tmp_path: Path) -> None:
     """
-    共用一次虚拟环境创建，使用独立临时目录验证缺环境、缺运行依赖及退出码转发。
+    使用空虚拟环境验证脚本不预先导入业务依赖，保留入口错误并转发参数和退出码。
     """
     source = tmp_path / "source checkout"
     source.mkdir()
@@ -129,21 +128,19 @@ def test_source_launcher_checks_existing_venv_and_forwards_data_directory(tmp_pa
 
     venv = source / ".venv"
     EnvBuilder(with_pip=False).create(venv)
-    missing_deps, missing_deps_dir = launch("missing-deps")
-    assert missing_deps.returncode == 1 and "依赖" in missing_deps.stdout
-    assert "按任意键退出" in missing_deps.stdout
-    assert not missing_deps_dir.exists()
-
-    packages = sysconfig.get_path("purelib")
-    site_packages = venv / "Lib" / "site-packages"
-    dependency_path = f"import site; site.addsitedir({packages!r})\n"
-    (site_packages / "project-test.pth").write_text(dependency_path, encoding="utf-8")
 
     for exit_code in (0, 17):
         ready, ready_dir = launch(f"exit-{exit_code}", exit_code=exit_code)
         assert ready.returncode == exit_code, (ready.stdout, ready.stderr)
         assert ("按任意键退出" in ready.stdout) == (exit_code != 0)
         assert ready_dir.is_dir()
+
+    (source / "main.py").write_text("import missing_runtime_dependency\n", encoding="utf-8")
+    missing_deps, missing_deps_dir = launch("missing-deps")
+    assert missing_deps.returncode == 1
+    assert "ModuleNotFoundError: No module named 'missing_runtime_dependency'" in missing_deps.stderr
+    assert "按任意键退出" in missing_deps.stdout
+    assert not missing_deps_dir.exists()
 
 
 def test_source_launcher_keeps_failure_visible_until_input(tmp_path: Path) -> None:
