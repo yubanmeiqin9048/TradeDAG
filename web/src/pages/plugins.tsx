@@ -657,10 +657,10 @@ function CapabilitySelectionRow({
                 const checked = draft.includes(plugin.plugin_id);
                 const checkboxId = `cap-${cap.capability_id}-${plugin.plugin_id}`;
                 return (
-                  <label
+                  <Label
                     key={plugin.plugin_id}
                     htmlFor={checkboxId}
-                    className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-overlay/[.04]"
+                    className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-normal transition-colors hover:bg-overlay/[.04]"
                   >
                     <Checkbox
                       id={checkboxId}
@@ -676,16 +676,16 @@ function CapabilitySelectionRow({
                     <span className="font-mono text-2xs text-faint">
                       {plugin.plugin_id} · {plugin.version ?? "版本未知"}
                     </span>
-                  </label>
+                  </Label>
                 );
               })}
               {unavailableSelected.map((id) => {
                 const checkboxId = `cap-${cap.capability_id}-missing-${id}`;
                 return (
-                  <label
+                  <Label
                     key={id}
                     htmlFor={checkboxId}
-                    className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs text-warn-fg transition-colors hover:bg-overlay/[.04]"
+                    className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-normal text-warn-fg transition-colors hover:bg-overlay/[.04]"
                   >
                     <Checkbox
                       id={checkboxId}
@@ -699,7 +699,7 @@ function CapabilitySelectionRow({
                     />
                     <span className="min-w-0 flex-1 truncate font-medium">{pluginNames.get(id) ?? id}</span>
                     <span className="text-2xs">当前不可用（可取消勾选）</span>
-                  </label>
+                  </Label>
                 );
               })}
             </div>

@@ -989,7 +989,7 @@ export function GraphEditor({
                     </Banner>
                   )}
                   {nodeIssues.length > 0 && (
-                    <div className="rounded-xl border border-destructive/25 bg-destructive/8 px-3 py-2.5">
+                    <Banner tone="fail" variant="inline" icon={false} className="block rounded-xl px-3 py-2.5">
                       <p className="mb-1 flex items-center gap-1.5 text-2xs font-semibold text-fail-fg">
                         <CircleExclamationPoint aria-hidden className="size-3.5" />
                         需修正 {nodeIssues.length} 项配置问题
@@ -1001,7 +1001,7 @@ export function GraphEditor({
                           </li>
                         ))}
                       </ul>
-                    </div>
+                    </Banner>
                   )}
                   {node.config.kind === "trigger" && (
                     <div className="flex items-center justify-between rounded-lg border border-border-soft bg-inset/60 px-3 py-2">
@@ -1108,7 +1108,7 @@ export function GraphEditor({
             left: Math.max(8, Math.min(quickAdd.screenX, (typeof window !== "undefined" ? window.innerWidth : 1200) - 216)),
             top: Math.max(8, Math.min(quickAdd.screenY, (typeof window !== "undefined" ? window.innerHeight : 800) - 300)),
           }}
-          className="fixed z-50 flex max-h-72 w-52 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-lg"
+          className="fixed z-50 flex max-h-72 w-52 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-popover"
         >
           <div className="border-b border-border-soft bg-inset px-3 py-1.5 text-2xs font-semibold text-muted-foreground">
             {quickAddSource ? `连接到「${kindName(quickAddSource.config.kind)}」下游` : "在此添加节点"}
@@ -1152,7 +1152,7 @@ export function GraphEditor({
             left: Math.max(8, Math.min(contextMenu.clientX, (typeof window !== "undefined" ? window.innerWidth : 1200) - 208)),
             top: Math.max(8, Math.min(contextMenu.clientY, (typeof window !== "undefined" ? window.innerHeight : 800) - 240)),
           }}
-          className="fixed z-50 flex w-48 flex-col gap-0.5 rounded-xl border border-border bg-card p-1.5 shadow-lg"
+          className="fixed z-50 flex w-48 flex-col gap-0.5 rounded-xl border border-border bg-card p-1.5 shadow-popover"
         >
           {contextMenu.kind === "node" ? (
             <>

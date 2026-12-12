@@ -23,6 +23,7 @@ import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { CopyableId } from "@/components/ui/copy-button";
+import { Progress } from "@/components/ui/progress";
 import {
   Dialog,
   DialogContent,
@@ -370,12 +371,12 @@ export function UnitDetail({
                 ))}
               </div>
             ) : (
-              <div className="mt-2.5 h-[6px] w-full overflow-hidden rounded-full bg-slot">
-                <div
-                  className={cn("h-full rounded-full", unit.blockers.length ? "bg-warn" : "bg-primary")}
-                  style={{ width: `${slotPct}%` }}
-                />
-              </div>
+              <Progress
+                value={slotPct}
+                aria-label="持股名额占用"
+                className="mt-2.5 h-[6px] bg-slot"
+                indicatorClassName={unit.blockers.length ? "bg-warn" : "bg-primary"}
+              />
             )}
           </div>
         </div>

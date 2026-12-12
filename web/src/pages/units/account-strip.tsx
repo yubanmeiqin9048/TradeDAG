@@ -333,13 +333,12 @@ export function AccountStrip({
                   查看未分配资产
                 </Button>
               )}
-              <a
-                href="#/execution"
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-warn/30 bg-card px-2.5 text-2xs font-medium text-body hover:bg-accent"
-              >
-                执行与核对
-                <ArrowUpRight className="size-3" />
-              </a>
+              <Button asChild size="sm" variant="secondary" className="gap-1 border-warn/30">
+                <a href="#/execution">
+                  执行与核对
+                  <ArrowUpRight className="size-3" />
+                </a>
+              </Button>
             </div>
           }
         >

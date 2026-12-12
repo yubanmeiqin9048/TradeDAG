@@ -1005,26 +1005,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                     ) : (
                       <>
                         {res.count && (
-                          <span className="inline-flex h-[19px] items-center gap-1 rounded-[5px] border border-border bg-card px-1.5 font-mono text-2xs leading-none text-foreground shadow-control tabular-nums">
-                            {!res.label && (
-                              <i
-                                aria-hidden
-                                className={cn(
-                                  "size-[5px] rounded-full",
-                                  res.tone === "ok"
-                                    ? "bg-ok"
-                                    : res.tone === "warn"
-                                      ? "bg-warn"
-                                      : res.tone === "fail"
-                                        ? "bg-destructive"
-                                        : res.tone === "live"
-                                          ? "bg-info"
-                                          : "bg-faint",
-                                )}
-                              />
-                            )}
+                          <Badge
+                            tone={res.tone}
+                            dot={!res.label}
+                            className="h-[19px] gap-1 rounded-[5px] border-border bg-card font-mono leading-none font-normal text-foreground shadow-control tabular-nums"
+                          >
                             {res.count}
-                          </span>
+                          </Badge>
                         )}
                         {res.label && (
                           <span className="rounded-[5px] bg-card shadow-control">

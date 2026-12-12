@@ -25,11 +25,13 @@ import { api, type Plan, type Unit, type Workflow } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useNow } from "@/hooks/use-now";
@@ -184,11 +186,6 @@ export function PendingPage({ planId }: { planId?: string }) {
 
   const refreshAll = () =>
     Promise.all([overview.reload(), status.reload(), tracked.reload()]).then(([ok]) => ok);
-
-  const toggleFilter = (target: QueueFilter) => {
-    setFilter((prev) => (prev === target ? "all" : target));
-    setSelection(undefined);
-  };
 
   const selectItem = (item: Item) => {
     setSelection("plan" in item ? { id: item.id, plan: item.plan } : { id: item.id });
@@ -440,13 +437,12 @@ export function PendingPage({ planId }: { planId?: string }) {
                 tone="warn"
                 variant="inline"
                 action={
-                  <a
-                    href="#/plugins"
-                    className="inline-flex h-7 items-center gap-1 rounded-md border border-warn/30 bg-card px-2.5 text-2xs font-medium text-body hover:bg-accent"
-                  >
-                    插件与接入
-                    <ArrowUpRight className="size-3" />
-                  </a>
+                  <Button asChild size="sm" variant="secondary" className="gap-1 border-warn/30">
+                    <a href="#/plugins">
+                      插件与接入
+                      <ArrowUpRight className="size-3" />
+                    </a>
+                  </Button>
                 }
               >
                 <span>
@@ -460,60 +456,50 @@ export function PendingPage({ planId }: { planId?: string }) {
 
         {/* 自适应筛选条：空间充裕时单行并排，右侧详情展开或窄屏时自动折行，避免截断或遮挡筛选按钮 */}
         <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft px-4 py-2 sm:px-5">
-          <div
+          <ToggleGroup
+            type="single"
             role="toolbar"
             aria-label="队列分类筛选"
-            className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5"
+            value={filter}
+            onValueChange={(next) => {
+              const resolved = (next || "all") as QueueFilter;
+              setFilter(resolved);
+              setSelection(undefined);
+            }}
+            className="max-w-full flex-wrap"
           >
-            <button
-              type="button"
-              aria-pressed={filter === "all"}
-              onClick={() => {
-                setFilter("all");
-                setSelection(undefined);
-              }}
-              className={cn(
-                "inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap transition-[color,background-color,box-shadow] duration-150",
-                filter === "all"
-                  ? "bg-card font-medium text-foreground shadow-control"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
+            <ToggleGroupItem
+              value="all"
+              className="h-7 shrink-0 px-2 text-xs whitespace-nowrap"
             >
               <span>全部待办</span>
               <span className="font-mono text-2xs font-semibold text-muted-foreground">
                 {data ? items.length : "—"}
               </span>
-            </button>
+            </ToggleGroupItem>
 
             {filterChips.map((chip) => {
               const Icon = chip.icon;
               const active = filter === chip.id;
               const hasItems = chip.count > 0 && chip.id !== "invalid";
               return (
-                <button
+                <ToggleGroupItem
                   key={chip.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => toggleFilter(chip.id)}
+                  value={chip.id}
                   className={cn(
-                    "inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap transition-[color,background-color,box-shadow] duration-150",
-                    active
-                      ? "bg-card font-medium text-foreground shadow-control"
-                      : hasItems && chip.tone === "fail"
-                        ? "text-fail-fg hover:bg-card/60"
-                        : hasItems && chip.tone === "warn"
-                          ? "text-warn-fg hover:bg-card/60"
-                          : "text-muted-foreground hover:text-foreground",
+                    "h-7 shrink-0 px-2 text-xs whitespace-nowrap",
+                    !active && hasItems && chip.tone === "fail" && "text-fail-fg hover:bg-card/60",
+                    !active && hasItems && chip.tone === "warn" && "text-warn-fg hover:bg-card/60",
                   )}
                 >
                   {Icon && <Icon aria-hidden className="size-3.5" />}
                   <span>{chip.label}</span>
                   <span className="font-mono text-2xs font-semibold">{data ? chip.count : "—"}</span>
                   {chip.extra}
-                </button>
+                </ToggleGroupItem>
               );
             })}
-          </div>
+          </ToggleGroup>
 
           <div className="ml-auto flex flex-none items-center gap-1.5 sm:gap-2">
             {isFiltered && (
@@ -704,9 +690,9 @@ export function PendingPage({ planId }: { planId?: string }) {
       {/* 宽屏票据式执行详情：柔和井位底托起微浮票据卡 */}
       {!compact && showDetailPane && (
         <aside className="flex h-full w-[424px] flex-none flex-col border-l border-border-soft bg-inset p-4">
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-surface">
+          <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {detailContent}
-          </div>
+          </Card>
         </aside>
       )}
 

@@ -22,6 +22,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 
 import type { Definition, StrategyGroup, Unit } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
+import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -563,14 +564,11 @@ function ScheduleForm({
         <>
           <Field label="间隔秒数" hint="从各窗口开始对齐，结束时刻和午休不触发">
             <div className="w-32">
-              <Input
-                type="number"
+              <NumberInput
                 aria-label="间隔秒数"
-                className="font-mono"
-                min={1}
-                step={1}
-                value={schedule.seconds || ""}
-                onChange={(e) => change({ ...schedule, seconds: Number(e.target.value) })}
+                integer
+                value={schedule.seconds}
+                onChange={(seconds) => change({ ...schedule, seconds })}
               />
             </div>
           </Field>
@@ -701,16 +699,12 @@ export function NodeForm({
                       {hint}
                     </span>
                   </div>
-                  <Input
-                    type="number"
+                  <NumberInput
                     aria-label={`${label}（秒）`}
-                    className="text-right font-mono"
-                    min={1}
-                    step={1}
-                    value={c[key] || ""}
-                    onChange={(event) =>
-                      onChange({ ...c, [key]: Number(event.target.value) })
-                    }
+                    integer
+                    className="text-right"
+                    value={c[key]}
+                    onChange={(v) => onChange({ ...c, [key]: v })}
                   />
                 </div>
               ))}
@@ -1419,7 +1413,7 @@ function FormulaCombobox({
     >
       <PopoverAnchor asChild>
         <div ref={anchorRef} className="relative flex w-full min-w-0 items-center">
-          <input
+          <Input
             ref={inputRef}
             type="text"
             role="combobox"
@@ -1430,7 +1424,7 @@ function FormulaCombobox({
             aria-activedescendant={open && activeItem ? `${listId}-${activeIndex}` : undefined}
             value={displayValue}
             placeholder={placeholder}
-            className="h-8 w-full min-w-0 rounded-md border border-input bg-card pr-7 pl-2.5 text-xs text-foreground shadow-control placeholder:text-faint transition-[border-color,box-shadow] duration-150 outline-none hover:border-ring/50 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/15 disabled:cursor-not-allowed disabled:opacity-45"
+            className="pr-7 hover:border-ring/50 disabled:cursor-not-allowed"
             onClick={() => {
               if (!open) setOpen(true);
             }}
@@ -1944,10 +1938,9 @@ function RuleForm({
         </div>
         <p className="-mt-1 text-2xs text-faint">优先级数字小的意图先提交。</p>
         {rule.confirmation === "auto" && (
-          <p className="flex items-start gap-1.5 rounded-lg border border-warn/25 bg-warn/8 px-2.5 py-1.5 text-2xs text-warn-fg">
-            <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-            <span>触发本轮的入口允许提交时，本节点生成的计划会自动发送原单。</span>
-          </p>
+          <Banner tone="warn" variant="inline" className="items-start rounded-lg px-2.5 py-1.5">
+            触发本轮的入口允许提交时，本节点生成的计划会自动发送原单。
+          </Banner>
         )}
       </Section>
     </>

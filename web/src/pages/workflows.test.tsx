@@ -757,8 +757,8 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   for (const [label, initial, value] of [
     ["最长轮次（秒）", 300, 90], ["实时结果有效期（秒）", 60, 25], ["计划有效期（秒）", 60, 18],
   ] as const) {
-    const input = screen.getByRole("spinbutton", {name: label});
-    expect(input).toHaveValue(initial);
+    const input = screen.getByRole("textbox", {name: label});
+    expect(input).toHaveValue(String(initial));
     fireEvent.change(input, {target: {value: "0"}});
     expect(screen.getByText(`${label.replace("（秒）", "")}须为正整数秒`)).toBeInTheDocument();
     fireEvent.change(input, {target: {value: String(value)}});
@@ -1069,6 +1069,13 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
   // 默认优先展示买入链路，不混入另一条变体的排序/截取节点
   expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "筛选通过 4", "买入意图 2"]);
 
+  // 在底部结果栏切换到仅排序变体分支，再切回买入链路
+  const barSelect = screen.getByRole("combobox", { name: "切换管线分支" });
+  selectRadixOption(barSelect, "分支 2 · 截取 (3)");
+  expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "已排序 8", "保留 2"]);
+  selectRadixOption(barSelect, "买入链路 (3)");
+  expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "筛选通过 4", "买入意图 2"]);
+
   // 点开买入节点抽屉：仅显示买入链路 3 步
   fireEvent.click(pipeline.getByRole("button", { name: /买入意图 2/ }));
   const drawer = await screen.findByRole("dialog");
@@ -1078,7 +1085,7 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
 
   // 在抽屉中切换到仅排序变体分支
   const drawerSelect = within(drawer).getByRole("combobox", { name: "切换抽屉分支" });
-  fireEvent.change(drawerSelect, { target: { value: "n-var-take" } });
+  selectRadixOption(drawerSelect, "分支 2 · 截取 (3)");
   expect(drawerSteps.getAllByRole("button").map(stepText)).toEqual(["候选 8", "已排序 8", "保留 2"]);
   expect(drawer).toHaveTextContent("分支 2 · 截取 · 步骤 03/03");
 });

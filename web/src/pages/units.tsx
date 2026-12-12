@@ -16,6 +16,7 @@ import { CountBadge } from "@/components/ui/count-badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
@@ -335,15 +336,14 @@ export function UnitsPage({
                               <b className="font-medium text-body">{u.occupied_holding_quota}</b>/{u.config.max_holdings}
                             </span>
                           </div>
-                          <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-slot">
-                            <div
-                              className={cn(
-                                "h-full rounded-full transition-[width,background-color]",
-                                u.archived ? "bg-faint/50" : u.blockers.length ? "bg-warn" : "bg-primary",
-                              )}
-                              style={{ width: `${Math.round(ratio * 100)}%` }}
-                            />
-                          </div>
+                          <Progress
+                            value={Math.round(ratio * 100)}
+                            aria-label={`${u.config.name}持股名额占用`}
+                            className="mt-2 h-1 bg-slot"
+                            indicatorClassName={
+                              u.archived ? "bg-faint/50" : u.blockers.length ? "bg-warn" : "bg-primary"
+                            }
+                          />
                           <div className="mt-2 flex items-center justify-between text-2xs text-faint">
                             <span>
                               现金 <b className="font-mono font-semibold text-foreground">{yuan(u.cash)}</b>

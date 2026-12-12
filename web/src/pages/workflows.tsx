@@ -785,7 +785,7 @@ function WorkflowStudio({
         <Banner
           tone="warn"
           action={
-            <Button size="sm" variant="ghost" className="h-6 border-warn/30 text-warn-fg hover:bg-warn/10" disabled={action.pending} onClick={() => runAction("resume")}>
+            <Button size="sm" variant="secondary" className="h-6 border-warn/30 text-warn-fg hover:bg-warn/10" disabled={action.pending} onClick={() => runAction("resume")}>
               <Play />
               恢复调度
             </Button>
@@ -1426,7 +1426,7 @@ function EntryRow({
                   onClick={() => go(id, entry.current_run_id!)}
                   className="inline-flex shrink-0 items-center gap-1.5 font-medium whitespace-nowrap text-info hover:underline"
                 >
-                  <i aria-hidden className="size-[5px] animate-pulse rounded-full bg-current" />
+                  <StatusDot tone="live" pulse />
                   当前轮次 {shortId(entry.current_run_id)}
                 </button>
               )}
@@ -2003,6 +2003,44 @@ function RunHistory(props: RunViewProps) {
   return <RunDetail {...props} graph={basis.data.graph} />;
 }
 
+function BranchSelect({
+  ariaLabel,
+  value,
+  branches,
+  labelOf,
+  onValueChange,
+}: {
+  ariaLabel: string;
+  value: string;
+  branches: RunBranch[];
+  labelOf: (branch: RunBranch, idx: number) => string;
+  onValueChange: (branchId: string) => void;
+}) {
+  return (
+    <Select value={value} onValueChange={onValueChange}>
+      <SelectTrigger
+        size="sm"
+        aria-label={ariaLabel}
+        className="h-6.5 w-auto max-w-[168px] gap-1 border-border-soft bg-card px-2 text-2xs text-foreground shadow-none"
+      >
+        <span className="flex min-w-0 items-center gap-1">
+          <GitBranch aria-hidden className="size-3 shrink-0 text-faint" />
+          <span className="min-w-0 truncate">
+            <SelectValue />
+          </span>
+        </span>
+      </SelectTrigger>
+      <SelectContent align="start" className="min-w-[168px] max-w-[260px]">
+        {branches.map((b, idx) => (
+          <SelectItem key={b.id} value={b.id}>
+            {labelOf(b, idx)} ({b.nodeIds.length})
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: RunViewProps & { graph: Revision["graph"] }) {
   const stale = !!currentRevisionId && currentRevisionId !== run.revision_id;
   const nodes = graph.nodes;
@@ -2265,20 +2303,14 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
             </div>
           )}
           {branches.length > 1 && activeBranch && (
-            <div className="flex flex-none items-center gap-1">
-              <GitBranch aria-hidden className="size-3 text-faint" />
-              <select
-                aria-label="切换管线分支"
+            <div className="flex flex-none items-center">
+              <BranchSelect
+                ariaLabel="切换管线分支"
                 value={activeBranch.id}
-                onChange={(e) => selectBranch(e.target.value)}
-                className="h-6.5 max-w-[148px] truncate rounded-md border border-border-soft bg-card px-1.5 text-2xs text-foreground outline-none hover:border-input focus:border-foreground/45"
-              >
-                {branches.map((b, idx) => (
-                  <option key={b.id} value={b.id}>
-                    {branchLabel(b, idx)} ({b.nodeIds.length})
-                  </option>
-                ))}
-              </select>
+                branches={branches}
+                labelOf={branchLabel}
+                onValueChange={selectBranch}
+              />
             </div>
           )}
           {branchList.length > 0 && (
@@ -2570,20 +2602,14 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                 {(branchList.length > 1 || branches.length > 1) && (
                   <div className="mb-3 flex items-center gap-1.5 border-b border-border-soft pb-2.5">
                     {branches.length > 1 && activeBranch && (
-                      <div className="flex flex-none items-center gap-1 pr-1">
-                        <GitBranch aria-hidden className="size-3 text-faint" />
-                        <select
-                          aria-label="切换抽屉分支"
+                      <div className="flex flex-none items-center pr-1">
+                        <BranchSelect
+                          ariaLabel="切换抽屉分支"
                           value={activeBranch.id}
-                          onChange={(e) => selectBranch(e.target.value)}
-                          className="h-6.5 max-w-[148px] truncate rounded-md border border-border-soft bg-card px-1.5 text-2xs text-foreground outline-none hover:border-input focus:border-foreground/45"
-                        >
-                          {branches.map((b, idx) => (
-                            <option key={b.id} value={b.id}>
-                              {branchLabel(b, idx)} ({b.nodeIds.length})
-                            </option>
-                          ))}
-                        </select>
+                          branches={branches}
+                          labelOf={branchLabel}
+                          onValueChange={selectBranch}
+                        />
                       </div>
                     )}
                     <nav aria-label="抽屉步骤切换" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
@@ -3234,18 +3260,15 @@ function Members({
                       >
                         <Tip content={tip}>
                           {isBoolSignal ? (
-                            <span
+                            <Badge
+                              tone={matched === false ? "fail" : v !== 0 ? "ok" : "mute"}
                               className={cn(
-                                "inline-flex h-5 items-center rounded-md border px-1.5 font-sans text-2xs",
-                                matched === false
-                                  ? "border-destructive/25 bg-destructive/8 font-medium text-fail-fg"
-                                  : v !== 0
-                                    ? "border-border-soft bg-inset font-medium text-body"
-                                    : "border-border-soft/60 bg-transparent text-faint",
+                                "font-sans",
+                                matched !== false && v === 0 && "border-border-soft/60 bg-transparent font-normal text-faint",
                               )}
                             >
                               {text}
-                            </span>
+                            </Badge>
                           ) : (
                             <span>{text}</span>
                           )}

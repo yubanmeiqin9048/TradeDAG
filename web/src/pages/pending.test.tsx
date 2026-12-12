@@ -207,7 +207,7 @@ it("等待账户证据和最近失效计划均可从紧凑筛选条切换查阅�
   expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
 
   // 切换到「最近失效」筛选胶囊查阅失效计划
-  fireEvent.click(screen.getByRole("button", { name: /最近失效/ }));
+  fireEvent.click(screen.getByRole("radio", { name: /最近失效/ }));
   const toolbar = screen.getByRole("toolbar", { name: "队列分类筛选" });
   expect(toolbar.className).toContain("flex-wrap");
   expect(toolbar.parentElement?.className).toContain("flex-wrap");
@@ -228,7 +228,7 @@ it("失效计划不计入待处理队列，空队列不再用重复运行条件�
   expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
   expect(screen.queryByText("运行条件")).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: /最近失效/ }));
+  fireEvent.click(screen.getByRole("radio", { name: /最近失效/ }));
   expect(await screen.findByRole("row", { name: /固定计划已过期/ })).toBeInTheDocument();
 });
 
@@ -258,12 +258,12 @@ it.each(["pending", "authorized"] as const)(
     expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
     expect(detail.queryByRole("button", { name: "确认此计划" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /最近失效/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /最近失效/ }));
     expect(await screen.findByRole("row", { name: /用户已取消计划/ })).toBeInTheDocument();
     queue.unmount();
 
     renderPending();
-    fireEvent.click(await screen.findByRole("button", { name: /最近失效/ }));
+    fireEvent.click(await screen.findByRole("radio", { name: /最近失效/ }));
     expect(await screen.findByRole("row", { name: /用户已取消计划/ })).toBeInTheDocument();
   },
 );
@@ -327,7 +327,7 @@ it("筛选胶囊联动队列、支持键盘上下键切换选中项，并支持�
 
   // 点击筛选胶囊再点击可取消筛选
   const toolbar = within(screen.getByRole("toolbar", { name: "队列分类筛选" }));
-  fireEvent.click(toolbar.getByRole("button", { name: /结果未知/ }));
-  fireEvent.click(toolbar.getByRole("button", { name: /结果未知/ }));
+  fireEvent.click(toolbar.getByRole("radio", { name: /结果未知/ }));
+  fireEvent.click(toolbar.getByRole("radio", { name: /结果未知/ }));
   expect(await screen.findByRole("row", { name: /600000/ })).toBeInTheDocument();
 });

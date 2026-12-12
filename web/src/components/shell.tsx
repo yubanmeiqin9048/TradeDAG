@@ -27,6 +27,7 @@ import { useState, type ReactNode } from "react";
 import { api, type ServiceStatus } from "@/api/resources";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { Badge } from "@/components/ui/badge";
+import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { RefreshButton } from "@/components/ui/refresh-button";
@@ -575,9 +576,9 @@ function SystemPulse({
           )}
 
           {status.error && status.data && (
-            <div className="border-t border-warn/25 bg-warn/8 px-3.5 py-2 text-2xs text-warn-fg">
+            <Banner tone="warn" variant="strip" icon={false} className="border-t border-b-0 px-3.5 py-2">
               状态同步失败（{status.error.problem.message}），当前展示上次结果。
-            </div>
+            </Banner>
           )}
 
           <footer className="flex items-center justify-between border-t border-border-soft bg-inset px-3.5 py-2 text-2xs text-faint">

@@ -16,6 +16,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tip } from "@/components/ui/tooltip";
 import { usePoll } from "@/hooks/use-poll";
@@ -187,7 +188,7 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                         className="relative flex flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-muted-foreground hover:text-foreground data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-control"
                       >
                         {f === "tracking" && possiblySentCount > 0 && (
-                          <i aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-warn" />
+                          <StatusDot tone="warn" className="absolute top-1 right-1" />
                         )}
                         <span className="flex items-center gap-1">
                           <Icon aria-hidden className={cn("size-3.5", iconAccent)} />
@@ -349,13 +350,12 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                       查看全部原单
                     </Button>
                   ) : (
-                    <a
-                      href="#/pending"
-                      className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-secondary px-2.5 text-2xs font-medium text-body hover:bg-accent"
-                    >
-                      前往待处理
-                      <ArrowUpRight className="size-3" />
-                    </a>
+                    <Button asChild size="sm" variant="secondary" className="gap-1">
+                      <a href="#/pending">
+                        前往待处理
+                        <ArrowUpRight className="size-3" />
+                      </a>
+                    </Button>
                   )
                 }
               />
@@ -403,13 +403,12 @@ export function ExecutionPage({ orderId }: { orderId?: string } = {}) {
                 title="选择一个原单查看执行与核对明细"
                 description="确认交易计划生成原单后，可在此跟踪终端回报、按原身份查询、请求撤单或补录券商证据"
                 action={
-                  <a
-                    href="#/pending"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-secondary px-3 text-xs font-medium text-body hover:bg-accent"
-                  >
-                    前往待处理队列
-                    <ArrowUpRight className="size-3.5" />
-                  </a>
+                  <Button asChild variant="secondary">
+                    <a href="#/pending">
+                      前往待处理队列
+                      <ArrowUpRight className="size-3.5" />
+                    </a>
+                  </Button>
                 }
               />
             </Card>

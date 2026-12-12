@@ -608,16 +608,9 @@ function EvidenceLine({ e }: { e: Evidence }) {
   return (
     <li className="px-4 py-3 transition-colors hover:bg-overlay/[.015]">
       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-        {e.fact === "rejected" ? (
-          <Badge tone="fail" dot>
-            {meta.label}
-          </Badge>
-        ) : (
-          <span className="inline-flex h-5 items-center gap-1.5 rounded-md border border-border-soft bg-inset px-1.5 text-2xs font-medium whitespace-nowrap text-body">
-            <StatusDot tone={meta.tone} />
-            {meta.label}
-          </span>
-        )}
+        <Badge tone={meta.tone} dot>
+          {meta.label}
+        </Badge>
         <span className="font-mono text-2xs text-muted-foreground">{e.trading_date}</span>
         <CopyableId value={e.evidence_id} prefix="E-" label="证据编号" />
         <span className="ml-auto font-mono text-2xs whitespace-nowrap text-faint">观察于 {beijingDateTime(e.observed_at)}</span>
