@@ -203,10 +203,11 @@ class FakeReader(MarketCapability):
         return History(security, spec, _stamp(self.clock), bars)
 
 
-def test_calendar_comes_from_local_xshg_without_reader() -> None:
+def test_calendar_comes_from_cached_xshg_sessions_without_reader(local_sessions: tuple[date, ...]) -> None:
     service = MarketService(Clock(), reader=None)
     assert service.trading_day(date(1990, 12, 2)) == "unknown"
-    assert service.trading_day(date(1990, 12, 3)) == "open"
+    assert service.trading_day(date(1990, 12, 3)) == "unknown"
+    assert service.trading_day(date(1990, 12, 19)) == "open"
     assert service.trading_day(date(2026, 10, 1)) == "closed"
     assert service.trading_day(date(2026, 11, 21)) == "closed"
     assert service.trading_day(date(2026, 12, 31)) == "open"

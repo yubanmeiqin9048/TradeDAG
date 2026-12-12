@@ -20,10 +20,11 @@ from tests.test_market_service import FakeReader, _bar, _facts, _quote, _stamp
 from tests.test_strategy_catalog import END, START, STOCK, Clock
 
 
-def test_xshg_actual_coverage_no_nearest_session_or_weekday_fallback() -> None:
+def test_xshg_actual_coverage_no_nearest_session_or_weekday_fallback(local_sessions: tuple[date, ...]) -> None:
     market = MarketService(Clock(), reader=None)
     assert market.trading_day(date(1990, 12, 2)) == "unknown"
-    assert market.trading_day(date(1990, 12, 3)) == "open"
+    assert market.trading_day(date(1990, 12, 3)) == "unknown"
+    assert market.trading_day(date(1990, 12, 19)) == "open"
     assert market.trading_day(date(2026, 10, 1)) == "closed"
     assert market.trading_day(date(2026, 11, 21)) == "closed"
     assert market.trading_day(date(2026, 12, 31)) == "open"

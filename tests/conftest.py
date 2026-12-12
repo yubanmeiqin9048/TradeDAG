@@ -4,7 +4,7 @@
 
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, create_autospec
 
@@ -69,3 +69,15 @@ def disk_workflow_setup(
         yield service, db, sources, market, formulas, ledger, execution, clock
     finally:
         service.close()
+
+
+@pytest.fixture
+def local_sessions(monkeypatch: pytest.MonkeyPatch) -> tuple[date, ...]:
+    """
+    用离线快照替换新浪下载，避免日历测试依赖真实网络。
+    """
+    from market import calendar
+    from tests.xshg_snapshot import SESSIONS
+
+    monkeypatch.setattr(calendar, "_sessions", lambda: SESSIONS)
+    return SESSIONS
