@@ -1,5 +1,5 @@
 """
-终端能力 v8 使用的外部账户、委托、成交与发送证据模型；保留原始精度，不补造缺失事实。
+终端能力 v1 使用的外部账户、委托、成交与发送证据模型；保留原始精度，不补造缺失事实。
 """
 
 from __future__ import annotations
@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Literal, Protocol
+
+from ..plugin import StopSignal
 
 
 class Exchange(StrEnum):
@@ -39,9 +40,6 @@ class Security:
 
     exchange: Exchange
     code: str
-
-
-type ResourceScope = Literal["cash"] | Security
 
 
 @dataclass(frozen=True)
@@ -77,18 +75,6 @@ class SendEvidence:
     reference: ExternalOrderReference | None
     reason: str
     resource_rejected: bool = False
-
-
-class StopSignal(Protocol):
-    """
-    只读停止信号；实际发送点之前必须复查。
-    """
-
-    def is_set(self) -> bool:
-        """
-        返回是否已禁止后续发送。
-        """
-        ...
 
 
 @dataclass(frozen=True)
@@ -136,7 +122,6 @@ class FillEvidence:
     side: Side | None
     quantity: int
     amount: Decimal
-    fee: Decimal | None
     occurred_at: datetime | None = None
 
 
@@ -156,7 +141,7 @@ class OrderStatus(StrEnum):
 @dataclass(frozen=True)
 class OrderEvidence:
     """
-    外部原单数量、限价和累计成交用于核对逐笔明细，full_fill 不是回显状态。
+    外部原单数量、限价和累计成交用于核对逐笔明细。
 
     :param filled_amount: 券商累计成交金额（元）；终端未提供该列时为 None，不按均价乘股数补写。
     """
@@ -168,7 +153,6 @@ class OrderEvidence:
     limit_price: Decimal
     filled_quantity: int
     filled_amount: Decimal | None
-    full_fill: bool
     status: OrderStatus = OrderStatus.UNKNOWN
     cancelled_quantity: int = 0
     resource_rejected: bool = False
@@ -235,7 +219,6 @@ class ActivityEvidence:
     :param observed_at: 取得本份活动的带时区时间。
     :param complete: 请求区间内委托、成交均已证实完整。
     :param reason: 覆盖无法证实时面向用户的脱敏原因。
-    :param freezes: 当日逐单冻结；空元组表示已核实无冻结，空值表示不可核验。
     :param current: 历史覆盖失败时可提供独立核验的单日证据，仅供精确匹配当日原单。
     """
 
@@ -247,7 +230,6 @@ class ActivityEvidence:
     fills: tuple[FillEvidence, ...]
     complete: bool
     reason: str | None = None
-    freezes: tuple[OrderFreeze, ...] | None = None
     current: ActivityEvidence | None = None
 
 

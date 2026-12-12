@@ -214,7 +214,7 @@ class Plugin(BasePlugin):
         assert combo_caps["sources"]["declared_version"] == 1
         assert combo_caps["sources"]["state"] == "unselected"
         assert combo_caps["market"]["declared_version"] == 1
-        assert combo_caps["terminal"]["declared_version"] == 8
+        assert combo_caps["terminal"]["declared_version"] == 1
 
         broken = by_id["broken_dep"]
         assert broken["state"] == "load_failed"

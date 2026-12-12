@@ -1,13 +1,11 @@
 """
-终端接入能力 v8 公开接口包。
+终端接入能力 v1 公开接口包。
 """
 
 from .capability import (
-    API_VERSION,
     TERMINAL_API_VERSION,
     TERMINAL_CAPABILITY_ID,
     TerminalCapability,
-    TerminalSession,
 )
 from .context import AccountIdentityError, BeforeSendError, CommandContext
 from .models import (
@@ -23,7 +21,6 @@ from .models import (
     OrderStatus,
     QueryEvidence,
     ReconciliationEvidence,
-    ResourceScope,
     Security,
     SendEvidence,
     SendStatus,
@@ -34,7 +31,6 @@ from .models import (
 from .session import ManagedSession
 
 __all__ = [
-    "API_VERSION",
     "TERMINAL_API_VERSION",
     "TERMINAL_CAPABILITY_ID",
     "AccountEvidence",
@@ -53,7 +49,6 @@ __all__ = [
     "OrderStatus",
     "QueryEvidence",
     "ReconciliationEvidence",
-    "ResourceScope",
     "Security",
     "SendEvidence",
     "SendStatus",
@@ -61,5 +56,4 @@ __all__ = [
     "StopSignal",
     "TerminalCall",
     "TerminalCapability",
-    "TerminalSession",
 ]

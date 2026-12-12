@@ -18,6 +18,7 @@ from app.plugin_api.terminal import (
     BeforeSendError,
     Exchange,
     ExternalOrderReference,
+    ManagedSession,
     OrderRequest,
     OrderStatus,
     QueryEvidence,
@@ -26,7 +27,6 @@ from app.plugin_api.terminal import (
     SendStatus,
     Side,
     TerminalCall,
-    TerminalSession,
 )
 from app.plugin_api.terminal import (
     OrderEvidence as TerminalOrderEvidence,
@@ -72,7 +72,7 @@ class WorkbenchTerminal:
         self,
         uow: UnitOfWork,
         clock: Clock,
-        session: TerminalSession | None,
+        session: ManagedSession | None,
         *,
         store: ExecutionStore | None = None,
     ) -> None:
@@ -85,7 +85,7 @@ class WorkbenchTerminal:
         # 会话随启动固定、不热替换，账户绑定核验通过一次后在进程内有效。
         self._bound = False
 
-    def _session(self) -> TerminalSession:
+    def _session(self) -> ManagedSession:
         if self.session is None:
             raise Rejected(Problem("read_failed", "终端插件不可用，请检查插件设置并连接"))
         return self.session

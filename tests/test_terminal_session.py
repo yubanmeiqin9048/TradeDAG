@@ -3,6 +3,7 @@
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from decimal import Decimal
 from threading import Event
 
@@ -10,7 +11,6 @@ import pytest
 
 from app.plugin_api import SystemClock
 from app.plugin_api.terminal import (
-    AccountEvidence,
     AccountIdentityError,
     BeforeSendError,
     CommandContext,
@@ -18,6 +18,7 @@ from app.plugin_api.terminal import (
     ExternalOrderReference,
     ManagedSession,
     OrderRequest,
+    ReconciliationEvidence,
     Security,
     SendEvidence,
     SendStatus,
@@ -262,7 +263,7 @@ def test_terminal_adapter_system_exit_does_not_hang_session_or_leak_message() ->
         def __init__(self) -> None:
             super().__init__({"account_id": "test"}, clock)
 
-        def account(self, context: CommandContext) -> AccountEvidence:
+        def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
             raise SystemExit("CANARY_TERMINAL_EXIT")
 
         def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
@@ -271,7 +272,7 @@ def test_terminal_adapter_system_exit_does_not_hang_session_or_leak_message() ->
     session = ManagedSession(ExitingAdapter(), clock)
     try:
         with pytest.raises(RuntimeError) as acc_err:
-            session.account(TerminalCall(clock.monotonic() + 0.5))
+            session.reconciliation(date(2026, 5, 6), date(2026, 5, 6), TerminalCall(clock.monotonic() + 0.5))
         assert "CANARY_TERMINAL_EXIT" not in str(acc_err.value)
 
         proof = session.send(request(clock), TerminalCall(clock.monotonic() + 0.5))

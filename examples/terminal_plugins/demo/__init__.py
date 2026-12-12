@@ -1,5 +1,5 @@
 """
-最小离线插件示例（终端能力 v8）；不连接真实账户，不发送交易，可复制后替换为实际终端操作。
+最小离线插件示例（终端能力 v1）；不连接真实账户，不发送交易，可复制后替换为实际终端操作。
 """
 
 from datetime import date
@@ -8,14 +8,12 @@ from typing import ClassVar
 from app.plugin_api import ConfigField, ConfigValue, PluginContext
 from app.plugin_api import Plugin as BasePlugin
 from app.plugin_api.terminal import (
-    AccountEvidence,
     ActivityEvidence,
     CommandContext,
     ExternalOrderReference,
     OrderRequest,
     QueryEvidence,
     ReconciliationEvidence,
-    ResourceScope,
     SendEvidence,
     SendStatus,
     TerminalCapability,
@@ -24,7 +22,7 @@ from app.plugin_api.terminal import (
 
 class _DemoTerminal(TerminalCapability):
     """
-    只演示终端能力 v8 契约；账户读取明确失败，避免把未实现的读取当成空账户。
+    只演示终端能力 v1 契约；账户核对明确失败，避免把未实现的读取当成空账户。
     """
 
     def __init__(self, account_id: str) -> None:
@@ -43,25 +41,11 @@ class _DemoTerminal(TerminalCapability):
         """
         raise NotImplementedError("示例尚未实现完整账户活动采集")
 
-    def account(self, context: CommandContext) -> AccountEvidence:
-        """
-        真实实现应在这里连接已登录终端，读取完整账户证据。
-        """
-        raise RuntimeError("示例尚未实现终端账户读取")
-
     def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
         """
         开发示例没有完整核对能力，新实现须共享委托表并分别表达资产证据的缺失。
         """
         raise NotImplementedError("示例尚未实现完整账户核对")
-
-    def resources(
-        self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
-    ) -> ReconciliationEvidence:
-        """
-        示例没有按范围核验资产的能力。
-        """
-        raise NotImplementedError("示例尚未实现按需账户核对")
 
     def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
         """
@@ -89,9 +73,9 @@ class Plugin(BasePlugin):
 
     plugin_id = "demo"
     name = "开发示例（不可交易）"
-    version = "2.0.0"
+    version = "1.0.0"
     framework_version = 1
-    capabilities: ClassVar[dict[str, int]] = {"terminal": 8}
+    capabilities: ClassVar[dict[str, int]] = {"terminal": 1}
 
     def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
         super().__init__(config, context)

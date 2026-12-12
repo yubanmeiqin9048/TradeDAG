@@ -24,7 +24,7 @@ def _valid_plugin_source(
     plugin_id: str = "demo_multi",
     name: str = "综合示例插件",
     version: str = "1.2.3",
-    capabilities: str = '{"terminal": 8, "sources": 1, "market": 1}',
+    capabilities: str = '{"terminal": 1, "sources": 1, "market": 1}',
     marker: Path | None = None,
 ) -> str:
     touch_code = (
@@ -88,7 +88,7 @@ def test_check_plugin_passes_for_all_known_capabilities_without_calling_lifecycl
     assert "综合示例插件" in message
     assert "1.2.3" in message
     assert "v1" in message
-    assert "terminal:v8" in message
+    assert "terminal:v1" in message
     assert "sources:v1" in message
     assert "market:v1" in message
     assert "尚未验证真实外部操作" in message
@@ -471,7 +471,7 @@ def test_cli_main_checks_all_capabilities_and_optional_config(
     assert "综合示例插件" in out_no_cfg
     assert "sources:v1" in out_no_cfg
     assert "market:v1" in out_no_cfg
-    assert "terminal:v8" in out_no_cfg
+    assert "terminal:v1" in out_no_cfg
     assert "尚未验证真实外部操作" in out_no_cfg
     assert not marker.exists()
 

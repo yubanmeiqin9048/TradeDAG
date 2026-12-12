@@ -90,7 +90,6 @@ def _manual_fill(
         side,
         shares,
         amount,
-        None,
         NOW,
     )
 

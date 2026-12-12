@@ -43,7 +43,6 @@ from app.plugin_api.terminal import (
     TERMINAL_CAPABILITY_ID,
     ManagedSession,
     TerminalCapability,
-    TerminalSession,
 )
 from market.service import MarketService
 
@@ -179,14 +178,14 @@ class CapabilityRegistry:
         return tuple(self._specs.values())
 
 
-def terminal_capability_spec() -> CapabilitySpec[TerminalSession]:
+def terminal_capability_spec() -> CapabilitySpec[ManagedSession]:
     """
-    构造终端接入能力 v8 的标准注册定义。
+    构造终端接入能力 v1 的标准注册定义。
 
     :return: 单选终端能力类型定义。
     """
 
-    def wrap(_plugin_id: str, capability: TerminalCapability, clock: Clock) -> ManagedCapability[TerminalSession]:
+    def wrap(_plugin_id: str, capability: TerminalCapability, clock: Clock) -> ManagedCapability[ManagedSession]:
         session = ManagedSession(capability, clock)
         return ManagedCapability(value=session, drain=session.close)
 
@@ -244,7 +243,7 @@ def market_capability_spec() -> CapabilitySpec[MarketService]:
 
 def default_capability_registry() -> CapabilityRegistry:
     """
-    返回宿主默认能力注册表，注册终端接入 v8、选股来源 v1 与行情来源 v1。
+    返回宿主默认能力注册表，注册终端接入 v1、选股来源 v1 与行情来源 v1。
     """
     return CapabilityRegistry((terminal_capability_spec(), sources_capability_spec(), market_capability_spec()))
 

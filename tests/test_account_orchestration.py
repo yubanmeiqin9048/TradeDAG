@@ -227,7 +227,6 @@ def test_stage2_failure_preserves_stage1_confirmed_order_and_rolls_back_manual_a
             Side.BUY,
             plan.shares,
             plan.limit_price * plan.shares,
-            None,
             scene.clock.now(),
         ),
         FillEvidence(
@@ -238,7 +237,6 @@ def test_stage2_failure_preserves_stage1_confirmed_order_and_rolls_back_manual_a
             Side.BUY,
             100,
             D("1000.00"),
-            None,
             scene.clock.now(),
         ),
     )
@@ -666,7 +664,6 @@ def test_timed_out_rejection_check_reconciles_again_only_for_independent_evidenc
                     Side.BUY,
                     100,
                     D("1000.00"),
-                    None,
                     fake_clock.now(),
                 ),
             )

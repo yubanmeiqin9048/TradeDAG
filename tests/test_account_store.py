@@ -169,7 +169,6 @@ def test_account_store_tx_contract_separate_coverage_and_baseline_and_change_top
             TerminalSide.BUY,
             100,
             D("1000.00"),
-            None,
             NOW,
         )
         with uow.write() as tx:

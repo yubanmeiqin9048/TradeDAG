@@ -8,13 +8,25 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, Protocol
 
 from contracts.common import Clock
 
 FRAMEWORK_VERSION = 1
 type ConfigValue = str | int | bool
 type ConfigFieldKind = Literal["text", "path", "integer", "boolean", "choice", "secret"]
+
+
+class StopSignal(Protocol):
+    """
+    只读协作停止信号；插件在网络等待、分页或实际发送点前检查宿主是否已停止或本次调用已到期。
+    """
+
+    def is_set(self) -> bool:
+        """
+        返回是否应停止当前外部操作。
+        """
+        ...
 
 
 class SystemClock:

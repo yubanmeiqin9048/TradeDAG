@@ -11,13 +11,11 @@ from ..plugin import Clock
 from .capability import TerminalCapability
 from .context import AccountIdentityError, BeforeSendError, CommandContext
 from .models import (
-    AccountEvidence,
     ActivityEvidence,
     ExternalOrderReference,
     OrderRequest,
     QueryEvidence,
     ReconciliationEvidence,
-    ResourceScope,
     SendEvidence,
     SendStatus,
     TerminalCall,
@@ -84,12 +82,6 @@ class ManagedSession:
                 raise BeforeSendError("已收回发送许可，确定未跨发送点") from None
             raise
 
-    def account(self, call: TerminalCall) -> AccountEvidence:
-        """
-        在总期限内串行连接、核验并读取账户。
-        """
-        return self._call(call, self.adapter.account)
-
     def activity(self, start_date: date, end_date: date, call: TerminalCall) -> ActivityEvidence:
         """
         在同一串行槽内采集活动；历史不可证实时可返回独立当日证据和历史缺口原因。
@@ -101,20 +93,6 @@ class ManagedSession:
         活动与资产共同持有一个串行槽及总期限，插件可在这一轮内复用原始表格。
         """
         return self._call(call, lambda ctx: self.adapter.reconciliation(start_date, end_date, ctx))
-
-    def reconciliation_from_activity(self, activity: ActivityEvidence, call: TerminalCall) -> ReconciliationEvidence:
-        """
-        补读资产仍须取得同一终端串行槽并遵守期限和身份约束。
-        """
-        return self._call(call, lambda ctx: self.adapter.reconciliation_from_activity(activity, ctx))
-
-    def resources(
-        self, start_date: date, end_date: date, scope: ResourceScope, call: TerminalCall
-    ) -> ReconciliationEvidence:
-        """
-        按当前计划范围采集资产，与连续活动共用期限及串行槽。
-        """
-        return self._call(call, lambda ctx: self.adapter.resources(start_date, end_date, scope, ctx))
 
     def _action(
         self,

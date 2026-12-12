@@ -178,7 +178,6 @@ def test_cross_day_backfill_preserves_identity_and_never_reallocates(tmp_path: P
         Side.BUY,
         200,
         D(12000),
-        None,
         scene.clock.now() - timedelta(days=3) + timedelta(seconds=1),
     )
     plugin.control.fills = (fill,)
@@ -237,7 +236,6 @@ def test_unknown_submission_cannot_be_reclassified_as_manual(tmp_path: Path) -> 
             Side.BUY,
             100,
             D(1000),
-            None,
             scene.clock.now(),
         ),
     )
@@ -295,7 +293,6 @@ def test_contradiction_after_reconciliation_blocks_only_affected_assets(tmp_path
             Side.BUY,
             100,
             D(1000),
-            None,
             scene.clock.now(),
         ),
     )
@@ -347,7 +344,6 @@ def test_asset_mismatch_keeps_rolled_back_trade_scopes(tmp_path: Path) -> None:
             Side.BUY,
             100,
             D(1000),
-            None,
             scene.clock.now(),
         ),
     )
@@ -446,7 +442,6 @@ def test_history_read_failure_still_reconciles_today_order_and_retries(tmp_path:
         plugin.control.orders,
         (),
         True,
-        freezes=(),
     )
 
     def reconciliation_with_history_read_error(

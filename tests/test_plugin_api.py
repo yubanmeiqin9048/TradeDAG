@@ -1,5 +1,5 @@
 """
-通用插件公开契约 `app.plugin_api` 与终端能力 v8 接口测试。
+通用插件公开契约 `app.plugin_api` 与终端能力 v1 接口测试。
 """
 
 from datetime import date
@@ -28,9 +28,8 @@ from app.plugin_api import (
     Rejected,
     Security,
     SecurityFacts,
-    SourceResult,
     Stamp,
-    Strategy,
+    StopSignal,
     SystemClock,
     check_plugin,
     load_plugin,
@@ -38,10 +37,8 @@ from app.plugin_api import (
     normalize_config,
 )
 from app.plugin_api.terminal import (
-    API_VERSION,
     TERMINAL_API_VERSION,
     TERMINAL_CAPABILITY_ID,
-    AccountEvidence,
     ActivityEvidence,
     CommandContext,
     Exchange,
@@ -50,7 +47,6 @@ from app.plugin_api.terminal import (
     OrderRequest,
     QueryEvidence,
     ReconciliationEvidence,
-    ResourceScope,
     SendEvidence,
     SendStatus,
     Side,
@@ -100,8 +96,7 @@ class _SamplePlugin(Plugin):
 def test_plugin_api_exports_contracts_and_versions() -> None:
     assert FRAMEWORK_VERSION == 1
     assert TERMINAL_CAPABILITY_ID == "terminal"
-    assert TERMINAL_API_VERSION == 8
-    assert API_VERSION == 8
+    assert TERMINAL_API_VERSION == 1
     clock: Clock = SystemClock()
     context = PluginContext(clock=clock)
     assert context.clock.now().tzinfo is not None
@@ -110,8 +105,6 @@ def test_plugin_api_exports_contracts_and_versions() -> None:
         Security,
         Problem,
         Rejected,
-        Strategy,
-        SourceResult,
         InputSpec,
         Stamp,
         BookLevel,
@@ -119,6 +112,7 @@ def test_plugin_api_exports_contracts_and_versions() -> None:
         Bar,
         History,
         SecurityFacts,
+        StopSignal,
     ):
         assert exported is not None
 
@@ -166,7 +160,7 @@ class Plugin(Plugin):
     name = "Alpha"
     version = "2.0.0"
     framework_version = FRAMEWORK_VERSION
-    capabilities = {{"terminal": 8}}
+    capabilities = {{"terminal": 1}}
 
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
@@ -215,7 +209,7 @@ class Plugin(Plugin):
     name = "Old"
     version = "1.0.0"
     framework_version = 99
-    capabilities = {"terminal": 8}
+    capabilities = {"terminal": 1}
 
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
@@ -255,14 +249,6 @@ def test_managed_session_close_drains_without_closing_terminal_capability() -> N
             raise NotImplementedError
 
         def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
-            raise NotImplementedError
-
-        def resources(
-            self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
-        ) -> ReconciliationEvidence:
-            raise NotImplementedError
-
-        def account(self, context: CommandContext) -> AccountEvidence:
             raise NotImplementedError
 
         def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:

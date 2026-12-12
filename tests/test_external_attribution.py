@@ -41,7 +41,6 @@ def test_manual_sale_splits_units(desk) -> None:
         Side.SELL,
         100,
         D(1000),
-        None,
         NOW,
     )
     snapshot = facts.snapshot
@@ -67,7 +66,6 @@ def test_manual_buy_spends_unassigned_then_unreserved_cash(desk) -> None:
         Side.BUY,
         300,
         D(3000),
-        None,
         NOW,
     )
     snapshot = facts.snapshot
@@ -96,7 +94,6 @@ def test_historical_sale_cannot_use_lot_immature_on_fill_day(desk) -> None:
         Side.SELL,
         100,
         D(1000),
-        None,
         NOW.replace(day=20),
     )
     snapshot = facts.snapshot
@@ -119,7 +116,6 @@ def test_order_crossing_baseline_does_not_charge_minimum_twice(desk) -> None:
         Side.BUY,
         100,
         D(1000),
-        None,
         NOW,
     )
     snapshot = facts.snapshot
@@ -145,7 +141,6 @@ def test_frozen_unassigned_shares_remain_mature_at_baseline(desk) -> None:
         Side.SELL,
         100,
         D(1000),
-        None,
         NOW,
     )
     with db.write() as tx:
@@ -168,7 +163,6 @@ def test_manual_fills_cash_delta_computes_cumulative_rule_fees_without_mutating_
         Side.BUY,
         100,
         D(1000),
-        None,
         NOW,
     )
     buy_b = replace(buy_a, fill_id="f2", quantity=200, amount=D(2000))
@@ -180,7 +174,6 @@ def test_manual_fills_cash_delta_computes_cumulative_rule_fees_without_mutating_
         Side.SELL,
         100,
         D(1000),
-        None,
         NOW,
     )
     with db.read() as tx:

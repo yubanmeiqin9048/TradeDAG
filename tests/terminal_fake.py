@@ -31,7 +31,6 @@ from app.plugin_api.terminal import (
     OrderStatus,
     QueryEvidence,
     ReconciliationEvidence,
-    ResourceScope,
     Security,
     SendEvidence,
     SendStatus,
@@ -144,22 +143,6 @@ class OfflineTerminal(TerminalCapability):
             raise AccountIdentityError("账户不一致")
         return self.control.send(request, context)
 
-    def resources(
-        self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
-    ) -> ReconciliationEvidence:
-        """
-        返回活动和计划所需的资产；身份独立核验。
-        """
-        activity = self.activity(start_date, end_date, context)
-        if self.control.identity(context) != self.account_id:
-            raise AccountIdentityError("账户不一致")
-        cash = self.control.available_cash if scope == "cash" else None
-        positions = None if scope == "cash" else tuple(h for h in self.control.holdings if h.security == scope)
-        account = AccountEvidence(
-            self.account_id, self.clock.now(), cash, None if cash is None else Decimal(0), positions, ()
-        )
-        return ReconciliationEvidence(activity, account)
-
     def query(self, reference: ExternalOrderReference, context: CommandContext) -> QueryEvidence:
         """
         只返回与指定原单身份一致的替身证据。
@@ -199,19 +182,6 @@ class _OfflinePluginTerminal(TerminalCapability):
     def reconciliation(self, start_date: date, end_date: date, context: CommandContext) -> ReconciliationEvidence:
         return self._owner.reconciliation(start_date, end_date, context)
 
-    def reconciliation_from_activity(
-        self, activity: ActivityEvidence, context: CommandContext
-    ) -> ReconciliationEvidence:
-        return self._owner.reconciliation_from_activity(activity, context)
-
-    def resources(
-        self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
-    ) -> ReconciliationEvidence:
-        return self._owner.resources(start_date, end_date, scope, context)
-
-    def account(self, context: CommandContext) -> AccountEvidence:
-        return self._owner.account(context)
-
     def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
         return self._owner.send(request, context)
 
@@ -224,7 +194,7 @@ class _OfflinePluginTerminal(TerminalCapability):
 
 class OfflinePlugin(Plugin):
     """
-    仅用于离线测试的通用插件容器（提供终端能力 v8），不加载窗口驱动。
+    仅用于离线测试的通用插件容器（提供终端能力 v1），不加载窗口驱动。
     """
 
     plugin_id = "xiadan"
@@ -302,26 +272,8 @@ class OfflinePlugin(Plugin):
             account = None
         return ReconciliationEvidence(activity, account)
 
-    def reconciliation_from_activity(
-        self, activity: ActivityEvidence, context: CommandContext
-    ) -> ReconciliationEvidence:
-        return ReconciliationEvidence(activity, self.account(context))
-
     def send(self, request: OrderRequest, context: CommandContext) -> SendEvidence:
         return self._delegate.send(request, context)
-
-    def resources(
-        self, start_date: date, end_date: date, scope: ResourceScope, context: CommandContext
-    ) -> ReconciliationEvidence:
-        activity = self.activity(start_date, end_date, context)
-        if self.control.identity(context) != self.account_id:
-            raise AccountIdentityError("账户不一致")
-        cash = self.control.available_cash if scope == "cash" else None
-        positions = None if scope == "cash" else tuple(h for h in self.control.holdings if h.security == scope)
-        account = AccountEvidence(
-            self.account_id, self.clock.now(), cash, None if cash is None else Decimal(0), positions, ()
-        )
-        return ReconciliationEvidence(activity, account)
 
     def query(self, reference: ExternalOrderReference, context: CommandContext) -> QueryEvidence:
         return self._delegate.query(reference, context)
@@ -361,7 +313,6 @@ def order_fact(
         Decimal(price),
         int(filled),
         Decimal(amount),
-        status == "已成",
         {"已报": OrderStatus.ACCEPTED, "已撤": OrderStatus.CANCELLED, "已成": OrderStatus.FILLED}[status],
         int(cancelled),
     )
@@ -390,7 +341,6 @@ def fill_fact(
         Side.BUY if side == "买入" else Side.SELL,
         int(quantity),
         Decimal(amount),
-        None,
     )
 
 

@@ -8,24 +8,14 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from threading import Condition, Event
-from typing import Literal, Protocol
+from typing import Literal
 
 from contracts.common import Problem, Rejected, Security
 
+from .plugin import StopSignal
+
 SOURCES_CAPABILITY_ID = "sources"
 SOURCES_API_VERSION = 1
-
-
-class StopSignal(Protocol):
-    """
-    只读协作停止信号；插件在网络等待或分页前检查宿主是否已停止或本次排空。
-    """
-
-    def is_set(self) -> bool:
-        """
-        返回是否应尽早停止当前外部读取。
-        """
-        ...
 
 
 @dataclass(frozen=True)

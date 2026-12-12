@@ -6,25 +6,14 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Protocol
 
 from contracts.common import Problem, Security
 from contracts.data import History, InputSpec, Quote, SecurityFacts
 
+from .plugin import StopSignal
+
 MARKET_CAPABILITY_ID = "market"
 MARKET_API_VERSION = 1
-
-
-class StopSignal(Protocol):
-    """
-    只读停止信号；行情能力实现在等待、重试或分页前检查宿主是否已停止或本次调用已超时。
-    """
-
-    def is_set(self) -> bool:
-        """
-        返回是否应停止继续读取。
-        """
-        ...
 
 
 class MarketCapability(ABC):

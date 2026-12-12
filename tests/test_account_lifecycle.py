@@ -296,7 +296,6 @@ def test_reconnect_rejects_fill_from_obsolete_full_capture_before_booking(tmp_pa
                 Side.BUY,
                 shares,
                 amount,
-                None,
                 now,
             ),
         )

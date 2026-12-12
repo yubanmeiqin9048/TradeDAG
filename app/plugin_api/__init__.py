@@ -2,7 +2,7 @@
 工作台公开插件契约包；插件仅允许从 `app.plugin_api` 及其能力子包导入所需类型。
 """
 
-from contracts.common import Clock, Problem, Rejected, Security, deadline_after, market_for
+from contracts.common import Clock, Problem, Rejected, Security, market_for
 from contracts.data import (
     Bar,
     BookLevel,
@@ -10,9 +10,7 @@ from contracts.data import (
     InputSpec,
     Quote,
     SecurityFacts,
-    SourceResult,
     Stamp,
-    Strategy,
 )
 
 from .loading import (
@@ -35,6 +33,7 @@ from .plugin import (
     ConfigValue,
     Plugin,
     PluginContext,
+    StopSignal,
     SystemClock,
 )
 
@@ -59,12 +58,10 @@ __all__ = [
     "Rejected",
     "Security",
     "SecurityFacts",
-    "SourceResult",
     "Stamp",
-    "Strategy",
+    "StopSignal",
     "SystemClock",
     "check_plugin",
-    "deadline_after",
     "load_plugin",
     "load_plugin_class",
     "market_for",
