@@ -175,3 +175,66 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
   expect(pastedLeft).toBeGreaterThan(450);
   expect(pastedTop).toBeGreaterThan(300);
 });
+
+it("支持一键优化连线并可通过 Ctrl+Z 撤销恢复原拓扑", async () => {
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "formulas").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "revisionImpact").mockResolvedValue([]);
+
+  const types: NodeType[] = [
+    ...NODE_TYPES,
+    { kind: "filter", name: "筛选", input_types: ["candidate"] },
+    { kind: "take", name: "截取", input_types: ["candidate"] },
+  ];
+
+  const cond = (threshold: number) => ({
+    kind: "formula" as const,
+    combine: "all" as const,
+    use: {
+      formula_id: "builtin-n-day-change",
+      outputs: ["涨幅"],
+      parameters: { N: 10 },
+      inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 60 },
+    },
+    comparisons: { 涨幅: { operator: "ge" as const, threshold, upper: null } },
+  });
+
+  // 两条平行分支：重复的 涨幅>=-10% 节点
+  const dupRev: Revision = {
+    workflow_id: "wf-1",
+    revision_id: "rev-1",
+    graph: {
+      nodes: [
+        { node_id: "n-src", x: 100, y: 100, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "s1" } },
+        { node_id: "n-f1", x: 320, y: 100, enabled: true, config: { kind: "filter", combine: "all", conditions: [cond(-10)] } },
+        { node_id: "n-f2", x: 320, y: 200, enabled: true, config: { kind: "filter", combine: "all", conditions: [cond(-10)] } },
+        { node_id: "n-t1", x: 540, y: 100, enabled: true, config: { kind: "take", count: 2 } },
+        { node_id: "n-t2", x: 540, y: 200, enabled: true, config: { kind: "take", count: 3 } },
+      ],
+      edges: [
+        { kind: "data", edge_id: "e-1", source_node_id: "n-src", target_node_id: "n-f1" },
+        { kind: "data", edge_id: "e-2", source_node_id: "n-src", target_node_id: "n-f2" },
+        { kind: "data", edge_id: "e-3", source_node_id: "n-f1", target_node_id: "n-t1" },
+        { kind: "data", edge_id: "e-4", source_node_id: "n-f2", target_node_id: "n-t2" },
+      ],
+    },
+  };
+
+  render(
+    <TooltipProvider>
+      <GraphEditor wf={WF} revision={dupRev} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
+    </TooltipProvider>,
+  );
+
+  expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "优化连线" }));
+  expect(screen.getByText(/4 节点 · 3 连线/)).toBeInTheDocument();
+  expect(screen.getByText("未保存")).toBeInTheDocument();
+
+  // Ctrl+Z 撤销恢复原 5 节点 4 连线
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
+  expect(screen.queryByText("未保存")).not.toBeInTheDocument();
+});
