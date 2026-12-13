@@ -28,11 +28,12 @@ def node(node_id, config):
     return {"node_id": node_id, "config": config, "x": 0, "y": 0, "enabled": True}
 
 
-def edge(a, b, kind, source_port=None, target_port=None):
+def edge(a, b, kind, source_port=None, target_port=None, edge_id=None):
     sp = source_port or ("start" if kind == "start" else "out")
     tp = target_port or ("start" if kind == "start" else "in")
+    default_id = f"{a}:{sp}-{b}:{tp}" if (source_port is not None or target_port is not None) else f"{a}-{b}"
     return {
-        "edge_id": f"{a}-{b}",
+        "edge_id": edge_id or default_id,
         "source_node_id": a,
         "source_port_id": sp,
         "target_node_id": b,
@@ -1066,3 +1067,321 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
         plans = s.call("GET", "plans")["items"]
         planned_codes = sorted(p["position"]["security"]["code"] for p in plans)
         assert planned_codes == codes
+
+
+def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path: Path) -> None:
+    """
+    离线宿主端到端验证 #251：
+    1. 同一分流不同出口接入同一并集与同一差集（minuend/subtrahend）、出口扇出、嵌套分流与空集汇合可保存、重开并无阻塞完成；
+    2. 混合并集保留独立正常路径且运行时拦截纯常量受限成员；差集减数未知成员绝不被误选生成买入计划；
+    3. 交易批次继续负责跨路径同目标合并、同轮买卖方向冲突裁决与交易单元资源规划。
+    """
+    from contracts.common import Rejected
+    from contracts.data import History
+
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001", "000002", "600000", "600003"]
+    orig_source = scene.source
+
+    def source_with_empty(strategy_id, trading_date, deadline, observed=()):
+        if strategy_id == "morning_star":
+            return SourceObservation("complete", ())
+        return orig_source(strategy_id, trading_date, deadline, observed)
+
+    scene.source = source_with_empty  # type: ignore[method-assign]
+    scene.window.holdings = (
+        position_fact("000001", "SZ", "100", "100"),
+        position_fact("600000", "SH", "100", "100"),
+    )
+    orig_history = scene.market_capability.history
+
+    def partial_history(security, spec, as_of, deadline, *, stop=None) -> History:
+        if security.code == "600003":
+            raise Rejected(Problem("history_short", "历史 K 线不足", subject=security))
+        return orig_history(security, spec, as_of, deadline, stop=stop)
+
+    scene.market_capability.history = partial_history  # type: ignore[method-assign]
+
+    with scene.open() as s:
+        s.call(
+            "PUT",
+            "account/fee-rule",
+            {
+                "commission_rate": "0.001",
+                "minimum_commission": "5",
+                "transfer_fee_rate": "0",
+                "stamp_tax_rate": "0.001",
+            },
+        )
+        # max_holdings=3（已占 2 份：000001 与 600000，剩余 1 个买入名额）
+        unit = s.call("POST", "units", {"name": "汇合单元", "max_holdings": 3, "allocation": "equal_batch"})["unit_id"]
+        account = s.call("POST", "account/refresh")["snapshot"]
+        aid = s.call(
+            "POST",
+            "allocations",
+            {
+                "unit_id": unit,
+                "cash": 50000,
+                "account_snapshot_id": account["account_snapshot_id"],
+                "lots": [
+                    {
+                        "security": {"market": "SZ", "code": "000001"},
+                        "shares": 100,
+                        "amount": 1000,
+                        "fee": 0,
+                        "bought": "2026-11-02",
+                    },
+                    {
+                        "security": {"market": "SH", "code": "600000"},
+                        "shares": 100,
+                        "amount": 1000,
+                        "fee": 0,
+                        "bought": "2026-11-18",
+                    },
+                ],
+            },
+        )["allocation_id"]
+        s.call("POST", f"allocations/{aid}/confirm")
+
+        def make_formula(fid: str, name: str, expr: str, window: int = 5):
+            s.call(
+                "PUT",
+                f"formulas/{fid}",
+                {
+                    "formula_id": fid,
+                    "name": name,
+                    "text": f"值:{expr};",
+                    "parameters": [],
+                    "outputs": [{"name": "值", "kind": "number"}],
+                },
+            )
+            return {
+                "formula_id": fid,
+                "outputs": ["值"],
+                "parameters": {},
+                "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": window},
+            }
+
+        ma_use = make_formula("ma5", "MA5", "MA(C,5)", window=5)
+        held_use = make_formula("held", "持有天数", "持有交易日数", window=1)
+        const_use = make_formula("const", "纯常量", "1", window=1)
+
+        def cond(use, op: str, threshold: float):
+            return {
+                "kind": "formula",
+                "use": use,
+                "comparisons": {"值": {"operator": op, "threshold": threshold, "upper": None}},
+                "combine": "all",
+            }
+
+        wf = s.call("POST", "workflows", {"name": "嵌套分流与显式汇合"})
+        path = f"workflows/{wf['workflow_id']}"
+        rev_id = wf["revision_id"]
+
+        graph = {
+            "nodes": [
+                node("entry", {"kind": "trigger", "name": "统一入口"}),
+                node("src_main", source("auction_long")),
+                node("src_empty", source("morning_star")),
+                node("pos", {"kind": "positions", "unit_ids": [unit]}),
+                node(
+                    "r1",
+                    {
+                        "kind": "route",
+                        "rules": [
+                            {
+                                "port_id": "rule-a",
+                                "name": "达标",
+                                "conditions": [cond(ma_use, "gt", 0)],
+                                "combine": "all",
+                                "custom_name": False,
+                            },
+                            {
+                                "port_id": "rule-b",
+                                "name": "零命中",
+                                "conditions": [cond(ma_use, "lt", 0)],
+                                "combine": "all",
+                                "custom_name": False,
+                            },
+                        ],
+                        "show_incomputable": True,
+                    },
+                ),
+                node(
+                    "r_nested",
+                    {
+                        "kind": "route",
+                        "rules": [
+                            {
+                                "port_id": "nested-zero",
+                                "name": "超高",
+                                "conditions": [cond(ma_use, "gt", 9999)],
+                                "combine": "all",
+                                "custom_name": False,
+                            },
+                        ],
+                    },
+                ),
+                node(
+                    "r_empty",
+                    {
+                        "kind": "route",
+                        "rules": [
+                            {
+                                "port_id": "empty-hit",
+                                "name": "空来源命中",
+                                "conditions": [cond(ma_use, "gt", 0)],
+                                "combine": "all",
+                                "custom_name": False,
+                            },
+                        ],
+                    },
+                ),
+                node(
+                    "r_const",
+                    {
+                        "kind": "route",
+                        "rules": [
+                            {
+                                "port_id": "const-pass",
+                                "name": "纯常量",
+                                "conditions": [cond(const_use, "gt", 0)],
+                                "combine": "all",
+                                "custom_name": False,
+                            },
+                        ],
+                    },
+                ),
+                node(
+                    "r_pos",
+                    {
+                        "kind": "route",
+                        "rules": [
+                            {
+                                "port_id": "held-ok",
+                                "name": "满5日",
+                                "conditions": [cond(held_use, "ge", 5)],
+                                "combine": "all",
+                                "custom_name": False,
+                            },
+                        ],
+                    },
+                ),
+                # 同一 r1 的两个出口连到同一并集与同一差集（minuend/subtrahend）
+                node("u_same", {"kind": "set", "operation": "union"}),
+                node("d_same", {"kind": "set", "operation": "difference"}),
+                # 差集反例：src_main \ r1.rule-a，600003 在减数中未知，绝不得被误选买入
+                node("d_sub_unknown", {"kind": "set", "operation": "difference"}),
+                # 混合并集（含空集 + 正常路径 + 纯常量受限路径）
+                node("u_mixed", {"kind": "set", "operation": "union"}),
+                node("buy_mixed", trade(unit)),
+                node("buy_dup", trade(unit)),
+                node("buy_diff_unknown", trade(unit)),
+                node("sell_pos", trade()),
+            ],
+            "edges": [
+                edge("entry", "src_main", "start"),
+                edge("entry", "src_empty", "start"),
+                edge("entry", "pos", "start"),
+                edge("src_main", "r1", "data"),
+                edge("src_empty", "r_empty", "data"),
+                edge("pos", "r_pos", "data"),
+                # 同一 r1 的不同出口接入同一 u_same 与同一 d_same，同时 r1.rule-a 多连扇出到 r_nested 与 d_sub_unknown
+                edge("r1", "u_same", "data", source_port="rule-a"),
+                edge("r1", "u_same", "data", source_port="rule-b"),
+                edge("r1", "d_same", "data", source_port="rule-a", target_port="minuend"),
+                edge("r1", "d_same", "data", source_port="rule-b", target_port="subtrahend"),
+                edge("r1", "r_nested", "data", source_port="rule-a"),
+                edge("src_main", "d_sub_unknown", "data", target_port="minuend"),
+                edge("r1", "d_sub_unknown", "data", source_port="rule-a", target_port="subtrahend"),
+                edge("d_sub_unknown", "buy_diff_unknown", "data"),
+                # 混合并集：r_nested.nested-zero（零命中空集） + r_empty.empty-hit（空输入） + u_same（正常） + r_const（受限）
+                edge("r1", "r_const", "data", source_port="incomputable"),
+                edge("r_nested", "u_mixed", "data", source_port="nested-zero"),
+                edge("r_empty", "u_mixed", "data", source_port="empty-hit"),
+                edge("u_same", "u_mixed", "data"),
+                edge("r_const", "u_mixed", "data", source_port="const-pass"),
+                edge("u_mixed", "buy_mixed", "data"),
+                # 跨路径同目标：d_same 也指向 buy_dup，与 buy_mixed 同轮提出 000002 买入意图
+                edge("d_same", "buy_dup", "data"),
+                edge("r_pos", "sell_pos", "data", source_port="held-ok"),
+            ],
+        }
+
+        saved = s.call("POST", path + "/revisions", {"expected_revision_id": rev_id, "graph": graph})
+        rev_id = saved["revision_id"]
+        saved_graph = saved["graph"]
+        s.call("POST", path + "/resume")
+        s.call("POST", path + "/entries/entry/resume")
+        s.call("PUT", path + "/entries/entry/authorization", {"authorized": True})
+
+    # 重开数据库核对多端口连线完整持久化，并执行整轮核对结果与交易批次裁决。
+    with scene.open() as s:
+        reopened = s.call("GET", f"{path}/revisions/{rev_id}")["graph"]
+        assert reopened == saved_graph
+        s.call("PUT", path + "/entries/entry/authorization", {"authorized": True})
+
+        run = s.call("POST", f"{path}/entries/entry/runs", {"revision_id": rev_id})
+        s.wait_run(run["run_id"], expected_status="partial")
+        results = {r["node_id"]: r for r in s.call("GET", f"runs/{run['run_id']}/results")["items"]}
+
+        # 空来源与嵌套零命中均产出成功空集且不悬挂等待，u_same / d_same 按 (market, code) 产出全部 3 只有效成员 [SH 600000, SZ 000001, SZ 000002]，600003 保持未知。
+        assert results["src_empty"]["status"] == "succeeded" and results["src_empty"]["total"] == 0
+        assert results["r_empty"]["status"] == "succeeded" and results["r_empty"]["total"] == 0
+        assert [
+            m["subject"]["code"] for m in s.call("GET", f"results/{results['u_same']['result_id']}/members")["items"]
+        ] == [
+            "600000",
+            "000001",
+            "000002",
+        ]
+        assert [
+            m["subject"]["code"] for m in s.call("GET", f"results/{results['d_same']['result_id']}/members")["items"]
+        ] == [
+            "600000",
+            "000001",
+            "000002",
+        ]
+        # 差集反例：d_sub_unknown 仅有未知成员 600003（0 有效成员），buy_diff_unknown 不得生成意图。
+        assert results["d_sub_unknown"]["status"] == "partial"
+        assert s.call("GET", f"results/{results['d_sub_unknown']['result_id']}/members")["items"] == []
+        assert [
+            m["subject"]["code"]
+            for m in s.call("GET", f"results/{results['d_sub_unknown']['result_id']}/skipped-members")["items"]
+        ] == ["600003"]
+        assert results["buy_diff_unknown"]["status"] == "not_computable"
+
+        # 混合并集：buy_mixed 运行时仅放行独立正常成员 [600000, 000001, 000002]，拦截受限成员 600003。
+        assert [
+            m["subject"]["code"] for m in s.call("GET", f"results/{results['buy_mixed']['result_id']}/members")["items"]
+        ] == ["600000", "000001", "000002"]
+
+        # 交易批次裁决：
+        # - 600003 绝未进入任何意图或计划；
+        # - 000001 同时出现买入与卖出 -> 方向冲突保留卖出计划，跳过买入（本批含同证券卖出意图）；
+        # - 600000 单元已持有 -> 跳过买入（交易单元已持有该证券）；
+        # - 000002 来自 buy_mixed 与 buy_dup 两条路径 -> 合并为 1 条买入计划（且在剩余 1 个名额内成功规划）。
+        (batch,) = s.call("GET", f"batches?run_id={run['run_id']}")["items"]
+        assert all(intent["position"]["security"]["code"] != "600003" for intent in batch["intents"])
+        intents_by_id = {intent["intent_id"]: intent for intent in batch["intents"]}
+        buy_000002_nodes = {
+            intent["node_id"]
+            for intent in batch["intents"]
+            if intent["side"] == "buy" and intent["position"]["security"]["code"] == "000002"
+        }
+        assert buy_000002_nodes == {"buy_mixed", "buy_dup"}
+        plans = s.call("GET", "plans")["items"]
+        assert sorted((p["side"], p["position"]["security"]["code"]) for p in plans) == [
+            ("buy", "000002"),
+            ("sell", "000001"),
+        ]
+        skips = s.call("GET", f"batches/{batch['batch_id']}/skips")["items"]
+        skip_reasons = {
+            (
+                intents_by_id[sk["intent_id"]]["position"]["security"]["code"],
+                intents_by_id[sk["intent_id"]]["side"],
+            ): sk["reason"]
+            for sk in skips
+        }
+        assert skip_reasons["000001", "buy"] == "本批含同证券卖出意图"
+        assert skip_reasons["600000", "buy"] == "交易单元已持有该证券"
