@@ -10,6 +10,7 @@ from contracts.formulas import FormulaUse
 from contracts.workflows import (
     BuyNode,
     Comparison,
+    ConditionGroup,
     Edge,
     FormulaCondition,
     Graph,
@@ -32,7 +33,7 @@ from contracts.workflows import (
     Workflow,
     node_ports,
 )
-from scheduler.graph import analyze, revision_impact
+from scheduler.graph import analyze, revision_impact, uses
 
 SRC = SourceNode("source", "niulai", "s")
 POS = PositionsNode("positions", ("unit",))
@@ -61,7 +62,7 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
         PortDescriptor("subtrahend", "in", "data", "减数", ("candidate", "position"), min_edges=1, max_edges=None),
         PortDescriptor("out", "out", "data", "输出", ("candidate", "position"), min_edges=0, max_edges=None),
     )
-    route_cfg = RouteNode("route", (RouteRule("rule-1", "满足", (), "all"),))
+    route_cfg = RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup("all", ())),))
     assert route_cfg.show_incomputable is False
     assert node_ports(route_cfg) == (
         PortDescriptor("in", "in", "data", "输入", ("candidate", "position"), min_edges=1, max_edges=1),
@@ -118,7 +119,13 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
                 JOIN,
                 RouteNode(
                     "route",
-                    (RouteRule("rule-1", "满足", (ScalarCondition("score", Comparison("gt", 0, None)),), "all"),),
+                    (
+                        RouteRule(
+                            "rule-1",
+                            "满足",
+                            ConditionGroup("all", (ScalarCondition("score", Comparison("gt", 0, None)),)),
+                        ),
+                    ),
                 ),
             ),
             ((0, "out", 1, "in"), (1, "out", 3, "in"), (2, "out", 3, "in"), (3, "out", 4, "in")),
@@ -269,7 +276,10 @@ def test_take_zero_is_a_valid_empty_selection():
 )
 def test_each_selected_output_requires_its_own_valid_comparison(comparisons):
     use = replace(VALUE, outputs=("甲", "乙"))
-    config = RouteNode("route", (RouteRule("rule-1", "满足", (FormulaCondition(use, comparisons, "all"),), "all"),))
+    config = RouteNode(
+        "route",
+        (RouteRule("rule-1", "满足", ConditionGroup("all", (FormulaCondition(use, comparisons, "all"),))),),
+    )
     graph = Graph(
         (Node("src", 0, 0, True, SRC), Node("route", 0, 0, True, config)),
         (Edge("e", "src", "out", "route", "in", "data"),),
@@ -282,7 +292,7 @@ def test_each_selected_output_requires_its_own_valid_comparison(comparisons):
 def test_filter_only_formula_uses_no_comparisons():
     use = replace(VALUE, outputs=())
     condition = FormulaCondition(use, {}, "all")
-    rule = RouteRule("rule-1", "满足", (condition,), "all")
+    rule = RouteRule("rule-1", "满足", ConditionGroup("all", (condition,)))
     config = RouteNode("route", (rule,))
     graph = Graph(
         (Node("src", 0, 0, True, SRC), Node("route", 0, 0, True, config)),
@@ -292,7 +302,10 @@ def test_filter_only_formula_uses_no_comparisons():
     route_step = next(s for s in steps if s.node.node_id == "route")
     assert [p.port.port_id for p in route_step.output_ports] == ["rule-1", "other", "incomputable"]
     for bad in (replace(condition, comparisons={"允许": Comparison("eq", 1)}), replace(condition, combine="any")):
-        node = replace(graph.nodes[1], config=RouteNode("route", (replace(rule, conditions=(bad,)),)))
+        node = replace(
+            graph.nodes[1],
+            config=RouteNode("route", (replace(rule, condition=ConditionGroup("all", (bad,))),)),
+        )
         with pytest.raises(Rejected) as caught:
             analyze(replace(graph, nodes=(graph.nodes[0], node)))
         assert caught.value.problem.node_id == "route"
@@ -302,33 +315,101 @@ def test_filter_only_formula_uses_no_comparisons():
     ("rules", "expected_field"),
     [
         ((), "rules"),
-        ((RouteRule("other", "冲突", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),), "ports"),
-        (
-            (RouteRule("incomputable", "保留", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),),
-            "ports",
-        ),
-        ((RouteRule("", "空端口", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),), "ports"),
-        ((RouteRule("rule-1", "   ", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),), "rules"),
-        ((RouteRule("rule-1", "其他", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),), "rules"),
-        (
-            (RouteRule("rule-1", "不可计算", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),),
-            "rules",
-        ),
         (
             (
-                RouteRule("rule-1", "同档", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),
-                RouteRule("rule-2", "同档", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),
+                RouteRule(
+                    "rule-1",
+                    "不可计算",
+                    ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),)),
+                ),
             ),
             "rules",
         ),
         (
             (
-                RouteRule("rule-1", "一档", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),
-                RouteRule("rule-1", "二档", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),
+                RouteRule(
+                    "other", "冲突", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+                ),
             ),
             "ports",
         ),
-        ((RouteRule("rule-1", "无条件", (), "all"),), "conditions"),
+        (
+            (
+                RouteRule(
+                    "incomputable",
+                    "保留",
+                    ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),)),
+                ),
+            ),
+            "ports",
+        ),
+        (
+            (
+                RouteRule(
+                    "", "空端口", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+                ),
+            ),
+            "ports",
+        ),
+        (
+            (
+                RouteRule(
+                    "rule-1",
+                    "   ",
+                    ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),)),
+                ),
+            ),
+            "rules",
+        ),
+        (
+            (
+                RouteRule(
+                    "rule-1",
+                    "其他",
+                    ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),)),
+                ),
+            ),
+            "rules",
+        ),
+        (
+            (
+                RouteRule(
+                    "rule-1", "同档", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+                ),
+                RouteRule(
+                    "rule-2", "同档", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+                ),
+            ),
+            "rules",
+        ),
+        (
+            (
+                RouteRule(
+                    "rule-1", "一档", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+                ),
+                RouteRule(
+                    "rule-1", "二档", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+                ),
+            ),
+            "ports",
+        ),
+        ((RouteRule("rule-1", "无条件", ConditionGroup("all", ())),), "conditions"),
+        (
+            (
+                RouteRule(
+                    "rule-1",
+                    "空子组",
+                    ConditionGroup(
+                        "all",
+                        (
+                            FormulaCondition(replace(VALUE, outputs=()), {}, "all"),
+                            ConditionGroup("any", ()),
+                        ),
+                    ),
+                ),
+            ),
+            "conditions",
+        ),
     ],
 )
 def test_route_node_validates_rules_ports_and_unique_names(rules, expected_field):
@@ -339,6 +420,65 @@ def test_route_node_validates_rules_ports_and_unique_names(rules, expected_field
     with pytest.raises(Rejected) as caught:
         analyze(graph)
     assert (caught.value.problem.node_id, caught.value.problem.field) == ("route", expected_field)
+
+
+def test_nested_condition_group_validates_recursively_and_extracts_uses_in_order():
+    use_a = replace(VALUE, formula_id="fa")
+    use_b = replace(VALUE, formula_id="fb")
+    use_c = replace(VALUE, formula_id="fc")
+    nested = ConditionGroup(
+        "all",
+        (
+            FormulaCondition(use_a, {"out": Comparison("gt", 0)}, "all"),
+            ConditionGroup(
+                "any",
+                (
+                    FormulaCondition(use_b, {"out": Comparison("ge", 1)}, "all"),
+                    ConditionGroup("all", (FormulaCondition(use_c, {"out": Comparison("le", 5)}, "all"),)),
+                ),
+            ),
+        ),
+    )
+    config = RouteNode("route", (RouteRule("rule-1", "嵌套", nested),))
+    assert uses(config) == (use_a, use_b, use_c)
+    graph = Graph(
+        (Node("src", 0, 0, True, SRC), Node("route", 0, 0, True, config)),
+        (Edge("e", "src", "out", "route", "in", "data"),),
+    )
+    assert len(analyze(graph)) == 2
+
+    # 嵌套子组中引用不可用排序依据和非法区间均被静态拒绝
+    bad_scalar = ConditionGroup(
+        "all",
+        (ConditionGroup("any", (ScalarCondition("rank", Comparison("le", 5)),)),),
+    )
+    with pytest.raises(Rejected) as caught_scalar:
+        analyze(
+            Graph(
+                (
+                    Node("src", 0, 0, True, SRC),
+                    Node("route", 0, 0, True, RouteNode("route", (RouteRule("rule-1", "名次", bad_scalar),))),
+                ),
+                (Edge("e", "src", "out", "route", "in", "data"),),
+            )
+        )
+    assert (caught_scalar.value.problem.node_id, caught_scalar.value.problem.field) == ("route", "value")
+
+    bad_range = ConditionGroup(
+        "all",
+        (ConditionGroup("any", (FormulaCondition(use_a, {"out": Comparison("between", 10, 5)}, "all"),)),),
+    )
+    with pytest.raises(Rejected) as caught_range:
+        analyze(
+            Graph(
+                (
+                    Node("src", 0, 0, True, SRC),
+                    Node("route", 0, 0, True, RouteNode("route", (RouteRule("rule-1", "区间", bad_range),))),
+                ),
+                (Edge("e", "src", "out", "route", "in", "data"),),
+            )
+        )
+    assert (caught_range.value.problem.node_id, caught_range.value.problem.field) == ("route", "comparisons")
 
 
 @pytest.mark.parametrize("outputs", [(), ("甲", "乙")])
@@ -354,7 +494,9 @@ def test_sort_term_requires_exactly_one_output(outputs):
 
 
 def test_connected_incomputable_port_cannot_be_hidden():
-    real_rule = RouteRule("rule-1", "满足", (FormulaCondition(VALUE, {"out": Comparison("gt", 0)}, "all"),), "all")
+    real_rule = RouteRule(
+        "rule-1", "满足", ConditionGroup("all", (FormulaCondition(VALUE, {"out": Comparison("gt", 0)}, "all"),))
+    )
     graph = Graph(
         (
             Node("pos", 0, 0, True, POS),
@@ -382,8 +524,10 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
     const_use = FormulaUse("const-f", ("out",), {}, VALUE.inputs)
     real_cond = FormulaCondition(real_use, {"out": Comparison("gt", 0)}, "all")
     const_cond = FormulaCondition(const_use, {"out": Comparison("gt", 0)}, "all")
-    route_open = RouteNode("route", (RouteRule("rule-1", "满足", (real_cond,), "all"),), show_incomputable=True)
-    const_route = RouteNode("route", (RouteRule("rule-1", "纯常量", (const_cond,), "all"),))
+    route_open = RouteNode(
+        "route", (RouteRule("rule-1", "满足", ConditionGroup("all", (real_cond,))),), show_incomputable=True
+    )
+    const_route = RouteNode("route", (RouteRule("rule-1", "纯常量", ConditionGroup("all", (const_cond,))),))
     sell = SellNode("sell", RULE)
     buy = BuyNode("buy", "unit", RULE)
     const_sort = SortNode("sort", "single", (SortTerm(const_use, "descending", 1),))
@@ -486,7 +630,7 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
     # 5. 纯常量排序后按名次分流也不能解除限制
     rank_route = RouteNode(
         "route",
-        (RouteRule("rule-1", "前3", (ScalarCondition("rank", Comparison("le", 3)),), "all"),),
+        (RouteRule("rule-1", "前3", ConditionGroup("all", (ScalarCondition("rank", Comparison("le", 3)),))),),
     )
     g_const_sort = Graph(
         (
@@ -510,8 +654,10 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
 
 def test_incomputable_trade_gate_allows_valid_alternative_judgments_and_mixed_union():
     real_cond = FormulaCondition(VALUE, {"out": Comparison("gt", 0)}, "all")
-    route_open = RouteNode("route", (RouteRule("rule-1", "满足", (real_cond,), "all"),), show_incomputable=True)
-    alt_route = RouteNode("route", (RouteRule("rule-1", "替代", (real_cond,), "all"),))
+    route_open = RouteNode(
+        "route", (RouteRule("rule-1", "满足", ConditionGroup("all", (real_cond,))),), show_incomputable=True
+    )
+    alt_route = RouteNode("route", (RouteRule("rule-1", "替代", ConditionGroup("all", (real_cond,))),))
     sell = SellNode("sell", RULE)
 
     # 1. 经独立真实条件分流的规则出口或兜底「其他」出口均可恢复交易资格
@@ -554,7 +700,7 @@ def test_incomputable_trade_gate_allows_valid_alternative_judgments_and_mixed_un
     # 3. 真实排序后按名次分流允许恢复交易资格
     rank_route = RouteNode(
         "route",
-        (RouteRule("rule-1", "前3", (ScalarCondition("rank", Comparison("le", 3)),), "all"),),
+        (RouteRule("rule-1", "前3", ConditionGroup("all", (ScalarCondition("rank", Comparison("le", 3)),))),),
     )
     g_rank = Graph(
         (
@@ -580,7 +726,9 @@ def test_route_show_other_allowed_when_unconnected_but_rejected_when_connected()
     """
     兜底「其他」出口仅在未连接时可隐藏，已连接时拒绝保存。
     """
-    rule = RouteRule("tier-1", "高收益", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all")
+    rule = RouteRule(
+        "tier-1", "高收益", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+    )
     hidden_unconnected = Graph(
         (Node("src", 0, 0, True, SRC), Node("route", 0, 0, True, RouteNode("route", (rule,), show_other=False))),
         (Edge("e1", "src", "out", "route", "in", "data"),),
@@ -613,8 +761,12 @@ def test_route_revision_impact_ignores_show_other_but_detects_rule_reorder():
     """
     仅切换未连接「其他」出口显隐不影响执行依据；调整规则优先级顺序必须标记入口受影响。
     """
-    r1 = RouteRule("tier-20", "收益率 >= 20%", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all")
-    r2 = RouteRule("tier-10", "收益率 >= 10%", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all")
+    r1 = RouteRule(
+        "tier-20", "收益率 >= 20%", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+    )
+    r2 = RouteRule(
+        "tier-10", "收益率 >= 10%", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+    )
     base_nodes = (
         Node("trg", 0, 0, True, TRG),
         Node("src", 0, 0, True, SRC),

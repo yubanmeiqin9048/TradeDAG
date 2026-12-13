@@ -289,7 +289,7 @@ class Round:
                                     # 并强制保留 trade_restricted=True；上游已未知的成员仍保持未知不得借道放行。
                                     rows[nid, pid] = (
                                         tuple(
-                                            replace(m, problem=None, conditions=(), trade_restricted=True)
+                                            replace(m, problem=None, evaluations=(), trade_restricted=True)
                                             for m in delivery.delivered
                                         )
                                         + delivery.skipped

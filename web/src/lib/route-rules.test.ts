@@ -46,29 +46,35 @@ function tierConfig(): RouteConfig {
         port_id: "tier-20",
         name: "持仓收益率(10) · 收益率 ≥ 20",
         custom_name: false,
-        combine: "all",
-        conditions: [
-          {
-            kind: "formula",
-            use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 10 } },
-            comparisons: { 收益率: { operator: "ge", threshold: 20, upper: null } },
-            combine: "all",
-          },
-        ],
+        condition: {
+          kind: "group",
+          combine: "all",
+          items: [
+            {
+              kind: "formula",
+              use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 10 } },
+              comparisons: { 收益率: { operator: "ge", threshold: 20, upper: null } },
+              combine: "all",
+            },
+          ],
+        },
       },
       {
         port_id: "tier-10",
         name: "次级档",
         custom_name: true,
-        combine: "all",
-        conditions: [
-          {
-            kind: "formula",
-            use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 10 } },
-            comparisons: { 收益率: { operator: "ge", threshold: 10, upper: null } },
-            combine: "all",
-          },
-        ],
+        condition: {
+          kind: "group",
+          combine: "all",
+          items: [
+            {
+              kind: "formula",
+              use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 10 } },
+              comparisons: { 收益率: { operator: "ge", threshold: 10, upper: null } },
+              combine: "all",
+            },
+          ],
+        },
       },
     ],
   };
@@ -82,14 +88,18 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     // 非自定义规则修改阈值后自动更新名称
     const edited0 = {
       ...cfg.rules[0]!,
-      conditions: [
-        {
-          kind: "formula" as const,
-          use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 10 } },
-          comparisons: { 收益率: { operator: "ge" as const, threshold: 30, upper: null } },
-          combine: "all" as const,
-        },
-      ],
+      condition: {
+        kind: "group" as const,
+        combine: "all" as const,
+        items: [
+          {
+            kind: "formula" as const,
+            use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 10 } },
+            comparisons: { 收益率: { operator: "ge" as const, threshold: 30, upper: null } },
+            combine: "all" as const,
+          },
+        ],
+      },
     };
     const synced0 = syncRuleAutoName([edited0, cfg.rules[1]!], 0, FORMULAS);
     expect(synced0[0]!.name).toBe("持仓收益率(10) · 收益率 ≥ 30");
@@ -108,14 +118,18 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     // 自定义名称（custom_name=true）修改条件后绝不被覆盖
     const edited1 = {
       ...cfg.rules[1]!,
-      conditions: [
-        {
-          kind: "formula" as const,
-          use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 20 } },
-          comparisons: { 收益率: { operator: "ge" as const, threshold: 5, upper: null } },
-          combine: "all" as const,
-        },
-      ],
+      condition: {
+        kind: "group" as const,
+        combine: "all" as const,
+        items: [
+          {
+            kind: "formula" as const,
+            use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 20 } },
+            comparisons: { 收益率: { operator: "ge" as const, threshold: 5, upper: null } },
+            combine: "all" as const,
+          },
+        ],
+      },
     };
     const synced1 = syncRuleAutoName([cfg.rules[0]!, edited1], 1, FORMULAS);
     expect(synced1[1]!.name).toBe("次级档");
@@ -143,15 +157,15 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     expect(portId).not.toBe("tier-20");
     expect(portId).not.toBe("tier-10");
     expect(next.rules[1]!.name).not.toBe(next.rules[0]!.name);
-    expect(next.rules[1]!.conditions).toEqual(next.rules[0]!.conditions);
+    expect(next.rules[1]!.condition).toEqual(next.rules[0]!.condition);
 
     // 修改副本的参数与阈值不影响原规则（深拷贝）
-    const copyCond = next.rules[1]!.conditions[0]!;
+    const copyCond = next.rules[1]!.condition.items[0]!;
     if (copyCond.kind === "formula") {
       copyCond.use.parameters.N = 99;
       copyCond.comparisons["收益率"]!.threshold = 50;
     }
-    const origCond = next.rules[0]!.conditions[0]!;
+    const origCond = next.rules[0]!.condition.items[0]!;
     if (origCond.kind === "formula") {
       expect(origCond.use.parameters.N).toBe(10);
       expect(origCond.comparisons["收益率"]!.threshold).toBe(20);

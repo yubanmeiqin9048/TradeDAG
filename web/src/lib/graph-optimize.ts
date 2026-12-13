@@ -20,7 +20,9 @@ import {
 
 type RouteConfig = Extract<NodeConfig, { kind: "route" }>;
 type RouteRule = RouteConfig["rules"][number];
-type FilterCondition = RouteRule["conditions"][number];
+type ConditionGroup = RouteRule["condition"];
+type ConditionNode = ConditionGroup["items"][number];
+type FilterCondition = Exclude<ConditionNode, { kind: "group" }>;
 type ScalarCondition = Exclude<FilterCondition, FormulaCondition>;
 
 export interface OptimizeWiringResult {
@@ -56,6 +58,28 @@ function canonicalUseBase(use: FormulaUse): string {
   });
 }
 
+function canonicalConditionNode(c: ConditionNode): string {
+  if (c.kind === "group") {
+    return canonicalJson({
+      kind: "group",
+      combine: c.combine,
+      items: c.items.map(canonicalConditionNode).sort(),
+    });
+  }
+  if (c.kind === "scalar") return canonicalJson(c);
+  return canonicalJson({
+    kind: "formula",
+    combine: c.combine,
+    use: {
+      formula_id: c.use.formula_id,
+      inputs: c.use.inputs,
+      outputs: [...c.use.outputs].sort(),
+      parameters: c.use.parameters,
+    },
+    comparisons: c.comparisons,
+  });
+}
+
 function canonicalConfig(config: NodeConfig): string {
   switch (config.kind) {
     case "source":
@@ -85,29 +109,10 @@ function canonicalConfig(config: NodeConfig): string {
         operation: config.operation,
       });
     case "route": {
-      const rules = config.rules.map((rule) => {
-        const conds = rule.conditions
-          .map((c) => {
-            if (c.kind === "scalar") return canonicalJson(c);
-            return canonicalJson({
-              kind: "formula",
-              combine: c.combine,
-              use: {
-                formula_id: c.use.formula_id,
-                inputs: c.use.inputs,
-                outputs: [...c.use.outputs].sort(),
-                parameters: c.use.parameters,
-              },
-              comparisons: c.comparisons,
-            });
-          })
-          .sort();
-        return {
-          port_id: rule.port_id,
-          combine: rule.combine,
-          conditions: conds,
-        };
-      });
+      const rules = config.rules.map((rule) => ({
+        port_id: rule.port_id,
+        condition: canonicalConditionNode(rule.condition),
+      }));
       return canonicalJson({ kind: "route", rules });
     }
     default:
@@ -311,8 +316,9 @@ function isOptimizableFilter(node: DraftNode, inDegree: number, outEdges: readon
   if (node.config.rules.length !== 1) return false;
   const rule = node.config.rules[0]!;
   if (outEdges.some((e) => e.source_port_id !== rule.port_id)) return false;
-  if (rule.combine !== "all" || rule.conditions.length === 0) return false;
-  for (const cond of rule.conditions) {
+  if (rule.condition.combine !== "all" || rule.condition.items.length === 0) return false;
+  for (const cond of rule.condition.items) {
+    if (cond.kind === "group") return false;
     if (cond.kind === "scalar") {
       if (!comparisonToDomain(cond.comparison)) return false;
     } else {
@@ -336,7 +342,8 @@ function applyFilterToState(
   catalog: RegionCatalog,
 ): FilterState | null {
   const next = cloneState(base);
-  for (const cond of config.rules[0]!.conditions) {
+  for (const cond of config.rules[0]!.condition.items) {
+    if (cond.kind === "group") return null;
     if (cond.kind === "scalar") {
       const varKey = `scalar:${cond.value}`;
       if (!catalog.vars.has(varKey)) {
@@ -489,8 +496,11 @@ function buildDeltaFilterConfig(
       {
         port_id: template?.port_id ?? "rule-1",
         name: template?.name ?? "满足",
-        conditions,
-        combine: "all",
+        condition: {
+          kind: "group",
+          combine: "all",
+          items: conditions,
+        },
         custom_name: template?.custom_name ?? false,
       },
     ],
@@ -500,8 +510,9 @@ function buildDeltaFilterConfig(
 
 function countFilterConditions(config: RouteConfig): number {
   let total = 0;
-  for (const c of config.rules[0]!.conditions) {
-    if (c.kind === "scalar") total += 1;
+  for (const c of config.rules[0]!.condition.items) {
+    if (c.kind === "group") total += 1;
+    else if (c.kind === "scalar") total += 1;
     else if (c.use.outputs.length === 0 || (c.use.outputs.length > 1 && c.combine === "any")) total += 1;
     else total += c.use.outputs.length;
   }

@@ -13,6 +13,8 @@ import pytest
 
 from contracts.common import Problem, Rejected, Security
 from contracts.workflows import (
+    ConditionEvaluation,
+    ConditionGroup,
     DailySchedule,
     Edge,
     Graph,
@@ -22,6 +24,7 @@ from contracts.workflows import (
     NodeResult,
     PortResult,
     Revision,
+    RuleEvaluation,
     Run,
     ScheduleSkip,
     SourceNode,
@@ -122,8 +125,42 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
                 PortResult("res-1", "run-1", "src", "other", "partial", total=1, skipped_total=1),
             ),
         )
-        m_ok = Member(Security("SH", "600000"), ("niulai/a",), {}, (True,), None, None, None, None, name="浦发银行")
-        m_other = Member(Security("SZ", "000001"), ("niulai/a",), {}, (False,), None, None, None, None, name="平安银行")
+        m_ok = Member(
+            Security("SH", "600000"),
+            ("niulai/a",),
+            {},
+            (
+                RuleEvaluation(
+                    "rule-1",
+                    "matched",
+                    ConditionEvaluation("group", "matched", "all", (ConditionEvaluation("formula", "matched", "all"),)),
+                ),
+            ),
+            None,
+            None,
+            None,
+            None,
+            name="浦发银行",
+        )
+        m_other = Member(
+            Security("SZ", "000001"),
+            ("niulai/a",),
+            {},
+            (
+                RuleEvaluation(
+                    "rule-1",
+                    "not_matched",
+                    ConditionEvaluation(
+                        "group", "not_matched", "all", (ConditionEvaluation("formula", "not_matched", "all"),)
+                    ),
+                ),
+            ),
+            None,
+            None,
+            None,
+            None,
+            name="平安银行",
+        )
         m_skip = Member(
             Security("SZ", "000002"),
             ("niulai/a",),
@@ -429,11 +466,13 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
                     RouteRule(
                         "rule-1",
                         "满足",
-                        (
-                            FormulaCondition(use_ok, {"out": Comparison("ge", 0)}, "all"),
-                            FormulaCondition(use_bad, {"out": Comparison("ge", 0)}, "all"),
+                        ConditionGroup(
+                            "all",
+                            (
+                                FormulaCondition(use_ok, {"out": Comparison("ge", 0)}, "all"),
+                                FormulaCondition(use_bad, {"out": Comparison("ge", 0)}, "all"),
+                            ),
                         ),
-                        "all",
                     ),
                 ),
             ),
@@ -445,7 +484,13 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
             True,
             RouteNode(
                 "route",
-                (RouteRule("rule-1", "满足", (FormulaCondition(use_ok, {"out": Comparison("ge", 0)}, "all"),), "all"),),
+                (
+                    RouteRule(
+                        "rule-1",
+                        "满足",
+                        ConditionGroup("all", (FormulaCondition(use_ok, {"out": Comparison("ge", 0)}, "all"),)),
+                    ),
+                ),
             ),
         )
         graph = Graph(

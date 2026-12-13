@@ -2051,8 +2051,94 @@ export interface components {
              */
             upper?: number | null;
         };
-        "Condition-Input": components["schemas"]["FormulaCondition-Input"] | components["schemas"]["ScalarCondition"];
-        "Condition-Output": components["schemas"]["FormulaCondition-Output"] | components["schemas"]["ScalarCondition"];
+        /**
+         * ConditionEvaluation
+         * @description 单个条件组或叶子条件的三值求值快照，明确区分满足、明确不满足、不可计算与未求值（短路）。
+         */
+        ConditionEvaluation: {
+            /**
+             * Kind
+             * @description 对应条件节点类型
+             * @enum {string}
+             */
+            kind: "group" | "formula" | "scalar";
+            /** @description 求值状态：matched（满足）、not_matched（明确不满足）、not_computable（不可计算）、not_evaluated（未求值） */
+            status: components["schemas"]["ConditionStatus"];
+            /**
+             * Combine
+             * @description 条件组或多输出公式的组合方式
+             */
+            combine?: ("all" | "any") | null;
+            /**
+             * Items
+             * @description 条件组各子项的求值结果，与配置顺序一一对应；被短路项标记为 not_evaluated
+             * @default []
+             */
+            items: components["schemas"]["ConditionEvaluation"][];
+            /**
+             * Outputs
+             * @description 多输出公式各选定输出的求值状态；被短路输出标记为 not_evaluated
+             */
+            outputs?: {
+                [key: string]: components["schemas"]["ConditionStatus"];
+            };
+            /** @description 本项不可计算的原始原因；仅状态为 not_computable 时记录 */
+            problem?: components["schemas"]["Problem"] | null;
+        };
+        /**
+         * ConditionGroup
+         * @description 可嵌套的条件组；组内各项按配置顺序使用三值逻辑短路求值。
+         */
+        "ConditionGroup-Input": {
+            /**
+             * Combine
+             * @description 组内各项全部满足（且）或任一满足（或）
+             * @default all
+             * @enum {string}
+             */
+            combine: "all" | "any";
+            /**
+             * Items
+             * @description 按配置顺序排列的条件项或子条件组，至少一项
+             * @default []
+             */
+            items: components["schemas"]["ConditionNode-Input"][];
+            /**
+             * Kind
+             * @default group
+             * @constant
+             */
+            kind: "group";
+        };
+        /**
+         * ConditionGroup
+         * @description 可嵌套的条件组；组内各项按配置顺序使用三值逻辑短路求值。
+         */
+        "ConditionGroup-Output": {
+            /**
+             * Combine
+             * @description 组内各项全部满足（且）或任一满足（或）
+             * @default all
+             * @enum {string}
+             */
+            combine: "all" | "any";
+            /**
+             * Items
+             * @description 按配置顺序排列的条件项或子条件组，至少一项
+             * @default []
+             */
+            items: components["schemas"]["ConditionNode-Output"][];
+            /**
+             * Kind
+             * @default group
+             * @constant
+             */
+            kind: "group";
+        };
+        "ConditionNode-Input": components["schemas"]["FormulaCondition-Input"] | components["schemas"]["ScalarCondition"] | components["schemas"]["ConditionGroup-Input"];
+        "ConditionNode-Output": components["schemas"]["FormulaCondition-Output"] | components["schemas"]["ScalarCondition"] | components["schemas"]["ConditionGroup-Output"];
+        /** @enum {string} */
+        ConditionStatus: "matched" | "not_matched" | "not_computable" | "not_evaluated";
         /**
          * DailySchedule
          * @description 每个交易日在指定的北京时间整秒启动。
@@ -2408,8 +2494,9 @@ export interface components {
              */
             combine: "all" | "any";
             /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
+             * Kind
+             * @default formula
+             * @constant
              */
             kind: "formula";
         };
@@ -2434,8 +2521,9 @@ export interface components {
              */
             combine: "all" | "any";
             /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
+             * Kind
+             * @default formula
+             * @constant
              */
             kind: "formula";
         };
@@ -2639,7 +2727,7 @@ export interface components {
         };
         /**
          * Member
-         * @description 节点历史成员；保存来源、选定快照输出、条件结果和原名次，不重新抓行情。
+         * @description 节点历史成员；保存来源、选定快照输出、条件分流求值记录和原名次，不重新抓行情。
          */
         Member: {
             subject: components["schemas"]["Subject-Output"];
@@ -2654,8 +2742,11 @@ export interface components {
                     [key: string]: number;
                 };
             };
-            /** Conditions */
-            conditions: boolean[];
+            /**
+             * Evaluations
+             * @description 条件分流各规则按优先级的三值求值记录；非条件分流节点为空
+             */
+            evaluations: components["schemas"]["RuleEvaluation"][];
             /** Score */
             score: number | null;
             /** Rank */
@@ -4258,18 +4349,8 @@ export interface components {
              * @description 面向用户的规则展示名称，不承担端口身份
              */
             name: string;
-            /**
-             * Conditions
-             * @description 本规则的条件列表，至少一条
-             */
-            conditions: components["schemas"]["Condition-Input"][];
-            /**
-             * Combine
-             * @description 本规则内各条件全部或任一满足
-             * @default all
-             * @enum {string}
-             */
-            combine: "all" | "any";
+            /** @description 本规则的根条件组，支持嵌套全部或任一子条件组 */
+            condition: components["schemas"]["ConditionGroup-Input"];
             /**
              * Custom Name
              * @description 是否为手动自定义名称；为 True 时不随条件变更自动重写
@@ -4292,24 +4373,29 @@ export interface components {
              * @description 面向用户的规则展示名称，不承担端口身份
              */
             name: string;
-            /**
-             * Conditions
-             * @description 本规则的条件列表，至少一条
-             */
-            conditions: components["schemas"]["Condition-Output"][];
-            /**
-             * Combine
-             * @description 本规则内各条件全部或任一满足
-             * @default all
-             * @enum {string}
-             */
-            combine: "all" | "any";
+            /** @description 本规则的根条件组，支持嵌套全部或任一子条件组 */
+            condition: components["schemas"]["ConditionGroup-Output"];
             /**
              * Custom Name
              * @description 是否为手动自定义名称；为 True 时不随条件变更自动重写
              * @default false
              */
             custom_name: boolean;
+        };
+        /**
+         * RuleEvaluation
+         * @description 成员在条件分流单条规则上的判断快照，用于结果查询与路径追溯。
+         */
+        RuleEvaluation: {
+            /**
+             * Port Id
+             * @description 对应规则的稳定输出端口身份
+             */
+            port_id: string;
+            /** @description 本规则整体求值状态：matched/not_matched/not_computable/not_evaluated */
+            status: components["schemas"]["ConditionStatus"];
+            /** @description 本规则根条件组的完整求值树 */
+            condition: components["schemas"]["ConditionEvaluation"];
         };
         /**
          * Run
@@ -4428,8 +4514,9 @@ export interface components {
             /** @description 对得分或名次的比较规则 */
             comparison: components["schemas"]["Comparison"];
             /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
+             * Kind
+             * @default scalar
+             * @constant
              */
             kind: "scalar";
         };

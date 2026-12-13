@@ -73,8 +73,8 @@ function routeNode(conditions: FormulaCondition[], combine: "all" | "any" = "all
   return {
     kind: "route",
     show_other: true,
-    rules: [{ port_id: "rule-1", name: "满足", conditions, combine, custom_name: false }],
     show_incomputable: false,
+    rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine, items: conditions }, custom_name: false }],
   };
 }
 

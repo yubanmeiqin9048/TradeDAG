@@ -291,19 +291,25 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
               port_id: "tier-20",
               name: "高收益",
               custom_name: true,
-              combine: "all",
-              conditions: [
-                { kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 20, upper: null } },
-              ],
+              condition: {
+                kind: "group",
+                combine: "all",
+                items: [
+                  { kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 20, upper: null } },
+                ],
+              },
             },
             {
               port_id: "tier-10",
               name: "次级档",
               custom_name: false,
-              combine: "all",
-              conditions: [
-                { kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 10, upper: null } },
-              ],
+              condition: {
+                kind: "group",
+                combine: "all",
+                items: [
+                  { kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 10, upper: null } },
+                ],
+              },
             },
           ],
         },
@@ -389,10 +395,13 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
               port_id: "tier-5",
               name: "兜底前",
               custom_name: false,
-              combine: "all",
-              conditions: [
-                { kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 5, upper: null } },
-              ],
+              condition: {
+                kind: "group",
+                combine: "all",
+                items: [
+                  { kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 5, upper: null } },
+                ],
+              },
             },
           ],
         },
@@ -491,15 +500,21 @@ it("同一分流多个出口接入同一集合运算渲染独立曲线、支持�
               port_id: "tier-20",
               name: "高档",
               custom_name: false,
-              combine: "all",
-              conditions: [{ kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 20, upper: null } }],
+              condition: {
+                kind: "group",
+                combine: "all",
+                items: [{ kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 20, upper: null } }],
+              },
             },
             {
               port_id: "tier-10",
               name: "中档",
               custom_name: false,
-              combine: "all",
-              conditions: [{ kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 10, upper: null } }],
+              condition: {
+                kind: "group",
+                combine: "all",
+                items: [{ kind: "scalar", value: "score", comparison: { operator: "ge", threshold: 10, upper: null } }],
+              },
             },
           ],
         },
