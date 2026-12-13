@@ -334,3 +334,23 @@ it("公式选择器点击弹出下拉菜单手选，且支持输入关键词搜�
   expect(combo).toHaveValue("均线金叉");
   expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 });
+
+it("集合运算差集表单按显式端口展示被减数与减数，不提供旧主输入下拉", () => {
+  const onChange = vi.fn();
+  render(
+    <NodeForm
+      config={{ kind: "set", operation: "difference" }}
+      catalog={catalog}
+      inputs={[
+        { targetPortId: "subtrahend", label: "选股来源 · 候选输出 (B)" },
+        { targetPortId: "minuend", label: "选股来源 · 候选输出 (A)" },
+      ]}
+      onChange={onChange}
+    />,
+  );
+  expect(screen.queryByLabelText("主输入")).not.toBeInTheDocument();
+  expect(screen.getByText("被减数")).toBeInTheDocument();
+  expect(screen.getByText("选股来源 · 候选输出 (A)")).toBeInTheDocument();
+  expect(screen.getByText("减数")).toBeInTheDocument();
+  expect(screen.getByText("选股来源 · 候选输出 (B)")).toBeInTheDocument();
+});

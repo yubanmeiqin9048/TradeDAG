@@ -42,7 +42,7 @@ def _sample_graph(entry_id: str = "entry-a") -> Graph:
             Node(entry_id, 0, 0, True, TriggerNode("trigger", "早盘入口", ManualSchedule("manual"))),
             Node("src", 10, 0, True, SourceNode("source", "niulai", "a")),
         ),
-        edges=(Edge("e1", entry_id, "src", "start"),),
+        edges=(Edge("e1", entry_id, "start", "src", "start", "start"),),
     )
 
 
@@ -205,7 +205,12 @@ def test_save_deleting_entry_rolls_back_atomically_when_execution_invalidation_f
     e2 = Node("e2", 0, 0, True, TriggerNode("trigger", "入口乙", DailySchedule("daily", "10:00:00")))
     src = Node("src", 10, 0, True, SourceNode("source", "niulai", "a"))
     first = svc.save(
-        wid, w.revision_id, Graph((e1, e2, src), (Edge("s1", "e1", "src", "start"), Edge("s2", "e2", "src", "start")))
+        wid,
+        w.revision_id,
+        Graph(
+            (e1, e2, src),
+            (Edge("s1", "e1", "start", "src", "start", "start"), Edge("s2", "e2", "start", "src", "start", "start")),
+        ),
     )
     svc.control(wid, "resume")
     svc.control_entry(wid, "e1", "resume")
@@ -218,7 +223,7 @@ def test_save_deleting_entry_rolls_back_atomically_when_execution_invalidation_f
 
     execution.invalidate_unsent.side_effect = fail_invalidate
     with pytest.raises(Rejected) as exc:
-        svc.save(wid, first.revision_id, Graph((e2, src), (Edge("s2", "e2", "src", "start"),)))
+        svc.save(wid, first.revision_id, Graph((e2, src), (Edge("s2", "e2", "start", "src", "start", "start"),)))
     assert exc.value.problem.code == "busy"
     assert svc.get_workflow(wid).revision_id == first.revision_id
     assert {e.entry_id for e in svc.list_entries(wid).items} == {"e1", "e2"}
@@ -318,10 +323,10 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
         graph = Graph(
             (bad_entry, good_entry, src_bad, src_good, flt_bad, flt_good),
             (
-                Edge("s1", "bad_entry", "src_bad", "start"),
-                Edge("s2", "good_entry", "src_good", "start"),
-                Edge("d1", "src_bad", "flt_bad", "data"),
-                Edge("d2", "src_good", "flt_good", "data"),
+                Edge("s1", "bad_entry", "start", "src_bad", "start", "start"),
+                Edge("s2", "good_entry", "start", "src_good", "start", "start"),
+                Edge("d1", "src_bad", "out", "flt_bad", "in", "data"),
+                Edge("d2", "src_good", "out", "flt_good", "in", "data"),
             ),
         )
         svc.save(wid, w.revision_id, graph)
@@ -360,7 +365,10 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
             w2.revision_id,
             Graph(
                 (bad_only, src_bad, flt_bad),
-                (Edge("s1", "bad_only", "src_bad", "start"), Edge("d1", "src_bad", "flt_bad", "data")),
+                (
+                    Edge("s1", "bad_only", "start", "src_bad", "start", "start"),
+                    Edge("d1", "src_bad", "out", "flt_bad", "in", "data"),
+                ),
             ),
         )
         svc.control(w2.workflow_id, "resume")
@@ -395,7 +403,7 @@ def test_shared_read_tx_query_interfaces_do_not_nest_transactions(workflow_setup
             Node("entry", 0, 0, True, TriggerNode("trigger", "入口", ManualSchedule("manual"))),
             Node("pos", 10, 0, True, PositionsNode("positions", ("u-1",))),
         ),
-        (Edge("s1", "entry", "pos", "start"),),
+        (Edge("s1", "entry", "start", "pos", "start", "start"),),
     )
     rev = svc.save(wid, w.revision_id, graph).revision_id
     svc.control(wid, "resume")

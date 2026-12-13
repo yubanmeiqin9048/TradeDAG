@@ -386,7 +386,14 @@ def _create_workflow(http: TestClient, unit_id: str, *, with_sort: bool = True) 
         },
     ]
     edges: list[dict[str, Any]] = [
-        {"edge_id": "e0", "source_node_id": "entry", "target_node_id": "src", "kind": "start"},
+        {
+            "edge_id": "e0",
+            "source_node_id": "entry",
+            "source_port_id": "start",
+            "target_node_id": "src",
+            "target_port_id": "start",
+            "kind": "start",
+        },
     ]
     if with_sort:
         nodes.append(
@@ -404,12 +411,35 @@ def _create_workflow(http: TestClient, unit_id: str, *, with_sort: bool = True) 
         )
         edges.extend(
             [
-                {"edge_id": "e1", "source_node_id": "src", "target_node_id": "sort", "kind": "data"},
-                {"edge_id": "e2", "source_node_id": "sort", "target_node_id": "buy", "kind": "data"},
+                {
+                    "edge_id": "e1",
+                    "source_node_id": "src",
+                    "source_port_id": "out",
+                    "target_node_id": "sort",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+                {
+                    "edge_id": "e2",
+                    "source_node_id": "sort",
+                    "source_port_id": "out",
+                    "target_node_id": "buy",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
             ]
         )
     else:
-        edges.append({"edge_id": "e1", "source_node_id": "src", "target_node_id": "buy", "kind": "data"})
+        edges.append(
+            {
+                "edge_id": "e1",
+                "source_node_id": "src",
+                "source_port_id": "out",
+                "target_node_id": "buy",
+                "target_port_id": "in",
+                "kind": "data",
+            }
+        )
     rev = _call(
         http,
         "POST",

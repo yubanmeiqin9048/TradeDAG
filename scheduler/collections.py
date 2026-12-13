@@ -2,6 +2,7 @@
 同轮集合、筛选与排序；这些操作不读取外部服务，也不改变原输入成员。
 """
 
+from collections.abc import Sequence
 from dataclasses import replace
 from math import fsum
 
@@ -20,31 +21,50 @@ def order_key(subject: Subject) -> tuple[str, str, str]:
     return subject.market, subject.code, ""
 
 
-def combine(c: SetNode, inputs: dict[str, tuple[Member, ...]]) -> tuple[Member, ...]:
+def combine(c: SetNode, inputs: Sequence[tuple[str, tuple[Member, ...]]]) -> tuple[Member, ...]:
     """
     按确定存在、确定不存在、不可计算三种状态合并，不沿用分支评分。
-    并集有确定成员即可保留；交集缺任一输入即排除；差集的减数未知不能当不存在。
+    并集有确定成员即可保留；交集缺任一输入即排除；差集按 minuend（被减数）与 subtrahend（减数）端口区分角色，
+    减数未知不能当不存在，连接次序不改变语义。
+
+    :param c: 集合运算节点配置。
+    :param inputs: 每条输入连线对应的 `(target_port_id, members)` 序列。
+    :return: 按默认证券/持仓键有序返回的合并成员元组。
     """
-    groups = {key: {m.subject: m for m in rows} for key, rows in inputs.items()}
-    keys = set.union(*(set(g) for g in groups.values()))
+    if not inputs:
+        return ()
+    groups = [(port_id, {m.subject: m for m in rows}) for port_id, rows in inputs]
+    keys = set.union(*(set(g) for _, g in groups))
     rows = []
     for key in sorted(keys, key=order_key):
-        matches = [g[key] for g in groups.values() if key in g]
-        valid = [m for m in matches if m.problem is None]
-        unknown = [m for m in matches if m.problem is not None]
         if c.operation == "difference":
-            primary = groups[c.primary_node_id or ""].get(key)
-            others = [g[key] for k, g in groups.items() if k != c.primary_node_id and key in g]
-            if primary is None or any(m.problem is None for m in others):
+            minuends = [g[key] for port_id, g in groups if port_id == "minuend" and key in g]
+            subtrahends = [g[key] for port_id, g in groups if port_id == "subtrahend" and key in g]
+            if not minuends or any(m.problem is None for m in subtrahends):
                 continue
-        elif c.operation == "intersection":
-            if len(matches) != len(groups):
-                continue
-        elif valid:
-            unknown = []
-        chosen = unknown[0] if unknown else valid[0]
-        # 未知分支的旧输出不得混入由其他分支确定的有效成员。
-        merged = unknown if unknown else valid
+            primary = minuends[0]
+            unknown_subs = [m for m in subtrahends if m.problem is not None]
+            if primary.problem is not None:
+                chosen = primary
+                merged = [primary, *unknown_subs]
+            elif unknown_subs:
+                chosen = unknown_subs[0]
+                merged = unknown_subs
+            else:
+                chosen = primary
+                merged = [primary]
+        else:
+            matches = [g[key] for _, g in groups if key in g]
+            valid = [m for m in matches if m.problem is None]
+            unknown = [m for m in matches if m.problem is not None]
+            if c.operation == "intersection":
+                if len(matches) != len(groups):
+                    continue
+            elif valid:
+                unknown = []
+            chosen = unknown[0] if unknown else valid[0]
+            # 未知分支的旧输出不得混入由其他分支确定的有效成员。
+            merged = unknown if unknown else valid
         rows.append(
             replace(
                 chosen,

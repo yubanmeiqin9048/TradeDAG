@@ -2,15 +2,18 @@
 import {
   autoLayoutGraph,
   blankGraph,
+  canConnectPorts,
   defaultConfig,
   emptyUse,
   extractRunBranches,
+  nodePorts,
   reachableNodes,
   removeEdge,
   removeNode,
   validate,
   type DraftNode,
   type Comparison,
+  type Edge,
   type Graph,
   type NodeConfig,
 } from "./graph";
@@ -22,11 +25,19 @@ const node = (node_id: string, config: NodeConfig): DraftNode => ({
   enabled: true,
   config,
 });
-const edge = (a: string, b: string, kind: "start" | "data" = "data") => ({
+const edge = (
+  a: string,
+  b: string,
+  kind: "start" | "data" = "data",
+  source_port_id = kind === "start" ? "start" : "out",
+  target_port_id = kind === "start" ? "start" : "in",
+): Edge => ({
   kind,
-  edge_id: `${a}>${b}`,
+  edge_id: `${a}:${source_port_id}>${b}:${target_port_id}`,
   source_node_id: a,
+  source_port_id,
   target_node_id: b,
+  target_port_id,
 });
 const use = { ...emptyUse(), formula_id: "f", outputs: ["o"] };
 
@@ -142,11 +153,14 @@ describe("图本地校验", () => {
   it("交易节点不能有出边，循环定位到节点", () => {
     const g = chain();
     g.edges.push(edge("buy", "src"));
-    expect(validate(g)).toContainEqual({
-      message: "无效、重复连线或交易节点非终点",
-      field: "edges",
-      edge_id: "buy>src",
-    });
+    expect(validate(g)).toContainEqual(
+      expect.objectContaining({
+        node_id: "buy",
+        edge_id: "buy:out>src:in",
+        port_id: "out",
+        field: "source_port_id",
+      }),
+    );
     const cyc = chain();
     cyc.edges.push(edge("take", "sort"));
     const issues = validate(cyc);
@@ -157,7 +171,7 @@ describe("图本地校验", () => {
     ).toEqual(["sort", "flt", "take", "buy"]);
   });
 
-  it("差集须指定主输入；删节点清掉引用", () => {
+  it("差集以显式 minuend 与 subtrahend 端口区分角色，连接次序不改变语义", () => {
     const g: Graph = {
       ...blankGraph(),
       nodes: [
@@ -166,21 +180,46 @@ describe("图本地校验", () => {
         node("d", {
           kind: "set",
           operation: "difference",
-          primary_node_id: "a",
         }),
       ],
-      edges: [edge("a", "d"), edge("b", "d")],
+      edges: [edge("b", "d", "data", "out", "subtrahend"), edge("a", "d", "data", "out", "minuend")],
     };
+    expect(nodePorts(g.nodes[2].config).map((p) => p.port_id)).toEqual(["minuend", "subtrahend", "out"]);
     expect(validate(g)).toEqual([]);
     const gone = removeNode(g, "a");
-    expect(gone.edges).toEqual([edge("b", "d")]);
-    expect(validate(gone).map((i) => i.field)).toEqual([
-      "edges",
-      "primary_node_id",
-    ]);
-    expect(removeEdge(g, "a>d").nodes[2].config).toMatchObject({
-      primary_node_id: null,
-    });
+    expect(gone.edges).toEqual([edge("b", "d", "data", "out", "subtrahend")]);
+    expect(validate(gone)).toContainEqual(expect.objectContaining({ node_id: "d", port_id: "minuend", field: "edges" }));
+    const withoutMinuend = removeEdge(g, "a:out>d:minuend");
+    expect(validate(withoutMinuend)).toContainEqual(
+      expect.objectContaining({ node_id: "d", port_id: "minuend", field: "edges" }),
+    );
+  });
+
+  it("即时连线校验拒绝不存在端口、方向或类型不符、循环与超限，并允许同对节点不同端口多连", () => {
+    const g: Graph = {
+      ...blankGraph(),
+      nodes: [
+        node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
+        node("pos", { kind: "positions", unit_ids: ["u1"] }),
+        node("diff", { kind: "set", operation: "difference" }),
+        node("take", { kind: "take", count: 2 }),
+        node("sell", defaultConfig("sell")),
+      ],
+      edges: [
+        edge("src", "diff", "data", "out", "minuend"),
+        edge("diff", "take", "data", "out", "in"),
+      ],
+    };
+    expect(canConnectPorts(g, "src", "missing", "diff", "subtrahend").ok).toBe(false);
+    expect(canConnectPorts(g, "src", "out", "diff", "missing").ok).toBe(false);
+    expect(canConnectPorts(g, "take", "in", "diff", "subtrahend").ok).toBe(false);
+    expect(canConnectPorts(g, "src", "out", "take", "out").ok).toBe(false);
+    expect(canConnectPorts(g, "src", "out", "sell", "in").ok).toBe(false);
+    expect(canConnectPorts(g, "pos", "out", "diff", "subtrahend").ok).toBe(false);
+    expect(canConnectPorts(g, "take", "out", "diff", "subtrahend").ok).toBe(false);
+    expect(canConnectPorts(g, "src", "out", "diff", "minuend").ok).toBe(false);
+    // 同对节点但目标端口不同（minuend 与 subtrahend）允许同时连接。
+    expect(canConnectPorts(g, "src", "out", "diff", "subtrahend")).toEqual({ ok: true, kind: "data" });
   });
 
   it("盘口定价不得与集合竞价并用，未选公式提示", () => {
@@ -213,15 +252,17 @@ it("入口只能连接起点，且须覆盖汇合所需的每个输入", () => {
       node("entry", defaultConfig("trigger")),
       node("a", { kind: "source", plugin_id: "niulai", strategy_id: "first" }),
       node("b", { kind: "source", plugin_id: "niulai", strategy_id: "second" }),
-      node("join", { kind: "set", operation: "union", primary_node_id: null }),
+      node("join", { kind: "set", operation: "union" }),
     ],
-    edges: [edge("entry","a","start"), edge("a","join"), edge("b","join")],
+    edges: [edge("entry", "a", "start"), edge("a", "join"), edge("b", "join")],
   };
-  expect(validate(g)).toContainEqual(expect.objectContaining({ entry_id:"entry", node_id:"join", edge_id:"b>join" }));
-  g.edges.push(edge("entry","b","start"));
+  expect(validate(g)).toContainEqual(
+    expect.objectContaining({ entry_id: "entry", node_id: "join", edge_id: "b:out>join:in", port_id: "in" }),
+  );
+  g.edges.push(edge("entry", "b", "start"));
   expect(validate(g)).toEqual([]);
-  g.edges.push(edge("entry","join","start"));
-  expect(validate(g)).toContainEqual(expect.objectContaining({ edge_id:"entry>join" }));
+  g.edges.push(edge("entry", "join", "start"));
+  expect(validate(g)).toContainEqual(expect.objectContaining({ edge_id: "entry:start>join:start" }));
   g.edges = [edge("entry", "a"), edge("entry", "join", "start"), edge("a", "join")];
   expect([...reachableNodes(g, ["entry"])]).toEqual(["entry"]);
 });

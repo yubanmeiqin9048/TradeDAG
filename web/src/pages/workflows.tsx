@@ -1761,6 +1761,7 @@ function compareValue(c: Comparison, value: number): boolean {
 function nodeConfigDetails(
   node: GraphNode | undefined,
   nodes: GraphNode[],
+  edges: readonly { source_node_id: string; target_node_id: string; target_port_id: string; kind: string }[],
   kindName: (k: string) => string,
   catalog: NodeCatalog,
   snaps?: FormulaSnapshot[],
@@ -1788,11 +1789,19 @@ function nodeConfigDetails(
       };
     case "set": {
       const items: string[] = [`运算：${SET_LABEL[c.operation]}`];
-      if (c.operation === "difference" && c.primary_node_id) {
-        const primary = nodes.find((x) => x.node_id === c.primary_node_id);
-        items.push(
-          `主输入：${primary ? `${kindName(primary.config.kind)}（${nodeSummary(primary.config, catalog)}）` : shortId(c.primary_node_id, "N-")}`,
-        );
+      if (c.operation === "difference") {
+        const formatUpstream = (nodeId: string) => {
+          const found = nodes.find((x) => x.node_id === nodeId);
+          return found ? `${kindName(found.config.kind)}（${nodeSummary(found.config, catalog)}）` : shortId(nodeId, "N-");
+        };
+        const minuends = edges
+          .filter((e) => e.kind === "data" && e.target_node_id === node.node_id && e.target_port_id === "minuend")
+          .map((e) => formatUpstream(e.source_node_id));
+        const subtrahends = edges
+          .filter((e) => e.kind === "data" && e.target_node_id === node.node_id && e.target_port_id === "subtrahend")
+          .map((e) => formatUpstream(e.source_node_id));
+        if (minuends.length) items.push(`被减数：${minuends.join("、")}`);
+        if (subtrahends.length) items.push(`减数：${subtrahends.join("、")}`);
       }
       return { heading: "集合规则", items };
     }
@@ -2570,6 +2579,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                         title={kindOf(r.node_id)}
                         node={meta.node}
                         nodes={nodes}
+                        edges={graph.edges}
                         kindName={kindName}
                         catalog={catalog}
                         onOpenDrawer={() => openDrawerFor(r.result_id)}
@@ -2814,6 +2824,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                   title={kindOf(drawerResult.node_id)}
                   node={drawerMeta.node}
                   nodes={nodes}
+                  edges={graph.edges}
                   kindName={kindName}
                   catalog={catalog}
                   inDrawer
@@ -2854,6 +2865,7 @@ function Members({
   title,
   node,
   nodes,
+  edges,
   kindName,
   catalog,
   onOpenDrawer,
@@ -2863,6 +2875,7 @@ function Members({
   title: string;
   node: GraphNode | undefined;
   nodes: GraphNode[];
+  edges: readonly { source_node_id: string; target_node_id: string; target_port_id: string; kind: string }[];
   kindName: (k: string) => string;
   catalog: NodeCatalog;
   onOpenDrawer?: () => void;
@@ -2979,7 +2992,7 @@ function Members({
   const conditionTitles = filterConfig
     ? filterConfig.conditions.map((cond, idx) => `条件${idx + 1}：${conditionLabel(cond, snaps.data)}`)
     : [];
-  const configDetails = nodeConfigDetails(node, nodes, kindName, catalog, snaps.data);
+  const configDetails = nodeConfigDetails(node, nodes, edges, kindName, catalog, snaps.data);
 
   // 保留原有的筛选切换栏形式，同时非筛选节点若无未通过/跳过记录则收起无意义的零计数 tab。
   const tabs: ("members" | "rejected-members" | "skipped-members")[] = [

@@ -159,11 +159,25 @@ def _create_ready_workflow(
     graph = {
         "nodes": [{"node_id": nid, "x": 0, "y": 0, "enabled": True, "config": cfg} for nid, cfg in all_nodes.items()],
         "edges": [
-            {"edge_id": f"start-{root}", "source_node_id": "entry", "target_node_id": root, "kind": "start"}
+            {
+                "edge_id": f"start-{root}",
+                "source_node_id": "entry",
+                "source_port_id": "start",
+                "target_node_id": root,
+                "target_port_id": "start",
+                "kind": "start",
+            }
             for root in roots
         ]
         + [
-            {"edge_id": f"d-{idx}", "source_node_id": a, "target_node_id": b, "kind": "data"}
+            {
+                "edge_id": f"d-{idx}",
+                "source_node_id": a,
+                "source_port_id": "out",
+                "target_node_id": b,
+                "target_port_id": "in",
+                "kind": "data",
+            }
             for idx, (a, b) in enumerate(edges)
         ],
     }
@@ -260,7 +274,7 @@ def test_multiple_source_plugins_distinguish_same_strategy_and_record_plugin_id(
             {
                 "src_a": {"kind": "source", "plugin_id": "alpha_src", "strategy_id": "top10"},
                 "src_b": {"kind": "source", "plugin_id": "beta_src", "strategy_id": "top10"},
-                "join": {"kind": "set", "operation": "union", "primary_node_id": None},
+                "join": {"kind": "set", "operation": "union"},
             },
             [("src_a", "join"), ("src_b", "join")],
         )

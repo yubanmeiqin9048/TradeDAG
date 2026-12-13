@@ -485,7 +485,10 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
                     SortNode("sort", "single", (SortTerm(copied_use, "descending", 1.0),)),
                 ),
             ),
-            edges=(Edge("e1", "t1", "s1", "start"), Edge("e2", "s1", "sort1", "data")),
+            edges=(
+                Edge("e1", "t1", "start", "s1", "start", "start"),
+                Edge("e2", "s1", "out", "sort1", "in", "data"),
+            ),
         )
         rev = workflows.save(wf.workflow_id, wf.revision_id, graph)
         observed.clear()
