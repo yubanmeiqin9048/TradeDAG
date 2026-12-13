@@ -21,6 +21,7 @@ import {
   type Graph,
   type NodeConfig,
 } from "./graph";
+import { unavailableScalarsInCondition, unavailableScalarsLabel } from "./route-rules";
 
 const node = (node_id: string, config: NodeConfig): DraftNode => ({
   node_id,
@@ -770,6 +771,115 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
     expect(validate(blockedConstTrade, formulas)).toContainEqual(
       expect.objectContaining({ node_id: "sell", field: "edges" }),
     );
+  });
+
+  it("按上游能力传递推导名次与得分：逐条件仅有名次、分流/截取保留、集合运算清零、显式重排恢复，并定位失效标量引用", () => {
+    const scoreUse = { ...emptyUse(), formula_id: "f_score", outputs: ["分"] };
+    const formulas = [{ formula_id: "f_score", outputs: [{ name: "分", kind: "number" as const }] }];
+    const sortNode = (id: string, method: "single" | "weighted" | "lexicographic") =>
+      node(id, {
+        kind: "sort",
+        method,
+        terms: [{ use: scoreUse, direction: "descending", weight: 1 }],
+      });
+    const rankCond = {
+      kind: "compare" as const,
+      left: scalarOperand("rank"),
+      comparison: { operator: "le" as const, threshold: constantOperand(2), upper: null },
+    };
+    const scoreCond = {
+      kind: "compare" as const,
+      left: scalarOperand("score"),
+      comparison: { operator: "ge" as const, threshold: constantOperand(60), upper: null },
+    };
+
+    // 1. 逐条件排序 -> 截取 -> 分流：具备 rank，不具备 score
+    const lexGraph: Graph = {
+      ...blankGraph(),
+      nodes: [
+        node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
+        sortNode("sort_lex", "lexicographic"),
+        node("take1", { kind: "take", count: 3 }),
+        node("rt_rank", route([rankCond])),
+        node("rt_score", route([scoreCond])),
+      ],
+      edges: [
+        edge("src", "sort_lex"),
+        edge("sort_lex", "take1"),
+        edge("take1", "rt_rank"),
+        edge("take1", "rt_score"),
+      ],
+    };
+    expect(routeInputCapabilities(lexGraph, "rt_rank")).toEqual({ ranked: true, scored: false });
+    expect(routeInputCapabilities(lexGraph, "rt_score")).toEqual({ ranked: true, scored: false });
+    const lexIssues = validate(lexGraph, formulas);
+    expect(lexIssues).toEqual([
+      { message: "须有本路径可用的排序依据", field: "value", node_id: "rt_score", port_id: "rule-1" },
+    ]);
+
+    // 2. 加权排序 -> 分流1 -> 截取 -> 分流2 保留 rank & score；经过集合并集后清零；再显式排序后恢复
+    const pipeline: Graph = {
+      ...blankGraph(),
+      nodes: [
+        node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
+        sortNode("sort1", "weighted"),
+        node("rt1", route([rankCond])),
+        node("take1", { kind: "take", count: 2 }),
+        node("rt2", route([rankCond, scoreCond])),
+        node("set1", { kind: "set", operation: "union" }),
+        node("rt_after_set", route([rankCond])),
+        sortNode("sort2", "single"),
+        node("rt_resorted", route([rankCond, scoreCond])),
+      ],
+      edges: [
+        edge("src", "sort1"),
+        edge("sort1", "rt1"),
+        edge("rt1", "take1", "data", "rule-1", "in"),
+        edge("take1", "rt2"),
+        edge("rt1", "set1", "data", "rule-1", "in"),
+        edge("rt1", "set1", "data", "other", "in"),
+        edge("set1", "rt_after_set"),
+        edge("set1", "sort2"),
+        edge("sort2", "rt_resorted"),
+      ],
+    };
+    expect(routeInputCapabilities(pipeline, "rt1")).toEqual({ ranked: true, scored: true });
+    expect(routeInputCapabilities(pipeline, "rt2")).toEqual({ ranked: true, scored: true });
+    expect(routeInputCapabilities(pipeline, "rt_after_set")).toEqual({ ranked: false, scored: false });
+    expect(routeInputCapabilities(pipeline, "rt_resorted")).toEqual({ ranked: true, scored: true });
+    expect(validate(pipeline, formulas)).toEqual([
+      { message: "须有本路径可用的排序依据", field: "value", node_id: "rt_after_set", port_id: "rule-1" },
+    ]);
+
+    // 3. unavailableScalarsInCondition 递归定位嵌套组、比较两侧/区间上限与公式比较中的失效名次/得分
+    const nested = {
+      kind: "group" as const,
+      combine: "all" as const,
+      items: [
+        rankCond,
+        {
+          kind: "group" as const,
+          combine: "any" as const,
+          items: [
+            {
+              kind: "formula" as const,
+              use: scoreUse,
+              comparisons: {
+                分: { operator: "between" as const, threshold: constantOperand(10), upper: scalarOperand("score") },
+              },
+              combine: "all" as const,
+            },
+          ],
+        },
+      ],
+    };
+    expect(unavailableScalarsInCondition(nested, true, true)).toEqual([]);
+    expect(unavailableScalarsInCondition(nested, true, false)).toEqual(["score"]);
+    expect(unavailableScalarsInCondition(nested, false, true)).toEqual(["rank"]);
+    expect(unavailableScalarsInCondition(nested, false, false)).toEqual(["rank", "score"]);
+    expect(unavailableScalarsLabel(["rank"])).toBe("排序名次");
+    expect(unavailableScalarsLabel(["score"])).toBe("排序得分");
+    expect(unavailableScalarsLabel(["rank", "score"])).toBe("排序名次、排序得分");
   });
 });
 

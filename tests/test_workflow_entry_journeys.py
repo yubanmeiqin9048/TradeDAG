@@ -1392,6 +1392,358 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
         assert skip_reasons["600000", "buy"] == "交易单元已持有该证券"
 
 
+def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_journey(tmp_path: Path) -> None:
+    """
+    离线宿主端到端验证 #250：
+    1. 后端 HTTP 保存校验拒绝无排序、逐条件引用评分及集合运算后引用名次/评分的非法草稿；
+    2. 原名次 1、3、5 分流保留相对顺序、原名次及评分：Take(2) 按当前位置截取得到 1、3，rank <= 2 只得到 1；
+    3. 集合并集后不按规则优先级或连线顺序暗定买入优先级（max_holdings=1 仍按默认键规划 000001）；
+       显式重新排序后才建立买入优先级（规划 000005，其余因名额不足跳过）；
+    4. 排序节点非空输入全员不可计算时置为 not_computable，继续阻断下游条件分流、截取与买入节点。
+    """
+    from contracts.common import Rejected
+
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000001", "000002", "000003", "000004", "000005"]
+    fail_all_history = {"enabled": False}
+    orig_history = scene.market_capability.history
+
+    def controllable_history(security, spec, as_of, deadline, *, stop=None):
+        if fail_all_history["enabled"]:
+            raise Rejected(Problem("history_short", "全员缺少历史 K 线", subject=security))
+        return orig_history(security, spec, as_of, deadline, stop=stop)
+
+    scene.market_capability.history = controllable_history  # type: ignore[method-assign]
+
+    with scene.open() as s:
+        s.call(
+            "PUT",
+            "account/fee-rule",
+            {
+                "commission_rate": "0.001",
+                "minimum_commission": "5",
+                "transfer_fee_rate": "0",
+                "stamp_tax_rate": "0.001",
+            },
+        )
+        # max_holdings=1：用来清晰观测集合运算后与显式重排后的买入优先级归属
+        unit = s.call("POST", "units", {"name": "名次测试单元", "max_holdings": 1, "allocation": "equal_batch"})[
+            "unit_id"
+        ]
+        account = s.call("POST", "account/refresh")["snapshot"]
+        aid = s.call(
+            "POST",
+            "allocations",
+            {
+                "unit_id": unit,
+                "cash": 50000,
+                "account_snapshot_id": account["account_snapshot_id"],
+                "lots": [],
+            },
+        )["allocation_id"]
+        s.call("POST", f"allocations/{aid}/confirm")
+
+        def make_formula(fid: str, name: str, expr: str, window: int = 1):
+            s.call(
+                "PUT",
+                f"formulas/{fid}",
+                {
+                    "formula_id": fid,
+                    "name": name,
+                    "text": f"值:{expr};",
+                    "parameters": [],
+                    "outputs": [{"name": "值", "kind": "number"}],
+                },
+            )
+            return {
+                "formula_id": fid,
+                "outputs": ["值"],
+                "parameters": {},
+                "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": window},
+            }
+
+        last_use = make_formula("last_px", "现价", "DYNAINFO(7)", window=1)
+        ma5_use = make_formula("ma5_px", "MA5", "MA(C,5)", window=5)
+
+        wf = s.call("POST", "workflows", {"name": "名次评分与截取"})
+        path = f"workflows/{wf['workflow_id']}"
+        rev_id = wf["revision_id"]
+
+        rank_le_2 = {
+            "kind": "compare",
+            "left": {"kind": "scalar", "value": "rank"},
+            "comparison": {"operator": "le", "threshold": {"kind": "constant", "value": 2}, "upper": None},
+        }
+        score_ge_12 = {
+            "kind": "compare",
+            "left": {"kind": "scalar", "value": "score"},
+            "comparison": {"operator": "ge", "threshold": {"kind": "constant", "value": 12}, "upper": None},
+        }
+        odd_ranks_group = {
+            "kind": "group",
+            "combine": "any",
+            "items": [
+                {
+                    "kind": "compare",
+                    "left": {"kind": "formula", "use": last_use, "output": "值"},
+                    "comparison": {"operator": "eq", "threshold": {"kind": "constant", "value": px}, "upper": None},
+                }
+                for px in (14, 12, 10)
+            ],
+        }
+
+        # 1. 后端拒绝无排序、逐条件引用评分与集合运算后引用名次
+        for bad_graph in (
+            {
+                "nodes": [
+                    node("entry", {"kind": "trigger", "name": "入口"}),
+                    node("src", source("auction_long")),
+                    node(
+                        "rt",
+                        {
+                            "kind": "route",
+                            "rules": [
+                                {
+                                    "port_id": "r1",
+                                    "name": "非法名次",
+                                    "condition": {"kind": "group", "combine": "all", "items": [rank_le_2]},
+                                    "custom_name": True,
+                                }
+                            ],
+                        },
+                    ),
+                ],
+                "edges": [
+                    edge("entry", "src", "start"),
+                    edge("src", "rt", "data"),
+                ],
+            },
+            {
+                "nodes": [
+                    node("entry", {"kind": "trigger", "name": "入口"}),
+                    node("src", source("auction_long")),
+                    node(
+                        "sort_lex",
+                        {
+                            "kind": "sort",
+                            "method": "lexicographic",
+                            "terms": [{"use": last_use, "direction": "descending", "weight": 1}],
+                        },
+                    ),
+                    node(
+                        "rt",
+                        {
+                            "kind": "route",
+                            "rules": [
+                                {
+                                    "port_id": "r1",
+                                    "name": "非法评分",
+                                    "condition": {"kind": "group", "combine": "all", "items": [score_ge_12]},
+                                    "custom_name": True,
+                                }
+                            ],
+                        },
+                    ),
+                ],
+                "edges": [
+                    edge("entry", "src", "start"),
+                    edge("src", "sort_lex", "data"),
+                    edge("sort_lex", "rt", "data"),
+                ],
+            },
+            {
+                "nodes": [
+                    node("entry", {"kind": "trigger", "name": "入口"}),
+                    node("src", source("auction_long")),
+                    node(
+                        "sort1",
+                        {
+                            "kind": "sort",
+                            "method": "single",
+                            "terms": [{"use": last_use, "direction": "descending", "weight": 1}],
+                        },
+                    ),
+                    node(
+                        "r1",
+                        {
+                            "kind": "route",
+                            "rules": [
+                                {"port_id": "r_odd", "name": "奇档", "condition": odd_ranks_group, "custom_name": True}
+                            ],
+                        },
+                    ),
+                    node("u", {"kind": "set", "operation": "union"}),
+                    node(
+                        "rt",
+                        {
+                            "kind": "route",
+                            "rules": [
+                                {
+                                    "port_id": "r_bad",
+                                    "name": "汇合后非法名次",
+                                    "condition": {"kind": "group", "combine": "all", "items": [rank_le_2]},
+                                    "custom_name": True,
+                                }
+                            ],
+                        },
+                    ),
+                ],
+                "edges": [
+                    edge("entry", "src", "start"),
+                    edge("src", "sort1", "data"),
+                    edge("sort1", "r1", "data"),
+                    edge("r1", "u", "data", "r_odd", "in"),
+                    edge("r1", "u", "data", "other", "in"),
+                    edge("u", "rt", "data"),
+                ],
+            },
+        ):
+            bad_resp = s.http.post(f"{path}/revisions", json={"expected_revision_id": rev_id, "graph": bad_graph})
+            assert bad_resp.status_code == 422
+            bad_problem = bad_resp.json()
+            assert (bad_problem["code"], bad_problem["node_id"], bad_problem["field"]) == ("invalid", "rt", "value")
+
+        # 2. 保存并运行：原名次 1、3、5 -> Take(2) 得 1、3；rank<=2 只得 1；并集不暗定买入优先级（规划 000001）
+        def build_graph(*, resort_before_buy: bool, sort_use=last_use):
+            nodes = [
+                node("entry", {"kind": "trigger", "name": "主入口"}),
+                node("src", source("auction_long")),
+                node(
+                    "sort1",
+                    {
+                        "kind": "sort",
+                        "method": "single",
+                        "terms": [{"use": sort_use, "direction": "descending", "weight": 1}],
+                    },
+                ),
+                node(
+                    "r_odd",
+                    {
+                        "kind": "route",
+                        "rules": [
+                            {"port_id": "odd", "name": "一三五档", "condition": odd_ranks_group, "custom_name": True}
+                        ],
+                    },
+                ),
+                node("take2", {"kind": "take", "count": 2}),
+                node(
+                    "r_rank2",
+                    {
+                        "kind": "route",
+                        "rules": [
+                            {
+                                "port_id": "top2",
+                                "name": "原名次前二",
+                                "condition": {"kind": "group", "combine": "all", "items": [rank_le_2]},
+                                "custom_name": True,
+                            }
+                        ],
+                    },
+                ),
+                node("u_all", {"kind": "set", "operation": "union"}),
+                node("buy", trade(unit, priority=0)),
+            ]
+            edges = [
+                edge("entry", "src", "start"),
+                edge("src", "sort1", "data"),
+                edge("sort1", "r_odd", "data"),
+                edge("r_odd", "take2", "data", "odd", "in"),
+                edge("r_odd", "r_rank2", "data", "odd", "in"),
+                edge("r_odd", "u_all", "data", "odd", "in"),
+                edge("r_odd", "u_all", "data", "other", "in"),
+            ]
+            if resort_before_buy:
+                nodes.append(
+                    node(
+                        "sort2",
+                        {
+                            "kind": "sort",
+                            "method": "single",
+                            "terms": [{"use": sort_use, "direction": "descending", "weight": 1}],
+                        },
+                    )
+                )
+                edges.extend([edge("u_all", "sort2", "data"), edge("sort2", "buy", "data")])
+            else:
+                edges.append(edge("u_all", "buy", "data"))
+            return {"nodes": nodes, "edges": edges}
+
+        saved1 = s.call(
+            "POST",
+            f"{path}/revisions",
+            {"expected_revision_id": rev_id, "graph": build_graph(resort_before_buy=False)},
+        )
+        rev1 = saved1["revision_id"]
+        saved1_graph = saved1["graph"]
+        s.call("POST", f"{path}/resume")
+        s.call("POST", f"{path}/entries/entry/resume")
+        s.call("PUT", f"{path}/entries/entry/authorization", {"authorized": True})
+
+    # 重开工作台验证配置完整持久化，并执行第 1 轮（未重排并集）、第 2 轮（显式重排）与第 3 轮（排序全员不可计算阻断）
+    with scene.open() as s:
+        assert s.call("GET", f"{path}/revisions/{rev1}")["graph"] == saved1_graph
+        s.call("PUT", f"{path}/entries/entry/authorization", {"authorized": True})
+        run1 = s.call("POST", f"{path}/entries/entry/runs", {"revision_id": rev1})
+        s.wait_run(run1["run_id"], expected_status="succeeded")
+        res1 = {r["node_id"]: r for r in s.call("GET", f"runs/{run1['run_id']}/results")["items"]}
+
+        # 原名次 1、3、5 截取前二得 1、3，保留原名次、评分和 sort_node_id
+        take2_items = s.call("GET", f"results/{res1['take2']['result_id']}/members")["items"]
+        assert [(m["subject"]["code"], m["rank"], m["score"], m["sort_node_id"]) for m in take2_items] == [
+            ("000005", 1, 14.0, "sort1"),
+            ("000003", 3, 12.0, "sort1"),
+        ]
+        # 原名次 <= 2 分流只得 1，3 与 5 进入「其他」
+        rank2_top = s.call("GET", f"results/{res1['r_rank2']['result_id']}/members?port_id=top2")["items"]
+        rank2_other = s.call("GET", f"results/{res1['r_rank2']['result_id']}/members?port_id=other")["items"]
+        assert [(m["subject"]["code"], m["rank"], m["score"]) for m in rank2_top] == [("000005", 1, 14.0)]
+        assert [(m["subject"]["code"], m["rank"], m["score"]) for m in rank2_other] == [
+            ("000003", 3, 12.0),
+            ("000001", 5, 10.0),
+        ]
+        # 未重排并集后直接买入：名额 1 分配给默认键首个 000001，而非规则 1 / 原名次 1 的 000005
+        plans1 = s.call("GET", "plans")["items"]
+        assert [(p["side"], p["position"]["security"]["code"]) for p in plans1] == [("buy", "000001")]
+        s.call("POST", f"plans/{plans1[0]['plan_id']}/cancel")
+
+        # 3. 显式重新排序后，名额 1 按新排序优先级规划给 000005，其余因名额不足跳过
+        rev2 = s.call(
+            "POST",
+            f"{path}/revisions",
+            {"expected_revision_id": rev1, "graph": build_graph(resort_before_buy=True)},
+        )["revision_id"]
+        s.call("PUT", f"{path}/entries/entry/authorization", {"authorized": True})
+        run2 = s.call("POST", f"{path}/entries/entry/runs", {"revision_id": rev2})
+        s.wait_run(run2["run_id"], expected_status="succeeded")
+        res2 = {r["node_id"]: r for r in s.call("GET", f"runs/{run2['run_id']}/results")["items"]}
+        sort2_items = s.call("GET", f"results/{res2['sort2']['result_id']}/members")["items"]
+        assert [(m["subject"]["code"], m["rank"], m["sort_node_id"]) for m in sort2_items[:2]] == [
+            ("000005", 1, "sort2"),
+            ("000004", 2, "sort2"),
+        ]
+        active_plans2 = [p for p in s.call("GET", "plans")["items"] if p["status"] == "pending"]
+        assert [(p["side"], p["position"]["security"]["code"]) for p in active_plans2] == [("buy", "000005")]
+        s.call("POST", f"plans/{active_plans2[0]['plan_id']}/cancel")
+
+        # 4. 排序非空输入全员不可计算仍阻断下游条件分流、截取与买入，不生成计划
+        rev3 = s.call(
+            "POST",
+            f"{path}/revisions",
+            {"expected_revision_id": rev2, "graph": build_graph(resort_before_buy=True, sort_use=ma5_use)},
+        )["revision_id"]
+        s.call("PUT", f"{path}/entries/entry/authorization", {"authorized": True})
+        fail_all_history["enabled"] = True
+        run3 = s.call("POST", f"{path}/entries/entry/runs", {"revision_id": rev3})
+        s.wait_run(run3["run_id"], expected_status="partial")
+        res3 = {r["node_id"]: r for r in s.call("GET", f"runs/{run3['run_id']}/results")["items"]}
+        assert res3["sort1"]["status"] == "not_computable"
+        assert res3["r_odd"]["status"] == "blocked"
+        assert res3["take2"]["status"] == "blocked"
+        assert res3["r_rank2"]["status"] == "blocked"
+        assert res3["buy"]["status"] == "blocked"
+        assert s.call("GET", f"batches?run_id={run3['run_id']}")["items"] == []
+
+
 def test_validate_returns_non_blocking_rule_warnings_and_allows_saving(tmp_path: Path) -> None:
     """
     端到端验证 /validate 返回非阻断的规则遮蔽/重复/矛盾警告：
