@@ -28,8 +28,17 @@ def node(node_id, config):
     return {"node_id": node_id, "config": config, "x": 0, "y": 0, "enabled": True}
 
 
-def edge(a, b, kind):
-    return {"edge_id": f"{a}-{b}", "source_node_id": a, "target_node_id": b, "kind": kind}
+def edge(a, b, kind, source_port=None, target_port=None):
+    sp = source_port or ("start" if kind == "start" else "out")
+    tp = target_port or ("start" if kind == "start" else "in")
+    return {
+        "edge_id": f"{a}-{b}",
+        "source_node_id": a,
+        "source_port_id": sp,
+        "target_node_id": b,
+        "target_port_id": tp,
+        "kind": kind,
+    }
 
 
 def test_entry_duration_settings_round_trip_and_reject_nonpositive_values(tmp_path: Path) -> None:
@@ -61,7 +70,7 @@ def test_entry_cannot_borrow_another_input(tmp_path: Path):
                 node("second", {"kind": "trigger", "name": "乙"}),
                 node("a", source("auction_long")),
                 node("b", source("morning_star")),
-                node("union", {"kind": "set", "operation": "union", "primary_node_id": None}),
+                node("union", {"kind": "set", "operation": "union"}),
             ],
             "edges": [
                 edge("first", "a", "start"),
@@ -723,3 +732,120 @@ def test_schedule_validation_and_calendar_coverage(tmp_path: Path):
         assert "交易日历" in entry["schedule_problem"] and entry["next_scheduled_at"] is None
         assert entry["latest_skip"]["reason"] == "calendar_unknown"
         assert s.call("GET", path + "/runs")["total"] == 0
+
+
+def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(tmp_path: Path) -> None:
+    scene = Scene(tmp_path / "live")
+    scene.auction_codes = ["000002", "600000"]
+    scene.window.holdings = (position_fact("000001", "SZ", "200", "200"),)
+    with scene.open() as s:
+        node_types = {item["kind"]: item for item in s.call("GET", "node-types")}
+        assert [p["port_id"] for p in node_types["trigger"]["ports"]] == ["start"]
+        assert [p["port_id"] for p in node_types["source"]["ports"]] == ["start", "out"]
+        assert [p["port_id"] for p in node_types["buy"]["ports"]] == ["in"]
+        assert [p["port_id"] for p in node_types["sell"]["ports"]] == ["in"]
+
+        unit = s.setup_unit(
+            "端口测试单元",
+            20000,
+            [
+                {
+                    "security": {"market": "SZ", "code": "000001"},
+                    "shares": 200,
+                    "amount": 1800,
+                    "fee": 0,
+                    "bought": "2026-11-19",
+                }
+            ],
+        )
+        use = s.formula("DYNAINFO(7)")
+        wf = s.call("POST", "workflows", {"name": "显式端口差集"})
+        path = f"workflows/{wf['workflow_id']}"
+        # 刻意先连 subtrahend 再连 minuend，验证连接次序不改变差集语义。
+        graph = {
+            "nodes": [
+                node("entry-buy", {"kind": "trigger", "name": "买入入口"}),
+                node("entry-sell", {"kind": "trigger", "name": "卖出入口"}),
+                node("src-main", source("auction_long")),
+                node("src-exclude", source("morning_star")),
+                node("diff", {"kind": "set", "operation": "difference"}),
+                node(
+                    "sort",
+                    {
+                        "kind": "sort",
+                        "method": "single",
+                        "terms": [{"use": use, "direction": "descending", "weight": 1}],
+                    },
+                ),
+                node("buy", trade(unit)),
+                node("pos", {"kind": "positions", "unit_ids": [unit]}),
+                node("sell", trade()),
+            ],
+            "edges": [
+                edge("entry-buy", "src-main", "start"),
+                edge("entry-buy", "src-exclude", "start"),
+                edge("entry-sell", "pos", "start"),
+                edge("src-exclude", "diff", "data", target_port="subtrahend"),
+                edge("src-main", "diff", "data", target_port="minuend"),
+                edge("diff", "sort", "data"),
+                edge("sort", "buy", "data"),
+                edge("pos", "sell", "data"),
+            ],
+        }
+
+        # 不存在的端口、方向不符、类型不符、循环均被保存接口拒绝。
+        bad_port = {
+            **graph,
+            "edges": [
+                *graph["edges"][:-1],
+                edge("pos", "sell", "data", target_port="missing"),
+            ],
+        }
+        resp = s.http.post(path + "/revisions", json={"expected_revision_id": wf["revision_id"], "graph": bad_port})
+        assert resp.status_code == 422
+        assert (resp.json()["node_id"], resp.json()["port_id"], resp.json()["field"]) == (
+            "sell",
+            "missing",
+            "target_port_id",
+        )
+
+        bad_type = {
+            **graph,
+            "edges": [
+                *graph["edges"][:-1],
+                edge("src-main", "sell", "data"),
+            ],
+        }
+        resp = s.http.post(path + "/revisions", json={"expected_revision_id": wf["revision_id"], "graph": bad_type})
+        assert resp.status_code == 422 and resp.json()["node_id"] == "sell"
+
+        saved = s.call("POST", path + "/revisions", {"expected_revision_id": wf["revision_id"], "graph": graph})
+        rev_id = saved["revision_id"]
+        saved_graph = saved["graph"]
+        s.call("POST", path + "/resume")
+        for eid in ("entry-buy", "entry-sell"):
+            s.call("POST", path + f"/entries/{eid}/resume")
+            s.call("PUT", path + f"/entries/{eid}/authorization", {"authorized": True})
+
+    # 重开工作台数据库后核对修订中的显式端口身份完整保留，并触发两条入口核对实际差集与买卖结果。
+    with scene.open() as s:
+        reopened = s.call("GET", f"{path}/revisions/{rev_id}")["graph"]
+        assert reopened == saved_graph
+        assert reopened["edges"] == graph["edges"]
+        for eid in ("entry-buy", "entry-sell"):
+            s.call("PUT", path + f"/entries/{eid}/authorization", {"authorized": True})
+
+        buy_run = s.call("POST", f"{path}/entries/entry-buy/runs", {"revision_id": rev_id})
+        s.wait_run(buy_run["run_id"])
+        buy_results = {r["node_id"]: r for r in s.call("GET", f"runs/{buy_run['run_id']}/results")["items"]}
+        diff_members = s.call("GET", f"results/{buy_results['diff']['result_id']}/members")["items"]
+        # auction_long（minuend）为 [000002, 600000]，morning_star（subtrahend）为 [000002]，差集应仅余 600000。
+        assert [m["subject"]["code"] for m in diff_members] == ["600000"]
+        buy_members = s.call("GET", f"results/{buy_results['buy']['result_id']}/members")["items"]
+        assert [m["subject"]["code"] for m in buy_members] == ["600000"]
+
+        sell_run = s.call("POST", f"{path}/entries/entry-sell/runs", {"revision_id": rev_id})
+        s.wait_run(sell_run["run_id"])
+        sell_results = {r["node_id"]: r for r in s.call("GET", f"runs/{sell_run['run_id']}/results")["items"]}
+        sell_members = s.call("GET", f"results/{sell_results['sell']['result_id']}/members")["items"]
+        assert [m["subject"]["security"]["code"] for m in sell_members] == ["000001"]

@@ -82,7 +82,6 @@ function canonicalConfig(config: NodeConfig): string {
       return canonicalJson({
         kind: "set",
         operation: config.operation,
-        primary_node_id: config.operation === "difference" ? config.primary_node_id : null,
       });
     case "filter": {
       const conds = config.conditions
@@ -516,6 +515,7 @@ function hasCycle(g: Graph): boolean {
 /** 拓扑序合并同上游、同配置的冗余节点（绝不合并 trigger / buy / sell 或跨入口起点）。 */
 function mergeDuplicatePrefixes(g: Graph): { graph: Graph; mergedCount: number } {
   const byId = new Map(g.nodes.map((n) => [n.node_id, n]));
+  const dataInEdges = new Map<string, Edge[]>(g.nodes.map((n) => [n.node_id, []]));
   const dataParents = new Map<string, string[]>(g.nodes.map((n) => [n.node_id, []]));
   const startParents = new Map<string, string[]>(g.nodes.map((n) => [n.node_id, []]));
   const dataChildren = new Map<string, string[]>(g.nodes.map((n) => [n.node_id, []]));
@@ -525,8 +525,11 @@ function mergeDuplicatePrefixes(g: Graph): { graph: Graph; mergedCount: number }
     if (e.kind === "start") {
       startParents.get(e.target_node_id)!.push(e.source_node_id);
     } else {
-      dataParents.get(e.target_node_id)!.push(e.source_node_id);
-      dataChildren.get(e.source_node_id)!.push(e.target_node_id);
+      dataInEdges.get(e.target_node_id)!.push(e);
+      if (!dataParents.get(e.target_node_id)!.includes(e.source_node_id)) {
+        dataParents.get(e.target_node_id)!.push(e.source_node_id);
+        dataChildren.get(e.source_node_id)!.push(e.target_node_id);
+      }
     }
   }
 
@@ -560,18 +563,11 @@ function mergeDuplicatePrefixes(g: Graph): { graph: Graph; mergedCount: number }
     if (kind === "source" || kind === "positions") {
       const triggers = [...new Set(startParents.get(id) ?? [])].sort();
       parentSig = `starts:${triggers.join(",")}`;
-    } else if (kind === "set") {
-      const ps = (dataParents.get(id) ?? []).map(resolve);
-      if (node.config.operation === "difference") {
-        const primary = node.config.primary_node_id ? resolve(node.config.primary_node_id) : "";
-        const others = ps.filter((p) => p !== primary).sort();
-        parentSig = `diff:${primary}|${others.join(",")}`;
-      } else {
-        parentSig = `set:${[...new Set(ps)].sort().join(",")}`;
-      }
     } else {
-      const ps = (dataParents.get(id) ?? []).map(resolve).sort();
-      parentSig = `in:${ps.join(",")}`;
+      const bindings = (dataInEdges.get(id) ?? [])
+        .map((e) => `${e.target_port_id}:${resolve(e.source_node_id)}:${e.source_port_id}`)
+        .sort();
+      parentSig = `in:${[...new Set(bindings)].join(",")}`;
     }
 
     const sig = `${node.enabled ? "1" : "0"}|${parentSig}|${canonicalConfig(node.config)}`;
@@ -587,18 +583,7 @@ function mergeDuplicatePrefixes(g: Graph): { graph: Graph; mergedCount: number }
 
   if (mergedCount === 0) return { graph: g, mergedCount: 0 };
 
-  const keptNodes: DraftNode[] = [];
-  for (const n of g.nodes) {
-    if (resolve(n.node_id) !== n.node_id) continue;
-    if (n.config.kind === "set" && n.config.primary_node_id) {
-      keptNodes.push({
-        ...n,
-        config: { ...n.config, primary_node_id: resolve(n.config.primary_node_id) },
-      });
-    } else {
-      keptNodes.push(n);
-    }
-  }
+  const keptNodes: DraftNode[] = g.nodes.filter((n) => resolve(n.node_id) === n.node_id);
 
   const edgeKeys = new Set<string>();
   const keptEdges: Edge[] = [];
@@ -606,7 +591,7 @@ function mergeDuplicatePrefixes(g: Graph): { graph: Graph; mergedCount: number }
     const src = resolve(e.source_node_id);
     const tgt = resolve(e.target_node_id);
     if (src === tgt) continue;
-    const key = `${e.kind}|${src}|${tgt}`;
+    const key = `${e.kind}|${src}|${e.source_port_id}|${tgt}|${e.target_port_id}`;
     if (edgeKeys.has(key)) continue;
     edgeKeys.add(key);
     keptEdges.push(
@@ -924,10 +909,10 @@ function optimizeFilterRegions(g: Graph): {
       }
 
       for (const targetId of extChildren) {
-        const edge = currentEdges.find(
+        const edgesToTarget = currentEdges.filter(
           (e) => e.kind === "data" && e.source_node_id === id && e.target_node_id === targetId,
         );
-        if (edge) {
+        for (const edge of edgesToTarget) {
           externalConsumers.push({ stateKey: sk, targetId, origSourceId: id, edge });
         }
       }
@@ -1012,18 +997,18 @@ function optimizeFilterRegions(g: Graph): {
         (e) => e.kind === "data" && e.source_node_id === src && e.target_node_id === tgt,
       );
       newRegionEdges.push(
-        origEdge ?? { kind: "data", edge_id: newId("e"), source_node_id: src, target_node_id: tgt },
+        origEdge ?? {
+          kind: "data",
+          edge_id: newId("e"),
+          source_node_id: src,
+          source_port_id: "out",
+          target_node_id: tgt,
+          target_port_id: "in",
+        },
       );
     }
 
-    // 重接区域外消费者连线，并同步更新差集节点 primary_node_id
-    const rewiredSourceByOld = new Map<string, string>();
-    for (const id of regionIds) {
-      const sk = stateKey(nodeState.get(id)!);
-      const mapped = stateToNodeId.get(sk);
-      if (mapped) rewiredSourceByOld.set(id, mapped);
-    }
-
+    // 重接区域外消费者连线（保留目标端口角色，例如差集的 minuend / subtrahend）
     const removedEdgeIds = new Set<string>();
     for (const e of currentEdges) {
       if (e.kind !== "data") continue;
@@ -1036,7 +1021,7 @@ function optimizeFilterRegions(g: Graph): {
     const newExternalEdges: Edge[] = [];
     for (const consumer of externalConsumers) {
       const newSrc = stateToNodeId.get(consumer.stateKey)!;
-      const key = `${newSrc}|${consumer.targetId}`;
+      const key = `${newSrc}|${consumer.edge.source_port_id}|${consumer.targetId}|${consumer.edge.target_port_id}`;
       if (extEdgeKeys.has(key)) continue;
       extEdgeKeys.add(key);
       newExternalEdges.push(
@@ -1047,17 +1032,7 @@ function optimizeFilterRegions(g: Graph): {
     }
 
     currentNodes = [
-      ...currentNodes
-        .filter((n) => !regionIds.has(n.node_id))
-        .map((n) => {
-          if (n.config.kind === "set" && n.config.primary_node_id && rewiredSourceByOld.has(n.config.primary_node_id)) {
-            return {
-              ...n,
-              config: { ...n.config, primary_node_id: rewiredSourceByOld.get(n.config.primary_node_id)! },
-            };
-          }
-          return n;
-        }),
+      ...currentNodes.filter((n) => !regionIds.has(n.node_id)),
       ...newRegionNodes,
     ];
 

@@ -648,6 +648,15 @@ function ScheduleForm({
 
 /* ---------- 节点表单 ---------- */
 
+export interface NodeInputBinding {
+  edgeId?: string;
+  sourceNodeId?: string;
+  sourcePortId?: string;
+  targetPortId: string;
+  label: string;
+  targetPortLabel?: string;
+}
+
 export function NodeForm({
   config,
   onChange,
@@ -657,8 +666,8 @@ export function NodeForm({
   config: NodeConfig;
   onChange: (c: NodeConfig) => void;
   catalog: Catalog;
-  /** 当前连入本节点的上游，供差集选择主输入。 */
-  inputs: { id: string; label: string }[];
+  /** 当前连入本节点的端口接线信息，供差集展示被减数与减数。 */
+  inputs: NodeInputBinding[];
 }) {
   const c = config;
   switch (c.kind) {
@@ -850,7 +859,9 @@ export function NodeForm({
       return (
         <FilterForm c={c} onChange={onChange} formulas={catalog.formulas} />
       );
-    case "set":
+    case "set": {
+      const minuends = inputs.filter((i) => i.targetPortId === "minuend");
+      const subtrahends = inputs.filter((i) => i.targetPortId === "subtrahend");
       return (
         <Section title="集合运算">
           <Field
@@ -860,7 +871,7 @@ export function NodeForm({
                 ? "出现在任一上游中的成员"
                 : c.operation === "intersection"
                   ? "同时出现在所有上游中的成员"
-                  : "主输入中、且不在其余上游中的成员"
+                  : "保留「被减数」端口中、且不在任一「减数」端口中的成员"
             }
           >
             <Segmented
@@ -871,35 +882,41 @@ export function NodeForm({
                 ["intersection", "交集"],
                 ["difference", "差集"],
               ]}
-              onChange={(v) =>
-                onChange({
-                  ...c,
-                  operation: v,
-                  primary_node_id:
-                    v === "difference"
-                      ? (c.primary_node_id ?? inputs[0]?.id ?? null)
-                      : null,
-                })
-              }
+              onChange={(v) => onChange({ ...c, operation: v })}
             />
           </Field>
           {c.operation === "difference" && (
-            <Field
-              label="主输入"
-              hint={inputs.length ? undefined : "先把上游节点连到本节点"}
-            >
-              <Select
-                ariaLabel="主输入"
-                value={c.primary_node_id ?? ""}
-                placeholder={inputs.length ? "选择主输入" : "无上游"}
-                disabled={!inputs.length}
-                options={inputs.map((i) => [i.id, i.label])}
-                onChange={(v) => onChange({ ...c, primary_node_id: v || null })}
-              />
-            </Field>
+            <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/60 p-2.5 text-2xs">
+              <div className="flex flex-col gap-1">
+                <span className="font-medium text-foreground">被减数</span>
+                {minuends.length > 0 ? (
+                  minuends.map((item, idx) => (
+                    <span key={item.edgeId ?? `m-${idx}`} className="truncate text-muted-foreground">
+                      {item.label}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-faint">未连接（拖线到画布左侧「被减数」端口）</span>
+                )}
+              </div>
+              <div className="flex flex-col gap-1">
+                <span className="font-medium text-foreground">减数</span>
+                {subtrahends.length > 0 ? (
+                  subtrahends.map((item, idx) => (
+                    <span key={item.edgeId ?? `s-${idx}`} className="truncate text-muted-foreground">
+                      {item.label}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-faint">未连接（拖线到画布左侧「减数」端口）</span>
+                )}
+              </div>
+              <p className="text-faint">通过显式端口区分角色，连接次序不改变差集语义。</p>
+            </div>
           )}
         </Section>
       );
+    }
     case "sort":
       return <SortForm c={c} onChange={onChange} formulas={catalog.formulas} />;
     case "take":

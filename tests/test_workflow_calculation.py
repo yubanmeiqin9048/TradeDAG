@@ -93,24 +93,24 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
         (
             _n("both", PositionsNode("positions", ("u1", "u2"))),
             _n("one", PositionsNode("positions", ("u1",))),
-            _n("join", SetNode("set", "union", None)),
+            _n("join", SetNode("set", "union")),
             _n("sort", c),
             _n("sell", SellNode("sell", TradeRule(0, Pricing("bid", rank=1)))),
-            _n("intersection", SetNode("set", "intersection", None)),
-            _n("difference", SetNode("set", "difference", "both")),
+            _n("intersection", SetNode("set", "intersection")),
+            _n("difference", SetNode("set", "difference")),
         ),
         tuple(
-            Edge(str(i), a, b, "data")
-            for i, (a, b) in enumerate(
+            Edge(str(i), a, "out", b, tp, "data")
+            for i, (a, b, tp) in enumerate(
                 [
-                    ("both", "join"),
-                    ("one", "join"),
-                    ("join", "sort"),
-                    ("sort", "sell"),
-                    ("both", "intersection"),
-                    ("one", "intersection"),
-                    ("both", "difference"),
-                    ("one", "difference"),
+                    ("both", "join", "in"),
+                    ("one", "join", "in"),
+                    ("join", "sort", "in"),
+                    ("sort", "sell", "in"),
+                    ("both", "intersection", "in"),
+                    ("one", "intersection", "in"),
+                    ("both", "difference", "minuend"),
+                    ("one", "difference", "subtrahend"),
                 ]
             )
         ),
@@ -146,7 +146,7 @@ def _filters():
     )
     return Graph(
         (_n("src", SourceNode("source", "niulai", "s")), _n("first", config), _n("again", config)),
-        (Edge("a", "src", "first", "data"), Edge("b", "first", "again", "data")),
+        (Edge("a", "src", "out", "first", "in", "data"), Edge("b", "first", "out", "again", "in", "data")),
     )
 
 
@@ -337,7 +337,11 @@ def test_partial_sort_take_sell_uses_only_valid_positions(workflow_setup):
             _n("take", TakeNode("take", 1)),
             _n("sell", SellNode("sell", TradeRule(0, Pricing("bid", rank=1)))),
         ),
-        (Edge("a", "positions", "sort", "data"), Edge("b", "sort", "take", "data"), Edge("c", "take", "sell", "data")),
+        (
+            Edge("a", "positions", "out", "sort", "in", "data"),
+            Edge("b", "sort", "out", "take", "in", "data"),
+            Edge("c", "take", "out", "sell", "in", "data"),
+        ),
     )
     wid, rev = _ready(svc, graph)
     run = svc.trigger(wid, "entry", rev, "partial-sale")
@@ -394,7 +398,8 @@ def test_multi_output_condition_combines_before_other_conditions(workflow_setup,
         outer,
     )
     graph = Graph(
-        (_n("src", SourceNode("source", "niulai", "s")), _n("filter", config)), (Edge("e", "src", "filter", "data"),)
+        (_n("src", SourceNode("source", "niulai", "s")), _n("filter", config)),
+        (Edge("e", "src", "out", "filter", "in", "data"),),
     )
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
         p, s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
@@ -447,7 +452,7 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
     )
     graph = Graph(
         (_n("src", SourceNode("source", "niulai", "s")), _n("first", config), _n("again", config)),
-        (Edge("a", "src", "first", "data"), Edge("b", "first", "again", "data")),
+        (Edge("a", "src", "out", "first", "in", "data"), Edge("b", "first", "out", "again", "in", "data")),
     )
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
         p, s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot", names={SEC: "浦发银行"}

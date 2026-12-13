@@ -35,7 +35,7 @@ def _finished(service, rid):
 def _entry_graph(graph):
     entry = Node("entry", 0, 0, True, TriggerNode("trigger", "手动检查", ManualSchedule("manual")))
     edges = tuple(
-        Edge(f"start-{n.node_id}", "entry", n.node_id, "start")
+        Edge(f"start-{n.node_id}", "entry", "start", n.node_id, "start", "start")
         for n in graph.nodes
         if isinstance(n.config, (SourceNode, PositionsNode))
     )
@@ -63,7 +63,9 @@ def test_graph_submission_actions_only_set_entry_permissions(workflow_setup):
     service.save(
         wid,
         w.revision_id,
-        Graph((*graph.nodes, second), (*graph.edges, Edge("second-start", "second", "source", "start"))),
+        Graph(
+            (*graph.nodes, second), (*graph.edges, Edge("second-start", "second", "start", "source", "start", "start"))
+        ),
     )
     assert service.authorize(wid, True).authorized
     assert all(entry.paused and entry.authorized for entry in service.list_entries(wid).items)
@@ -100,7 +102,9 @@ def test_entry_permission_applies_to_manual_and_scheduled_rounds(workflow_setup,
     blocked = Node("blocked", 0, 0, True, TriggerNode("trigger", "禁止", ManualSchedule("manual")))
     source = Node("source", 0, 0, True, SourceNode("source", "niulai", "a"))
     entries = (manual, scheduled, blocked)
-    graph = Graph((*entries, source), tuple(Edge(e.node_id, e.node_id, "source", "start") for e in entries))
+    graph = Graph(
+        (*entries, source), tuple(Edge(e.node_id, e.node_id, "start", "source", "start", "start") for e in entries)
+    )
     revision = service.save(wid, w.revision_id, graph)
     service.control(wid, "resume")
     for entry in entries:
@@ -173,7 +177,7 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
     cfg = [
         SourceNode("source", "niulai", "a"),
         SourceNode("source", "niulai", "b"),
-        SetNode("set", "union", None),
+        SetNode("set", "union"),
         SortNode("sort", "weighted", (SortTerm(use, "ascending", 1), SortTerm(const, "descending", 1))),
         TakeNode("take", 2),
         FilterNode("filter", (ScalarCondition("rank", Comparison("eq", 2, None)),), "all"),
@@ -182,7 +186,7 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
     graph = Graph(
         tuple(Node(str(i), 0, 0, True, c) for i, c in enumerate(cfg)),
         tuple(
-            Edge(str(i), str(a), str(b), "data")
+            Edge(str(i), str(a), "out", str(b), "in", "data")
             for i, (a, b) in enumerate([(0, 2), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6)])
         ),
     )
@@ -258,3 +262,31 @@ def test_source_requires_known_catalog_entry_without_writer_lock(workflow_setup,
         "strategy_id",
     )
     assert service.get_workflow(workflow.workflow_id).revision_id == workflow.revision_id
+
+
+def test_trigger_revalidates_port_wiring_before_starting_run(workflow_setup):
+    from dataclasses import replace
+
+    from contracts.workflows import Revision
+
+    service, db, *_ = workflow_setup
+    wid, _rev = _ready(service, Graph((Node("src", 0, 0, True, SourceNode("source", "niulai", "a")),), ()))
+    bad_graph = Graph(
+        (
+            Node("entry", 0, 0, True, TriggerNode("trigger", "入口", ManualSchedule("manual"))),
+            Node("src", 0, 0, True, SourceNode("source", "niulai", "a")),
+        ),
+        (Edge("bad", "entry", "missing", "src", "start", "start"),),
+    )
+    with db.write() as tx:
+        service.store.insert_revision(tx, Revision(wid, "bad-rev", bad_graph))
+        wf = service.store.get_workflow(tx, wid)
+        assert wf is not None
+        service.store.update_workflow(tx, replace(wf, revision_id="bad-rev"))
+    with pytest.raises(Rejected) as caught:
+        service.trigger(wid, "entry", "bad-rev", "check-startup")
+    assert (caught.value.problem.code, caught.value.problem.port_id, caught.value.problem.field) == (
+        "invalid",
+        "missing",
+        "source_port_id",
+    )

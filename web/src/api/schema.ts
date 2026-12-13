@@ -2060,15 +2060,34 @@ export interface components {
         DifferenceCode: "cash_unavailable" | "cash_deficit" | "holding_shortfall";
         /**
          * Edge
-         * @description 有向依赖边，两端均为本图节点标识。
+         * @description 有向依赖边，两端均明确本图节点与稳定端口身份。
          */
         Edge: {
-            /** Edge Id */
+            /**
+             * Edge Id
+             * @description 连线稳定标识
+             */
             edge_id: string;
-            /** Source Node Id */
+            /**
+             * Source Node Id
+             * @description 起点节点标识
+             */
             source_node_id: string;
-            /** Target Node Id */
+            /**
+             * Source Port Id
+             * @description 起点输出端口稳定身份
+             */
+            source_port_id: string;
+            /**
+             * Target Node Id
+             * @description 终点节点标识
+             */
             target_node_id: string;
+            /**
+             * Target Port Id
+             * @description 终点输入端口稳定身份
+             */
+            target_port_id: string;
             /**
              * Kind
              * @description 启动连线或数据依赖
@@ -2755,7 +2774,7 @@ export interface components {
         };
         /**
          * NodeType
-         * @description 节点目录；具体字段和取值见 Graph 中同 kind 的配置模式。
+         * @description 节点目录；声明节点类型及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
          */
         NodeType: {
             /**
@@ -2773,6 +2792,11 @@ export interface components {
              * @description 允许的集合类型
              */
             input_types: string[];
+            /**
+             * Ports
+             * @description 节点默认声明的输入与输出端口契约
+             */
+            ports: components["schemas"]["PortDescriptor"][];
         };
         /**
          * Order
@@ -3462,6 +3486,11 @@ export interface components {
              * @description 读取失败或不存在的工作流修订身份
              */
             revision_id?: string | null;
+            /**
+             * Port Id
+             * @description 发生问题的端口身份
+             */
+            port_id?: string | null;
             /** @description 已经取得发送资格的原单及当前核对进度 */
             order?: components["schemas"]["Order"] | null;
         };
@@ -3739,6 +3768,58 @@ export interface components {
              */
             directory_error?: string | null;
         };
+        /** @enum {string} */
+        PortDataType: "candidate" | "position";
+        /**
+         * PortDescriptor
+         * @description 工作流节点输入或输出端口的统一身份契约；固定端口与动态端口共用此声明。
+         *     端口身份由 port_id 唯一确定，不依赖显示名、画布位置或优先级。
+         */
+        PortDescriptor: {
+            /**
+             * Port Id
+             * @description 节点内稳定的端口身份，不随显示名、位置或优先级变化
+             */
+            port_id: string;
+            /** @description 端口方向：输入或输出 */
+            direction: components["schemas"]["PortDirection"];
+            /**
+             * Edge Kind
+             * @description 端口承载启动连线或数据连线
+             * @enum {string}
+             */
+            edge_kind: "start" | "data";
+            /**
+             * Label
+             * @description 面向用户的端口展示名称，不承担身份
+             */
+            label: string;
+            /**
+             * Data Types
+             * @description 端口允许承载的集合类型；启动端口为空
+             * @default []
+             */
+            data_types: components["schemas"]["PortDataType"][];
+            /**
+             * Min Edges
+             * @description 合法保存所需的最小连线数
+             * @default 0
+             */
+            min_edges: number;
+            /**
+             * Max Edges
+             * @description 允许连接的最大连线数；为空表示不限
+             */
+            max_edges?: number | null;
+            /**
+             * Dynamic
+             * @description 是否为随节点配置动态增删的端口
+             * @default false
+             */
+            dynamic: boolean;
+        };
+        /** @enum {string} */
+        PortDirection: "in" | "out";
         /**
          * Position
          * @description 一个单元一只证券的汇总份额；可卖量已扣数量预占。
@@ -3907,6 +3988,11 @@ export interface components {
              * @description 读取失败或不存在的工作流修订身份
              */
             revision_id?: string | null;
+            /**
+             * Port Id
+             * @description 发生问题的端口身份
+             */
+            port_id?: string | null;
         };
         /**
          * ProjectedAccountHolding
@@ -4308,7 +4394,7 @@ export interface components {
         };
         /**
          * SetNode
-         * @description 集合运算；差集明确主输入节点。
+         * @description 集合运算；差集通过显式 minuend（被减数）与 subtrahend（减数）输入端口区分角色，连接次序不改变语义。
          */
         SetNode: {
             /**
@@ -4318,11 +4404,10 @@ export interface components {
             kind: "set";
             /**
              * Operation
+             * @description 并集、交集或差集
              * @enum {string}
              */
             operation: "union" | "intersection" | "difference";
-            /** Primary Node Id */
-            primary_node_id: string | null;
         };
         /** @enum {string} */
         Side: "buy" | "sell";

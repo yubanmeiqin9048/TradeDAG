@@ -55,16 +55,27 @@ def test_set_operations_keep_unknown_distinct_from_absent(operation, left, right
     unknown = _member(BAD, Problem("missing_input", "缺少现价", node_id="filter", subject=BAD))
     unknown = replace(unknown, outputs={"old": {"out": 123}})
     states = {"valid": (_member(BAD),), "unknown": (unknown,), "absent": ()}
-    result = combine(
-        SetNode("set", operation, "a" if operation == "difference" else None), {"a": states[left], "b": states[right]}
-    )
+    port_a = "minuend" if operation == "difference" else "in"
+    port_b = "subtrahend" if operation == "difference" else "in"
+    forward = combine(SetNode("set", operation), ((port_a, states[left]), (port_b, states[right])))
+    reversed_order = combine(SetNode("set", operation), ((port_b, states[right]), (port_a, states[left])))
+    assert forward == reversed_order
     if expected == "absent":
-        assert result == ()
+        assert forward == ()
     else:
-        assert len(result) == 1
-        assert (result[0].problem is not None) == (expected == "unknown")
+        assert len(forward) == 1
+        assert (forward[0].problem is not None) == (expected == "unknown")
         if expected == "valid":
-            assert "old" not in result[0].outputs
+            assert "old" not in forward[0].outputs
+
+
+def test_difference_connection_order_does_not_change_result():
+    a = _member(SEC)
+    b = _member(BAD)
+    first = combine(SetNode("set", "difference"), (("minuend", (a, b)), ("subtrahend", (b,))))
+    second = combine(SetNode("set", "difference"), (("subtrahend", (b,)), ("minuend", (a, b))))
+    assert [m.subject for m in first] == [SEC]
+    assert first == second
 
 
 @pytest.mark.parametrize(
@@ -86,8 +97,12 @@ def test_partial_branch_merges_only_proven_members(workflow_setup, operation, va
     formulas.evaluate.side_effect = evaluate
     filters = _filters()
     graph = Graph(
-        (*filters.nodes[:2], _n("join", SetNode("set", operation, "src" if operation == "difference" else None))),
-        (filters.edges[0], Edge("a-join", "src", "join", "data"), Edge("b-join", "first", "join", "data")),
+        (*filters.nodes[:2], _n("join", SetNode("set", operation))),
+        (
+            filters.edges[0],
+            Edge("b-join", "first", "out", "join", "subtrahend" if operation == "difference" else "in", "data"),
+            Edge("a-join", "src", "out", "join", "minuend" if operation == "difference" else "in", "data"),
+        ),
     )
     wid, revision = _ready(svc, graph)
     run = svc.trigger(wid, "entry", revision, "merge")
@@ -124,8 +139,12 @@ def test_difference_does_not_reintroduce_skipped_member_and_api_keeps_reason(wor
     formulas.evaluate.side_effect = evaluate
     graph = _filters()
     graph = Graph(
-        (*graph.nodes, _n("difference", SetNode("set", "difference", "src"))),
-        (*graph.edges, Edge("c", "src", "difference", "data"), Edge("d", "again", "difference", "data")),
+        (*graph.nodes, _n("difference", SetNode("set", "difference"))),
+        (
+            *graph.edges,
+            Edge("c", "src", "out", "difference", "minuend", "data"),
+            Edge("d", "again", "out", "difference", "subtrahend", "data"),
+        ),
     )
     wid, revision = _ready(svc, graph)
     run = svc.trigger(wid, "entry", revision, "difference")

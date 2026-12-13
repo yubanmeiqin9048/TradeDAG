@@ -63,7 +63,7 @@ class Round:
         """
         svc = self.service
         r = self.run
-        rows: dict[str, tuple[Member, ...]] = {}
+        rows: dict[tuple[str, str], tuple[Member, ...]] = {}
         cache: CalculationCache = {}
         next_read: dict[str, datetime] = {}
         steps = self.steps
@@ -166,7 +166,12 @@ class Round:
                             skipped = ()
                     state = replace(state, deadline=evidence.deadline, inputs=tuple(evidence.stamps.values()))
                     self._publish(state, result + rejected + skipped)
-                    rows[nid] = result + skipped
+                    delivered = result + skipped
+                    if step.output_ports:
+                        for port_state in step.output_ports:
+                            rows[nid, port_state.port.port_id] = delivered
+                    else:
+                        rows[nid, "in"] = delivered
                     remaining.remove(step)
                     if nid in trades:
                         trades.remove(nid)
@@ -196,7 +201,7 @@ class Round:
             self._finish("failed")
             raise
 
-    def _plan(self, steps: tuple[Step, ...], rows: dict[str, tuple[Member, ...]]) -> None:
+    def _plan(self, steps: tuple[Step, ...], rows: dict[tuple[str, str], tuple[Member, ...]]) -> None:
         svc, r = self.service, self.run
         intents = []
         for step in steps:
@@ -211,7 +216,7 @@ class Round:
                     (),
                 )
                 continue
-            for sequence, m in enumerate((m for m in rows[n.node_id] if m.problem is None), 1):
+            for sequence, m in enumerate((m for m in rows[n.node_id, "in"] if m.problem is None), 1):
                 # 图校验保证买入只接候选、卖出只接持仓。
                 pos = (
                     PositionKey(cfg.unit_id, cast(Security, m.subject))
@@ -267,7 +272,7 @@ class Round:
             raise Rejected(Problem("expired", "本轮输入已过原期限"))
 
     def _execute(
-        self, s: Step, rows: dict[str, tuple[Member, ...]], cache: CalculationCache, e: Evidence
+        self, s: Step, rows: dict[tuple[str, str], tuple[Member, ...]], cache: CalculationCache, e: Evidence
     ) -> tuple[Member, ...] | SourceResult:
         svc = self.service
         c = s.node.config
@@ -322,8 +327,12 @@ class Round:
                 for p in sorted(positions, key=lambda p: order_key(p.position))
             )
         if isinstance(c, SetNode):
-            return combine(c, {k: rows[k] for k in s.parents})
-        members = rows[s.parents[0]]
+            return combine(
+                c,
+                tuple((inp.target_port_id, rows[inp.source_node_id, inp.source_port_id]) for inp in s.inputs),
+            )
+        inp = s.inputs[0]
+        members = rows[inp.source_node_id, inp.source_port_id]
         if isinstance(c, (FilterNode, SortNode)):
             return calculate(
                 svc,
