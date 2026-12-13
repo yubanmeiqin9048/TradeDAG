@@ -11657,7 +11657,9 @@
             "enum": [
               "group",
               "formula",
-              "compare"
+              "compare",
+              "industry",
+              "dragon_board"
             ],
             "title": "Kind",
             "description": "对应条件节点类型"
@@ -11822,6 +11824,12 @@
             "$ref": "#/components/schemas/CompareCondition-Input"
           },
           {
+            "$ref": "#/components/schemas/IndustryCondition"
+          },
+          {
+            "$ref": "#/components/schemas/DragonBoardCondition"
+          },
+          {
             "$ref": "#/components/schemas/ConditionGroup-Input"
           }
         ]
@@ -11833,6 +11841,12 @@
           },
           {
             "$ref": "#/components/schemas/CompareCondition-Output"
+          },
+          {
+            "$ref": "#/components/schemas/IndustryCondition"
+          },
+          {
+            "$ref": "#/components/schemas/DragonBoardCondition"
           },
           {
             "$ref": "#/components/schemas/ConditionGroup-Output"
@@ -11946,6 +11960,29 @@
           "cash_deficit",
           "holding_shortfall"
         ]
+      },
+      "DragonBoardCondition": {
+        "properties": {
+          "days": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Days"
+          },
+          "kind": {
+            "type": "string",
+            "const": "dragon_board",
+            "title": "Kind",
+            "default": "dragon_board"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "days"
+        ],
+        "title": "DragonBoardCondition",
+        "description": "匹配判定日前指定自然日窗口内的已核实龙虎榜记录，不含判定日。"
       },
       "Edge": {
         "properties": {
@@ -12808,6 +12845,28 @@
         ],
         "title": "GraphWarning",
         "description": "工作流草稿的非阻断诊断警告；不阻止校验通过或保存，用于定位重复规则、简单区间矛盾与确定遮蔽。"
+      },
+      "IndustryCondition": {
+        "properties": {
+          "industry": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Industry"
+          },
+          "kind": {
+            "type": "string",
+            "const": "industry",
+            "title": "Kind",
+            "default": "industry"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "industry"
+        ],
+        "title": "IndustryCondition",
+        "description": "按行情来源提供的行业名称精确匹配。"
       },
       "InputSpec-Input": {
         "properties": {

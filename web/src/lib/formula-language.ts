@@ -11,7 +11,7 @@ export interface FunctionSpec {
   summary: string;
 }
 
-export type FieldGroup = "history" | "position" | "facts";
+export type FieldGroup = "history" | "position" | "facts" | "extension";
 
 export interface FieldSpec {
   name: string;
@@ -20,12 +20,6 @@ export interface FieldSpec {
 }
 
 export const FUNCTIONS: readonly FunctionSpec[] = [
-  { name: "DRAGONBOARD", params: ["N"], summary: "当前交易日前 N 个自然日是否上过龙虎榜" },
-  { name: "LIMITUPCOUNT", params: ["N"], summary: "最近 N 个收盘交易日的涨停次数" },
-  { name: "LIMITUPSTREAK", params: ["N"], summary: "在 N 日窗口内可确认的连续涨停天数" },
-  { name: "BROKENCOUNT", params: ["N"], summary: "最近 N 个收盘交易日的开板次数，含回封" },
-  { name: "SEALAMOUNT", params: ["N"], summary: "倒数第 N 个收盘交易日封单额（元）" },
-  { name: "SEALRATIO", params: ["1"], summary: "当前已收盘交易日封单额除以成交额" },
   { name: "MA", params: ["X", "N"], summary: "N 周期简单移动平均" },
   { name: "EMA", params: ["X", "N"], summary: "N 周期指数移动平均" },
   { name: "SMA", params: ["X", "N", "M"], summary: "加权移动平均，M 为 1 至 N" },
@@ -34,6 +28,7 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
   { name: "LLV", params: ["X", "N"], summary: "近 N 周期最低值" },
   { name: "SUM", params: ["X", "N"], summary: "近 N 周期累加，N=0 从窗口首个有效值累计，支持序列周期" },
   { name: "BARSCOUNT", params: ["X"], summary: "窗口首个有效值至当前的周期数" },
+  { name: "BARSLASTCOUNT", params: ["条件"], summary: "连续成立的周期数；窗口内无法确定起点时不可计算" },
   { name: "COUNT", params: ["条件", "N"], summary: "近 N 周期条件成立次数" },
   { name: "STD", params: ["X", "N"], summary: "估算标准差，N 不小于 2" },
   { name: "CROSS", params: ["A", "B"], summary: "A 在末根上穿 B" },
@@ -52,10 +47,12 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
   { name: "CODELIKE", params: ["'前缀'"], summary: "证券代码以该文本开头" },
   { name: "NAMELIKE", params: ["'前缀'"], summary: "证券名称以该文本开头" },
   { name: "NAMEINCLUDE", params: ["'文本'"], summary: "证券名称包含该文本" },
-  { name: "INDUSTRYIS", params: ["'行业名'"], summary: "证券所属行业名称精确匹配" },
 ];
 
 export const FIELDS: readonly FieldSpec[] = [
+  { name: "收盘封板", group: "extension", summary: "已收盘交易日是否封板，覆盖未知时不可计算" },
+  { name: "开板次数", group: "extension", summary: "已收盘交易日开板次数，包含回封" },
+  { name: "收盘封单额", group: "extension", summary: "已收盘交易日封单额（元）" },
   { name: "买入以来最高价", group: "position", summary: "最早剩余买入批次起的不复权最高价" },
   { name: "竞价最终价", group: "facts", summary: "9:25 最终撮合价格" },
   { name: "竞价成交额", group: "facts", summary: "9:25 最终成交额（元）" },
@@ -85,7 +82,7 @@ export const KEYWORDS: readonly { name: string; summary: string }[] = [
   { name: "NOT", summary: "非" },
 ];
 
-export const FIELD_GROUP_LABELS: Record<FieldGroup, string> = { history: "行情", position: "持仓", facts: "证券资料" };
+export const FIELD_GROUP_LABELS: Record<FieldGroup, string> = { history: "标准行情", position: "持仓上下文", facts: "证券资料", extension: "扩展行情" };
 
 /** 服务端 CURRENT 表支持的 DYNAINFO 编号 */
 export const DYNAINFO_CODES: readonly number[] = [3, 4, 5, 6, 7, 8, 10, 14, 26];

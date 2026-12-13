@@ -67,7 +67,7 @@ function canonicalConditionNode(c: ConditionNode): string {
       items: c.items.map(canonicalConditionNode),
     });
   }
-  if (c.kind === "compare") return canonicalJson(c);
+  if (c.kind !== "formula") return canonicalJson(c);
   return canonicalJson({
     kind: "formula",
     combine: c.combine,
@@ -85,7 +85,7 @@ function evaluationOrder(path: RouteConfig[]): string {
   const steps: Array<{ operand: string; domain: NumericDomain }> = [];
   for (const config of path) {
     for (const item of config.rules[0]!.condition.items) {
-      if (item.kind === "group" || (item.kind === "formula" && item.use.outputs.length > 1)) {
+      if ((item.kind !== "formula" && item.kind !== "compare") || (item.kind === "formula" && item.use.outputs.length > 1)) {
         return canonicalJson(path);
       }
       const operand = canonicalJson(item.kind === "formula" ? item.use : item.left);
@@ -342,7 +342,7 @@ function isOptimizableFilter(node: DraftNode, inDegree: number, outEdges: readon
   if (outEdges.some((e) => e.source_port_id !== rule.port_id)) return false;
   if (rule.condition.combine !== "all" || rule.condition.items.length === 0) return false;
   for (const cond of rule.condition.items) {
-    if (cond.kind === "group") return false;
+    if (cond.kind !== "compare" && cond.kind !== "formula") return false;
     if (cond.kind === "compare") {
       if (cond.left.kind !== "scalar" || !comparisonToDomain(cond.comparison)) return false;
     } else {
@@ -367,7 +367,7 @@ function applyFilterToState(
 ): FilterState | null {
   const next = cloneState(base);
   for (const cond of config.rules[0]!.condition.items) {
-    if (cond.kind === "group") return null;
+    if (cond.kind !== "compare" && cond.kind !== "formula") return null;
     if (cond.kind === "compare") {
       if (cond.left.kind !== "scalar") return null;
       const varKey = `scalar:${cond.left.value}`;
@@ -527,8 +527,7 @@ function buildDeltaFilterConfig(
 function countRouteConditions(config: RouteConfig): number {
   let total = 0;
   for (const c of config.rules[0]!.condition.items) {
-    if (c.kind === "group") total += 1;
-    else if (c.kind === "compare") total += 1;
+    if (c.kind !== "formula") total += 1;
     else if (c.use.outputs.length === 0 || (c.use.outputs.length > 1 && c.combine === "any")) total += 1;
     else total += c.use.outputs.length;
   }

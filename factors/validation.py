@@ -10,9 +10,8 @@ from functools import lru_cache
 from contracts.common import Problem, Rejected
 from contracts.data import InputSpec
 from contracts.formulas import Definition, Dependencies, FormulaUse
-from factors.language import EVENT_FUNCTIONS
 
-from .language import CURRENT, FACTS, HISTORY, IDENT, POSITION, RESERVED, TEXT_FUNCTIONS, Expr, _Parser
+from .language import CURRENT, EVENT_FIELDS, FACTS, HISTORY, IDENT, POSITION, RESERVED, TEXT_FUNCTIONS, Expr, _Parser
 
 WINDOWS = {"REF", "MA", "SUM", "COUNT", "HHV", "LLV", "EMA", "SMA", "STD"}
 
@@ -62,13 +61,13 @@ def _compile(
         shapes = {shape for shape, _, _ in children}
         bars = max((n for _, n, _ in children), default=0)
         recursive = (
-            node.op in {"EMA", "SMA", "BARSCOUNT"}
+            node.op in {"EMA", "SMA", "BARSCOUNT", "BARSLASTCOUNT"}
             or node.op == "SUM"
             and node.args[1].value in {None, 0}
             or any(r for _, _, r in children)
         )
         where = replace(problem, line=node.token.line, column=node.token.column, function=node.op, output=parser.output)
-        if node.op in HISTORY:
+        if node.op in HISTORY or node.op in EVENT_FIELDS:
             shape, bars = "series", 1
         elif node.op == "上市自然日数":
             shape = "snapshot"
@@ -77,18 +76,11 @@ def _compile(
             shape = "constant"
         elif node.op in CURRENT or node.op in POSITION:
             shape = "snapshot"
-        elif node.op in EVENT_FUNCTIONS or node.op == "DRAGONBOARD":
-            n = node.args[0].value if node.args else 1
-            if n is None or not float(n).is_integer() or not 1 <= n <= 10000:
-                raise Rejected(replace(where, message="逐日事件窗口须为正整数"))
-            if node.op == "SEALRATIO" and n != 1:
-                raise Rejected(replace(where, message="封成比只支持当前已收盘交易日"))
-            shape = "snapshot"
         elif node.op == "CONST":
             if "snapshot" in shapes:
                 raise Rejected(replace(where, message="当前标量不可广播为历史序列"))
             shape = "constant"
-        elif node.op in WINDOWS | {"CROSS", "LONGCROSS", "BARSCOUNT"}:
+        elif node.op in WINDOWS | {"CROSS", "LONGCROSS", "BARSCOUNT", "BARSLASTCOUNT"}:
             if "snapshot" in shapes:
                 raise Rejected(replace(where, message="当前标量不可广播为历史序列"))
             shape = "series"
@@ -232,24 +224,20 @@ def _select(
             seen.add(node)
             ops.add(node.op)
             todo.extend(node.args)
-    hist, cur, pos = ({fields[op] for op in ops if op in fields} for fields in (HISTORY, CURRENT, POSITION))
+    hist = {HISTORY[op] for op in ops if op in HISTORY}
+    cur = {CURRENT[op] for op in ops if op in CURRENT}
+    pos = {POSITION[op] for op in ops if op in POSITION}
     facts = {FACTS[op] for op in ops if op in FACTS}
+    event_fields = {EVENT_FIELDS[op] for op in ops if op in EVENT_FIELDS}
+    if event_fields and (spec.period != "day" or spec.include_in_progress):
+        raise Rejected(replace(where, message="逐日事件字段仅支持已收盘日线输入", field="inputs"))
     if any(op.startswith(("NAMELIKE:", "NAMEINCLUDE:")) for op in ops):
         facts.add("name")
-    if any(op.startswith("INDUSTRYIS:") for op in ops):
-        facts.add("industry")
-    if "SEALRATIO" in ops:
-        cur.add("amount")
-    if "DRAGONBOARD" in ops:
-        facts.add("dragon_dates")
     if "return_pct" in pos:
         cur.add("last")
     min_bars = spec.window if recursive else bars
-    event_days = max(
-        (int(node.args[0].value or 1) if node.args else 1 for node in seen if node.op in EVENT_FUNCTIONS),
-        default=0,
-    )
-    has_member_data = bool(hist or cur or pos or facts or event_days or "BARSCOUNT" in ops) or any(
+    event_days = min_bars if event_fields else 0
+    has_member_data = bool(hist or cur or pos or facts or event_days or ops & {"BARSCOUNT", "BARSLASTCOUNT"}) or any(
         op.startswith("CODELIKE:") for op in ops
     )
     is_constant = not has_member_data

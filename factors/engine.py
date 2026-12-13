@@ -6,16 +6,15 @@ import math
 import operator
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
-from datetime import timedelta
 from itertools import repeat
 from typing import overload
+from zoneinfo import ZoneInfo
 
 from contracts.common import PositionKey, Problem, Rejected
 from contracts.data import Bar
 from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse
-from factors.language import EVENT_FUNCTIONS
 
-from .language import CURRENT, FACTS, HISTORY, POSITION, TEXT_FUNCTIONS, Expr
+from .language import CURRENT, EVENT_FIELDS, FACTS, HISTORY, POSITION, TEXT_FUNCTIONS, Expr
 from .rolling import Cell, longcross, rolling
 from .validation import Selection, select
 
@@ -90,6 +89,18 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
         return rolling(op, first, int(node.args[1].value or 0), where)
     if op == "LONGCROSS":
         return longcross(first, args[1], int(node.args[2].value or 0), where)
+    if op == "BARSLASTCOUNT":
+        streaks: list[Cell] = []
+        previous: Cell = replace(where, code="warmup_short", message="窗口内无法确定连续区间的起点")
+        for cell in first:
+            if isinstance(cell, Problem):
+                previous = cell
+            elif not cell:
+                previous = 0.0
+            elif isinstance(previous, float):
+                previous += 1
+            streaks.append(previous)
+        return streaks
     result: list[Cell] = []
     warmup = replace(where, code="warmup_short", message="尚无完整前置窗口")
     zero = replace(where, code="division_by_zero", message="除数为零")
@@ -336,7 +347,33 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
             column=node.token.column,
             function=node.op,
         )
-        if node.op in HISTORY:
+        if node.op in EVENT_FIELDS:
+            events = inputs.limit_events
+            if events is None:
+                raise Rejected(replace(where, field=EVENT_FIELDS[node.op]))
+            zone = ZoneInfo("Asia/Shanghai")
+            dates = tuple(bar.start.astimezone(zone).date() for bar in bars)
+            if not dates or events.requested_days[-1:] != dates[-1:]:
+                raise Rejected(replace(where, field="limit_events"))
+            records = {event.trading_date: event for event in events.events if event.security == security}
+            event_column: list[Cell] = []
+            missing = replace(where, field=EVENT_FIELDS[node.op])
+            for day in dates:
+                event = records.get(day)
+                if day not in events.requested_days or (event is None and day not in events.complete_days):
+                    event_column.append(missing)
+                elif node.op == "收盘封板":
+                    event_column.append(float(event is not None and event.status == "sealed"))
+                elif node.op == "开板次数":
+                    count = 0 if event is None else event.broken_count
+                    event_column.append(float(count) if count is not None and count >= 0 else missing)
+                else:
+                    amount = event.seal_amount if event is not None and event.status == "sealed" else None
+                    event_column.append(
+                        float(amount) if amount is not None and math.isfinite(amount) and amount >= 0 else missing
+                    )
+            values: Sequence[Cell] = event_column
+        elif node.op in HISTORY:
             field = HISTORY[node.op]
             if field not in fields:
                 divisor = 100 if field == "volume_shares" else 1
@@ -347,7 +384,7 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
                 fields[field] = column, any(isinstance(v, Problem) for v in column)
             column, has_missing = fields[field]
             # 正常列直接共享；错误列重新绑定表达式位置，避免别名改变错误行列。
-            values: Sequence[Cell] = [where if isinstance(v, Problem) else v for v in column] if has_missing else column
+            values = [where if isinstance(v, Problem) else v for v in column] if has_missing else column
         elif node.op in FACTS:
             field = FACTS[node.op]
             facts = inputs.facts
@@ -369,16 +406,10 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
             if function == "CODELIKE":
                 matched = security.code.startswith(text)
             else:
-                if function == "INDUSTRYIS":
-                    industry = inputs.facts.industry if inputs.facts else None
-                    if not industry:
-                        raise Rejected(replace(where, field="industry"))
-                    matched = industry == text
-                else:
-                    name = inputs.facts.name if inputs.facts else None
-                    if not name:
-                        raise Rejected(replace(where, field="name"))
-                    matched = text in name if function == "NAMEINCLUDE" else name.startswith(text)
+                name = inputs.facts.name if inputs.facts else None
+                if not name:
+                    raise Rejected(replace(where, field="name"))
+                matched = text in name if function == "NAMEINCLUDE" else name.startswith(text)
             values = _Constant(float(matched), width)
         elif node.op in CURRENT or node.op in POSITION:
             field = (CURRENT | POSITION)[node.op]
@@ -394,75 +425,6 @@ def _evaluate(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, flo
                 raise Rejected(replace(where, field=field))
             # DYNAINFO(8) 用手，(14) 用比例；合同用股和百分数，持仓收益率仍用百分数。
             value = float(v / 100) if node.op in {"DYNAINFO(8)", "DYNAINFO(14)"} else float(v)
-            values = _Constant(value, width)
-        elif node.op == "DRAGONBOARD":
-            facts = inputs.facts
-            if facts is None or facts.dragon_stamp is None:
-                raise Rejected(replace(where, field="dragon_dates"))
-            end = facts.dragon_stamp.trading_date
-            start = end - timedelta(days=int(node.args[0].value or 1))
-            found = any(start <= day < end for day in facts.dragon_dates)
-            if not found and (facts.dragon_complete_from is None or facts.dragon_complete_from > start):
-                raise Rejected(replace(where, field="dragon_dates"))
-            values = _Constant(float(found), width)
-        elif node.op in EVENT_FUNCTIONS:
-            assert inputs.limit_events is not None
-            raw_count = node.args[0].value if node.args else 1
-            if raw_count is None or not float(raw_count).is_integer() or raw_count < 1:
-                raise Rejected(replace(where, code="invalid", field="limit_events"))
-            count = int(raw_count)
-            window = inputs.limit_events
-            days = window.requested_days[-count:]
-            if len(days) != count or tuple(sorted(set(days))) != days:
-                raise Rejected(replace(where, field="limit_events"))
-            records = {
-                event.trading_date: event
-                for event in inputs.limit_events.events
-                if event.security == security and event.trading_date in days
-            }
-            if node.op in {"LIMITUPCOUNT", "BROKENCOUNT"} and any(
-                day not in records and day not in window.complete_days for day in days
-            ):
-                raise Rejected(replace(where, field="limit_events"))
-            statuses = [records[day].status if day in records else None for day in days]
-            if node.op == "SEALAMOUNT":
-                record = records.get(days[0])
-                if record is None or record.status != "sealed" or record.seal_amount is None:
-                    raise Rejected(replace(where, field="seal_amount"))
-                value = float(record.seal_amount)
-            elif node.op == "SEALRATIO":
-                if inputs.current is None or inputs.current.stamp.trading_date != days[0]:
-                    raise Rejected(replace(where, field="seal_ratio"))
-                record = records.get(days[0])
-                amount = inputs.current.amount if inputs.current else None
-                if (
-                    record is None
-                    or record.status != "sealed"
-                    or record.seal_amount is None
-                    or amount is None
-                    or amount <= 0
-                ):
-                    raise Rejected(replace(where, field="seal_ratio"))
-                value = float(record.seal_amount / amount)
-            elif node.op == "LIMITUPCOUNT":
-                value = float(sum(status == "sealed" for status in statuses))
-            elif node.op == "BROKENCOUNT":
-                value = 0.0
-                for event in records.values():
-                    if event.broken_count is None or event.broken_count < 0:
-                        raise Rejected(replace(where, field="broken_count"))
-                    value += event.broken_count
-            else:
-                streak = 0
-                for day in reversed(days):
-                    if day not in records and day not in window.complete_days:
-                        raise Rejected(replace(where, field="limit_events"))
-                    if day not in records or records[day].status != "sealed":
-                        break
-                    streak += 1
-                if streak == count:
-                    raise Rejected(replace(where, code="missing_input", field="limit_events"))
-                value = float(streak)
             values = _Constant(value, width)
         elif node.value is not None:
             values = _Constant(float(node.value), width)

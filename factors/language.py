@@ -47,25 +47,19 @@ FACTS = {
     "TOTALCAPITAL": "total_shares",
     "上市自然日数": "listing_date",
 }
-TEXT_FUNCTIONS = {"CODELIKE", "NAMELIKE", "NAMEINCLUDE", "INDUSTRYIS"}
+TEXT_FUNCTIONS = {"CODELIKE", "NAMELIKE", "NAMEINCLUDE"}
 POSITION = {
     "持仓成本价": "cost_price",
     "持仓收益率": "return_pct",
     "持有交易日数": "held_days",
     "买入以来最高价": "holding_high",
 }
-EVENT_FUNCTIONS = {"LIMITUPCOUNT", "LIMITUPSTREAK", "BROKENCOUNT", "SEALAMOUNT", "SEALRATIO"}
+EVENT_FIELDS = {"收盘封板": "sealed", "开板次数": "broken_count", "收盘封单额": "seal_amount"}
 ARITY = {
     "MA": 2,
     "CROSS": 2,
     "LONGCROSS": 3,
     "BETWEEN": 3,
-    "LIMITUPCOUNT": 1,
-    "LIMITUPSTREAK": 1,
-    "BROKENCOUNT": 1,
-    "SEALAMOUNT": 1,
-    "SEALRATIO": 1,
-    "DRAGONBOARD": 1,
     "BARSCOUNT": 1,
     "EMA": 2,
     "SMA": 3,
@@ -79,6 +73,7 @@ ARITY = {
     "CONST": 1,
     "SUM": 2,
     "COUNT": 2,
+    "BARSLASTCOUNT": 1,
     "DYNAINFO": 1,
     "STD": 2,
     "CODELIKE": 1,
@@ -86,7 +81,7 @@ ARITY = {
     "NAMEINCLUDE": 1,
 }
 PRIORITY = {"OR": 1, "AND": 2, ">": 3, "=": 3, "<>": 3, "<": 3, ">=": 3, "<=": 3, "+": 4, "-": 4, "*": 5, "/": 5}
-RESERVED = set(HISTORY) | set(CURRENT) | set(FACTS) | set(POSITION) | set(ARITY) | set(PRIORITY) | {"NOT"}
+RESERVED = set(HISTORY | EVENT_FIELDS | CURRENT | FACTS | POSITION | ARITY | PRIORITY) | TEXT_FUNCTIONS | {"NOT"}
 
 
 @dataclass(frozen=True)
@@ -211,7 +206,7 @@ class _Parser:
             node = self.names[word]
         elif word in self.parameters:
             node = Expr(token, "constant", value=self.parameters[word])
-        elif word in HISTORY or word in CURRENT or word in FACTS or word in POSITION:
+        elif word in HISTORY or word in EVENT_FIELDS or word in CURRENT or word in FACTS or word in POSITION:
             node = Expr(token, word)
         else:
             raise self.fail(token, "不支持的符号、语句或引用", unsupported=True)

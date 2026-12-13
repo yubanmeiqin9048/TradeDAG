@@ -213,8 +213,35 @@ class CompareCondition:
     kind: Literal["compare"] = "compare"
 
 
-type Condition = Annotated[FormulaCondition | CompareCondition, Field(discriminator="kind")]
-type ConditionNode = Annotated[FormulaCondition | CompareCondition | ConditionGroup, Field(discriminator="kind")]
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class IndustryCondition:
+    """
+    按行情来源提供的行业名称精确匹配。
+    """
+
+    industry: Annotated[str, Field(min_length=1)]
+    kind: Literal["industry"] = "industry"
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class DragonBoardCondition:
+    """
+    匹配判定日前指定自然日窗口内的已核实龙虎榜记录，不含判定日。
+    """
+
+    days: Annotated[int, Field(ge=1, le=10000)]
+    kind: Literal["dragon_board"] = "dragon_board"
+
+
+type Condition = Annotated[
+    FormulaCondition | CompareCondition | IndustryCondition | DragonBoardCondition, Field(discriminator="kind")
+]
+type ConditionNode = Annotated[
+    FormulaCondition | CompareCondition | IndustryCondition | DragonBoardCondition | ConditionGroup,
+    Field(discriminator="kind"),
+]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -232,12 +259,12 @@ class ConditionGroup:
     kind: Literal["group"] = "group"
 
 
-def iter_conditions(group: ConditionGroup) -> Iterator[FormulaCondition | CompareCondition]:
+def iter_conditions(group: ConditionGroup) -> Iterator[Condition]:
     """
     按配置深度优先顺序遍历条件组及其全部嵌套子组中的叶子条件。
 
     :param group: 待遍历的条件组。
-    :return: 按配置顺序产出的公式条件或数值比较条件迭代器。
+    :return: 按配置顺序产出的叶子条件迭代器。
     """
     for item in group.items:
         if isinstance(item, ConditionGroup):
@@ -727,7 +754,9 @@ class ConditionEvaluation:
     单个条件组或叶子条件的三值求值快照，明确区分满足、明确不满足、不可计算与未求值（短路）。
     """
 
-    kind: Annotated[Literal["group", "formula", "compare"], Field(description="对应条件节点类型")]
+    kind: Annotated[
+        Literal["group", "formula", "compare", "industry", "dragon_board"], Field(description="对应条件节点类型")
+    ]
     status: Annotated[
         ConditionStatus,
         Field(

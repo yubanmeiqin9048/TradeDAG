@@ -29,32 +29,25 @@ def _formula(
 
 BUILTIN_FORMULAS = (
     _formula(
-        "builtin-dragon-board",
-        "基础筛选 · 龙虎榜",
-        "{不含当天，按自然日回看；覆盖不全不能判定未上榜。}\n上榜:DRAGONBOARD(DAYS);",
-        signals=("上榜",),
-        parameters=(_period("DAYS", 5),),
-    ),
-    _formula(
         "builtin-position-drawdown",
         "持仓条件 · 自买入高点回撤",
         "{包含最早剩余批次的买入日，按不复权价格计算百分数。}\n回撤率:(1-DYNAINFO(7)/买入以来最高价)*100;",
         ("回撤率",),
     ),
     _formula(
-        "builtin-seal", "行情技术 · 封单额", "{最近已收盘交易日封单额，单位元。}\n封单额:SEALAMOUNT(1);", ("封单额",)
+        "builtin-seal", "行情技术 · 封单额", "{最近已收盘交易日封单额，单位元。}\n封单额:收盘封单额;", ("封单额",)
     ),
     _formula(
         "builtin-seal-ratio",
         "行情技术 · 封成比",
-        "{当前已收盘交易日封单额除以成交额；任一事实缺失时不可计算。}\n封成比:SEALRATIO(1);",
+        "{最近已收盘交易日封单额除以同日成交额；任一事实缺失时不可计算。}\n封成比:收盘封单额/AMOUNT;",
         ("封成比",),
     ),
     _formula(
         "builtin-limit-up-events",
         "行情技术 · 涨停与炸板事件",
-        "{按最近 DAYS 个完整交易日的逐日事件计算；事件窗口不完整时不可计算。连板窗口内全日封板时因缺少前一日事件而不可确定真实连板高度。}\n"
-        "涨停次数:LIMITUPCOUNT(DAYS);\n连板数:LIMITUPSTREAK(DAYS);\n炸板次数:BROKENCOUNT(DAYS);",
+        "{涨停和开板统计最近 DAYS 个已收盘交易日；连板使用输入窗口，无法确定起点时不可计算。}\n"
+        "涨停次数:COUNT(收盘封板,DAYS);\n连板数:BARSLASTCOUNT(收盘封板);\n炸板次数:SUM(开板次数,DAYS);",
         ("涨停次数", "连板数", "炸板次数"),
         parameters=(_period("DAYS", 5),),
     ),
@@ -75,12 +68,6 @@ BUILTIN_FORMULAS = (
         "基础筛选 · 上市年龄",
         "{按自然日计算，上市当日为 0；上市日期未知时不可计算。}\n天数:上市自然日数;",
         ("天数",),
-    ),
-    _formula(
-        "builtin-industry",
-        "基础筛选 · 行业精确匹配",
-        "{行业名称精确匹配；行情来源未返回行业时不可计算。}\n行业匹配:INDUSTRYIS('银行');",
-        signals=("行业匹配",),
     ),
     _formula(
         "builtin-exclude-board",

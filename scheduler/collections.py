@@ -177,7 +177,7 @@ def not_evaluated_tree(node: ConditionNode) -> ConditionEvaluation:
             combine=node.combine,
             outputs={name: "not_evaluated" for name in node.use.outputs},
         )
-    return ConditionEvaluation(kind="compare", status="not_evaluated")
+    return ConditionEvaluation(kind=node.kind, status="not_evaluated")
 
 
 def _fraction(x: float, lo: float, hi: float) -> float:

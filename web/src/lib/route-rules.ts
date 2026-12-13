@@ -82,6 +82,8 @@ export function comparisonText(comparison: Comparison, formulas: readonly Defini
 
 /** 单条条件或嵌套条件组的一行可读摘要。 */
 export function conditionSummary(cond: RouteCondition, formulas: readonly Definition[]): string {
+  if (cond.kind === "industry") return `行业 = ${cond.industry || "未配置"}`;
+  if (cond.kind === "dragon_board") return `前 ${cond.days} 个自然日曾上龙虎榜`;
   if (cond.kind === "group") {
     if (!cond.items.length) return "空条件组";
     const parts = cond.items.map((item) =>
@@ -120,6 +122,8 @@ function isOperandConfigured(op: NumericOperand): boolean {
 
 function isGroupConfigured(group: ConditionGroup): boolean {
   return group.items.some((c) => {
+    if (c.kind === "industry") return Boolean(c.industry.trim());
+    if (c.kind === "dragon_board") return Number.isInteger(c.days) && c.days >= 1 && c.days <= 10000;
     if (c.kind === "group") return isGroupConfigured(c);
     if (c.kind === "compare") {
       return (
@@ -680,6 +684,9 @@ function combineNodes(
 }
 
 function normalizeConditionNode(node: ConditionNode, contradictions: string[]): NormNode | null {
+  if (node.kind === "industry" || node.kind === "dragon_board") {
+    return { kind: "opaque", canonicalKey: JSON.stringify([node.kind, node.kind === "industry" ? node.industry : node.days]) };
+  }
   if (node.kind === "compare") {
     return normalizeSingleComparison(node.left, node.comparison);
   }
@@ -854,8 +861,8 @@ export function unavailableScalarsInCondition(
       checkComparison(cur.comparison);
       return;
     }
-    for (const cmp of Object.values(cur.comparisons)) {
-      checkComparison(cmp);
+    if (cur.kind === "formula") {
+      for (const cmp of Object.values(cur.comparisons)) checkComparison(cmp);
     }
   };
   walk(node);

@@ -274,6 +274,10 @@ def _combine_nodes(
 
 
 def _normalize_condition_node(node: ConditionNode, contradictions: list[str]) -> _NormNode | None:
+    if node.kind == "industry":
+        return _OpaqueAtom(json.dumps([node.kind, node.industry], ensure_ascii=False))
+    if node.kind == "dragon_board":
+        return _OpaqueAtom(json.dumps([node.kind, node.days]))
     if isinstance(node, CompareCondition):
         return _normalize_single_comparison(node.left, node.comparison)
     if isinstance(node, FormulaCondition):

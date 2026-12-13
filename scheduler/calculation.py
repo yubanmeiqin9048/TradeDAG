@@ -22,8 +22,10 @@ from contracts.workflows import (
     ConditionNode,
     ConditionStatus,
     ConstantOperand,
+    DragonBoardCondition,
     FormulaCondition,
     FormulaOperand,
+    IndustryCondition,
     Member,
     NumericOperand,
     RouteNode,
@@ -197,6 +199,7 @@ class _BatchEvaluator:
             inputs.current.stamp.input_id if inputs.current else None,
             inputs.position,
             inputs.facts,
+            inputs.limit_events.stamp.input_id if inputs.limit_events else None,
         )
 
     def _lookup_facts(self, sec: Security, need: frozenset[str]) -> SecurityFacts | Problem | None:
@@ -306,7 +309,9 @@ class _BatchEvaluator:
         problem = self._classify_input_error(snap, member, exc)
         self.skipped[member.subject] = replace(member, problem=problem)
 
-    def _fetch_facts_batch(self, rows: Iterable[Member], fact_fields: tuple[str, ...], formula_id: str) -> None:
+    def _fetch_facts_batch(
+        self, rows: Iterable[Member], fact_fields: tuple[str, ...], formula_id: str | None = None
+    ) -> None:
         if not fact_fields:
             return
         securities = tuple(
@@ -325,6 +330,42 @@ class _BatchEvaluator:
             raise Rejected(replace(exc.problem, node_id=self.node_id, formula_id=formula_id)) from exc
         for sec, value in collected.items():
             self._store_facts(sec, fact_field_set, value)
+
+    def evaluate_fact_condition(
+        self, node: IndustryCondition | DragonBoardCondition, members: list[Member]
+    ) -> dict[Subject, _EvalOutcome]:
+        self.check()
+        field_name = "industry" if isinstance(node, IndustryCondition) else "dragon_dates"
+        self._fetch_facts_batch(members, (field_name,))
+        outcomes: dict[Subject, _EvalOutcome] = {}
+        for member in members:
+            subject = member.subject
+            security = subject.security if isinstance(subject, PositionKey) else subject
+            facts = self._lookup_facts(security, frozenset({field_name}))
+            matched: bool | None = None
+            if isinstance(facts, SecurityFacts):
+                proof = self.member_evidence[subject]
+                proof.add(facts.stamp)
+                if isinstance(node, IndustryCondition):
+                    if facts.industry and facts.stamp.trading_date == self.day:
+                        matched = facts.industry == node.industry
+                elif facts.dragon_stamp and facts.dragon_stamp.trading_date == self.day:
+                    proof.add(facts.dragon_stamp)
+                    start = self.day - timedelta(days=node.days)
+                    if any(start <= day < self.day for day in facts.dragon_dates):
+                        matched = True
+                    elif facts.dragon_complete_from is not None and facts.dragon_complete_from <= start:
+                        matched = False
+            if matched is None:
+                issue = facts if isinstance(facts, Problem) else Problem("missing_input", "缺少可验证的证券事实")
+                issue = replace(issue, node_id=self.node_id, subject=subject, field=field_name)
+                if issue.code not in {"missing_input", "expired"}:
+                    raise Rejected(issue)
+                outcome = ConditionEvaluation(node.kind, "not_computable", problem=issue)
+            else:
+                outcome = ConditionEvaluation(node.kind, "matched" if matched else "not_matched")
+            outcomes[subject] = _EvalOutcome(member, outcome, data_backed=matched is not None)
+        return outcomes
 
     def _acquire_static_inputs(self, m: Member, dep: Dependencies, spec: InputSpec) -> FormulaInputs:
         self.check()
@@ -797,6 +838,8 @@ def _eval_condition_node(
 ) -> dict[Subject, _EvalOutcome]:
     if not members:
         return {}
+    if isinstance(node, (IndustryCondition, DragonBoardCondition)):
+        return evaluator.evaluate_fact_condition(node, members)
     if isinstance(node, CompareCondition):
         subjects = [m.subject for m in members]
         left_map = _evaluate_operand(node.left, members, evaluator, snapshots, rank_data_backed=rank_data_backed)

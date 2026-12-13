@@ -20,7 +20,9 @@ from contracts.workflows import (
     Condition,
     ConditionGroup,
     ConstantOperand,
+    DragonBoardCondition,
     FormulaCondition,
+    IndustryCondition,
     Member,
     RouteNode,
     RouteRule,
@@ -50,16 +52,6 @@ def test_listing_age_is_in_calendar_days_and_missing_is_not_zero():
     assert evaluate(snapshot, replace(inputs, facts=facts)) == {"天数": 63}
 
 
-def test_industry_formula_uses_exact_name_and_unknown_is_incomputable():
-    definition = CATALOG["industry"]
-    snapshot, inputs = fixture(definition, "行业匹配", 100, volume=40000)
-    with pytest.raises(Rejected):
-        evaluate(snapshot, inputs)
-    facts = SecurityFacts(SECURITY, STAMP, "普通股", True, False, False, industry="银行")
-    assert evaluate(snapshot, replace(inputs, facts=facts)) == {"行业匹配": 1}
-    assert evaluate(snapshot, replace(inputs, facts=replace(facts, industry="银行业"))) == {"行业匹配": 0}
-
-
 def prepared(key: str, output: str | None):
     definition = CATALOG[key]
     snapshot, inputs = fixture(definition, output, 100, volume=40000)
@@ -73,26 +65,27 @@ def prepared(key: str, output: str | None):
         subject = PositionKey("unit", SECURITY)
         inputs = replace(inputs, subject=subject, position=PositionContext(subject, D(10), NOW.date(), 3, D(20), D(15)))
     if key in {"limit-up-events", "seal", "seal-ratio"}:
-        dates = tuple(NOW.date() - timedelta(days=offset) for offset in reversed(range(5)))
+        dates = tuple(NOW.date() - timedelta(days=offset) for offset in (4, 3, 2, 1, 0))
+        spec = InputSpec("day", "none", False, len(dates))
+        history = replace(
+            history,
+            spec=spec,
+            bars=tuple(
+                replace(
+                    bar,
+                    start=bar.start.replace(year=day.year, month=day.month, day=day.day),
+                    end=bar.end.replace(year=day.year, month=day.month, day=day.day),
+                )
+                for bar, day in zip(history.bars[-len(dates) :], dates, strict=True)
+            ),
+        )
+        snapshot = replace(snapshot, use=replace(snapshot.use, inputs=spec))
         events = tuple(
             LimitEvent(SECURITY, day, "broken" if index == 3 else "sealed", D(100), 2 if index == 3 else 0)
             for index, day in enumerate(dates)
         )
         inputs = replace(inputs, limit_events=LimitEvents(STAMP, frozenset(dates), events, dates))
-    if key == "dragon-board":
-        facts = replace(facts, dragon_dates=frozenset({STAMP.trading_date - timedelta(days=5)}), dragon_stamp=STAMP)
     return snapshot, replace(inputs, history=history, current=quote, facts=facts)
-
-
-def test_dragon_board_excludes_today_and_requires_complete_negative():
-    snapshot, inputs = prepared("dragon-board", "上榜")
-    assert evaluate(snapshot, inputs) == {"上榜": 1}
-    assert inputs.facts is not None
-    facts = replace(inputs.facts, dragon_dates=frozenset({STAMP.trading_date}))
-    with pytest.raises(Rejected):
-        evaluate(snapshot, replace(inputs, facts=facts))
-    complete = replace(facts, dragon_complete_from=STAMP.trading_date - timedelta(days=5))
-    assert evaluate(snapshot, replace(inputs, facts=complete)) == {"上榜": 0}
 
 
 def test_resealed_days_contribute_breaks_and_missing_counts_are_unknown():
@@ -107,6 +100,66 @@ def test_resealed_days_contribute_breaks_and_missing_counts_are_unknown():
         )
 
 
+def test_seal_ratio_uses_completed_daily_amount_not_live_quote():
+    snapshot, inputs = prepared("seal-ratio", "封成比")
+    assert evaluate(snapshot, replace(inputs, current=None)) == {"封成比": pytest.approx(100 / 480000)}
+
+
+def test_streak_requires_a_known_start_but_recovers_after_a_known_false():
+    snapshot, inputs = prepared("limit-up-events", "连板数")
+    window = inputs.limit_events
+    assert window is not None
+    assert evaluate(snapshot, inputs) == {"连板数": 1}
+    all_sealed = tuple(replace(event, status="sealed") for event in window.events)
+    with pytest.raises(Rejected) as no_start:
+        evaluate(snapshot, replace(inputs, limit_events=replace(window, events=all_sealed)))
+    assert no_start.value.problem.code == "warmup_short"
+    partial = replace(window, complete_days=frozenset(), events=window.events[-2:])
+    assert evaluate(snapshot, replace(inputs, limit_events=partial)) == {"连板数": 1}
+
+
+@pytest.mark.parametrize(
+    "condition,industry,offset,coverage,port",
+    [
+        (IndustryCondition("银行"), "银行", 0, None, "rule"),
+        (IndustryCondition("银行"), "银行业", 0, None, "other"),
+        (IndustryCondition("银行"), None, 0, None, "incomputable"),
+        (DragonBoardCondition(5), None, 5, None, "rule"),
+        (DragonBoardCondition(5), None, 0, None, "incomputable"),
+        (DragonBoardCondition(5), None, 0, 5, "other"),
+    ],
+)
+def test_security_fact_conditions_route_without_formula_snapshots(condition, industry, offset, coverage, port):
+    service = Mock(spec=WorkflowCommands, clock=Mock(), formulas=Mock())
+    service.clock.now.return_value = NOW
+    service.market = Mock(spec_set=MarketData)
+    service.market.cached_name.return_value = None
+    service.market.facts_many.return_value = {
+        SECURITY: SecurityFacts(
+            SECURITY,
+            STAMP,
+            None,
+            None,
+            None,
+            None,
+            industry=industry,
+            dragon_dates=frozenset({STAMP.trading_date - timedelta(days=offset)}),
+            dragon_complete_from=None if coverage is None else STAMP.trading_date - timedelta(days=coverage),
+            dragon_stamp=STAMP,
+        )
+    }
+    config = RouteNode(
+        "route", (RouteRule("rule", "满足", ConditionGroup("all", (condition,))),), "exclusive", show_incomputable=True
+    )
+    rows = (Member(SECURITY, (), {}, (), None, None, None, None),)
+    result = calculate_route(
+        service, "node", config, rows, {}, RoundCache(), Evidence(NOW + timedelta(minutes=1)), 5, lambda: None
+    )
+    routed = result.incomputable if port == "incomputable" else result.by_port[port]
+    assert tuple(member.subject for member in routed) == (SECURITY,)
+    assert not service.formulas.mock_calls
+
+
 @pytest.mark.parametrize("definition", CATALOG.values(), ids=lambda d: d.formula_id)
 def test_every_builtin_formula_compiles_and_evaluates(definition):
     validate_definition(definition)
@@ -118,8 +171,6 @@ def test_every_builtin_formula_compiles_and_evaluates(definition):
         if key == "listing-age":
             inputs = replace(inputs, facts=replace(inputs.facts, listing_date=STAMP.trading_date))
             inputs = replace(inputs, facts=replace(inputs.facts, finance_stamp=STAMP))
-        if key == "industry":
-            inputs = replace(inputs, facts=replace(inputs.facts, industry="银行"))
         evaluate(snapshot, inputs)
 
 

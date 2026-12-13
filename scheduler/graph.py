@@ -26,10 +26,12 @@ from contracts.workflows import (
     ConditionGroup,
     ConditionNode,
     ConstantOperand,
+    DragonBoardCondition,
     Edge,
     FormulaCondition,
     FormulaOperand,
     Graph,
+    IndustryCondition,
     Node,
     NodeConfig,
     NumericOperand,
@@ -117,6 +119,8 @@ def _condition_lifts(
     *,
     for_other: bool,
 ) -> bool:
+    if isinstance(cond, (IndustryCondition, DragonBoardCondition)):
+        return True
     if isinstance(cond, CompareCondition):
         return _operand_is_real(cond.left, rank_data_backed, constant_uses) or _comparison_has_real_operand(
             cond.comparison, rank_data_backed, constant_uses
@@ -249,6 +253,8 @@ class Step:
 
 
 def _iter_condition_uses(cond: Condition) -> Iterator[FormulaUse]:
+    if isinstance(cond, (IndustryCondition, DragonBoardCondition)):
+        return
     if isinstance(cond, FormulaCondition):
         yield cond.use
         for name in cond.use.outputs:
@@ -337,9 +343,13 @@ def _validate_condition_group(group: ConditionGroup, node_id: str, port_id: str,
                 invalid("仅筛选公式无需组合输出", "combine", node_id, port=port_id)
             for comparison in cond.comparisons.values():
                 _validate_comparison(comparison, node_id, port_id, ranked=ranked, scored=scored)
-        else:
+        elif isinstance(cond, CompareCondition):
             _validate_operand(cond.left, node_id, port_id, ranked=ranked, scored=scored)
             _validate_comparison(cond.comparison, node_id, port_id, ranked=ranked, scored=scored)
+        elif isinstance(cond, IndustryCondition) and not cond.industry.strip():
+            invalid("行业名称不能为空", "industry", node_id, port=port_id)
+        elif isinstance(cond, DragonBoardCondition) and not 1 <= cond.days <= 10000:
+            invalid("龙虎榜窗口须为 1 至 10000 个自然日", "days", node_id, port=port_id)
 
 
 def _ports_by_id(node: Node) -> dict[str, PortDescriptor]:
