@@ -591,7 +591,7 @@ it("extractRunBranches 按数据边拆分多分支并优先排列买卖终点链
 
   const branches = extractRunBranches(runNodeIds, nodes, edges);
   expect(branches).toEqual([
-    { id: "main-buy", leafNodeId: "main-buy", nodeIds: ["src", "main-flt", "main-buy"] },
+    { id: "main-buy", leafNodeId: "main-buy", nodeIds: ["src", "main-flt", "main-buy"], routePorts: { "main-flt": "rule-1" } },
     { id: "var-take", leafNodeId: "var-take", nodeIds: ["src", "var-sort", "var-take"] },
   ]);
 

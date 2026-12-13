@@ -1196,6 +1196,122 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
   expect(drawer).toHaveTextContent("分支 2 · 截取 · 步骤 03/03");
 });
 
+it("多出口条件分流泳道按出口命名分支、展示对应出口计数，并与抽屉端口切页双向联动且去除重复出口堆叠", async () => {
+  const nodes: GraphNode[] = [
+    { node_id: "src", x: 0, y: 0, enabled: true, config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
+    {
+      node_id: "rt",
+      x: 224,
+      y: 0,
+      enabled: true,
+      config: {
+        kind: "route",
+        match_mode: "independent",
+        show_other: true,
+        show_incomputable: false,
+        rules: [
+          {
+            port_id: "r1",
+            name: "涨幅≥-10%",
+            custom_name: true,
+            condition: {
+              kind: "group",
+              combine: "all",
+              items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 10 }, upper: null } }],
+            },
+          },
+          {
+            port_id: "r2",
+            name: "量比≥1.2",
+            custom_name: true,
+            condition: {
+              kind: "group",
+              combine: "all",
+              items: [{ kind: "compare", left: { kind: "scalar", value: "score" }, comparison: { operator: "ge", threshold: { kind: "constant", value: 20 }, upper: null } }],
+            },
+          },
+        ],
+      },
+    },
+    { node_id: "tk1", x: 480, y: 0, enabled: true, config: { kind: "take", count: 2 } },
+    { node_id: "tk2", x: 480, y: 120, enabled: true, config: { kind: "take", count: 1 } },
+  ];
+  const edges = [
+    { kind: "data" as const, edge_id: "e1", source_node_id: "src", source_port_id: "out", target_node_id: "rt", target_port_id: "in" },
+    { kind: "data" as const, edge_id: "e2", source_node_id: "rt", source_port_id: "r1", target_node_id: "tk1", target_port_id: "in" },
+    { kind: "data" as const, edge_id: "e3", source_node_id: "rt", source_port_id: "r2", target_node_id: "tk2", target_port_id: "in" },
+  ];
+  const runNodeIds = ["src", "rt", "tk1", "tk2"];
+  const results: NodeResult[] = [
+    {
+      result_id: "res-src", run_id: RUN.run_id, node_id: "src", status: "succeeded", total: 8, skipped_total: 0, input_total: 8,
+      deadline: NOW, inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
+      ports: [{ result_id: "res-src", run_id: RUN.run_id, node_id: "src", port_id: "out", status: "succeeded", total: 8, skipped_total: 0 }],
+    },
+    {
+      result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", status: "succeeded", total: 5, skipped_total: 0, input_total: 8,
+      deadline: NOW, inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
+      ports: [
+        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "r1", status: "succeeded", total: 3, skipped_total: 0 },
+        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "r2", status: "succeeded", total: 2, skipped_total: 0 },
+        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "other", status: "succeeded", total: 3, skipped_total: 0 },
+        { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "incomputable", status: "succeeded", total: 0, skipped_total: 0 },
+      ],
+    },
+    {
+      result_id: "res-tk1", run_id: RUN.run_id, node_id: "tk1", status: "succeeded", total: 2, skipped_total: 0, input_total: 3,
+      deadline: NOW, inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
+      ports: [{ result_id: "res-tk1", run_id: RUN.run_id, node_id: "tk1", port_id: "out", status: "succeeded", total: 2, skipped_total: 0 }],
+    },
+    {
+      result_id: "res-tk2", run_id: RUN.run_id, node_id: "tk2", status: "succeeded", total: 1, skipped_total: 0, input_total: 2,
+      deadline: NOW, inputs: [], snapshot_ids: [], problem: null, submission_problem: null,
+      ports: [{ result_id: "res-tk2", run_id: RUN.run_id, node_id: "tk2", port_id: "out", status: "succeeded", total: 1, skipped_total: 0 }],
+    },
+  ];
+  vi.spyOn(api, "runResults").mockResolvedValue({ items: results, total: results.length, refreshed_at: NOW });
+  vi.spyOn(api, "batches").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "members").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "portMembers").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+
+  render(
+    <RunDetail
+      run={{ ...RUN, node_ids: runNodeIds }}
+      graph={{ nodes, edges }}
+      kindName={(k) => ({ source: "选股来源", route: "条件分流", take: "截取" }[k] ?? k)}
+      catalog={CATALOG}
+    />,
+  );
+
+  const stepText = (btn: HTMLElement) => Array.from(btn.querySelectorAll("span"), (el) => el.textContent).filter(Boolean).join(" ");
+  const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
+  // 第一条泳道直接展示 r1 出口名与本出口计数 3（而非全节点汇总 5）
+  expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "涨幅≥-10% 3", "保留 2"]);
+
+  // 切换到第二条出口分支，分支下拉按「出口名 → 终点」区分
+  const barSelect = screen.getByRole("combobox", { name: "切换管线分支" });
+  selectRadixOption(barSelect, "量比≥1.2 → 截取 (3)");
+  expect(pipeline.getAllByRole("button").map(stepText)).toEqual(["候选 8", "量比≥1.2 2", "保留 1"]);
+
+  // 点击第二条泳道的分流出口胶囊 -> 抽屉聚焦当前泳道出口，隐藏全出口重复切页与「各出口分布」，仅展示当前出口规则与本出口输出
+  fireEvent.click(pipeline.getByRole("button", { name: /量比≥1.2 2/ }));
+  const drawer = await screen.findByRole("dialog");
+  expect(within(drawer).queryByText("各出口分布")).not.toBeInTheDocument();
+  expect(within(drawer).queryByRole("tablist", { name: "输出端口" })).not.toBeInTheDocument();
+  expect(drawer).toHaveTextContent("本出口输出");
+  expect(drawer).toHaveTextContent("2. 量比≥1.2");
+  expect(drawer).not.toHaveTextContent("1. 涨幅≥-10%：");
+  expect(within(drawer).getByRole("button", { name: "切换其他出口" })).toBeInTheDocument();
+
+  // 在抽屉顶部切回第一条泳道 -> 抽屉自动切到 r1 出口规则与输出
+  const drawerSelect = within(drawer).getByRole("combobox", { name: "切换抽屉分支" });
+  selectRadixOption(drawerSelect, "涨幅≥-10% → 截取 (3)");
+  expect(drawer).toHaveTextContent("1. 涨幅≥-10%");
+  expect(drawer).not.toHaveTextContent("2. 量比≥1.2：");
+  const drawerSteps = within(within(drawer).getByRole("navigation", { name: "抽屉步骤切换" }));
+  expect(drawerSteps.getAllByRole("button").map(stepText)).toEqual(["候选 8", "涨幅≥-10% 3", "保留 2"]);
+});
+
 it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草稿", async () => {
   const wf = { workflow_id: "w", name: "草稿检查", revision_id: "r", paused: false, authorized: false, archived: false };
   const revision = { workflow_id: "w", revision_id: "r", graph: { nodes: [], edges: [] } };
@@ -1722,7 +1838,7 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
   );
 
   const pipeline = within(await screen.findByRole("navigation", { name: "管线节点结果" }));
-  fireEvent.click(pipeline.getByRole("button", { name: /条件分流 2/ }));
+  fireEvent.click(pipeline.getByRole("button", { name: /high 1/ }));
   const drawer = within(await screen.findByRole("dialog"));
   expect(await drawer.findByText("浦发银行")).toBeInTheDocument();
   expect(portMembers).toHaveBeenCalledWith(RUN.run_id, FILTER_NODE.node_id, "high", "members", { offset: 0, limit: 100 }, expect.anything());

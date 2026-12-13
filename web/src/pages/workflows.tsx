@@ -19,6 +19,7 @@ import {
   Copy,
   Ellipsis,
   GitBranch,
+  GitFork,
   History,
   Layers,
   Maximize2,
@@ -105,6 +106,7 @@ import { navigateHash, useRoute } from "@/hooks/use-route";
 import { beijingDateTime, beijingTime, shares, shortId } from "@/lib/format";
 import {
   ROUTE_INCOMPUTABLE_PORT_ID,
+  ROUTE_OTHER_PORT_ID,
   extractRunBranches,
   nodePorts,
   reachableNodes,
@@ -2156,6 +2158,8 @@ function nodeConfigDetails(
   kindName: (k: string) => string,
   catalog: NodeCatalog,
   snaps?: FormulaSnapshot[],
+  activePortId?: string,
+  scopedToSwimlane = false,
 ): { heading: string; items: string[] } | null {
   if (!node) return null;
   const c = node.config;
@@ -2171,15 +2175,37 @@ function nodeConfigDetails(
         heading: "持仓范围",
         items: c.unit_ids.map((id) => unitLabel(id, catalog)),
       };
-    case "route":
+    case "route": {
+      const prefix = scopedToSwimlane ? [] : [routeSummary(c)];
+      if (activePortId === ROUTE_OTHER_PORT_ID) {
+        return {
+          heading: "条件分流规则",
+          items: [...prefix, "兜底：全部普通规则明确不满足"],
+        };
+      }
+      if (activePortId === ROUTE_INCOMPUTABLE_PORT_ID) {
+        return {
+          heading: "条件分流规则",
+          items: [...prefix, "不可计算：任一前提缺值或公式无法判定"],
+        };
+      }
+      const ruleIdx = activePortId ? c.rules.findIndex((r) => r.port_id === activePortId) : -1;
+      if (ruleIdx >= 0) {
+        const rule = c.rules[ruleIdx]!;
+        return {
+          heading: "条件分流规则",
+          items: [...prefix, `${ruleIdx + 1}. ${rule.name}：${conditionLabel(rule.condition, snaps)}`],
+        };
+      }
       return {
         heading: "条件分流规则",
         items: [
-          routeSummary(c),
+          ...prefix,
           ...c.rules.map((rule, idx) => `${idx + 1}. ${rule.name}：${conditionLabel(rule.condition, snaps)}`),
           "兜底：其他（全部规则明确不满足）",
         ],
       };
+    }
     case "set": {
       const items: string[] = [`运算：${SET_LABEL[c.operation]}`];
       if (c.operation === "difference") {
@@ -2423,7 +2449,7 @@ function BranchSelect({
       <SelectTrigger
         size="sm"
         aria-label={ariaLabel}
-        className="h-6.5 w-auto max-w-[168px] gap-1 border-border-soft bg-card px-2 text-2xs text-foreground shadow-none"
+        className="h-6.5 w-auto max-w-[224px] gap-1 border-border-soft bg-card px-2 text-2xs text-foreground shadow-none"
       >
         <span className="flex min-w-0 items-center gap-1">
           <GitBranch aria-hidden className="size-3 shrink-0 text-faint" />
@@ -2432,7 +2458,7 @@ function BranchSelect({
           </span>
         </span>
       </SelectTrigger>
-      <SelectContent align="start" className="min-w-[168px] max-w-[260px]">
+      <SelectContent align="start" className="min-w-[196px] max-w-[320px]">
         {branches.map((b, idx) => (
           <SelectItem key={b.id} value={b.id}>
             {labelOf(b, idx)} ({b.nodeIds.length})
@@ -2616,13 +2642,27 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
   const resultsRef = useRef<HTMLDivElement>(null);
   const toggle = (rid: string) =>
     setSelected(rid === selected ? undefined : rid);
+  const branchRouteOutlet = (branch: RunBranch): { nodeId: string; portId: string; label: string } | undefined => {
+    if (!branch.routePorts) return undefined;
+    for (let i = branch.nodeIds.length - 1; i >= 0; i -= 1) {
+      const nid = branch.nodeIds[i]!;
+      const pid = branch.routePorts[nid];
+      if (pid) return { nodeId: nid, portId: pid, label: outputPortLabel(nodeOf(nid), pid) };
+    }
+    return undefined;
+  };
   const branchLabel = (branch: RunBranch, idx: number) => {
     const leaf = nodeOf(branch.leafNodeId);
     const kind = leaf?.config.kind;
+    const outlet = branchRouteOutlet(branch);
     if (kind === "buy" || kind === "sell") {
       const sameKindCount = branches.filter((b) => nodeOf(b.leafNodeId)?.config.kind === kind).length;
       const base = kind === "buy" ? "买入链路" : "卖出链路";
-      return sameKindCount > 1 ? `${base} ${idx + 1}` : base;
+      if (sameKindCount <= 1) return base;
+      return outlet ? `${kind === "buy" ? "买入" : "卖出"} · ${outlet.label}` : `${base} ${idx + 1}`;
+    }
+    if (outlet) {
+      return `${outlet.label} → ${kindOf(branch.leafNodeId)}`;
     }
     return `分支 ${idx + 1} · ${kindOf(branch.leafNodeId)}`;
   };
@@ -2631,25 +2671,54 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
     const nextBranch = branches.find((b) => b.id === branchId);
     if (!nextBranch || !drawerResultId) return;
     const cur = list.find((r) => r.result_id === drawerResultId);
-    if (!cur || !nextBranch.nodeIds.includes(cur.node_id)) {
-      const nextResults = nextBranch.nodeIds.flatMap((id) => byNode.get(id) ?? []);
-      const target = nextResults[nextResults.length - 1] ?? nextResults[0];
-      if (target) {
-        setSelected(target.result_id);
-        setDrawerResultId(target.result_id);
-        setDrawerPortId(undefined);
-      }
+    if (cur && nextBranch.nodeIds.includes(cur.node_id)) {
+      const matchedPort = nextBranch.routePorts?.[cur.node_id];
+      if (matchedPort) setDrawerPortId(matchedPort);
+      return;
+    }
+    const nextResults = nextBranch.nodeIds.flatMap((id) => byNode.get(id) ?? []);
+    const target = nextResults[nextResults.length - 1] ?? nextResults[0];
+    if (target) {
+      setSelected(target.result_id);
+      setDrawerResultId(target.result_id);
+      setDrawerPortId(nextBranch.routePorts?.[target.node_id]);
     }
   };
   const openDrawerFor = (rid: string, portId?: string) => {
     const target = list.find((r) => r.result_id === rid);
-    if (target && branches.length > 1 && !activeBranch?.nodeIds.includes(target.node_id)) {
-      const matched = branches.find((b) => b.nodeIds.includes(target.node_id));
-      if (matched) setActiveBranchId(matched.id);
+    let nextBranch = activeBranch;
+    if (target && branches.length > 1) {
+      if (portId) {
+        const portMatched = branches.find((b) => b.routePorts?.[target.node_id] === portId);
+        if (portMatched && portMatched.id !== activeBranch?.id) {
+          setActiveBranchId(portMatched.id);
+          nextBranch = portMatched;
+        } else if (!activeBranch?.nodeIds.includes(target.node_id)) {
+          const nodeMatched = branches.find((b) => b.nodeIds.includes(target.node_id));
+          if (nodeMatched) {
+            setActiveBranchId(nodeMatched.id);
+            nextBranch = nodeMatched;
+          }
+        }
+      } else if (!activeBranch?.nodeIds.includes(target.node_id)) {
+        const matched = branches.find((b) => b.nodeIds.includes(target.node_id));
+        if (matched) {
+          setActiveBranchId(matched.id);
+          nextBranch = matched;
+        }
+      }
     }
+    const resolvedPort = portId ?? (target ? nextBranch?.routePorts?.[target.node_id] : undefined);
     setSelected(rid);
     setDrawerResultId(rid);
-    setDrawerPortId(portId);
+    setDrawerPortId(resolvedPort);
+  };
+  const handleDrawerPortChange = (nextPortId: string) => {
+    setDrawerPortId(nextPortId);
+    if (!drawerResult || branches.length <= 1) return;
+    if (activeBranch?.routePorts?.[drawerResult.node_id] === nextPortId) return;
+    const matched = branches.find((b) => b.routePorts?.[drawerResult.node_id] === nextPortId);
+    if (matched) setActiveBranchId(matched.id);
   };
   const drawerIndex = branchList.findIndex((r) => r.result_id === drawerResultId);
   const drawerResult = drawerIndex >= 0 ? branchList[drawerIndex] : list.find((r) => r.result_id === drawerResultId);
@@ -2664,6 +2733,49 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
   }, [selected, resultsOpen]);
   const ok = list.filter((r) => r.status === "succeeded" || r.status === "partial").length;
   const pct = list.length > 0 ? Math.round((ok / list.length) * 100) : 0;
+
+  const describeSwimlaneStep = (r: NodeResult, meta: ReturnType<typeof describeResult>) => {
+    const branchPortId = activeBranch?.routePorts?.[r.node_id];
+    const portResult = branchPortId ? r.ports.find((p) => p.port_id === branchPortId) : undefined;
+    const portLabel = branchPortId ? outputPortLabel(meta.node, branchPortId) : undefined;
+    const isRouteOutlet =
+      meta.node?.config.kind === "route" &&
+      Boolean(branchPortId) &&
+      Boolean(portLabel) &&
+      (meta.node.config.rules.length > 1 ||
+        branchPortId === ROUTE_OTHER_PORT_ID ||
+        branchPortId === ROUTE_INCOMPUTABLE_PORT_ID ||
+        (portLabel !== "满足" && portLabel !== "筛选通过"));
+    const portKnown = portResult
+      ? portResult.status === "succeeded" || portResult.status === "partial"
+      : meta.known;
+    const countText = portResult ? (portKnown ? portResult.total : "—") : meta.known ? r.total : "—";
+    const ratio =
+      portResult && portKnown
+        ? formatPortRatio(calcPortRatioPercent(portResult.total, r.input_total, portKnown))
+        : undefined;
+    const dotTone: Tone = portResult
+      ? portResult.status === "failed" || portResult.status === "read_failed" || portResult.status === "blocked"
+        ? "fail"
+        : branchPortId === ROUTE_INCOMPUTABLE_PORT_ID && portKnown && portResult.total > 0
+          ? "warn"
+          : RESULT_STATUS[portResult.status][1]
+      : meta.outcomeTone === "fail"
+        ? "fail"
+        : meta.attention
+          ? "warn"
+          : meta.statusTone;
+    return {
+      branchPortId,
+      portResult,
+      portLabel,
+      isRouteOutlet,
+      portKnown,
+      countText,
+      ratio,
+      dotTone,
+    };
+  };
 
   /** 计算单个节点的执行进度文案、语气与阻挡项，供底部汇总表与右侧抽屉复用。 */
   const describeResult = (r: NodeResult) => {
@@ -2854,8 +2966,8 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
             >
               {branchList.map((r, idx) => {
                 const meta = describeResult(r);
+                const step = describeSwimlaneStep(r, meta);
                 const active = r.result_id === drawerResultId || r.result_id === selected;
-                const dotTone: Tone = meta.outcomeTone === "fail" ? "fail" : meta.attention ? "warn" : meta.statusTone;
                 return (
                   <div key={r.result_id} className="flex flex-none items-center gap-0.5">
                     {idx > 0 && <ChevronRight aria-hidden className="size-2.5 text-faint/55" />}
@@ -2864,11 +2976,15 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                         <div className="space-y-0.5">
                           <div className="font-semibold">
                             {kindOf(r.node_id)}
-                            {meta.summary ? ` · ${meta.summary}` : ""}
+                            {step.portLabel ? ` · ${step.portLabel}` : meta.summary ? ` · ${meta.summary}` : ""}
                           </div>
                           <div className="text-muted-foreground">
                             {meta.badgeLabel}
-                            {meta.known && meta.kind ? ` · ${resultCountText(meta.kind, r, meta.independent ? "不可计算" : undefined)}` : ""}
+                            {step.portResult && step.portKnown
+                              ? ` · 本出口 ${step.portResult.total}${step.ratio && step.ratio !== "—" ? `（${step.ratio}）` : ""}`
+                              : meta.known && meta.kind
+                                ? ` · ${resultCountText(meta.kind, r, meta.independent ? "不可计算" : undefined)}`
+                                : ""}
                             {" · "}截止 {beijingTime(r.deadline)}
                           </div>
                           {meta.outcome && <div className="text-warn-fg">{meta.outcome}</div>}
@@ -2878,7 +2994,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                     >
                       <button
                         type="button"
-                        onClick={() => openDrawerFor(r.result_id)}
+                        onClick={() => openDrawerFor(r.result_id, step.branchPortId)}
                         className={cn(
                           "inline-flex h-6.5 items-center gap-1.5 rounded-md border px-2 text-2xs whitespace-nowrap transition-colors",
                           active
@@ -2888,10 +3004,17 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                               : "border-border-soft bg-card text-muted-foreground hover:border-input hover:text-foreground",
                         )}
                       >
-                        <StatusDot tone={dotTone} />
-                        <span>{pipelineStepLabel(meta.kind, meta.known, kindOf(r.node_id))}</span>
+                        <StatusDot tone={step.dotTone} />
+                        {step.isRouteOutlet ? (
+                          <>
+                            <GitFork aria-hidden className="size-3 shrink-0 text-faint" />
+                            <span className="max-w-[136px] truncate">{step.portLabel}</span>
+                          </>
+                        ) : (
+                          <span>{pipelineStepLabel(meta.kind, meta.known, kindOf(r.node_id))}</span>
+                        )}
                         <span className="font-mono text-[11px] font-semibold text-foreground tabular-nums">
-                          {meta.known ? r.total : "—"}
+                          {step.countText}
                         </span>
                       </button>
                     </Tip>
@@ -3158,11 +3281,11 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                         />
                       </div>
                     )}
-                    <nav aria-label="抽屉步骤切换" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+                    <nav aria-label="抽屉步骤切换" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                       {branchList.map((r, idx) => {
                         const active = r.result_id === drawerResult.result_id;
                         const itemMeta = describeResult(r);
-                        const dotTone: Tone = itemMeta.outcomeTone === "fail" ? "fail" : itemMeta.attention ? "warn" : itemMeta.statusTone;
+                        const step = describeSwimlaneStep(r, itemMeta);
                         return (
                           <div key={r.result_id} className="flex flex-none items-center gap-1">
                             {idx > 0 && <ChevronRight aria-hidden className="size-3 text-faint/60" />}
@@ -3171,11 +3294,15 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                                 <div className="space-y-0.5">
                                   <div className="font-semibold">
                                     {kindOf(r.node_id)}
-                                    {itemMeta.summary ? ` · ${itemMeta.summary}` : ""}
+                                    {step.portLabel ? ` · ${step.portLabel}` : itemMeta.summary ? ` · ${itemMeta.summary}` : ""}
                                   </div>
                                   <div className="text-muted-foreground">
                                     {itemMeta.badgeLabel}
-                                    {itemMeta.known && itemMeta.kind ? ` · ${resultCountText(itemMeta.kind, r, itemMeta.independent ? "不可计算" : undefined)}` : ""}
+                                    {step.portResult && step.portKnown
+                                      ? ` · 本出口 ${step.portResult.total}${step.ratio && step.ratio !== "—" ? `（${step.ratio}）` : ""}`
+                                      : itemMeta.known && itemMeta.kind
+                                        ? ` · ${resultCountText(itemMeta.kind, r, itemMeta.independent ? "不可计算" : undefined)}`
+                                        : ""}
                                   </div>
                                   {itemMeta.outcome && <div className="text-warn-fg">{itemMeta.outcome}</div>}
                                 </div>
@@ -3184,18 +3311,25 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                               <button
                                 type="button"
                                 aria-current={active ? "step" : undefined}
-                                onClick={() => openDrawerFor(r.result_id)}
+                                onClick={() => openDrawerFor(r.result_id, step.branchPortId)}
                                 className={cn(
-                                  "inline-flex h-6.5 items-center gap-1.5 rounded-md border px-2 text-2xs transition-colors",
+                                  "inline-flex h-6.5 items-center gap-1.5 rounded-md border px-2 text-2xs whitespace-nowrap transition-colors",
                                   active
                                     ? "border-foreground/45 bg-card font-medium text-foreground shadow-control"
                                     : "border-border-soft bg-card text-muted-foreground hover:border-input hover:text-foreground",
                                 )}
                               >
-                                <StatusDot tone={dotTone} />
-                                <span>{pipelineStepLabel(itemMeta.kind, itemMeta.known, kindOf(r.node_id))}</span>
+                                <StatusDot tone={step.dotTone} />
+                                {step.isRouteOutlet ? (
+                                  <>
+                                    <GitFork aria-hidden className="size-3 shrink-0 text-faint" />
+                                    <span className="max-w-[136px] truncate">{step.portLabel}</span>
+                                  </>
+                                ) : (
+                                  <span>{pipelineStepLabel(itemMeta.kind, itemMeta.known, kindOf(r.node_id))}</span>
+                                )}
                                 <span className="font-mono text-2xs font-semibold tabular-nums">
-                                  {itemMeta.known ? r.total : "—"}
+                                  {step.countText}
                                 </span>
                               </button>
                             </Tip>
@@ -3211,7 +3345,11 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                           className="h-6.5 w-6.5 bg-card p-0"
                           aria-label="上一节点"
                           disabled={drawerIndex <= 0}
-                          onClick={() => drawerIndex > 0 && openDrawerFor(branchList[drawerIndex - 1].result_id)}
+                          onClick={() => {
+                            if (drawerIndex <= 0) return;
+                            const prev = branchList[drawerIndex - 1]!;
+                            openDrawerFor(prev.result_id, activeBranch?.routePorts?.[prev.node_id]);
+                          }}
                         >
                           <ArrowLeft />
                         </Button>
@@ -3223,11 +3361,11 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                           className="h-6.5 w-6.5 bg-card p-0"
                           aria-label="下一节点"
                           disabled={drawerIndex < 0 || drawerIndex >= branchList.length - 1}
-                          onClick={() =>
-                            drawerIndex >= 0 &&
-                            drawerIndex < branchList.length - 1 &&
-                            openDrawerFor(branchList[drawerIndex + 1].result_id)
-                          }
+                          onClick={() => {
+                            if (drawerIndex < 0 || drawerIndex >= branchList.length - 1) return;
+                            const next = branchList[drawerIndex + 1]!;
+                            openDrawerFor(next.result_id, activeBranch?.routePorts?.[next.node_id]);
+                          }}
                         >
                           <ArrowRight />
                         </Button>
@@ -3260,54 +3398,42 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                       </b>
                     </div>
                   )}
-                  <div className={cn("pr-5", drawerMeta.known && "border-l border-border-soft pl-5")}>
-                    <span className="block text-2xs text-faint">输出成员</span>
-                    <b className="font-sans text-sm font-semibold text-foreground tabular-nums">
-                      {drawerMeta.known
-                        ? drawerMeta.kind
-                          ? resultCountText(drawerMeta.kind, {
-                              total: drawerResult.total,
-                              skipped_total: 0,
-                            })
-                          : drawerResult.total
-                        : "—"}
-                    </b>
-                  </div>
-                  {drawerResult.ports.length > 1 && (
-                    <div className="border-l border-border-soft px-5">
-                      <span className="block text-2xs text-faint">
-                        各出口分布
-                        {drawerMeta.independent &&
-                          " · 独立匹配允许多路命中，占比合计可超过 100%"}
-                      </span>
-                      <div className="mt-0.5 flex flex-wrap gap-1.5">
-                        {drawerResult.ports.map((p) => {
-                          const connected = graph.edges.some(
-                            (e) =>
-                              e.kind === "data" &&
-                              e.source_node_id === drawerResult.node_id &&
-                              e.source_port_id === p.port_id,
-                          );
-                          const portKnown = p.status === "succeeded" || p.status === "partial";
-                          const ratio = formatPortRatio(
-                            calcPortRatioPercent(p.total, drawerResult.input_total, portKnown),
-                          );
-                          return (
-                            <span
-                              key={p.port_id}
-                              className={cn(
-                                "rounded-md border border-border-soft bg-inset px-1.5 py-0.5 font-mono text-2xs tabular-nums",
-                                portKnown && p.total === 0 ? "text-faint opacity-70" : "text-foreground",
-                              )}
-                            >
-                              {outputPortLabel(drawerMeta.node, p.port_id)}
-                              {!connected ? "·未连接" : ""} {portKnown ? `${p.total} (${ratio})` : "—"}
-                            </span>
-                          );
-                        })}
+                  {(() => {
+                    const scopedPortId =
+                      branches.length > 1 ? activeBranch?.routePorts?.[drawerResult.node_id] : undefined;
+                    const scopedActive = Boolean(scopedPortId && (!drawerPortId || drawerPortId === scopedPortId));
+                    const scopedPort = scopedActive
+                      ? drawerResult.ports.find((p) => p.port_id === scopedPortId)
+                      : undefined;
+                    const scopedKnown = scopedPort
+                      ? scopedPort.status === "succeeded" || scopedPort.status === "partial"
+                      : false;
+                    const scopedRatio =
+                      scopedPort && scopedKnown
+                        ? formatPortRatio(calcPortRatioPercent(scopedPort.total, drawerResult.input_total, scopedKnown))
+                        : undefined;
+                    return (
+                      <div className={cn("pr-5", drawerMeta.known && "border-l border-border-soft pl-5")}>
+                        <span className="block text-2xs text-faint">
+                          {scopedPort ? "本出口输出" : "输出成员"}
+                        </span>
+                        <b className="font-sans text-sm font-semibold text-foreground tabular-nums">
+                          {scopedPort
+                            ? scopedKnown
+                              ? `${scopedPort.total}${scopedRatio && scopedRatio !== "—" ? `（${scopedRatio}）` : ""}`
+                              : "—"
+                            : drawerMeta.known
+                              ? drawerMeta.kind
+                                ? resultCountText(drawerMeta.kind, {
+                                    total: drawerResult.total,
+                                    skipped_total: 0,
+                                  })
+                                : drawerResult.total
+                              : "—"}
+                        </b>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                   {(drawerMeta.kind === "route" || drawerMeta.kind === "sort" || (drawerResult.skipped_total ?? 0) > 0) && (
                     <div className="border-l border-border-soft px-5">
                       <span className="block text-2xs text-faint">不可计算</span>
@@ -3398,6 +3524,8 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                   kindName={kindName}
                   catalog={catalog}
                   initialPortId={drawerPortId}
+                  swimlanePortId={branches.length > 1 ? activeBranch?.routePorts?.[drawerResult.node_id] : undefined}
+                  onActivePortChange={handleDrawerPortChange}
                   runSnapshots={runSnapshots}
                   selectedSubjectKey={tracedKey || undefined}
                   onSelectMember={(m) => setTracedMember({ subject: m.subject, name: m.name })}
@@ -3467,6 +3595,8 @@ function Members({
   kindName,
   catalog,
   initialPortId,
+  swimlanePortId,
+  onActivePortChange,
   runSnapshots,
   selectedSubjectKey,
   onSelectMember,
@@ -3482,6 +3612,8 @@ function Members({
   kindName: (k: string) => string;
   catalog: NodeCatalog;
   initialPortId?: string;
+  swimlanePortId?: string;
+  onActivePortChange?: (portId: string) => void;
   runSnapshots?: FormulaSnapshot[];
   selectedSubjectKey?: string;
   onSelectMember?: (member: Member) => void;
@@ -3654,7 +3786,24 @@ function Members({
   const conditionTitles = activeRouteRule
     ? activeRouteRule.condition.items.map((cond, idx) => `条件${idx + 1}：${conditionLabel(cond, snaps.data)}`)
     : [];
-  const configDetails = nodeConfigDetails(node, nodes, edges, kindName, catalog, snaps.data);
+  const isSwimlaneScoped = Boolean(inDrawer && multiPort && swimlanePortId && resolvedPortId === swimlanePortId);
+  const activePortKnown = activePort
+    ? activePort.status === "succeeded" || activePort.status === "partial"
+    : false;
+  const activePortRatio =
+    activePort && activePortKnown
+      ? formatPortRatio(calcPortRatioPercent(activePort.total, result.input_total, activePortKnown))
+      : undefined;
+  const configDetails = nodeConfigDetails(
+    node,
+    nodes,
+    edges,
+    kindName,
+    catalog,
+    snaps.data,
+    multiPort ? resolvedPortId : undefined,
+    isSwimlaneScoped,
+  );
 
   const isIncomputablePort = resolvedPortId === ROUTE_INCOMPUTABLE_PORT_ID;
   const hasProblem =
@@ -3688,52 +3837,65 @@ function Members({
           )}
         >
           {!inDrawer && <span className="text-xs font-semibold text-foreground">{title} · 成员</span>}
-          {multiPort && (
-            <Tabs
-              value={resolvedPortId}
-              onValueChange={(next) => {
-                setActivePortId(next);
-                if (next === ROUTE_INCOMPUTABLE_PORT_ID) setKind("members");
-                setOffset(0);
-                setSearch("");
-              }}
-            >
-              <TabsList aria-label="输出端口">
-                {result.ports.map((p) => {
-                  const connected = edges.some(
-                    (e) => e.kind === "data" && e.source_node_id === result.node_id && e.source_port_id === p.port_id,
-                  );
-                  const portKnown = p.status === "succeeded" || p.status === "partial";
-                  const ratio = formatPortRatio(calcPortRatioPercent(p.total, result.input_total, portKnown));
-                  return (
-                    <TabsTrigger
-                      key={p.port_id}
-                      value={p.port_id}
-                      className={cn(
-                        "h-6 gap-1 py-0",
-                        portKnown && p.total === 0 && "opacity-65",
-                        p.port_id === ROUTE_INCOMPUTABLE_PORT_ID && portKnown && p.total > 0 && "text-warn-fg",
-                      )}
-                    >
-                      <span>
-                        {outputPortLabel(node, p.port_id)}
-                        {!connected ? "（未连接）" : ""}
-                      </span>{" "}
-                      <span className="font-mono tabular-nums">
-                        {portKnown ? p.total : "—"}
-                      </span>
-                      {portKnown && result.input_total > 0 && (
-                        <>
-                          {" "}
-                          <span className="font-mono text-[10px] text-faint tabular-nums">{ratio}</span>
-                        </>
-                      )}
-                    </TabsTrigger>
-                  );
-                })}
-              </TabsList>
-            </Tabs>
-          )}
+          {multiPort &&
+            (isSwimlaneScoped ? (
+              <span className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border-soft bg-inset/70 px-2 text-2xs font-medium text-foreground">
+                <GitFork aria-hidden className="size-3 shrink-0 text-faint" />
+                <span className="max-w-[200px] truncate">{outputPortLabel(node, resolvedPortId)}</span>
+                <span className="font-mono font-semibold tabular-nums">
+                  {activePortKnown && activePort ? activePort.total : "—"}
+                </span>
+                {activePortKnown && result.input_total > 0 && activePortRatio && activePortRatio !== "—" && (
+                  <span className="font-mono text-[10px] text-faint tabular-nums">{activePortRatio}</span>
+                )}
+              </span>
+            ) : (
+              <Tabs
+                value={resolvedPortId}
+                onValueChange={(next) => {
+                  setActivePortId(next);
+                  onActivePortChange?.(next);
+                  if (next === ROUTE_INCOMPUTABLE_PORT_ID) setKind("members");
+                  setOffset(0);
+                  setSearch("");
+                }}
+              >
+                <TabsList aria-label="输出端口">
+                  {result.ports.map((p) => {
+                    const connected = edges.some(
+                      (e) => e.kind === "data" && e.source_node_id === result.node_id && e.source_port_id === p.port_id,
+                    );
+                    const portKnown = p.status === "succeeded" || p.status === "partial";
+                    const ratio = formatPortRatio(calcPortRatioPercent(p.total, result.input_total, portKnown));
+                    return (
+                      <TabsTrigger
+                        key={p.port_id}
+                        value={p.port_id}
+                        className={cn(
+                          "h-6 gap-1 py-0",
+                          portKnown && p.total === 0 && "opacity-65",
+                          p.port_id === ROUTE_INCOMPUTABLE_PORT_ID && portKnown && p.total > 0 && "text-warn-fg",
+                        )}
+                      >
+                        <span>
+                          {outputPortLabel(node, p.port_id)}
+                          {!connected ? "（未连接）" : ""}
+                        </span>{" "}
+                        <span className="font-mono tabular-nums">
+                          {portKnown ? p.total : "—"}
+                        </span>
+                        {portKnown && result.input_total > 0 && (
+                          <>
+                            {" "}
+                            <span className="font-mono text-[10px] text-faint tabular-nums">{ratio}</span>
+                          </>
+                        )}
+                      </TabsTrigger>
+                    );
+                  })}
+                </TabsList>
+              </Tabs>
+            ))}
           {showTabs ? (
             <Tabs
               value={kind}
@@ -3758,6 +3920,55 @@ function Members({
             </span>
           )}
           <div className="ml-auto flex items-center gap-2">
+            {isSwimlaneScoped && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="切换其他出口"
+                    className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    <span>其他出口</span>
+                    <ChevronDown aria-hidden className="size-3 text-faint" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-[200px]">
+                  {result.ports.map((p) => {
+                    const connected = edges.some(
+                      (e) => e.kind === "data" && e.source_node_id === result.node_id && e.source_port_id === p.port_id,
+                    );
+                    const portKnown = p.status === "succeeded" || p.status === "partial";
+                    const ratio = formatPortRatio(calcPortRatioPercent(p.total, result.input_total, portKnown));
+                    const active = p.port_id === resolvedPortId;
+                    return (
+                      <DropdownMenuItem
+                        key={p.port_id}
+                        onSelect={() => {
+                          setActivePortId(p.port_id);
+                          onActivePortChange?.(p.port_id);
+                          if (p.port_id === ROUTE_INCOMPUTABLE_PORT_ID) setKind("members");
+                          setOffset(0);
+                          setSearch("");
+                        }}
+                        className="justify-between gap-3"
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <Check aria-hidden className={cn("size-3 shrink-0 text-info", !active && "opacity-0")} />
+                          <span className="truncate">
+                            {outputPortLabel(node, p.port_id)}
+                            {!connected ? "（未连接）" : ""}
+                          </span>
+                        </span>
+                        <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+                          {portKnown ? p.total : "—"}
+                          {portKnown && result.input_total > 0 && ratio !== "—" ? ` · ${ratio}` : ""}
+                        </span>
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
             {showSearch && (
               <div className="relative w-44">
                 <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3 -translate-y-1/2 text-faint" />
@@ -3808,6 +4019,9 @@ function Members({
               {item}
             </span>
           ))}
+          {!isSwimlaneScoped && routeConfig?.match_mode === "independent" && (
+            <span className="text-2xs text-faint">独立匹配允许多路命中，占比合计可超过 100%</span>
+          )}
         </div>
       )}
       {/* 抽屉内由独立滚动容器同时承接纵横滚动，表头相对自身容器 top-0 吸顶，避免被横向滚动容器压住首行。 */}

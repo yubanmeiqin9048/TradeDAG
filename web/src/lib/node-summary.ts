@@ -79,7 +79,8 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
         const { leaves, nested } = countConditionLeaves(rule.condition);
         return `${leaves} 个条件${nested ? "（含子组）" : ""} · ${rule.condition.combine === "all" ? "全部满足" : "任一满足"}`;
       }
-      return `${c.rules.length} 条规则 + 其他`;
+      const modeLabel = c.match_mode === "independent" ? "独立匹配" : "互斥匹配";
+      return `${modeLabel} · ${c.rules.length} 路`;
     }
     case "set":
       return SET_LABEL[c.operation] ?? c.operation;

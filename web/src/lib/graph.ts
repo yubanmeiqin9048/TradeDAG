@@ -1685,6 +1685,8 @@ export interface RunBranch {
   leafNodeId: string;
   /** 该分支包含的节点 ID，按 runNodeIds 拓扑序排列。 */
   nodeIds: string[];
+  /** 若该分支从条件分流节点经单一确定出口流出，记录 route_node_id -> source_port_id。 */
+  routePorts?: Record<string, string>;
 }
 
 /**
@@ -1701,7 +1703,7 @@ export function extractRunBranches(
   const covered = new Set(runNodeIds);
   const parents = new Map<string, string[]>(runNodeIds.map((id) => [id, []]));
   const children = new Map<string, string[]>(runNodeIds.map((id) => [id, []]));
-  let dataEdgeCount = 0;
+  const dataEdges: Edge[] = [];
 
   for (const e of edges) {
     if (e.kind === "start") continue;
@@ -1710,10 +1712,10 @@ export function extractRunBranches(
     }
     parents.get(e.target_node_id)!.push(e.source_node_id);
     children.get(e.source_node_id)!.push(e.target_node_id);
-    dataEdgeCount += 1;
+    dataEdges.push(e);
   }
 
-  if (dataEdgeCount === 0) {
+  if (dataEdges.length === 0) {
     return [{ id: "__all__", leafNodeId: runNodeIds[runNodeIds.length - 1], nodeIds: [...runNodeIds] }];
   }
 
@@ -1743,10 +1745,23 @@ export function extractRunBranches(
         }
       }
     }
+    const routePorts: Record<string, string> = {};
+    for (const id of ancestors) {
+      if (kindById.get(id) !== "route") continue;
+      const ports = new Set(
+        dataEdges
+          .filter((e) => e.source_node_id === id && ancestors.has(e.target_node_id))
+          .map((e) => e.source_port_id),
+      );
+      if (ports.size === 1) {
+        routePorts[id] = [...ports][0]!;
+      }
+    }
     return {
       id: leaf,
       leafNodeId: leaf,
       nodeIds: runNodeIds.filter((id) => ancestors.has(id)),
+      ...(Object.keys(routePorts).length > 0 ? { routePorts } : {}),
     };
   });
 }
