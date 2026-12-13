@@ -4617,6 +4617,12 @@ export interface components {
              */
             rules: components["schemas"]["RouteRule-Input"][];
             /**
+             * Match Mode
+             * @description 必须指定匹配模式，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则
+             * @enum {string}
+             */
+            match_mode: "exclusive" | "independent";
+            /**
              * Show Other
              * @description 是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏
              * @default true
@@ -4628,12 +4634,6 @@ export interface components {
              * @default false
              */
             show_incomputable: boolean;
-            /**
-             * Match Mode
-             * @description 缺省为 exclusive，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则
-             * @enum {string}
-             */
-            match_mode?: "exclusive" | "independent";
         };
         /**
          * RouteNode
@@ -4652,6 +4652,12 @@ export interface components {
              */
             rules: components["schemas"]["RouteRule-Output"][];
             /**
+             * Match Mode
+             * @description 必须指定匹配模式，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则
+             * @enum {string}
+             */
+            match_mode: "exclusive" | "independent";
+            /**
              * Show Other
              * @description 是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏
              * @default true
@@ -4663,12 +4669,6 @@ export interface components {
              * @default false
              */
             show_incomputable: boolean;
-            /**
-             * Match Mode
-             * @description 缺省为 exclusive，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则
-             * @enum {string}
-             */
-            match_mode?: "exclusive" | "independent";
         };
         /**
          * RouteRule

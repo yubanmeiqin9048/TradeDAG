@@ -71,6 +71,7 @@ import {
   comparisonText,
   conditionSummary,
   diagnoseRouteRules,
+  ROUTE_MODES,
   duplicateRouteRule,
   formulaText,
   renameRouteRule,
@@ -1429,14 +1430,12 @@ function RouteForm({
       >
         <Segmented<"exclusive" | "independent">
           label="匹配模式"
-          value={c.match_mode ?? "exclusive"}
-          options={[["exclusive", "互斥匹配"], ["independent", "独立匹配"]]}
+          value={c.match_mode}
+          options={ROUTE_MODES.map(({ value, label }) => [value, label])}
           onChange={(match_mode) => onChange({ ...c, match_mode })}
         />
         <p className="text-2xs leading-relaxed text-muted-foreground">
-          {c.match_mode === "independent"
-            ? "逐路判断，同一成员可以命中多路。顺序只影响展示，某路不可计算不影响其他路。"
-            : "从上到下逐路判断，首个满足或不可计算即停止，即使该出口未连接。"}
+          {ROUTE_MODES.find((mode) => mode.value === c.match_mode)!.description}
           拖动或上下键调序，双击名称重命名，原连线随出口保留。
         </p>
         <div className="flex flex-col gap-1.5">

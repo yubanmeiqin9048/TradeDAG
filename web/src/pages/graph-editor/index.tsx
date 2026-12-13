@@ -38,6 +38,7 @@ import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
@@ -77,6 +78,7 @@ import {
 import { optimizeGraphWiring } from "@/lib/graph-optimize";
 import { nodeSummary } from "@/lib/node-summary";
 import {
+  ROUTE_MODES,
   addRouteRule,
   connectedRuleImpact,
   diagnoseGraph,
@@ -173,6 +175,10 @@ export function GraphEditor({
   const canvasRef = useRef<CanvasHandle>(null);
   const clipboardRef = useRef<{ nodes: DraftNode[]; edges: Edge[]; pasteCount: number } | null>(null);
   const [sel, setSel] = useState<Selection>();
+  const [pendingRoute, setPendingRoute] = useState<{
+    pos: { x: number; y: number };
+    opts?: { connectFrom?: string; sourcePortId?: string; avoidOverlap?: boolean };
+  } | null>(null);
   const [quickAdd, setQuickAdd] = useState<{
     screenX: number;
     screenY: number;
@@ -305,7 +311,19 @@ export function GraphEditor({
   const createNodeAt = (
     kind: NodeKind,
     pos: { x: number; y: number },
-    opts?: { connectFrom?: string; sourcePortId?: string; avoidOverlap?: boolean },
+    opts?: NonNullable<typeof pendingRoute>["opts"],
+  ) => {
+    if (kind === "route") {
+      setPendingRoute({ pos, opts });
+      return;
+    }
+    insertNode(defaultConfig(kind), pos, opts);
+  };
+
+  const insertNode = (
+    config: NodeConfig,
+    pos: { x: number; y: number },
+    opts?: NonNullable<typeof pendingRoute>["opts"],
   ) => {
     const current = graphRef.current;
     const coord = opts?.avoidOverlap === false ? pos : placeNewNode(current.nodes, pos);
@@ -314,7 +332,7 @@ export function GraphEditor({
       x: coord.x,
       y: coord.y,
       enabled: true,
-      config: defaultConfig(kind),
+      config,
     };
     const next = { ...current, nodes: [...current.nodes, node], edges: [...current.edges] };
     if (opts?.connectFrom) {
@@ -688,6 +706,7 @@ export function GraphEditor({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (pendingRoute) return;
       const t = e.target as HTMLElement | null;
       const inField = Boolean(
         t && (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable),
@@ -1557,6 +1576,34 @@ export function GraphEditor({
           )}
         </div>
       )}
+
+      <Dialog open={!!pendingRoute} onOpenChange={(open) => !open && setPendingRoute(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>选择匹配模式</DialogTitle>
+            <DialogDescription>选择后添加条件分流节点，之后可在检查器中切换模式。</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            {ROUTE_MODES.map(({ value, label, description }) => (
+              <button
+                key={value}
+                type="button"
+                aria-label={label}
+                aria-describedby={`mode-${value}`}
+                className="grid cursor-pointer gap-1 rounded-lg border p-3 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => {
+                  if (!pendingRoute) return;
+                  insertNode(defaultConfig("route", value), pendingRoute.pos, pendingRoute.opts);
+                  setPendingRoute(null);
+                }}
+              >
+                <span className="text-sm font-medium">{label}</span>
+                <span id={`mode-${value}`} className="text-xs leading-relaxed text-muted-foreground">{description}</span>
+              </button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={!!pendingRuleDelete}

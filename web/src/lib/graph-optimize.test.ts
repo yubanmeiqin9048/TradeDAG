@@ -73,6 +73,7 @@ function weightedSortConfig(): NodeConfig {
 function routeNode(conditions: FormulaCondition[], combine: "all" | "any" = "all"): NodeConfig {
   return {
     kind: "route",
+    match_mode: "exclusive",
     show_other: true,
     show_incomputable: false,
     rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine, items: conditions }, custom_name: false }],

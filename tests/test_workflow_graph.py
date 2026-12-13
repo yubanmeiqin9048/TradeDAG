@@ -67,7 +67,7 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
         PortDescriptor("subtrahend", "in", "data", "减数", ("candidate", "position"), min_edges=1, max_edges=None),
         PortDescriptor("out", "out", "data", "输出", ("candidate", "position"), min_edges=0, max_edges=None),
     )
-    route_cfg = RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup("all", ())),))
+    route_cfg = RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup("all", ())),), match_mode="exclusive")
     assert route_cfg.show_incomputable is False
     assert node_ports(route_cfg) == (
         PortDescriptor("in", "in", "data", "输入", ("candidate", "position"), min_edges=1, max_edges=1),
@@ -134,6 +134,7 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
                             ),
                         ),
                     ),
+                    match_mode="exclusive",
                 ),
             ),
             ((0, "out", 1, "in"), (1, "out", 3, "in"), (2, "out", 3, "in"), (3, "out", 4, "in")),
@@ -294,6 +295,7 @@ def test_each_selected_output_requires_its_own_valid_comparison(comparisons):
     config = RouteNode(
         "route",
         (RouteRule("rule-1", "满足", ConditionGroup("all", (FormulaCondition(use, comparisons, "all"),))),),
+        match_mode="exclusive",
     )
     graph = Graph(
         (Node("src", 0, 0, True, SRC), Node("route", 0, 0, True, config)),
@@ -308,7 +310,7 @@ def test_filter_only_formula_uses_no_comparisons():
     use = replace(VALUE, outputs=())
     condition = FormulaCondition(use, {}, "all")
     rule = RouteRule("rule-1", "满足", ConditionGroup("all", (condition,)))
-    config = RouteNode("route", (rule,))
+    config = RouteNode("route", (rule,), match_mode="exclusive")
     graph = Graph(
         (Node("src", 0, 0, True, SRC), Node("route", 0, 0, True, config)),
         (Edge("e", "src", "out", "route", "in", "data"),),
@@ -322,7 +324,9 @@ def test_filter_only_formula_uses_no_comparisons():
     ):
         node = replace(
             graph.nodes[1],
-            config=RouteNode("route", (replace(rule, condition=ConditionGroup("all", (bad,))),)),
+            config=RouteNode(
+                "route", (replace(rule, condition=ConditionGroup("all", (bad,))),), match_mode="exclusive"
+            ),
         )
         with pytest.raises(Rejected) as caught:
             analyze(replace(graph, nodes=(graph.nodes[0], node)))
@@ -432,7 +436,7 @@ def test_filter_only_formula_uses_no_comparisons():
 )
 def test_route_node_validates_rules_ports_and_unique_names(rules, expected_field):
     graph = Graph(
-        (Node("src", 0, 0, True, SRC), Node("route", 0, 0, True, RouteNode("route", rules))),
+        (Node("src", 0, 0, True, SRC), Node("route", 0, 0, True, RouteNode("route", rules, match_mode="exclusive"))),
         (Edge("e", "src", "out", "route", "in", "data"),),
     )
     with pytest.raises(Rejected) as caught:
@@ -459,7 +463,7 @@ def test_nested_condition_group_validates_recursively_and_extracts_uses_in_order
             ),
         ),
     )
-    config = RouteNode("route", (RouteRule("rule-1", "嵌套", nested),))
+    config = RouteNode("route", (RouteRule("rule-1", "嵌套", nested),), match_mode="exclusive")
     assert uses(config) == (use_a, use_b, use_c)
     graph = Graph(
         (Node("src", 0, 0, True, SRC), Node("route", 0, 0, True, config)),
@@ -477,7 +481,13 @@ def test_nested_condition_group_validates_recursively_and_extracts_uses_in_order
             Graph(
                 (
                     Node("src", 0, 0, True, SRC),
-                    Node("route", 0, 0, True, RouteNode("route", (RouteRule("rule-1", "名次", bad_scalar),))),
+                    Node(
+                        "route",
+                        0,
+                        0,
+                        True,
+                        RouteNode("route", (RouteRule("rule-1", "名次", bad_scalar),), match_mode="exclusive"),
+                    ),
                 ),
                 (Edge("e", "src", "out", "route", "in", "data"),),
             )
@@ -502,7 +512,13 @@ def test_nested_condition_group_validates_recursively_and_extracts_uses_in_order
             Graph(
                 (
                     Node("src", 0, 0, True, SRC),
-                    Node("route", 0, 0, True, RouteNode("route", (RouteRule("rule-1", "区间", bad_range),))),
+                    Node(
+                        "route",
+                        0,
+                        0,
+                        True,
+                        RouteNode("route", (RouteRule("rule-1", "区间", bad_range),), match_mode="exclusive"),
+                    ),
                 ),
                 (Edge("e", "src", "out", "route", "in", "data"),),
             )
@@ -531,8 +547,10 @@ def test_connected_incomputable_port_cannot_be_hidden():
     graph = Graph(
         (
             Node("pos", 0, 0, True, POS),
-            Node("route", 0, 0, True, RouteNode("route", (real_rule,), show_incomputable=False)),
-            Node("alt", 0, 0, True, RouteNode("route", (real_rule,))),
+            Node(
+                "route", 0, 0, True, RouteNode("route", (real_rule,), match_mode="exclusive", show_incomputable=False)
+            ),
+            Node("alt", 0, 0, True, RouteNode("route", (real_rule,), match_mode="exclusive")),
         ),
         (
             Edge("e0", "pos", "out", "route", "in", "data"),
@@ -556,9 +574,14 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
     real_cond = FormulaCondition(real_use, {"out": Comparison("gt", ConstantOperand(0))}, "all")
     const_cond = FormulaCondition(const_use, {"out": Comparison("gt", ConstantOperand(0))}, "all")
     route_open = RouteNode(
-        "route", (RouteRule("rule-1", "满足", ConditionGroup("all", (real_cond,))),), show_incomputable=True
+        "route",
+        (RouteRule("rule-1", "满足", ConditionGroup("all", (real_cond,))),),
+        match_mode="exclusive",
+        show_incomputable=True,
     )
-    const_route = RouteNode("route", (RouteRule("rule-1", "纯常量", ConditionGroup("all", (const_cond,))),))
+    const_route = RouteNode(
+        "route", (RouteRule("rule-1", "纯常量", ConditionGroup("all", (const_cond,))),), match_mode="exclusive"
+    )
     sell = SellNode("sell", RULE)
     buy = BuyNode("buy", "unit", RULE)
     const_sort = SortNode("sort", "single", (SortTerm(const_use, "descending", 1),))
@@ -668,6 +691,7 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
                 ConditionGroup("all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(3))),)),
             ),
         ),
+        match_mode="exclusive",
     )
     g_const_sort = Graph(
         (
@@ -704,7 +728,9 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
             },
             combine,
         )
-        r2 = RouteNode("route", (RouteRule("rule-1", "多输出", ConditionGroup("all", (cond,))),))
+        r2 = RouteNode(
+            "route", (RouteRule("rule-1", "多输出", ConditionGroup("all", (cond,))),), match_mode="exclusive"
+        )
         return Graph(
             (
                 Node("s", 0, 0, True, POS),
@@ -737,9 +763,14 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
 def test_incomputable_trade_gate_allows_valid_alternative_judgments_and_mixed_union():
     real_cond = FormulaCondition(VALUE, {"out": Comparison("gt", ConstantOperand(0))}, "all")
     route_open = RouteNode(
-        "route", (RouteRule("rule-1", "满足", ConditionGroup("all", (real_cond,))),), show_incomputable=True
+        "route",
+        (RouteRule("rule-1", "满足", ConditionGroup("all", (real_cond,))),),
+        match_mode="exclusive",
+        show_incomputable=True,
     )
-    alt_route = RouteNode("route", (RouteRule("rule-1", "替代", ConditionGroup("all", (real_cond,))),))
+    alt_route = RouteNode(
+        "route", (RouteRule("rule-1", "替代", ConditionGroup("all", (real_cond,))),), match_mode="exclusive"
+    )
     sell = SellNode("sell", RULE)
 
     # 1. 经独立真实条件分流的规则出口或兜底「其他」出口均可恢复交易资格
@@ -789,6 +820,7 @@ def test_incomputable_trade_gate_allows_valid_alternative_judgments_and_mixed_un
                 ConditionGroup("all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(3))),)),
             ),
         ),
+        match_mode="exclusive",
     )
     g_rank = Graph(
         (
@@ -818,7 +850,10 @@ def test_route_show_other_allowed_when_unconnected_but_rejected_when_connected()
         "tier-1", "高收益", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
     )
     hidden_unconnected = Graph(
-        (Node("src", 0, 0, True, SRC), Node("route", 0, 0, True, RouteNode("route", (rule,), show_other=False))),
+        (
+            Node("src", 0, 0, True, SRC),
+            Node("route", 0, 0, True, RouteNode("route", (rule,), match_mode="exclusive", show_other=False)),
+        ),
         (Edge("e1", "src", "out", "route", "in", "data"),),
     )
     steps = analyze(hidden_unconnected)
@@ -828,7 +863,7 @@ def test_route_show_other_allowed_when_unconnected_but_rejected_when_connected()
     hidden_connected = Graph(
         (
             Node("src", 0, 0, True, SRC),
-            Node("route", 0, 0, True, RouteNode("route", (rule,), show_other=False)),
+            Node("route", 0, 0, True, RouteNode("route", (rule,), match_mode="exclusive", show_other=False)),
             Node("take", 0, 0, True, TakeNode("take", 5)),
         ),
         (
@@ -858,7 +893,7 @@ def test_route_revision_impact_ignores_show_other_but_detects_rule_reorder():
     base_nodes = (
         Node("trg", 0, 0, True, TRG),
         Node("src", 0, 0, True, SRC),
-        Node("route", 0, 0, True, RouteNode("route", (r1, r2), show_other=True)),
+        Node("route", 0, 0, True, RouteNode("route", (r1, r2), match_mode="exclusive", show_other=True)),
     )
     edges = (
         Edge("s", "trg", "start", "src", "start", "start"),
@@ -866,11 +901,19 @@ def test_route_revision_impact_ignores_show_other_but_detects_rule_reorder():
     )
     before = Graph(base_nodes, edges)
     hidden_other = Graph(
-        (base_nodes[0], base_nodes[1], Node("route", 0, 0, True, RouteNode("route", (r1, r2), show_other=False))),
+        (
+            base_nodes[0],
+            base_nodes[1],
+            Node("route", 0, 0, True, RouteNode("route", (r1, r2), match_mode="exclusive", show_other=False)),
+        ),
         edges,
     )
     reordered = Graph(
-        (base_nodes[0], base_nodes[1], Node("route", 0, 0, True, RouteNode("route", (r2, r1), show_other=True))),
+        (
+            base_nodes[0],
+            base_nodes[1],
+            Node("route", 0, 0, True, RouteNode("route", (r2, r1), match_mode="exclusive", show_other=True)),
+        ),
         edges,
     )
     wf = Workflow("w1", "阶梯策略", "rev-1", True, False, False)
@@ -911,6 +954,7 @@ def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_ga
             RouteRule("r1", "均线金叉", ConditionGroup("all", (cross_cond, band_cond))),
             RouteRule("r2", "站上均线", ConditionGroup("all", (formula_vs_factor,))),
         ),
+        match_mode="exclusive",
     )
     assert uses(route_cfg) == (ma5, ma20, close_use, ma20, ma60, close_use, ma20)
     assert (
@@ -955,7 +999,13 @@ def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_ga
             (
                 Node("s", 0, 0, True, SRC),
                 Node(
-                    "r", 0, 0, True, RouteNode("route", (RouteRule("r1", "非法", ConditionGroup("all", (bad_cond,))),))
+                    "r",
+                    0,
+                    0,
+                    True,
+                    RouteNode(
+                        "route", (RouteRule("r1", "非法", ConditionGroup("all", (bad_cond,))),), match_mode="exclusive"
+                    ),
                 ),
             ),
             (Edge("e", "s", "out", "r", "in", "data"),),
@@ -968,6 +1018,7 @@ def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_ga
     route_open = RouteNode(
         "route",
         (RouteRule("r1", "主判断", ConditionGroup("all", (cross_cond,))),),
+        match_mode="exclusive",
         show_incomputable=True,
     )
     const_vs_const = RouteNode(
@@ -979,6 +1030,7 @@ def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_ga
                 ConditionGroup("all", (CompareCondition(ConstantOperand(10), Comparison("gt", ConstantOperand(5))),)),
             ),
         ),
+        match_mode="exclusive",
     )
     sell = SellNode("sell", RULE)
     for port_id in ("r1", "other"):
@@ -1010,6 +1062,7 @@ def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_ga
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     allowed = Graph(
         (
@@ -1054,9 +1107,15 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
         (
             Node("src", 0, 0, True, SRC),
             Node("s1", 0, 0, True, SortNode("sort", "weighted", (term,))),
-            Node("r1", 0, 0, True, RouteNode("route", (rank_rule, score_rule), show_incomputable=True)),
+            Node(
+                "r1",
+                0,
+                0,
+                True,
+                RouteNode("route", (rank_rule, score_rule), match_mode="exclusive", show_incomputable=True),
+            ),
             Node("t1", 0, 0, True, TakeNode("take", 2)),
-            Node("r2", 0, 0, True, RouteNode("route", (rank_rule, score_rule))),
+            Node("r2", 0, 0, True, RouteNode("route", (rank_rule, score_rule), match_mode="exclusive")),
         ),
         (
             Edge("e0", "src", "out", "s1", "in", "data"),
@@ -1079,7 +1138,7 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
             Node("src", 0, 0, True, SRC),
             Node("s_lex", 0, 0, True, SortNode("sort", "lexicographic", (term,))),
             Node("t1", 0, 0, True, TakeNode("take", 2)),
-            Node("r1", 0, 0, True, RouteNode("route", (rank_rule,))),
+            Node("r1", 0, 0, True, RouteNode("route", (rank_rule,), match_mode="exclusive")),
         ),
         (
             Edge("e0", "src", "out", "s_lex", "in", "data"),
@@ -1111,7 +1170,7 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
             (
                 Node("src", 0, 0, True, SRC),
                 Node("s_lex", 0, 0, True, SortNode("sort", "lexicographic", (term,))),
-                Node("r_bad", 0, 0, True, RouteNode("route", (bad_rule,))),
+                Node("r_bad", 0, 0, True, RouteNode("route", (bad_rule,), match_mode="exclusive")),
             ),
             (
                 Edge("e0", "src", "out", "s_lex", "in", "data"),
@@ -1133,10 +1192,10 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
             (
                 Node("src", 0, 0, True, SRC),
                 Node("s1", 0, 0, True, SortNode("sort", "single", (term,))),
-                Node("r1", 0, 0, True, RouteNode("route", (rank_rule,))),
+                Node("r1", 0, 0, True, RouteNode("route", (rank_rule,), match_mode="exclusive")),
                 Node("set1", 0, 0, True, SetNode("set", op)),
                 Node("t1", 0, 0, True, TakeNode("take", 2)),
-                Node("r_after", 0, 0, True, RouteNode("route", (rank_rule,))),
+                Node("r_after", 0, 0, True, RouteNode("route", (rank_rule,), match_mode="exclusive")),
             ),
             (
                 Edge("e0", "src", "out", "s1", "in", "data"),
@@ -1159,10 +1218,10 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
             (
                 Node("src", 0, 0, True, SRC),
                 Node("s1", 0, 0, True, SortNode("sort", "single", (term,))),
-                Node("r1", 0, 0, True, RouteNode("route", (rank_rule,))),
+                Node("r1", 0, 0, True, RouteNode("route", (rank_rule,), match_mode="exclusive")),
                 Node("set1", 0, 0, True, SetNode("set", op)),
                 Node("s2", 0, 0, True, SortNode("sort", "single", (term,))),
-                Node("r_after", 0, 0, True, RouteNode("route", (rank_rule, score_rule))),
+                Node("r_after", 0, 0, True, RouteNode("route", (rank_rule, score_rule), match_mode="exclusive")),
             ),
             (
                 Edge("e0", "src", "out", "s1", "in", "data"),
@@ -1197,7 +1256,9 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
         )
 
     # 1. 至少 10% 在至少 20% 之前：确定遮蔽，定位被遮蔽规则并指向先前规则
-    shadowed_cfg = RouteNode("route", (ge_rule("r10", "至少10%", 10.0), ge_rule("r20", "至少20%", 20.0)))
+    shadowed_cfg = RouteNode(
+        "route", (ge_rule("r10", "至少10%", 10.0), ge_rule("r20", "至少20%", 20.0)), match_mode="exclusive"
+    )
     g_shadowed = Graph(
         (Node("p", 0, 0, True, POS), Node("rt", 0, 0, True, shadowed_cfg)),
         (Edge("e1", "p", "out", "rt", "in", "data"),),
@@ -1211,7 +1272,9 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
     assert diagnose_route_rules("rt", replace(shadowed_cfg, match_mode="independent")) == ()
 
     # 调序为 至少20% 在 至少10% 之前后，遮蔽警告立即消失
-    reordered_cfg = RouteNode("route", (ge_rule("r20", "至少20%", 20.0), ge_rule("r10", "至少10%", 10.0)))
+    reordered_cfg = RouteNode(
+        "route", (ge_rule("r20", "至少20%", 20.0), ge_rule("r10", "至少10%", 10.0)), match_mode="exclusive"
+    )
     assert diagnose_route_rules("rt", reordered_cfg) == ()
 
     # 2. 重复规则：FormulaCondition 与等价 CompareCondition 也能识别重复
@@ -1233,6 +1296,7 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     dup_warnings = diagnose_route_rules("rt", dup_cfg)
     assert len(dup_warnings) == 1
@@ -1266,6 +1330,7 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
                     ),
                 ),
             ),
+            match_mode="exclusive",
         )
         ws = diagnose_route_rules("rt", cfg)
         assert len(ws) == 1 and ws[0].kind == "contradiction" and ws[0].port_id == f"c{idx}"
@@ -1290,6 +1355,7 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
                     ),
                 ),
             ),
+            match_mode="exclusive",
         )
         assert diagnose_route_rules("rt", cfg) == ()
 
@@ -1312,6 +1378,7 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     cw = diagnose_route_rules("rt", compound_shadow)
     assert len(cw) == 1 and (cw[0].kind, cw[0].port_id, cw[0].related_port_id) == ("shadowed", "r2", "r1")
@@ -1335,6 +1402,7 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     rw = diagnose_route_rules("rt", rank_shadow)
     assert len(rw) == 1 and (rw[0].kind, rw[0].port_id, rw[0].related_port_id) == ("shadowed", "rk5", "rk10")
@@ -1371,6 +1439,7 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     assert diagnose_route_rules("rt", diff_param_shadow) == ()
 
@@ -1390,6 +1459,7 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     assert diagnose_route_rules("rt", diff_param_contra) == ()
 
@@ -1412,6 +1482,7 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     assert diagnose_route_rules("rt", diff_input) == ()
 
@@ -1434,6 +1505,7 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     assert diagnose_route_rules("rt", diff_output) == ()
 
@@ -1457,6 +1529,7 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     assert diagnose_route_rules("rt", factor_vs_factor) == ()
 
@@ -1479,6 +1552,7 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     assert diagnose_route_rules("rt", strict_before_inclusive) == ()
 
@@ -1505,5 +1579,6 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     assert diagnose_route_rules("rt", extra_conjunct_earlier) == ()

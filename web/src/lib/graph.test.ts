@@ -54,6 +54,7 @@ const route = (
   show_incomputable = false,
 ): NodeConfig => ({
   kind: "route",
+  match_mode: "exclusive",
   show_other: true,
   show_incomputable,
   rules: [{ port_id, name, condition: { kind: "group", combine, items }, custom_name: false }],
@@ -122,7 +123,7 @@ describe("图本地校验", () => {
   });
 
   it("条件分流声明规则、兜底与不可计算出口并校验规则端口与名称唯一性", () => {
-    const def = defaultConfig("route");
+    const def = defaultConfig("route", "exclusive");
     expect(nodePorts(def).map((p) => [p.port_id, p.label, p.direction])).toEqual([
       ["in", "输入", "in"],
       ["rule-1", "满足", "out"],
@@ -130,7 +131,7 @@ describe("图本地校验", () => {
       ["incomputable", "不可计算", "out"],
     ]);
     const g = chain();
-    g.nodes[2] = node("flt", { kind: "route", show_other: true, show_incomputable: false, rules: [] });
+    g.nodes[2] = node("flt", { kind: "route", match_mode: "exclusive", show_other: true, show_incomputable: false, rules: [] });
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "rules" }));
     g.nodes[2] = node("flt", route([{ kind: "compare", left: scalarOperand("rank"), comparison: { operator: "le", threshold: constantOperand(3), upper: null } }], "all", "other", "冲突"));
     expect(validate(g)).toContainEqual(expect.objectContaining({ node_id: "flt", field: "ports" }));
@@ -478,7 +479,7 @@ it("autoLayoutGraph 按拓扑数据流分层排列节点并对齐 8px 网格", (
   const messy: Graph = {
     nodes: [
       { ...node("buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig), x: 10, y: 300 },
-      { ...node("flt", defaultConfig("route")), x: 500, y: 15 },
+      { ...node("flt", defaultConfig("route", "exclusive")), x: 500, y: 15 },
       { ...node("src1", { kind: "source", plugin_id: "g", strategy_id: "s1" }), x: 400, y: 200 },
       { ...node("src2", { kind: "source", plugin_id: "g", strategy_id: "s2" }), x: 400, y: 50 },
       { ...node("join", defaultConfig("set")), x: 120, y: 100 },
@@ -514,23 +515,23 @@ it("autoLayoutGraph 将多分支与独立流程分块平直排布，不把短链
       { ...node("buy-trg", defaultConfig("trigger")), x: 0, y: 0 },
       { ...node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }), x: 100, y: 0 },
       // 分支 A（5 步长链）
-      { ...node("a1", defaultConfig("route")), x: 200, y: 0 },
+      { ...node("a1", defaultConfig("route", "exclusive")), x: 200, y: 0 },
       { ...node("a2", defaultConfig("sort")), x: 300, y: 0 },
       { ...node("a3", defaultConfig("take")), x: 400, y: 0 },
-      { ...node("a4", defaultConfig("route")), x: 500, y: 0 },
+      { ...node("a4", defaultConfig("route", "exclusive")), x: 500, y: 0 },
       { ...node("buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig), x: 600, y: 0 },
       // 分支 B（短 2 步变体）
       { ...node("b1", defaultConfig("sort")), x: 200, y: 120 },
       { ...node("b2", defaultConfig("take")), x: 300, y: 120 },
       // 分支 C（长 4 步变体，不应在分支 B 结束后被顶到上一行）
-      { ...node("c1", defaultConfig("route")), x: 200, y: 240 },
+      { ...node("c1", defaultConfig("route", "exclusive")), x: 200, y: 240 },
       { ...node("c2", defaultConfig("sort")), x: 300, y: 240 },
       { ...node("c3", defaultConfig("take")), x: 400, y: 240 },
-      { ...node("c4", defaultConfig("route")), x: 500, y: 240 },
+      { ...node("c4", defaultConfig("route", "exclusive")), x: 500, y: 240 },
       // 独立卖出流程（短链）
       { ...node("sell-trg", defaultConfig("trigger")), x: 0, y: 400 },
       { ...node("pos", { kind: "positions", unit_ids: ["u1"] }), x: 100, y: 400 },
-      { ...node("s1", defaultConfig("route")), x: 200, y: 400 },
+      { ...node("s1", defaultConfig("route", "exclusive")), x: 200, y: 400 },
       { ...node("sell", defaultConfig("sell")), x: 300, y: 400 },
     ],
     edges: [
@@ -577,7 +578,7 @@ it("extractRunBranches 按数据边拆分多分支并优先排列买卖终点链
     node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
     node("var-sort", defaultConfig("sort")),
     node("var-take", defaultConfig("take")),
-    node("main-flt", defaultConfig("route")),
+    node("main-flt", defaultConfig("route", "exclusive")),
     node("main-buy", { ...defaultConfig("buy"), unit_id: "u1" } as NodeConfig),
   ];
   const edges = [
@@ -632,11 +633,12 @@ it("支持同一分流节点的多出口连入同一集合运算（并集/交集
       node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
       node("r1", {
         kind: "route",
+        match_mode: "exclusive",
         rules: [rule("tier-20", "高档", 20), rule("tier-10", "中档", 10)],
         show_other: true,
         show_incomputable: true,
       }),
-      node("r2", { kind: "route", rules: [rule("sub-1", "子档", 30)], show_other: true, show_incomputable: false }),
+      node("r2", { kind: "route", match_mode: "exclusive", rules: [rule("sub-1", "子档", 30)], show_other: true, show_incomputable: false }),
       node("u", { kind: "set", operation: "union" }),
       node("inter", { kind: "set", operation: "intersection" }),
       node("diff", { kind: "set", operation: "difference" }),
@@ -948,4 +950,3 @@ describe("统一数值操作数本地校验与能力推导 (#249)", () => {
     expect(unavailableScalarsLabel(["rank", "score"])).toBe("排序名次、排序得分");
   });
 });
-

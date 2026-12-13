@@ -457,6 +457,7 @@ def test_multiple_downstream_consumers_of_same_port_do_not_increase_external_req
                             ),
                         ),
                     ),
+                    match_mode="exclusive",
                 ),
             ),
         ]

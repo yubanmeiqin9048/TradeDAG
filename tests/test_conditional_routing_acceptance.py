@@ -215,6 +215,7 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(tmp_
                     "tiers",
                     {
                         "kind": "route",
+                        "match_mode": "exclusive",
                         "show_incomputable": False,
                         "rules": [
                             _route_rule(
@@ -327,6 +328,7 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(tmp_
                     "tiers",
                     {
                         "kind": "route",
+                        "match_mode": "exclusive",
                         "show_incomputable": False,
                         "rules": [
                             _route_rule(
@@ -464,6 +466,7 @@ def test_short_circuit_high_priority_unknown_and_public_market_failure_isolation
             "rt_kleene",
             {
                 "kind": "route",
+                "match_mode": "exclusive",
                 "show_incomputable": True,
                 "rules": [
                     # 规则 1：MA5>=0 AND 现价==99
@@ -509,6 +512,7 @@ def test_short_circuit_high_priority_unknown_and_public_market_failure_isolation
             "rt_stop",
             {
                 "kind": "route",
+                "match_mode": "exclusive",
                 "show_incomputable": True,
                 "rules": [
                     # 规则 1：多输出 AND（短均>=0 AND 现>=10），对 000001/000002 均为 UNKNOWN AND TRUE => UNKNOWN
@@ -618,6 +622,7 @@ def test_short_circuit_high_priority_unknown_and_public_market_failure_isolation
                     "rt_pub",
                     {
                         "kind": "route",
+                        "match_mode": "exclusive",
                         "show_incomputable": True,
                         "rules": [
                             _route_rule(
@@ -737,7 +742,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
                 "nodes": [
                     node("e", {"kind": "trigger", "name": "e"}),
                     node("s", source("auction_long")),
-                    node("rt", {"kind": "route", "rules": [rank_rule]}),
+                    node("rt", {"kind": "route", "match_mode": "exclusive", "rules": [rank_rule]}),
                 ],
                 "edges": [edge("e", "s", "start"), edge("s", "rt", "data")],
             },
@@ -776,6 +781,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
                         "rt",
                         {
                             "kind": "route",
+                            "match_mode": "exclusive",
                             "show_incomputable": True,
                             "rules": [
                                 _route_rule("r1", "ma60", [_compare_item(_formula_op(ma60_use, "值"), "gt", _const(0))])
@@ -829,6 +835,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
                     "rt_main",
                     {
                         "kind": "route",
+                        "match_mode": "exclusive",
                         "show_incomputable": True,
                         "rules": [
                             _route_rule(
@@ -844,6 +851,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
                     "rt_normal_002",
                     {
                         "kind": "route",
+                        "match_mode": "exclusive",
                         "rules": [
                             _route_rule(
                                 "n_002",
@@ -857,6 +865,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
                     "rt_alt",
                     {
                         "kind": "route",
+                        "match_mode": "exclusive",
                         "show_incomputable": True,
                         "rules": [
                             _route_rule(
@@ -869,6 +878,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
                     "rt_const",
                     {
                         "kind": "route",
+                        "match_mode": "exclusive",
                         "rules": [
                             _route_rule(
                                 "c_ok", "纯常量", [_compare_item(_formula_op(const_use, "值"), "ge", _const(1))]

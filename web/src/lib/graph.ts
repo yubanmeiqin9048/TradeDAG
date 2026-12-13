@@ -160,7 +160,9 @@ export const ENTRY_DURATIONS = [
   { key: "plan_seconds", label: "计划有效期", hint: "从计划生成起算，输入或轮次较早到期时提前截止" },
 ] as const;
 
-export function defaultConfig(kind: NodeKind): NodeConfig {
+export function defaultConfig(
+  ...[kind, mode]: [Exclude<NodeKind, "route">] | ["route", S["RouteNode-Input"]["match_mode"]]
+): NodeConfig {
   switch (kind) {
     case "trigger":
       return { kind, name: "手动入口", schedule: {mode:"manual"}, run_seconds: 300, result_seconds: 60, plan_seconds: 60 };
@@ -171,7 +173,7 @@ export function defaultConfig(kind: NodeKind): NodeConfig {
     case "route":
       return {
         kind,
-        match_mode: "exclusive",
+        match_mode: mode,
         rules: [defaultRouteRule()],
         show_other: true,
         show_incomputable: false,

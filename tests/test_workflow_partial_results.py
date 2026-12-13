@@ -344,6 +344,7 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     members = tuple(_member(s) for s in ((BAD, SEC) if missing_first else (SEC, BAD)))
 
@@ -512,6 +513,7 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
                 ),
             ),
         ),
+        match_mode="exclusive",
         show_incomputable=True,
     )
     route_held = RouteNode(
@@ -525,6 +527,7 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
                 ),
             ),
         ),
+        match_mode="exclusive",
         show_incomputable=False,
     )
     sort_ma60 = SortNode("sort", "single", (SortTerm(ma60_use, "descending", 1),))
@@ -629,6 +632,7 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
                 ),
             ),
         ),
+        match_mode="exclusive",
         show_incomputable=True,
     )
     route_normal = RouteNode(
@@ -642,6 +646,7 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     route_const = RouteNode(
         "route",
@@ -654,6 +659,7 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     # 混合并集：正常路径（p0）与 不可计算->纯常量（p0, p1, p2）合并到卖出节点。
     graph = Graph(
@@ -718,6 +724,7 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
                     ),
                 ),
             ),
+            match_mode="exclusive",
             show_incomputable=True,
         )
         route_alt = RouteNode(
@@ -731,6 +738,7 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
                     ),
                 ),
             ),
+            match_mode="exclusive",
         )
         graph = Graph(
             (
@@ -803,6 +811,7 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
                 ),
             ),
         ),
+        match_mode="exclusive",
         show_incomputable=True,
     )
     route_alt = RouteNode(
@@ -816,6 +825,7 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     graph = Graph(
         (
@@ -903,6 +913,7 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     r2 = RouteNode(
         "route",
@@ -915,6 +926,7 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
                 ),
             ),
         ),
+        match_mode="exclusive",
         show_incomputable=True,
     )
     r3 = RouteNode(
@@ -928,6 +940,7 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     graph = Graph(
         (
@@ -1001,6 +1014,7 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
                 ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(0))}, "all"),)),
             ),
         ),
+        match_mode="exclusive",
     )
     buy_rule = TradeRule(1, Pricing("previous_close"))
     graph = Graph(
@@ -1083,6 +1097,7 @@ def test_difference_subtrahend_unknown_keeps_minuend_metadata_and_never_emits_tr
                 ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(0))}, "all"),)),
             ),
         ),
+        match_mode="exclusive",
     )
     sell_rule = TradeRule(1, Pricing("previous_close"))
     graph = Graph(
@@ -1184,6 +1199,7 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
                 ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(10))}, "all"),)),
             ),
         ),
+        match_mode="exclusive",
     )
     if independent:
         r1 = replace(r1, match_mode="independent")
@@ -1197,6 +1213,7 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
                 ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(50))}, "all"),)),
             ),
         ),
+        match_mode="exclusive",
     )
     r_empty = RouteNode(
         "route",
@@ -1207,6 +1224,7 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
                 ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(0))}, "all"),)),
             ),
         ),
+        match_mode="exclusive",
     )
     buy_rule = TradeRule(1, Pricing("previous_close"))
     graph = Graph(
@@ -1315,6 +1333,7 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     r_mid = RouteNode(
         "route",
@@ -1327,6 +1346,7 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     sell_rule = TradeRule(1, Pricing("previous_close"))
     graph = Graph(
@@ -1424,6 +1444,7 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
                 ),
             ),
         ),
+        match_mode="exclusive",
         show_incomputable=True,
     )
     r_held = RouteNode(
@@ -1437,6 +1458,7 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     r_const = RouteNode(
         "route",
@@ -1449,6 +1471,7 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     graph = Graph(
         (

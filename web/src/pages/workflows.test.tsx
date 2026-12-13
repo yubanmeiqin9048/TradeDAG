@@ -75,6 +75,7 @@ const FILTER_NODE: GraphNode = {
   enabled: true,
   config: {
     kind: "route",
+    match_mode: "exclusive",
     show_other: true,
     rules: [
       {
@@ -1412,6 +1413,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     enabled: true,
     config: {
       kind: "route",
+      match_mode: "exclusive",
       show_other: true,
       rules: [
         {
@@ -1878,6 +1880,7 @@ it("跨因子比较成员明细展示两侧实测值（含双均线与动态区�
     enabled: true,
     config: {
       kind: "route",
+      match_mode: "exclusive",
       show_other: true,
       show_incomputable: true,
       rules: [
@@ -2029,6 +2032,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     enabled: true,
     config: {
       kind: "route",
+      match_mode: "exclusive",
       show_other: true,
       show_incomputable: false,
       rules: [
@@ -2085,6 +2089,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     enabled: true,
     config: {
       kind: "route",
+      match_mode: "exclusive",
       show_other: true,
       show_incomputable: false,
       rules: [
@@ -2354,7 +2359,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
   };
   const origRouteConfig: Extract<GraphNode["config"], { kind: "route" }> = {
     kind: "route",
-    match_mode: independent ? "independent" : undefined,
+    match_mode: independent ? "independent" : "exclusive",
     show_other: true,
     show_incomputable: true,
     rules: [

@@ -16705,6 +16705,15 @@
             "title": "Rules",
             "description": "普通规则，至少一条，顺序仅在互斥匹配时决定优先级"
           },
+          "match_mode": {
+            "type": "string",
+            "enum": [
+              "exclusive",
+              "independent"
+            ],
+            "title": "Match Mode",
+            "description": "必须指定匹配模式，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"
+          },
           "show_other": {
             "type": "boolean",
             "title": "Show Other",
@@ -16716,22 +16725,14 @@
             "title": "Show Incomputable",
             "description": "是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏",
             "default": false
-          },
-          "match_mode": {
-            "type": "string",
-            "enum": [
-              "exclusive",
-              "independent"
-            ],
-            "title": "Match Mode",
-            "description": "缺省为 exclusive，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "kind",
-          "rules"
+          "rules",
+          "match_mode"
         ],
         "title": "RouteNode",
         "description": "逐成员按互斥或独立模式判断普通规则，全部明确不满足才进入固定兜底出口「其他」。\n保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。"
@@ -16751,6 +16752,15 @@
             "title": "Rules",
             "description": "普通规则，至少一条，顺序仅在互斥匹配时决定优先级"
           },
+          "match_mode": {
+            "type": "string",
+            "enum": [
+              "exclusive",
+              "independent"
+            ],
+            "title": "Match Mode",
+            "description": "必须指定匹配模式，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"
+          },
           "show_other": {
             "type": "boolean",
             "title": "Show Other",
@@ -16762,22 +16772,14 @@
             "title": "Show Incomputable",
             "description": "是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏",
             "default": false
-          },
-          "match_mode": {
-            "type": "string",
-            "enum": [
-              "exclusive",
-              "independent"
-            ],
-            "title": "Match Mode",
-            "description": "缺省为 exclusive，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "kind",
-          "rules"
+          "rules",
+          "match_mode"
         ],
         "title": "RouteNode",
         "description": "逐成员按互斥或独立模式判断普通规则，全部明确不满足才进入固定兜底出口「其他」。\n保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。"

@@ -476,6 +476,7 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
                         ),
                     ),
                 ),
+                match_mode="exclusive",
             ),
         )
         flt_good = Node(
@@ -494,6 +495,7 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
                         ),
                     ),
                 ),
+                match_mode="exclusive",
             ),
         )
         graph = Graph(

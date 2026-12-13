@@ -196,6 +196,7 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
                     ),
                 ),
             ),
+            match_mode="exclusive",
         ),
         BuyNode("buy", "unit", TradeRule(0, Pricing("ask", rank=1))),
     ]

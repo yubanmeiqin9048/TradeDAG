@@ -22,6 +22,7 @@ const routeCfg = (
   show_incomputable = false,
 ): NodeConfig => ({
   kind: "route",
+  match_mode: "exclusive",
   show_other: true,
   show_incomputable,
   rules: [{ port_id: "rule-1", name, condition: { kind: "group", combine, items }, custom_name: false }],
@@ -48,6 +49,7 @@ it("一个条件内各输出分别设置阈值和范围，保留参数及组合�
   fireEvent.change(screen.getByLabelText("DEA 阈值"), { target: { value: "5" } });
   expect(saved!).toMatchObject({
     kind: "route",
+    match_mode: "exclusive",
     rules: [{
       port_id: "rule-1", custom_name: false, condition: {
         kind: "group", combine: "any", items: [{
@@ -413,6 +415,7 @@ it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于�
   // 验证嵌套结构与独立组合方式
   expect(saved!).toMatchObject({
     kind: "route",
+    match_mode: "exclusive",
     rules: [
       {
         port_id: "rule-1",
@@ -507,6 +510,7 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
   let saved: NodeConfig;
   const initial: NodeConfig = {
     kind: "route",
+    match_mode: "exclusive",
     show_other: true,
     show_incomputable: false,
     rules: [
@@ -663,6 +667,7 @@ it("统一数值操作数面板支持两侧独立选同公式不同参数、套�
 
     expect(saved!).toMatchObject({
       kind: "route",
+      match_mode: "exclusive",
       rules: [
         {
           port_id: "rule-1",
@@ -760,6 +765,7 @@ it("按上游能力门控排序名次与得分选项，改线丢失能力时在�
   // 2. 多规则节点：规则 1 用公式，规则 2 引用 rank <= 2 与 score >= 60；改线丢失能力后无需切规则或展开即告警
   const multiRule: NodeConfig = {
     kind: "route",
+    match_mode: "exclusive",
     show_other: true,
     show_incomputable: false,
     rules: [
@@ -876,6 +882,7 @@ test("RouteForm 对确定遮蔽、重复与区间矛盾在对应规则上展示�
     <Editor
       initial={{
         kind: "route",
+        match_mode: "exclusive",
         show_other: true,
         show_incomputable: false,
         rules: [makeGeRule("r10", "至少10%", 5, 10), makeGeRule("r20", "至少20%", 5, 20)],
@@ -897,6 +904,7 @@ test("RouteForm 对确定遮蔽、重复与区间矛盾在对应规则上展示�
     <Editor
       initial={{
         kind: "route",
+        match_mode: "exclusive",
         show_other: true,
         show_incomputable: false,
         rules: [
@@ -936,6 +944,7 @@ test("RouteForm 对确定遮蔽、重复与区间矛盾在对应规则上展示�
     <Editor
       initial={{
         kind: "route",
+        match_mode: "exclusive",
         show_other: true,
         show_incomputable: false,
         rules: [makeGeRule("r5", "MA5", 5, 10), makeGeRule("r20", "MA20", 20, 20)],

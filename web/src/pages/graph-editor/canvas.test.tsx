@@ -284,6 +284,7 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
         enabled: true,
         config: {
           kind: "route",
+          match_mode: "exclusive",
           show_other: true,
           show_incomputable: false,
           rules: [
@@ -388,6 +389,7 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
         ...twoRulesGraph.nodes[0]!,
         config: {
           kind: "route",
+          match_mode: "exclusive",
           show_other: true,
           show_incomputable: false,
           rules: [
@@ -494,6 +496,7 @@ it("同一分流多个出口接入同一集合运算渲染独立曲线、支持�
         enabled: true,
         config: {
           kind: "route",
+          match_mode: "exclusive",
           show_other: true,
           show_incomputable: false,
           rules: [
@@ -578,6 +581,7 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
         enabled: true,
         config: {
           kind: "route",
+          match_mode: "exclusive",
           show_other: true,
           show_incomputable: false,
           rules: [
@@ -621,6 +625,7 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
         enabled: true,
         config: {
           kind: "route",
+          match_mode: "exclusive",
           show_other: true,
           show_incomputable: false,
           rules: [
@@ -755,6 +760,7 @@ it("普通节点与单规则条件分流共享统一高度与主端口基线，�
         enabled: true,
         config: {
           kind: "route",
+          match_mode: "exclusive",
           show_other: false,
           show_incomputable: false,
           rules: [

@@ -128,7 +128,9 @@ def _conditions(
     member = Member(inputs.subject, (), {}, (), None, None, None, None)
     results: list[bool] = []
     for cond in conditions:
-        config = RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup("all", (cond,))),))
+        config = RouteNode(
+            "route", (RouteRule("rule-1", "满足", ConditionGroup("all", (cond,))),), match_mode="exclusive"
+        )
         routed = calculate_route(
             service,
             "route",
@@ -455,6 +457,7 @@ def test_board_workflow_filter_returns_checks_without_storing_outputs():
     config = RouteNode(
         "route",
         (RouteRule("rule-1", "满足", ConditionGroup("all", (FormulaCondition(snapshot.use, {}, "all"),))),),
+        match_mode="exclusive",
     )
     cache = RoundCache()
     for _ in range(2):
@@ -541,6 +544,7 @@ def test_workflow_collects_selected_name_or_capital_dependencies(key, output, fi
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     evidence = Evidence(NOW + timedelta(minutes=1))
     routed = calculate_route(

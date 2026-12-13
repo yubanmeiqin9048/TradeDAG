@@ -128,6 +128,7 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
             "flt_hit",
             {
                 "kind": "route",
+                "match_mode": "exclusive",
                 "rules": [
                     {
                         "port_id": "rule-1",
@@ -154,6 +155,7 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
             "flt_zero",
             {
                 "kind": "route",
+                "match_mode": "exclusive",
                 "rules": [
                     {
                         "port_id": "rule-1",
@@ -316,6 +318,7 @@ def test_member_trace_and_historical_route_revision_preserved_after_reopen(tmp_p
             "route_main",
             {
                 "kind": "route",
+                "match_mode": "exclusive",
                 "show_incomputable": True,
                 "rules": [
                     cmp_rule("r_high", "高价档", price_use, "价", 16),
@@ -329,6 +332,7 @@ def test_member_trace_and_historical_route_revision_preserved_after_reopen(tmp_p
             "route_alt",
             {
                 "kind": "route",
+                "match_mode": "exclusive",
                 "rules": [cmp_rule("alt_ok", "替代放行", price_use, "价", 10)],
             },
         )
@@ -362,6 +366,7 @@ def test_member_trace_and_historical_route_revision_preserved_after_reopen(tmp_p
             "route_main",
             {
                 "kind": "route",
+                "match_mode": "exclusive",
                 "show_incomputable": True,
                 "rules": [
                     cmp_rule("r_mid", "改名中档", price_use, "价", 13),

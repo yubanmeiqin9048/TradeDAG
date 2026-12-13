@@ -952,6 +952,7 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
         def route_cfg(use, op: str, threshold: float, *, show_incomputable: bool = False):
             return {
                 "kind": "route",
+                "match_mode": "exclusive",
                 "rules": [
                     {
                         "port_id": "rule-1",
@@ -1059,6 +1060,7 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
                         "r_multi_any",
                         {
                             "kind": "route",
+                            "match_mode": "exclusive",
                             "rules": [
                                 {
                                     "port_id": "rule-1",
@@ -1111,6 +1113,7 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path) -> None:
                         "r_multi_all",
                         {
                             "kind": "route",
+                            "match_mode": "exclusive",
                             "rules": [
                                 {
                                     "port_id": "rule-1",
@@ -1323,6 +1326,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
                     "r1",
                     {
                         "kind": "route",
+                        "match_mode": "exclusive",
                         "rules": [
                             {
                                 "port_id": "rule-a",
@@ -1344,6 +1348,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
                     "r_nested",
                     {
                         "kind": "route",
+                        "match_mode": "exclusive",
                         "rules": [
                             {
                                 "port_id": "nested-zero",
@@ -1358,6 +1363,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
                     "r_empty",
                     {
                         "kind": "route",
+                        "match_mode": "exclusive",
                         "rules": [
                             {
                                 "port_id": "empty-hit",
@@ -1372,6 +1378,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
                     "r_const",
                     {
                         "kind": "route",
+                        "match_mode": "exclusive",
                         "rules": [
                             {
                                 "port_id": "const-pass",
@@ -1386,6 +1393,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(tmp_path:
                     "r_pos",
                     {
                         "kind": "route",
+                        "match_mode": "exclusive",
                         "rules": [
                             {
                                 "port_id": "held-ok",
@@ -1626,6 +1634,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                         "rt",
                         {
                             "kind": "route",
+                            "match_mode": "exclusive",
                             "rules": [
                                 {
                                     "port_id": "r1",
@@ -1658,6 +1667,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                         "rt",
                         {
                             "kind": "route",
+                            "match_mode": "exclusive",
                             "rules": [
                                 {
                                     "port_id": "r1",
@@ -1691,6 +1701,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                         "r1",
                         {
                             "kind": "route",
+                            "match_mode": "exclusive",
                             "rules": [
                                 {"port_id": "r_odd", "name": "奇档", "condition": odd_ranks_group, "custom_name": True}
                             ],
@@ -1701,6 +1712,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                         "rt",
                         {
                             "kind": "route",
+                            "match_mode": "exclusive",
                             "rules": [
                                 {
                                     "port_id": "r_bad",
@@ -1744,6 +1756,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                     "r_odd",
                     {
                         "kind": "route",
+                        "match_mode": "exclusive",
                         "rules": [
                             {"port_id": "odd", "name": "一三五档", "condition": odd_ranks_group, "custom_name": True}
                         ],
@@ -1754,6 +1767,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                     "r_rank2",
                     {
                         "kind": "route",
+                        "match_mode": "exclusive",
                         "rules": [
                             {
                                 "port_id": "top2",
@@ -1924,7 +1938,7 @@ def test_validate_returns_non_blocking_rule_warnings_and_allows_saving(tmp_path:
                 "nodes": [
                     node("entry", {"kind": "trigger", "name": "手动"}),
                     node("src", source("auction_long")),
-                    node("rt", {"kind": "route", "rules": rules}),
+                    node("rt", {"kind": "route", "match_mode": "exclusive", "rules": rules}),
                 ],
                 "edges": [
                     edge("entry", "src", "start"),

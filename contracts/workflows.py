@@ -264,6 +264,10 @@ class RouteNode:
 
     kind: Literal["route"]
     rules: Annotated[tuple[RouteRule, ...], Field(description="普通规则，至少一条，顺序仅在互斥匹配时决定优先级")]
+    match_mode: Annotated[
+        Literal["exclusive", "independent"],
+        Field(description="必须指定匹配模式，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"),
+    ]
     show_other: Annotated[
         bool,
         Field(description="是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏"),
@@ -272,10 +276,6 @@ class RouteNode:
         bool,
         Field(description="是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏"),
     ] = False
-    match_mode: Annotated[
-        Literal["exclusive", "independent"],
-        Field(description="缺省为 exclusive，互斥匹配遇首个命中或不可计算即停止，独立匹配分别判断所有规则"),
-    ] = field(default_factory=lambda: "exclusive")
 
 
 @with_config(ConfigDict(extra="forbid"))

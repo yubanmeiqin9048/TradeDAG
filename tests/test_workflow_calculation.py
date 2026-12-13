@@ -149,7 +149,9 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
 
 
 def _route_config(*conditions, combine: Literal["all", "any"] = "all") -> RouteNode:
-    return RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup(combine, conditions)),))
+    return RouteNode(
+        "route", (RouteRule("rule-1", "满足", ConditionGroup(combine, conditions)),), match_mode="exclusive"
+    )
 
 
 def _filters():
@@ -857,6 +859,7 @@ def test_kleene_three_valued_logic_for_groups_and_multi_output(
                     ),
                 ),
             ),
+            match_mode="exclusive",
         )
     else:
         formulas.save_formula(
@@ -892,6 +895,7 @@ def test_kleene_three_valued_logic_for_groups_and_multi_output(
                     ),
                 ),
             ),
+            match_mode="exclusive",
         )
 
     sources.candidates.side_effect = None
@@ -983,7 +987,7 @@ def test_nested_groups_and_independent_multi_output_combine_roundtrip(workflow_s
             ),
         ),
     )
-    config = RouteNode("route", (RouteRule("rule-1", "嵌套命中", nested),))
+    config = RouteNode("route", (RouteRule("rule-1", "嵌套命中", nested),), match_mode="exclusive")
     graph = Graph(
         (_n("src", SourceNode("source", "niulai", "s")), _n("route", config)),
         (Edge("e0", "src", "out", "route", "in", "data"),),
@@ -1115,6 +1119,7 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     wid, rev = _ready(
         svc,
@@ -1172,6 +1177,7 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     wid_any, rev_any = _ready(
         svc,
@@ -1260,6 +1266,7 @@ def test_high_priority_unknown_stops_lower_rules_while_other_members_continue(wo
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     wid, rev = _ready(
         svc,
@@ -1337,6 +1344,7 @@ def test_multi_output_short_circuit_skips_expensive_second_output_fetch(workflow
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
@@ -1432,7 +1440,7 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
     g1 = Graph(
         (
             _n("pos", PositionsNode("positions", ("u1",))),
-            _n("route", RouteNode("route", (rule_20, rule_10), show_other=False)),
+            _n("route", RouteNode("route", (rule_20, rule_10), match_mode="exclusive", show_other=False)),
             _n("take_20", TakeNode("take", 5)),
             _n("take_10", TakeNode("take", 5)),
         ),
@@ -1467,7 +1475,7 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
         (
             reopened.graph.nodes[0],
             _n("pos", PositionsNode("positions", ("u1",))),
-            _n("route", RouteNode("route", (rule_10, rule_20), show_other=False)),
+            _n("route", RouteNode("route", (rule_10, rule_20), match_mode="exclusive", show_other=False)),
             _n("take_20", TakeNode("take", 5)),
             _n("take_10", TakeNode("take", 5)),
         ),
@@ -1488,7 +1496,7 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
         (
             reopened.graph.nodes[0],
             _n("pos", PositionsNode("positions", ("u1",))),
-            _n("route", RouteNode("route", (rule_20, rule_10), show_other=True)),
+            _n("route", RouteNode("route", (rule_20, rule_10), match_mode="exclusive", show_other=True)),
             _n("take_10", TakeNode("take", 5)),
         ),
         tuple(e for e in reopened.graph.edges if e.source_port_id != "tier-20"),
@@ -1563,6 +1571,7 @@ def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_s
                 ),
             ),
         ),
+        match_mode="exclusive",
         show_incomputable=True,
     )
     graph = Graph(
@@ -1692,7 +1701,12 @@ def test_between_inverted_runtime_bounds_and_missing_upper_bound(workflow_setup)
     g1 = Graph(
         (
             _n("src", SourceNode("source", "niulai", "s")),
-            _n("route", RouteNode("route", (RouteRule("r1", "倒挂区间", ConditionGroup("all", (inv_cond,))),))),
+            _n(
+                "route",
+                RouteNode(
+                    "route", (RouteRule("r1", "倒挂区间", ConditionGroup("all", (inv_cond,))),), match_mode="exclusive"
+                ),
+            ),
         ),
         (Edge("e0", "src", "out", "route", "in", "data"),),
     )
@@ -1712,6 +1726,7 @@ def test_between_inverted_runtime_bounds_and_missing_upper_bound(workflow_setup)
                 RouteNode(
                     "route",
                     (RouteRule("r1", "坏上限", ConditionGroup("all", (bad_upper_cond,))),),
+                    match_mode="exclusive",
                     show_incomputable=True,
                 ),
             ),
@@ -1770,6 +1785,7 @@ def test_invalid_operand_reference_or_compile_error_blocks_save_and_start(workfl
                             ),
                         ),
                     ),
+                    match_mode="exclusive",
                 ),
             ),
         ),
@@ -1806,6 +1822,7 @@ def test_invalid_operand_reference_or_compile_error_blocks_save_and_start(workfl
                             ),
                         ),
                     ),
+                    match_mode="exclusive",
                 ),
             ),
         ),
@@ -1869,6 +1886,7 @@ def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_
                 ),
             ),
         ),
+        match_mode="exclusive",
         show_incomputable=True,
     )
     route_const = RouteNode(
@@ -1880,6 +1898,7 @@ def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_
                 ConditionGroup("all", (CompareCondition(ConstantOperand(10), Comparison("gt", ConstantOperand(5))),)),
             ),
         ),
+        match_mode="exclusive",
     )
     route_held = RouteNode(
         "route",
@@ -1892,6 +1911,7 @@ def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     sell_rule = TradeRule(1, Pricing("previous_close"))
     graph = Graph(
@@ -2069,6 +2089,7 @@ def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_set
                 "r4", "末档", ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(9))),))
             ),
         ),
+        match_mode="exclusive",
         show_incomputable=True,
     )
     # 嵌套分流：接入 r1（1 个有效命中 + 1 个上游未知随带成员）与零命中出口 r3（0 个有效命中 -> 空输入）
@@ -2081,6 +2102,7 @@ def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_set
                 ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(25))),)),
             ),
         ),
+        match_mode="exclusive",
     )
     r_empty = RouteNode(
         "route",
@@ -2091,6 +2113,7 @@ def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_set
                 ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(1))),)),
             ),
         ),
+        match_mode="exclusive",
     )
     graph = Graph(
         (
@@ -2193,6 +2216,7 @@ def test_member_trace_distinguishes_position_units_and_records_union_and_blocked
                 ConditionGroup("all", (CompareCondition(held_op, Comparison("ge", ConstantOperand(5))),)),
             ),
         ),
+        match_mode="exclusive",
     )
     r_bad = RouteNode(
         "route",
@@ -2203,6 +2227,7 @@ def test_member_trace_distinguishes_position_units_and_records_union_and_blocked
                 ConditionGroup("all", (CompareCondition(bad_op, Comparison("gt", ConstantOperand(0))),)),
             ),
         ),
+        match_mode="exclusive",
         show_incomputable=True,
     )
     r_const = RouteNode(
@@ -2214,6 +2239,7 @@ def test_member_trace_distinguishes_position_units_and_records_union_and_blocked
                 ConditionGroup("all", (CompareCondition(ConstantOperand(2), Comparison("gt", ConstantOperand(1))),)),
             ),
         ),
+        match_mode="exclusive",
     )
     sell_rule = TradeRule(1, Pricing("previous_close"))
     graph = Graph(
@@ -2302,6 +2328,7 @@ def test_route_preserves_original_rank_and_score_take_uses_current_position_and_
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     route_rank2 = RouteNode(
         "route",
@@ -2312,6 +2339,7 @@ def test_route_preserves_original_rank_and_score_take_uses_current_position_and_
                 ConditionGroup("all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(2))),)),
             ),
         ),
+        match_mode="exclusive",
     )
     route_score30 = RouteNode(
         "route",
@@ -2324,6 +2352,7 @@ def test_route_preserves_original_rank_and_score_take_uses_current_position_and_
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     graph = Graph(
         (
@@ -2452,7 +2481,7 @@ def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_
         nodes = [
             _n("src", SourceNode("source", "niulai", "s")),
             _n("sort1", SortNode("sort", "single", (SortTerm(score_use, "descending", 1),))),
-            _n("route", RouteNode("route", rules)),
+            _n("route", RouteNode("route", rules, match_mode="exclusive")),
             _n("union", SetNode("set", "union")),
             _n("buy", BuyNode("buy", "u1", buy_rule)),
         ]
@@ -2568,6 +2597,7 @@ def test_sort_all_members_incomputable_blocks_downstream_route_take_and_buy(work
                 ConditionGroup("all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(2))),)),
             ),
         ),
+        match_mode="exclusive",
     )
     graph = Graph(
         (
@@ -2786,6 +2816,7 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     # r2：复核同一因子 ma 与同一持仓因子 ret
     r2 = RouteNode(
@@ -2803,6 +2834,7 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     # sort：按同一因子 combo_single.ma 排序
     sort_node = SortNode("sort", "single", (SortTerm(combo_single, "descending", 1.0),))
@@ -2946,6 +2978,7 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
                 ),
             ),
         ),
+        match_mode="exclusive",
     )
     graph = Graph(
         (_n("src", SourceNode("source", "niulai", "s")), _n("r1", r1)),

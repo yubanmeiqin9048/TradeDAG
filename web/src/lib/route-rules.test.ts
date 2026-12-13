@@ -42,6 +42,7 @@ type RouteConfig = Extract<NodeConfig, { kind: "route" }>;
 function tierConfig(): RouteConfig {
   return {
     kind: "route",
+    match_mode: "exclusive",
     show_other: true,
     show_incomputable: false,
     rules: [
@@ -217,7 +218,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
   });
 
   it("添加规则分配新 port_id 且命名不与现有规则重复", () => {
-    const cfg = defaultConfig("route") as RouteConfig;
+    const cfg = defaultConfig("route", "exclusive") as RouteConfig;
     const { config: next, portId } = addRouteRule(cfg, FORMULAS);
     expect(next.rules).toHaveLength(2);
     expect(next.rules[1]!.port_id).toBe(portId);
@@ -355,7 +356,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     });
 
     // 1. 至少 10% 在至少 20% 之前 -> 定位被遮蔽规则 r20，并指出先前规则 r10
-    const shadowed = diagnoseRouteRules([geRule("r10", "至少10%", 10), geRule("r20", "至少20%", 20)]);
+    const shadowed = diagnoseRouteRules([geRule("r10", "至少10%", 10), geRule("r20", "至少20%", 20)], "exclusive");
     expect(shadowed).toHaveLength(1);
     expect(shadowed[0]).toMatchObject({
       kind: "shadowed",
@@ -371,7 +372,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     expect(independent[0]!.message).not.toContain("不会命中");
 
     // 调序为 至少20% 在 至少10% 之前 -> 警告清空
-    expect(diagnoseRouteRules([geRule("r20", "至少20%", 20), geRule("r10", "至少10%", 10)])).toEqual([]);
+    expect(diagnoseRouteRules([geRule("r20", "至少20%", 20), geRule("r10", "至少10%", 10)], "exclusive")).toEqual([]);
 
     // 2. 重复规则（FormulaCondition 与等价 CompareCondition）
     const dup = diagnoseRouteRules([
@@ -392,7 +393,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
           ],
         },
       },
-    ]);
+    ], "exclusive");
     expect(dup).toHaveLength(1);
     expect(dup[0]).toMatchObject({ kind: "duplicate", port_id: "r2", related_port_id: "r1" });
 
@@ -419,7 +420,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
           ],
         },
       },
-    ]);
+    ], "exclusive");
     expect(contra).toHaveLength(1);
     expect(contra[0]).toMatchObject({ kind: "contradiction", port_id: "c1" });
 
@@ -458,7 +459,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
             ],
           },
         },
-      ]),
+      ], "exclusive"),
     ).toEqual([]);
 
     expect(
@@ -495,7 +496,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
             ],
           },
         },
-      ]),
+      ], "exclusive"),
     ).toEqual([]);
   });
 });

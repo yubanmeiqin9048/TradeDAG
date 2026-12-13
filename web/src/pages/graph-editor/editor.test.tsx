@@ -142,6 +142,7 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
           enabled: true,
           config: {
             kind: "route",
+            match_mode: "exclusive",
             show_other: true,
             show_incomputable: false,
             rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine: "all", items: [] }, custom_name: false }],
@@ -234,6 +235,7 @@ it("支持一键优化连线并可通过 Ctrl+Z 撤销恢复原拓扑", async ()
           enabled: true,
           config: {
             kind: "route",
+            match_mode: "exclusive",
             show_other: true,
             show_incomputable: false,
             rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine: "all", items: [cond(-10)] }, custom_name: false }],
@@ -246,6 +248,7 @@ it("支持一键优化连线并可通过 Ctrl+Z 撤销恢复原拓扑", async ()
           enabled: true,
           config: {
             kind: "route",
+            match_mode: "exclusive",
             show_other: true,
             show_incomputable: false,
             rules: [{ port_id: "rule-1", name: "满足", condition: { kind: "group", combine: "all", items: [cond(-10)] }, custom_name: false }],
@@ -451,13 +454,21 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   expect(within(addMenu).getByRole("menuitem", { name: "条件分流" })).toBeInTheDocument();
   expect(within(addMenu).queryByRole("menuitem", { name: "筛选" })).not.toBeInTheDocument();
 
-  // 点击添加条件分流节点，菜单自动收起，默认生成「满足」与「其他」两个输出端口
   fireEvent.click(within(addMenu).getByRole("menuitem", { name: "条件分流" }));
   expect(screen.queryByRole("menu", { name: "添加节点" })).not.toBeInTheDocument();
+  const dialog = screen.getByRole("dialog", { name: "选择匹配模式" });
+  expect(within(dialog).getByRole("button", { name: "互斥匹配" })).toBeInTheDocument();
+  expect(container.querySelectorAll("[data-canvas-node]")).toHaveLength(4);
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭弹窗" }));
+  expect(container.querySelectorAll("[data-canvas-node]")).toHaveLength(4);
+  fireEvent.click(screen.getByRole("button", { name: "添加节点" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "条件分流" }));
+  fireEvent.click(screen.getByRole("button", { name: "独立匹配" }));
   const routeNodeEl = [...container.querySelectorAll("[data-canvas-node]")].find(
     (el) => !["n-trg", "n-src", "n-take-hit", "n-take-other"].includes(el.getAttribute("data-canvas-node") ?? ""),
   ) as HTMLElement;
   const routeId = routeNodeEl.getAttribute("data-canvas-node")!;
+  expect(routeNodeEl).toHaveTextContent("独立匹配 · 1 路");
   const routeIn = container.querySelector(`[data-port-node='${routeId}'][data-port-id='in']`) as HTMLElement;
   const routeRule = container.querySelector(`[data-port-node='${routeId}'][data-port-id='rule-1']`) as HTMLElement;
   const routeOther = container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`) as HTMLElement;
@@ -501,6 +512,7 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
     </TooltipProvider>,
   );
   expect(reopened.container.querySelector(`[data-port-node='${routeId}'][data-port-id='rule-1']`)).toBeInTheDocument();
+  expect(reopened.container.querySelector(`[data-canvas-node='${routeId}']`)).toHaveTextContent("独立匹配 · 1 路");
   expect(reopened.container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`)).toBeInTheDocument();
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
 });
@@ -554,6 +566,7 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
           enabled: true,
           config: {
             kind: "route",
+            match_mode: "exclusive",
             show_other: true,
             show_incomputable: false,
             rules: [
@@ -781,6 +794,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
           enabled: true,
           config: {
             kind: "route",
+            match_mode: "exclusive",
             show_other: true,
             show_incomputable: false,
             rules: [
@@ -838,6 +852,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
           enabled: true,
           config: {
             kind: "route",
+            match_mode: "exclusive",
             show_other: true,
             show_incomputable: false,
             rules: [
@@ -953,6 +968,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
   expect(savedRevision?.graph.nodes.find((n) => n.node_id === "n-r1")?.config).toMatchObject({
     kind: "route",
+    match_mode: "exclusive",
     show_incomputable: true,
   });
   expect(savedRevision?.graph.edges).toEqual(
@@ -1077,6 +1093,7 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
           enabled: true,
           config: {
             kind: "route",
+            match_mode: "exclusive",
             show_other: true,
             show_incomputable: false,
             rules: [makeRule("tier-20", "高档", 20), makeRule("tier-10", "中档", 10)],
@@ -1089,6 +1106,7 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
           enabled: true,
           config: {
             kind: "route",
+            match_mode: "exclusive",
             show_other: true,
             show_incomputable: false,
             rules: [makeRule("sub-hit", "细分", 30)],
@@ -1253,6 +1271,7 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
           enabled: true,
           config: {
             kind: "route",
+            match_mode: "exclusive",
             show_other: true,
             show_incomputable: false,
             rules: [
@@ -1477,6 +1496,7 @@ test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警�
           enabled: true,
           config: {
             kind: "route",
+            match_mode: "exclusive",
             show_other: true,
             show_incomputable: false,
             rules: [makeRule("r10", "至少10%", 10), makeRule("r20", "至少20%", 20)],

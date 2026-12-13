@@ -28,7 +28,7 @@
 
 ## 条件分流
 
-`RouteNode.match_mode` 缺省为 `exclusive`，遇首个命中或不可计算即停止。`independent` 逐路判断，允许重复条件，取消跨规则遮蔽提示。每个命中出口分别保存成员，`member-trace` 可返回同一节点的多条 `hops`。按 `port_id` 区分实际去向，`matched_port_id` 表示该条分流记录的出口。独立匹配的 `stop_reason` 为空，`evaluations` 按原修订顺序保留所有规则的判断和原因。
+`RouteNode.match_mode` 必填，仅允许 `exclusive` 和 `independent`。`exclusive` 遇首个命中或不可计算即停止。`independent` 逐路判断，允许重复条件，取消跨规则遮蔽提示。每个命中出口分别保存成员，`member-trace` 可返回同一节点的多条 `hops`。按 `port_id` 区分实际去向，`matched_port_id` 表示该条分流记录的出口。独立匹配的 `stop_reason` 为空，`evaluations` 按原修订顺序保留所有规则的判断和原因。
 
 独立匹配下，普通出口的 `skipped-members` 只包含本路归属未知的成员。没有命中且仍有未知时，`other` 也保留未知。`incomputable` 对每个有不可计算规则的输入只交付一次。节点 `total` 对普通和兜底出口的确定成员去重，与 `skipped_total` 可能重叠。出口占比用各自的 `total` 除以节点 `input_total`，空输入不计算比例。
 

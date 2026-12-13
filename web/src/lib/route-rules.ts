@@ -29,8 +29,14 @@ import {
 export type RouteConfig = Extract<NodeConfig, { kind: "route" }>;
 export type RouteCondition = ConditionNode;
 
+export const ROUTE_MODES = [
+  { value: "exclusive", label: "互斥匹配", description: "从上到下逐路判断，首个满足或不可计算即停止，即使该出口未连接。" },
+  { value: "independent", label: "独立匹配", description: "逐路判断，同一成员可以命中多路。顺序只影响展示，某路不可计算不影响其他路。" },
+] as const;
+
 export function routeSummary(config: RouteConfig): string {
-  return `${config.match_mode === "independent" ? "独立匹配" : "互斥匹配"} · ${config.rules.length} 路`;
+  const mode = ROUTE_MODES.find((option) => option.value === config.match_mode)!;
+  return `${mode.label} · ${config.rules.length} 路`;
 }
 
 /** 同一条件分流节点内禁止普通规则使用的固定特殊出口名称。 */
@@ -755,7 +761,7 @@ function implies(sub: NormNode, sup: NormNode): boolean {
  */
 export function diagnoseRouteRules(
   rules: readonly RouteRule[],
-  mode: RouteConfig["match_mode"] = "exclusive",
+  mode: RouteConfig["match_mode"],
 ): RouteRuleDiagnostic[] {
   const warnings: RouteRuleDiagnostic[] = [];
   const analyzed: Array<{ rule: RouteRule; norm: NormNode; key: string }> = [];

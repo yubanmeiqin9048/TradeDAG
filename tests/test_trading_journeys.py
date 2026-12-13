@@ -905,6 +905,7 @@ def test_buy_waits_while_sell_hands_off_successful_paths_before_observer(tmp_pat
                 "sell": trade(),
                 "route": {
                     "kind": "route",
+                    "match_mode": "exclusive",
                     "rules": [
                         {
                             "port_id": "rule-1",
@@ -1057,6 +1058,7 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
             "union": {"kind": "set", "operation": "union"},
             "route": {
                 "kind": "route",
+                "match_mode": "exclusive",
                 "rules": [
                     {
                         "port_id": "rule-1",
