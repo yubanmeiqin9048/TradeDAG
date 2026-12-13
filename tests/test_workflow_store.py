@@ -111,20 +111,19 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
             run_id="run-1",
             node_id="src",
             status="partial",
-            total=1,
+            total=2,
             deadline=NOW + timedelta(seconds=60),
             inputs=(),
             snapshot_ids=(),
             problem=None,
-            rejected_total=1,
             skipped_total=1,
             ports=(
-                PortResult("res-1", "run-1", "src", "out", "partial", total=1, skipped_total=1),
-                PortResult("res-1", "run-1", "src", "other", "succeeded", total=0, skipped_total=0),
+                PortResult("res-1", "run-1", "src", "rule-1", "partial", total=1, skipped_total=1),
+                PortResult("res-1", "run-1", "src", "other", "partial", total=1, skipped_total=1),
             ),
         )
         m_ok = Member(Security("SH", "600000"), ("niulai/a",), {}, (True,), None, None, None, None, name="浦发银行")
-        m_rej = Member(Security("SZ", "000001"), ("niulai/a",), {}, (False,), None, None, None, None, name="平安银行")
+        m_other = Member(Security("SZ", "000001"), ("niulai/a",), {}, (False,), None, None, None, None, name="平安银行")
         m_skip = Member(
             Security("SZ", "000002"),
             ("niulai/a",),
@@ -142,9 +141,9 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
         with uow.write() as tx:
             store.insert_run(tx, run, permitted=True)
             store.insert_result(tx, result)
-            store.insert_members(tx, "res-1", (m_ok,), port_id="out", kind="delivered")
-            store.insert_members(tx, "res-1", (m_rej,), port_id="", kind="rejected")
-            store.insert_members(tx, "res-1", (m_skip,), port_id="out", kind="skipped")
+            store.insert_members(tx, "res-1", (m_ok,), port_id="rule-1", kind="delivered")
+            store.insert_members(tx, "res-1", (m_other,), port_id="other", kind="delivered")
+            store.insert_members(tx, "res-1", (m_skip,), port_id="rule-1", kind="skipped")
             store.record_schedule_skip(tx, "wf-1", "entry-a", skip.scheduled_at.isoformat(), skip)
 
         with uow.read() as tx:
@@ -162,22 +161,20 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
             assert skip_total == 1 and skips == (skip,)
             assert store.get_result(tx, "res-1") == result
             assert store.get_node_result(tx, "run-1", "src") == result
-            assert store.get_port_result(tx, "run-1", "src", "out") == result.ports[0]
+            assert store.get_port_result(tx, "run-1", "src", "rule-1") == result.ports[0]
             assert store.get_port_result(tx, "run-1", "src", "other") == result.ports[1]
             assert store.get_port_result(tx, "run-1", "src", "missing") is None
             ok_page, ok_total = store.list_members_page(
-                tx, "res-1", port_id="out", kind="delivered", offset=0, limit=10
+                tx, "res-1", port_id="rule-1", kind="delivered", offset=0, limit=10
             )
             other_page, other_total = store.list_members_page(
                 tx, "res-1", port_id="other", kind="delivered", offset=0, limit=10
             )
-            rej_page, rej_total = store.list_members_page(tx, "res-1", port_id="", kind="rejected", offset=0, limit=10)
             skip_page, skipped_total = store.list_members_page(
-                tx, "res-1", port_id="out", kind="skipped", offset=0, limit=10
+                tx, "res-1", port_id="rule-1", kind="skipped", offset=0, limit=10
             )
             assert (ok_total, ok_page) == (1, (m_ok,))
-            assert (other_total, other_page) == (0, ())
-            assert (rej_total, rej_page) == (1, (m_rej,))
+            assert (other_total, other_page) == (1, (m_other,))
             assert (skipped_total, skip_page) == (1, (m_skip,))
     finally:
         uow.close()
@@ -364,7 +361,7 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
     from contracts.execution import Execution
     from contracts.formulas import Definition, FormulaUse, Output
     from contracts.ledger import Ledger
-    from contracts.workflows import Comparison, FilterNode, FormulaCondition
+    from contracts.workflows import Comparison, FormulaCondition, RouteNode, RouteRule
     from factors.service import FormulaService
     from scheduler.service import WorkflowService
     from scheduler.store import WorkflowReferences
@@ -426,13 +423,19 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
             20,
             0,
             True,
-            FilterNode(
-                "filter",
+            RouteNode(
+                "route",
                 (
-                    FormulaCondition(use_ok, {"out": Comparison("ge", 0)}, "all"),
-                    FormulaCondition(use_bad, {"out": Comparison("ge", 0)}, "all"),
+                    RouteRule(
+                        "rule-1",
+                        "满足",
+                        (
+                            FormulaCondition(use_ok, {"out": Comparison("ge", 0)}, "all"),
+                            FormulaCondition(use_bad, {"out": Comparison("ge", 0)}, "all"),
+                        ),
+                        "all",
+                    ),
                 ),
-                "all",
             ),
         )
         flt_good = Node(
@@ -440,7 +443,10 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
             20,
             10,
             True,
-            FilterNode("filter", (FormulaCondition(use_ok, {"out": Comparison("ge", 0)}, "all"),), "all"),
+            RouteNode(
+                "route",
+                (RouteRule("rule-1", "满足", (FormulaCondition(use_ok, {"out": Comparison("ge", 0)}, "all"),), "all"),),
+            ),
         )
         graph = Graph(
             (bad_entry, good_entry, src_bad, src_good, flt_bad, flt_good),

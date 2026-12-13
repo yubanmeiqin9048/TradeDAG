@@ -156,15 +156,34 @@ class ScalarCondition:
 type Condition = Annotated[FormulaCondition | ScalarCondition, Field(discriminator="kind")]
 
 
+ROUTE_OTHER_PORT_ID = "other"
+ROUTE_RESERVED_PORT_IDS: frozenset[str] = frozenset({"in", ROUTE_OTHER_PORT_ID, "incomputable"})
+
+
+@with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
-class FilterNode:
+class RouteRule:
     """
-    筛选保留输入顺序与原排序依据。
+    条件分流中的单条普通规则；port_id 在节点内承担稳定输出端口身份，不随名称、位置或优先级变化。
     """
 
-    kind: Literal["filter"]
-    conditions: tuple[Condition, ...]
-    combine: Literal["all", "any"]
+    port_id: Annotated[str, Field(description="本规则对应的稳定输出端口身份")]
+    name: Annotated[str, Field(description="面向用户的规则展示名称，不承担端口身份")]
+    conditions: Annotated[tuple[Condition, ...], Field(description="本规则的条件列表，至少一条")]
+    combine: Annotated[Literal["all", "any"], Field(description="本规则内各条件全部或任一满足")] = "all"
+    custom_name: Annotated[bool, Field(description="是否为手动自定义名称；为 True 时不随条件变更自动重写")] = False
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class RouteNode:
+    """
+    逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。
+    保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。
+    """
+
+    kind: Literal["route"]
+    rules: Annotated[tuple[RouteRule, ...], Field(description="按优先级从高到低排列的普通规则，至少一条")]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -259,7 +278,7 @@ class SellNode:
 
 
 type NodeConfig = (
-    TriggerNode | SourceNode | PositionsNode | FilterNode | SetNode | SortNode | TakeNode | BuyNode | SellNode
+    TriggerNode | SourceNode | PositionsNode | RouteNode | SetNode | SortNode | TakeNode | BuyNode | SellNode
 )
 
 _BOTH_DATA_TYPES: tuple[PortDataType, ...] = ("candidate", "position")
@@ -296,7 +315,34 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
             PortDescriptor("in", "in", "data", "输入", _BOTH_DATA_TYPES, min_edges=2, max_edges=None),
             PortDescriptor("out", "out", "data", "输出", _BOTH_DATA_TYPES, min_edges=0, max_edges=None),
         )
-    if isinstance(config, (FilterNode, SortNode, TakeNode)):
+    if isinstance(config, RouteNode):
+        return (
+            PortDescriptor("in", "in", "data", "输入", _BOTH_DATA_TYPES, min_edges=1, max_edges=1),
+            *(
+                PortDescriptor(
+                    rule.port_id,
+                    "out",
+                    "data",
+                    rule.name.strip() or f"规则 {idx}",
+                    _BOTH_DATA_TYPES,
+                    min_edges=0,
+                    max_edges=None,
+                    dynamic=True,
+                )
+                for idx, rule in enumerate(config.rules, 1)
+            ),
+            PortDescriptor(
+                ROUTE_OTHER_PORT_ID,
+                "out",
+                "data",
+                "其他",
+                _BOTH_DATA_TYPES,
+                min_edges=0,
+                max_edges=None,
+                dynamic=False,
+            ),
+        )
+    if isinstance(config, (SortNode, TakeNode)):
         return (
             PortDescriptor("in", "in", "data", "输入", _BOTH_DATA_TYPES, min_edges=1, max_edges=1),
             PortDescriptor("out", "out", "data", "输出", _BOTH_DATA_TYPES, min_edges=0, max_edges=None),
@@ -495,8 +541,7 @@ class NodeResult:
     inputs: tuple[Stamp, ...]
     snapshot_ids: tuple[str, ...]
     problem: Problem | None
-    rejected_total: Annotated[int, Field(description="未通过筛选的成员数，仅供分页核对，不属于输出集合")] = 0
-    skipped_total: Annotated[int, Field(description="不可计算的成员数，保留原因，不作为筛选不通过或交易意图")] = 0
+    skipped_total: Annotated[int, Field(description="不可计算的成员数，保留原因，不视为条件不满足或交易意图")] = 0
     submission_problem: Annotated[Problem | None, Field(description="计算后交接批次受阻的原因")] = None
     ports: Annotated[
         tuple[PortResult, ...],

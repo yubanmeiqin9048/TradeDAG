@@ -2,6 +2,8 @@ from dataclasses import replace
 
 import pytest
 
+import contracts.workflows as wf_contracts
+from api.workflows import node_types
 from contracts.common import Rejected
 from contracts.data import InputSpec
 from contracts.formulas import FormulaUse
@@ -9,7 +11,6 @@ from contracts.workflows import (
     BuyNode,
     Comparison,
     Edge,
-    FilterNode,
     FormulaCondition,
     Graph,
     ManualSchedule,
@@ -17,6 +18,8 @@ from contracts.workflows import (
     PortDescriptor,
     PositionsNode,
     Pricing,
+    RouteNode,
+    RouteRule,
     ScalarCondition,
     SellNode,
     SetNode,
@@ -58,6 +61,21 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
         PortDescriptor("subtrahend", "in", "data", "减数", ("candidate", "position"), min_edges=1, max_edges=None),
         PortDescriptor("out", "out", "data", "输出", ("candidate", "position"), min_edges=0, max_edges=None),
     )
+    assert node_ports(RouteNode("route", (RouteRule("rule-1", "满足", (), "all"),))) == (
+        PortDescriptor("in", "in", "data", "输入", ("candidate", "position"), min_edges=1, max_edges=1),
+        PortDescriptor(
+            "rule-1", "out", "data", "满足", ("candidate", "position"), min_edges=0, max_edges=None, dynamic=True
+        ),
+        PortDescriptor(
+            "other", "out", "data", "其他", ("candidate", "position"), min_edges=0, max_edges=None, dynamic=False
+        ),
+    )
+    assert not hasattr(wf_contracts, "FilterNode")
+    palette = node_types()
+    assert all(item.kind != "filter" for item in palette)
+    route_type = next(item for item in palette if item.kind == "route")
+    assert route_type.name == "条件分流"
+    assert [port.port_id for port in route_type.ports] == ["in", "rule-1", "other"]
     assert node_ports(BuyNode("buy", "unit", RULE)) == (
         PortDescriptor("in", "in", "data", "候选输入", ("candidate",), min_edges=1, max_edges=1),
     )
@@ -81,7 +99,16 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
         ((SRC, SRC, DIFF), ((0, "out", 2, "minuend"), (1, "out", 2, "minuend")), "2", None),
         ((PositionsNode("positions", ()),), (), "0", None),
         (
-            (SRC, SORT, SRC, JOIN, FilterNode("filter", (ScalarCondition("score", Comparison("gt", 0, None)),), "all")),
+            (
+                SRC,
+                SORT,
+                SRC,
+                JOIN,
+                RouteNode(
+                    "route",
+                    (RouteRule("rule-1", "满足", (ScalarCondition("score", Comparison("gt", 0, None)),), "all"),),
+                ),
+            ),
             ((0, "out", 1, "in"), (1, "out", 3, "in"), (2, "out", 3, "in"), (3, "out", 4, "in")),
             "4",
             None,
@@ -230,30 +257,72 @@ def test_take_zero_is_a_valid_empty_selection():
 )
 def test_each_selected_output_requires_its_own_valid_comparison(comparisons):
     use = replace(VALUE, outputs=("甲", "乙"))
-    config = FilterNode("filter", (FormulaCondition(use, comparisons, "all"),), "all")
+    config = RouteNode("route", (RouteRule("rule-1", "满足", (FormulaCondition(use, comparisons, "all"),), "all"),))
     graph = Graph(
-        (Node("src", 0, 0, True, SRC), Node("filter", 0, 0, True, config)),
-        (Edge("e", "src", "out", "filter", "in", "data"),),
+        (Node("src", 0, 0, True, SRC), Node("route", 0, 0, True, config)),
+        (Edge("e", "src", "out", "route", "in", "data"),),
     )
     with pytest.raises(Rejected) as caught:
         analyze(graph)
-    assert (caught.value.problem.node_id, caught.value.problem.field) == ("filter", "comparisons")
+    assert (caught.value.problem.node_id, caught.value.problem.field) == ("route", "comparisons")
 
 
 def test_filter_only_formula_uses_no_comparisons():
     use = replace(VALUE, outputs=())
     condition = FormulaCondition(use, {}, "all")
-    config = FilterNode("filter", (condition,), "all")
+    rule = RouteRule("rule-1", "满足", (condition,), "all")
+    config = RouteNode("route", (rule,))
     graph = Graph(
-        (Node("src", 0, 0, True, SRC), Node("filter", 0, 0, True, config)),
-        (Edge("e", "src", "out", "filter", "in", "data"),),
+        (Node("src", 0, 0, True, SRC), Node("route", 0, 0, True, config)),
+        (Edge("e", "src", "out", "route", "in", "data"),),
     )
-    analyze(graph)
+    steps = analyze(graph)
+    route_step = next(s for s in steps if s.node.node_id == "route")
+    assert [p.port.port_id for p in route_step.output_ports] == ["rule-1", "other"]
     for bad in (replace(condition, comparisons={"允许": Comparison("eq", 1)}), replace(condition, combine="any")):
-        node = replace(graph.nodes[1], config=replace(config, conditions=(bad,)))
+        node = replace(graph.nodes[1], config=RouteNode("route", (replace(rule, conditions=(bad,)),)))
         with pytest.raises(Rejected) as caught:
             analyze(replace(graph, nodes=(graph.nodes[0], node)))
-        assert caught.value.problem.node_id == "filter"
+        assert caught.value.problem.node_id == "route"
+
+
+@pytest.mark.parametrize(
+    ("rules", "expected_field"),
+    [
+        ((), "rules"),
+        ((RouteRule("other", "冲突", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),), "ports"),
+        (
+            (RouteRule("incomputable", "保留", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),),
+            "ports",
+        ),
+        ((RouteRule("", "空端口", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),), "ports"),
+        ((RouteRule("rule-1", "   ", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),), "rules"),
+        ((RouteRule("rule-1", "其他", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),), "rules"),
+        (
+            (
+                RouteRule("rule-1", "同档", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),
+                RouteRule("rule-2", "同档", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),
+            ),
+            "rules",
+        ),
+        (
+            (
+                RouteRule("rule-1", "一档", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),
+                RouteRule("rule-1", "二档", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),), "all"),
+            ),
+            "ports",
+        ),
+        ((RouteRule("rule-1", "无条件", (), "all"),), "conditions"),
+    ],
+)
+def test_route_node_validates_rules_ports_and_unique_names(rules, expected_field):
+    graph = Graph(
+        (Node("src", 0, 0, True, SRC), Node("route", 0, 0, True, RouteNode("route", rules))),
+        (Edge("e", "src", "out", "route", "in", "data"),),
+    )
+    with pytest.raises(Rejected) as caught:
+        analyze(graph)
+    assert (caught.value.problem.node_id, caught.value.problem.field) == ("route", expected_field)
 
 
 @pytest.mark.parametrize("outputs", [(), ("甲", "乙")])

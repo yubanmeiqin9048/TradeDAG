@@ -879,23 +879,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/workbench/results/{result_id}/rejected-members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Rejected Members */
-        get: operations["rejected_members"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/workbench/results/{result_id}/members": {
         parameters: {
             query?: never;
@@ -2405,42 +2388,6 @@ export interface components {
             amount: string;
         };
         /**
-         * FilterNode
-         * @description 筛选保留输入顺序与原排序依据。
-         */
-        "FilterNode-Input": {
-            /**
-             * Kind
-             * @constant
-             */
-            kind: "filter";
-            /** Conditions */
-            conditions: components["schemas"]["Condition-Input"][];
-            /**
-             * Combine
-             * @enum {string}
-             */
-            combine: "all" | "any";
-        };
-        /**
-         * FilterNode
-         * @description 筛选保留输入顺序与原排序依据。
-         */
-        "FilterNode-Output": {
-            /**
-             * Kind
-             * @constant
-             */
-            kind: "filter";
-            /** Conditions */
-            conditions: components["schemas"]["Condition-Output"][];
-            /**
-             * Combine
-             * @enum {string}
-             */
-            combine: "all" | "any";
-        };
-        /**
          * FormulaCondition
          * @description 命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。
          */
@@ -2777,8 +2724,8 @@ export interface components {
             enabled: boolean;
             config: components["schemas"]["NodeConfig-Output"];
         };
-        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["FilterNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
-        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["FilterNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
+        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Input"] | components["schemas"]["SellNode-Input"];
+        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["BuyNode-Output"] | components["schemas"]["SellNode-Output"];
         /**
          * NodeResult
          * @description 节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。
@@ -2806,14 +2753,8 @@ export interface components {
             snapshot_ids: string[];
             problem: components["schemas"]["Problem"] | null;
             /**
-             * Rejected Total
-             * @description 未通过筛选的成员数，仅供分页核对，不属于输出集合
-             * @default 0
-             */
-            rejected_total: number;
-            /**
              * Skipped Total
-             * @description 不可计算的成员数，保留原因，不作为筛选不通过或交易意图
+             * @description 不可计算的成员数，保留原因，不视为条件不满足或交易意图
              * @default 0
              */
             skipped_total: number;
@@ -4237,6 +4178,108 @@ export interface components {
             /** Revision Id */
             revision_id: string;
             graph: components["schemas"]["Graph-Output"];
+        };
+        /**
+         * RouteNode
+         * @description 逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。
+         *     保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。
+         */
+        "RouteNode-Input": {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "route";
+            /**
+             * Rules
+             * @description 按优先级从高到低排列的普通规则，至少一条
+             */
+            rules: components["schemas"]["RouteRule-Input"][];
+        };
+        /**
+         * RouteNode
+         * @description 逐项互斥的条件分流节点；按规则顺序判断，首个明确满足即确定归属，全部明确不满足才进入固定兜底出口「其他」。
+         *     保留输入来源、相对顺序、原排序依据、判断证据与持仓上下文。
+         */
+        "RouteNode-Output": {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "route";
+            /**
+             * Rules
+             * @description 按优先级从高到低排列的普通规则，至少一条
+             */
+            rules: components["schemas"]["RouteRule-Output"][];
+        };
+        /**
+         * RouteRule
+         * @description 条件分流中的单条普通规则；port_id 在节点内承担稳定输出端口身份，不随名称、位置或优先级变化。
+         */
+        "RouteRule-Input": {
+            /**
+             * Port Id
+             * @description 本规则对应的稳定输出端口身份
+             */
+            port_id: string;
+            /**
+             * Name
+             * @description 面向用户的规则展示名称，不承担端口身份
+             */
+            name: string;
+            /**
+             * Conditions
+             * @description 本规则的条件列表，至少一条
+             */
+            conditions: components["schemas"]["Condition-Input"][];
+            /**
+             * Combine
+             * @description 本规则内各条件全部或任一满足
+             * @default all
+             * @enum {string}
+             */
+            combine: "all" | "any";
+            /**
+             * Custom Name
+             * @description 是否为手动自定义名称；为 True 时不随条件变更自动重写
+             * @default false
+             */
+            custom_name: boolean;
+        };
+        /**
+         * RouteRule
+         * @description 条件分流中的单条普通规则；port_id 在节点内承担稳定输出端口身份，不随名称、位置或优先级变化。
+         */
+        "RouteRule-Output": {
+            /**
+             * Port Id
+             * @description 本规则对应的稳定输出端口身份
+             */
+            port_id: string;
+            /**
+             * Name
+             * @description 面向用户的规则展示名称，不承担端口身份
+             */
+            name: string;
+            /**
+             * Conditions
+             * @description 本规则的条件列表，至少一条
+             */
+            conditions: components["schemas"]["Condition-Output"][];
+            /**
+             * Combine
+             * @description 本规则内各条件全部或任一满足
+             * @default all
+             * @enum {string}
+             */
+            combine: "all" | "any";
+            /**
+             * Custom Name
+             * @description 是否为手动自定义名称；为 True 时不随条件变更自动重写
+             * @default false
+             */
+            custom_name: boolean;
         };
         /**
          * Run
@@ -9694,94 +9737,6 @@ export interface operations {
                 run_id: string;
                 node_id: string;
                 port_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Page_Member_"];
-                };
-            };
-            /** @description 正文无法解析 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 仅允许本机同源请求 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 身份不存在 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 请求方法不支持 */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 状态或修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 输入或证据不合法 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 读取失败或提交结果未知 */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    rejected_members: {
-        parameters: {
-            query?: {
-                offset?: number;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                result_id: string;
             };
             cookie?: never;
         };

@@ -1702,7 +1702,7 @@ function comparisonLabel(c: Comparison): string {
 }
 
 function conditionLabel(
-  cond: Extract<GraphNode["config"], { kind: "filter" }>["conditions"][number],
+  cond: Extract<GraphNode["config"], { kind: "route" }>["rules"][number]["conditions"][number],
   snaps?: FormulaSnapshot[],
 ): string {
   if (cond.kind === "scalar") {
@@ -1780,12 +1780,16 @@ function nodeConfigDetails(
         heading: "持仓范围",
         items: c.unit_ids.map((id) => unitLabel(id, catalog)),
       };
-    case "filter":
+    case "route":
       return {
-        heading: `筛选条件（${c.combine === "all" ? "全部满足" : "任一满足"}）`,
-        items: c.conditions.map(
-          (cond, idx) => `${idx + 1}. ${conditionLabel(cond, snaps)}`,
-        ),
+        heading: "条件分流规则",
+        items: [
+          ...c.rules.map((rule, idx) => {
+            const conds = rule.conditions.map((cond) => conditionLabel(cond, snaps)).join(rule.combine === "all" ? " 且 " : " 或 ");
+            return `${idx + 1}. ${rule.name}：${conds}`;
+          }),
+          "兜底：其他（全部规则明确不满足）",
+        ],
       };
     case "set": {
       const items: string[] = [`运算：${SET_LABEL[c.operation]}`];
@@ -2493,7 +2497,6 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                           {meta.kind
                             ? resultCountText(meta.kind, {
                                 total: r.total,
-                                rejected_total: 0,
                                 skipped_total: 0,
                               })
                             : r.total}
@@ -2518,11 +2521,6 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                                 </span>
                               );
                             })}
-                          </span>
-                        )}
-                        {!!r.rejected_total && (
-                          <span className="rounded-md bg-overlay/[.03] px-1.5 py-0.5 text-2xs text-faint">
-                            未通过 {r.rejected_total}
                           </span>
                         )}
                         {!!r.skipped_total && (
@@ -2748,7 +2746,6 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                         ? drawerMeta.kind
                           ? resultCountText(drawerMeta.kind, {
                               total: drawerResult.total,
-                              rejected_total: 0,
                               skipped_total: 0,
                             })
                           : drawerResult.total
@@ -2783,15 +2780,7 @@ export function RunDetail({ run, graph, kindName, catalog, currentRevisionId }: 
                       </div>
                     </div>
                   )}
-                  {(drawerMeta.kind === "filter" || (drawerResult.rejected_total ?? 0) > 0) && (
-                    <div className="border-l border-border-soft px-5">
-                      <span className="block text-2xs text-faint">未通过</span>
-                      <b className="font-mono text-sm font-semibold text-muted-foreground tabular-nums">
-                        {drawerResult.rejected_total ?? 0}
-                      </b>
-                    </div>
-                  )}
-                  {(drawerMeta.kind === "filter" || drawerMeta.kind === "sort" || (drawerResult.skipped_total ?? 0) > 0) && (
+                  {(drawerMeta.kind === "route" || drawerMeta.kind === "sort" || (drawerResult.skipped_total ?? 0) > 0) && (
                     <div className="border-l border-border-soft px-5">
                       <span className="block text-2xs text-faint">不可计算</span>
                       <b className={cn("font-mono text-sm font-semibold tabular-nums", (drawerResult.skipped_total ?? 0) > 0 ? "text-warn-fg" : "text-muted-foreground")}>
@@ -2903,16 +2892,15 @@ function outputPortLabel(node: GraphNode | undefined, portId: string): string {
 /** 根据成员视图与节点类型，返回切页标签。 */
 function memberTabLabel(
   nodeKind: GraphNode["config"]["kind"] | undefined,
-  tab: "members" | "rejected-members" | "skipped-members",
+  tab: "members" | "skipped-members",
   result: NodeResult,
 ): string {
   if (tab === "skipped-members") return `不可计算 ${result.skipped_total ?? 0}`;
-  if (tab === "rejected-members") return `未通过 ${result.rejected_total ?? 0}`;
   const noun: Record<GraphNode["config"]["kind"], string> = {
     trigger: "入口",
     source: "候选",
     positions: "持仓",
-    filter: "通过",
+    route: "已分流",
     set: "结果",
     sort: "已排序",
     take: "保留",
@@ -2943,7 +2931,7 @@ function Members({
   onOpenDrawer?: () => void;
   inDrawer?: boolean;
 }) {
-  const [kind, setKind] = useState<"members" | "rejected-members" | "skipped-members">("members");
+  const [kind, setKind] = useState<"members" | "skipped-members">("members");
   const [activePortId, setActivePortId] = useState<string>(() => result.ports[0]?.port_id ?? "");
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState("");
@@ -2955,7 +2943,7 @@ function Members({
   const members = usePoll(
     async (s) => {
       const page =
-        multiPort && kind !== "rejected-members" && resolvedPortId
+        multiPort && resolvedPortId
           ? await api.portMembers(result.run_id, result.node_id, resolvedPortId, kind, { offset, limit }, s)
           : await api.members(result.result_id, kind, { offset, limit }, s);
       return { kind, portId: resolvedPortId, offset, page };
@@ -2966,7 +2954,6 @@ function Members({
       result.node_id,
       result.status,
       result.total,
-      result.rejected_total,
       result.skipped_total,
       multiPort,
       resolvedPortId,
@@ -2992,11 +2979,14 @@ function Members({
       })
     : rawList;
   const nodeKind = node?.config.kind;
-  const isFilter = nodeKind === "filter";
+  const isRoute = nodeKind === "route";
   const isSort = nodeKind === "sort";
   const isSet = nodeKind === "set";
   const isTrade = nodeKind === "buy" || nodeKind === "sell";
-  const filterConfig = node?.config.kind === "filter" ? node.config : undefined;
+  const routeConfig = node?.config.kind === "route" ? node.config : undefined;
+  const activeRouteRule =
+    routeConfig?.rules.find((r) => r.port_id === resolvedPortId) ??
+    (routeConfig?.rules.length === 1 ? routeConfig.rules[0] : undefined);
   const sortConfig = node?.config.kind === "sort" ? node.config : undefined;
   // 合并节点自身快照与成员实际携带的快照，确保条件与输出列名都能解析到真实名称。
   const snapshotIds = Array.from(
@@ -3036,10 +3026,10 @@ function Members({
     return sn?.definition.outputs.find((o) => o.name === output)?.kind === "signal";
   };
   const outputComparison = (id: string, output: string): Comparison | undefined => {
-    if (!filterConfig) return undefined;
+    if (!activeRouteRule) return undefined;
     const sn = snaps.data?.find((x) => x?.snapshot_id === id);
     if (!sn) return undefined;
-    for (const cond of filterConfig.conditions) {
+    for (const cond of activeRouteRule.conditions) {
       if (cond.kind === "formula" && sameUse(cond.use, sn.use)) {
         return cond.comparisons[output];
       }
@@ -3058,8 +3048,8 @@ function Members({
     return sortConfig.method === "weighted" ? `${dir} 权${term.weight}` : dir;
   };
   const scalarHint = (field: "rank" | "score"): string | undefined => {
-    if (!filterConfig) return undefined;
-    const rules = filterConfig.conditions
+    if (!activeRouteRule) return undefined;
+    const rules = activeRouteRule.conditions
       .filter((c): c is Extract<typeof c, { kind: "scalar" }> => c.kind === "scalar" && c.value === field)
       .map((c) => comparisonLabel(c.comparison));
     return rules.length ? rules.join(" · ") : undefined;
@@ -3068,7 +3058,7 @@ function Members({
   const scoreHint = scalarHint("score");
 
   // 按节点类型与本页数据共同决定展示列，既避免无意义空列，又突出当前节点的核心维度。
-  const hasConditions = isFilter ? list.some((m) => m.conditions.length > 0) : false;
+  const hasConditions = isRoute ? list.some((m) => m.conditions.length > 0) : false;
   const hasRank = list.some((m) => m.rank !== null);
   const hasScore =
     sortConfig?.method === "lexicographic"
@@ -3080,18 +3070,14 @@ function Members({
     list.some((m) => m.source_ids.length > (nodeKind === "source" ? 1 : 0));
   const showSeq = isTrade || nodeKind === "take";
 
-  const conditionTitles = filterConfig
-    ? filterConfig.conditions.map((cond, idx) => `条件${idx + 1}：${conditionLabel(cond, snaps.data)}`)
+  const conditionTitles = activeRouteRule
+    ? activeRouteRule.conditions.map((cond, idx) => `条件${idx + 1}：${conditionLabel(cond, snaps.data)}`)
     : [];
   const configDetails = nodeConfigDetails(node, nodes, edges, kindName, catalog, snaps.data);
 
-  // 保留原有的筛选切换栏形式，同时非筛选节点若无未通过/跳过记录则收起无意义的零计数 tab。
-  const tabs: ("members" | "rejected-members" | "skipped-members")[] = [
+  const tabs: ("members" | "skipped-members")[] = [
     "members",
-    ...(isFilter || (result.rejected_total ?? 0) > 0 || kind === "rejected-members"
-      ? (["rejected-members"] as const)
-      : []),
-    ...(isFilter || isSort || (result.skipped_total ?? 0) > 0 || kind === "skipped-members"
+    ...(isRoute || isSort || (result.skipped_total ?? 0) > 0 || kind === "skipped-members"
       ? (["skipped-members"] as const)
       : []),
   ];
@@ -3151,7 +3137,7 @@ function Members({
             <Tabs
               value={kind}
               onValueChange={(next) => {
-                setKind(next as "members" | "rejected-members" | "skipped-members");
+                setKind(next as "members" | "skipped-members");
                 setOffset(0);
                 setSearch("");
               }}
@@ -3239,7 +3225,7 @@ function Members({
                 {hasSources && <th className="!text-left">来源策略</th>}
                 {hasConditions && (
                   <th className="!text-center">
-                    条件（{filterConfig?.combine === "any" ? "任一" : "全部"}）
+                    条件（{activeRouteRule?.combine === "any" ? "任一" : "全部"}）
                   </th>
                 )}
                 {hasRank && (
@@ -3441,9 +3427,7 @@ function Members({
                 ? `本页没有匹配「${search.trim()}」的证券`
                 : kind === "skipped-members"
                   ? "没有不可计算成员"
-                  : kind === "rejected-members"
-                    ? "没有未通过成员"
-                    : "没有成员"
+                  : "没有成员"
             }
             count={list.length}
           />

@@ -150,8 +150,9 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
         BuyNode,
         Comparison,
         Edge,
-        FilterNode,
         Pricing,
+        RouteNode,
+        RouteRule,
         ScalarCondition,
         SetNode,
         SortNode,
@@ -180,14 +181,18 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
         SetNode("set", "union"),
         SortNode("sort", "weighted", (SortTerm(use, "ascending", 1), SortTerm(const, "descending", 1))),
         TakeNode("take", 2),
-        FilterNode("filter", (ScalarCondition("rank", Comparison("eq", 2, None)),), "all"),
+        RouteNode(
+            "route", (RouteRule("rule-1", "满足", (ScalarCondition("rank", Comparison("eq", 2, None)),), "all"),)
+        ),
         BuyNode("buy", "unit", TradeRule(0, Pricing("ask", rank=1))),
     ]
     graph = Graph(
         tuple(Node(str(i), 0, 0, True, c) for i, c in enumerate(cfg)),
         tuple(
-            Edge(str(i), str(a), "out", str(b), "in", "data")
-            for i, (a, b) in enumerate([(0, 2), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6)])
+            Edge(str(i), str(a), sp, str(b), "in", "data")
+            for i, (a, sp, b) in enumerate(
+                [(0, "out", 2), (1, "out", 2), (2, "out", 3), (3, "out", 4), (4, "out", 5), (5, "rule-1", 6)]
+            )
         ),
     )
     wid, rev = _ready(service, graph)
@@ -202,17 +207,22 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
         2,
         "3",
     )
-    filtered = next(n for n in service.results(run.run_id).items if n.node_id == "5")
-    assert (filtered.total, filtered.rejected_total) == (1, 1)
-    rejected = service.members(filtered.result_id, rejected=True)
-    assert (rejected.total, rejected.items[0].rank, rejected.items[0].score, rejected.items[0].conditions) == (
+    routed = next(n for n in service.results(run.run_id).items if n.node_id == "5")
+    assert routed.total == 2 and [(p.port_id, p.total) for p in routed.ports] == [("rule-1", 1), ("other", 1)]
+    other_members = service.members(routed.result_id, port_id="other")
+    assert (
+        other_members.total,
+        other_members.items[0].rank,
+        other_members.items[0].score,
+        other_members.items[0].conditions,
+    ) == (
         1,
         1,
         75,
         (False,),
     )
-    assert rejected.items[0].outputs and service.members(filtered.result_id, 1, 1, rejected=True).items == ()
-    assert service.members(filtered.result_id).items == (member,)
+    assert other_members.items[0].outputs and service.members(routed.result_id, 1, 1, port_id="other").items == ()
+    assert service.members(routed.result_id, port_id="rule-1").items == (member,)
     assert result.submission_problem.code == "unauthorized"
     assert service.trigger(wid, "entry", rev, "t").run_id == run.run_id
     execution.plan_batch.assert_not_called()
