@@ -974,3 +974,153 @@ def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_ga
     steps_allowed = {st.node.node_id: st for st in analyze(allowed)}
     assert steps_allowed["r2"].output_port("r1").trade_eligibility == "eligible"
     assert steps_allowed["r2"].output_port("other").trade_eligibility == "eligible"
+
+
+def test_rank_and_score_capability_propagation_and_illegal_reference_rejection() -> None:
+    """
+    验证排序名次与评分能力的逐端口推导：
+    1. 单项/加权排序同时提供 ranked 与 scored；逐条件排序仅提供 ranked；
+    2. 条件分流各出口与截取均保留上游 (ranked, scored)；
+    3. 集合运算（并集/交集/差集）清零 ranked 与 scored，下游引用名次或评分均被拒绝；
+    4. 集合运算后显式重新排序恢复相应能力。
+    """
+    term = SortTerm(VALUE, "descending", 1)
+    rank_rule = RouteRule(
+        "r_rank",
+        "按名次",
+        ConditionGroup("all", (CompareCondition(ScalarOperand("rank"), Comparison("le", ConstantOperand(2))),)),
+    )
+    score_rule = RouteRule(
+        "r_score",
+        "按评分",
+        ConditionGroup("all", (CompareCondition(ScalarOperand("score"), Comparison("ge", ConstantOperand(60))),)),
+    )
+
+    # 1. 加权排序 -> 分流 -> 截取 -> 分流：全部保留 ranked=True, scored=True
+    g_weighted = Graph(
+        (
+            Node("src", 0, 0, True, SRC),
+            Node("s1", 0, 0, True, SortNode("sort", "weighted", (term,))),
+            Node("r1", 0, 0, True, RouteNode("route", (rank_rule, score_rule), show_incomputable=True)),
+            Node("t1", 0, 0, True, TakeNode("take", 2)),
+            Node("r2", 0, 0, True, RouteNode("route", (rank_rule, score_rule))),
+        ),
+        (
+            Edge("e0", "src", "out", "s1", "in", "data"),
+            Edge("e1", "s1", "out", "r1", "in", "data"),
+            Edge("e2", "r1", "r_rank", "t1", "in", "data"),
+            Edge("e3", "t1", "out", "r2", "in", "data"),
+        ),
+    )
+    steps = {st.node.node_id: st for st in analyze(g_weighted)}
+    assert (steps["s1"].ranked, steps["s1"].scored) == (True, True)
+    for pid in ("r_rank", "r_score", "other", "incomputable"):
+        port_state = steps["r1"].output_port(pid)
+        assert (port_state.ranked, port_state.scored) == (True, True)
+    assert (steps["t1"].ranked, steps["t1"].scored) == (True, True)
+    assert (steps["r2"].ranked, steps["r2"].scored) == (True, True)
+
+    # 2. 逐条件排序 -> 截取 -> 分流：仅允许 rank，拒绝 score（含右侧操作数、区间上限与嵌套子组）
+    g_lex_ok = Graph(
+        (
+            Node("src", 0, 0, True, SRC),
+            Node("s_lex", 0, 0, True, SortNode("sort", "lexicographic", (term,))),
+            Node("t1", 0, 0, True, TakeNode("take", 2)),
+            Node("r1", 0, 0, True, RouteNode("route", (rank_rule,))),
+        ),
+        (
+            Edge("e0", "src", "out", "s_lex", "in", "data"),
+            Edge("e1", "s_lex", "out", "t1", "in", "data"),
+            Edge("e2", "t1", "out", "r1", "in", "data"),
+        ),
+    )
+    lex_steps = {st.node.node_id: st for st in analyze(g_lex_ok)}
+    assert (lex_steps["s_lex"].ranked, lex_steps["s_lex"].scored) == (True, False)
+    assert (lex_steps["r1"].ranked, lex_steps["r1"].scored) == (True, False)
+
+    nested_score_group = ConditionGroup(
+        "all",
+        (
+            ConditionGroup(
+                "any",
+                (
+                    FormulaCondition(
+                        VALUE,
+                        {VALUE.outputs[0]: Comparison("between", ConstantOperand(0), ScalarOperand("score"))},
+                        "all",
+                    ),
+                ),
+            ),
+        ),
+    )
+    for bad_rule in (score_rule, RouteRule("r_nested", "嵌套评分", nested_score_group)):
+        g_lex_bad = Graph(
+            (
+                Node("src", 0, 0, True, SRC),
+                Node("s_lex", 0, 0, True, SortNode("sort", "lexicographic", (term,))),
+                Node("r_bad", 0, 0, True, RouteNode("route", (bad_rule,))),
+            ),
+            (
+                Edge("e0", "src", "out", "s_lex", "in", "data"),
+                Edge("e1", "s_lex", "out", "r_bad", "in", "data"),
+            ),
+        )
+        with pytest.raises(Rejected) as caught:
+            analyze(g_lex_bad)
+        assert (caught.value.problem.node_id, caught.value.problem.field, caught.value.problem.port_id) == (
+            "r_bad",
+            "value",
+            bad_rule.port_id,
+        )
+
+    # 3. 集合运算（并集/交集/差集）清零 ranked 与 scored，下游（即便经截取）引用名次或评分均拒绝；显式重排后恢复
+    for op in ("union", "intersection", "difference"):
+        t1, t2 = ("minuend", "subtrahend") if op == "difference" else ("in", "in")
+        g_after_set = Graph(
+            (
+                Node("src", 0, 0, True, SRC),
+                Node("s1", 0, 0, True, SortNode("sort", "single", (term,))),
+                Node("r1", 0, 0, True, RouteNode("route", (rank_rule,))),
+                Node("set1", 0, 0, True, SetNode("set", op)),
+                Node("t1", 0, 0, True, TakeNode("take", 2)),
+                Node("r_after", 0, 0, True, RouteNode("route", (rank_rule,))),
+            ),
+            (
+                Edge("e0", "src", "out", "s1", "in", "data"),
+                Edge("e1", "s1", "out", "r1", "in", "data"),
+                Edge("e2", "r1", "r_rank", "set1", t1, "data"),
+                Edge("e3", "r1", "other", "set1", t2, "data"),
+                Edge("e4", "set1", "out", "t1", "in", "data"),
+                Edge("e5", "t1", "out", "r_after", "in", "data"),
+            ),
+        )
+        with pytest.raises(Rejected) as caught:
+            analyze(g_after_set)
+        assert (caught.value.problem.node_id, caught.value.problem.field, caught.value.problem.port_id) == (
+            "r_after",
+            "value",
+            "r_rank",
+        )
+
+        g_resorted = Graph(
+            (
+                Node("src", 0, 0, True, SRC),
+                Node("s1", 0, 0, True, SortNode("sort", "single", (term,))),
+                Node("r1", 0, 0, True, RouteNode("route", (rank_rule,))),
+                Node("set1", 0, 0, True, SetNode("set", op)),
+                Node("s2", 0, 0, True, SortNode("sort", "single", (term,))),
+                Node("r_after", 0, 0, True, RouteNode("route", (rank_rule, score_rule))),
+            ),
+            (
+                Edge("e0", "src", "out", "s1", "in", "data"),
+                Edge("e1", "s1", "out", "r1", "in", "data"),
+                Edge("e2", "r1", "r_rank", "set1", t1, "data"),
+                Edge("e3", "r1", "other", "set1", t2, "data"),
+                Edge("e4", "set1", "out", "s2", "in", "data"),
+                Edge("e5", "s2", "out", "r_after", "in", "data"),
+            ),
+        )
+        resorted_steps = {st.node.node_id: st for st in analyze(g_resorted)}
+        assert (resorted_steps["set1"].ranked, resorted_steps["set1"].scored) == (False, False)
+        assert (resorted_steps["s2"].ranked, resorted_steps["s2"].scored) == (True, True)
+        assert (resorted_steps["r_after"].ranked, resorted_steps["r_after"].scored) == (True, True)

@@ -677,3 +677,133 @@ it("统一数值操作数面板支持两侧独立选同公式不同参数、套�
     presetSpy.mockRestore();
   }
 });
+
+it("按上游能力门控排序名次与得分选项，改线丢失能力时在规则列表、收起条件项与操作数编辑区即时警告", () => {
+  const maFormula: Catalog["formulas"][number] = {
+    formula_id: "ma",
+    name: "技术 · 均线",
+    text: "均线:MA(C,5);",
+    parameters: [],
+    outputs: [{ name: "均线", kind: "number" }],
+    archived: false,
+  };
+  const catalog: Catalog = { strategies: [], units: [], formulas: [maFormula] };
+
+  function Editor({
+    initial,
+    ranked,
+    scored,
+  }: {
+    initial: NodeConfig;
+    ranked: boolean;
+    scored: boolean;
+  }) {
+    const [config, setConfig] = useState<NodeConfig>(initial);
+    return (
+      <NodeForm
+        config={config}
+        catalog={catalog}
+        inputs={[]}
+        onChange={setConfig}
+        routeContext={{ ranked, scored }}
+      />
+    );
+  }
+
+  // 1. 无排序能力 -> 不开放名次与得分；逐条件排序（ranked=true, scored=false）-> 仅开放名次；加权/单项 -> 两者都开放
+  const compareStart = routeCfg([
+    {
+      kind: "compare",
+      left: { kind: "constant", value: 1 },
+      comparison: { operator: "le", threshold: constantOperand(2), upper: null },
+    },
+  ]);
+
+  const { rerender } = render(<Editor initial={compareStart} ranked={false} scored={false} />);
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+  const openLeftOptions = () => {
+    const trigger = screen.getByRole("combobox", { name: "左侧类型" });
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    const names = screen.getAllByRole("option").map((el) => el.textContent ?? "");
+    fireEvent.keyDown(trigger, { key: "Escape" });
+    return names;
+  };
+  expect(openLeftOptions()).toEqual(["常量", "公式输出"]);
+
+  rerender(<Editor initial={compareStart} ranked={true} scored={false} />);
+  expect(openLeftOptions()).toEqual(["常量", "公式输出", "排序名次"]);
+
+  rerender(<Editor initial={compareStart} ranked={true} scored={true} />);
+  expect(openLeftOptions()).toEqual(["常量", "公式输出", "排序名次", "排序得分"]);
+
+  cleanup();
+
+  // 2. 多规则节点：规则 1 用公式，规则 2 引用 rank <= 2 与 score >= 60；改线丢失能力后无需切规则或展开即告警
+  const multiRule: NodeConfig = {
+    kind: "route",
+    show_other: true,
+    show_incomputable: false,
+    rules: [
+      {
+        port_id: "rule-1",
+        name: "均线达标",
+        custom_name: true,
+        condition: {
+          kind: "group",
+          combine: "all",
+          items: [
+            {
+              kind: "formula",
+              use: { ...emptyUse(), formula_id: "ma", outputs: ["均线"] },
+              comparisons: { 均线: { operator: "gt", threshold: constantOperand(10), upper: null } },
+              combine: "all",
+            },
+          ],
+        },
+      },
+      {
+        port_id: "rule-2",
+        name: "核心前二",
+        custom_name: true,
+        condition: {
+          kind: "group",
+          combine: "all",
+          items: [
+            {
+              kind: "compare",
+              left: { kind: "scalar", value: "rank" },
+              comparison: { operator: "le", threshold: constantOperand(2), upper: null },
+            },
+            {
+              kind: "compare",
+              left: { kind: "scalar", value: "score" },
+              comparison: { operator: "ge", threshold: constantOperand(60), upper: null },
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  const view = render(<Editor initial={multiRule} ranked={true} scored={true} />);
+  expect(view.queryByRole("alert")).not.toBeInTheDocument();
+
+  // 切换为逐条件排序（ranked=true, scored=false）：即使仍停留在规则 1，也立即在告警条与规则 2 卡片提示缺少排序得分
+  view.rerender(<Editor initial={multiRule} ranked={true} scored={false} />);
+  expect(view.getByRole("alert")).toHaveTextContent(/核心前二.*排序得分/);
+  const rule2Card = view.container.querySelector("[data-panel-rule='rule-2']") as HTMLElement;
+  expect(within(rule2Card).getByText("缺少排序得分")).toBeInTheDocument();
+
+  // 改线断开排序或接入集合运算（ranked=false, scored=false）：立即提示缺少排序名次、排序得分
+  view.rerender(<Editor initial={multiRule} ranked={false} scored={false} />);
+  expect(view.getByRole("alert")).toHaveTextContent(/核心前二.*排序名次、排序得分/);
+  expect(within(rule2Card).getByText("缺少排序名次、排序得分")).toBeInTheDocument();
+
+  // 切到规则 2，收起状态的条件项卡片也立即标注缺少的能力；展开后操作数编辑区继续给出修正说明
+  fireEvent.click(within(rule2Card).getByRole("button", { name: /^核心前二/ }));
+  expect(screen.getByRole("button", { name: /条件 1/ })).toHaveTextContent("缺少排序名次");
+  expect(screen.getByRole("button", { name: /条件 2/ })).toHaveTextContent("缺少排序得分");
+
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+  expect(screen.getByText(/上游未提供可用排序名次/)).toBeInTheDocument();
+});
