@@ -244,6 +244,7 @@ def test_all_members_incomputable_publishes_route_ports_but_blocks_sort_and_trad
     assert [(p.port_id, p.status, p.total, p.skipped_total) for p in states["route"].ports] == [
         ("rule-1", "partial", 0, 1),
         ("other", "partial", 0, 1),
+        ("incomputable", "succeeded", 1, 0),
     ]
     assert svc.port_members(run.run_id, "route", "rule-1", skipped=True).items[0].problem.subject == SEC
     assert states["buy"].status == "not_computable"
@@ -438,7 +439,11 @@ def test_multi_output_condition_combines_before_other_conditions(workflow_setup,
     run = svc.trigger(wid, "entry", revision, "run")
     assert _finished(svc, run.run_id).status == "succeeded"
     state = next(s for s in svc.results(run.run_id).items if s.node_id == "route")
-    assert [(p.port_id, p.total) for p in state.ports] == [("rule-1", int(expected)), ("other", int(not expected))]
+    assert [(p.port_id, p.total) for p in state.ports] == [
+        ("rule-1", int(expected)),
+        ("other", int(not expected)),
+        ("incomputable", 0),
+    ]
     target_port = "rule-1" if expected else "other"
     (member,) = svc.members(state.result_id, port_id=target_port).items
     assert member.conditions == (inner == "any", False)
@@ -603,6 +608,7 @@ def test_route_two_ports_exclusive_match_other_incomputable_and_trade_isolation(
     assert [(p.port_id, p.total, p.skipped_total) for p in route_state.ports] == [
         ("rule-1", 1, 1),
         ("other", 1, 1),
+        ("incomputable", 1, 0),
     ]
     assert [m.subject for m in svc.port_members(run.run_id, "route", "rule-1").items] == [s_hit]
     assert [m.subject for m in svc.port_members(run.run_id, "route", "other").items] == [s_miss]
@@ -685,6 +691,7 @@ def test_route_empty_input_delivers_succeeded_empty_ports(workflow_setup):
     assert [(p.port_id, p.status, p.total) for p in states["route"].ports] == [
         ("rule-1", "succeeded", 0),
         ("other", "succeeded", 0),
+        ("incomputable", "succeeded", 0),
     ]
     formulas.evaluate.assert_not_called()
 

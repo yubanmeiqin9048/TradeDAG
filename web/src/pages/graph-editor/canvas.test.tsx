@@ -285,6 +285,7 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
         config: {
           kind: "route",
           show_other: true,
+          show_incomputable: false,
           rules: [
             {
               port_id: "tier-20",
@@ -381,6 +382,7 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
         config: {
           kind: "route",
           show_other: true,
+          show_incomputable: false,
           rules: [
             ...(twoRulesGraph.nodes[0]!.config.kind === "route" ? twoRulesGraph.nodes[0]!.config.rules : []),
             {

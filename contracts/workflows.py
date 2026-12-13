@@ -157,7 +157,8 @@ type Condition = Annotated[FormulaCondition | ScalarCondition, Field(discriminat
 
 
 ROUTE_OTHER_PORT_ID = "other"
-ROUTE_RESERVED_PORT_IDS: frozenset[str] = frozenset({"in", ROUTE_OTHER_PORT_ID, "incomputable"})
+ROUTE_INCOMPUTABLE_PORT_ID = "incomputable"
+ROUTE_RESERVED_PORT_IDS: frozenset[str] = frozenset({"in", ROUTE_OTHER_PORT_ID, ROUTE_INCOMPUTABLE_PORT_ID})
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -188,6 +189,10 @@ class RouteNode:
         bool,
         Field(description="是否在画布显示兜底「其他」出口；仅影响画布显隐，不改变分流归属，已连接时不可隐藏"),
     ] = True
+    show_incomputable: Annotated[
+        bool,
+        Field(description="是否在画布上展开独立的「不可计算」输出端口；隐藏不改变判断与结果发布，已连接时不得隐藏"),
+    ] = False
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -340,6 +345,16 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
                 "out",
                 "data",
                 "其他",
+                _BOTH_DATA_TYPES,
+                min_edges=0,
+                max_edges=None,
+                dynamic=False,
+            ),
+            PortDescriptor(
+                ROUTE_INCOMPUTABLE_PORT_ID,
+                "out",
+                "data",
+                "不可计算",
                 _BOTH_DATA_TYPES,
                 min_edges=0,
                 max_edges=None,
@@ -572,6 +587,10 @@ class Member:
     shares: int | None
     problem: Annotated[Problem | None, Field(description="成员不可计算的原始原因；为空表示有效计算成员")] = None
     name: Annotated[str | None, Field(description="证券名称快照；未知时为空")] = None
+    trade_restricted: Annotated[
+        bool,
+        Field(description="成员是否源自不可计算出口且尚未经独立有效替代判断解除交易资格限制"),
+    ] = False
 
 
 class WorkflowGate(Protocol):
