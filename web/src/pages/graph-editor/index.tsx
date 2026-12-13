@@ -318,7 +318,7 @@ export function GraphEditor({
       enabled: true,
       config: defaultConfig(kind),
     };
-    const nextEdges = [...current.edges];
+    const next = { ...current, nodes: [...current.nodes, node], edges: [...current.edges] };
     if (opts?.connectFrom) {
       const source = current.nodes.find((n) => n.node_id === opts.connectFrom);
       const sourcePort = source
@@ -326,8 +326,15 @@ export function GraphEditor({
         : undefined;
       const targetPort = sourcePort ? defaultInputPort(current, node, sourcePort) : undefined;
       if (source && sourcePort && targetPort) {
-        nextEdges.push({
-          kind: sourcePort.edge_kind,
+        const verdict = canConnectPorts(
+          next, source.node_id, sourcePort.port_id, node.node_id, targetPort.port_id, catalog.formulas,
+        );
+        if (!verdict.ok) {
+          toast.error("无法建立连线", verdict.reason);
+          return;
+        }
+        next.edges.push({
+          kind: verdict.kind,
           edge_id: newId("e"),
           source_node_id: opts.connectFrom,
           source_port_id: sourcePort.port_id,
@@ -336,7 +343,7 @@ export function GraphEditor({
         });
       }
     }
-    update({ ...current, nodes: [...current.nodes, node], edges: nextEdges });
+    update(next);
     setSel({ node: node.node_id });
   };
 

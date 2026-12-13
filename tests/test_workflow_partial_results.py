@@ -862,6 +862,8 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
     # p_bad 在 r1 就已不可计算（未确认通过 r1.rule-1），只能留在 r2.incomputable 的 skipped 中，绝不经 r3 卖出。
     assert [m.subject for m in svc.port_members(run.run_id, "r2", "incomputable").items] == [p_ok]
     assert [m.subject for m in svc.port_members(run.run_id, "r2", "incomputable", skipped=True).items] == [p_bad]
+    trace = svc.member_trace(run.run_id, p_bad)
+    assert [(hop.node_id, hop.port_id) for hop in trace.hops if hop.node_kind == "route"] == [("r1", "incomputable")]
     execution.plan_batch.assert_called_once()
     intents = execution.plan_batch.call_args.args[0].intents
     assert [intent.position for intent in intents] == [p_ok]

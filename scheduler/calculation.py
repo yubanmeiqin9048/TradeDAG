@@ -792,7 +792,7 @@ def _eval_condition_node(
         current_member = {m.subject: m for m in members}
         out_statuses: dict[Subject, dict[str, ConditionStatus]] = {m.subject: {} for m in members}
         out_measurements: dict[Subject, dict[str, ComparisonMeasurement]] = {m.subject: {} for m in members}
-        unknown_problem: dict[Subject, Problem] = {}
+        out_problems: dict[Subject, dict[str, Problem]] = {m.subject: {} for m in members}
         decided: dict[Subject, ConditionStatus] = {}
         matched_real: set[Subject] = set()
         not_matched_real: set[Subject] = set()
@@ -832,7 +832,7 @@ def _eval_condition_node(
                 out_measurements[sub][out_name] = cmp_res.measurement
                 if cmp_res.status == "not_computable":
                     assert cmp_res.problem is not None
-                    unknown_problem.setdefault(sub, cmp_res.problem)
+                    out_problems[sub][out_name] = cmp_res.problem
                     next_active.append(sub)
                     continue
                 if cmp_res.data_backed:
@@ -854,9 +854,9 @@ def _eval_condition_node(
             if sub in decided:
                 status = decided[sub]
                 prob = None
-            elif sub in unknown_problem:
+            elif out_problems[sub]:
                 status = "not_computable"
-                prob = unknown_problem[sub]
+                prob = next(iter(out_problems[sub].values()))
             else:
                 status = "matched" if node.combine == "all" else "not_matched"
                 prob = None
@@ -876,6 +876,7 @@ def _eval_condition_node(
                     outputs=out_statuses[sub],
                     problem=prob,
                     output_measurements=out_measurements[sub],
+                    output_problems=out_problems[sub],
                 ),
                 data_backed=is_backed,
             )
